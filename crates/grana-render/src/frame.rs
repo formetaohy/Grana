@@ -63,13 +63,11 @@ pub(crate) struct FrameData {
     pub slice: [f32; 4],
     pub slice_view: [f32; 4],
     pub occupancy: [f32; 4],
-    pub bounds: [u32; 4],
     pub packs: [u32; 4],
     pub levels: [LevelField; LEVEL_LIMIT],
     pub window: [u32; 4],
-    pub lane: [u32; 4],
-    pub flags: [f32; 4],
     pub pack_channels: [[u32; 4]; PACK_LIMIT],
+    pub march_bound: [u32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,7 +92,7 @@ impl CullKey {
 }
 
 const _: () = {
-    assert!(size_of::<FrameData>() == 2480);
+    assert!(size_of::<FrameData>() == 2448);
     assert!(std::mem::offset_of!(FrameData, region_axis) == 224);
     assert!(std::mem::offset_of!(FrameData, planes) == 352);
     assert!(std::mem::offset_of!(FrameData, light_view) == 448);
@@ -108,13 +106,11 @@ const _: () = {
     assert!(std::mem::offset_of!(FrameData, slice) == 816);
     assert!(std::mem::offset_of!(FrameData, slice_view) == 832);
     assert!(std::mem::offset_of!(FrameData, occupancy) == 848);
-    assert!(std::mem::offset_of!(FrameData, bounds) == 864);
-    assert!(std::mem::offset_of!(FrameData, packs) == 880);
-    assert!(std::mem::offset_of!(FrameData, levels) == 896);
-    assert!(std::mem::offset_of!(FrameData, window) == 2176);
-    assert!(std::mem::offset_of!(FrameData, lane) == 2192);
-    assert!(std::mem::offset_of!(FrameData, flags) == 2208);
-    assert!(std::mem::offset_of!(FrameData, pack_channels) == 2224);
+    assert!(std::mem::offset_of!(FrameData, packs) == 864);
+    assert!(std::mem::offset_of!(FrameData, levels) == 880);
+    assert!(std::mem::offset_of!(FrameData, window) == 2160);
+    assert!(std::mem::offset_of!(FrameData, pack_channels) == 2176);
+    assert!(std::mem::offset_of!(FrameData, march_bound) == 2432);
     assert!(size_of::<LevelField>() == 80);
 };
 
@@ -144,7 +140,7 @@ pub(crate) struct VolumeView<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Ray {
     pub(crate) step: f32,
-    pub(crate) bounds: [u32; 4],
+    pub(crate) bound: u32,
     pub(crate) channels: usize,
 }
 
@@ -160,10 +156,7 @@ impl FrameData {
             ray.step.is_finite() && ray.step > 0.0,
             "a frame marches at a positive step"
         );
-        assert!(
-            ray.bounds[0] > 0 && ray.bounds[3] > ray.bounds[0],
-            "a frame carries a usable ray bound"
-        );
+        assert!(ray.bound > 0, "a frame marches within a positive bound");
         let VolumeView {
             camera,
             region,
@@ -261,8 +254,6 @@ impl FrameData {
             inverses: std::array::from_fn(|axis| first.inverses[axis].extend(0.0).to_array()),
             levels,
             window: [window.count() as u32, span, 0, 0],
-            lane: [0; 4],
-            flags: [0.0; 4],
             projection: [
                 f32::from(u8::from(orthographic)),
                 0.0,
@@ -274,9 +265,9 @@ impl FrameData {
             slice,
             slice_view,
             occupancy: [1.0, 0.0, 0.0, 0.0],
-            bounds: ray.bounds,
             packs: [0; 4],
             pack_channels: [[u32::MAX; 4]; PACK_LIMIT],
+            march_bound: [ray.bound, 0, 0, 0],
         }
     }
 }
@@ -297,11 +288,9 @@ pub(crate) fn lens(camera: &Camera, index: u32, samples: u32, aspect: f32) -> [f
     ]
 }
 
-pub(super) const SAMPLE_CEILING: u32 = 8192;
-
 pub(super) struct March {
     pub(super) step: f32,
-    pub(super) bounds: [u32; 4],
+    pub(super) bound: u32,
 }
 
 fn voxel_length(camera: &Camera, table: &BrickTable) -> f32 {
@@ -323,7 +312,6 @@ fn voxel_length(camera: &Camera, table: &BrickTable) -> f32 {
 pub(super) fn march(camera: &Camera, table: &BrickTable, height: u32) -> March {
     let voxel = voxel_length(camera, table);
     let step = (voxel * STEP_SCALE).max(1.0e-7);
-    let chord = table.world.length();
     let focal = camera.pixels_per_world(height).max(1.0e-6);
     let nearest = if camera.projection().orthographic() {
         0.0
@@ -335,21 +323,28 @@ pub(super) fn march(camera: &Camera, table: &BrickTable, height: u32) -> March {
             .length()
     };
     let pixel = 0.5 * STEP_SCALE * nearest / focal;
-    let minimum = step.max(pixel);
-    let needed = ((chord / minimum).ceil() as u32).saturating_add(2);
-    let segments = needed.div_ceil(SAMPLE_CEILING).max(1);
+    let density: f32 = table.inverses.iter().map(|axis| axis.length()).sum();
+    let chord = table.world.length();
+    assert!(
+        density > 0.0 && density.is_finite() && chord > 0.0 && chord.is_finite(),
+        "a brick table spans a finite world at a usable scale"
+    );
+    let shortest = STEP_SCALE / density;
+    let steps = (chord / shortest).ceil() as u32;
+    let crossings = table
+        .grid
+        .counts()
+        .iter()
+        .fold(0u32, |held, count| held.saturating_add(*count));
+    let segments = (LEVEL_LIMIT as u32).saturating_mul(crossings);
+    let bound = steps
+        .saturating_add(segments.saturating_mul(4))
+        .saturating_add(64);
     March {
-        step,
-        bounds: [
-            SEGMENT_LIMIT,
-            needed.saturating_mul(4).saturating_add(8),
-            segments,
-            needed.saturating_mul(2).saturating_add(64),
-        ],
+        step: step.max(pixel),
+        bound,
     }
 }
-
-pub(crate) const SEGMENT_LIMIT: u32 = 48;
 
 pub(crate) fn planes(view_projection: Mat4) -> [[f32; 4]; 6] {
     let row0 = view_projection.row(0);

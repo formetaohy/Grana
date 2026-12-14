@@ -1,12 +1,10 @@
 struct ScreenUniforms {
     flags: vec4<f32>,
-    fade: vec4<f32>,
     source: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> screen: ScreenUniforms;
-@group(0) @binding(2) var previous: texture_2d<f32>;
 @group(0) @binding(3) var screen_sampler: sampler;
 @group(0) @binding(4) var<storage, read> blue: array<f32>;
 
@@ -32,11 +30,7 @@ fn vs_main(@builtin(vertex_index) index: u32) -> VertexOutput {
 fn fs_present(input: VertexOutput) -> @location(0) vec4<f32> {
     let pixel = input.clip_position.xy;
     let uv = screen.source.xy + input.uv * screen.source.zw;
-    var resolved = textureSampleLevel(source, screen_sampler, uv, 0.0);
-    let weight = screen.fade.x;
-    if (weight > 0.0) {
-        resolved = mix(textureSampleLevel(previous, screen_sampler, uv, 0.0), resolved, weight);
-    }
+    let resolved = textureSampleLevel(source, screen_sampler, uv, 0.0);
     let coverage = clamp(resolved.a, 0.0, 1.0);
     let straight = resolved.rgb / max(resolved.a, 1.0e-4);
     if (screen.flags.z > 0.5) {

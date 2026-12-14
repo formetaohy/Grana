@@ -966,16 +966,34 @@ fn channels(set: ChannelSet<'_>, semantics: VoxelSemantics) -> Result<Vec<Channe
                         detail: format!("the channel {index} exposes no voxel to census"),
                     }
                 })?;
-            let statistics = match data_range {
-                Some(data_range) => {
-                    let noise = sampled.noise_at(data_range.span());
-                    Statistics::declared(data_range, semantics).with_noise(noise)
+            let statistics = if semantics == VoxelSemantics::Label {
+                match sampled.labels() {
+                    Some(labels) => Statistics::labelled(labels),
+                    None if data_range
+                        .is_some_and(|range| range.min() >= -0.5 && range.max() <= 1.5) =>
+                    {
+                        Statistics::labelled(1)
+                    }
+                    None if sampled.statistics().semantics() == VoxelSemantics::Presence => {
+                        Statistics::labelled(1)
+                    }
+                    None => match data_range {
+                        Some(range) => Statistics::declared(range, semantics)
+                            .with_noise(sampled.noise_at(range.span())),
+                        None => Statistics::declared(sampled.statistics().intensity(), semantics)
+                            .with_noise(sampled.statistics().noise()),
+                    },
                 }
-                None => match (sampled.labels(), semantics) {
-                    (Some(labels), VoxelSemantics::Scalar) => Statistics::labelled(labels),
-                    _ => Statistics::declared(sampled.statistics().intensity(), semantics)
-                        .with_noise(sampled.statistics().noise()),
-                },
+            } else {
+                match data_range {
+                    Some(range) => Statistics::declared(range, semantics)
+                        .with_noise(sampled.noise_at(range.span())),
+                    None => match sampled.labels() {
+                        Some(labels) => Statistics::labelled(labels),
+                        None => Statistics::declared(sampled.statistics().intensity(), semantics)
+                            .with_noise(sampled.statistics().noise()),
+                    },
+                }
             };
             let statistics = match prior.background {
                 Some(background) => statistics.with_background(background),

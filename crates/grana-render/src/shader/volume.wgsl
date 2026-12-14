@@ -1,6 +1,6 @@
 @group(1) @binding(0) var volume_depth: texture_2d<f32>;
 
-@group(5) @binding(0) var<storage, read> lane_records: array<vec4<f32>>;
+@group(1) @binding(1) var volume_colour: texture_2d<f32>;
 
 struct Slab {
     colour: vec3<f32>,
@@ -13,26 +13,10 @@ fn volume_texel(at: vec2<i32>) -> vec2<i32> {
     return clamp(at, vec2<i32>(0), extent - vec2<i32>(1));
 }
 
-fn lane_projected(at: vec2<i32>) -> vec4<f32> {
-    let stride = lane_stride();
-    let base = pixel_slot(at) * ray_slots() * stride;
-    var colour = vec3<f32>(0.0);
-    var held = 1.0;
-    for (var channel = 0u; channel < stride; channel += 1u) {
-        if (!channel_active(channel)) {
-            continue;
-        }
-        let lane = resolve_lane(channel, lane_records[base + channel]);
-        colour += held * lane.rgb;
-        held *= 1.0 - clamp(lane.a, 0.0, 1.0);
-    }
-    return vec4<f32>(colour, 1.0 - held);
-}
-
 fn resolve_slab(clip_position: vec4<f32>) -> Slab {
-    let at = vec2<i32>(clip_position.xy);
-    let projected = lane_projected(at);
-    let depth = textureLoad(volume_depth, volume_texel(at), 0).r;
+    let texel = volume_texel(vec2<i32>(clip_position.xy));
+    let projected = textureLoad(volume_colour, texel, 0);
+    let depth = textureLoad(volume_depth, texel, 0).r;
     return Slab(projected.rgb, projected.a, depth);
 }
 

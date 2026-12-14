@@ -77,26 +77,22 @@ pub(crate) struct Ao {
     half: TextureView,
     view: TextureView,
     read: BindGroup,
-    data: Vec<BindGroup>,
-    filter: Vec<BindGroup>,
+    data: BindGroup,
+    filter: BindGroup,
     pipeline: RenderPipeline,
     filter_pipeline: RenderPipeline,
     uniform: Buffer,
-    stride: u64,
     bytes: u64,
 }
 
 pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
     let half = [size[0].div_ceil(2), size[1].div_ceil(2)];
     let stride = (size_of::<AoData>() as u64).next_multiple_of(256);
-    crate::target::bytes(OUTPUT_FORMAT, half)
-        + crate::target::bytes(OUTPUT_FORMAT, size)
-        + stride * crate::table::SAMPLE_SLOTS as u64
+    crate::target::bytes(OUTPUT_FORMAT, half) + crate::target::bytes(OUTPUT_FORMAT, size) + stride
 }
 
 pub(crate) struct Evaluate<'a> {
     pub(crate) transfer: &'a mut grana_gpu::Transfer,
-    pub(crate) slot: usize,
     pub(crate) encoder: &'a mut CommandEncoder,
     pub(crate) frame: &'a FrameData,
     pub(crate) resolution: [u32; 2],
@@ -150,7 +146,7 @@ impl Ao {
         let stride = (size_of::<AoData>() as u64).next_multiple_of(256);
         let uniform = device.create_buffer(&BufferDescriptor {
             label: Some("grana.ao.uniforms"),
-            size: stride * crate::table::SAMPLE_SLOTS as u64,
+            size: stride,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -164,39 +160,31 @@ impl Ao {
         });
         let noise = crate::noise::Noise::new(device);
         let noise_entry = noise.entry(1);
-        let data = (0..crate::table::SAMPLE_SLOTS)
-            .map(|slot| {
-                device.create_bind_group(&BindGroupDescriptor {
-                    label: Some("grana.ao.data.group"),
-                    layout: &layouts.ao_data,
-                    entries: &[
-                        BindGroupEntry {
-                            binding: 0,
-                            resource: ao_entry(&uniform, stride, slot),
-                        },
-                        noise_entry.clone(),
-                    ],
-                })
-            })
-            .collect();
-        let filter = (0..crate::table::SAMPLE_SLOTS)
-            .map(|slot| {
-                device.create_bind_group(&BindGroupDescriptor {
-                    label: Some("grana.ao.filter.group"),
-                    layout: &layouts.ao_filter,
-                    entries: &[
-                        BindGroupEntry {
-                            binding: 0,
-                            resource: ao_entry(&uniform, stride, slot),
-                        },
-                        BindGroupEntry {
-                            binding: 1,
-                            resource: BindingResource::TextureView(&half_view),
-                        },
-                    ],
-                })
-            })
-            .collect();
+        let data = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.ao.data.group"),
+            layout: &layouts.ao_data,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: ao_entry(&uniform),
+                },
+                noise_entry.clone(),
+            ],
+        });
+        let filter = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.ao.filter.group"),
+            layout: &layouts.ao_filter,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: ao_entry(&uniform),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(&half_view),
+                },
+            ],
+        });
         Self {
             _half: half_texture,
             _full: full_texture,
@@ -208,7 +196,6 @@ impl Ao {
             pipeline: pipeline.gtao.clone(),
             filter_pipeline: pipeline.filter.clone(),
             uniform,
-            stride,
             bytes: bytes_of(size),
         }
     }
@@ -224,7 +211,6 @@ impl Ao {
     pub(crate) fn evaluate(&self, evaluate: Evaluate<'_>) {
         let Evaluate {
             transfer,
-            slot,
             encoder,
             frame,
             resolution,
@@ -254,13 +240,7 @@ impl Ao {
                 frame.sampling[1],
             ],
         };
-        let slot = slot % crate::table::SAMPLE_SLOTS;
-        transfer.buffer(
-            encoder,
-            &self.uniform,
-            slot as u64 * self.stride,
-            bytemuck::bytes_of(&data),
-        );
+        transfer.buffer(encoder, &self.uniform, 0, bytemuck::bytes_of(&data));
         let region = frame.viewport.map(|value| value as u32);
         let first = [region[0] / 2, region[1] / 2];
         let last = [
@@ -273,7 +253,7 @@ impl Ao {
                 label: "grana.ao.pass",
                 target: &self.half,
                 pipeline: &self.pipeline,
-                group: &self.data[slot],
+                group: &self.data,
             },
             surface,
             [
@@ -289,7 +269,7 @@ impl Ao {
                 label: "grana.ao.filter.pass",
                 target: &self.view,
                 pipeline: &self.filter_pipeline,
-                group: &self.filter[slot],
+                group: &self.filter,
             },
             surface,
             region,
@@ -332,10 +312,10 @@ struct Stage<'a> {
     group: &'a BindGroup,
 }
 
-fn ao_entry(buffer: &Buffer, stride: u64, slot: usize) -> wgpu::BindingResource<'_> {
+fn ao_entry(buffer: &Buffer) -> wgpu::BindingResource<'_> {
     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
         buffer,
-        offset: slot as u64 * stride,
+        offset: 0,
         size: wgpu::BufferSize::new(size_of::<AoData>() as u64),
     })
 }

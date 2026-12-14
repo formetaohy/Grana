@@ -21,10 +21,8 @@ pub(super) struct Stage<'a> {
     pub(super) surface: &'a crate::surface::Pipeline,
     pub(super) meshes: Option<&'a MeshPasses>,
     pub(super) data: &'a FrameData,
-    pub(super) lane: &'a BindGroup,
     pub(super) features: Features,
     pub(super) sample: u32,
-    pub(super) slot: usize,
 }
 
 pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
@@ -42,10 +40,8 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         surface,
         meshes,
         data,
-        lane,
         features,
         sample,
-        slot,
     } = stage;
     let region = features.region;
     let surfacing = features.surfaces && !features.slice && target.normal.is_some();
@@ -53,7 +49,6 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         crate::clear::scene(encoder, target.scene.color(), target.scene.depth());
         if surfacing && let Some(meshes) = meshes {
             meshes.draw_normal(
-                slot,
                 encoder,
                 region,
                 target.normal.as_ref().expect("the normal target is ready"),
@@ -67,26 +62,16 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         && !features.slice
         && let Some(volume) = target.volume.as_ref()
     {
-        let wavefront = target
-            .wavefront
-            .as_ref()
-            .expect("a marched volume holds its wavefront");
-        let lanes = target
-            .lane
-            .as_ref()
-            .expect("a marched volume holds its lanes");
-        let marched = lanes.march(device, layouts, volume.depth());
         volume_pass.march(
             encoder,
             MarchFrame {
-                scene: table.group(slot),
+                scene: table.group(),
                 level,
                 atlas,
                 object: target.scene.depth_group(),
                 occupancy,
-                lane,
-                wavefront,
-                march: &marched,
+                output: volume.output(),
+                region,
             },
         );
     }
@@ -104,7 +89,6 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         );
         ao.evaluate(crate::ao::Evaluate {
             transfer,
-            slot,
             encoder,
             frame: data,
             resolution,

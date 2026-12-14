@@ -362,6 +362,27 @@ fn object<'a>(
         if let Some(element) = curated(ctx, state, id) {
             children.push(element);
         }
+        if set.provenance().is_traced() && current.is_none() {
+            if !set.visible() {
+                children.push(
+                    view::button_with(
+                        ctx,
+                        grana_i18n::object::generate_surfaces(language),
+                        Role::Filled,
+                        Length::Fill,
+                    )
+                    .press(Message::Command(Command::SetObjectVisible {
+                        set: id,
+                        visible: true,
+                    })),
+                );
+            } else if set.frame_absent(time) {
+                children.push(view::weak(
+                    ctx,
+                    grana_i18n::object::surface_absent(language),
+                ));
+            }
+        }
         if imported {
             children.extend(importing(ctx, state, id, kind));
         } else if !merged && !imported_root && state.access.author() {

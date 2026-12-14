@@ -1,6 +1,8 @@
 use std::num::NonZeroU32;
 
-use grana_gpu::layout::{sampler, storage, storage_texture, texture, uniform};
+use grana_gpu::layout::{
+    sampler, storage, storage_texture, storage_texture_format, texture, uniform,
+};
 use wgpu::{
     BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Device,
     PipelineLayout, PipelineLayoutDescriptor, SamplerBindingType, ShaderStages, TextureSampleType,
@@ -31,14 +33,9 @@ pub(crate) struct Layouts {
     pub object_surface: BindGroupLayout,
     pub occupancy: BindGroupLayout,
     pub volume_read: BindGroupLayout,
-    pub lane: BindGroupLayout,
-    pub lane_read: BindGroupLayout,
-    pub wavefront_control: BindGroupLayout,
-    pub wavefront_reset: BindGroupLayout,
-    pub wavefront_march: BindGroupLayout,
+    pub volume_output: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_pick: PipelineLayout,
-    pub volume_wavefront: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
     pub mesh_cull_pipeline: PipelineLayout,
@@ -75,14 +72,11 @@ impl Layouts {
         });
         let level = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.level.layout"),
-            entries: &[
-                storage(0, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
-                storage(
-                    1,
-                    ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
-                    false,
-                ),
-            ],
+            entries: &[storage(
+                0,
+                ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
+                true,
+            )],
         });
         let occupancy = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.occupancy.layout"),
@@ -249,41 +243,13 @@ impl Layouts {
         });
         let volume_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.volume.read.layout"),
-            entries: &[unfiltered(0)],
+            entries: &[unfiltered(0), unfiltered(1)],
         });
-        let lane = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.lane.layout"),
-            entries: &[storage(
-                0,
-                ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
-                false,
-            )],
-        });
-        let lane_read = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.lane.read.layout"),
-            entries: &[storage(0, ShaderStages::FRAGMENT, true)],
-        });
-        let wavefront_control = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.wavefront.control.layout"),
-            entries: &[storage(0, ShaderStages::COMPUTE, false)],
-        });
-        let wavefront_reset = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.wavefront.reset.layout"),
-            entries: &[
-                storage(0, ShaderStages::COMPUTE, true),
-                storage(1, ShaderStages::COMPUTE, false),
-                storage(2, ShaderStages::COMPUTE, false),
-                storage(3, ShaderStages::COMPUTE, false),
-                storage(4, ShaderStages::COMPUTE, false),
-            ],
-        });
-        let wavefront_march = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.wavefront.march.layout"),
+        let volume_output = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.volume.output.layout"),
             entries: &[
                 storage_texture(0, ShaderStages::COMPUTE),
-                storage(1, ShaderStages::COMPUTE, false),
-                storage(2, ShaderStages::COMPUTE, false),
-                storage(3, ShaderStages::COMPUTE, false),
+                storage_texture_format(1, ShaderStages::COMPUTE, wgpu::TextureFormat::Rgba16Float),
             ],
         });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -294,8 +260,7 @@ impl Layouts {
                 Some(&atlas),
                 Some(&depth),
                 Some(&occupancy),
-                Some(&lane),
-                Some(&wavefront_march),
+                Some(&volume_output),
             ],
             immediate_size: 0,
         });
@@ -307,15 +272,9 @@ impl Layouts {
                 Some(&atlas),
                 Some(&depth),
                 Some(&occupancy),
-                Some(&lane),
             ],
             immediate_size: 0,
         });
-        let volume_wavefront = pipeline_layout(
-            device,
-            "grana.volume.wavefront.layout",
-            &[&scene, &wavefront_control, &wavefront_reset],
-        );
         let volume_composite = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.composite.layout"),
             bind_group_layouts: &[
@@ -324,7 +283,6 @@ impl Layouts {
                 None,
                 None,
                 Some(&oit_read),
-                Some(&lane_read),
             ],
             immediate_size: 0,
         });
@@ -420,14 +378,9 @@ impl Layouts {
             object_surface,
             occupancy,
             volume_read,
-            lane,
-            lane_read,
-            wavefront_control,
-            wavefront_reset,
-            wavefront_march,
+            volume_output,
             volume_march,
             volume_pick,
-            volume_wavefront,
             volume_composite,
             volume_slice,
             mesh_cull_pipeline,

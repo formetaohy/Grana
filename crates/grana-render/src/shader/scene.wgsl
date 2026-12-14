@@ -38,13 +38,11 @@ struct FrameData {
     slice: vec4<f32>,
     slice_view: vec4<f32>,
     occupancy: vec4<f32>,
-    bounds: vec4<u32>,
     packs: vec4<u32>,
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
-    lane: vec4<u32>,
-    flags: vec4<f32>,
     pack_channels: array<vec4<u32>, PACK_LIMIT>,
+    march_bound: vec4<u32>,
 }
 
 struct ChannelData {
@@ -188,15 +186,8 @@ fn level_violation(rank: u32, need: vec3<f32>) -> f32 {
     return max(margin, 1.0e-9);
 }
 
-fn level_coin(seed: u32, entry: vec3<f32>) -> f32 {
-    let cell = vec3<u32>(max(floor(entry / 32.0), vec3<f32>(0.0)));
-    let key = cell.x * 73856093u ^ cell.y * 19349663u ^ cell.z * 83492791u;
-    let stable = seed ^ hp_mix(u32(frame.jitter.w + 0.5));
-    return sz_sample(sample_shuffled(stable), 3u, hp_mix(stable ^ key) ^ 0x2c9277b5u);
-}
-
-fn level_rank(measure: f32, coin: f32) -> u32 {
-    return u32(clamp(floor(measure + coin * LEVEL_UNION_WIDTH), 0.0, f32(window_count()) - 0.5));
+fn level_rank(measure: f32) -> u32 {
+    return u32(clamp(floor(measure), 0.0, f32(window_count()) - 0.5));
 }
 
 fn volume_origin() -> vec3<f32> {
@@ -246,10 +237,6 @@ fn volume_gradient(gradient: vec3<f32>) -> vec3<f32> {
 
 fn window_count() -> u32 {
     return frame.window.x;
-}
-
-fn lane_stride() -> u32 {
-    return frame.lane.x;
 }
 
 fn pixel_slot(pixel: vec2<i32>) -> u32 {

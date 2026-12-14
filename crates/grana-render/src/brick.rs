@@ -11,18 +11,12 @@ pub(crate) const HOLLOW_FLAG: u32 = 2;
 
 pub(crate) const RECORD_BYTES: u64 = size_of::<BrickRecord>() as u64;
 
-pub(crate) const SAMPLE_BYTES: u64 = size_of::<u32>() as u64;
-
 pub(crate) fn size(records: usize) -> u64 {
     records as u64 * RECORD_BYTES
 }
 
-pub(crate) fn sample_size(records: usize) -> u64 {
-    records as u64 * SAMPLE_BYTES
-}
-
 pub(crate) fn charge(records: usize) -> u64 {
-    size(records) + sample_size(records)
+    size(records)
 }
 
 #[repr(C)]
@@ -75,7 +69,6 @@ impl BrickRecord {
 
 pub(crate) struct BrickArena {
     buffer: Buffer,
-    samples: Buffer,
     bases: Vec<u32>,
     first: usize,
     records: usize,
@@ -114,15 +107,8 @@ impl BrickArena {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let samples = device.create_buffer(&BufferDescriptor {
-            label: Some("grana.brick.samples"),
-            size: sample_size(records),
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         Some(Self {
             buffer,
-            samples,
             bases,
             first,
             records,
@@ -131,10 +117,6 @@ impl BrickArena {
 
     pub(crate) fn buffer(&self) -> &Buffer {
         &self.buffer
-    }
-
-    pub(crate) fn samples(&self) -> &Buffer {
-        &self.samples
     }
 
     pub(crate) fn first(&self) -> usize {

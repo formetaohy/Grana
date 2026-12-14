@@ -8,7 +8,6 @@ use crate::brick::BrickRecord;
 use crate::occupancy::Occupancy;
 use crate::reserve::Plan;
 
-use super::invalidation::Invalidation;
 use super::plan::Arrival;
 use super::*;
 const APRON: u32 = 1;
@@ -27,8 +26,6 @@ pub(super) struct Resources {
     pub(super) occupancy_group: BindGroup,
     pub(super) staged: Vec<(usize, u32, usize)>,
     pub(super) level_group: BindGroup,
-    pub(super) lane_dummy: BindGroup,
-    pub(super) lane_dummy_read: BindGroup,
     pub(super) shadow: Shadow,
     pub(super) scene: crate::table::SceneTable,
     pub(super) channels: usize,
@@ -92,16 +89,10 @@ impl Resources {
         let level_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.level.group"),
             layout: &layouts.level,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: arena.buffer().as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: arena.samples().as_entire_binding(),
-                },
-            ],
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: arena.buffer().as_entire_binding(),
+            }],
         });
         let occupancy_group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.occupancy.group"),
@@ -120,7 +111,6 @@ impl Resources {
             crate::label::label_capacity(pyramid),
             coverage.entries(),
         );
-        let (lane_dummy, lane_dummy_read) = crate::lane::dummy(device, layouts);
         let resources = Self {
             pyramid: pyramid.clone(),
             atlas,
@@ -130,8 +120,6 @@ impl Resources {
             occupancy_group,
             staged: Vec::new(),
             level_group,
-            lane_dummy,
-            lane_dummy_read,
             shadow,
             scene,
             channels,
@@ -153,7 +141,6 @@ impl Resources {
             + self.occupancy.bytes()
             + self.shadow.bytes()
             + self.scene.bytes()
-            + 2 * crate::lane::SUPPORT_BYTES
     }
 
     pub(super) fn carry(&mut self, device: &Device, queue: &Queue, old: &Self) {
@@ -297,7 +284,6 @@ impl Resources {
         bricks: &[(BrickRequest, &PackedBrick)],
         transfer: &mut grana_gpu::Transfer,
         residence: &mut Residence,
-        sink: &mut Vec<Invalidation>,
     ) -> Uploaded {
         let Self {
             bricks: tables,
@@ -363,7 +349,6 @@ impl Resources {
                         }
                         occupancy.touch(slot);
                         generation += 1;
-                        sink.push(item(pyramid, level, index, held));
                     }
                     settled.push(*request);
                     continue;
@@ -373,17 +358,13 @@ impl Resources {
                     continue;
                 }
                 if packed.empty() {
-                    let (times, released) = atlas.assign_hollow(held, level, index);
+                    let (times, _) = atlas.assign_hollow(held, level, index);
                     forgotten.extend(times);
-                    for (brick_time, brick_level, brick_index) in released {
-                        sink.push(item(pyramid, brick_level, brick_index, brick_time));
-                    }
                     if let Some(table) = tables[level].as_mut() {
                         table.set_record(arena, index, BrickRecord::hollow(held, content));
                     }
                     generation += 1;
                     settled.push(*request);
-                    sink.push(item(pyramid, level, index, held));
                     continue;
                 }
                 missing.push(Pending {
@@ -437,7 +418,6 @@ impl Resources {
             }
             evicted_total += 1;
             released.push((brick.time, brick.level, brick.index));
-            sink.push(item(pyramid, brick.level, brick.index, brick.time));
         }
         let mut denied = Vec::new();
         for (rank, leader) in leaders.iter().enumerate() {
@@ -478,7 +458,6 @@ impl Resources {
             for pending in &missing[*leader..scope_end] {
                 settled.push(pending.request);
             }
-            sink.push(item(pyramid, pending.level, pending.index, pending.held));
         }
         residence.set_generation(generation);
         stage(transfer, atlas, bricks, staged);
@@ -620,13 +599,6 @@ impl Placement<'_> {
         }
         Some(BrickGrid::new(extent).index(coord))
     }
-}
-
-fn item(pyramid: &Pyramid, level: usize, index: usize, time: u32) -> Invalidation {
-    let source = pyramid.level(level);
-    let grid = BrickGrid::new(source.extent());
-    let (low, high) = crate::planner::brick_bounds(&source, grid, index);
-    Invalidation { time, low, high }
 }
 
 fn occupy(occupancy: &mut Occupancy, spec: &PackSpec, slot: u32, block: &Pack) {

@@ -432,7 +432,7 @@ impl Engine {
         {
             return false;
         }
-        info.complete() && !info.fading && info.settled
+        info.complete() && info.settled
     }
 
     pub fn view(&self, slot: SlotId) -> Option<&TextureView> {
@@ -492,14 +492,6 @@ impl Engine {
             pixels.extend_from_slice(&padded[start..start + row]);
         }
         Ok((pixels, size))
-    }
-
-    pub fn sampled(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-    ) -> Result<grana_render::Sampled, String> {
-        self.renderer.sampled(device, queue)
     }
 
     pub fn image_revision(&self, slot: SlotId) -> u64 {

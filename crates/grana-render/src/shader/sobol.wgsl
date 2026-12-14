@@ -58,10 +58,6 @@ fn sz_column(dimension: u32, column: u32) -> u32 {
     return table[dimension * 32u + column];
 }
 
-fn sample_shuffled(seed: u32) -> u32 {
-    return sz_shuffle(frame.tag.y, seed);
-}
-
 fn sample_shuffled_at(index: u32, seed: u32) -> u32 {
     return sz_shuffle(index, seed);
 }

@@ -138,6 +138,7 @@ impl ViewKey {
 fn restart(target: &mut FrameTarget) {
     target.layers = None;
     target.content = None;
+    target.generation = None;
     target.detail = None;
     target.phase = 0;
     target.accumulated = 0;
@@ -217,20 +218,17 @@ pub(super) struct FrameTarget {
     pub(super) scene: SceneTarget,
     pub(super) temporal: Option<crate::temporal::History>,
     pub(super) present_group: BindGroup,
-    pub(super) fade: Option<FadeTarget>,
     pub(super) oit: Option<Oit>,
     pub(super) objects: Option<BindGroup>,
     pub(super) normal: Option<crate::target::NormalTarget>,
     pub(super) ao: Option<crate::ao::Ao>,
     pub(super) surface: Option<crate::surface::Target>,
     pub(super) volume: Option<crate::target::Volume>,
-    pub(super) lane: Option<crate::lane::Lanes>,
-    pub(super) wavefront: Option<crate::wavefront::Wavefront>,
-    reset: Option<BindGroup>,
-    temporal_groups: [Option<BindGroup>; crate::table::SAMPLE_SLOTS],
+    temporal_group: Option<BindGroup>,
     pub(super) size: [u32; 2],
     pub(super) layers: Option<u64>,
     pub(super) content: Option<u64>,
+    pub(super) generation: Option<u64>,
     pub(super) march: Option<u64>,
     pub(super) composite: Option<u64>,
     pub(super) shadowing: Option<u64>,
@@ -241,23 +239,6 @@ pub(super) struct FrameTarget {
     pub(super) window: Option<Window>,
     pub(super) accumulated: u32,
     pub(super) phase: u32,
-    pub(super) restyle: super::restyle::Restyle,
-}
-
-pub(crate) struct FadeTarget {
-    texture: Texture,
-    group: BindGroup,
-    bytes: u64,
-}
-
-impl FadeTarget {
-    pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
-        crate::target::bytes(crate::target::SCENE_FORMAT, size)
-    }
-
-    fn bytes(&self) -> u64 {
-        self.bytes
-    }
 }
 
 impl FrameTarget {
@@ -277,26 +258,23 @@ impl FrameTarget {
         let resolved = temporal
             .as_ref()
             .map_or_else(|| scene.color(), crate::temporal::History::resolved);
-        let present_group = present.bind(device, resolved, resolved);
+        let present_group = present.bind(device, resolved);
         Self {
             slot,
             scene,
             temporal,
             present_group,
-            fade: None,
             oit: None,
             objects: None,
             normal: None,
             ao: None,
             surface: None,
             volume: None,
-            lane: None,
-            wavefront: None,
-            reset: None,
-            temporal_groups: std::array::from_fn(|_| None),
+            temporal_group: None,
             size,
             layers: None,
             content: None,
+            generation: None,
             march: None,
             composite: None,
             shadowing: None,
@@ -307,7 +285,6 @@ impl FrameTarget {
             window: None,
             accumulated: 0,
             phase: 0,
-            restyle: super::restyle::Restyle::default(),
         }
     }
 
@@ -341,133 +318,32 @@ impl FrameTarget {
             .clone()
     }
 
-    pub(super) fn invalidate_bindings(&mut self) {
-        self.reset = None;
-        self.temporal_groups = std::array::from_fn(|_| None);
-    }
-
-    pub(super) fn reset(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
-        if self.reset.is_none() {
-            let wavefront = self
-                .wavefront
-                .as_ref()
-                .expect("a marched frame holds its wavefront");
-            let lanes = self
-                .lane
-                .as_ref()
-                .expect("a marched frame holds its ray lanes");
-            self.reset = Some(
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("grana.wavefront.reset.group"),
-                    layout: &layouts.wavefront_reset,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wavefront.invalidations().as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: lanes.states().as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: lanes.ray_tags().as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: lanes.retire_cursors().as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: self
-                                .temporal
-                                .as_ref()
-                                .expect("a reset frame holds its temporal history")
-                                .counts()
-                                .as_entire_binding(),
-                        },
-                    ],
-                }),
-            );
-        }
-        self.reset
-            .as_ref()
-            .expect("the wavefront reset group is ready")
-            .clone()
-    }
-
     pub(super) fn temporal_bind(
         &mut self,
         device: &Device,
         pass: &crate::temporal::Resolve,
-        slot: usize,
     ) -> BindGroup {
-        let index = slot % crate::table::SAMPLE_SLOTS;
-        if self.temporal_groups[index].is_none() {
+        if self.temporal_group.is_none() {
             let Self {
-                temporal,
-                scene,
-                lane,
-                temporal_groups,
-                ..
+                temporal, scene, ..
             } = self;
             let history = temporal
                 .as_ref()
                 .expect("a temporal frame holds its history");
-            let lanes = lane.as_ref().expect("a temporal frame holds its ray lanes");
-            temporal_groups[index] = Some(pass.bind(device, slot, scene.color(), history, lanes));
+            self.temporal_group = Some(pass.bind(device, scene.color(), history));
         }
-        self.temporal_groups[index]
+        self.temporal_group
             .as_ref()
             .expect("the temporal group is ready")
             .clone()
     }
 
-    pub(super) fn fade_group(&mut self, device: &Device, present: &Present) -> &BindGroup {
-        let Self {
-            temporal,
-            fade,
-            size,
-            scene,
-            ..
-        } = self;
-        let size = *size;
-        let source = match temporal.as_ref() {
-            Some(history) => history.resolved(),
-            None => scene.color(),
-        };
-        let held = fade.get_or_insert_with(|| {
-            let texture = crate::target::image(
-                device,
-                "grana.fade",
-                size,
-                crate::target::SCENE_FORMAT,
-                TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-            );
-            let view = crate::target::view(&texture);
-            let group = present.bind(device, source, &view);
-            FadeTarget {
-                texture,
-                group,
-                bytes: crate::target::bytes(crate::target::SCENE_FORMAT, size),
-            }
-        });
-        &held.group
-    }
-
-    pub(super) fn drop_fade(&mut self) {
-        self.fade = None;
-    }
-
     pub(super) fn bytes(&self) -> u64 {
-        let mut total = self.scene.bytes()
+        let total = self.scene.bytes()
             + self
                 .temporal
                 .as_ref()
                 .map_or(0, crate::temporal::History::bytes);
-        if let Some(fade) = self.fade.as_ref() {
-            total += fade.bytes();
-        }
         total
             + self.oit.as_ref().map_or(0, Oit::bytes)
             + self
@@ -480,45 +356,6 @@ impl FrameTarget {
                 .as_ref()
                 .map_or(0, crate::surface::Target::bytes)
             + self.volume.as_ref().map_or(0, crate::target::Volume::bytes)
-            + self.lane.as_ref().map_or(0, crate::lane::Lanes::bytes)
-            + self
-                .wavefront
-                .as_ref()
-                .map_or(0, crate::wavefront::Wavefront::bytes)
-    }
-
-    pub(super) fn snapshot(&mut self, encoder: &mut CommandEncoder, region: [u32; 4]) {
-        let (Some(fade), Some(history)) = (self.fade.as_ref(), self.temporal.as_ref()) else {
-            return;
-        };
-        let extent = Extent3d {
-            width: region[2].max(1),
-            height: region[3].max(1),
-            depth_or_array_layers: 1,
-        };
-        encoder.copy_texture_to_texture(
-            TexelCopyTextureInfo {
-                texture: history.resolved_texture(),
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: region[0],
-                    y: region[1],
-                    z: 0,
-                },
-                aspect: TextureAspect::All,
-            },
-            TexelCopyTextureInfo {
-                texture: &fade.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d {
-                    x: region[0],
-                    y: region[1],
-                    z: 0,
-                },
-                aspect: TextureAspect::All,
-            },
-            extent,
-        );
     }
 
     pub(super) fn resolved(&self) -> &TextureView {

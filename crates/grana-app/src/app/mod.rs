@@ -605,7 +605,7 @@ impl App {
                 let info = self.frame_info();
                 let surfaces = info.surfaces;
                 format!(
-                    "{} of {} samples, level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, fading {}, settled {}, awaiting {}, and {}",
+                    "{} of {} samples, level {}, {} of {} bricks resident, {} of {} surface layers drawn with {} dropped, settled {}, awaiting {}, and {}",
                     info.accumulated,
                     info.limit,
                     info.view.level,
@@ -614,7 +614,6 @@ impl App {
                     surfaces.drawn(),
                     surfaces.requested(),
                     surfaces.dropped(),
-                    info.fading,
                     info.settled,
                     info.awaiting,
                     blocked
@@ -673,11 +672,14 @@ impl App {
         };
         let captured = match source {
             Source::Live => {
-                let scene = [self
-                    .engine
-                    .as_ref()
-                    .and_then(|engine| engine.view(grana_render::SlotId::PRIMARY))];
-                surface.ui.capture(&scene)
+                let active = self.panes.active();
+                let mut scenes = [None; 4];
+                if let Some(engine) = self.engine.as_ref() {
+                    for (index, scene) in scenes.iter_mut().enumerate().take(active) {
+                        *scene = engine.view(grana_render::SlotId::new(index as u32));
+                    }
+                }
+                surface.ui.capture(&scenes[..active.max(1)])
             }
             Source::Picture(view) => {
                 let scene = [Some(view)];

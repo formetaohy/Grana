@@ -188,12 +188,10 @@ pub(crate) struct MeshPasses {
     pick_pipeline: RenderPipeline,
     shadow_pipeline: RenderPipeline,
     uniforms: Buffer,
-    uniform_groups: Vec<BindGroup>,
-    stride: u64,
+    uniform_group: BindGroup,
 }
 
 pub(crate) struct Opaque<'a, 'b> {
-    pub slot: usize,
     pub encoder: &'a mut CommandEncoder,
     pub region: [u32; 4],
     pub color: &'b TextureView,
@@ -203,7 +201,6 @@ pub(crate) struct Opaque<'a, 'b> {
 }
 
 pub(crate) struct Translucent<'a, 'b> {
-    pub slot: usize,
     pub pass: &'b mut RenderPass<'a>,
     pub shadow: &'a BindGroup,
     pub oit: &'a BindGroup,
@@ -460,26 +457,22 @@ impl MeshPasses {
         let stride = (size_of::<MeshUniforms>() as u64).next_multiple_of(256);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grana.mesh.uniforms"),
-            size: stride * crate::table::SAMPLE_SLOTS as u64,
+            size: stride,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let uniform_groups = (0..crate::table::SAMPLE_SLOTS)
-            .map(|slot| {
-                device.create_bind_group(&BindGroupDescriptor {
-                    label: Some("grana.mesh.uniform.group"),
-                    layout: &uniform_layout,
-                    entries: &[BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &uniforms,
-                            offset: slot as u64 * stride,
-                            size: wgpu::BufferSize::new(size_of::<MeshUniforms>() as u64),
-                        }),
-                    }],
-                })
-            })
-            .collect();
+        let uniform_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.mesh.uniform.group"),
+            layout: &uniform_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &uniforms,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(size_of::<MeshUniforms>() as u64),
+                }),
+            }],
+        });
         Self {
             geometries: HashMap::new(),
             rows: HashMap::new(),
@@ -499,8 +492,7 @@ impl MeshPasses {
             pick_pipeline,
             shadow_pipeline,
             uniforms,
-            uniform_groups,
-            stride,
+            uniform_group,
         }
     }
 
@@ -653,7 +645,6 @@ impl MeshPasses {
         &mut self,
         transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
-        slot: usize,
         frame: &crate::frame::FrameData,
         shading: Shading,
     ) {
@@ -676,16 +667,11 @@ impl MeshPasses {
             projection: frame.projection,
             lens: frame.lens,
         };
-        transfer.buffer(
-            encoder,
-            &self.uniforms,
-            (slot % crate::table::SAMPLE_SLOTS) as u64 * self.stride,
-            bytemuck::bytes_of(&uniforms),
-        );
+        transfer.buffer(encoder, &self.uniforms, 0, bytemuck::bytes_of(&uniforms));
     }
 
-    pub(crate) fn uniform_group(&self, slot: usize) -> &BindGroup {
-        &self.uniform_groups[slot % crate::table::SAMPLE_SLOTS]
+    pub(crate) fn uniform_group(&self) -> &BindGroup {
+        &self.uniform_group
     }
 
     pub(crate) fn cull(
@@ -742,7 +728,6 @@ impl MeshPasses {
 
     pub(crate) fn draw_normal(
         &self,
-        slot: usize,
         encoder: &mut CommandEncoder,
         region: [u32; 4],
         normal: &crate::target::NormalTarget,
@@ -756,7 +741,7 @@ impl MeshPasses {
         });
         crate::target::viewport(&mut pass, region);
         pass.set_pipeline(&self.normal_pipeline);
-        pass.set_bind_group(0, self.uniform_group(slot), &[]);
+        pass.set_bind_group(0, self.uniform_group(), &[]);
         for (geometry, _) in &self.active {
             let geometry = &self.geometries[geometry];
             pass.set_bind_group(1, &geometry.object_group, &[]);
@@ -766,7 +751,6 @@ impl MeshPasses {
 
     pub(crate) fn draw_opaque(&self, opaque: Opaque<'_, '_>) {
         let Opaque {
-            slot,
             encoder,
             region,
             color,
@@ -782,7 +766,7 @@ impl MeshPasses {
         });
         crate::target::viewport(&mut pass, region);
         pass.set_pipeline(&self.opaque_pipeline);
-        pass.set_bind_group(0, self.uniform_group(slot), &[]);
+        pass.set_bind_group(0, self.uniform_group(), &[]);
         pass.set_bind_group(3, shadow, &[]);
         pass.set_bind_group(7, ao, &[]);
         for (geometry, rows) in &self.active {
@@ -790,12 +774,7 @@ impl MeshPasses {
         }
     }
 
-    pub(crate) fn draw_shadow(
-        &self,
-        slot: usize,
-        encoder: &mut CommandEncoder,
-        target: &TextureView,
-    ) {
+    pub(crate) fn draw_shadow(&self, encoder: &mut CommandEncoder, target: &TextureView) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("grana.mesh.shadow.pass"),
             color_attachments: &[],
@@ -803,7 +782,7 @@ impl MeshPasses {
             ..Default::default()
         });
         pass.set_pipeline(&self.shadow_pipeline);
-        pass.set_bind_group(0, self.uniform_group(slot), &[]);
+        pass.set_bind_group(0, self.uniform_group(), &[]);
         for (geometry, rows) in &self.active {
             self.shade(&mut pass, geometry, rows, SHADOW);
         }
@@ -819,7 +798,6 @@ impl MeshPasses {
 
     fn oit_layer<'a>(&'a self, pipeline: &RenderPipeline, translucent: Translucent<'a, '_>) {
         let Translucent {
-            slot,
             pass,
             shadow,
             oit,
@@ -830,7 +808,7 @@ impl MeshPasses {
             return;
         }
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, self.uniform_group(slot), &[]);
+        pass.set_bind_group(0, self.uniform_group(), &[]);
         pass.set_bind_group(3, shadow, &[]);
         pass.set_bind_group(4, oit, &[]);
         pass.set_bind_group(6, depth, &[]);
@@ -840,12 +818,12 @@ impl MeshPasses {
         }
     }
 
-    pub(crate) fn draw_pick<'a>(&'a self, slot: usize, pass: &mut RenderPass<'a>) {
+    pub(crate) fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>) {
         if self.active.is_empty() {
             return;
         }
         pass.set_pipeline(&self.pick_pipeline);
-        pass.set_bind_group(0, self.uniform_group(slot), &[]);
+        pass.set_bind_group(0, self.uniform_group(), &[]);
         for (geometry, rows) in &self.active {
             let geometry = &self.geometries[geometry];
             let rows = &self.rows[rows];

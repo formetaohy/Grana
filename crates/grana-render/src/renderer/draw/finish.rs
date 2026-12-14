@@ -14,7 +14,6 @@ pub(super) struct Stage<'a> {
     pub(super) sections: &'a Sections,
     pub(super) volume_pass: &'a VolumePass,
     pub(super) features: Features,
-    pub(super) slot: usize,
 }
 
 pub(super) fn encode(stage: Stage<'_>) {
@@ -29,7 +28,6 @@ pub(super) fn encode(stage: Stage<'_>) {
         sections,
         volume_pass,
         features,
-        slot,
     } = stage;
     let region = features.region;
     if features.slice {
@@ -43,7 +41,7 @@ pub(super) fn encode(stage: Stage<'_>) {
                 SliceFrame {
                     target: targets.color,
                     region,
-                    scene: table.group(slot),
+                    scene: table.group(),
                     level,
                     atlas,
                 },
@@ -64,10 +62,10 @@ pub(super) fn encode(stage: Stage<'_>) {
                 ..Default::default()
             });
             crate::target::viewport(&mut pass, region);
-            sections.draw(&mut pass, table.group(slot));
+            sections.draw(&mut pass, table.group());
         }
         if let Some(splats) = splats {
-            splats.draw_slice(encoder, targets, region, table.group(slot));
+            splats.draw_slice(encoder, targets, region, table.group());
         }
     }
     if features.translucent
@@ -78,7 +76,7 @@ pub(super) fn encode(stage: Stage<'_>) {
             encoder,
             target.scene.color(),
             region,
-            table.group(slot),
+            table.group(),
             oit.read_group(),
         );
     }

@@ -234,7 +234,48 @@ struct Filtered {
     revision: u64,
     content: Vec<Instance>,
     scenes: Vec<Instance>,
+    order: Vec<Run>,
     uploaded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Run {
+    Content { first: u32, end: u32 },
+    Scene { pane: usize, first: u32, end: u32 },
+}
+
+fn partition(material: &[Instance]) -> (Vec<Instance>, Vec<Instance>, Vec<Run>) {
+    let mut content: Vec<Instance> = Vec::new();
+    let mut scenes: Vec<Instance> = Vec::new();
+    let mut order: Vec<Run> = Vec::new();
+    for instance in material {
+        if instance.meta[0] == crate::paint::KIND_SCENE {
+            let pane = instance.meta[2] as usize;
+            let first = scenes.len() as u32;
+            scenes.push(*instance);
+            match order.last_mut() {
+                Some(Run::Scene {
+                    pane: held, end, ..
+                }) if *held == pane => *end = first + 1,
+                _ => order.push(Run::Scene {
+                    pane,
+                    first,
+                    end: first + 1,
+                }),
+            }
+        } else {
+            let first = content.len() as u32;
+            content.push(*instance);
+            match order.last_mut() {
+                Some(Run::Content { end, .. }) => *end = first + 1,
+                _ => order.push(Run::Content {
+                    first,
+                    end: first + 1,
+                }),
+            }
+        }
+    }
+    (content, scenes, order)
 }
 
 struct Canvas {
@@ -729,9 +770,12 @@ impl Renderer {
             })],
             ..Default::default()
         });
-        self.draw_scenes(&mut pass, scenes);
+        let (content, rest) = layers
+            .split_first()
+            .expect("the content layer heads the stack");
+        self.paint_content(&mut pass, scenes, content.0);
         pass.set_pipeline(&self.ui);
-        for (group, count) in layers {
+        for (group, count) in rest {
             if *count == 0 {
                 continue;
             }
@@ -764,15 +808,10 @@ impl Renderer {
             return;
         }
         self.filtered.revision = content.revision;
-        self.filtered.content.clear();
-        self.filtered.scenes.clear();
-        for instance in &content.material {
-            if instance.meta[0] == crate::paint::KIND_SCENE {
-                self.filtered.scenes.push(*instance);
-            } else {
-                self.filtered.content.push(*instance);
-            }
-        }
+        let (content_instances, scene_instances, order) = partition(&content.material);
+        self.filtered.content = content_instances;
+        self.filtered.scenes = scene_instances;
+        self.filtered.order = order;
         self.filtered.uploaded = false;
     }
 
@@ -824,27 +863,30 @@ impl Renderer {
         }
     }
 
-    fn draw_scenes<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, scenes: &[Option<&TextureView>]) {
-        if self.filtered.scenes.is_empty() {
-            return;
-        }
-        pass.set_pipeline(&self.scene);
-        let mut panes: Vec<(usize, u32, u32)> = Vec::new();
-        for (index, instance) in self.filtered.scenes.iter().enumerate() {
-            let pane = instance.meta[2] as usize;
-            match panes.last_mut() {
-                Some((held, _, end)) if *held == pane => *end = index as u32 + 1,
-                _ => panes.push((pane, index as u32, index as u32 + 1)),
+    fn paint_content<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        scenes: &[Option<&TextureView>],
+        content: &BindGroup,
+    ) {
+        for run in &self.filtered.order {
+            match *run {
+                Run::Content { first, end } => {
+                    pass.set_pipeline(&self.ui);
+                    pass.set_bind_group(0, content, &[]);
+                    pass.draw(0..6, first..end);
+                }
+                Run::Scene { pane, first, end } => {
+                    let view = scenes.get(pane).copied().flatten();
+                    let view_id = view.map_or(0, |view| view as *const TextureView as usize);
+                    let Some(group) = self.scene_groups.get(&(pane, view_id)) else {
+                        continue;
+                    };
+                    pass.set_pipeline(&self.scene);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.draw(0..6, first..end);
+                }
             }
-        }
-        for (pane, first, end) in panes {
-            let view = scenes.get(pane).copied().flatten();
-            let view_id = view.map_or(0, |view| view as *const TextureView as usize);
-            let Some(group) = self.scene_groups.get(&(pane, view_id)) else {
-                continue;
-            };
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..6, first..end);
         }
     }
 
@@ -869,7 +911,8 @@ impl Renderer {
         scissors: &[[u32; 4]],
         erase: bool,
     ) {
-        if !erase && layers.iter().all(|(_, count)| *count == 0) {
+        if !erase && layers.iter().all(|(_, count)| *count == 0) && self.filtered.scenes.is_empty()
+        {
             return;
         }
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -892,9 +935,12 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
             pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
-            self.draw_scenes(&mut pass, scenes);
+            let (content, rest) = layers
+                .split_first()
+                .expect("the content layer heads the stack");
+            self.paint_content(&mut pass, scenes, content.0);
             pass.set_pipeline(&self.ui);
-            for (group, count) in layers {
+            for (group, count) in rest {
                 if *count == 0 {
                     continue;
                 }
@@ -1163,4 +1209,63 @@ fn instance_pipeline(
         multiview_mask: None,
         cache: pipelines.cache(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn instance(kind: u32, pane: u32) -> Instance {
+        Instance {
+            rect: [0.0; 4],
+            corners: [0.0; 4],
+            color: [1.0; 4],
+            color2: [0.0; 4],
+            uv: [0.0; 4],
+            clip: [0.0; 4],
+            clip_corners: [0.0; 4],
+            meta: [kind, 0, pane, 0],
+            extra: [0.0; 4],
+        }
+    }
+
+    #[test]
+    fn partition_keeps_scene_runs_between_the_content_that_frames_them() {
+        let surface = crate::paint::KIND_SURFACE;
+        let scene = crate::paint::KIND_SCENE;
+        let material = [
+            instance(surface, 0),
+            instance(scene, 0),
+            instance(scene, 0),
+            instance(surface, 0),
+            instance(scene, 1),
+            instance(surface, 0),
+        ];
+        let (content, scenes, order) = partition(&material);
+        assert_eq!(
+            content.len(),
+            3,
+            "the backdrop and its successors stay content"
+        );
+        assert_eq!(scenes.len(), 3, "every pane quad stays a scene");
+        assert_eq!(
+            order,
+            [
+                Run::Content { first: 0, end: 1 },
+                Run::Scene {
+                    pane: 0,
+                    first: 0,
+                    end: 2
+                },
+                Run::Content { first: 1, end: 2 },
+                Run::Scene {
+                    pane: 1,
+                    first: 2,
+                    end: 3
+                },
+                Run::Content { first: 2, end: 3 },
+            ],
+            "a scene draws after the backdrop that precedes it and before what follows"
+        );
+    }
 }

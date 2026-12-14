@@ -9,7 +9,7 @@ pub(super) struct Accumulate<'a> {
     pub(super) temporal: &'a temporal::Resolve,
     pub(super) scene: &'a BindGroup,
     pub(super) target: &'a mut FrameTarget,
-    pub(super) slot: usize,
+    pub(super) region: [u32; 4],
     pub(super) valid: bool,
 }
 
@@ -22,7 +22,6 @@ pub(super) struct Present<'a> {
     pub(super) overlay: &'a mut Overlays,
     pub(super) overlays: &'a [Overlay<'a>],
     pub(super) surface: &'a TextureView,
-    pub(super) fade: Option<f32>,
     pub(super) region: [u32; 4],
     pub(super) exposure: f32,
     pub(super) transparent: bool,
@@ -36,16 +35,12 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         temporal: temporal_pass,
         scene,
         target,
-        slot,
+        region,
         valid,
     } = stage;
-    temporal_pass.write(transfer, encoder, slot, temporal::State { valid });
-    let group = target.temporal_bind(device, temporal_pass, slot);
-    let wavefront = target
-        .wavefront
-        .as_ref()
-        .expect("an accumulated frame holds its wavefront");
-    temporal_pass.encode(encoder, [scene, &group], wavefront);
+    temporal_pass.write(transfer, encoder, temporal::State { valid });
+    let group = target.temporal_bind(device, temporal_pass);
+    temporal_pass.encode(encoder, [scene, &group], region);
 }
 
 pub(super) fn present(stage: Present<'_>) {
@@ -58,7 +53,6 @@ pub(super) fn present(stage: Present<'_>) {
         overlay,
         overlays,
         surface,
-        fade,
         region,
         exposure,
         transparent,
@@ -73,15 +67,9 @@ pub(super) fn present(stage: Present<'_>) {
         encoder,
         exposure,
         transparent,
-        fade,
         coverage(region, target.size),
     );
-    if fade.is_some() {
-        let group = target.fade_group(device, pass);
-        pass.present(encoder, surface, group, region);
-    } else {
-        pass.present(encoder, surface, &target.present_group, region);
-    }
+    pass.present(encoder, surface, &target.present_group, region);
 }
 
 pub(super) fn coverage(region: [u32; 4], size: [u32; 2]) -> [f32; 4] {

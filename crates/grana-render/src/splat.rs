@@ -178,10 +178,6 @@ impl SplatLevel {
         &self.style
     }
 
-    pub(crate) fn styles(&self) -> &Arc<Vec<SplatStyle>> {
-        &self.style
-    }
-
     pub fn len(&self) -> usize {
         self.geometry.len()
     }

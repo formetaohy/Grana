@@ -115,18 +115,18 @@ impl NormalTarget {
 }
 
 pub(crate) struct Volume {
-    view: TextureView,
     group: BindGroup,
+    output: BindGroup,
     bytes: u64,
 }
 
 impl Volume {
-    pub(crate) fn new(device: &Device, layout: &BindGroupLayout, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &crate::layout::Layouts, size: [u32; 2]) -> Self {
         assert!(
             size[0] > 0 && size[1] > 0,
             "a volume target covers a positive surface"
         );
-        let texture = image(
+        let depth = image(
             device,
             "grana.volume.depth",
             size,
@@ -135,36 +135,64 @@ impl Volume {
                 | TextureUsages::STORAGE_BINDING
                 | TextureUsages::COPY_SRC,
         );
-        let view = view(&texture);
+        let colour = image(
+            device,
+            "grana.volume.colour",
+            size,
+            SCENE_FORMAT,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+        );
+        let depth_view = view(&depth);
+        let colour_view = view(&colour);
         let group = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.volume.group"),
-            layout,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
+            layout: &layouts.volume_read,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&colour_view),
+                },
+            ],
+        });
+        let output = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.volume.output.group"),
+            layout: &layouts.volume_output,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&colour_view),
+                },
+            ],
         });
         Self {
-            view,
             group,
+            output,
             bytes: Self::bytes_of(size),
         }
     }
 
     pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
-        bytes(VOLUME_DEPTH_FORMAT, size)
+        bytes(VOLUME_DEPTH_FORMAT, size) + bytes(SCENE_FORMAT, size)
     }
 
     pub(crate) fn bytes(&self) -> u64 {
         self.bytes
     }
 
-    pub(crate) fn depth(&self) -> &TextureView {
-        &self.view
-    }
-
     pub(crate) fn group(&self) -> &BindGroup {
         &self.group
+    }
+
+    pub(crate) fn output(&self) -> &BindGroup {
+        &self.output
     }
 }
 

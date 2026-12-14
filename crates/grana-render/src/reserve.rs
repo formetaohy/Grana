@@ -19,7 +19,6 @@ pub(crate) enum Charge {
     Occupancy,
     Shadow,
     Scene,
-    Lane,
     Support,
     Surface,
     Frames,
@@ -27,7 +26,7 @@ pub(crate) enum Charge {
 }
 
 impl Charge {
-    pub(crate) const COUNT: usize = 10;
+    pub(crate) const COUNT: usize = 9;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -297,7 +296,6 @@ fn dataset(pyramid: &Pyramid, slots: Slots, record_limit: usize, labels: usize) 
         Charge::Scene,
         table::bytes(labels, palette_entries(pyramid)),
     );
-    charges.set(Charge::Lane, 2 * crate::lane::SUPPORT_BYTES);
     charges
 }
 
@@ -306,9 +304,7 @@ fn per_slot(pyramid: &Pyramid, slot_bytes: u64) -> u64 {
 }
 
 fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
-    shadow::bytes()
-        + table::bytes(labels, palette_entries(pyramid))
-        + 2 * crate::lane::SUPPORT_BYTES
+    shadow::bytes() + table::bytes(labels, palette_entries(pyramid))
 }
 
 fn palette_entries(pyramid: &Pyramid) -> usize {

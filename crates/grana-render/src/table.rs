@@ -108,7 +108,7 @@ fn width_of(channel: &ChannelInfo) -> usize {
 
 pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
     let stride = (size_of::<FrameData>() as u64).next_multiple_of(256);
-    let frames = stride * SAMPLE_SLOTS as u64;
+    let frames = stride;
     let neutral = size_of::<NeutralData>() as u64;
     let rows = (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
     let palette = palette as u64 * size_of::<[f32; 4]>() as u64;
@@ -119,8 +119,6 @@ pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
 pub(crate) fn labels_bytes(capacity: usize) -> usize {
     capacity * size_of::<[f32; 2]>()
 }
-
-pub(crate) const SAMPLE_SLOTS: usize = 8;
 
 pub(crate) struct SceneTable {
     frame: Buffer,
@@ -135,8 +133,7 @@ pub(crate) struct SceneTable {
     coverage: Coverage,
     packs: [u32; 4],
     pack_channels: [[u32; 4]; PACK_LIMIT],
-    groups: Vec<BindGroup>,
-    stride: u64,
+    group: BindGroup,
     labels_capacity: usize,
 }
 
@@ -174,7 +171,7 @@ impl SceneTable {
         let stride = (size_of::<FrameData>() as u64).next_multiple_of(256);
         let frame = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grana.frame.uniforms"),
-            size: stride * SAMPLE_SLOTS as u64,
+            size: stride,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -189,22 +186,18 @@ impl SceneTable {
         let table = Table::with_capacity(device, "grana.channels", CHANNEL_LIMIT);
         let palette_table = Table::with_capacity(device, "grana.palette", palette);
         let labels_table = Table::with_capacity(device, "grana.labels", labels);
-        let groups = (0..SAMPLE_SLOTS)
-            .map(|slot| {
-                let binding = SceneBinding {
-                    frame: wgpu::BufferBinding {
-                        buffer: &frame,
-                        offset: slot as u64 * stride,
-                        size: wgpu::BufferSize::new(size_of::<FrameData>() as u64),
-                    },
-                    neutral: neutral.as_entire_binding(),
-                    channels: table.buffer().as_entire_binding(),
-                    palette: palette_table.buffer().as_entire_binding(),
-                    labels: labels_table.buffer().as_entire_binding(),
-                };
-                scene_group(device, layouts, &binding)
-            })
-            .collect();
+        let binding = SceneBinding {
+            frame: wgpu::BufferBinding {
+                buffer: &frame,
+                offset: 0,
+                size: wgpu::BufferSize::new(size_of::<FrameData>() as u64),
+            },
+            neutral: neutral.as_entire_binding(),
+            channels: table.buffer().as_entire_binding(),
+            palette: palette_table.buffer().as_entire_binding(),
+            labels: labels_table.buffer().as_entire_binding(),
+        };
+        let group = scene_group(device, layouts, &binding);
         Self {
             frame,
             channels: table,
@@ -218,14 +211,13 @@ impl SceneTable {
             coverage,
             packs: [0; 4],
             pack_channels: [[u32::MAX; 4]; PACK_LIMIT],
-            groups,
-            stride,
+            group,
             labels_capacity: labels,
         }
     }
 
-    pub(crate) fn group(&self, slot: usize) -> &BindGroup {
-        &self.groups[slot % SAMPLE_SLOTS]
+    pub(crate) fn group(&self) -> &BindGroup {
+        &self.group
     }
 
     pub(crate) fn bytes(&self) -> u64 {
@@ -324,15 +316,9 @@ impl SceneTable {
         &self,
         transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
-        slot: usize,
         frame: FrameData,
     ) {
-        transfer.buffer(
-            encoder,
-            &self.frame,
-            (slot % SAMPLE_SLOTS) as u64 * self.stride,
-            bytemuck::bytes_of(&frame),
-        );
+        transfer.buffer(encoder, &self.frame, 0, bytemuck::bytes_of(&frame));
     }
 
     fn build_palette(&mut self, index: usize, row: &ChannelRow) -> bool {

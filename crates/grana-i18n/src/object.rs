@@ -23,6 +23,8 @@ labels! {
     clear_objects => "Clear Objects" / "清空对象";
     hide_set => "Hide object set" / "隐藏对象集";
     show_set => "Show object set" / "显示对象集";
+    generate_surfaces => "Generate surfaces" / "生成表面";
+    surface_absent => "No surfaces on this frame" / "此帧没有表面";
     object_commands => "Object commands" / "对象命令";
     rename => "Rename" / "重命名";
     duplicate => "Duplicate" / "复制";

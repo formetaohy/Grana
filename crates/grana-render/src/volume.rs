@@ -28,16 +28,7 @@ const MARCH_CORE: &[Part] = &[
     Part::Fragment(crate::shader::OCCUPANCY),
     Part::Fragment(crate::shader::VOLUME_WALK),
     Part::Fragment(crate::shader::RAY),
-    Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
     Part::Fragment(crate::shader::MARCH),
-];
-
-const WAVEFRONT_PARTS: &[Part] = &[
-    Part::Fragment(crate::shader::SOBOL),
-    Part::Fragment(crate::shader::SCENE),
-    Part::Lod,
-    Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
-    Part::Fragment(crate::shader::WAVEFRONT),
 ];
 
 const SLICE_PARTS: &[Part] = &[
@@ -55,6 +46,8 @@ const SLICE_PARTS: &[Part] = &[
     Part::Fragment(crate::shader::SLICE),
 ];
 
+const MARCH_TILE: u32 = 8;
+
 pub(crate) const BLEND: BlendState = BlendState {
     color: BlendComponent {
         src_factor: BlendFactor::One,
@@ -69,8 +62,6 @@ pub(crate) const BLEND: BlendState = BlendState {
 };
 
 pub(crate) struct VolumePass {
-    fill: ComputePipeline,
-    invalidate: ComputePipeline,
     march: ComputePipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
@@ -83,9 +74,8 @@ pub(crate) struct MarchFrame<'a> {
     pub atlas: &'a BindGroup,
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
-    pub lane: &'a BindGroup,
-    pub wavefront: &'a crate::wavefront::Wavefront,
-    pub march: &'a BindGroup,
+    pub output: &'a BindGroup,
+    pub region: [u32; 4],
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -94,7 +84,6 @@ pub(crate) struct PickFrame<'a> {
     pub atlas: &'a BindGroup,
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
-    pub lane: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -103,7 +92,6 @@ pub(crate) struct CompositeFrame<'a> {
     pub scene: &'a BindGroup,
     pub volume: &'a BindGroup,
     pub oit: &'a BindGroup,
-    pub lane: &'a BindGroup,
 }
 
 pub(crate) struct SliceFrame<'a> {
@@ -116,20 +104,6 @@ pub(crate) struct SliceFrame<'a> {
 
 impl VolumePass {
     pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
-        let wavefront_module =
-            crate::shader::module(device, "grana.volume.wavefront", WAVEFRONT_PARTS);
-        let wavefront_pipeline = |entry: &'static str| {
-            device.create_compute_pipeline(&ComputePipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&layouts.volume_wavefront),
-                module: &wavefront_module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                cache: pipelines.cache(),
-            })
-        };
-        let fill = wavefront_pipeline("wavefront_fill");
-        let invalidate = wavefront_pipeline("wavefront_invalidate");
         let mut march_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
         march_parts.extend_from_slice(MARCH_CORE);
         march_parts.extend_from_slice(&[Part::Raw(crate::shader::MARCH_COMPUTE)]);
@@ -159,11 +133,9 @@ impl VolumePass {
                     Part::Fragment(crate::shader::SCENE),
                     Part::Fragment(crate::shader::COLOR),
                     Part::Fragment(crate::shader::PROJECT),
-                    Part::Fragment(crate::shader::LANE),
                     Part::Fragment(crate::shader::OIT_KEY),
                     Part::Fragment(crate::shader::OIT_LAYERS),
                     Part::Lod,
-                    Part::Fragment(crate::shader::WAVEFRONT_CONTROL),
                     Part::Fragment(crate::shader::VOLUME),
                 ],
                 targets: &[(SCENE_FORMAT, Some(BLEND))],
@@ -202,53 +174,11 @@ impl VolumePass {
             },
         );
         Self {
-            fill,
-            invalidate,
             march,
             composite,
             slice,
             pick,
         }
-    }
-
-    pub(crate) fn invalidate(
-        &self,
-        encoder: &mut CommandEncoder,
-        scene: &BindGroup,
-        control: &BindGroup,
-        reset: &BindGroup,
-        wavefront: &crate::wavefront::Wavefront,
-    ) {
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-            label: Some("grana.wavefront.invalidate.pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.invalidate);
-        pass.set_bind_group(0, scene, &[]);
-        pass.set_bind_group(1, control, &[]);
-        pass.set_bind_group(2, reset, &[]);
-        pass.dispatch_workgroups(wavefront.tile_groups(), 1, 1);
-    }
-
-    pub(crate) fn fill(
-        &self,
-        encoder: &mut CommandEncoder,
-        scene: &BindGroup,
-        control: &BindGroup,
-        reset: &BindGroup,
-        wavefront: &crate::wavefront::Wavefront,
-    ) {
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-            label: Some("grana.wavefront.fill.pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.fill);
-        pass.set_bind_group(0, scene, &[]);
-        pass.set_bind_group(1, control, &[]);
-        pass.set_bind_group(2, reset, &[]);
-        pass.dispatch_workgroups(1, 1, 1);
-        drop(pass);
-        wavefront.publish(encoder);
     }
 
     pub(crate) fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
@@ -262,9 +192,12 @@ impl VolumePass {
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
-        pass.set_bind_group(5, frame.lane, &[]);
-        pass.set_bind_group(6, frame.march, &[]);
-        pass.dispatch_workgroups_indirect(frame.wavefront.indirect(), 0);
+        pass.set_bind_group(5, frame.output, &[]);
+        pass.dispatch_workgroups(
+            frame.region[2].div_ceil(MARCH_TILE),
+            frame.region[3].div_ceil(MARCH_TILE),
+            1,
+        );
     }
 
     pub(crate) fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {
@@ -274,7 +207,6 @@ impl VolumePass {
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
-        pass.set_bind_group(5, frame.lane, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -289,7 +221,6 @@ impl VolumePass {
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.volume, &[]);
         pass.set_bind_group(4, frame.oit, &[]);
-        pass.set_bind_group(5, frame.lane, &[]);
         pass.draw(0..3, 0..1);
     }
 

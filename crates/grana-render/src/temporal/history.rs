@@ -1,4 +1,4 @@
-use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, Texture, TextureUsages, TextureView};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, TextureUsages, TextureView};
 
 use crate::target::{SCENE_FORMAT, image, view};
 
@@ -11,8 +11,7 @@ pub(crate) const RESOLVED_BYTES: u64 = 8;
 pub(crate) struct History {
     mean: Buffer,
     counts: Buffer,
-    resolved: Texture,
-    resolved_view: TextureView,
+    resolved: TextureView,
     size: [u32; 2],
 }
 
@@ -44,12 +43,10 @@ impl History {
                 | TextureUsages::STORAGE_BINDING
                 | TextureUsages::COPY_SRC,
         );
-        let resolved_view = view(&resolved);
         Self {
             mean,
             counts,
-            resolved,
-            resolved_view,
+            resolved: view(&resolved),
             size,
         }
     }
@@ -71,10 +68,6 @@ impl History {
     }
 
     pub(crate) fn resolved(&self) -> &TextureView {
-        &self.resolved_view
-    }
-
-    pub(crate) fn resolved_texture(&self) -> &Texture {
         &self.resolved
     }
 }

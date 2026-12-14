@@ -20,7 +20,6 @@ mod oit_resolve;
 mod overlay;
 mod sobol;
 
-mod lane;
 mod pick;
 mod planner;
 mod present;
@@ -39,7 +38,6 @@ mod table;
 mod target;
 mod temporal;
 mod volume;
-mod wavefront;
 mod window;
 
 pub use budget::{Demand, FrameBudget, splat_budget};
@@ -48,7 +46,6 @@ pub use image::{
     Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
 };
 pub use label::{LABEL_LIMIT, Label, Labels, label_span};
-pub use lane::RAY_SLOTS;
 pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::{Phase, Profile};
@@ -64,45 +61,3 @@ pub use splat::{
     SPLAT_LEVELS, Splat, SplatChunk, SplatGeometry, SplatLevel, SplatStyle, Splats, splat_bytes,
 };
 pub use statistics::Statistics;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SampledLevel {
-    pub(crate) demanded: u32,
-    pub(crate) touched: u32,
-    pub(crate) overlap: u32,
-    pub(crate) fallback: u32,
-}
-
-impl SampledLevel {
-    pub fn demanded(&self) -> u32 {
-        self.demanded
-    }
-
-    pub fn touched(&self) -> u32 {
-        self.touched
-    }
-
-    pub fn overlap(&self) -> u32 {
-        self.overlap
-    }
-
-    pub fn fallback(&self) -> u32 {
-        self.fallback
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Sampled {
-    pub(crate) levels: Vec<SampledLevel>,
-    pub(crate) total: SampledLevel,
-}
-
-impl Sampled {
-    pub fn levels(&self) -> &[SampledLevel] {
-        &self.levels
-    }
-
-    pub fn total(&self) -> &SampledLevel {
-        &self.total
-    }
-}

@@ -1,12 +1,10 @@
 mod allocate;
 mod draw;
-mod invalidation;
 mod plan;
 mod render;
 pub(crate) mod residency;
 mod resolve;
 mod resources;
-mod restyle;
 mod signature;
 mod timing;
 mod view;
@@ -57,22 +55,13 @@ use grana_volume::{CHANNEL_LIMIT, PACK};
 
 const DUMMY_VOXEL: [u16; PACK] = [0; PACK];
 
-const FADE_DRAWS: f32 = 10.0;
-
 const INTERACTIVE_SAMPLES: u32 = 64;
 
 const CAPTURE_SAMPLES: u32 = 256;
 
-const REPRODUCIBLE_BATCH: u32 = 8;
-
 const PICK_LIFETIME: u64 = 2;
 
 const UNIT: f32 = 65535.0;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Fade {
-    pub(super) weight: f32,
-}
 
 #[derive(Default)]
 pub(super) struct PickState {
@@ -108,7 +97,6 @@ pub struct FrameInfo {
     pub awaiting: bool,
     pub truncated: bool,
     pub starved: bool,
-    pub fading: bool,
     pub composed: bool,
     pub submissions: u64,
     pub stamp: u64,
@@ -122,7 +110,6 @@ impl FrameInfo {
     pub fn stable(self) -> bool {
         self.drawn
             && self.settled
-            && !self.fading
             && !self.awaiting
             && !self.starved
             && self.view.resident >= self.view.demand
@@ -253,19 +240,8 @@ impl Delivery {
         }
     }
 
-    pub fn quantum(self) -> u32 {
-        match self.reproducible {
-            true => REPRODUCIBLE_BATCH,
-            false => 1,
-        }
-    }
-
     pub fn awaits(self) -> bool {
         self.awaits
-    }
-
-    pub(crate) fn assures(self) -> bool {
-        !self.prefetch
     }
 
     pub(crate) fn prefetches(self) -> bool {
@@ -409,7 +385,6 @@ pub struct Renderer {
     demand: budget::Demand,
     residence: Residence,
     layers: u64,
-    rays: u64,
     delivery: Delivery,
     transparent: bool,
     transparency: Option<(u64, bool)>,
@@ -427,7 +402,6 @@ pub struct Renderer {
     temporal: temporal::Resolve,
     current: SlotId,
     declared: HashSet<SlotId>,
-    fades: HashMap<SlotId, Option<Fade>>,
     sections: Sections,
     sliced: HashMap<SlotId, bool>,
     overlay: Overlays,
@@ -449,7 +423,6 @@ pub struct Renderer {
     transfer: grana_gpu::Transfer,
     transferred: grana_gpu::Counters,
     cadence: Cadence,
-    invalidations: invalidation::Invalidations,
     claim: Claim,
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
@@ -519,7 +492,6 @@ impl Renderer {
             demand: budget::Demand::full(),
             residence: Residence::new(),
             layers: crate::fragment::LAYER_MIN,
-            rays: crate::lane::RAY_SLOTS,
             delivery: Delivery::IMMEDIATE,
             transparent: false,
             transparency: None,
@@ -537,7 +509,6 @@ impl Renderer {
             temporal,
             current: SlotId::PRIMARY,
             declared: HashSet::from([SlotId::PRIMARY]),
-            fades: HashMap::new(),
             sections,
             sliced: HashMap::new(),
             overlay,
@@ -559,7 +530,6 @@ impl Renderer {
             transfer: grana_gpu::Transfer::new(device),
             transferred: grana_gpu::Counters::default(),
             cadence: Cadence::default(),
-            invalidations: invalidation::Invalidations::new(),
             claim: dummy_claim,
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
@@ -585,7 +555,6 @@ impl Renderer {
         if let Some(target) = self.targets.take_out(slot) {
             drop(target);
         }
-        self.fades.remove(&slot);
         self.sliced.remove(&slot);
         self.viewports.remove(&slot);
         self.regions.remove(&slot);
@@ -594,12 +563,6 @@ impl Renderer {
         self.stamps.remove(&slot);
         self.times.remove(&slot);
         self.residence.drop_slot(slot);
-    }
-
-    fn clear_fade(&mut self) {
-        if let Some(fade) = self.fades.get_mut(&self.current) {
-            *fade = None;
-        }
     }
 
     fn info(&self) -> FrameInfo {
@@ -698,7 +661,6 @@ impl Renderer {
                     frame.demand,
                     false,
                     crate::fragment::LAYER_MIN,
-                    crate::lane::RAY_SLOTS,
                 )
                 .bytes(),
                 splats: budget::splat_reservation(total, frame.demand),
@@ -730,14 +692,9 @@ impl Renderer {
         );
         self.demand = frame.demand;
         let labels = self.labels_capacity(pyramid);
-        let frames = budget::Manifest::of(
-            frame.size,
-            frame.demand,
-            false,
-            crate::fragment::LAYER_MIN,
-            crate::lane::RAY_SLOTS,
-        )
-        .bytes();
+        let frames =
+            budget::Manifest::of(frame.size, frame.demand, false, crate::fragment::LAYER_MIN)
+                .bytes();
         let least = reserve::Plan::of(
             pyramid,
             reserve::Allocation::Export {
@@ -764,7 +721,6 @@ impl Renderer {
         self.reclaim = false;
         self.degraded = None;
         self.layers = crate::fragment::LAYER_MIN;
-        self.rays = crate::lane::RAY_SLOTS;
         self.frames = frames;
         let installed = self.install(
             device,
@@ -995,7 +951,6 @@ impl Renderer {
                 self.targets.clear();
                 self.meshes = None;
                 self.sections.clear();
-                self.invalidations.clear();
             }
             Reset::Residency(_) => return Ok(installed),
         }
@@ -1007,7 +962,6 @@ impl Renderer {
             pick.readback = None;
             pick.pending = false;
         }
-        self.fades.clear();
         self.infos.clear();
         self.stamps.clear();
         Ok(installed)
@@ -1056,9 +1010,7 @@ impl Renderer {
             }
             held += match self.targets.current(*slot) {
                 Some(target) => target.bytes(),
-                None => {
-                    budget::Manifest::of(size, self.demand, slice, self.layers, self.rays).bytes()
-                }
+                None => budget::Manifest::of(size, self.demand, slice, self.layers).bytes(),
             };
         }
         let split = budget::split(budget::Limits {
@@ -1074,7 +1026,6 @@ impl Renderer {
         })?;
         self.frames = split.frames;
         self.layers = split.layers;
-        self.rays = split.rays;
         self.settle()?;
         if split
             .residency
@@ -1155,9 +1106,6 @@ impl Renderer {
 
     fn restart_all(&mut self) {
         self.targets.restart_all();
-        for fade in self.fades.values_mut() {
-            *fade = None;
-        }
         self.infos.clear();
         self.stamps.clear();
     }
@@ -1175,9 +1123,6 @@ impl Renderer {
     }
 
     pub fn set_exporting(&mut self, exporting: bool) {
-        if self.exporting != exporting {
-            self.clear_fade();
-        }
         self.exporting = exporting;
         if !exporting {
             self.export_level = None;
@@ -1189,16 +1134,10 @@ impl Renderer {
             self.exporting,
             "an export names the truncation floor it draws while it is exporting"
         );
-        if self.export_level != Some(floor) {
-            self.clear_fade();
-        }
         self.export_level = Some(floor);
     }
 
     pub fn set_level_pin(&mut self, pin: Option<usize>) {
-        if self.pin != pin {
-            self.clear_fade();
-        }
         self.pin = pin;
     }
 
@@ -1248,7 +1187,6 @@ impl Renderer {
         })?;
         self.frames = split.frames;
         self.layers = split.layers;
-        self.rays = split.rays;
         self.install(
             device,
             pyramid,
@@ -1372,7 +1310,6 @@ impl Renderer {
         };
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
-        self.invalidations.retire(self.declared.iter().copied());
         debug_assert!(
             self.targets.bytes() <= self.frames.max(1),
             "the frame charge covers the frame targets the renderer holds: {} > {}",
@@ -1417,12 +1354,7 @@ impl Renderer {
         let Some(resources) = self.resources.as_mut() else {
             return;
         };
-        let mut events = Vec::new();
-        let uploaded =
-            resources.upload(bricks, &mut self.transfer, &mut self.residence, &mut events);
-        for event in events {
-            self.invalidations.push(event);
-        }
+        let uploaded = resources.upload(bricks, &mut self.transfer, &mut self.residence);
         self.uploads += uploaded.written as u64;
         self.rewritten += uploaded.rewritten as u64;
         self.churned += uploaded.churned as u64;
@@ -1591,12 +1523,7 @@ impl Renderer {
         else {
             return false;
         };
-        let group = resources.scene.group(0);
-        let lane = self
-            .targets
-            .current(slot)
-            .and_then(|target| target.lane.as_ref())
-            .map_or_else(|| resources.lane_dummy.clone(), crate::lane::Lanes::write);
+        let group = resources.scene.group();
         let Self {
             meshes,
             splats,
@@ -1728,16 +1655,15 @@ impl Renderer {
             volume_pass.pick(
                 &mut pass,
                 crate::volume::PickFrame {
-                    scene: resources.scene.group(0),
+                    scene: resources.scene.group(),
                     level: &resources.level_group,
                     atlas: resources.atlas.group(),
                     object: objects,
                     occupancy: &resources.occupancy_group,
-                    lane: &lane,
                 },
             );
             if let Some(meshes) = meshes.as_ref() {
-                meshes.draw_pick(0, &mut pass);
+                meshes.draw_pick(&mut pass);
             }
             if let Some(splats) = splats.as_ref() {
                 splats.draw_pick(&mut pass, group);
@@ -1827,7 +1753,6 @@ impl Renderer {
             &mut encoder,
             exposure,
             transparent,
-            None,
             resolve::coverage(region, target.size),
         );
         self.present
@@ -1866,32 +1791,6 @@ impl Renderer {
         let (counters, _) = self.transfer.submit(encoder, queue);
         self.transferred += counters;
         Ok(())
-    }
-
-    pub fn sampled(&mut self, device: &Device, queue: &Queue) -> Result<crate::Sampled, String> {
-        let resources = self
-            .resources
-            .as_ref()
-            .ok_or_else(|| "the renderer holds no dataset resources".to_string())?;
-        let records = resources.arena.records();
-        let bytes = crate::brick::sample_size(records);
-        let padded = bytes.div_ceil(256) * 256;
-        let mut readback = Readback::new(device, "grana.brick.samples.readback", padded, 1);
-        let slot = readback
-            .reserve()
-            .ok_or_else(|| "the brick sample readback ring stalled".to_string())?;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.brick.samples.copy"),
-        });
-        readback.stage(&mut encoder, slot, 0, resources.arena.samples(), bytes);
-        let submitted = queue.submit([encoder.finish()]);
-        readback.submitted(submitted);
-        readback.register();
-        let mapped = readback
-            .take_with(device, Poll::Await, |_, view| view.to_vec())?
-            .ok_or_else(|| "the awaited readback did not resolve".to_string())?;
-        let counts = bytemuck::cast_slice::<u8, u32>(&mapped[..bytes as usize]).to_vec();
-        Ok(self.residence.sampled(resources.arena.first(), &counts))
     }
 
     pub fn picture<R>(

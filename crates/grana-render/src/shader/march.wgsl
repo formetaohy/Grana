@@ -2,23 +2,15 @@ const NO_ROW: u32 = 0xffffffffu;
 
 const PICK_LABEL: u32 = 3u;
 
-const MARCH_STARTED: u32 = 1u;
-const MARCH_DONE: u32 = 2u;
-const MARCH_PROVEN: u32 = 4u;
-
 struct March {
     depth: f32,
     row: u32,
-    traversed: bool,
-    proven: bool,
 }
 
 struct PickOutput {
     @location(0) identity: vec2<u32>,
     @builtin(frag_depth) depth: f32,
 }
-
-@group(5) @binding(0) var<storage, read_write> lane_records: array<vec4<f32>>;
 
 var<private> lane_state: array<vec4<f32>, CHANNEL_LIMIT>;
 
@@ -39,15 +31,18 @@ fn lanes_shaded() -> bool {
     return shaded;
 }
 
-fn store_lanes(pixel: vec2<i32>, ray: u32) {
-    let stride = lane_stride();
-    let base = (pixel_slot(pixel) * ray_slots() + ray) * stride;
-    for (var channel = 0u; channel < stride; channel += 1u) {
+fn compose_lanes() -> vec4<f32> {
+    var colour = vec3<f32>(0.0);
+    var held = 1.0;
+    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
         if (!channel_active(channel)) {
             continue;
         }
-        lane_records[base + channel] = lane_state[channel];
+        let lane = resolve_lane(channel, lane_state[channel]);
+        colour += held * lane.rgb;
+        held *= 1.0 - clamp(lane.a, 0.0, 1.0);
     }
+    return vec4<f32>(colour, 1.0 - held);
 }
 
 fn corner_value(corner: vec4<f32>, channel: u32, component: u32, categorical: bool) -> f32 {
@@ -387,13 +382,11 @@ fn march_step_at(
     cursor: f32,
     stride: f32,
     edge: ptr<function, f32>,
-    proven: ptr<function, bool>,
     begin: f32,
 ) {
     let voxel = walk_voxel(walk, cursor);
     let advance = max(min(cursor + 0.5 * stride, 1.0e20) - (*edge), 1.0e-6);
     (*edge) = (*edge) + advance;
-    (*proven) = false;
     let position = origin + direction * cursor;
     var grew = false;
     var nearest = walk.exit;
@@ -462,51 +455,41 @@ fn march_step_at(
     }
 }
 
-fn march_span(
-    march: ptr<function, March>,
-    ray: VoxelRay,
-    pixel: vec2<i32>,
-    origin: vec3<f32>,
-    direction: vec3<f32>,
-    begin: f32,
-    finish: f32,
-    budget: u32,
-    spent: ptr<function, u32>,
-    cursor: ptr<function, f32>,
-    edge: ptr<function, f32>,
-    proven: ptr<function, bool>,
-) {
-    var walk = walk_open(ray, pixel, direction, (*cursor), finish);
+fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
+    var march: March;
+    march.depth = UNREACHED_DEPTH;
+    march.row = NO_ROW;
+    let begin = resolution.start;
+    let finish = resolution.exit;
+    if (finish <= begin) {
+        return march;
+    }
+    let ray = voxel_ray(resolution.origin, resolution.direction);
+    var walk = walk_open(ray, resolution.direction, begin, finish);
+    var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
+    var edge = begin;
     var held = 0xffffffffu;
     var occupied = true;
     var iterations = 0u;
     loop {
-        if (iterations >= budget || (*spent) >= frame.bounds.w) {
-            break;
-        }
-        if ((*cursor) >= finish || !inside_volume(walk_voxel(walk, (*cursor)))) {
+        if (iterations >= frame.march_bound.x) {
             break;
         }
         iterations += 1u;
-        var charge = 1u;
-        if ((*cursor) >= walk.exit) {
-            walk = walk_open(ray, pixel, direction, (*cursor), finish);
+        if (cursor >= finish || !inside_volume(walk_voxel(walk, cursor))) {
+            break;
+        }
+        if (cursor >= walk.exit) {
+            walk = walk_open(ray, resolution.direction, cursor, finish);
             held = 0xffffffffu;
             occupied = true;
-            (*spent) = (*spent) + charge;
             continue;
         }
         if (walk.spot.kind != SPOT_DATA || !occupied_brick(walk.spot)) {
-            if (walk.spot.kind == SPOT_NONE) {
-                (*proven) = false;
-            }
-            let jumped = walk.exit - (*cursor);
-            charge = max(charge, u32(ceil(jumped / max(walk.stride, 1.0e-6))));
-            (*cursor) = walk.exit;
-            (*spent) = (*spent) + charge;
+            cursor = walk.exit;
             continue;
         }
-        let voxel = walk_voxel(walk, (*cursor));
+        let voxel = walk_voxel(walk, cursor);
         let local = spot_local(walk.spot, voxel);
         let cell = cell_index(cell_coord(local));
         if (cell != held) {
@@ -515,137 +498,23 @@ fn march_span(
         }
         if (!occupied) {
             let span = cell_span(walk.spot, voxel, walk.ray.rate);
-            if (walk.stride > span) {
-                (*proven) = false;
-            }
-            let jumped = min(max(span, walk.stride), walk.exit - (*cursor));
-            charge = max(charge, u32(ceil(jumped / max(walk.stride, 1.0e-6))));
-            (*cursor) = (*cursor) + jumped;
-            (*spent) = (*spent) + charge;
+            cursor = cursor + min(max(span, walk.stride), walk.exit - cursor);
             continue;
         }
-        march_step_at(march, origin, direction, walk, (*cursor), walk.stride, edge, proven, begin);
-        (*cursor) = (*cursor) + walk.stride;
-        (*spent) = (*spent) + charge;
+        march_step_at(
+            &march,
+            resolution.origin,
+            resolution.direction,
+            walk,
+            cursor,
+            walk.stride,
+            &edge,
+            begin,
+        );
+        cursor = cursor + walk.stride;
         if (lanes_shaded()) {
             break;
         }
-    }
-}
-
-fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
-    var march: March;
-    march.depth = UNREACHED_DEPTH;
-    march.row = NO_ROW;
-    march.traversed = false;
-    march.proven = false;
-    let begin = resolution.start;
-    let finish = resolution.exit;
-    if (finish <= begin) {
-        march.traversed = true;
-        march.proven = true;
-        return march;
-    }
-    let ray = voxel_ray(resolution.origin, resolution.direction);
-    var walk = walk_open(ray, pixel, resolution.direction, begin, finish);
-    var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
-    var edge = begin;
-    var proven = true;
-    var spent = 0u;
-    march_span(
-        &march,
-        ray,
-        pixel,
-        resolution.origin,
-        resolution.direction,
-        begin,
-        finish,
-        frame.bounds.y,
-        &spent,
-        &cursor,
-        &edge,
-        &proven,
-    );
-    march.traversed = spent < frame.bounds.w;
-    march.proven = proven && march.traversed;
-    return march;
-}
-
-fn march_segment(
-    pixel: vec2<i32>,
-    resolution: Resolution,
-    epoch: u32,
-    state: ptr<function, MarchState>,
-) -> March {
-    var march: March;
-    if (((*state).flags & MARCH_STARTED) == 0u) {
-        march.depth = UNREACHED_DEPTH;
-        march.row = NO_ROW;
-    } else {
-        march.depth = (*state).depth;
-        march.row = (*state).row;
-    }
-    march.traversed = false;
-    march.proven = false;
-    let begin = resolution.start;
-    let finish = resolution.exit;
-    if (finish <= begin) {
-        (*state).cursor = finish;
-        (*state).edge = finish;
-        (*state).depth = march.depth;
-        (*state).row = march.row;
-        (*state).proven = 1u;
-        (*state).flags = MARCH_STARTED | MARCH_DONE | MARCH_PROVEN;
-        march.traversed = true;
-        march.proven = true;
-        return march;
-    }
-    let ray = voxel_ray(resolution.origin, resolution.direction);
-    if (((*state).flags & MARCH_STARTED) == 0u) {
-        let phase = sample_phase_at(epoch, pixel);
-        let seeded = walk_open(ray, pixel, resolution.direction, begin, finish);
-        (*state).cursor = begin + clamp(phase, 0.0, 1.0) * seeded.stride;
-        (*state).edge = begin;
-        (*state).spent = 0u;
-        (*state).proven = 1u;
-        (*state).depth = UNREACHED_DEPTH;
-        (*state).row = NO_ROW;
-        (*state).flags = MARCH_STARTED;
-        march.depth = UNREACHED_DEPTH;
-        march.row = NO_ROW;
-    }
-    var cursor = (*state).cursor;
-    var edge = (*state).edge;
-    var spent = (*state).spent;
-    var proven = (*state).proven != 0u;
-    march_span(
-        &march,
-        ray,
-        pixel,
-        resolution.origin,
-        resolution.direction,
-        begin,
-        finish,
-        frame.bounds.x,
-        &spent,
-        &cursor,
-        &edge,
-        &proven,
-    );
-    let finished = cursor >= finish
-        || !inside_volume(voxel_at(ray, cursor))
-        || spent >= frame.bounds.w
-        || lanes_shaded();
-    (*state).cursor = cursor;
-    (*state).edge = edge;
-    (*state).spent = spent;
-    (*state).proven = select(0u, 1u, proven);
-    (*state).depth = march.depth;
-    (*state).row = march.row;
-    march.traversed = spent < frame.bounds.w;
-    march.proven = proven && march.traversed;
-    if (finished) {
-        (*state).flags = (*state).flags | MARCH_DONE | select(0u, MARCH_PROVEN, march.proven);
     }
     return march;
 }

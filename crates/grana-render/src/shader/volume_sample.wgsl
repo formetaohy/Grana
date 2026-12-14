@@ -1,5 +1,4 @@
 @group(1) @binding(0) var<storage, read> bricks: array<BrickRecord>;
-@group(1) @binding(1) var<storage, read_write> brick_samples: array<atomic<u32>>;
 @group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, PACK_LIMIT>;
 @group(2) @binding(1) var atlas_sampler: sampler;
 
@@ -79,14 +78,7 @@ fn volume_spot(voxel: vec3<f32>, floor: u32) -> Spot {
     if (spot.kind == SPOT_NONE) {
         return spot_data(0u, voxel);
     }
-    sampled_count(spot.hit);
     return spot;
-}
-
-fn sampled_count(hit: u32) {
-    if (hit != NO_SLOT && frame.window.z != 0u) {
-        atomicAdd(&brick_samples[hit], 1u);
-    }
 }
 
 fn spot_local(spot: Spot, voxel: vec3<f32>) -> vec3<f32> {

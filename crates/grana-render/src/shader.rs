@@ -47,8 +47,6 @@ pub(crate) const TEMPORAL: &str = include_str!("shader/temporal.wgsl");
 pub(crate) const VOLUME: &str = include_str!("shader/volume.wgsl");
 pub(crate) const VOLUME_SAMPLE: &str = include_str!("shader/volume_sample.wgsl");
 pub(crate) const VOLUME_WALK: &str = include_str!("shader/volume_walk.wgsl");
-pub(crate) const WAVEFRONT: &str = include_str!("shader/wavefront.wgsl");
-pub(crate) const WAVEFRONT_CONTROL: &str = include_str!("shader/wavefront_control.wgsl");
 
 #[derive(Clone, Copy)]
 pub(crate) enum Part<'a> {

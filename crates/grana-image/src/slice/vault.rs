@@ -1,6 +1,6 @@
+use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::Arc;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use grana_store::{Pages, Pool};
 use grana_volume::{Extent, Pyramid, VoxelData};
@@ -11,7 +11,7 @@ use crate::read::Read;
 use crate::reader::Reader;
 use crate::region;
 use crate::slice::store::{Shape, Store};
-use crate::slice::{Key, Plane, mip};
+use crate::slice::{Key, Plane, mip, mix};
 
 enum Control {
     Interrupted,
@@ -22,6 +22,7 @@ pub(crate) struct Vault {
     reader: Reader,
     identity: Arc<crate::identity::IdentityCell>,
     store: Option<Store>,
+    stamps: StampMemo,
 }
 
 impl Vault {
@@ -34,6 +35,7 @@ impl Vault {
             reader,
             identity,
             store,
+            stamps: StampMemo::default(),
         }
     }
 
@@ -249,7 +251,58 @@ impl Vault {
         let extent = pyramid.level(source).extent();
         let start = z.start.saturating_mul(factor);
         let end = z.end.saturating_mul(factor).min(extent.z());
-        self.reader.stamp(source, time, channel, start..end)
+        let mut fold = None;
+        for plane in start..end {
+            let key = (
+                u32::try_from(source).expect("a pyramid holds fewer than 4G levels"),
+                time,
+                u32::try_from(channel).expect("a pyramid holds fewer than 4G channels"),
+                plane,
+            );
+            let stamp = self.stamps.plane(key, || {
+                self.reader.stamp(source, time, channel, plane..plane + 1)
+            })?;
+            let Some(stamp) = stamp else {
+                return Ok(None);
+            };
+            fold = Some(match fold {
+                None => stamp,
+                Some(held) => mix(held, &stamp.to_le_bytes()),
+            });
+        }
+        Ok(fold)
+    }
+}
+
+#[derive(Default)]
+struct StampMemo {
+    held: Mutex<HashMap<(u32, u32, u32, u32), u64>>,
+}
+
+impl StampMemo {
+    fn plane(
+        &self,
+        key: (u32, u32, u32, u32),
+        probe: impl FnOnce() -> Result<Option<u64>, Error>,
+    ) -> Result<Option<u64>, Error> {
+        let held = {
+            let memo = self
+                .held
+                .lock()
+                .expect("the stamp memo lock was poisoned by a panicked holder");
+            memo.get(&key).copied()
+        };
+        if let Some(stamp) = held {
+            return Ok(Some(stamp));
+        }
+        let stamp = probe()?;
+        if let Some(stamp) = stamp {
+            self.held
+                .lock()
+                .expect("the stamp memo lock was poisoned by a panicked holder")
+                .insert(key, stamp);
+        }
+        Ok(stamp)
     }
 }
 
@@ -337,4 +390,69 @@ fn clip(ranges: &[Range<u32>; 3], extent: Extent) -> [Range<u32>; 3] {
         let end = ranges[axis].end.min(limits[axis]);
         start..end
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::StampMemo;
+    use crate::Error;
+
+    #[test]
+    fn a_probed_plane_stamp_is_reused_within_the_session() {
+        let probes = AtomicUsize::new(0);
+        let memo = StampMemo::default();
+        let key = (0, 0, 0, 7);
+        for _ in 0..3 {
+            let stamp = memo
+                .plane(key, || {
+                    probes.fetch_add(1, Ordering::Relaxed);
+                    Ok(Some(41))
+                })
+                .expect("a present plane carries a stamp");
+            assert_eq!(stamp, Some(41));
+        }
+        assert_eq!(
+            probes.load(Ordering::Relaxed),
+            1,
+            "one probe serves every derived level over the plane"
+        );
+    }
+
+    #[test]
+    fn an_unstampable_plane_is_probed_again() {
+        let probes = AtomicUsize::new(0);
+        let memo = StampMemo::default();
+        for _ in 0..2 {
+            let stamp = memo
+                .plane((0, 0, 0, 3), || {
+                    probes.fetch_add(1, Ordering::Relaxed);
+                    Ok(None)
+                })
+                .expect("an unstampable plane carries no stamp");
+            assert_eq!(stamp, None);
+        }
+        assert_eq!(
+            probes.load(Ordering::Relaxed),
+            2,
+            "an absent stamp is never memoized"
+        );
+    }
+
+    #[test]
+    fn a_failed_probe_is_not_memoized() {
+        let memo = StampMemo::default();
+        let key = (0, 0, 0, 5);
+        let failed = memo.plane(key, || {
+            Err(Error::Resolved {
+                detail: "the probe failed".to_string(),
+            })
+        });
+        assert!(failed.is_err(), "a probe failure surfaces at the probe");
+        let stamp = memo
+            .plane(key, || Ok(Some(9)))
+            .expect("a retry probes again");
+        assert_eq!(stamp, Some(9));
+    }
 }

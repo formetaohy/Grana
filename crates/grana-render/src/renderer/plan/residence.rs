@@ -1302,43 +1302,6 @@ impl Residence {
         self.mark_mirrors_stale();
         self.revision = self.revision.wrapping_add(1);
     }
-
-    pub(crate) fn sampled(&self, first: usize, counts: &[u32]) -> crate::Sampled {
-        let mut base = 0usize;
-        let mut bases = vec![0usize; self.grids.len()];
-        for level in first..self.grids.len() {
-            bases[level] = base;
-            base += self.grids[level].count();
-        }
-        let mut levels = Vec::new();
-        let mut total = crate::SampledLevel::default();
-        for level in first..self.grids.len() {
-            let count = self.grids[level].count();
-            let held = &counts[bases[level]..bases[level] + count];
-            let visible = &self.visible[level];
-            let mut level_stats = crate::SampledLevel {
-                demanded: visible.ranked.len() as u32,
-                ..Default::default()
-            };
-            for (index, hits) in held.iter().enumerate() {
-                if *hits == 0 {
-                    continue;
-                }
-                level_stats.touched += 1;
-                if visible.holds(index as u32) {
-                    level_stats.overlap += 1;
-                } else {
-                    level_stats.fallback += 1;
-                }
-            }
-            total.demanded += level_stats.demanded;
-            total.touched += level_stats.touched;
-            total.overlap += level_stats.overlap;
-            total.fallback += level_stats.fallback;
-            levels.push(level_stats);
-        }
-        crate::Sampled { levels, total }
-    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,5 @@
 use super::allocate;
 use super::draw;
-use super::invalidation::Invalidation;
 use super::plan::{self, Adapt};
 use super::resolve;
 use super::signature::channel_style;
@@ -13,14 +12,12 @@ use glam::{Mat4, Vec3};
 #[derive(Clone, Copy)]
 pub(super) struct Shot {
     pub(super) view: View,
-    pub(super) assured: bool,
     pub(super) slice: bool,
     pub(super) transparent: bool,
     pub(super) translucent: bool,
     pub(super) surfaces: bool,
     pub(super) splats: bool,
     pub(super) volume: bool,
-    pub(super) lanes: u32,
 }
 
 impl Shot {
@@ -28,7 +25,6 @@ impl Shot {
         let slice = frame.camera.slice().is_some();
         Self {
             view: View::new(frame.viewport, frame.size),
-            assured: frame.delivery.assures(),
             slice,
             transparent,
             translucent: transparent && !slice,
@@ -39,7 +35,6 @@ impl Shot {
                 .channels
                 .iter()
                 .any(|row| row.visible && row.opacity > 0.0),
-            lanes: frame.scene.channels.len() as u32,
         }
     }
 
@@ -50,7 +45,6 @@ impl Shot {
             transparent: self.transparent,
             splats: self.splats,
             temporal: true,
-            lanes: self.lanes,
         }
     }
 }
@@ -62,9 +56,6 @@ struct Prepared {
     shadow: plan::ShadowPlan,
     rebuilt: bool,
     ready: bool,
-    invalidate: bool,
-    lanes: u32,
-    rays: u32,
     stamp: u64,
 }
 
@@ -155,21 +146,9 @@ impl Renderer {
                 );
             }
             target.accumulated = 0;
-            if let Some(resources) = self.resources.as_mut()
-                && frame.delivery.holds()
-            {
-                let bytes = crate::brick::sample_size(resources.arena.records());
-                encoder.clear_buffer(resources.arena.samples(), 0, Some(bytes));
-            }
         }
-        let quantum = match prepared.started.resets_accumulation() {
-            true => 1,
-            false => frame
-                .delivery
-                .quantum()
-                .min(frame.delivery.samples().saturating_sub(target.accumulated)),
-        };
-        if quantum == 0 {
+        let remaining = frame.delivery.samples().saturating_sub(target.accumulated);
+        if remaining == 0 {
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.accumulated;
@@ -178,35 +157,19 @@ impl Renderer {
             self.info_mut().submissions += 1;
             return Ok(self.info());
         }
-        assert!(
-            quantum as usize <= crate::table::SAMPLE_SLOTS,
-            "a sample quantum fits the uniform ring"
-        );
         let encoding = std::time::Instant::now();
-        let valid = !prepared.started.resets_accumulation();
-        for done in 1..=quantum {
-            let last = done == quantum;
-            let slot = done - 1;
-            if last {
-                profile::begin(self.profiler.as_mut(), &mut encoder);
-                if let Some(profiler) = self.profiler.as_mut() {
-                    profiler.mark(&mut encoder);
-                }
-            }
-            if done == 1 && valid && prepared.invalidate {
-                self.invalidate_wavefront(device, &mut encoder, target, slot);
-            }
-            self.record(device, &mut encoder, target, &frame, &prepared, slot);
-            self.accumulate(device, &mut encoder, target, &prepared, slot);
-            if let Some(profiler) = self.profiler.as_mut() {
-                profiler.mark(&mut encoder);
-            }
-            if last {
-                self.show(device, &mut encoder, target, &frame, prepared.ready);
-                if let Some(profiler) = self.profiler.as_mut() {
-                    profiler.mark(&mut encoder);
-                }
-            }
+        profile::begin(self.profiler.as_mut(), &mut encoder);
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
+        }
+        self.record(device, &mut encoder, target, &frame, &prepared);
+        self.accumulate(device, &mut encoder, target, &prepared);
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
+        }
+        self.show(device, &mut encoder, target, &frame, prepared.ready);
+        if let Some(profiler) = self.profiler.as_mut() {
+            profiler.mark(&mut encoder);
         }
         let encoded = encoding.elapsed().as_secs_f64();
         self.info_mut().submissions += 1;
@@ -283,27 +246,22 @@ impl Renderer {
         let current = self.current;
         let Self {
             layouts,
-            present,
             resources,
             gtao,
             meshes,
             splats,
             sections,
             sliced,
-            fades,
-            exporting,
             export_level,
             pin,
             infos,
             residence,
             pipelines,
             layers: layer_limit,
-            rays: self_rays,
             transfer,
             ..
         } = self;
         let info = infos.entry(current).or_default();
-        let fade = fades.entry(current).or_insert(None);
         let Some(resources) = resources.as_mut() else {
             return Err(Halt::Blank);
         };
@@ -410,21 +368,13 @@ impl Renderer {
         }
         let table = plan::table(&resources.bricks, outlook.window);
         let march = plan::ray(frame.camera, table, view.height);
-        let lanes = resources.channels;
-        let manifest = crate::budget::Manifest::of(
-            frame.size,
-            shot.demand(),
-            shot.slice,
-            *layer_limit,
-            *self_rays,
-        );
+        let manifest =
+            crate::budget::Manifest::of(frame.size, shot.demand(), shot.slice, *layer_limit);
         if let Err(detail) = allocate::targets(device, layouts, gtao, target, manifest) {
             return Err(Halt::Fail(detail));
         }
-        let world = Vec3::from(resources.pyramid.level(0).world_extent());
         if frame.delivery.holds() && !outlook.arrived {
             info.rebuilt = false;
-            info.fading = false;
             return Err(Halt::Hold(Box::new(*info)));
         }
         let planned = plan::shadow(plan::ShadowFrame {
@@ -435,7 +385,7 @@ impl Renderer {
         });
         let ray = crate::frame::Ray {
             step: march.step,
-            bounds: march.bounds,
+            bound: march.bound,
             channels: resources.channels,
         };
         let data = plan::data(plan::Frame {
@@ -476,58 +426,14 @@ impl Renderer {
             window: outlook.window,
             switched,
             content: signature.content,
+            generation: residence.generation(),
             march: signature.march(),
             composite: signature.composite(),
             shadowing: signature.shadowing(),
             splats: scene.versions.splats(),
             lens: signature::lens(&data),
             camera: Mat4::from_cols_array_2d(&data.view_projection),
-            exporting: *exporting,
-            assured: shot.assured,
-            fade,
         });
-        let quiet = !started.resets_accumulation();
-        if started.recomposited {
-            target
-                .restyle
-                .diff_meshes(frame.time, scene.layers, &mut self.invalidations, quiet);
-        }
-        if started.resplatted {
-            target
-                .restyle
-                .diff_splats(frame.time, scene.splats, &mut self.invalidations, quiet);
-        }
-        if quiet && started.reshadowed {
-            let (low, high) = resources.pyramid.level(0).bounds();
-            self.invalidations.push(Invalidation {
-                time: frame.time,
-                low: Vec3::from(low),
-                high: Vec3::from(high),
-            });
-        }
-        let projection = frame
-            .camera
-            .view_projection(shot.view.aspect, 0.5 * world.length());
-        let invalidations =
-            self.invalidations
-                .rasterize(self.current, frame.time, projection, frame.size);
-        let invalidate = match (invalidations, target.wavefront.as_ref()) {
-            (Some(bitmap), Some(wavefront)) => {
-                transfer.buffer(
-                    encoder,
-                    wavefront.invalidations(),
-                    0,
-                    bytemuck::cast_slice(&bitmap),
-                );
-                true
-            }
-            _ => false,
-        };
-        if started.snapshot {
-            target.fade_group(device, present);
-            target.snapshot(encoder, view.region);
-            *fade = Some(Fade { weight: 0.0 });
-        }
         if stale || started.remarched || started.recomposited {
             if shot.surfaces {
                 meshes
@@ -572,9 +478,6 @@ impl Renderer {
             shadow: planned,
             rebuilt: stale,
             ready: outlook.ready,
-            invalidate,
-            lanes: lanes as u32,
-            rays: *self_rays as u32,
             stamp,
         })
     }
@@ -586,7 +489,6 @@ impl Renderer {
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
-        slot: u32,
     ) {
         let current = self.current;
         let Self {
@@ -616,11 +518,8 @@ impl Renderer {
         let offset = crate::sobol::offset(phase / 2, phase % 2);
         let mut data = prepared.data;
         data.march[3] = crate::frame::STEP_SCALE;
-        let continuing = !prepared.started.resets_accumulation();
         data.jitter = [offset.x, offset.y, 0.0, (phase % 2) as f32];
-        data.tag[1] = phase / 2;
-        data.window[2] = u32::from(frame.delivery.holds());
-        data.lane = [prepared.lanes, prepared.rays, 0, 0];
+        data.tag[1] = phase;
         data.lens = crate::frame::lens(
             frame.camera,
             phase % crate::temporal::APERTURE_PHASE,
@@ -628,59 +527,19 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
-        data.flags = [
-            f32::from(u8::from(shot.transparent)),
-            f32::from(u8::from(continuing)),
-            0.0,
-            0.0,
-        ];
-        resources
-            .scene
-            .write_frame(transfer, encoder, slot as usize, data);
+        resources.scene.write_frame(transfer, encoder, data);
         info.rebuilt = prepared.rebuilt;
-        if target.temporal.is_some() && target.wavefront.is_some() {
-            let reset = target.reset(device, layouts);
-            let wavefront = target
-                .wavefront
-                .as_ref()
-                .expect("a wavefront frame holds its wavefront");
-            volume.fill(
-                encoder,
-                resources.scene.group(slot as usize),
-                wavefront.control(),
-                &reset,
-                wavefront,
-            );
-        }
         if let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(transfer, encoder, slot as usize, &data, frame.scene.shading);
+            passes.write_uniforms(transfer, encoder, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.cull_volume(
-                transfer,
-                encoder,
-                resources.scene.group(slot as usize),
-                &data,
-            );
+            passes.cull_volume(transfer, encoder, resources.scene.group(), &data);
         }
         if !shot.slice
             && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(
-                transfer,
-                encoder,
-                resources.scene.group(slot as usize),
-                &data,
-            );
+            passes.cull(transfer, encoder, resources.scene.group(), &data);
         }
-        let lane = target
-            .lane
-            .as_ref()
-            .map_or_else(|| resources.lane_dummy.clone(), crate::lane::Lanes::write);
-        let lane_read = target.lane.as_ref().map_or_else(
-            || resources.lane_dummy_read.clone(),
-            crate::lane::Lanes::read,
-        );
         draw::encode(
             draw::Stage {
                 device,
@@ -704,8 +563,6 @@ impl Renderer {
                 splats: splats.as_ref(),
                 sections,
                 data: &data,
-                lane: &lane,
-                lane_read: &lane_read,
                 features: draw::Features {
                     region: view.region,
                     slice: shot.slice,
@@ -716,7 +573,6 @@ impl Renderer {
                     march: true,
                 },
                 sample: phase,
-                slot: slot as usize,
                 dummy_ao,
                 dummy_oit,
             },
@@ -738,7 +594,6 @@ impl Renderer {
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
         prepared: &Prepared,
-        slot: u32,
     ) {
         let current = self.current;
         let Self {
@@ -750,60 +605,26 @@ impl Renderer {
         } = self;
         let info = infos.entry(current).or_default();
         let Some(resources) = resources.as_ref() else {
-            info.fading = false;
             return;
         };
         if target.temporal.is_none() {
             info.history = false;
-            info.fading = false;
             return;
         }
         let valid = !prepared.started.resets_accumulation();
+        let region = self.regions[&current];
         resolve::accumulate(resolve::Accumulate {
             device,
             transfer,
             encoder,
             temporal,
-            scene: resources.scene.group(slot as usize),
+            scene: resources.scene.group(),
             target,
-            slot: slot as usize,
+            region,
             valid,
         });
         info.history = true;
         info.accumulated = target.accumulated;
-    }
-
-    fn invalidate_wavefront(
-        &mut self,
-        device: &Device,
-        encoder: &mut CommandEncoder,
-        target: &mut FrameTarget,
-        slot: u32,
-    ) {
-        if target.wavefront.is_none() {
-            return;
-        }
-        let Self {
-            layouts,
-            resources,
-            volume,
-            ..
-        } = self;
-        let Some(resources) = resources.as_ref() else {
-            return;
-        };
-        let reset = target.reset(device, layouts);
-        let wavefront = target
-            .wavefront
-            .as_ref()
-            .expect("a wavefront frame holds its wavefront");
-        volume.invalidate(
-            encoder,
-            resources.scene.group(slot as usize),
-            wavefront.control(),
-            &reset,
-            wavefront,
-        );
     }
 
     fn show(
@@ -817,20 +638,14 @@ impl Renderer {
         if !ready || !self.info().drawn {
             return;
         }
-        let current = self.current;
         let Self {
             present,
-            fades,
-            infos,
             overlay,
             transparent,
             transfer,
             ..
         } = self;
-        let fade = fades.entry(current).or_insert(None);
-        let info = infos.entry(current).or_default();
         let view = View::new(frame.viewport, frame.size);
-        let blend = timing::fade(fade);
         resolve::present(resolve::Present {
             device,
             transfer,
@@ -840,15 +655,10 @@ impl Renderer {
             overlay,
             overlays: frame.scene.overlays,
             surface: frame.target,
-            fade: blend,
             region: view.region,
             exposure: frame.exposure,
             transparent: *transparent,
         });
-        if blend.is_none() {
-            target.drop_fade();
-        }
-        info.fading = blend.is_some();
     }
 }
 

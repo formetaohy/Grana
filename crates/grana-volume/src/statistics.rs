@@ -177,7 +177,7 @@ impl Statistics {
         Self {
             intensity,
             distinct: 0,
-            semantics,
+            semantics: resolve(semantics, intensity),
             background: intensity.min(),
             noise: Noise::silence(),
             labels: None,
@@ -186,13 +186,17 @@ impl Statistics {
 
     pub fn labelled(labels: u32) -> Self {
         assert!(
-            (2..=LABEL_LIMIT).contains(&labels),
-            "a label domain names between two and {LABEL_LIMIT} labels"
+            (1..=LABEL_LIMIT).contains(&labels),
+            "a label domain names between one and {LABEL_LIMIT} labels"
         );
         Self {
             intensity: Intensity::new(-0.5, labels as f32 + 0.5),
             distinct: 0,
-            semantics: VoxelSemantics::Label,
+            semantics: if labels == 1 {
+                VoxelSemantics::Presence
+            } else {
+                VoxelSemantics::Label
+            },
             background: 0.0,
             noise: Noise::silence(),
             labels: Some(labels),
@@ -335,6 +339,14 @@ impl Statistics {
     }
 }
 
+fn resolve(semantics: VoxelSemantics, intensity: Intensity) -> VoxelSemantics {
+    if semantics == VoxelSemantics::Label && intensity.min() >= -0.5 && intensity.max() <= 1.5 {
+        VoxelSemantics::Presence
+    } else {
+        semantics
+    }
+}
+
 fn infer(intensity: Intensity, distinct: u32) -> VoxelSemantics {
     let binary = distinct <= 2 && intensity.min() >= 0.0 && intensity.max() <= 1.0;
     if binary {
@@ -392,6 +404,84 @@ mod tests {
             plateaus(&holes).domain(0.0, 8.0, 4),
             Some(8),
             "ids with small holes name the rows their span covers"
+        );
+    }
+
+    #[test]
+    fn a_binary_label_domain_reduces_by_presence_and_stays_indexed() {
+        let binary = Statistics::labelled(1);
+        assert_eq!(
+            binary.semantics(),
+            VoxelSemantics::Presence,
+            "a single foreground label keeps its fine structure by presence"
+        );
+        assert_eq!(binary.labels(), Some(1), "the domain stays a label domain");
+        assert_eq!(
+            binary.semantics().reduction(),
+            crate::Reduction::Presence,
+            "one foreground voxel in eight survives the pyramid"
+        );
+        let multi = Statistics::labelled(2);
+        assert_eq!(multi.semantics(), VoxelSemantics::Label);
+        assert_eq!(
+            multi.semantics().reduction(),
+            crate::Reduction::Dominant,
+            "two or more labels still vote"
+        );
+    }
+
+    #[test]
+    fn a_censused_binary_mask_is_presence_without_a_label_domain() {
+        let mut mask = Vec::new();
+        for _ in 0..200 {
+            mask.extend_from_slice(&[0u8, 0, 1, 1]);
+        }
+        let measured = Statistics::census(&VoxelData::U8(mask), None);
+        assert_eq!(
+            measured.statistics().semantics(),
+            VoxelSemantics::Presence,
+            "a bare binary mask reduces by presence"
+        );
+        assert_eq!(
+            measured.labels(),
+            None,
+            "census alone never promotes a mask to a label domain"
+        );
+        let mut labels = Vec::new();
+        for _ in 0..200 {
+            labels.extend_from_slice(&[0u8, 0, 1, 1, 2, 2]);
+        }
+        let measured = Statistics::census(&VoxelData::U8(labels), None);
+        assert_eq!(measured.labels(), Some(2), "three ids form a label domain");
+        assert_eq!(
+            measured.statistics().semantics(),
+            VoxelSemantics::Scalar,
+            "census keeps scalar statistics; the label domain lands on the channel"
+        );
+    }
+
+    #[test]
+    fn a_declared_binary_label_domain_resolves_to_presence() {
+        for intensity in [
+            Intensity::new(-0.5, 1.5),
+            Intensity::new(0.0, 1.0),
+            Intensity::new(0.0, 0.0),
+        ] {
+            assert_eq!(
+                Statistics::declared(intensity, VoxelSemantics::Label).semantics(),
+                VoxelSemantics::Presence,
+                "a declared domain over {intensity:?} names one foreground"
+            );
+        }
+        assert_eq!(
+            Statistics::declared(Intensity::new(0.0, 2.0), VoxelSemantics::Label).semantics(),
+            VoxelSemantics::Label,
+            "a domain reaching label two still votes"
+        );
+        assert_eq!(
+            Statistics::declared(Intensity::new(0.0, 1.0), VoxelSemantics::Scalar).semantics(),
+            VoxelSemantics::Scalar,
+            "a scalar declaration keeps its meaning"
         );
     }
 }

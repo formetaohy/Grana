@@ -26,39 +26,13 @@ pub(super) fn targets(
         target.surface = None;
         target.objects = None;
     }
-    if manifest.temporal {
-        if target.wavefront.is_none() {
-            target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
-        }
-    } else {
-        target.wavefront = None;
-    }
     if manifest.volume {
         if target.volume.is_none() {
-            let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
+            let volume = crate::target::Volume::new(device, layouts, size);
             target.volume = Some(volume);
         }
     } else {
         target.volume = None;
-    }
-    if manifest.temporal {
-        let lanes = manifest.lanes.max(1);
-        let stale = target
-            .lane
-            .as_ref()
-            .is_none_or(|lane| lane.lanes() != lanes || lane.rays() != manifest.rays);
-        if stale {
-            target.lane = Some(crate::lane::Lanes::new(
-                device,
-                layouts,
-                size,
-                lanes,
-                manifest.rays,
-            ));
-            target.invalidate_bindings();
-        }
-    } else {
-        target.lane = None;
     }
     if manifest.translucent {
         let allowance = fragment::layered(size, manifest.layers.max(fragment::LAYER_MIN));

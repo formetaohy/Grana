@@ -5,7 +5,6 @@ const WALK_NUDGE: f32 = 1.0e-2;
 struct Walk {
     ray: VoxelRay,
     spot: Spot,
-    rank: u32,
     stride: f32,
     exit: f32,
 }
@@ -31,23 +30,14 @@ fn walk_nudge(ray: VoxelRay, cursor: f32) -> f32 {
     return max(WALK_NUDGE, magnitude * 1.0e-5);
 }
 
-fn walk_open(ray: VoxelRay, pixel: vec2<i32>, direction: vec3<f32>, begin: f32, finish: f32) -> Walk {
+fn walk_open(ray: VoxelRay, direction: vec3<f32>, begin: f32, finish: f32) -> Walk {
     let magnitude = max(length(voxel_at(ray, begin)), 1.0);
     let tie = max(WALK_TIE, magnitude * 5.0e-7) / max(length(ray.rate), 1.0e-9);
     let entry = voxel_at(ray, begin + tie);
-    let measure = level_measure(entry, direction);
-    let coin = level_coin(sample_seed(pixel), entry);
-    let rank = level_rank(measure, coin);
-    let spot = volume_spot(entry, rank);
+    let spot = volume_spot(entry, level_rank(level_measure(entry, direction)));
     let reach = walk_exit(ray, spot);
     let exit = min(max(reach, begin + walk_nudge(ray, begin)), finish);
-    return Walk(
-        ray,
-        spot,
-        rank,
-        walk_stride(spot.scale, ray.rate),
-        exit,
-    );
+    return Walk(ray, spot, walk_stride(spot.scale, ray.rate), exit);
 }
 
 fn walk_voxel(walk: Walk, t: f32) -> vec3<f32> {

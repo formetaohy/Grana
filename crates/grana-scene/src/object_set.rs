@@ -1067,6 +1067,12 @@ impl ObjectSet {
         self.frames.get(time as usize)?.frame.clone()
     }
 
+    pub fn frame_absent(&self, time: u32) -> bool {
+        self.frames
+            .get(time as usize)
+            .is_some_and(|slot| slot.frame.is_none() && !slot.stamp.is_zero())
+    }
+
     pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
         match self.frames.get(time as usize) {
             Some(slot) => slot.spot_frame(),
@@ -3673,4 +3679,52 @@ fn accumulate(accumulated: Option<Extent>, value: f64) -> Option<Extent> {
         None => (value, value),
         Some((minimum, maximum)) => (minimum.min(value), maximum.max(value)),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use grana_volume::{
+        Calibration, ChannelInfo, Extent, Level, Pyramid, Spacing, Statistics, VoxelFormat,
+    };
+
+    use crate::{Dataset, Objects};
+
+    fn labelled_dataset() -> Dataset {
+        let level = Level::new(Extent::new(64, 64, 8), Spacing::new(1.0, 1.0, 1.0));
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![ChannelInfo::new(
+                "labels",
+                [0.2, 0.8, 0.2],
+                Statistics::labelled(2),
+                VoxelFormat::U8,
+            )],
+            1,
+            1.0,
+            Calibration::Recorded,
+        );
+        Dataset::synthetic("labels", pyramid)
+    }
+
+    #[test]
+    fn a_pending_traced_frame_is_not_absent_but_an_installed_empty_one_is() {
+        let dataset = labelled_dataset();
+        let mut objects = Objects::new();
+        let id = objects.traced(0, &dataset);
+        let pending = objects.get(id).expect("the traced set exists");
+        assert!(
+            !pending.frame_absent(0),
+            "a frame nobody installed yet is pending, not absent"
+        );
+        assert!(
+            objects.install_optional(id, 0, None).is_ok(),
+            "installing the empty trace outcome succeeds"
+        );
+        let settled = objects.get(id).expect("the traced set exists");
+        assert!(
+            settled.frame_absent(0),
+            "an installed empty frame is absent"
+        );
+    }
 }

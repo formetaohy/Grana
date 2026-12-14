@@ -472,3 +472,46 @@ impl ChannelInfo {
         value ^ (value >> 31)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_two_colour_table_is_a_binary_label_domain() {
+        let info = ChannelInfo::declared(
+            "mask",
+            [1.0, 1.0, 1.0],
+            Intensity::new(0.0, 1.0),
+            VoxelFormat::U8,
+        )
+        .with_color_table(ColorTable::new(vec![[0.0; 3], [1.0; 3]]));
+        assert_eq!(
+            info.semantics(),
+            VoxelSemantics::Presence,
+            "a two colour mask reduces by presence, not by vote"
+        );
+        assert_eq!(info.labels(), Some(1), "the mask names its one foreground");
+        assert!(
+            info.indexed(),
+            "the mask keeps label colouring and surfaces"
+        );
+    }
+
+    #[test]
+    fn a_censused_multi_label_domain_lands_on_the_channel() {
+        let mut labels = Vec::new();
+        for _ in 0..200 {
+            labels.extend_from_slice(&[0u8, 0, 1, 1, 2, 2]);
+        }
+        let info = ChannelInfo::measured(
+            "ids",
+            [1.0; 3],
+            Statistics::census(&crate::VoxelData::U8(labels), None),
+            VoxelFormat::U8,
+        );
+        assert_eq!(info.semantics(), VoxelSemantics::Label);
+        assert_eq!(info.labels(), Some(2));
+        assert!(info.indexed());
+    }
+}

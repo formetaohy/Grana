@@ -725,10 +725,6 @@ impl Driver<'_> {
                             .to_string(),
                     );
                 }
-                let sampled = self
-                    .engine
-                    .sampled(&self.headless.device, &self.headless.queue)?;
-                write_sampled(self.output, &stem, &sampled)?;
                 let (pin, dual) = match step.reference.as_deref() {
                     None | Some("truth") => (Some(0), false),
                     Some("natural") => (None, false),
@@ -959,29 +955,6 @@ impl Driver<'_> {
             std::thread::sleep(IDLE_POLL);
         }
     }
-}
-
-fn write_sampled(output: &Path, stem: &str, sampled: &grana_render::Sampled) -> Result<(), String> {
-    let mut meta = String::new();
-    for (level, stats) in sampled.levels().iter().enumerate() {
-        meta.push_str(&format!(
-            "[[level]]\nrank = {level}\ndemanded = {}\ntouched = {}\noverlap = {}\nfallback = {}\n",
-            stats.demanded(),
-            stats.touched(),
-            stats.overlap(),
-            stats.fallback()
-        ));
-    }
-    meta.push_str(&format!(
-        "[total]\ndemanded = {}\ntouched = {}\noverlap = {}\nfallback = {}\n",
-        sampled.total().demanded(),
-        sampled.total().touched(),
-        sampled.total().overlap(),
-        sampled.total().fallback()
-    ));
-    let path = output.join(format!("{stem}-sampled.toml"));
-    std::fs::write(&path, meta)
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))
 }
 
 const REFERENCE_TILE: u32 = 512;

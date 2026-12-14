@@ -10,7 +10,6 @@ pub fn demand(scene: &Scene) -> Demand {
             .iter()
             .any(|channel| channel.enabled && channel.opacity > 0.0),
     );
-    demand.set_lanes(scene.channels.len() as u32);
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;

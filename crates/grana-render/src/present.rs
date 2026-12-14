@@ -24,7 +24,6 @@ const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct Uniforms {
     flags: [f32; 4],
-    fade: [f32; 4],
     source: [f32; 4],
 }
 
@@ -61,7 +60,6 @@ impl Present {
                     },
                     count: None,
                 },
-                texture(2),
                 BindGroupLayoutEntry {
                     binding: 3,
                     visibility: ShaderStages::FRAGMENT,
@@ -129,12 +127,7 @@ impl Present {
         self.uniforms.size() + self.noise.bytes()
     }
 
-    pub(crate) fn bind(
-        &self,
-        device: &Device,
-        source: &TextureView,
-        previous: &TextureView,
-    ) -> BindGroup {
+    pub(crate) fn bind(&self, device: &Device, source: &TextureView) -> BindGroup {
         device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.present.group"),
             layout: &self.layout,
@@ -146,10 +139,6 @@ impl Present {
                 BindGroupEntry {
                     binding: 1,
                     resource: self.uniforms.as_entire_binding(),
-                },
-                BindGroupEntry {
-                    binding: 2,
-                    resource: BindingResource::TextureView(previous),
                 },
                 BindGroupEntry {
                     binding: 3,
@@ -166,15 +155,18 @@ impl Present {
         encoder: &mut CommandEncoder,
         exposure: f32,
         transparent: bool,
-        fade: Option<f32>,
         source: [f32; 4],
     ) {
         let tone = Tone {
             encode: self.encode,
             grained: true,
         };
-        let uniforms = uniforms(tone, exposure, transparent, fade, source);
-        transfer.buffer(encoder, &self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        transfer.buffer(
+            encoder,
+            &self.uniforms,
+            0,
+            bytemuck::bytes_of(&screen(tone, exposure, transparent, source)),
+        );
     }
 
     pub(crate) fn write_wide(
@@ -188,8 +180,12 @@ impl Present {
             encode: true,
             grained: false,
         };
-        let uniforms = uniforms(tone, exposure, transparent, None, WHOLE);
-        transfer.buffer(encoder, &self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        transfer.buffer(
+            encoder,
+            &self.uniforms,
+            0,
+            bytemuck::bytes_of(&screen(tone, exposure, transparent, WHOLE)),
+        );
     }
 
     pub(crate) fn present(
@@ -232,21 +228,10 @@ impl Present {
     }
 }
 
-fn uniforms(
-    tone: Tone,
-    exposure: f32,
-    transparent: bool,
-    fade: Option<f32>,
-    source: [f32; 4],
-) -> Uniforms {
+fn screen(tone: Tone, exposure: f32, transparent: bool, source: [f32; 4]) -> Uniforms {
     assert!(
         exposure.is_finite() && exposure > 0.0,
         "an exposure scales radiance by a positive factor"
-    );
-    let weight = fade.unwrap_or(0.0);
-    assert!(
-        weight.is_finite() && (0.0..=1.0).contains(&weight),
-        "a cross fade blends two resolved images"
     );
     Uniforms {
         flags: [
@@ -255,7 +240,6 @@ fn uniforms(
             if transparent { 1.0 } else { 0.0 },
             if tone.grained { 1.0 } else { 0.0 },
         ],
-        fade: [weight, 0.0, 0.0, 0.0],
         source,
     }
 }

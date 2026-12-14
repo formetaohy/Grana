@@ -892,7 +892,7 @@ fn time_scrubbing_never_wedges_under_pressure() {
 }
 
 #[test]
-fn composite_restyle_preserves_accumulation() {
+fn composite_restyle_restarts_accumulation() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
@@ -986,11 +986,10 @@ fn composite_restyle_preserves_accumulation() {
             Delivery::IMMEDIATE,
         )
     };
-    assert!(
-        restyled.accumulated >= converged.accumulated,
-        "a pure selection change continues temporal accumulation: {} -> {}",
-        converged.accumulated,
-        restyled.accumulated
+    assert_eq!(
+        restyled.accumulated, 1,
+        "a pure selection change restarts temporal accumulation from the converged {}: {restyled:?}",
+        converged.accumulated
     );
     let resumed = {
         let mut bench = Bench {
@@ -1005,7 +1004,7 @@ fn composite_restyle_preserves_accumulation() {
     };
     assert!(
         resumed.complete(),
-        "the restyled frame re-converges without restarting: {resumed:?}"
+        "the restyled frame re-converges after its restart: {resumed:?}"
     );
     stage.scene.channels[0].enabled = false;
     let hidden = {

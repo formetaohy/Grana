@@ -179,11 +179,10 @@ fn blocked_producers_and_busy_workers_never_starve_each_other() {
         producer.join().expect("a producer finishes submitting");
     }
     let total = PRODUCERS * TASKS_PER_PRODUCER;
-    await_until(|| completed.load(Ordering::Relaxed) == total);
-    let telemetry = executor.telemetry();
+    await_until(|| executor.telemetry().completed() as usize == total);
     assert_eq!(
-        telemetry.completed() as usize,
+        completed.load(Ordering::Relaxed),
         total,
-        "every queued task completes exactly once"
+        "every queued task runs exactly once"
     );
 }
