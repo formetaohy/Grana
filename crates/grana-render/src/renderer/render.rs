@@ -231,12 +231,12 @@ impl Renderer {
                     profiler.mark(&mut encoder);
                 }
             }
-            if done == 1 && prepared.ready && valid && prepared.invalidate {
+            if done == 1 && valid && prepared.invalidate {
                 self.invalidate_wavefront(device, &mut encoder, target, slot);
             }
             self.record(device, &mut encoder, target, &frame, &prepared, slot);
             self.accumulate(device, &mut encoder, target, &frame, &prepared, slot);
-            if last && prepared.ready && valid && measuring {
+            if last && valid && measuring {
                 self.scan_wavefront(device, &mut encoder, target, slot);
             }
             judged |= frame.delivery.judges()
@@ -751,9 +751,6 @@ impl Renderer {
                 wavefront,
             );
         }
-        if !prepared.ready {
-            return;
-        }
         if let Some(passes) = meshes.as_mut() {
             passes.write_uniforms(transfer, encoder, slot as usize, &data, frame.scene.shading);
         }
@@ -866,9 +863,6 @@ impl Renderer {
             return;
         }
         let valid = !prepared.started.resets_accumulation();
-        if valid && !prepared.ready {
-            return;
-        }
         let stream = target.phase % 2 == 1;
         resolve::accumulate(resolve::Accumulate {
             device,
