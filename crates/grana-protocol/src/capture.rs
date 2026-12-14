@@ -1066,7 +1066,8 @@ fn lattice(warps: &[grana_warp::Warp]) -> Result<Option<LatticeSpec>, ProtocolEr
         };
         match lattice {
             None => lattice = Some(grid),
-            Some(held) if held.same_lattice(grid) => {}
+            Some(held)
+                if held.same_lattice(grid) && held.interpolation() == grid.interpolation() => {}
             Some(_) => {
                 return Err(ProtocolError::Invalid(
                     "the drift frames carry displacements on different lattices".to_string(),
@@ -1078,6 +1079,7 @@ fn lattice(warps: &[grana_warp::Warp]) -> Result<Option<LatticeSpec>, ProtocolEr
         dims: grid.dims(),
         origin: grid.origin(),
         step: grid.step(),
+        interpolation: grid.interpolation(),
     }))
 }
 

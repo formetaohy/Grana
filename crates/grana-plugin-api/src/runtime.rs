@@ -1,5 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
+use crate::manifest::Capability;
 use crate::pin::Pinned;
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -43,6 +44,12 @@ pub trait Runtime: Send + Sync {
         &self,
         plugin: &Pinned,
         rows: &[MeasureRow],
+        params: &[f32],
+    ) -> Result<Vec<f32>, Failure>;
+    fn resolve(
+        &self,
+        plugin: &Pinned,
+        capability: Capability,
         params: &[f32],
     ) -> Result<Vec<f32>, Failure>;
 }

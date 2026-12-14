@@ -448,6 +448,41 @@ pub(super) fn display<'a>(
                     ctx,
                     &grana_i18n::inspector::processed_by(language, plugin.pinned().name()),
                 ));
+                let registry = grana_plugin_host::Registry::installed();
+                let entry = registry
+                    .entries()
+                    .into_iter()
+                    .find(|entry| entry.pinned() == *plugin.pinned());
+                if let Some(entry) = entry {
+                    let capability = grana_plugin_api::Capability::Channel;
+                    let declared = entry.parameters(capability).to_vec();
+                    let mut values = entry.defaults(capability);
+                    for ((slot, held), parameter) in
+                        values.iter_mut().zip(plugin.params()).zip(&declared)
+                    {
+                        *slot = parameter.clamp(*held);
+                    }
+                    for (slot, parameter) in declared.iter().enumerate() {
+                        let base = values.clone();
+                        let (minimum, maximum) = (parameter.minimum, parameter.maximum);
+                        children.push(view::slider_event(
+                            ctx,
+                            &format!("operator.plugin.{index}.{slot}"),
+                            Some(&parameter.name),
+                            values[slot],
+                            minimum..=maximum,
+                            &format!("{:.3}", values[slot]),
+                            move |value| {
+                                let mut next = base.clone();
+                                next[slot] = value.clamp(minimum, maximum);
+                                Message::Command(Command::SetPluginChannel {
+                                    channel: index,
+                                    params: next,
+                                })
+                            },
+                        ));
+                    }
+                }
             }
         }
     }

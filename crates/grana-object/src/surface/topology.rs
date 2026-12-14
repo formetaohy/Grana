@@ -542,10 +542,15 @@ impl SurfaceTopology {
             writer.u8(u8::from(basin.truncated()));
         }
         writer.count(self.accumulators.len());
-        let mut sketches = Vec::with_capacity(self.accumulators.len());
+        let mut blobs = Vec::with_capacity(self.accumulators.len());
         for accumulator in &self.accumulators {
             let parts = accumulator.parts();
-            let sketch = parts.sketch.clone();
+            let blob = match (&parts.sketch, &parts.held) {
+                (Some(bytes), None) => Some(bytes.clone()),
+                (None, Some(values)) => Some(held_bytes(values)),
+                (None, None) => None,
+                (Some(_), Some(_)) => unreachable!("an accumulator holds a sketch or its samples"),
+            };
             writer.u64(parts.count);
             writer.f64(parts.mean);
             writer.f64(parts.squared);
@@ -554,13 +559,15 @@ impl SurfaceTopology {
             writer.f64(parts.minimum);
             writer.f64(parts.maximum);
             writer.f64(parts.sum);
-            let flags = u32::from(parts.cubed.is_some()) | (u32::from(sketch.is_some()) << 1);
+            let flags = u32::from(parts.cubed.is_some())
+                | (u32::from(parts.sketch.is_some()) << 1)
+                | (u32::from(parts.held.is_some()) << 2);
             writer.u32(flags);
             writer.u32(
-                u32::try_from(sketch.as_ref().map_or(0, Vec::len))
+                u32::try_from(blob.as_ref().map_or(0, Vec::len))
                     .expect("a sketch holds fewer than four billion bytes"),
             );
-            sketches.push(sketch);
+            blobs.push(blob);
         }
         writer.count(self.seams.len());
         for seam in &self.seams {
@@ -592,8 +599,8 @@ impl SurfaceTopology {
             writer.u32(*basin);
         }
         writer.f32(info.minimum());
-        for sketch in sketches.iter().flatten() {
-            writer.blob(sketch);
+        for blob in blobs.iter().flatten() {
+            writer.blob(blob);
         }
     }
 
@@ -688,16 +695,25 @@ impl SurfaceTopology {
             let minimum = reader.f64().ok()?;
             let maximum = reader.f64().ok()?;
             let sum = reader.f64().ok()?;
-            let (shaped, sketch_present, sketch_len) = if extended {
+            let (shaped, sketch_present, exact_present, sketch_len) = if extended {
                 let flags = reader.u32().ok()?;
                 let len = reader.u32().ok()? as usize;
-                if flags & !0b11 != 0 {
+                if flags & !0b111 != 0 {
                     return None;
                 }
-                sketch_bytes += if flags & 0b10 != 0 { 4 + len as u64 } else { 0 };
-                (flags & 0b01 != 0, flags & 0b10 != 0, len)
+                sketch_bytes += if flags & 0b110 != 0 {
+                    4 + len as u64
+                } else {
+                    0
+                };
+                (
+                    flags & 0b01 != 0,
+                    flags & 0b10 != 0,
+                    flags & 0b100 != 0,
+                    len,
+                )
             } else {
-                (false, false, 0)
+                (false, false, false, 0)
             };
             records.push(AccumulatorRecord {
                 count,
@@ -711,6 +727,7 @@ impl SurfaceTopology {
                 shaped,
                 sketch_len,
                 sketch_present,
+                exact_present,
             });
         }
         let seam_count = reader.count(SEAM_BYTES).ok()?;
@@ -753,16 +770,27 @@ impl SurfaceTopology {
                 return None;
             }
             for record in &records {
-                let sketch = if record.sketch_present {
+                let (sketch, held) = if record.sketch_present {
                     let bytes = reader.blob().ok()?;
                     if bytes.len() != record.sketch_len {
                         return None;
                     }
-                    Some(bytes)
+                    (Some(bytes), None)
+                } else if record.exact_present {
+                    let bytes = reader.blob().ok()?;
+                    if bytes.len() != record.sketch_len {
+                        return None;
+                    }
+                    (None, held_values(&bytes))
                 } else {
-                    None
+                    (None, None)
                 };
-                if !parts_of(record, sketch).admissible() {
+                let held = match (record.exact_present, held) {
+                    (true, Some(values)) => Some(values),
+                    (false, None) => None,
+                    _ => return None,
+                };
+                if !parts_of(record, sketch, held).admissible() {
                     return None;
                 }
             }
@@ -778,7 +806,7 @@ impl SurfaceTopology {
             }
             if records
                 .iter()
-                .any(|record| !parts_of(record, None).admissible())
+                .any(|record| !parts_of(record, None, None).admissible())
             {
                 return None;
             }
@@ -891,14 +919,19 @@ impl SurfaceTopology {
             let minimum = reader.f64()?;
             let maximum = reader.f64()?;
             let sum = reader.f64()?;
-            let (shaped, sketch_present, sketch_len) = if extended {
+            let (shaped, sketch_present, exact_present, sketch_len) = if extended {
                 let flags = reader.u32()?;
-                if flags & !0b11 != 0 {
+                if flags & !0b111 != 0 {
                     return Err(FAULT_VALUE);
                 }
-                (flags & 0b01 != 0, flags & 0b10 != 0, reader.u32()? as usize)
+                (
+                    flags & 0b01 != 0,
+                    flags & 0b10 != 0,
+                    flags & 0b100 != 0,
+                    reader.u32()? as usize,
+                )
             } else {
-                (false, false, 0)
+                (false, false, false, 0)
             };
             records.push(AccumulatorRecord {
                 count,
@@ -912,6 +945,7 @@ impl SurfaceTopology {
                 shaped,
                 sketch_len,
                 sketch_present,
+                exact_present,
             });
         }
         let seam_count = reader.count(SEAM_BYTES)?;
@@ -971,17 +1005,30 @@ impl SurfaceTopology {
         let (minimum, sampled) = if extended {
             let minimum = finite(reader.f32()?)?;
             for record in &records {
-                let sketch = if record.sketch_present {
+                let (sketch, held) = if record.sketch_present {
                     let bytes = reader.blob()?;
                     if bytes.len() != record.sketch_len {
                         return Err(FAULT_VALUE);
                     }
-                    Some(bytes)
+                    (Some(bytes), None)
+                } else if record.exact_present {
+                    let bytes = reader.blob()?;
+                    if bytes.len() != record.sketch_len {
+                        return Err(FAULT_VALUE);
+                    }
+                    (None, held_values(&bytes))
                 } else {
-                    None
+                    (None, None)
                 };
-                accumulators
-                    .push(SampleAccumulator::restore(parts_of(record, sketch)).ok_or(FAULT_VALUE)?);
+                let held = match (record.exact_present, held) {
+                    (true, Some(values)) => Some(values),
+                    (false, None) => None,
+                    _ => return Err(FAULT_VALUE),
+                };
+                accumulators.push(
+                    SampleAccumulator::restore(parts_of(record, sketch, held))
+                        .ok_or(FAULT_VALUE)?,
+                );
             }
             (minimum, true)
         } else {
@@ -991,8 +1038,9 @@ impl SurfaceTopology {
                 _ => return Err(FAULT_VALUE),
             };
             for record in &records {
-                accumulators
-                    .push(SampleAccumulator::restore(parts_of(record, None)).ok_or(FAULT_VALUE)?);
+                accumulators.push(
+                    SampleAccumulator::restore(parts_of(record, None, None)).ok_or(FAULT_VALUE)?,
+                );
             }
             (minimum, sampled)
         };
@@ -1041,7 +1089,11 @@ fn accumulator_bytes(extended: bool) -> usize {
     }
 }
 
-fn parts_of(record: &AccumulatorRecord, sketch: Option<Vec<u8>>) -> AccumulatorParts {
+fn parts_of(
+    record: &AccumulatorRecord,
+    sketch: Option<Vec<u8>>,
+    held: Option<Vec<f64>>,
+) -> AccumulatorParts {
     AccumulatorParts {
         count: record.count,
         mean: record.mean,
@@ -1052,7 +1104,28 @@ fn parts_of(record: &AccumulatorRecord, sketch: Option<Vec<u8>>) -> AccumulatorP
         maximum: record.maximum,
         sum: record.sum,
         sketch,
+        held,
     }
+}
+
+fn held_values(bytes: &[u8]) -> Option<Vec<f64>> {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    if !remainder.is_empty() {
+        return None;
+    }
+    Some(
+        chunks
+            .iter()
+            .map(|chunk| f64::from_le_bytes(*chunk))
+            .collect(),
+    )
+}
+
+fn held_bytes(values: &[f64]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
 }
 
 struct AccumulatorRecord {
@@ -1067,6 +1140,7 @@ struct AccumulatorRecord {
     shaped: bool,
     sketch_len: usize,
     sketch_present: bool,
+    exact_present: bool,
 }
 
 fn write_extended(writer: &mut Encoder<'_>) {
@@ -1665,11 +1739,16 @@ fn probe_of(payload: &SurfaceTopology) -> TopologyProbe {
             .accumulators()
             .iter()
             .map(|accumulator| {
-                accumulator
-                    .parts()
+                let parts = accumulator.parts();
+                let sketch = parts
                     .sketch
                     .as_ref()
-                    .map_or(0, |bytes| 4 + bytes.len() as u64)
+                    .map_or(0, |bytes| 4 + bytes.len() as u64);
+                let held = parts
+                    .held
+                    .as_ref()
+                    .map_or(0, |values| 4 + (values.len() * size_of::<f64>()) as u64);
+                sketch + held
             })
             .sum(),
     }

@@ -418,6 +418,7 @@ impl Encode for Warp {
                         writer.f32(*component);
                     }
                 }
+                writer.u8(grid.interpolation().code());
             }
         }
     }

@@ -159,6 +159,9 @@ impl Session {
                 operator,
                 channels,
             } => self.set_boolean_channel(channel, operator, channels),
+            Command::SetPluginChannel { channel, params } => {
+                self.set_plugin_channel(channel, params);
+            }
             Command::CalibratePsf {
                 source,
                 threshold,

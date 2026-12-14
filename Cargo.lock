@@ -4605,6 +4605,7 @@ name = "grana-warp"
 version = "0.2.3"
 dependencies = [
  "grana-volume",
+ "serde",
 ]
 
 [[package]]

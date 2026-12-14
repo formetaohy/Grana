@@ -16,7 +16,7 @@ use grana_scene::{
     Annotation, ObjectColor, ObjectKind, ObjectParams, ObjectSet, Scene, SegmentParams,
 };
 use grana_volume::{Clip, Projection, Reach, Stop, TransferFunction};
-use grana_warp::{Grid, Warp};
+use grana_warp::{Grid, Interpolation, Warp};
 use serde::{Deserialize, Serialize};
 
 use crate::Protocol;
@@ -1189,12 +1189,10 @@ impl DriftSpec {
                             lattice: count,
                         });
                     }
-                    Warp::field(Grid::new(
-                        lattice.dims,
-                        lattice.origin,
-                        lattice.step,
-                        values.clone(),
-                    ))
+                    Warp::field(
+                        Grid::new(lattice.dims, lattice.origin, lattice.step, values.clone())
+                            .interpolated(lattice.interpolation),
+                    )
                 }
             });
         }
@@ -1303,12 +1301,10 @@ impl RegistrationSpec {
                             lattice: lattice.nodes(),
                         });
                     }
-                    Warp::field(Grid::new(
-                        lattice.dims,
-                        lattice.origin,
-                        lattice.step,
-                        values.clone(),
-                    ))
+                    Warp::field(
+                        Grid::new(lattice.dims, lattice.origin, lattice.step, values.clone())
+                            .interpolated(lattice.interpolation),
+                    )
                 }
             });
         }
@@ -1322,6 +1318,8 @@ pub struct LatticeSpec {
     pub(crate) dims: [u32; 3],
     pub(crate) origin: [f32; 3],
     pub(crate) step: [f32; 3],
+    #[serde(default, skip_serializing_if = "grana_warp::Interpolation::is_linear")]
+    pub(crate) interpolation: Interpolation,
 }
 
 impl LatticeSpec {

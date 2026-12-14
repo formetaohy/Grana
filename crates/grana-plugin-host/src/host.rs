@@ -228,6 +228,21 @@ impl Plugin {
         }
     }
 
+    pub fn resolve(&self, capability: Capability, params: &[f32]) -> Result<Vec<f32>, HostError> {
+        let (capable, label) = match capability {
+            Capability::Channel => (self.manifest.capabilities.channel, "channel"),
+            Capability::Transform => (self.manifest.capabilities.transform, "transform"),
+            Capability::Measure => (self.manifest.capabilities.measure, "measure"),
+        };
+        if !capable {
+            return Err(HostError::NotCapable {
+                name: self.manifest.name.clone(),
+                capability: label,
+            });
+        }
+        self.parameters(capability, params)
+    }
+
     fn parameters(&self, capability: Capability, params: &[f32]) -> Result<Vec<f32>, HostError> {
         self.manifest
             .resolve(capability, params)

@@ -537,6 +537,31 @@ impl Scene {
         })
     }
 
+    pub fn set_plugin_params(
+        &mut self,
+        channel: usize,
+        params: Vec<f32>,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels || channel >= self.channels.len() {
+            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+        }
+        let Some(entry) = self.derived.get(channel - self.base_channels) else {
+            return Err(grana_i18n::Fault::DerivedMissing);
+        };
+        let Some(plugin) = entry.spec().operation().plugin() else {
+            return Err(grana_i18n::Fault::OperatorKind {
+                name: entry.spec().name().to_string(),
+            });
+        };
+        let operation = Operation::Plugin(crate::derived::PluginSpec::new(
+            plugin.pinned().clone(),
+            params,
+        ));
+        self.replace_operation(channel, operation, None, |operation| {
+            operation.plugin().is_some()
+        })
+    }
+
     pub fn set_operation(
         &mut self,
         channel: usize,

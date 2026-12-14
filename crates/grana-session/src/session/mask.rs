@@ -589,6 +589,64 @@ impl Session {
         }
     }
 
+    pub(super) fn set_plugin_channel(&mut self, channel: usize, params: Vec<f32>) {
+        if self.recipe.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let pinned = (|| {
+            let scene = self.scene.as_ref()?;
+            let index = channel.checked_sub(scene.base_channels())?;
+            scene
+                .derived()
+                .get(index)?
+                .spec()
+                .operation()
+                .plugin()
+                .map(|plugin| plugin.pinned().clone())
+        })();
+        let Some(pinned) = pinned else {
+            self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(grana_i18n::Fault::OperatorKind {
+                    name: self.channel_name(channel),
+                }),
+            )));
+            return;
+        };
+        let resolved = match grana_plugin_api::installed()
+            .ok_or_else(|| "the plugin runtime is not installed".to_string())
+            .and_then(|runtime| {
+                runtime
+                    .resolve(&pinned, grana_plugin_api::Capability::Channel, &params)
+                    .map_err(|error| error.to_string())
+            }) {
+            Ok(resolved) => resolved,
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.channel_name(channel),
+                    Notice::fault(grana_i18n::Fault::external(detail)),
+                )));
+                return;
+            }
+        };
+        let outcome = match self.scene.as_mut() {
+            Some(scene) => scene.set_plugin_params(channel, resolved),
+            None => return,
+        };
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
     pub(super) fn set_background_channel(&mut self, channel: usize, radius: f32) {
         if self.recipe.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
@@ -1523,6 +1581,88 @@ mod tests {
             derived_before + 2,
             "one redo restores the whole batch of unmixed channels"
         );
+    }
+
+    fn install_reference_runtime() {
+        static RUNTIME: std::sync::Once = std::sync::Once::new();
+        RUNTIME.call_once(|| {
+            let mut registry = grana_plugin_host::Registry::default();
+            registry.register(
+                grana_plugin_reference::reference_manifest(),
+                grana_plugin_reference::reference_wasm().to_vec(),
+            );
+            let _ = grana_plugin_api::install(std::sync::Arc::new(registry));
+        });
+    }
+
+    #[test]
+    fn a_plugin_channel_parameters_reedit_through_the_runtime() {
+        crate::test_ledger();
+        install_reference_runtime();
+        let mut session = Session::new();
+        session.scene = Some(scene(&["chan"]));
+        let pinned = grana_plugin_api::Pinned::new(
+            "reference",
+            grana_plugin_api::Digest::of(grana_plugin_reference::reference_wasm()),
+        );
+        session.add_plugin_channel(0, pinned.clone(), vec![1.0, 0.0]);
+        let params = |session: &Session| {
+            session.scene().expect("the scene is open").derived()[0]
+                .spec()
+                .operation()
+                .plugin()
+                .expect("the derived channel is a plugin channel")
+                .params()
+                .to_vec()
+        };
+        assert_eq!(params(&session), vec![1.0, 0.0]);
+        session.execute(crate::Command::SetPluginChannel {
+            channel: 1,
+            params: vec![2.5],
+        });
+        assert_eq!(
+            params(&session),
+            vec![2.5, 0.0],
+            "the re-edit fills the offset default and keeps the pin"
+        );
+        assert_eq!(
+            session.scene().expect("the scene is open").derived()[0]
+                .spec()
+                .operation()
+                .plugin()
+                .expect("the derived channel is a plugin channel")
+                .pinned(),
+            &pinned
+        );
+        session.execute(crate::Command::SetPluginChannel {
+            channel: 1,
+            params: vec![65.0, 0.0],
+        });
+        assert_eq!(
+            params(&session),
+            vec![2.5, 0.0],
+            "an out-of-range gain is refused without touching the channel"
+        );
+        session.execute(crate::Command::Undo);
+        assert_eq!(
+            params(&session),
+            vec![1.0, 0.0],
+            "one undo restores the parameters"
+        );
+        session.execute(crate::Command::Redo);
+        assert_eq!(params(&session), vec![2.5, 0.0], "one redo reapplies them");
+        session.add_smooth_channel(0, 1.0);
+        session.execute(crate::Command::SetPluginChannel {
+            channel: 2,
+            params: vec![3.0, 0.0],
+        });
+        let scene = session.scene().expect("the scene is open");
+        assert_eq!(
+            scene.derived()[1].spec().operation().smooth(),
+            Some(1.0),
+            "a smoothing channel refuses a plugin parameter edit"
+        );
+        assert_eq!(params(&session), vec![2.5, 0.0]);
     }
 
     #[test]

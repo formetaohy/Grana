@@ -223,6 +223,17 @@ impl Runtime for Registry {
             .and_then(|plugin| plugin.measure(rows, params))
             .map_err(HostError::failure)
     }
+
+    fn resolve(
+        &self,
+        plugin: &Pinned,
+        capability: Capability,
+        params: &[f32],
+    ) -> Result<Vec<f32>, Failure> {
+        self.get(plugin)
+            .and_then(|plugin| plugin.resolve(capability, params))
+            .map_err(HostError::failure)
+    }
 }
 
 #[cfg(test)]
@@ -288,6 +299,77 @@ mod tests {
         assert_eq!(alpha.pinned().digest(), Digest::of(b"alpha module"));
         assert!(entries[1].capabilities().transform);
         assert!(!entries[1].capabilities().channel);
+    }
+
+    #[test]
+    fn resolving_parameters_fills_defaults_and_refuses_outside_values() {
+        use grana_plugin_api::{Capability, Parameter, Runtime as _};
+
+        let mut registry = Registry::default();
+        registry.register(
+            Manifest {
+                name: "alpha".to_string(),
+                version: 1,
+                wasm: "alpha.wasm".to_string(),
+                limits: Limits {
+                    fuel: 1_000,
+                    memory_bytes: 1 << 20,
+                },
+                capabilities: Capabilities {
+                    channel: true,
+                    transform: false,
+                    measure: false,
+                },
+                parameters: Parameters {
+                    channel: vec![
+                        Parameter {
+                            name: "gain".to_string(),
+                            default: 1.0,
+                            minimum: 0.0,
+                            maximum: 64.0,
+                        },
+                        Parameter {
+                            name: "offset".to_string(),
+                            default: 0.0,
+                            minimum: -64.0,
+                            maximum: 64.0,
+                        },
+                    ],
+                    transform: Vec::new(),
+                    measure: Vec::new(),
+                },
+            },
+            b"alpha module".to_vec(),
+        );
+        let pinned = grana_plugin_api::Pinned::new("alpha", Digest::of(b"alpha module"));
+        assert_eq!(
+            registry
+                .resolve(&pinned, Capability::Channel, &[2.5])
+                .expect("the given gain is kept and the offset defaults"),
+            vec![2.5, 0.0]
+        );
+        assert!(
+            registry
+                .resolve(&pinned, Capability::Channel, &[65.0])
+                .is_err()
+        );
+        assert!(
+            registry
+                .resolve(&pinned, Capability::Channel, &[f32::NAN])
+                .is_err()
+        );
+        assert!(
+            registry
+                .resolve(&pinned, Capability::Channel, &[1.0, 0.0, 0.0])
+                .is_err()
+        );
+        assert!(registry.resolve(&pinned, Capability::Measure, &[]).is_err());
+        let foreign = grana_plugin_api::Pinned::new("alpha", Digest::of(b"another module"));
+        assert!(
+            registry
+                .resolve(&foreign, Capability::Channel, &[1.0])
+                .is_err()
+        );
     }
 
     #[test]

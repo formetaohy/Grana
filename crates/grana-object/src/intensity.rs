@@ -2,7 +2,15 @@ use datasketches::common::SearchCriteria;
 use datasketches::kll::{KllFloat, KllSketch};
 
 const SKETCH_K: u16 = 200;
+const EXACT_LIMIT: usize = 256;
 const QUARTILES: [f64; 3] = [0.25, 0.5, 0.75];
+
+#[derive(Clone, Debug)]
+enum SketchState {
+    Exact(Vec<f64>),
+    Approximate(KllSketch<KllFloat<f64>>),
+    Absent,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SampleStatistics {
@@ -189,7 +197,7 @@ pub struct SampleAccumulator {
     minimum: f64,
     maximum: f64,
     sum: f64,
-    sketch: Option<KllSketch<KllFloat<f64>>>,
+    sketch: SketchState,
 }
 
 impl SampleAccumulator {
@@ -204,12 +212,20 @@ impl SampleAccumulator {
             minimum: f64::INFINITY,
             maximum: f64::NEG_INFINITY,
             sum: 0.0,
-            sketch: Some(Self::sketch()),
+            sketch: SketchState::Exact(Vec::new()),
         }
     }
 
     fn sketch() -> KllSketch<KllFloat<f64>> {
         KllSketch::new(SKETCH_K).expect("the sample sketch size is admissible")
+    }
+
+    fn approximate(values: &[f64]) -> KllSketch<KllFloat<f64>> {
+        let mut sketch = Self::sketch();
+        for value in values {
+            sketch.update(KllFloat::<f64>::new(*value).expect("a held intensity is finite"));
+        }
+        sketch
     }
 
     pub fn push(&mut self, value: f64) {
@@ -230,8 +246,17 @@ impl SampleAccumulator {
         self.cubed += term * delta_n * (count - 2.0) - 3.0 * delta_n * self.squared;
         self.squared += term;
         self.mean += delta_n;
-        if let Some(sketch) = self.sketch.as_mut() {
-            sketch.update(KllFloat::<f64>::new(value).expect("a pushed intensity is finite"));
+        match &mut self.sketch {
+            SketchState::Exact(held) => {
+                held.push(value);
+                if held.len() > EXACT_LIMIT {
+                    self.sketch = SketchState::Approximate(Self::approximate(held));
+                }
+            }
+            SketchState::Approximate(sketch) => {
+                sketch.update(KllFloat::<f64>::new(value).expect("a pushed intensity is finite"));
+            }
+            SketchState::Absent => {}
         }
     }
 
@@ -276,10 +301,34 @@ impl SampleAccumulator {
         self.sum += other.sum;
         self.minimum = self.minimum.min(other.minimum);
         self.maximum = self.maximum.max(other.maximum);
-        match (&mut self.sketch, &other.sketch) {
-            (Some(sketch), Some(other_sketch)) => sketch.merge(other_sketch),
-            (sketch, _) => *sketch = None,
-        }
+        let held = std::mem::replace(&mut self.sketch, SketchState::Absent);
+        self.sketch = match (held, &other.sketch) {
+            (SketchState::Exact(mut values), SketchState::Exact(other_values)) => {
+                values.extend(other_values.iter().copied());
+                if values.len() > EXACT_LIMIT {
+                    SketchState::Approximate(Self::approximate(&values))
+                } else {
+                    SketchState::Exact(values)
+                }
+            }
+            (SketchState::Exact(values), SketchState::Approximate(other_sketch)) => {
+                let mut sketch = Self::approximate(&values);
+                sketch.merge(other_sketch);
+                SketchState::Approximate(sketch)
+            }
+            (SketchState::Approximate(mut sketch), SketchState::Exact(other_values)) => {
+                for value in other_values {
+                    sketch
+                        .update(KllFloat::<f64>::new(*value).expect("a held intensity is finite"));
+                }
+                SketchState::Approximate(sketch)
+            }
+            (SketchState::Approximate(mut sketch), SketchState::Approximate(other_sketch)) => {
+                sketch.merge(other_sketch);
+                SketchState::Approximate(sketch)
+            }
+            _ => SketchState::Absent,
+        };
     }
 
     pub fn statistics(&self) -> Option<SampleStatistics> {
@@ -312,18 +361,41 @@ impl SampleAccumulator {
     }
 
     fn quartiles(&self, minimum: f64, maximum: f64) -> (Option<f64>, Option<f64>, Option<f64>) {
-        let Some(sketch) = self.sketch.as_ref() else {
-            return (None, None, None);
-        };
-        let held = sketch.quantiles(&QUARTILES, SearchCriteria::Inclusive);
-        let values = match held {
-            Ok(Some(values)) if values.len() == QUARTILES.len() => values,
-            _ => return (None, None, None),
-        };
-        let mut iter = values
-            .iter()
-            .map(|value| value.into_inner().clamp(minimum, maximum));
-        (iter.next(), iter.next(), iter.next())
+        match &self.sketch {
+            SketchState::Exact(held) => {
+                let mut sorted = held.clone();
+                sorted.sort_by(f64::total_cmp);
+                let quantile = |fraction: f64| {
+                    let position = fraction * (sorted.len() - 1) as f64;
+                    let lower = position.floor() as usize;
+                    let upper = (lower + 1).min(sorted.len() - 1);
+                    let weight = position - lower as f64;
+                    (sorted[lower] * (1.0 - weight) + sorted[upper] * weight)
+                        .clamp(minimum, maximum)
+                };
+                if sorted.is_empty() {
+                    (None, None, None)
+                } else {
+                    (
+                        Some(quantile(QUARTILES[0])),
+                        Some(quantile(QUARTILES[1])),
+                        Some(quantile(QUARTILES[2])),
+                    )
+                }
+            }
+            SketchState::Approximate(sketch) => {
+                let held = sketch.quantiles(&QUARTILES, SearchCriteria::Inclusive);
+                let values = match held {
+                    Ok(Some(values)) if values.len() == QUARTILES.len() => values,
+                    _ => return (None, None, None),
+                };
+                let mut iter = values
+                    .iter()
+                    .map(|value| value.into_inner().clamp(minimum, maximum));
+                (iter.next(), iter.next(), iter.next())
+            }
+            SketchState::Absent => (None, None, None),
+        }
     }
 
     fn shape(&self) -> (Option<f64>, Option<f64>) {
@@ -347,14 +419,21 @@ impl SampleAccumulator {
     }
 
     pub fn bytes(&self) -> u64 {
-        let sketch = self
-            .sketch
-            .as_ref()
-            .map_or(0, |sketch| sketch.estimated_size() as u64);
+        let sketch = match &self.sketch {
+            SketchState::Exact(held) => (held.capacity() * size_of::<f64>()) as u64,
+            SketchState::Approximate(sketch) => sketch.estimated_size() as u64,
+            SketchState::Absent => 0,
+        };
         size_of::<Self>() as u64 + sketch
     }
 
     pub(crate) fn parts(&self) -> AccumulatorParts {
+        let (sketch, held) = match &self.sketch {
+            SketchState::Exact(values) if self.count > 0 => (None, Some(values.clone())),
+            SketchState::Exact(_) => (None, None),
+            SketchState::Approximate(sketch) => (Some(sketch.serialize()), None),
+            SketchState::Absent => (None, None),
+        };
         AccumulatorParts {
             count: self.count,
             mean: self.mean,
@@ -364,7 +443,8 @@ impl SampleAccumulator {
             minimum: self.minimum,
             maximum: self.maximum,
             sum: self.sum,
-            sketch: self.sketch.as_ref().map(|sketch| sketch.serialize()),
+            sketch,
+            held,
         }
     }
 
@@ -372,16 +452,24 @@ impl SampleAccumulator {
         if parts.count == 0 {
             return parts.admissible().then(|| {
                 let mut accumulator = Self::new();
-                accumulator.sketch = parts.sketch.map(|_| Self::sketch());
+                if let Some(values) = &parts.held {
+                    accumulator.sketch = SketchState::Exact(values.clone());
+                } else if let Some(bytes) = &parts.sketch {
+                    accumulator.sketch = SketchState::Approximate(
+                        KllSketch::deserialize(bytes).expect("an admissible empty sketch"),
+                    );
+                }
                 accumulator
             });
         }
         if !parts.admissible() {
             return None;
         }
-        let sketch = match &parts.sketch {
-            Some(bytes) => Some(KllSketch::deserialize(bytes).ok()?),
-            None => None,
+        let sketch = match (&parts.held, &parts.sketch) {
+            (Some(values), None) => SketchState::Exact(values.clone()),
+            (None, Some(bytes)) => SketchState::Approximate(KllSketch::deserialize(bytes).ok()?),
+            (None, None) => SketchState::Absent,
+            (Some(_), Some(_)) => return None,
         };
         Some(Self {
             count: parts.count,
@@ -409,6 +497,7 @@ pub(crate) struct AccumulatorParts {
     pub(crate) maximum: f64,
     pub(crate) sum: f64,
     pub(crate) sketch: Option<Vec<u8>>,
+    pub(crate) held: Option<Vec<f64>>,
 }
 
 impl AccumulatorParts {
@@ -461,7 +550,16 @@ impl AccumulatorParts {
                 Err(_) => false,
             },
         };
-        (empty || ordered) && shaped && moments && sketch
+        let held = match &self.held {
+            None => true,
+            Some(values) => {
+                self.sketch.is_none()
+                    && values.len() == self.count as usize
+                    && values.len() <= EXACT_LIMIT
+                    && values.iter().all(|value| value.is_finite())
+            }
+        };
+        (empty || ordered) && shaped && moments && sketch && held
     }
 }
 
@@ -694,6 +792,82 @@ mod tests {
         assert_eq!(measured.mean(), expected.mean());
         assert_eq!(measured.skewness(), expected.skewness());
         assert_eq!(measured.kurtosis(), expected.kurtosis());
+    }
+
+    #[test]
+    fn a_small_sample_reports_exact_quartiles_without_a_sketch() {
+        let values: Vec<f64> = (1..=10).map(f64::from).collect();
+        let statistics = sample(&values).statistics().expect("values measure");
+        assert_eq!(statistics.lower_quartile(), Some(3.25));
+        assert_eq!(statistics.median(), Some(5.5));
+        assert_eq!(statistics.upper_quartile(), Some(7.75));
+        let empty = SampleAccumulator::new();
+        assert_eq!(
+            empty.bytes(),
+            size_of::<SampleAccumulator>() as u64,
+            "an untouched accumulator holds no sketch and no samples"
+        );
+        let small = sample(&values);
+        assert!(
+            small.bytes() < 1024,
+            "ten samples are held exactly in {} bytes",
+            small.bytes()
+        );
+    }
+
+    #[test]
+    fn crossing_the_exact_limit_promotes_the_held_samples() {
+        let values: Vec<f64> = (0..1000).map(|index| (index % 101) as f64).collect();
+        let mut accumulator = SampleAccumulator::new();
+        for value in &values[..300] {
+            accumulator.push(*value);
+        }
+        let promoted = accumulator.statistics().expect("values measure");
+        assert!(
+            promoted.median().is_some(),
+            "a promoted accumulator still reports quartiles"
+        );
+        let expected = sample(&values[..300]).statistics().expect("values measure");
+        assert_eq!(promoted.mean(), expected.mean());
+        assert_eq!(promoted.median(), expected.median());
+    }
+
+    #[test]
+    fn merging_exact_and_sketch_states_keeps_the_quartiles() {
+        let left: Vec<f64> = (0..200).map(|index| (index % 37) as f64 * 0.5).collect();
+        let right: Vec<f64> = (0..400).map(|index| (index % 53) as f64 * 0.25).collect();
+        let mut exact_first = sample(&left);
+        exact_first.merge(&sample(&right));
+        let mut sketch_first = sample(&right);
+        sketch_first.merge(&sample(&left));
+        let mut joined = left.clone();
+        joined.extend(right.iter().copied());
+        let expected = sample(&joined).statistics().expect("values measure");
+        for merged in [&exact_first, &sketch_first] {
+            let statistics = merged.statistics().expect("values measure");
+            let median = statistics.median().expect("a median");
+            let wanted = expected.median().expect("a median");
+            assert!(
+                (median - wanted).abs() <= 0.05 * (expected.maximum() - expected.minimum()),
+                "merged median {median} against {wanted}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_small_accumulator_round_trips_through_its_parts() {
+        let held = sample(&[4.0, 1.0, 9.0, 2.0]);
+        let restored = SampleAccumulator::restore(held.parts()).expect("the parts restore");
+        let statistics = restored.statistics().expect("values measure");
+        assert_eq!(
+            statistics.mean(),
+            held.statistics().expect("values measure").mean()
+        );
+        assert_eq!(
+            statistics.median(),
+            Some(3.0),
+            "a held sample restores its exact median"
+        );
     }
 
     #[test]

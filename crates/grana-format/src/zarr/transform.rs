@@ -245,6 +245,7 @@ pub(crate) enum FieldKind {
 #[derive(Clone, Debug)]
 pub(crate) struct FieldStep {
     pub kind: FieldKind,
+    pub interpolation: grana_warp::Interpolation,
     pub path: String,
 }
 
@@ -283,10 +284,27 @@ pub(crate) fn extract(
             ))
         }
         "sequence" => extract_sequence(path, value, input, output),
-        "bijection" if contains_field(value) => Err(Error::Unsupported {
-            path: path.to_string(),
-            detail: "a bijection carrying a displacement field is not supported".to_string(),
-        }),
+        "bijection" => {
+            let forward = value
+                .get("forward")
+                .ok_or_else(|| detail(path, "a bijection transform names no forward"))?;
+            if contains_field(forward) {
+                extract(path, forward, input, output)
+            } else if contains_field(value) {
+                Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: "a bijection whose displacement field lies in its inverse is not \
+                             supported"
+                        .to_string(),
+                })
+            } else {
+                Ok((
+                    parse(path, value, input, output)?,
+                    None,
+                    Affine::identity(output),
+                ))
+            }
+        }
         _ => Ok((
             parse(path, value, input, output)?,
             None,
@@ -308,14 +326,29 @@ fn field_step(path: &str, value: &Value, kind: &str) -> Result<FieldStep, Error>
         } else {
             FieldKind::Coordinates
         },
-        path: field_path,
+        interpolation: grana_warp::Interpolation::Linear,
+        path: field_path.clone(),
     };
     match value.get("interpolation") {
         None => Ok(held()),
         Some(Value::String(interpolation)) if interpolation == "linear" => Ok(held()),
+        Some(Value::String(interpolation)) if interpolation == "nearest" => {
+            let mut step = held();
+            step.interpolation = grana_warp::Interpolation::Nearest;
+            Ok(step)
+        }
+        Some(Value::String(interpolation))
+            if interpolation == "bspline-cubic" || interpolation == "cubic" =>
+        {
+            let mut step = held();
+            step.interpolation = grana_warp::Interpolation::CubicBspline;
+            Ok(step)
+        }
         Some(Value::String(_)) => Err(Error::Unsupported {
             path: path.to_string(),
-            detail: format!("the `{kind}` field interpolation is not linear"),
+            detail: format!(
+                "the `{kind}` field interpolation is not linear, nearest, cubic or bspline-cubic"
+            ),
         }),
         Some(_) => Err(detail(
             path,
@@ -762,6 +795,7 @@ mod tests {
         let step = step.expect("the sequence carries its field");
         assert_eq!(step.path, "field");
         assert_eq!(step.kind, FieldKind::Displacements);
+        assert_eq!(step.interpolation, grana_warp::Interpolation::Linear);
         assert_eq!(before.linear(0, 0), 2.0);
         assert_eq!(before.linear(1, 1), 3.0);
         assert_eq!(before.linear(2, 2), 4.0);
@@ -770,11 +804,45 @@ mod tests {
     }
 
     #[test]
+    fn a_nearest_field_extracts_with_its_interpolation() {
+        let value = json!({
+            "type": "coordinates",
+            "path": "field",
+            "interpolation": "nearest"
+        });
+        let (_, step, _) = extract("image", &value, 3, 3).expect("the nearest field extracts");
+        let step = step.expect("the transform carries its field");
+        assert_eq!(step.interpolation, grana_warp::Interpolation::Nearest);
+    }
+
+    #[test]
+    fn a_cubic_bspline_field_extracts_with_its_interpolation() {
+        for spelling in ["bspline-cubic", "cubic"] {
+            let value = json!({
+                "type": "displacements",
+                "path": "field",
+                "interpolation": spelling
+            });
+            let (_, step, _) = extract("image", &value, 3, 3).expect("the cubic field extracts");
+            let step = step.expect("the transform carries its field");
+            assert_eq!(step.interpolation, grana_warp::Interpolation::CubicBspline);
+        }
+        let value = json!({
+            "type": "displacements",
+            "path": "field",
+            "interpolation": "bspline-cubic"
+        });
+        let (_, step, _) = extract("image", &value, 3, 3).expect("the cubic field extracts");
+        let step = step.expect("the transform carries its field");
+        assert_eq!(step.interpolation, grana_warp::Interpolation::CubicBspline);
+    }
+
+    #[test]
     fn a_non_linear_field_is_refused() {
         let value = json!({
             "type": "displacements",
             "path": "field",
-            "interpolation": "cubic"
+            "interpolation": "windowed-sinc"
         });
         assert!(
             extract("image", &value, 3, 3).is_err(),
@@ -783,16 +851,30 @@ mod tests {
     }
 
     #[test]
-    fn a_bijection_carrying_a_field_is_refused() {
+    fn a_bijection_extracts_the_field_of_its_forward_direction() {
         let value = json!({
             "type": "bijection",
-            "forward": {"type": "displacements", "path": "field"},
+            "forward": {"type": "displacements", "path": "field", "interpolation": "nearest"},
             "inverse": {"type": "affine", "affine": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]}
+        });
+        assert!(contains_field(&value));
+        let (_, step, _) = extract("image", &value, 3, 3).expect("the forward field extracts");
+        let step = step.expect("the bijection carries its field");
+        assert_eq!(step.path, "field");
+        assert_eq!(step.interpolation, grana_warp::Interpolation::Nearest);
+    }
+
+    #[test]
+    fn a_bijection_with_its_field_only_in_the_inverse_is_refused() {
+        let value = json!({
+            "type": "bijection",
+            "forward": {"type": "affine", "affine": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]},
+            "inverse": {"type": "displacements", "path": "field"}
         });
         assert!(contains_field(&value));
         assert!(
             extract("image", &value, 3, 3).is_err(),
-            "a two-sided field transform is refused rather than half applied"
+            "a field extraction cannot half apply the inverse direction"
         );
     }
 

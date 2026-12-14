@@ -427,7 +427,9 @@ pub(crate) fn load(root: &Root, group: &str, spec: &FieldTransform) -> Result<Wa
             ));
         }
     }
-    Ok(Warp::field(Grid::new(dims, grid_origin, grid_step, values)))
+    Ok(Warp::field(
+        Grid::new(dims, grid_origin, grid_step, values).interpolated(spec.interpolation),
+    ))
 }
 
 struct Lattice<'a> {
@@ -464,12 +466,10 @@ fn warp_values(
             sampled_origin[axis] = finite(path, origin[axis], "origin")? as f32;
             sampled_step[axis] = finite(path, step[axis], "step")? as f32;
         }
-        sampler = Some(Grid::new(
-            dims,
-            sampled_origin,
-            sampled_step,
-            vectors.to_vec(),
-        ));
+        sampler = Some(
+            Grid::new(dims, sampled_origin, sampled_step, vectors.to_vec())
+                .interpolated(spec.interpolation),
+        );
     }
     let mut values = Vec::with_capacity(vectors.len());
     for (index, vector) in vectors.iter().enumerate() {

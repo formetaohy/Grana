@@ -210,47 +210,47 @@ impl Warp {
         match (self.identity(), other.identity()) {
             (true, _) => other.clone(),
             (_, true) => self.clone(),
-            (false, false) => {
-                match (self, other) {
-                    (Self::Shift(left), Self::Shift(right)) => {
-                        Self::Shift([0, 1, 2].map(|axis| left[axis] + right[axis]))
-                    }
-                    (Self::Field(grid), Self::Shift(offset))
-                    | (Self::Shift(offset), Self::Field(grid)) => {
-                        Self::Field(Arc::new(grid.offset(*offset)))
-                    }
-                    (Self::Field(grid), Self::Field(other)) => match grid.same_lattice(other) {
-                        true => Self::Field(Arc::new(grid.combine(other, |left, right| {
-                            [0, 1, 2].map(|axis| left[axis] + right[axis])
-                        }))),
-                        false => Self::Field(Arc::new(Grid::sampled(
-                            grid.dims(),
-                            grid.origin(),
-                            grid.step(),
-                            |point| {
-                                let left = self.sample(point);
-                                let right = other.sample(point);
-                                [0, 1, 2].map(|axis| left[axis] + right[axis])
-                            },
-                        ))),
-                    },
-                    (Self::Field(grid), Self::Affine(_, _))
-                    | (Self::Affine(_, _), Self::Field(grid)) => Self::Field(Arc::new(
-                        Grid::sampled(grid.dims(), grid.origin(), grid.step(), |point| {
-                            let left = self.sample(point);
-                            let right = other.sample(point);
-                            [0, 1, 2].map(|axis| left[axis] + right[axis])
-                        }),
-                    )),
-                    _ => {
-                        let (left_matrix, left_offset) = self.linear_parts();
-                        let (right_matrix, right_offset) = other.linear_parts();
-                        let matrix = combine(left_matrix, right_matrix, 1.0);
-                        let offset = [0, 1, 2].map(|axis| left_offset[axis] + right_offset[axis]);
-                        Self::affine(matrix, offset)
-                    }
+            (false, false) => match (self, other) {
+                (Self::Shift(left), Self::Shift(right)) => {
+                    Self::Shift([0, 1, 2].map(|axis| left[axis] + right[axis]))
                 }
-            }
+                (Self::Field(grid), Self::Shift(offset))
+                | (Self::Shift(offset), Self::Field(grid)) => {
+                    Self::Field(Arc::new(grid.offset(*offset)))
+                }
+                (Self::Field(grid), Self::Field(other))
+                    if grid.same_lattice(other)
+                        && grid.interpolation() == other.interpolation() =>
+                {
+                    Self::Field(Arc::new(grid.combine(other, |left, right| {
+                        [0, 1, 2].map(|axis| left[axis] + right[axis])
+                    })))
+                }
+                (Self::Field(grid), Self::Field(_)) => Self::Field(Arc::new(
+                    Grid::sampled(grid.dims(), grid.origin(), grid.step(), |point| {
+                        let left = self.sample(point);
+                        let right = other.sample(point);
+                        [0, 1, 2].map(|axis| left[axis] + right[axis])
+                    })
+                    .interpolated(grid.interpolation()),
+                )),
+                (Self::Field(grid), Self::Affine(_, _))
+                | (Self::Affine(_, _), Self::Field(grid)) => Self::Field(Arc::new(
+                    Grid::sampled(grid.dims(), grid.origin(), grid.step(), |point| {
+                        let left = self.sample(point);
+                        let right = other.sample(point);
+                        [0, 1, 2].map(|axis| left[axis] + right[axis])
+                    })
+                    .interpolated(grid.interpolation()),
+                )),
+                _ => {
+                    let (left_matrix, left_offset) = self.linear_parts();
+                    let (right_matrix, right_offset) = other.linear_parts();
+                    let matrix = combine(left_matrix, right_matrix, 1.0);
+                    let offset = [0, 1, 2].map(|axis| left_offset[axis] + right_offset[axis]);
+                    Self::affine(matrix, offset)
+                }
+            },
         }
     }
 
@@ -275,31 +275,37 @@ impl Warp {
             (Self::Shift(offset), Self::Field(anchor)) => Self::Field(Arc::new(
                 anchor.map(|value| [0, 1, 2].map(|axis| offset[axis] - value[axis])),
             )),
-            (Self::Field(grid), Self::Field(anchor)) => {
+            (Self::Field(grid), Self::Field(anchor))
+                if grid.same_lattice(anchor) && grid.interpolation() == anchor.interpolation() =>
+            {
                 Self::Field(Arc::new(grid.combine(anchor, |value, anchored| {
                     [0, 1, 2].map(|axis| value[axis] - anchored[axis])
                 })))
             }
-            (Self::Field(grid), Self::Affine(_, _)) => Self::Field(Arc::new(Grid::sampled(
-                grid.dims(),
-                grid.origin(),
-                grid.step(),
-                |point| {
+            (Self::Field(grid), Self::Field(_)) => Self::Field(Arc::new(
+                Grid::sampled(grid.dims(), grid.origin(), grid.step(), |point| {
                     let value = self.sample(point);
                     let anchored = reference.sample(point);
                     [0, 1, 2].map(|axis| value[axis] - anchored[axis])
-                },
-            ))),
-            (Self::Affine(_, _), Self::Field(anchor)) => Self::Field(Arc::new(Grid::sampled(
-                anchor.dims(),
-                anchor.origin(),
-                anchor.step(),
-                |point| {
+                })
+                .interpolated(grid.interpolation()),
+            )),
+            (Self::Field(grid), Self::Affine(_, _)) => Self::Field(Arc::new(
+                Grid::sampled(grid.dims(), grid.origin(), grid.step(), |point| {
                     let value = self.sample(point);
                     let anchored = reference.sample(point);
                     [0, 1, 2].map(|axis| value[axis] - anchored[axis])
-                },
-            ))),
+                })
+                .interpolated(grid.interpolation()),
+            )),
+            (Self::Affine(_, _), Self::Field(anchor)) => Self::Field(Arc::new(
+                Grid::sampled(anchor.dims(), anchor.origin(), anchor.step(), |point| {
+                    let value = self.sample(point);
+                    let anchored = reference.sample(point);
+                    [0, 1, 2].map(|axis| value[axis] - anchored[axis])
+                })
+                .interpolated(anchor.interpolation()),
+            )),
             _ => {
                 let (left_matrix, left_offset) = self.linear_parts();
                 let (right_matrix, right_offset) = reference.linear_parts();
@@ -503,6 +509,44 @@ mod tests {
         let radians = degrees.to_radians();
         let (sin, cos) = radians.sin_cos();
         [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
+    }
+
+    #[test]
+    fn fields_with_different_interpolations_resample_instead_of_combining() {
+        use crate::grid::Interpolation;
+        let lattice = ([2, 1, 1], [0.0; 3], [1.0; 3]);
+        let linear = Warp::field(
+            Grid::new(lattice.0, lattice.1, lattice.2, vec![[0.0; 3], [0.0; 3]])
+                .interpolated(Interpolation::Linear),
+        );
+        let nearest = Warp::field(
+            Grid::new(
+                lattice.0,
+                lattice.1,
+                lattice.2,
+                vec![[0.0; 3], [10.0, 0.0, 0.0]],
+            )
+            .interpolated(Interpolation::Nearest),
+        );
+        let added = linear.added(&nearest);
+        assert_eq!(
+            added
+                .field_grid()
+                .expect("a resampled field")
+                .interpolation(),
+            Interpolation::Linear
+        );
+        assert_eq!(added.sample([0.0, 0.0, 0.0]), [0.0; 3]);
+        assert_eq!(added.sample([1.0, 0.0, 0.0]), [10.0, 0.0, 0.0]);
+        let relative = nearest.relative_to(&linear);
+        assert_eq!(
+            relative
+                .field_grid()
+                .expect("a resampled field")
+                .interpolation(),
+            Interpolation::Nearest
+        );
+        assert_eq!(relative.sample([1.0, 0.0, 0.0]), [10.0, 0.0, 0.0]);
     }
 
     #[test]

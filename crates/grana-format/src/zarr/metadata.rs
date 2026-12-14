@@ -93,6 +93,7 @@ pub(crate) struct Metadata {
 #[derive(Clone, Debug)]
 pub(crate) struct FieldTransform {
     pub kind: transform::FieldKind,
+    pub interpolation: grana_warp::Interpolation,
     pub path: String,
     pub before: Affine,
     pub after: Affine,
@@ -434,6 +435,7 @@ fn global_of(
             }
             field = Some(FieldTransform {
                 kind: step.kind,
+                interpolation: step.interpolation,
                 path: step.path,
                 before,
                 after,
@@ -979,6 +981,42 @@ fn field_display(
             "a displacement field joins coordinate systems with different spatial axes".to_string(),
         ));
     }
+    if transform.get("type").and_then(Value::as_str) == Some("bijection") {
+        let (key, shown_system, intrinsic_system) = if output_name == intrinsic {
+            ("forward", input_system, output_system)
+        } else {
+            ("inverse", output_system, input_system)
+        };
+        let side = transform
+            .get(key)
+            .ok_or_else(|| metadata_error(path, format!("a bijection transform names no {key}")))?;
+        if transform::contains_field(side) {
+            let (before, step, after) = transform::extract(
+                path,
+                side,
+                shown_system.axes.len(),
+                intrinsic_system.axes.len(),
+            )?;
+            let step = step.expect("a bijection side carrying a field extracts its step");
+            let composed = after
+                .composite(&before)
+                .map_err(|error| metadata_error(path, error))?;
+            let affine = composed.inverse().map_err(|error| {
+                unsupported(format!("the display transform is not invertible: {error}"))
+            })?;
+            let spec = FieldTransform {
+                kind: step.kind,
+                interpolation: step.interpolation,
+                path: step.path,
+                before,
+                after,
+                inverted: true,
+                input_axes: shown_system.axes.clone(),
+                output_axes: intrinsic_system.axes.clone(),
+            };
+            return Ok((affine, shown_system.clone(), spec));
+        }
+    }
     let (before, step, after) = transform::extract(
         path,
         transform,
@@ -991,6 +1029,7 @@ fn field_display(
         .map_err(|error| metadata_error(path, error))?;
     let spec = FieldTransform {
         kind: step.kind,
+        interpolation: step.interpolation,
         path: step.path,
         before,
         after,

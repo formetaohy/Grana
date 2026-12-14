@@ -53,6 +53,7 @@ const FAULT_SHAPE: &str = "the project data carries an inconsistent shape";
 const FAULT_TAG: &str = "the project data carries an unknown variant tag";
 const FAULT_SPILL: &str = "the project cannot store the geometry of a frame";
 const MAX_PROVENANCE_DEPTH: usize = 32;
+const INTERPOLATION_SCHEMA: u32 = 120;
 
 impl Decode for Project {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
@@ -2488,7 +2489,14 @@ impl Decode for Warp {
                     }
                     values.push(value);
                 }
-                Ok(Self::field(Grid::new(dims, origin, step, values)))
+                let interpolation = if reader.since(INTERPOLATION_SCHEMA) {
+                    grana_warp::Interpolation::from_code(reader.u8()?).ok_or(FAULT_VALUE)?
+                } else {
+                    grana_warp::Interpolation::Linear
+                };
+                Ok(Self::field(
+                    Grid::new(dims, origin, step, values).interpolated(interpolation),
+                ))
             }
             2 => {
                 let mut matrix = [[0f32; 3]; 3];
@@ -2964,6 +2972,70 @@ mod tests {
         assert_eq!(restored.upper_quartile(), Some(18.0));
         assert_eq!(restored.skewness(), Some(0.75));
         assert_eq!(restored.kurtosis(), Some(-0.5));
+    }
+
+    fn decode_warp(bytes: &[u8], schema: u32) -> grana_warp::Warp {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.to_vec());
+        let mut report = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            store,
+            &cancel,
+            &mut report,
+            schema,
+        );
+        grana_warp::Warp::decode(&mut reader).expect("the warp decodes")
+    }
+
+    #[test]
+    fn a_schema_120_field_record_round_trips_its_interpolation() {
+        use grana_warp::{Grid, Interpolation, Warp};
+        for interpolation in [Interpolation::Nearest, Interpolation::CubicBspline] {
+            let held = Warp::field(
+                Grid::new(
+                    [2, 1, 1],
+                    [0.0; 3],
+                    [1.0; 3],
+                    vec![[0.0; 3], [10.0, 0.0, 0.0]],
+                )
+                .interpolated(interpolation),
+            );
+            let mut bytes = Vec::new();
+            {
+                let mut writer = Encoder::memory(&mut bytes);
+                held.encode(&mut writer);
+            }
+            assert_eq!(decode_warp(&bytes, 120), held);
+        }
+    }
+
+    #[test]
+    fn a_schema_119_field_record_decodes_as_linear() {
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            writer.u8(1);
+            for value in [2u32, 1, 1] {
+                writer.u32(value);
+            }
+            for value in [0.0f32; 3] {
+                writer.f32(value);
+            }
+            for value in [1.0f32; 3] {
+                writer.f32(value);
+            }
+            writer.count(2);
+            for value in [[0.0f32; 3], [10.0, 0.0, 0.0]] {
+                for component in value {
+                    writer.f32(component);
+                }
+            }
+        }
+        let restored = decode_warp(&bytes, 119);
+        assert_eq!(restored.sample([0.5, 0.0, 0.0]), [5.0, 0.0, 0.0]);
     }
 
     #[test]

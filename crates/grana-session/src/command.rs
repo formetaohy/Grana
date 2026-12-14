@@ -162,6 +162,10 @@ pub enum Command {
         operator: BooleanOperator,
         channels: Vec<usize>,
     },
+    SetPluginChannel {
+        channel: usize,
+        params: Vec<f32>,
+    },
     CalibratePsf {
         source: usize,
         threshold: f32,
@@ -797,6 +801,9 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetBooleanChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetPluginChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::CalibratePsf { .. } => Nature::Edit(Edit::new(Action::Derived)),
