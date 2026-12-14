@@ -974,6 +974,7 @@ impl Session {
             Command::ExportDataset => self.export_dataset(),
             Command::ExportPlate => self.export_plate(),
             Command::ExportGeff(set) => self.choose_export_geff(set),
+            Command::ExportCtc(set) => self.choose_export_ctc(set),
             Command::ExportLocalizations(set) => self.choose_export_localizations(set),
             Command::CaptureProtocol => self.capture_protocol(),
             Command::ApplyProtocol => self.apply_protocol(),

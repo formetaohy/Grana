@@ -1,0 +1,39 @@
+package grana:plugin@0.1.0;
+
+interface types {
+  record spot-data {
+    id: u64,
+    frame: u32,
+    position: tuple<f32, f32, f32>,
+    radius: f32,
+  }
+
+  record measure-data {
+    id: u64,
+    frame: u32,
+    position: tuple<f32, f32, f32>,
+    volume: f32,
+  }
+}
+
+interface channel {
+  process: func(values: list<f32>, params: list<f32>) -> result<list<f32>, string>;
+}
+
+interface transform {
+  use types.{spot-data};
+
+  transform: func(spots: list<spot-data>, params: list<f32>) -> result<list<spot-data>, string>;
+}
+
+interface measure {
+  use types.{measure-data};
+
+  measure: func(rows: list<measure-data>, params: list<f32>) -> result<list<f32>, string>;
+}
+
+world plugin {
+  export channel;
+  export transform;
+  export measure;
+}

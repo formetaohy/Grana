@@ -252,8 +252,10 @@ pub enum Notice {
     WroteMeshes(usize, String, String),
     NotLocalizationTable(String),
     ExportedGraph(String),
+    ExportedTracks(String),
     ExportedLocalizations(String),
     GraphExportFailed(String, Fault),
+    TrackExportFailed(String, Fault),
     LocalizationExportFailed(String, Fault),
     WroteLabels(usize, usize, String),
     SharePackageAt(String),
@@ -1343,6 +1345,10 @@ impl Notice {
                 true => format!("exported the graph to {path}"),
                 false => format!("已导出图到 {path}"),
             },
+            Self::ExportedTracks(path) => match english {
+                true => format!("exported the tracks to {path}"),
+                false => format!("已导出轨迹到 {path}"),
+            },
             Self::ExportedLocalizations(path) => match english {
                 true => format!("exported the localizations to {path}"),
                 false => format!("已导出定位点到 {path}"),
@@ -1353,6 +1359,13 @@ impl Notice {
                     fault.text(language)
                 ),
                 false => format!("导出图到 {path} 失败：{}", fault.text(language)),
+            },
+            Self::TrackExportFailed(path, fault) => match english {
+                true => format!(
+                    "failed to export the tracks to {path}: {}",
+                    fault.text(language)
+                ),
+                false => format!("导出轨迹到 {path} 失败：{}", fault.text(language)),
             },
             Self::LocalizationExportFailed(path, fault) => match english {
                 true => format!(

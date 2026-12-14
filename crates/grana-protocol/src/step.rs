@@ -37,6 +37,12 @@ pub enum Step {
         set: ObjectSetId,
         source: ObjectSetId,
     },
+    Transform {
+        set: ObjectSetId,
+        source: ObjectSetId,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    },
     Edit {
         set: ObjectSetId,
         source: ObjectSetId,
@@ -75,6 +81,7 @@ impl Step {
             | Self::Import { set }
             | Self::Filter { set, .. }
             | Self::Copy { set, .. }
+            | Self::Transform { set, .. }
             | Self::Edit { set, .. }
             | Self::Merge { set, .. } => Some(*set),
             Self::Relation { .. }

@@ -21,11 +21,12 @@ pub use spec::{
     ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec, ExportSpec,
     FilterSpec, GroupSpec, HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec,
     MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec,
-    NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec, ProfileSampleSpec,
-    ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec,
-    RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetSpec, ShadingSpec, SliceSpec,
-    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec, SurfaceEditSpec,
-    TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec, PluginSpec,
+    ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec,
+    RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetSpec, ShadingSpec,
+    SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec,
+    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
+    WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -346,6 +347,9 @@ impl Protocol {
                     }
                     SourceSpec::Masked { source, edits } => {
                         text = format!("{text} · {} mask strokes of {source}", edits.len());
+                    }
+                    SourceSpec::Transformed { source, plugin, .. } => {
+                        text = format!("{text} · transformed by {plugin} from {source}");
                     }
                     SourceSpec::Merged { parts } => {
                         let names = parts

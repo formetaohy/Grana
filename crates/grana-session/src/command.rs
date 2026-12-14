@@ -171,6 +171,7 @@ pub enum Command {
     ImportTracks,
     ImportLocalizations,
     ExportGeff(ObjectSetId),
+    ExportCtc(ObjectSetId),
     ExportLocalizations(ObjectSetId),
     RemoveObject(ObjectSetId),
     AddSeed {
@@ -1013,6 +1014,7 @@ impl Command {
             Self::Select(..) => Nature::View(None),
             Self::ToggleSelect(..) => Nature::View(None),
             Self::ExportGeff(..) => Nature::View(None),
+            Self::ExportCtc(..) => Nature::View(None),
             Self::ExportLocalizations(..) => Nature::View(None),
             Self::CancelDetect(..) => Nature::View(None),
             Self::CancelTrack(..) => Nature::View(None),

@@ -180,6 +180,30 @@ impl BooleanSpec {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct PluginSpec {
+    pinned: grana_plugin_api::Pinned,
+    params: Vec<f32>,
+}
+
+impl PluginSpec {
+    pub fn new(pinned: grana_plugin_api::Pinned, params: Vec<f32>) -> Self {
+        assert!(
+            params.iter().all(|value| value.is_finite()),
+            "a plugin channel carries finite parameters"
+        );
+        Self { pinned, params }
+    }
+
+    pub fn pinned(&self) -> &grana_plugin_api::Pinned {
+        &self.pinned
+    }
+
+    pub fn params(&self) -> &[f32] {
+        &self.params
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct RestoreSpec {
     psf: Psf,
     iterations: u32,
@@ -213,6 +237,7 @@ pub enum Operation {
     Bleach,
     Linear(LinearSpec),
     Boolean(BooleanSpec),
+    Plugin(PluginSpec),
 }
 
 impl Operation {
@@ -225,7 +250,8 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
-            | Self::Boolean(_) => None,
+            | Self::Boolean(_)
+            | Self::Plugin(_) => None,
         }
     }
 
@@ -238,7 +264,8 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
-            | Self::Boolean(_) => None,
+            | Self::Boolean(_)
+            | Self::Plugin(_) => None,
         }
     }
 
@@ -277,6 +304,13 @@ impl Operation {
         }
     }
 
+    pub fn plugin(&self) -> Option<&PluginSpec> {
+        match self {
+            Self::Plugin(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
     pub fn operands(&self) -> Vec<usize> {
         match self {
             Self::Ratio(spec) => vec![spec.denominator()],
@@ -286,7 +320,8 @@ impl Operation {
             | Self::Restore(_)
             | Self::Smooth(_)
             | Self::Background(_)
-            | Self::Bleach => Vec::new(),
+            | Self::Bleach
+            | Self::Plugin(_) => Vec::new(),
         }
     }
 
@@ -304,7 +339,8 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
-            | Self::Boolean(_) => self.clone(),
+            | Self::Boolean(_)
+            | Self::Plugin(_) => self.clone(),
         }
     }
 
@@ -316,7 +352,8 @@ impl Operation {
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
-            | Self::Boolean(_) => Some(0.0),
+            | Self::Boolean(_)
+            | Self::Plugin(_) => Some(0.0),
             Self::Restore(_) => None,
         }
     }
@@ -470,6 +507,23 @@ impl DerivedSpec {
         )
     }
 
+    pub fn processed(
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        intensity: Intensity,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            intensity,
+            Operation::Plugin(PluginSpec::new(pinned, params)),
+        )
+    }
+
     pub fn boolean(
         operator: BooleanOperator,
         channels: Vec<usize>,
@@ -553,7 +607,8 @@ impl DerivedSpec {
             | Operation::Restore(_)
             | Operation::Smooth(_)
             | Operation::Background(_)
-            | Operation::Bleach => self.operation.clone(),
+            | Operation::Bleach
+            | Operation::Plugin(_) => self.operation.clone(),
         };
         Some(Self {
             name: self.name.clone(),
@@ -614,14 +669,16 @@ impl DerivedSpec {
                 VoxelFormat::F32,
             )
             .with_illumination(source.illumination()),
-            Operation::Smooth(_) | Operation::Background(_) => ChannelInfo::new(
-                self.name.clone(),
-                self.tint,
-                Statistics::declared(self.intensity, VoxelSemantics::Scalar),
-                VoxelFormat::F32,
-            )
-            .with_no_data(NoData::F32(f32::NAN))
-            .with_illumination(source.illumination()),
+            Operation::Smooth(_) | Operation::Background(_) | Operation::Plugin(_) => {
+                ChannelInfo::new(
+                    self.name.clone(),
+                    self.tint,
+                    Statistics::declared(self.intensity, VoxelSemantics::Scalar),
+                    VoxelFormat::F32,
+                )
+                .with_no_data(NoData::F32(f32::NAN))
+                .with_illumination(source.illumination())
+            }
             Operation::Ratio(_) | Operation::Linear(_) => ChannelInfo::new(
                 self.name.clone(),
                 self.tint,

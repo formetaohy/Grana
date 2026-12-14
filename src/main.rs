@@ -12,6 +12,7 @@ const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> |
 fn main() -> ExitCode {
     console();
     let _log = grana_log::start();
+    grana_plugin_host::Registry::install();
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let outcome = run(&arguments).unwrap_or_else(usage);
     grana_gpu::persist();

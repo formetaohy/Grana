@@ -24,6 +24,7 @@ impl Protocol {
             )));
         };
         measure.select(id, scene);
+        measure.set_plugin(spec.plugin());
         measure.set_group(spec.group(), scene);
         measure.set_aggregate(spec.aggregate(), scene);
         measure.set_roi(scene.region_scope());

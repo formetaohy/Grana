@@ -117,6 +117,11 @@ impl Scene {
         &self.pyramid
     }
 
+    pub(crate) fn warp(&self) -> &grana_warp::Warp {
+        static IDENTITY: grana_warp::Warp = grana_warp::Warp::IDENTITY;
+        &IDENTITY
+    }
+
     pub(crate) fn decode(&self) -> crate::zarr::tile::Decode {
         self.members
             .iter()

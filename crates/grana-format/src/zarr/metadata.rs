@@ -45,6 +45,14 @@ impl Axis {
         }
     }
 
+    pub(crate) fn declared_type(&self) -> Option<&str> {
+        self.declared.as_deref()
+    }
+
+    pub(crate) fn unit(&self) -> Option<AxisUnit> {
+        self.unit
+    }
+
     pub(crate) fn json(&self) -> Value {
         let kind = match self.kind {
             AxisKind::Space => "space",
@@ -79,6 +87,25 @@ pub(crate) struct Metadata {
     pub channels: Vec<ChannelMetadata>,
     pub label_image: bool,
     pub calibration: Option<Calibration>,
+    pub field: Option<FieldTransform>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FieldTransform {
+    pub kind: transform::FieldKind,
+    pub path: String,
+    pub before: Affine,
+    pub after: Affine,
+    pub inverted: bool,
+    pub input_axes: Vec<Axis>,
+    pub output_axes: Vec<Axis>,
+}
+
+pub(crate) fn spatial_signature(axes: &[Axis]) -> Vec<(String, Option<AxisUnit>)> {
+    axes.iter()
+        .filter(|axis| axis.kind == AxisKind::Space)
+        .map(|axis| (axis.name.clone(), axis.unit))
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -220,6 +247,7 @@ pub(crate) fn parse(path: &str, attributes: &Map<String, Value>) -> Result<Metad
         channels,
         label_image: fields.contains_key("image-label"),
         calibration: calibration(path, attributes)?,
+        field: frame.field.clone(),
     })
 }
 
@@ -338,17 +366,13 @@ struct Frame {
     display: bool,
     placed: bool,
     global: Affine,
+    field: Option<FieldTransform>,
 }
 
 fn direct(path: &str, multiscale: &Value, schema: Schema) -> Result<Frame, Error> {
     let axes = axes_of(path, multiscale.get("axes"))?;
-    let dimensions = axes.len();
     let declared = multiscale.get("coordinateTransformations").is_some();
-    let global = multiscale
-        .get("coordinateTransformations")
-        .map(|value| transforms(path, value, dimensions, dimensions))
-        .transpose()?
-        .unwrap_or_else(|| Affine::identity(dimensions));
+    let (global, field) = global_of(path, multiscale.get("coordinateTransformations"), &axes)?;
     Ok(Frame {
         schema,
         source: axes.clone(),
@@ -356,7 +380,70 @@ fn direct(path: &str, multiscale: &Value, schema: Schema) -> Result<Frame, Error
         display: false,
         placed: declared,
         global,
+        field,
     })
+}
+
+fn global_of(
+    path: &str,
+    value: Option<&Value>,
+    axes: &[Axis],
+) -> Result<(Affine, Option<FieldTransform>), Error> {
+    let dimensions = axes.len();
+    let Some(value) = value else {
+        return Ok((Affine::identity(dimensions), None));
+    };
+    let entries: Vec<&Value> = match value {
+        Value::Array(entries) => entries.iter().collect(),
+        Value::Object(_) => vec![value],
+        _ => {
+            return Err(metadata_error(
+                path,
+                "a coordinate transformation is not a json object or array",
+            ));
+        }
+    };
+    let mut global = Affine::identity(dimensions);
+    let mut field = None;
+    for entry in entries {
+        if transform::contains_field(entry) {
+            let input = endpoint(path, entry.get("input"))?;
+            let output = endpoint(path, entry.get("output"))?;
+            if let (Some(input), Some(output)) = (&input, &output)
+                && input != output
+            {
+                return Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: "a displacement field of an unnamed coordinate system maps the system onto itself".to_string(),
+                });
+            }
+        }
+        let (before, step, after) = transform::extract(path, entry, dimensions, dimensions)?;
+        let composed = after
+            .composite(&before)
+            .map_err(|error| metadata_error(path, error))?;
+        global = composed
+            .composite(&global)
+            .map_err(|error| metadata_error(path, error))?;
+        if let Some(step) = step {
+            if field.is_some() {
+                return Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: "the image declares more than one displacement field".to_string(),
+                });
+            }
+            field = Some(FieldTransform {
+                kind: step.kind,
+                path: step.path,
+                before,
+                after,
+                inverted: false,
+                input_axes: axes.to_vec(),
+                output_axes: axes.to_vec(),
+            });
+        }
+    }
+    Ok((global, field))
 }
 
 fn named(
@@ -390,22 +477,16 @@ fn named(
                 format!("the coordinate system `{intrinsic}` is not declared"),
             )
         })?;
-    let (global, target, display) = match display(path, multiscale, systems, &intrinsic)? {
-        Some((affine, target)) => (affine, target.axes, true),
-        None => (
-            Affine::identity(source.axes.len()),
-            source.axes.clone(),
-            false,
-        ),
-    };
+    let (global, target, shown, field) = display(path, multiscale, systems, &intrinsic)?;
     Ok((
         Frame {
             schema,
             source: source.axes.clone(),
-            target,
-            display,
+            target: target.axes,
+            display: shown,
             placed: true,
             global,
+            field,
         },
         source,
     ))
@@ -419,6 +500,7 @@ fn intrinsic_frame(schema: Schema, system: &System) -> Frame {
         display: false,
         placed: true,
         global: Affine::identity(system.axes.len()),
+        field: None,
     }
 }
 
@@ -766,13 +848,7 @@ fn display(
     multiscale: &Value,
     systems: &[System],
     intrinsic: &str,
-) -> Result<Option<(Affine, System)>, Error> {
-    let Some(transforms) = multiscale
-        .get("coordinateTransformations")
-        .and_then(Value::as_array)
-    else {
-        return Ok(None);
-    };
+) -> Result<(Affine, System, bool, Option<FieldTransform>), Error> {
     let source = systems
         .iter()
         .find(|system| system.name == intrinsic)
@@ -782,16 +858,51 @@ fn display(
                 format!("the intrinsic coordinate system `{intrinsic}` is not declared"),
             )
         })?;
+    let fallback = || {
+        (
+            Affine::identity(source.axes.len()),
+            source.clone(),
+            false,
+            None,
+        )
+    };
+    let Some(transforms) = multiscale
+        .get("coordinateTransformations")
+        .and_then(Value::as_array)
+    else {
+        return Ok(fallback());
+    };
+    let mut chosen: Option<(Affine, System)> = None;
+    let mut field: Option<FieldTransform> = None;
     for transform in transforms {
         let input = endpoint(path, transform.get("input"))?;
         let output = endpoint(path, transform.get("output"))?;
-        let (name, invert) = match (&input, &output) {
-            (Some(input), Some(output)) if input == intrinsic && output != intrinsic => {
-                (output, false)
+        let (input_name, output_name) = match (&input, &output) {
+            (Some(input), Some(output)) => (input, output),
+            _ => continue,
+        };
+        if input_name != intrinsic && output_name != intrinsic {
+            continue;
+        }
+        if chosen.is_some() {
+            if transform::contains_field(transform) {
+                return Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: "the image declares a second display transform".to_string(),
+                });
             }
-            (Some(input), Some(output)) if output == intrinsic && input != intrinsic => {
-                (input, true)
-            }
+            continue;
+        }
+        if transform::contains_field(transform) {
+            let (affine, target, spec) =
+                field_display(path, transform, systems, intrinsic, input_name, output_name)?;
+            chosen = Some((affine, target));
+            field = Some(spec);
+            continue;
+        }
+        let (name, invert) = match (input_name == intrinsic, output_name == intrinsic) {
+            (true, false) => (output_name, false),
+            (false, true) => (input_name, true),
             _ => continue,
         };
         let target = systems
@@ -825,9 +936,76 @@ fn display(
         } else {
             affine
         };
-        return Ok(Some((affine, target.clone())));
+        chosen = Some((affine, target.clone()));
     }
-    Ok(None)
+    Ok(match chosen {
+        Some((affine, target)) => (affine, target, true, field),
+        None => fallback(),
+    })
+}
+
+fn field_display(
+    path: &str,
+    transform: &Value,
+    systems: &[System],
+    intrinsic: &str,
+    input_name: &str,
+    output_name: &str,
+) -> Result<(Affine, System, FieldTransform), Error> {
+    let unsupported = |detail: String| Error::Unsupported {
+        path: path.to_string(),
+        detail,
+    };
+    let input_system = systems
+        .iter()
+        .find(|system| system.name == input_name)
+        .ok_or_else(|| {
+            metadata_error(
+                path,
+                format!("the coordinate system `{input_name}` is not declared"),
+            )
+        })?;
+    let output_system = systems
+        .iter()
+        .find(|system| system.name == output_name)
+        .ok_or_else(|| {
+            metadata_error(
+                path,
+                format!("the coordinate system `{output_name}` is not declared"),
+            )
+        })?;
+    if spatial_signature(&input_system.axes) != spatial_signature(&output_system.axes) {
+        return Err(unsupported(
+            "a displacement field joins coordinate systems with different spatial axes".to_string(),
+        ));
+    }
+    let (before, step, after) = transform::extract(
+        path,
+        transform,
+        input_system.axes.len(),
+        output_system.axes.len(),
+    )?;
+    let step = step.expect("a transform carrying a field extracts its step");
+    let composed = after
+        .composite(&before)
+        .map_err(|error| metadata_error(path, error))?;
+    let spec = FieldTransform {
+        kind: step.kind,
+        path: step.path,
+        before,
+        after,
+        inverted: output_name == intrinsic && input_name != intrinsic,
+        input_axes: input_system.axes.clone(),
+        output_axes: output_system.axes.clone(),
+    };
+    if spec.inverted {
+        let affine = composed.inverse().map_err(|error| {
+            unsupported(format!("the display transform is not invertible: {error}"))
+        })?;
+        Ok((affine, input_system.clone(), spec))
+    } else {
+        Ok((composed, output_system.clone(), spec))
+    }
 }
 
 fn endpoint(path: &str, value: Option<&Value>) -> Result<Option<String>, Error> {

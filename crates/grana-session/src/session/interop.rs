@@ -106,6 +106,18 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn export_ctc(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
+        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+        let tracks = object.tracks().ok_or(Fault::ObjectTracksMissing)?;
+        grana_interop::ctc::write(path, tracks.set())
+            .map_err(|error| Fault::external(error.to_string()))?;
+        self.notices.say(Message::info(Notice::ExportedTracks(
+            path.display().to_string(),
+        )));
+        Ok(())
+    }
+
     pub(crate) fn export_localizations(
         &mut self,
         set: ObjectSetId,
@@ -204,6 +216,29 @@ impl Session {
                 session
                     .notices
                     .say(Message::error(Notice::GraphExportFailed(
+                        path.display().to_string(),
+                        detail,
+                    )));
+            }
+        });
+    }
+
+    pub(super) fn choose_export_ctc(&mut self, set: ObjectSetId) {
+        let Some(inquiry) = self.track_inquiry(
+            set,
+            grana_interop::ctc::NAME,
+            "Export a Cell Tracking Challenge lineage",
+        ) else {
+            return;
+        };
+        self.ask(inquiry, move |session, path| {
+            let Some(path) = path else {
+                return;
+            };
+            if let Err(detail) = session.export_ctc(set, &path) {
+                session
+                    .notices
+                    .say(Message::error(Notice::TrackExportFailed(
                         path.display().to_string(),
                         detail,
                     )));

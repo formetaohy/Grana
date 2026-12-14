@@ -1012,6 +1012,39 @@ impl Scene {
         self.objects.filter(id, suffix, criteria)
     }
 
+    pub fn transformed_object(
+        &mut self,
+        id: ObjectSetId,
+        suffix: &str,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let transformed = self.objects.transformed(id, suffix, pinned, params)?;
+        if transformed.is_some() {
+            self.sync_masks();
+        }
+        Ok(transformed)
+    }
+
+    pub fn transform_spots(
+        &self,
+        source: ObjectSetId,
+    ) -> Result<Vec<grana_plugin_api::SpotData>, grana_i18n::Fault> {
+        self.objects.transform_spots(source)
+    }
+
+    pub fn apply_transform(
+        &mut self,
+        set: ObjectSetId,
+        moved: &[grana_plugin_api::SpotData],
+    ) -> Result<bool, grana_i18n::Fault> {
+        let applied = self.objects.apply_transform(set, moved)?;
+        if applied {
+            self.sync_masks();
+        }
+        Ok(applied)
+    }
+
     pub fn detection_root(&self, id: ObjectSetId) -> Option<ObjectSetId> {
         let mut current = id;
         loop {
@@ -1019,7 +1052,8 @@ impl Scene {
             match set.provenance() {
                 Provenance::Filtered { source, .. }
                 | Provenance::Edited { source, .. }
-                | Provenance::Masked { source, .. } => {
+                | Provenance::Masked { source, .. }
+                | Provenance::Transformed { source, .. } => {
                     current = *source;
                 }
                 Provenance::Detection
@@ -1929,7 +1963,7 @@ impl Scene {
         aggregate: Aggregate,
     ) -> Result<Table, grana_i18n::Fault> {
         match TableRequest::of(self, id, group, aggregate)? {
-            crate::table_request::TableRequestOutcome::Ready(request) => Ok(request.build()),
+            crate::table_request::TableRequestOutcome::Ready(request) => request.build(),
             crate::table_request::TableRequestOutcome::Missing => Err(grana_i18n::Fault::SetLeft),
             crate::table_request::TableRequestOutcome::Ungrouped => {
                 let set = self

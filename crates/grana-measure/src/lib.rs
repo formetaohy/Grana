@@ -35,7 +35,8 @@ pub use coloc::{
     ColocStatistics, ColocThresholdRange, ColocThresholds, ObjectColoc, ObjectColocValue,
 };
 pub use column::{
-    Column, Dimension, Unit, area_key, dimension_of, header_of, length_key, speed_key, volume_key,
+    Column, Dimension, Unit, area_key, diffusion_key, dimension_of, header_of, length_key,
+    speed_key, volume_key,
 };
 pub use filter::Filter;
 pub use frame::{Frame, FrameSource, Kind};

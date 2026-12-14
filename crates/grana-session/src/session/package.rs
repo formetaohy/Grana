@@ -225,7 +225,7 @@ fn assemble(
             tracks,
             table,
         } = set;
-        let table = table.build();
+        let table = table.build()?;
         let file = format!("{MEASUREMENT_FOLDER}/{key}-objects.csv");
         let path = root.join(&file);
         if let Some(folder) = path.parent() {

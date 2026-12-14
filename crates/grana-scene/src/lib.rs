@@ -51,7 +51,7 @@ pub use curation::{Curation, TrackAnchor, TrackEdit};
 pub use dataset::{Dataset, Origin};
 pub use derived::{
     BackgroundSpec, BooleanOperator, BooleanSpec, Derived, DerivedSpec, GAUSSIAN_REACH, LinearSpec,
-    MaskChannel, Operation, RatioSpec, RestoreSpec, SmoothSpec, Term, derived_infos,
+    MaskChannel, Operation, PluginSpec, RatioSpec, RestoreSpec, SmoothSpec, Term, derived_infos,
     linear_is_identity, mask_info, mask_intensity, presence_info,
 };
 pub use drift::Drift;

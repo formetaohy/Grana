@@ -443,6 +443,12 @@ pub(super) fn display<'a>(
             }
             grana_scene::Operation::Mask { .. } => {}
             grana_scene::Operation::Bleach => {}
+            grana_scene::Operation::Plugin(plugin) => {
+                children.push(view::weak(
+                    ctx,
+                    &grana_i18n::inspector::processed_by(language, plugin.pinned().name()),
+                ));
+            }
         }
     }
     if !indexed {

@@ -630,6 +630,9 @@ impl Driver<'_> {
                         size,
                         demand,
                     )?;
+                    if let Some(image) = self.session.image() {
+                        self.engine.attach_hollow(image);
+                    }
                 }
                 let overlays = grana_engine::overlays(scene);
                 let delivery = match self.samples {

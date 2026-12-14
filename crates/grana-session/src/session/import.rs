@@ -110,6 +110,7 @@ impl Session {
             | Provenance::Copied { .. }
             | Provenance::Edited { .. }
             | Provenance::Masked { .. }
+            | Provenance::Transformed { .. }
             | Provenance::Merged { .. } => {
                 self.notices
                     .say(Message::error(Notice::OnlyImportedObjectSetReads));

@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use grana_store::{Pages, Pool};
-use grana_volume::{Extent, Pyramid, VoxelData};
+use grana_volume::{BrickGrid, Extent, Pyramid, VoxelData};
 use rayon::prelude::*;
 
 use crate::Error;
@@ -23,6 +24,7 @@ pub(crate) struct Vault {
     identity: Arc<crate::identity::IdentityCell>,
     store: Option<Store>,
     stamps: StampMemo,
+    reuse: Reuse,
 }
 
 impl Vault {
@@ -36,6 +38,7 @@ impl Vault {
             identity,
             store,
             stamps: StampMemo::default(),
+            reuse: Reuse::default(),
         }
     }
 
@@ -99,10 +102,16 @@ impl Vault {
 
     fn plane(&self, pyramid: &Pyramid, key: Key) -> Result<Arc<Plane>, Error> {
         if let Some(held) = planes().fetch(&key) {
+            self.reuse.reused();
             return Ok(held);
         }
         let built = self.derive(pyramid, key)?;
+        self.reuse.built();
         Ok(planes().publish(key, built))
+    }
+
+    pub(crate) fn reuse(&self) -> PlaneReuse {
+        self.reuse.snapshot()
     }
 
     pub(crate) fn materialize(
@@ -185,6 +194,7 @@ impl Vault {
         if let (Some(store), Some(stamp)) = (self.store.as_ref(), stamp)
             && let Some(data) = store.load(key, shape, stamp)
         {
+            self.reuse.disk(data.bytes());
             return Ok(Plane::new(extent.x(), extent.y(), data));
         }
         let child = pyramid.level(level - 1).extent();
@@ -212,6 +222,7 @@ impl Vault {
             channel.semantics().reduction(),
             channel.fill(),
         );
+        self.reuse.computed(held.data().bytes());
         if let (Some(store), Some(stamp)) = (self.store.as_ref(), stamp) {
             store.save(key, shape, stamp, held.data());
         }
@@ -272,6 +283,90 @@ impl Vault {
         }
         Ok(fold)
     }
+
+    pub(crate) fn load_hollow(
+        &self,
+        pyramid: &Pyramid,
+        level: usize,
+        time: u32,
+    ) -> Result<Option<Vec<u64>>, Error> {
+        let Some(store) = self.store.as_ref() else {
+            return Ok(None);
+        };
+        let namespace = self.identity.namespace();
+        let level_key = level_key(level);
+        if !store.has_hollow(namespace, level_key, time) {
+            return Ok(None);
+        }
+        let Some(stamp) = self.hollow_stamp(pyramid, level, time)? else {
+            return Ok(None);
+        };
+        let expected = BrickGrid::new(pyramid.level(level).extent())
+            .count()
+            .div_ceil(64);
+        Ok(store.load_hollow(namespace, level_key, time, stamp, expected))
+    }
+
+    pub(crate) fn save_hollow(
+        &self,
+        pyramid: &Pyramid,
+        level: usize,
+        time: u32,
+        words: &[u64],
+    ) -> Result<(), Error> {
+        let Some(store) = self.store.as_ref() else {
+            return Ok(());
+        };
+        let Some(stamp) = self.hollow_stamp(pyramid, level, time)? else {
+            return Ok(());
+        };
+        let grid = BrickGrid::new(pyramid.level(level).extent());
+        let expected = grid.count().div_ceil(64);
+        assert!(
+            words.len() <= expected,
+            "a hollow grid for level {level} holds at most {expected} words, got {}",
+            words.len()
+        );
+        let mut padded = vec![0u64; expected];
+        padded[..words.len()].copy_from_slice(words);
+        let excess = expected * 64 - grid.count();
+        if excess > 0
+            && let Some(last) = padded.last_mut()
+        {
+            *last &= (1u64 << (64 - excess)) - 1;
+        }
+        store.save_hollow(
+            self.identity.namespace(),
+            level_key(level),
+            time,
+            stamp,
+            grid.count() as u64,
+            &padded,
+        );
+        Ok(())
+    }
+
+    fn hollow_stamp(
+        &self,
+        pyramid: &Pyramid,
+        level: usize,
+        time: u32,
+    ) -> Result<Option<u64>, Error> {
+        let mut value = mix(0xcbf2_9ce4_8422_2325, b"grana-hollow");
+        value = mix(value, &pyramid.digest().to_le_bytes());
+        let depth = pyramid.level(level).extent().z();
+        for channel in 0..pyramid.channel_count() {
+            let Some(stamp) = self.stamp_range(pyramid, time, level, channel, 0..depth)? else {
+                return Ok(None);
+            };
+            value = mix(value, &stamp.to_le_bytes());
+        }
+        Ok(Some(value ^ (value >> 31)))
+    }
+}
+
+fn level_key(level: usize) -> u32 {
+    u32::try_from(level).expect("a pyramid holds fewer than 4G levels")
 }
 
 #[derive(Default)]
@@ -303,6 +398,73 @@ impl StampMemo {
                 .insert(key, stamp);
         }
         Ok(stamp)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Reuse {
+    hits: AtomicU64,
+    built: AtomicU64,
+    disk: AtomicU64,
+    computed: AtomicU64,
+}
+
+impl Reuse {
+    fn reused(&self) {
+        self.hits.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn built(&self) {
+        self.built.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn disk(&self, bytes: u64) {
+        self.disk.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    fn computed(&self, bytes: u64) {
+        self.computed.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> PlaneReuse {
+        PlaneReuse {
+            hits: self.hits.load(Ordering::Relaxed),
+            built: self.built.load(Ordering::Relaxed),
+            disk_bytes: self.disk.load(Ordering::Relaxed),
+            computed_bytes: self.computed.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaneReuse {
+    pub hits: u64,
+    pub built: u64,
+    pub disk_bytes: u64,
+    pub computed_bytes: u64,
+}
+
+impl PlaneReuse {
+    pub fn served(self) -> u64 {
+        self.hits + self.built
+    }
+
+    pub fn reuse_rate(self) -> f64 {
+        let served = self.served();
+        if served == 0 {
+            0.0
+        } else {
+            self.hits as f64 / served as f64
+        }
+    }
+
+    pub fn delta(self, before: Self) -> Self {
+        Self {
+            hits: self.hits.saturating_sub(before.hits),
+            built: self.built.saturating_sub(before.built),
+            disk_bytes: self.disk_bytes.saturating_sub(before.disk_bytes),
+            computed_bytes: self.computed_bytes.saturating_sub(before.computed_bytes),
+        }
     }
 }
 
@@ -438,6 +600,38 @@ mod tests {
             2,
             "an absent stamp is never memoized"
         );
+    }
+
+    #[test]
+    fn reuse_counters_accumulate_and_delta() {
+        let reuse = super::Reuse::default();
+        assert_eq!(reuse.snapshot(), super::PlaneReuse::default());
+        assert_eq!(reuse.snapshot().reuse_rate(), 0.0);
+        reuse.reused();
+        reuse.reused();
+        reuse.built();
+        reuse.disk(100);
+        reuse.computed(40);
+        let held = reuse.snapshot();
+        assert_eq!(
+            held.served(),
+            3,
+            "two hits and one build serve three fetches"
+        );
+        assert!(
+            (held.reuse_rate() - 2.0 / 3.0).abs() < 1.0e-9,
+            "two of three fetches reuse a resident plane"
+        );
+        assert_eq!(held.disk_bytes, 100);
+        assert_eq!(held.computed_bytes, 40);
+        assert_eq!(
+            held.delta(held),
+            super::PlaneReuse::default(),
+            "a snapshot holds no reuse against itself"
+        );
+        reuse.built();
+        let later = reuse.snapshot();
+        assert_eq!(later.delta(held).built, 1);
     }
 
     #[test]

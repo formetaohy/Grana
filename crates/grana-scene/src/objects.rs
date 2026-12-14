@@ -5,7 +5,8 @@ use grana_sync::{Mutex, MutexGuard};
 
 use grana_display::{CATEGORICAL as PALETTE, Extent};
 use grana_measure::{Child, ObjectColoc, RelationField};
-use grana_object::{MaskEdit, ObjectId, RelationFrame, SurfaceEdit, TrackSet};
+use grana_object::{MaskEdit, ObjectId, RelationFrame, Spot, SpotSet, SurfaceEdit, TrackSet};
+use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
 use crate::alignment::Alignment;
@@ -487,6 +488,119 @@ impl Objects {
         })
     }
 
+    pub fn transformed(
+        &mut self,
+        id: ObjectSetId,
+        suffix: &str,
+        pinned: Pinned,
+        params: Vec<f32>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(source) = self.get(id) else {
+            return Ok(None);
+        };
+        if source.kind() != ObjectKind::Spots {
+            return Err(grana_i18n::Fault::external(format!(
+                "the plugin transform of {} needs a spot object set",
+                source.name()
+            )));
+        }
+        self.derive(id, suffix, || Provenance::Transformed {
+            source: id,
+            pinned,
+            params,
+        })
+    }
+
+    pub fn transform_spots(
+        &self,
+        source: ObjectSetId,
+    ) -> Result<Vec<grana_plugin_api::SpotData>, grana_i18n::Fault> {
+        let Some(source_set) = self.get(source) else {
+            return Err(grana_i18n::Fault::external(
+                "the source of the plugin transform left the scene".to_string(),
+            ));
+        };
+        let mut spots = Vec::new();
+        for time in 0..source_set.frame_count() {
+            let Some(frame) = source_set.frame_shared(time)? else {
+                continue;
+            };
+            let ObjectFrame::Spots(frame) = frame.as_ref() else {
+                return Err(grana_i18n::Fault::external(format!(
+                    "the plugin transform of {} meets a frame that is not spots",
+                    source_set.name()
+                )));
+            };
+            for (index, spot) in frame.spots().iter().enumerate() {
+                let object = frame.id(index).expect("every spot carries an object id");
+                spots.push(grana_plugin_api::SpotData {
+                    id: u64::from(object.raw()),
+                    frame: time,
+                    position: spot.center(),
+                    radius: spot.equivalent_radius(),
+                });
+            }
+        }
+        Ok(spots)
+    }
+
+    pub fn apply_transform(
+        &mut self,
+        set: ObjectSetId,
+        moved: &[grana_plugin_api::SpotData],
+    ) -> Result<bool, grana_i18n::Fault> {
+        let Some(target) = self.get(set) else {
+            return Ok(false);
+        };
+        let frames = target.frame_count();
+        let moved: HashMap<(u64, u32), &grana_plugin_api::SpotData> = moved
+            .iter()
+            .map(|spot| ((spot.id, spot.frame), spot))
+            .collect();
+        for time in 0..frames {
+            let Some(frame) = self
+                .get(set)
+                .expect("the transformed set stays in the scene")
+                .frame_shared(time)?
+            else {
+                continue;
+            };
+            let ObjectFrame::Spots(spots) = frame.as_ref() else {
+                return Err(grana_i18n::Fault::external(format!(
+                    "the plugin transform of {} meets a frame that is not spots",
+                    self.get(set).expect("the set stays").name()
+                )));
+            };
+            let mut keep = Vec::with_capacity(spots.len());
+            let mut transformed = Vec::with_capacity(spots.len());
+            for (index, spot) in spots.spots().iter().enumerate() {
+                let id = spots.id(index).expect("every spot carries an object id");
+                match moved.get(&(u64::from(id.raw()), time)) {
+                    Some(entry) => {
+                        keep.push(true);
+                        let scale = entry.radius / spot.equivalent_radius();
+                        let sigma = spot.sigma().map(|value| value * scale);
+                        transformed.push(Spot::grouped(
+                            entry.position,
+                            sigma,
+                            spot.quality(),
+                            spot.group(),
+                        ));
+                    }
+                    None => keep.push(false),
+                }
+            }
+            let rebuilt = SpotSet::new(
+                spots.level(),
+                spots.ids().retained(&keep),
+                transformed,
+                spots.intensities().retain(&keep),
+            );
+            self.install_shared(set, time, Arc::new(ObjectFrame::Spots(Arc::new(rebuilt))))?;
+        }
+        Ok(true)
+    }
+
     fn derive(
         &mut self,
         id: ObjectSetId,
@@ -649,7 +763,8 @@ impl Objects {
             | Provenance::Filtered { .. }
             | Provenance::Copied { .. }
             | Provenance::Edited { .. }
-            | Provenance::Masked { .. } => {
+            | Provenance::Masked { .. }
+            | Provenance::Transformed { .. } => {
                 vec![self.sets[target_index].recipe()]
             }
         };

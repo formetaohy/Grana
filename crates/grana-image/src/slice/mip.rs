@@ -248,6 +248,32 @@ mod tests {
     }
 
     #[test]
+    fn presence_reduction_keeps_a_one_voxel_line_alive() {
+        let mut values = vec![0u16; 16];
+        values[4 + 1] = 1;
+        values[2 * 4 + 2] = 1;
+        let lower = plane(4, 4, values);
+        let present = reduce(&lower, None, 2, 2, Reduction::Presence, NoData::U16(0));
+        match present.data() {
+            VoxelData::U16(data) => assert_eq!(
+                data,
+                &vec![1u16, 0, 0, 1],
+                "one foreground voxel survives its coarse bin"
+            ),
+            other => panic!("the reduction keeps the u16 format, not {other:?}"),
+        }
+        let voted = reduce(&lower, None, 2, 2, Reduction::Dominant, NoData::U16(255));
+        match voted.data() {
+            VoxelData::U16(data) => assert_eq!(
+                data,
+                &vec![0u16, 0, 0, 0],
+                "a majority vote erases the same line, which is why presence owns binary masks"
+            ),
+            other => panic!("the reduction keeps the u16 format, not {other:?}"),
+        }
+    }
+
+    #[test]
     fn dominant_edge_vote_counts_once() {
         let lower = plane(5, 1, vec![1, 1, 2, 2, 3]);
         let out = reduce(&lower, None, 3, 1, Reduction::Dominant, NoData::U16(0));

@@ -12,9 +12,9 @@ use crate::{
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
     DerivedSpec, DriftSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec,
     MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec,
-    NamedViewSpec, OriginSpec, PairSpec, PartSpec, ProjectionSpec, Protocol, ProtocolError,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
-    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
+    NamedViewSpec, OriginSpec, PairSpec, PartSpec, PluginSpec, ProjectionSpec, Protocol,
+    ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec,
+    SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
     TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
@@ -197,6 +197,17 @@ impl Protocol {
                             channels,
                             name: spec.name().to_string(),
                             tint: spec.tint(),
+                        })
+                    }
+                    grana_scene::Operation::Plugin(plugin) => {
+                        DerivedSpec::Plugin(PluginSpec {
+                            channel,
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            intensity: [intensity.min(), intensity.max()],
+                            plugin: plugin.pinned().name().to_string(),
+                            sha256: plugin.pinned().digest(),
+                            params: plugin.params().to_vec(),
                         })
                     }
                 })
@@ -486,6 +497,24 @@ fn source(
                 set.surface_seeds(),
             ),
         },
+        Provenance::Transformed {
+            source,
+            pinned,
+            params,
+        } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} transforms an object set that left the scene",
+                    set.name()
+                ))
+            })?;
+            Ok(SourceSpec::Transformed {
+                source: reference.key().as_str().to_string(),
+                plugin: pinned.name().to_string(),
+                sha256: pinned.digest(),
+                params: params.clone(),
+            })
+        }
         Provenance::Edited { source, edits } => {
             let reference = scene.objects.get(*source).ok_or_else(|| {
                 ProtocolError::Invalid(format!(
@@ -577,6 +606,24 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
                 part.seeds(),
             )?,
         },
+        Provenance::Transformed {
+            source,
+            pinned,
+            params,
+        } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} transforms an object set that left the scene",
+                    part.name()
+                ))
+            })?;
+            SourceSpec::Transformed {
+                source: reference.key().as_str().to_string(),
+                plugin: pinned.name().to_string(),
+                sha256: pinned.digest(),
+                params: params.clone(),
+            }
+        }
         Provenance::Edited { source, edits } => {
             let reference = scene.objects.get(*source).ok_or_else(|| {
                 ProtocolError::Invalid(format!(
@@ -781,7 +828,8 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
         SourceSpec::Filtered { source, .. }
         | SourceSpec::Copy { source }
         | SourceSpec::Edited { source, .. }
-        | SourceSpec::Masked { source, .. } => {
+        | SourceSpec::Masked { source, .. }
+        | SourceSpec::Transformed { source, .. } => {
             names.push(source.clone());
         }
         SourceSpec::Merged { parts } => {
@@ -958,6 +1006,14 @@ impl MeasureSpec {
                 points: lasso.points().to_vec(),
             })
         });
+        let (plugin, sha256, plugin_params) = match measure.plugin() {
+            Some((pinned, params)) => (
+                Some(pinned.name().to_string()),
+                Some(pinned.digest()),
+                params.clone(),
+            ),
+            None => (None, None, Vec::new()),
+        };
         Self {
             group: group.key().to_string(),
             aggregate: aggregate.key().to_string(),
@@ -981,6 +1037,9 @@ impl MeasureSpec {
                     descending,
                 })
             }),
+            plugin,
+            sha256,
+            plugin_params,
         }
     }
 }

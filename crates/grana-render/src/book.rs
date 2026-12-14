@@ -277,6 +277,7 @@ struct Hollows {
     frames: Frames,
     order: Vec<u32>,
     dropped: Vec<(u32, usize, usize)>,
+    known: u64,
 }
 
 impl Hollows {
@@ -285,6 +286,7 @@ impl Hollows {
             frames: Frames::default(),
             order: Vec::new(),
             dropped: Vec::new(),
+            known: 0,
         }
     }
 
@@ -292,6 +294,37 @@ impl Hollows {
         self.frames.reset();
         self.order.clear();
         self.dropped.clear();
+        self.known = self.known.wrapping_add(1);
+    }
+
+    fn digest(&self) -> u64 {
+        self.digest_at(None)
+    }
+
+    fn digest_at(&self, time: Option<u32>) -> u64 {
+        let mut value = 0x6a09_e667_f3bc_c909u64;
+        let mut mix = |word: u64| {
+            value = (value ^ word)
+                .wrapping_mul(0x0000_0100_0000_01b3)
+                .rotate_left(23);
+        };
+        let mut frames = self
+            .frames
+            .frames
+            .iter()
+            .filter(|((held, _), _)| time.is_none_or(|time| *held == time))
+            .map(|((held, level), frame)| (*held, *level, frame))
+            .collect::<Vec<_>>();
+        frames.sort_unstable_by_key(|(held, level, _)| (*held, *level));
+        for (held, level, frame) in frames {
+            mix(u64::from(held) | (level as u64) << 32);
+            mix(frame.words.len() as u64);
+            mix(frame.count as u64);
+            for word in &frame.words {
+                mix(*word);
+            }
+        }
+        value ^ (value >> 31)
     }
 
     fn take_dropped(&mut self) -> Vec<(u32, usize, usize)> {
@@ -308,11 +341,15 @@ impl Hollows {
         }
         let forgotten = self.remember(time);
         self.frames.set(time, level, index);
+        self.known = self.known.wrapping_add(1);
         forgotten
     }
 
     fn release(&mut self, time: u32, level: usize, index: usize) -> bool {
         let released = self.frames.clear(time, level, index);
+        if released {
+            self.known = self.known.wrapping_add(1);
+        }
         if released && !self.frames.holds_time(time) {
             self.order.retain(|held| *held != time);
         }
@@ -334,6 +371,7 @@ impl Hollows {
         let mut forgotten = Vec::new();
         while self.order.len() > 1 && self.frames.bytes() > HOLLOW_BYTES {
             let dropped = self.order.remove(0);
+            self.known = self.known.wrapping_add(1);
             let bricks = self.frames.drop_frame(dropped);
             self.dropped.extend(
                 bricks
@@ -674,6 +712,26 @@ impl Book {
         self.hollow.contents()
     }
 
+    pub(crate) fn hollow_known(&self) -> u64 {
+        self.hollow.known
+    }
+
+    pub(crate) fn hollow_digest(&self) -> u64 {
+        self.hollow.digest()
+    }
+
+    pub(crate) fn hollow_digest_at(&self, time: u32) -> u64 {
+        self.hollow.digest_at(Some(time))
+    }
+
+    pub(crate) fn hollow_holds_time(&self, time: u32) -> bool {
+        self.hollow
+            .frames
+            .frames
+            .keys()
+            .any(|(held, _)| *held == time)
+    }
+
     pub(crate) fn unavailable_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
         self.unavailable.contents()
     }
@@ -728,6 +786,7 @@ impl Book {
                 .iter()
                 .map(|word| word.count_ones() as usize)
                 .sum();
+            self.hollow.known = self.hollow.known.wrapping_add(1);
             for index in bricks_of(frame) {
                 self.push_journal(time, level, index, None);
             }
@@ -1152,5 +1211,54 @@ mod tests {
         assert_eq!(evicted.len(), 1);
         let gone = evicted[0];
         assert_eq!(book.slot(gone.time, gone.level, gone.index), None);
+    }
+
+    #[test]
+    fn a_new_hollow_brick_advances_knowledge_and_the_digest() {
+        let mut book = Book::new(4);
+        let known = book.hollow_known();
+        let digest = book.hollow_digest();
+        book.assign_hollow(0, 0, 7);
+        assert_ne!(
+            book.hollow_known(),
+            known,
+            "learning a hollow brick is new knowledge"
+        );
+        assert_ne!(
+            book.hollow_digest(),
+            digest,
+            "the digest names the learned brick"
+        );
+        let known = book.hollow_known();
+        let digest = book.hollow_digest();
+        book.assign_hollow(0, 0, 7);
+        assert_eq!(
+            book.hollow_known(),
+            known,
+            "remembering the same hollow brick teaches nothing"
+        );
+        assert_eq!(book.hollow_digest(), digest);
+        let at_time = book.hollow_digest_at(0);
+        book.assign_hollow(1, 0, 7);
+        assert_eq!(
+            book.hollow_digest_at(0),
+            at_time,
+            "another frame's hollow bricks do not rewrite this frame's digest"
+        );
+        assert_ne!(book.hollow_digest_at(1), at_time);
+        assert!(book.hollow_holds_time(0), "the learned frame is held");
+        assert!(
+            book.hollow_holds_time(1),
+            "the second learned frame is held"
+        );
+        assert!(
+            !book.hollow_holds_time(2),
+            "a frame the ledger never learned is not held"
+        );
+        assert_eq!(
+            book.hollow_digest_at(2),
+            book.hollow_digest_at(3),
+            "every unseen frame carries the same empty digest"
+        );
     }
 }

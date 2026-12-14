@@ -5,6 +5,7 @@ use grana_i18n::Fault;
 use grana_volume::Stretch;
 
 use crate::TrackLayout;
+use crate::dynamics::Dynamics;
 use crate::identity::{ObjectId, TrackId, TrackIdSource, TrackIds};
 use crate::lineage::Lineage;
 
@@ -178,6 +179,7 @@ pub struct TrackStatistics {
     displacement: f64,
     speed: Option<f64>,
     straightness: Option<f64>,
+    dynamics: Dynamics,
 }
 
 impl TrackStatistics {
@@ -203,6 +205,10 @@ impl TrackStatistics {
 
     pub fn straightness(self) -> Option<f64> {
         self.straightness
+    }
+
+    pub fn dynamics(self) -> Dynamics {
+        self.dynamics
     }
 }
 
@@ -257,6 +263,12 @@ impl Track {
         let displacement = distance(first.centroid, last.centroid);
         let speed = (duration > 0.0).then(|| length / duration);
         let straightness = (length > 0.0).then(|| (displacement / length).clamp(0.0, 1.0));
+        let positions = self
+            .nodes
+            .iter()
+            .map(|node| node.centroid)
+            .collect::<Vec<_>>();
+        let dynamics = Dynamics::of(&positions, f64::from(frame_interval));
         TrackStatistics {
             frames,
             duration,
@@ -264,6 +276,7 @@ impl Track {
             displacement,
             speed,
             straightness,
+            dynamics,
         }
     }
 

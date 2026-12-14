@@ -8,4 +8,6 @@ pub enum Error {
     Format { detail: String },
     #[error("the lineage graph cannot be stored: {detail}")]
     Graph { detail: String },
+    #[error("the track set cannot enter the Cell Tracking Challenge format: {detail}")]
+    Unsupported { detail: String },
 }

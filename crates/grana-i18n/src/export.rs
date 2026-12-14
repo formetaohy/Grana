@@ -46,6 +46,7 @@ labels! {
     csv => "CSV" / "CSV";
     ome_tiff => "OME-TIFF" / "OME-TIFF";
     geff => "GEFF" / "GEFF";
+    ctc => "Cell Tracking Challenge" / "Cell Tracking Challenge";
     ro_crate => "RO-Crate" / "RO-Crate";
     png => "PNG" / "PNG";
 }

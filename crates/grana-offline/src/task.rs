@@ -14,6 +14,12 @@ pub trait Bricks: Send + Sync {
         request: BrickRequest,
         warps: &grana_warp::Warps,
     ) -> Result<Option<NoData>, String>;
+
+    fn hollow(&self, _level: usize, _time: u32) -> Option<Vec<u64>> {
+        None
+    }
+
+    fn save_hollow(&self, _level: usize, _time: u32, _words: &[u64]) {}
 }
 
 pub trait Surfaces: Send + Sync {

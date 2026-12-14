@@ -76,6 +76,10 @@ enum Kind {
         source: usize,
         factors: Result<Arc<[f32]>, Fault>,
     },
+    Plugin {
+        pinned: grana_plugin_api::Pinned,
+        params: Arc<[f32]>,
+    },
 }
 
 struct Node {
@@ -187,6 +191,13 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                 }
             }
             Operation::Bleach => 0u8.hash(&mut hasher),
+            Operation::Plugin(plugin) => {
+                plugin.pinned().name().hash(&mut hasher);
+                plugin.pinned().digest().bytes().hash(&mut hasher);
+                for param in plugin.params() {
+                    param.to_bits().hash(&mut hasher);
+                }
+            }
         }
     }
     hasher.finish()
@@ -251,6 +262,20 @@ impl Channels {
 
     pub fn identity(&self) -> Option<u64> {
         self.reader.identity()
+    }
+
+    pub fn hollow(&self, level: usize, time: u32) -> Option<Vec<u64>> {
+        if self.registration.aligned() || level >= self.reader.pyramid().level_count() {
+            return None;
+        }
+        self.reader.hollow(level, time)
+    }
+
+    pub fn save_hollow(&self, level: usize, time: u32, words: &[u64]) {
+        if self.registration.aligned() || level >= self.reader.pyramid().level_count() {
+            return;
+        }
+        self.reader.save_hollow(level, time, words);
     }
 
     pub fn source_stamp(
@@ -343,6 +368,18 @@ impl Channels {
                 }
                 Kind::Restore(_) => digest.mix(3),
                 Kind::Operator => digest.mix(4),
+                Kind::Plugin { pinned, params } => {
+                    digest.mix(5);
+                    for byte in pinned.name().as_bytes() {
+                        digest.mix(u64::from(*byte));
+                    }
+                    for byte in pinned.digest().bytes() {
+                        digest.mix(u64::from(byte));
+                    }
+                    for param in params.iter() {
+                        digest.mix(u64::from(param.to_bits()));
+                    }
+                }
             }
         }
         digest.finish()
@@ -568,6 +605,41 @@ impl Channels {
                     .clamp(1.0e-3, 1.0e3);
                 Ok(scaled(&data, 1.0 / factor))
             }
+            Kind::Plugin { pinned, params } => {
+                let data = reader.read(node.spec.source(), ranges)?;
+                let source = self
+                    .pyramid
+                    .channels()
+                    .get(node.spec.source())
+                    .ok_or_else(|| {
+                        ChannelsError::derived(Fault::external(
+                            "the plugin channel reads a channel outside the dataset".to_string(),
+                        ))
+                    })?;
+                let count = ranges
+                    .iter()
+                    .map(|range| (range.end - range.start) as usize)
+                    .product::<usize>();
+                let mut values = vec![0.0f32; count];
+                data.write_values_absent_as_nan(source.no_data(), &mut values);
+                let runtime = grana_plugin_api::installed().ok_or_else(|| {
+                    ChannelsError::derived(Fault::external(
+                        "the plugin runtime is not installed".to_string(),
+                    ))
+                })?;
+                let out = runtime
+                    .channel(pinned, &values, params)
+                    .map_err(|error| ChannelsError::derived(Fault::external(error.to_string())))?;
+                if out.len() != values.len() {
+                    return Err(ChannelsError::derived(Fault::external(format!(
+                        "the plugin {} returned {} values for {} inputs",
+                        pinned.name(),
+                        out.len(),
+                        values.len()
+                    ))));
+                }
+                Ok(VoxelData::F32(out))
+            }
         }
     }
 
@@ -763,6 +835,10 @@ impl Channels {
                     | Operation::Ratio(_)
                     | Operation::Linear(_)
                     | Operation::Boolean(_) => Kind::Operator,
+                    Operation::Plugin(plugin) => Kind::Plugin {
+                        pinned: plugin.pinned().clone(),
+                        params: Arc::from(plugin.params()),
+                    },
                 };
                 Node { spec, kind }
             })

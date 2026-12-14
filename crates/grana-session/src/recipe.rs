@@ -60,6 +60,7 @@ impl Recipe {
             | Step::Localize { set, .. }
             | Step::Filter { set, .. }
             | Step::Copy { set, .. }
+            | Step::Transform { set, .. }
             | Step::Edit { set, .. }
             | Step::ObjectColoc { set, .. } => {
                 vec![*set]
@@ -99,6 +100,7 @@ impl Recipe {
             Step::ObjectColoc { set, .. } => Some(Job::ObjectColoc(*set)),
             Step::Filter { .. }
             | Step::Copy { .. }
+            | Step::Transform { .. }
             | Step::Edit { .. }
             | Step::Merge { .. }
             | Step::Labels { .. }

@@ -197,6 +197,27 @@ impl Decode for DerivedSpec {
                 }
                 Operation::Boolean(BooleanSpec::new(operator, channels))
             }
+            8 => {
+                let name = reader.string()?;
+                if name.trim().is_empty() {
+                    return Err(FAULT_VALUE);
+                }
+                let digest =
+                    grana_plugin_api::Digest::parse(&reader.string()?).ok_or(FAULT_VALUE)?;
+                let count = reader.count(4)?;
+                let mut params = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let param = reader.f32()?;
+                    if !param.is_finite() {
+                        return Err(FAULT_VALUE);
+                    }
+                    params.push(param);
+                }
+                Operation::Plugin(grana_scene::PluginSpec::new(
+                    grana_plugin_api::Pinned::new(name, digest),
+                    params,
+                ))
+            }
             _ => return Err(FAULT_TAG),
         };
         Ok(Self::new(
@@ -1184,6 +1205,24 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
         10 => Ok(Provenance::Traced {
             channel: reader.count(1)?,
         }),
+        11 => {
+            let source = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+            let name = reader.string()?;
+            if name.trim().is_empty() {
+                return Err(FAULT_VALUE);
+            }
+            let digest = grana_plugin_api::Digest::parse(&reader.string()?).ok_or(FAULT_VALUE)?;
+            let count = reader.u32()?;
+            let mut params = Vec::with_capacity(reserve(count as usize));
+            for _ in 0..count {
+                params.push(finite(reader.f32()?)?);
+            }
+            Ok(Provenance::Transformed {
+                source,
+                pinned: grana_plugin_api::Pinned::new(name, digest),
+                params,
+            })
+        }
         6 => {
             let foreground = reader.f32()?;
             let density = reader.f32()?;
@@ -2234,6 +2273,28 @@ impl Decode for MeasureState {
             1 => Some([key(reader)?, key(reader)?]),
             _ => return Err(FAULT_SHAPE),
         };
+        let plugin = if reader.since(117) {
+            match reader.u8()? {
+                0 => None,
+                1 => {
+                    let name = reader.string()?;
+                    if name.trim().is_empty() {
+                        return Err(FAULT_VALUE);
+                    }
+                    let digest =
+                        grana_plugin_api::Digest::parse(&reader.string()?).ok_or(FAULT_VALUE)?;
+                    let count = reader.u32()?;
+                    let mut params = Vec::with_capacity(reserve(count as usize));
+                    for _ in 0..count {
+                        params.push(finite(reader.f32()?)?);
+                    }
+                    Some((grana_plugin_api::Pinned::new(name, digest), params))
+                }
+                _ => return Err(FAULT_SHAPE),
+            }
+        } else {
+            None
+        };
         Ok(Self {
             set,
             target,
@@ -2247,6 +2308,7 @@ impl Decode for MeasureState {
             visibility,
             view,
             axes,
+            plugin,
         })
     }
 }

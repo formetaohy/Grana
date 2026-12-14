@@ -102,6 +102,21 @@ impl Slot {
     }
 }
 
+fn hollow_indices(words: &[u64]) -> Vec<u32> {
+    let mut indices = Vec::new();
+    for (position, word) in words.iter().enumerate() {
+        let mut bits = *word;
+        while bits != 0 {
+            indices.push(
+                u32::try_from(position * u64::BITS as usize + bits.trailing_zeros() as usize)
+                    .expect("a hollow brick index fits the grid it lies in"),
+            );
+            bits &= bits - 1;
+        }
+    }
+    indices
+}
+
 pub struct Engine {
     renderer: Renderer,
     slots: HashMap<SlotId, Slot>,
@@ -109,6 +124,11 @@ pub struct Engine {
     keys: KeyCache,
     readback: Option<grana_gpu::Readback>,
     generation: u64,
+    hollow_archive: Option<Arc<grana_image::Image>>,
+    hollow_seeded: HashMap<u32, u64>,
+    hollow_seed: Vec<(u32, usize, Vec<u32>)>,
+    hollow_saved_known: u64,
+    hollow_saved_digest: u64,
 }
 
 impl Engine {
@@ -126,6 +146,11 @@ impl Engine {
             keys: KeyCache::new(),
             readback: None,
             generation: 0,
+            hollow_archive: None,
+            hollow_seeded: HashMap::new(),
+            hollow_seed: Vec::new(),
+            hollow_saved_known: 0,
+            hollow_saved_digest: 0,
         })
     }
 
@@ -142,10 +167,28 @@ impl Engine {
             .set_dataset(device, pyramid, budget, size, demand)?;
         self.cache.clear();
         self.keys.clear();
+        self.renderer.seed_hollow(Vec::new());
+        self.hollow_archive = None;
+        self.hollow_seeded.clear();
+        self.hollow_seed.clear();
+        self.hollow_saved_known = 0;
+        self.hollow_saved_digest = 0;
         for slot in self.slots.values_mut() {
             slot.reset();
         }
         Ok(())
+    }
+
+    pub fn attach_hollow(&mut self, image: Arc<grana_image::Image>) {
+        assert!(
+            self.renderer.holds(image.pyramid()),
+            "a hollow archive serves the dataset the engine holds"
+        );
+        self.hollow_archive = Some(image);
+        self.hollow_seeded.clear();
+        self.hollow_seed.clear();
+        self.hollow_saved_known = self.renderer.hollow_known();
+        self.hollow_saved_digest = self.renderer.hollow_digest();
     }
 
     pub fn drop_slot(&mut self, slot: SlotId) {
@@ -252,6 +295,86 @@ impl Engine {
     }
 
     pub fn draw(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
+        let slot_id = view.slot;
+        let time = view.scene.time();
+        let unwarped =
+            !view.scene.registration().aligned() && view.scene.drift_warps(time).identity();
+        self.seed_hollow_time(time, unwarped);
+        let outcome = self.draw_frame(device, queue, view);
+        if outcome.is_ok() {
+            self.archive_hollow(slot_id, unwarped);
+        }
+        outcome
+    }
+
+    fn seed_hollow_time(&mut self, time: u32, unwarped: bool) {
+        if !unwarped {
+            return;
+        }
+        let Some(image) = self.hollow_archive.clone() else {
+            return;
+        };
+        let current = self.renderer.hollow_digest_at(time);
+        if self.hollow_seeded.get(&time) == Some(&current) {
+            return;
+        }
+        if self.renderer.hollow_holds_time(time) {
+            self.hollow_seeded.insert(time, current);
+            return;
+        }
+        let mut pending = Vec::new();
+        for level in 0..image.pyramid().level_count() {
+            if self
+                .hollow_seed
+                .iter()
+                .any(|(held, held_level, _)| *held == time && *held_level == level)
+            {
+                continue;
+            }
+            if let Some(words) = image.hollow(level, time) {
+                pending.push((time, level, hollow_indices(&words)));
+            }
+        }
+        if !pending.is_empty() {
+            self.hollow_seed.extend(pending);
+        }
+        if self.hollow_seed.iter().any(|(held, _, _)| *held == time) {
+            let accumulated = self.hollow_seed.clone();
+            self.renderer.seed_hollow(accumulated);
+        }
+        self.hollow_seeded
+            .insert(time, self.renderer.hollow_digest_at(time));
+        self.hollow_saved_known = self.renderer.hollow_known();
+        self.hollow_saved_digest = self.renderer.hollow_digest();
+    }
+
+    fn archive_hollow(&mut self, slot_id: SlotId, unwarped: bool) {
+        if !unwarped {
+            return;
+        }
+        let Some(image) = self.hollow_archive.clone() else {
+            return;
+        };
+        if self.renderer.hollow_known() == self.hollow_saved_known {
+            return;
+        }
+        let info = self.info(slot_id);
+        if !(info.complete() && info.settled) {
+            return;
+        }
+        let digest = self.renderer.hollow_digest();
+        if digest == self.hollow_saved_digest {
+            self.hollow_saved_known = self.renderer.hollow_known();
+            return;
+        }
+        for (time, level, words) in self.renderer.hollow_words() {
+            image.save_hollow(level, time, &words);
+        }
+        self.hollow_saved_digest = digest;
+        self.hollow_saved_known = self.renderer.hollow_known();
+    }
+
+    fn draw_frame(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
         if view.size[0] == 0 || view.size[1] == 0 {
             return Err("a viewport covers at least one pixel".to_string());
         }

@@ -2316,3 +2316,99 @@ fn span(values: &[Measured]) -> Option<(f64, f64)> {
             })
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use grana_object::{ObjectId, Track, TrackId, TrackNode, TrackSet};
+    use grana_volume::Space;
+
+    use super::{Aggregate, Frame, FrameSource, Kind, RelationRow, Table, track_table};
+    use crate::child::Child;
+
+    struct Walk {
+        channels: Vec<String>,
+    }
+
+    impl FrameSource for Walk {
+        fn frames(&self) -> u32 {
+            1
+        }
+
+        fn kind(&self) -> Kind {
+            Kind::Spots
+        }
+
+        fn channels(&self) -> &[String] {
+            &self.channels
+        }
+
+        fn space(&self) -> Space {
+            Space::Physical
+        }
+
+        fn step(&self) -> f32 {
+            0.5
+        }
+
+        fn relations(&self) -> Vec<RelationRow<'_>> {
+            Vec::new()
+        }
+
+        fn children(&self) -> Vec<Child<'_>> {
+            Vec::new()
+        }
+
+        fn visit(&self, _time: u32, _visit: &mut dyn FnMut(Frame<'_>)) {}
+    }
+
+    fn walk_set() -> Arc<TrackSet> {
+        let nodes = (0..24)
+            .map(|frame| {
+                TrackNode::new(
+                    frame,
+                    ObjectId::new(frame + 1),
+                    [0.4 * frame as f32, 0.0, 0.0],
+                )
+            })
+            .collect::<Vec<_>>();
+        Arc::new(
+            TrackSet::try_with_links(0.5, vec![Track::new(TrackId::new(1), nodes)], Vec::new())
+                .expect("the walk forms a track set"),
+        )
+    }
+
+    #[test]
+    fn a_track_table_carries_the_dynamics_of_each_track() {
+        let source: Arc<dyn FrameSource> = Arc::new(Walk {
+            channels: Vec::new(),
+        });
+        let table: Table = track_table(
+            source,
+            Some(walk_set()),
+            0.5,
+            Aggregate::MEAN,
+            Space::Physical,
+        );
+        let diffusion = table
+            .column("diffusion_um2_s")
+            .expect("the table carries the diffusion column");
+        let anomalous = table
+            .column("anomalous")
+            .expect("the table carries the anomalous exponent column");
+        assert_eq!(table.rows(), 1);
+        let slope = table
+            .value(0, anomalous)
+            .present()
+            .expect("the walk holds a slope");
+        assert!((slope - 2.0).abs() < 1.0e-5, "{slope}");
+        assert!(
+            table
+                .value(0, diffusion)
+                .present()
+                .expect("the walk holds a diffusion")
+                > 0.0
+        );
+    }
+}

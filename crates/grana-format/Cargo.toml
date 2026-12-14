@@ -15,6 +15,7 @@ grana-ome = { workspace = true }
 grana-store = { workspace = true }
 grana-sync = { workspace = true }
 grana-volume = { workspace = true }
+grana-warp = { workspace = true }
 blosc-src = { workspace = true }
 bytemuck = { workspace = true }
 half = { workspace = true }

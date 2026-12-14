@@ -29,6 +29,9 @@ pub(super) fn origin<'a>(
         Provenance::Masked { source, strokes } => {
             grana_i18n::object::painted_from(language, &name(*source), strokes.len())
         }
+        Provenance::Transformed { source, pinned, .. } => {
+            grana_i18n::object::transformed_by(language, pinned.name(), &name(*source))
+        }
         Provenance::Merged { parts } => grana_i18n::object::merged_from(
             language,
             &parts

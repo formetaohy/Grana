@@ -148,6 +148,15 @@ impl Encode for DerivedSpec {
                     writer.u32(*channel as u32);
                 }
             }
+            grana_scene::Operation::Plugin(plugin) => {
+                writer.u8(8);
+                writer.string(plugin.pinned().name());
+                writer.string(&plugin.pinned().digest().hex());
+                writer.u32(plugin.params().len() as u32);
+                for param in plugin.params() {
+                    writer.f32(*param);
+                }
+            }
         }
     }
 }
@@ -785,6 +794,20 @@ impl Encode for Provenance {
                 writer.u8(9);
                 writer.string(file);
                 writer.u8(intensities.index());
+            }
+            Self::Transformed {
+                source,
+                pinned,
+                params,
+            } => {
+                writer.u8(11);
+                writer.u64(source.raw());
+                writer.string(pinned.name());
+                writer.string(&pinned.digest().hex());
+                writer.u32(params.len() as u32);
+                for param in params {
+                    writer.f32(*param);
+                }
             }
             Self::Masked { source, strokes } => {
                 writer.u8(8);
@@ -1460,6 +1483,18 @@ impl Encode for MeasureState {
                 writer.u8(1);
                 writer.string(x);
                 writer.string(y);
+            }
+            None => writer.u8(0),
+        }
+        match &self.plugin {
+            Some((pinned, params)) => {
+                writer.u8(1);
+                writer.string(pinned.name());
+                writer.string(&pinned.digest().hex());
+                writer.u32(params.len() as u32);
+                for param in params {
+                    writer.f32(*param);
+                }
             }
             None => writer.u8(0),
         }

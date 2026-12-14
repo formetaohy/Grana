@@ -1,4 +1,5 @@
 /target
+crates/grana-plugin-guest/target/
 .tmp
 tmp
 /dist

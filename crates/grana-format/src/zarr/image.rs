@@ -90,6 +90,7 @@ pub struct GroupImage {
     version: String,
     minor: u32,
     levels: Vec<LevelArray>,
+    warp: grana_warp::Warp,
     pyramid: Pyramid,
     axes: Vec<metadata::Axis>,
     datasets: Vec<metadata::Dataset>,
@@ -198,6 +199,13 @@ impl Image {
         match &self.kind {
             Kind::Group(image) => image.pyramid(),
             Kind::Scene(scene) => scene.pyramid(),
+        }
+    }
+
+    pub fn warp(&self) -> &grana_warp::Warp {
+        match &self.kind {
+            Kind::Group(image) => image.warp(),
+            Kind::Scene(scene) => scene.warp(),
         }
     }
 
@@ -348,8 +356,31 @@ impl GroupImage {
             VoxelSemantics::Scalar
         };
         let origin = root.tag(group);
+        let warp = match (footprint, metadata.field.as_ref()) {
+            (Footprint::Display, Some(spec)) => crate::zarr::field::load(root, group, spec)
+                .map_err(|error| match error {
+                    Error::Unsupported { detail, .. } => Error::Unsupported {
+                        path: origin.clone(),
+                        detail,
+                    },
+                    other => other,
+                })?,
+            (Footprint::Source, Some(_)) => {
+                return Err(Error::Unsupported {
+                    path: origin.clone(),
+                    detail: "a scene member carries a displacement field, which the scene \
+                             placement does not honour"
+                        .to_string(),
+                });
+            }
+            _ => grana_warp::Warp::IDENTITY,
+        };
         let digest = dataset_digest(root, &levels)?;
-        let identity = digest.map(|digest| crate::zarr::identity::fold(&origin, digest));
+        let mut identity = digest.map(|digest| crate::zarr::identity::fold(&origin, digest));
+        if !warp.identity() {
+            identity =
+                identity.map(|held| crate::zarr::witness::mix(held, &warp.digest().to_le_bytes()));
+        }
         let counters = Counters::new();
         let channel_set = ChannelSet {
             store: Store {
@@ -394,6 +425,7 @@ impl GroupImage {
             version: metadata.version,
             minor: metadata.minor,
             levels,
+            warp,
             pyramid: Pyramid::placed(
                 level_metadata,
                 stored,
@@ -537,6 +569,10 @@ impl GroupImage {
 
     pub fn pyramid(&self) -> &Pyramid {
         &self.pyramid
+    }
+
+    pub fn warp(&self) -> &grana_warp::Warp {
+        &self.warp
     }
 
     fn empty(

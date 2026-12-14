@@ -1,6 +1,6 @@
 use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, TrackId, TrackSet};
 
-use crate::column::{Column, Unit, area_key, length_key, speed_key, volume_key};
+use crate::column::{Column, Unit, area_key, diffusion_key, length_key, speed_key, volume_key};
 use crate::table::Objects;
 
 const FRACTIONAL_DECIMALS: u8 = 3;
@@ -476,10 +476,13 @@ pub enum TrackMeasurement {
     Speed,
     Straightness,
     Confidence,
+    Diffusion,
+    Anomalous,
+    Gyration,
 }
 
 impl TrackMeasurement {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::Track,
         Self::Parent,
         Self::Daughters,
@@ -493,6 +496,9 @@ impl TrackMeasurement {
         Self::Speed,
         Self::Straightness,
         Self::Confidence,
+        Self::Diffusion,
+        Self::Anomalous,
+        Self::Gyration,
     ];
 
     pub fn index(self) -> u8 {
@@ -510,6 +516,9 @@ impl TrackMeasurement {
             Self::Speed => 10,
             Self::Straightness => 11,
             Self::Confidence => 12,
+            Self::Diffusion => 13,
+            Self::Anomalous => 14,
+            Self::Gyration => 15,
         }
     }
 
@@ -532,6 +541,9 @@ impl TrackMeasurement {
             Self::Speed => "speed",
             Self::Straightness => "straightness",
             Self::Confidence => "confidence",
+            Self::Diffusion => "diffusion",
+            Self::Anomalous => "anomalous exponent",
+            Self::Gyration => "radius of gyration",
         }
     }
 
@@ -567,6 +579,13 @@ impl TrackMeasurement {
             Self::Speed => (speed_key("speed"), Unit::MicrometerPerSecond, 4),
             Self::Straightness => ("straightness".to_string(), Unit::Count, 4),
             Self::Confidence => ("confidence".to_string(), Unit::Count, 3),
+            Self::Diffusion => (
+                diffusion_key("diffusion"),
+                Unit::SquareMicrometerPerSecond,
+                4,
+            ),
+            Self::Anomalous => ("anomalous".to_string(), Unit::Count, 3),
+            Self::Gyration => (length_key("gyration"), Unit::Micrometer, 3),
         }
     }
 
@@ -587,6 +606,102 @@ impl TrackMeasurement {
             Self::Speed => statistics.speed().unwrap_or(f64::NAN),
             Self::Straightness => statistics.straightness().unwrap_or(f64::NAN),
             Self::Confidence => set.confidence(track).unwrap_or(f64::NAN),
+            Self::Diffusion => statistics.dynamics().diffusion().unwrap_or(f64::NAN),
+            Self::Anomalous => statistics.dynamics().anomalous().unwrap_or(f64::NAN),
+            Self::Gyration => statistics.dynamics().gyration(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TrackMeasurement, TrackSet};
+    use grana_object::{ObjectId, Track, TrackId, TrackNode};
+    use grana_volume::Space;
+
+    fn walk(frames: u32, step: f32) -> TrackSet {
+        let nodes = (0..frames)
+            .map(|frame| {
+                let at = step * frame as f32;
+                TrackNode::new(frame, ObjectId::new(frame + 1), [at, 0.0, 0.0])
+            })
+            .collect::<Vec<_>>();
+        TrackSet::try_with_links(0.5, vec![Track::new(TrackId::new(1), nodes)], Vec::new())
+            .expect("the walk forms a track set")
+    }
+
+    #[test]
+    fn the_track_measurements_keep_their_stored_indices() {
+        assert_eq!(TrackMeasurement::Track.index(), 0);
+        assert_eq!(TrackMeasurement::Straightness.index(), 11);
+        assert_eq!(TrackMeasurement::Confidence.index(), 12);
+        assert_eq!(TrackMeasurement::Diffusion.index(), 13);
+        assert_eq!(TrackMeasurement::Anomalous.index(), 14);
+        assert_eq!(TrackMeasurement::Gyration.index(), 15);
+        for measurement in TrackMeasurement::ALL {
+            assert_eq!(
+                TrackMeasurement::from_index(measurement.index()),
+                Some(measurement)
+            );
+        }
+    }
+
+    #[test]
+    fn the_track_columns_name_their_dynamics() {
+        let columns = TrackMeasurement::ALL
+            .iter()
+            .map(|measurement| measurement.column())
+            .collect::<Vec<_>>();
+        let keys = columns
+            .iter()
+            .map(|column| column.key())
+            .collect::<Vec<_>>();
+        assert!(keys.contains(&"diffusion_um2_s"), "{keys:?}");
+        assert!(keys.contains(&"anomalous"), "{keys:?}");
+        assert!(keys.contains(&"gyration_um"), "{keys:?}");
+        assert_eq!(TrackMeasurement::ALL.len(), 16);
+    }
+
+    #[test]
+    fn a_directed_walk_holds_ballistic_columns() {
+        let set = walk(24, 0.4);
+        let track = TrackId::new(1);
+        let anomalous = TrackMeasurement::Anomalous.value(track, &set);
+        let diffusion = TrackMeasurement::Diffusion.value(track, &set);
+        let gyration = TrackMeasurement::Gyration.value(track, &set);
+        assert!((anomalous - 2.0).abs() < 1.0e-6, "{anomalous}");
+        assert!(diffusion.is_finite() && diffusion > 0.0, "{diffusion}");
+        let positions = set
+            .track(track)
+            .expect("the walk is tracked")
+            .nodes()
+            .iter()
+            .map(|node| node.centroid()[0])
+            .collect::<Vec<_>>();
+        let mean = positions.iter().sum::<f32>() / positions.len() as f32;
+        let reach = (positions
+            .iter()
+            .map(|at| f64::from(at - mean).powi(2))
+            .sum::<f64>()
+            / positions.len() as f64)
+            .sqrt();
+        assert!((gyration - reach).abs() < 1.0e-5, "{gyration} {reach}");
+    }
+
+    #[test]
+    fn a_still_track_reports_an_absent_diffusion() {
+        let set = walk(12, 0.0);
+        let track = TrackId::new(1);
+        assert!(TrackMeasurement::Diffusion.value(track, &set).is_nan());
+        assert!(TrackMeasurement::Anomalous.value(track, &set).is_nan());
+        assert_eq!(TrackMeasurement::Gyration.value(track, &set), 0.0);
+    }
+
+    #[test]
+    fn a_voxel_space_rewrites_the_diffusion_column() {
+        let column = TrackMeasurement::Diffusion.column().with_unit(Space::Voxel);
+        assert_eq!(column.key(), "diffusion_um2_s");
+        assert_eq!(column.header(), "diffusion_vx2_s");
+        assert_eq!(column.unit().suffix(), "vx²/s");
     }
 }

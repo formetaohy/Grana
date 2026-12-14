@@ -1,6 +1,7 @@
 mod algorithm;
 mod anchor;
 mod cell;
+mod dynamics;
 mod filament;
 mod identity;
 mod intensity;
@@ -24,6 +25,7 @@ mod weight;
 pub use algorithm::Algorithm;
 pub use anchor::{ObjectAnchor, assign, match_anchor};
 pub use cell::CellSet;
+pub use dynamics::Dynamics;
 pub use filament::{FilamentSet, FilamentStatistics, FilamentTopology, Skeleton, SkeletonMeasures};
 pub use identity::{ObjectId, ObjectIdSource, ObjectIds, TrackId, TrackIdSource, TrackIds};
 pub use intensity::{IntensityTable, SampleAccumulator, SampleStatistics};

@@ -60,7 +60,9 @@ fn walk(directory: &Path) -> std::io::Result<Vec<(String, u64, u128, u128)>> {
 fn scan(root: &Path, level: &str) -> std::io::Result<(u64, u64)> {
     let mut hash = witness::mix(FNV_BASE, level.as_bytes());
     let mut entries = 0u64;
-    for (key, length, modified, created) in walk(&root.join(level.trim_matches('/')))? {
+    let walked = walk(&root.join(level.trim_matches('/')))?;
+    witness::seed(&root.join(level.trim_matches('/')), &walked);
+    for (key, length, modified, created) in walked {
         entries += 1;
         hash = witness::mix(hash, key.as_bytes());
         hash = witness::mix(hash, &[0xff]);

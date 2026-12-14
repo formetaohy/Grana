@@ -12,7 +12,7 @@ use crate::Error;
 use crate::align;
 use crate::read::Read;
 use crate::reader::{Format, Reader};
-use crate::slice::{Store, Vault, default_root, mix, stamp};
+use crate::slice::{PlaneReuse, Store, Vault, default_root, mix, stamp};
 use crate::{Series, Source};
 
 const RESOLVED_LIMIT: usize = 8;
@@ -23,6 +23,7 @@ pub struct Image {
     pyramid: Pyramid,
     series: Vec<Series>,
     selected: usize,
+    warp: Warp,
     identity: Arc<crate::identity::IdentityCell>,
     vault: Vault,
 }
@@ -43,6 +44,7 @@ impl Image {
                 Reader::open_remote(url, *series, group.as_deref())?
             }
         };
+        let warp = reader.warp();
         let pyramid = extended(reader.pyramid());
         let weak = identity(
             source,
@@ -60,6 +62,7 @@ impl Image {
             pyramid,
             series,
             selected: source.series(),
+            warp,
             identity: Arc::clone(&cell),
             vault: Vault::new(reader, cell, store),
         })
@@ -83,6 +86,10 @@ impl Image {
 
     pub fn pyramid(&self) -> &Pyramid {
         &self.pyramid
+    }
+
+    pub fn warp(&self) -> &Warp {
+        &self.warp
     }
 
     pub fn decode(&self) -> Option<grana_format::zarr::Decode> {
@@ -116,6 +123,26 @@ impl Image {
             .stamp_range(&self.pyramid, time, level, channel, z)
     }
 
+    pub fn hollow(&self, level: usize, time: u32) -> Option<Vec<u64>> {
+        assert!(
+            level < self.pyramid.level_count(),
+            "a hollow grid addresses a level inside the pyramid"
+        );
+        self.vault
+            .load_hollow(&self.pyramid, level, time)
+            .expect("a hollow grid loads for a level inside the pyramid")
+    }
+
+    pub fn save_hollow(&self, level: usize, time: u32, words: &[u64]) {
+        assert!(
+            level < self.pyramid.level_count(),
+            "a hollow grid addresses a level inside the pyramid"
+        );
+        self.vault
+            .save_hollow(&self.pyramid, level, time, words)
+            .expect("a hollow grid saves for a level inside the pyramid");
+    }
+
     pub fn materialize(
         &self,
         time: u32,
@@ -123,6 +150,10 @@ impl Image {
         stop: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<bool, Error> {
         self.vault.materialize(&self.pyramid, time, target, stop)
+    }
+
+    pub fn plane_reuse(&self) -> PlaneReuse {
+        self.vault.reuse()
     }
 
     pub fn family(&self) -> Option<grana_format::readout::Family> {
@@ -186,7 +217,7 @@ impl Image {
         coord: BrickCoord,
         warps: &Warps,
     ) -> Result<Option<NoData>, Error> {
-        if level >= self.pyramid.stored() || !warps.identity() {
+        if level >= self.pyramid.stored() || !warps.identity() || !self.warp.identity() {
             return Ok(None);
         }
         let Some(fill) = self.vault.reader().empty(time, level, coord)? else {
@@ -232,12 +263,13 @@ impl Image {
         warp: &Warp,
     ) -> Result<VoxelData, Error> {
         let fill = self.fill(channel)?;
+        let warp = warp.added(&self.warp);
         if warp.identity() {
             return self
                 .vault
                 .window(&self.pyramid, Read::new(time, level, channel, ranges, fill));
         }
-        self.aligned(Read::new(time, level, channel, ranges, fill), warp)
+        self.aligned(Read::new(time, level, channel, ranges, fill), &warp)
     }
 
     fn aligned(&self, read: Read<'_>, warp: &Warp) -> Result<VoxelData, Error> {

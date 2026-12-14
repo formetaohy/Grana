@@ -145,6 +145,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Step::Localize { set, molecules } => run.localize(*set, molecules)?,
             Step::Filter { set, .. } => run.refilter(*set)?,
             Step::Copy { set, source } => run.copy(*set, *source)?,
+            Step::Transform {
+                set,
+                source,
+                pinned,
+                params,
+            } => run.transform(*set, *source, pinned, params)?,
             Step::Edit { set, .. } => run.edit(*set)?,
             Step::Merge { set, part } => run.merge(*set, *part)?,
             Step::Relation {
@@ -752,6 +758,7 @@ impl Run<'_, '_> {
             | grana_scene::Provenance::Copied { .. }
             | grana_scene::Provenance::Edited { .. }
             | grana_scene::Provenance::Masked { .. }
+            | grana_scene::Provenance::Transformed { .. }
             | grana_scene::Provenance::Merged { .. } => {
                 return Err(Fault::NoLabelImageNamed);
             }
@@ -1087,6 +1094,24 @@ impl Run<'_, '_> {
             .map_err(|error| Fault::external(error.to_string()))?;
         self.scene.clear_tracks(id);
         self.track(id)
+    }
+
+    fn transform(
+        &mut self,
+        id: ObjectSetId,
+        source: ObjectSetId,
+        pinned: &grana_plugin_api::Pinned,
+        params: &[f32],
+    ) -> Result<(), Fault> {
+        let spots = self.scene.transform_spots(source)?;
+        let runtime = grana_plugin_api::installed()
+            .ok_or_else(|| Fault::external("the plugin runtime is not installed".to_string()))?;
+        let moved = runtime
+            .transform(pinned, &spots, params)
+            .map_err(|error| Fault::external(error.to_string()))?;
+        self.scene.apply_transform(id, &moved)?;
+        self.scene.apply_curation(id)?;
+        Ok(())
     }
 
     fn copy(&mut self, id: ObjectSetId, source: ObjectSetId) -> Result<(), Fault> {

@@ -552,13 +552,21 @@ fn objects_tab<'a>(
         open && tracks,
         Message::Command(Command::ExportGeff(id)),
     );
+    let ctc = action(
+        ctx,
+        "export.tracks.ctc",
+        grana_i18n::export::ctc(language),
+        Role::Filled,
+        open && tracks,
+        Message::Command(Command::ExportCtc(id)),
+    );
     let tracks = card(
         ctx,
         "export.tracks",
         Icon::StepForward,
         grana_i18n::export::tracks(language),
         None,
-        vec![geff],
+        vec![geff, ctc],
     );
     let localizations = set.localization().is_some();
     let localization_actions = vec![

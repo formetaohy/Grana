@@ -34,6 +34,8 @@ pub struct ExpectedSpec {
     pub(crate) algorithm: String,
     pub(crate) version: u32,
     pub(crate) objects: usize,
+    #[serde(rename = "sha256", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sha256: Option<String>,
 }
 
 impl OriginSpec {
@@ -51,11 +53,16 @@ impl OriginSpec {
             .filter(|set| !set.provenance().is_attached())
             .map(|set| {
                 let trace = Trace::of(set, fingerprint);
+                let sha256 = set
+                    .provenance()
+                    .transformed()
+                    .map(|(_, pinned, _)| pinned.digest().hex());
                 ExpectedSpec {
                     set: set.key().as_str().to_string(),
                     algorithm: trace.algorithm().name().to_string(),
                     version: trace.version(),
                     objects: trace.objects(),
+                    sha256,
                 }
             })
             .collect();
@@ -138,6 +145,19 @@ impl OriginSpec {
                     expected.objects
                 ));
             }
+            if let Some(sha256) = &expected.sha256 {
+                let recorded = set
+                    .provenance()
+                    .transformed()
+                    .map(|(_, pinned, _)| pinned.digest().hex());
+                if recorded.as_deref() != Some(sha256.as_str()) {
+                    drift.push(format!(
+                        "{}: plugin digest {}, recorded {sha256}",
+                        expected.set,
+                        recorded.as_deref().unwrap_or("none")
+                    ));
+                }
+            }
         }
         drift
     }
@@ -183,6 +203,14 @@ impl OriginSpec {
             if expected.algorithm.trim().is_empty() || expected.version == 0 {
                 return Err(ProtocolError::Invalid(format!(
                     "the origin names the algorithm of {} with a version",
+                    expected.set
+                )));
+            }
+            if let Some(sha256) = &expected.sha256
+                && grana_plugin_api::Digest::parse(sha256).is_none()
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the origin pins the plugin of {} by a sha256 digest",
                     expected.set
                 )));
             }

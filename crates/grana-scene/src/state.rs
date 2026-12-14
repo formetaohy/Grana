@@ -911,6 +911,17 @@ impl Scene {
                     }
                 }
                 Operation::Bleach => {}
+                Operation::Plugin(plugin) => {
+                    for byte in plugin.pinned().name().bytes() {
+                        hash = mix(hash, u64::from(byte));
+                    }
+                    for byte in plugin.pinned().digest().bytes() {
+                        hash = mix(hash, u64::from(byte));
+                    }
+                    for param in plugin.params() {
+                        hash = mix(hash, u64::from(param.to_bits()));
+                    }
+                }
             }
         }
         for channel in &self.channels {

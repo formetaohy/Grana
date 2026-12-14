@@ -36,4 +36,12 @@ impl Bricks for ImageBricks {
             .empty(request.time, request.level, request.coord, warps)
             .map_err(|error| error.to_string())
     }
+
+    fn hollow(&self, level: usize, time: u32) -> Option<Vec<u64>> {
+        self.channels.hollow(level, time)
+    }
+
+    fn save_hollow(&self, level: usize, time: u32, words: &[u64]) {
+        self.channels.save_hollow(level, time, words);
+    }
 }

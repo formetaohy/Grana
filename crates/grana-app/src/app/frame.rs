@@ -130,6 +130,9 @@ impl App {
                 .map_or_else(grana_render::Demand::full, grana_engine::demand);
             let budget = surface.budget_capped(self.preference.budget);
             engine.set_dataset(surface.device(), &pyramid, budget, size, demand)?;
+            if let Some(image) = session.image() {
+                engine.attach_hollow(image);
+            }
         } else {
             engine.invalidate(&pyramid);
         }

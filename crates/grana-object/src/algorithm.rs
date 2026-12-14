@@ -13,6 +13,7 @@ pub enum Algorithm {
     Merge,
     Tracking,
     Colocalization,
+    Plugin,
 }
 
 const DETECTION: u32 = 1;
@@ -28,9 +29,10 @@ const MASK: u32 = 1;
 const MERGE: u32 = 1;
 const TRACKING: u32 = 1;
 const COLOCALIZATION: u32 = 1;
+const PLUGIN: u32 = 1;
 
 impl Algorithm {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Detection,
         Self::Tracing,
         Self::Segmentation,
@@ -44,6 +46,7 @@ impl Algorithm {
         Self::Merge,
         Self::Tracking,
         Self::Colocalization,
+        Self::Plugin,
     ];
 
     pub fn name(self) -> &'static str {
@@ -61,6 +64,7 @@ impl Algorithm {
             Self::Merge => "merge",
             Self::Tracking => "tracking",
             Self::Colocalization => "colocalization",
+            Self::Plugin => "plugin",
         }
     }
 
@@ -79,6 +83,7 @@ impl Algorithm {
             Self::Merge => "Merge",
             Self::Tracking => "Tracking",
             Self::Colocalization => "Colocalization",
+            Self::Plugin => "Plugin",
         }
     }
 
@@ -97,6 +102,7 @@ impl Algorithm {
             Self::Merge => MERGE,
             Self::Tracking => TRACKING,
             Self::Colocalization => COLOCALIZATION,
+            Self::Plugin => PLUGIN,
         }
     }
 

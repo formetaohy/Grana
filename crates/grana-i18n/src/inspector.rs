@@ -131,6 +131,7 @@ messages! {
     maximum_readout(maximum: f32) => "Max {maximum:.0}" / "最大 {maximum:.0}";
     measured_psf(layers: u32, x: u32, y: u32, z: u32) => "{layers} layers · {x}×{y}×{z}" / "{layers} 层 · {x}×{y}×{z}";
     divides(numerator: &str, denominator: &str) => "{numerator} / {denominator}" / "{numerator} / {denominator}";
+    processed_by(plugin: &str) => "Processed by {plugin}" / "由插件 {plugin} 处理";
     dye_name(index: usize) => "Dye {index}" / "染料 {index}";
     center(axis: &str) => "Center {axis}" / "中心 {axis}";
     size(axis: &str) => "Size {axis}" / "尺寸 {axis}";

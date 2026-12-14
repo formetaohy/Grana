@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use grana_i18n::Fault;
 use grana_measure::{Filter, Group, Lasso, Table};
 use grana_object::{MaskEdit, ObjectIds, SurfaceEdit, TrackSet};
+use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
 use crate::curation::Curation;
@@ -305,6 +306,11 @@ pub enum Provenance {
     Merged {
         parts: Vec<Recipe>,
     },
+    Transformed {
+        source: ObjectSetId,
+        pinned: Pinned,
+        params: Vec<f32>,
+    },
 }
 
 impl Provenance {
@@ -321,6 +327,7 @@ impl Provenance {
             Self::Edited { .. } => grana_object::Algorithm::Edit,
             Self::Masked { .. } => grana_object::Algorithm::Mask,
             Self::Merged { .. } => grana_object::Algorithm::Merge,
+            Self::Transformed { .. } => grana_object::Algorithm::Plugin,
         }
     }
 
@@ -425,7 +432,8 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Masked { .. }
-            | Self::Merged { .. } => &[],
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => &[],
         }
     }
 
@@ -441,7 +449,8 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
-            | Self::Merged { .. } => &[],
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => &[],
         }
     }
 
@@ -457,7 +466,8 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Masked { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => None,
         }
     }
 
@@ -473,7 +483,19 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => None,
+        }
+    }
+
+    pub fn transformed(&self) -> Option<(ObjectSetId, &Pinned, &[f32])> {
+        match self {
+            Self::Transformed {
+                source,
+                pinned,
+                params,
+            } => Some((*source, pinned, params)),
+            _ => None,
         }
     }
 
@@ -489,7 +511,8 @@ impl Provenance {
             Self::Filtered { source, .. }
             | Self::Copied { source }
             | Self::Edited { source, .. }
-            | Self::Masked { source, .. } => Some(*source),
+            | Self::Masked { source, .. }
+            | Self::Transformed { source, .. } => Some(*source),
             Self::Detection
             | Self::Traced { .. }
             | Self::Segmented { .. }
@@ -512,7 +535,8 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => None,
         }
     }
 
@@ -528,7 +552,8 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
-            | Self::Masked { .. } => &[],
+            | Self::Masked { .. }
+            | Self::Transformed { .. } => &[],
         }
     }
 
@@ -557,7 +582,8 @@ impl Provenance {
             | Self::Attached { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
-            | Self::Masked { .. } => self.clone(),
+            | Self::Masked { .. }
+            | Self::Transformed { .. } => self.clone(),
         })
     }
 
@@ -572,7 +598,8 @@ impl Provenance {
             Self::Filtered { source, .. }
             | Self::Copied { source }
             | Self::Edited { source, .. }
-            | Self::Masked { source, .. } => *source == set,
+            | Self::Masked { source, .. }
+            | Self::Transformed { source, .. } => *source == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().references(set)),
         }
     }
@@ -588,7 +615,8 @@ impl Provenance {
             | Self::Copied { .. } => false,
             Self::Filtered { source, .. }
             | Self::Edited { source, .. }
-            | Self::Masked { source, .. } => *source == set,
+            | Self::Masked { source, .. }
+            | Self::Transformed { source, .. } => *source == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().depends_on(set)),
         }
     }
@@ -598,6 +626,7 @@ impl Provenance {
             Self::Copied { source } if removed.contains(source) => *self = Self::Detection,
             Self::Edited { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Masked { source, .. } if removed.contains(source) => *self = Self::Detection,
+            Self::Transformed { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Merged { parts } => {
                 for part in parts {
                     part.provenance.forget_copied(removed);
@@ -612,7 +641,8 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
-            | Self::Masked { .. } => {}
+            | Self::Masked { .. }
+            | Self::Transformed { .. } => {}
         }
     }
 
@@ -633,7 +663,8 @@ impl Provenance {
             Self::Filtered { source, .. }
             | Self::Copied { source }
             | Self::Edited { source, .. }
-            | Self::Masked { source, .. } => sources.push(*source),
+            | Self::Masked { source, .. }
+            | Self::Transformed { source, .. } => sources.push(*source),
             Self::Merged { parts } => {
                 for part in parts {
                     part.provenance().collect_sources(sources);

@@ -80,7 +80,7 @@ pub(super) enum Completion {
 
 pub(super) struct Measure {
     key: MeasureKey,
-    task: Progress<Table>,
+    task: Progress<Result<Table, Fault>>,
 }
 
 impl Measure {
@@ -90,7 +90,7 @@ impl Measure {
         Self { key, task }
     }
 
-    pub(super) fn poll(&mut self) -> Poll<Result<Table, grana_exec::Fault>> {
+    pub(super) fn poll(&mut self) -> Poll<Result<Result<Table, Fault>, grana_exec::Fault>> {
         self.task.poll()
     }
 
@@ -198,12 +198,18 @@ impl Tasks {
             stepped |= slot.stepped();
             let key = slot.key();
             match slot.poll() {
-                Poll::Event(Ok(table)) => {
+                Poll::Event(Ok(Ok(table))) => {
                     self.measure = None;
                     completions.push(Completion::Measure {
                         key,
                         table: Some(table),
                     });
+                }
+                Poll::Event(Ok(Err(fault))) => {
+                    grana_log::error!(target: "grana::session", "{}", fault);
+                    self.measure = None;
+                    completions.push(Completion::Interrupted(Notice::fault(fault)));
+                    completions.push(Completion::Measure { key, table: None });
                 }
                 Poll::Event(Err(fault)) => {
                     grana_log::error!(target: "grana::session", "{}", fault.describe("measuring"));

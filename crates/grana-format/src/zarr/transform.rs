@@ -236,6 +236,152 @@ impl Affine {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldKind {
+    Displacements,
+    Coordinates,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FieldStep {
+    pub kind: FieldKind,
+    pub path: String,
+}
+
+pub(crate) fn contains_field(value: &Value) -> bool {
+    match value.get("type").and_then(Value::as_str) {
+        Some("displacements" | "coordinates") => true,
+        Some("sequence") => value
+            .get("transformations")
+            .and_then(Value::as_array)
+            .is_some_and(|entries| entries.iter().any(contains_field)),
+        Some("bijection") => {
+            value.get("forward").is_some_and(contains_field)
+                || value.get("inverse").is_some_and(contains_field)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn extract(
+    path: &str,
+    value: &Value,
+    input: usize,
+    output: usize,
+) -> Result<(Affine, Option<FieldStep>, Affine), Error> {
+    let kind = value
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| detail(path, "a coordinate transformation names no type"))?;
+    match kind {
+        "displacements" | "coordinates" => {
+            let step = field_step(path, value, kind)?;
+            Ok((
+                Affine::identity(input),
+                Some(step),
+                Affine::identity(output),
+            ))
+        }
+        "sequence" => extract_sequence(path, value, input, output),
+        "bijection" if contains_field(value) => Err(Error::Unsupported {
+            path: path.to_string(),
+            detail: "a bijection carrying a displacement field is not supported".to_string(),
+        }),
+        _ => Ok((
+            parse(path, value, input, output)?,
+            None,
+            Affine::identity(output),
+        )),
+    }
+}
+
+fn field_step(path: &str, value: &Value, kind: &str) -> Result<FieldStep, Error> {
+    let field_path = value
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|held| !held.is_empty())
+        .ok_or_else(|| detail(path, "a displacement field names no path"))?
+        .to_string();
+    let held = || FieldStep {
+        kind: if kind == "displacements" {
+            FieldKind::Displacements
+        } else {
+            FieldKind::Coordinates
+        },
+        path: field_path,
+    };
+    match value.get("interpolation") {
+        None => Ok(held()),
+        Some(Value::String(interpolation)) if interpolation == "linear" => Ok(held()),
+        Some(Value::String(_)) => Err(Error::Unsupported {
+            path: path.to_string(),
+            detail: format!("the `{kind}` field interpolation is not linear"),
+        }),
+        Some(_) => Err(detail(
+            path,
+            "a displacement field interpolation is not a string",
+        )),
+    }
+}
+
+fn extract_sequence(
+    path: &str,
+    value: &Value,
+    input: usize,
+    output: usize,
+) -> Result<(Affine, Option<FieldStep>, Affine), Error> {
+    let transformations = value
+        .get("transformations")
+        .and_then(Value::as_array)
+        .ok_or_else(|| detail(path, "a sequence transform lists no transforms"))?;
+    let unsupported = |detail: String| Error::Unsupported {
+        path: path.to_string(),
+        detail,
+    };
+    let mut before = Affine::identity(input);
+    let mut step: Option<FieldStep> = None;
+    let mut after = Affine::identity(input);
+    let mut current = input;
+    for entry in transformations {
+        let (inner_input, inner_output) =
+            dimensions(path, entry, current, output).map_err(unsupported)?;
+        let (child_before, child_step, child_after) =
+            extract(path, entry, inner_input, inner_output)?;
+        match (&step, &child_step) {
+            (None, None) => {
+                let plain = child_after
+                    .composite(&child_before)
+                    .and_then(|plain| plain.composite(&before))
+                    .map_err(unsupported)?;
+                before = plain;
+                after = Affine::identity(inner_output);
+            }
+            (None, Some(child)) => {
+                before = child_before.composite(&before).map_err(unsupported)?;
+                after = child_after;
+                step = Some(child.clone());
+            }
+            (Some(_), None) => {
+                let plain = child_after.composite(&child_before).map_err(unsupported)?;
+                after = plain.composite(&after).map_err(unsupported)?;
+            }
+            (Some(_), Some(_)) => {
+                return Err(unsupported(
+                    "a transform sequence carries more than one displacement field".to_string(),
+                ));
+            }
+        }
+        current = inner_output;
+    }
+    if current != output {
+        return Err(detail(
+            path,
+            format!("a sequence transform ends on {current} of {output} outputs"),
+        ));
+    }
+    Ok((before, step, after))
+}
+
 pub(crate) fn parse(
     path: &str,
     value: &Value,
@@ -600,6 +746,54 @@ mod tests {
         assert_eq!(affine.linear(0, 0), 2.0);
         assert_eq!(affine.linear(1, 1), 3.0);
         assert_eq!(affine.linear(2, 2), 4.0);
+    }
+
+    #[test]
+    fn a_sequence_extracts_its_field_between_affine_steps() {
+        let value = json!({
+            "type": "sequence",
+            "transformations": [
+                {"type": "scale", "scale": [2.0, 3.0, 4.0]},
+                {"type": "displacements", "path": "field", "interpolation": "linear"},
+                {"type": "translation", "translation": [10.0, 20.0, 30.0]}
+            ]
+        });
+        let (before, step, after) = extract("image", &value, 3, 3).expect("the field extracts");
+        let step = step.expect("the sequence carries its field");
+        assert_eq!(step.path, "field");
+        assert_eq!(step.kind, FieldKind::Displacements);
+        assert_eq!(before.linear(0, 0), 2.0);
+        assert_eq!(before.linear(1, 1), 3.0);
+        assert_eq!(before.linear(2, 2), 4.0);
+        assert_eq!(after.offset(0), 10.0);
+        assert_eq!(after.offset(2), 30.0);
+    }
+
+    #[test]
+    fn a_non_linear_field_is_refused() {
+        let value = json!({
+            "type": "displacements",
+            "path": "field",
+            "interpolation": "cubic"
+        });
+        assert!(
+            extract("image", &value, 3, 3).is_err(),
+            "a field sampling grana cannot honour is refused at the probe"
+        );
+    }
+
+    #[test]
+    fn a_bijection_carrying_a_field_is_refused() {
+        let value = json!({
+            "type": "bijection",
+            "forward": {"type": "displacements", "path": "field"},
+            "inverse": {"type": "affine", "affine": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]}
+        });
+        assert!(contains_field(&value));
+        assert!(
+            extract("image", &value, 3, 3).is_err(),
+            "a two-sided field transform is refused rather than half applied"
+        );
     }
 
     #[test]

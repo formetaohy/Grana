@@ -622,6 +622,7 @@ pub enum DerivedSpec {
     Bleach(BleachSpec),
     Linear(LinearSpec),
     Boolean(BooleanSpec),
+    Plugin(PluginSpec),
 }
 
 impl DerivedSpec {
@@ -635,6 +636,7 @@ impl DerivedSpec {
             Self::Bleach(spec) => &spec.name,
             Self::Linear(spec) => &spec.name,
             Self::Boolean(spec) => &spec.name,
+            Self::Plugin(spec) => &spec.name,
         }
     }
 
@@ -648,6 +650,7 @@ impl DerivedSpec {
             Self::Bleach(spec) => &spec.channel,
             Self::Linear(spec) => spec.terms.first().map_or("", |term| term.channel.as_str()),
             Self::Boolean(spec) => spec.channels.first().map_or("", String::as_str),
+            Self::Plugin(spec) => &spec.channel,
         }
     }
 
@@ -664,7 +667,8 @@ impl DerivedSpec {
             | Self::Restore(_)
             | Self::Smooth(_)
             | Self::Background(_)
-            | Self::Bleach(_) => Vec::new(),
+            | Self::Bleach(_)
+            | Self::Plugin(_) => Vec::new(),
         }
     }
 
@@ -678,6 +682,7 @@ impl DerivedSpec {
             Self::Bleach(spec) => spec.checked(),
             Self::Linear(spec) => spec.checked(),
             Self::Boolean(spec) => spec.checked(),
+            Self::Plugin(spec) => spec.checked(),
         }
     }
 }
@@ -871,6 +876,44 @@ impl RatioSpec {
         if self.denominator == self.channel {
             return Err(ProtocolError::Invalid(format!(
                 "the ratio channel {} divides two distinct channels",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginSpec {
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) plugin: String,
+    pub(crate) sha256: grana_plugin_api::Digest,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) params: Vec<f32>,
+}
+
+impl PluginSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            &self.channel,
+            &self.name,
+            self.tint,
+            self.intensity,
+            "plugin-processed",
+        )?;
+        if self.plugin.trim().is_empty() {
+            return Err(ProtocolError::Invalid(format!(
+                "the plugin-processed channel {} names no plugin",
+                self.name
+            )));
+        }
+        if self.params.iter().any(|value| !value.is_finite()) {
+            return Err(ProtocolError::Invalid(format!(
+                "the plugin-processed channel {} carries a non-finite parameter",
                 self.name
             )));
         }
@@ -1640,6 +1683,13 @@ pub enum SourceSpec {
         source: String,
         edits: Vec<MaskEditSpec>,
     },
+    Transformed {
+        source: String,
+        plugin: String,
+        sha256: grana_plugin_api::Digest,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        params: Vec<f32>,
+    },
     Merged {
         parts: Vec<PartSpec>,
     },
@@ -1702,6 +1752,12 @@ pub struct MeasureSpec {
     pub(crate) compare: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sort: Option<SortSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plugin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sha256: Option<grana_plugin_api::Digest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) plugin_params: Vec<f32>,
 }
 
 impl MeasureSpec {
@@ -3398,6 +3454,16 @@ impl MeasureSpec {
         self.target.as_deref()
     }
 
+    pub fn plugin(&self) -> Option<(grana_plugin_api::Pinned, Vec<f32>)> {
+        match (&self.plugin, &self.sha256) {
+            (Some(name), Some(digest)) => Some((
+                grana_plugin_api::Pinned::new(name.clone(), *digest),
+                self.plugin_params.clone(),
+            )),
+            _ => None,
+        }
+    }
+
     pub fn visible(&self) -> bool {
         self.visible
     }
@@ -3509,6 +3575,22 @@ impl MeasureSpec {
         {
             return invalid("pairs with an unnamed object set".to_string());
         }
+        if self.plugin.is_some() != self.sha256.is_some() {
+            return invalid("pins its plugin by name and digest".to_string());
+        }
+        if self
+            .plugin
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return invalid("measures by an unnamed plugin".to_string());
+        }
+        if self.plugin.is_some() && group != Group::Object {
+            return invalid("measures by a plugin without the object grouping".to_string());
+        }
+        if self.plugin_params.iter().any(|value| !value.is_finite()) {
+            return invalid("measures by a plugin with non-finite parameters".to_string());
+        }
         if let Some([x, y]) = &self.axes
             && (x.trim().is_empty() || y.trim().is_empty())
         {
@@ -3560,6 +3642,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => None,
         }
     }
@@ -3578,6 +3661,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => None,
         }
     }
@@ -3596,6 +3680,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => None,
         }
     }
@@ -3613,6 +3698,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => None,
         }
     }
@@ -3684,6 +3770,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => {
                 return None;
             }
@@ -3811,6 +3898,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => {}
         }
         parameters
@@ -3979,6 +4067,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => return Err(invalid()),
         }
         Ok(())
@@ -3998,6 +4087,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => &[],
         }
     }
@@ -4016,6 +4106,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::Masked { .. }
+            | Self::Transformed { .. }
             | Self::Merged { .. } => None,
         }
     }
@@ -4286,6 +4377,21 @@ impl SourceSpec {
                     })?;
                 }
             }
+            Self::Transformed {
+                source,
+                plugin,
+                sha256: _,
+                params,
+            } => {
+                validate(source, &format!("the source of {set}"))?;
+                validate(plugin, "the transforming plugin")?;
+                if source == set {
+                    return invalid("transforms itself".to_string());
+                }
+                if params.iter().any(|value| !value.is_finite()) {
+                    return invalid("transforms with non-finite parameters".to_string());
+                }
+            }
             Self::Merged { parts } => {
                 if parts.is_empty() {
                     return invalid("merges at least one part".to_string());
@@ -4381,7 +4487,8 @@ impl Protocol {
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
-            | SourceSpec::Masked { source, .. } => self.kind_of_key(source, depth + 1),
+            | SourceSpec::Masked { source, .. }
+            | SourceSpec::Transformed { source, .. } => self.kind_of_key(source, depth + 1),
             SourceSpec::Merged { parts } => {
                 self.kind_of_source_at(&parts.first()?.source, depth + 1)
             }
@@ -4412,7 +4519,8 @@ impl Protocol {
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
-            | SourceSpec::Masked { source, .. } => self.channel_of_key(source, depth + 1),
+            | SourceSpec::Masked { source, .. }
+            | SourceSpec::Transformed { source, .. } => self.channel_of_key(source, depth + 1),
             SourceSpec::Merged { parts } => {
                 self.channel_of_source_at(&parts.first()?.source, depth + 1)
             }

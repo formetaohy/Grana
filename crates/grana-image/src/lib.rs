@@ -21,6 +21,7 @@ pub use reader::{
     series_group, series_names,
 };
 pub use series::Series;
+pub use slice::PlaneReuse;
 pub use source::Source;
 
 pub fn cache_root() -> Option<std::path::PathBuf> {

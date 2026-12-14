@@ -34,7 +34,8 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
         | Operation::Restore(_)
         | Operation::Bleach
         | Operation::Linear(_)
-        | Operation::Boolean(_) => [0; 3],
+        | Operation::Boolean(_)
+        | Operation::Plugin(_) => [0; 3],
     };
     for axis in 0..3 {
         if result[axis] > HALO_LIMIT || result[axis] >= limits[axis] {
@@ -63,11 +64,12 @@ pub(super) fn read(
         }
         Operation::Linear(linear) => linear_channel(spec, reader, ranges, channels, linear),
         Operation::Boolean(boolean) => boolean_channel(spec, reader, ranges, channels, boolean),
-        Operation::Mask { .. } | Operation::Restore(_) | Operation::Bleach => {
-            Err(ChannelsError::derived(Fault::NotOperator {
-                name: spec.name().to_string(),
-            }))
-        }
+        Operation::Mask { .. }
+        | Operation::Restore(_)
+        | Operation::Bleach
+        | Operation::Plugin(_) => Err(ChannelsError::derived(Fault::NotOperator {
+            name: spec.name().to_string(),
+        })),
     }
 }
 

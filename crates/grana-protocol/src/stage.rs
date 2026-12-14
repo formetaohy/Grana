@@ -241,7 +241,9 @@ impl Protocol {
                 channel(names, name)?;
                 self.validate_seeds(&[], &Some(seed_source.clone()), frames)?;
             }
-            SourceSpec::Filtered { source, .. } | SourceSpec::Copy { source } => {
+            SourceSpec::Filtered { source, .. }
+            | SourceSpec::Copy { source }
+            | SourceSpec::Transformed { source, .. } => {
                 if !self.sets.iter().any(|set| set.key == *source) {
                     return Err(ProtocolError::Invalid(format!(
                         "{source} is not an object set of the protocol"
@@ -663,6 +665,33 @@ impl Builder<'_> {
                 self.rename(id, name, named)?;
                 self.apply_track(id, track);
                 self.steps.push(Step::Copy { set: id, source });
+                Ok(id)
+            }
+            SourceSpec::Transformed {
+                source: reference,
+                plugin,
+                sha256,
+                params,
+            } => {
+                let source = self.reference(reference)?;
+                let pinned = grana_plugin_api::Pinned::new(plugin.clone(), *sha256);
+                let id = self
+                    .scene
+                    .transformed_object(source, "transformed", pinned.clone(), params.clone())
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "{name} transforms an object set that left the scene"
+                        ))
+                    })?;
+                self.rename(id, name, named)?;
+                self.apply_track(id, track);
+                self.steps.push(Step::Transform {
+                    set: id,
+                    source,
+                    pinned,
+                    params: params.clone(),
+                });
                 Ok(id)
             }
             SourceSpec::Edited {
@@ -1203,7 +1232,9 @@ fn ordered_steps(steps: Vec<Step>, scene: &Scene) -> Result<Vec<Step>, ProtocolE
                     }
                 }
             }
-            Step::Copy { source, .. } => dependencies[index].push(settled(&ready, *source)?),
+            Step::Copy { source, .. } | Step::Transform { source, .. } => {
+                dependencies[index].push(settled(&ready, *source)?)
+            }
             Step::Localize { set, .. } => dependencies[index].push(settled(&ready, *set)?),
             Step::Edit { source, .. } => dependencies[index].push(settled(&ready, *source)?),
             Step::Merge { set, part } => {

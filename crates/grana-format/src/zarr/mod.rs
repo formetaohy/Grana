@@ -4,6 +4,7 @@ mod chunk;
 mod collection;
 mod element;
 mod error;
+mod field;
 mod frame;
 mod hcs;
 mod identity;

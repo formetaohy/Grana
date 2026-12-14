@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 
@@ -72,16 +73,29 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         .unwrap_or(0);
     let mut visited = 0u32;
     let mut known = HashMap::<(u32, usize, u32), bool>::new();
+    let mut summaries = HashMap::<(u32, usize), Vec<u64>>::new();
+    let mut probed = BTreeSet::<(u32, usize)>::new();
     let cache_bytes = (limit as u64).saturating_mul(pyramid.brick_bytes().max(1));
     let mut cache = Cache::new(cache_bytes.min(CACHE_LIMIT));
     let mut counts = Vec::with_capacity(views.len());
     'views: for (time, levels) in &views {
         let warps = scene.drift_warps(*time);
+        let summarized = warps.identity();
         let mut count = 0usize;
         for demand in levels {
+            let summary = if summarized {
+                probed.insert((*time, demand.level()));
+                bricks.hollow(demand.level(), *time)
+            } else {
+                None
+            };
+            if let Some(words) = &summary {
+                summaries.insert((*time, demand.level()), words.clone());
+            }
             let grid = BrickGrid::new(pyramid.level(demand.level()).extent());
             for chunk in demand.bricks().chunks(CHUNK) {
                 if cancel.cancelled() {
+                    persist(&probed, &summaries, &known, bricks);
                     return Ok(None);
                 }
                 let mut fresh = Vec::with_capacity(chunk.len());
@@ -89,7 +103,16 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
                     match known.get(&(*time, demand.level(), *index)) {
                         Some(true) => {}
                         Some(false) => count += 1,
-                        None => fresh.push(*index),
+                        None => {
+                            if summary
+                                .as_ref()
+                                .is_some_and(|words| hollow_bit(words, *index))
+                            {
+                                known.insert((*time, demand.level(), *index), true);
+                            } else {
+                                fresh.push(*index);
+                            }
+                        }
                     }
                 }
                 if count > limit {
@@ -139,11 +162,42 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         }
         counts.push(count);
     }
+    persist(&probed, &summaries, &known, bricks);
     Ok(Some(Probe {
         detail: Detail::new(finest, counts.iter().copied().max().unwrap_or(0)),
         hollow: group(&known),
         cache,
     }))
+}
+
+fn persist(
+    probed: &BTreeSet<(u32, usize)>,
+    summaries: &HashMap<(u32, usize), Vec<u64>>,
+    known: &HashMap<(u32, usize, u32), bool>,
+    bricks: &dyn Bricks,
+) {
+    for (time, level) in probed {
+        let mut words = summaries.get(&(*time, *level)).cloned().unwrap_or_default();
+        for ((held, held_level, index), hollow) in known {
+            if *hollow && held == time && held_level == level {
+                set_hollow_bit(&mut words, *index);
+            }
+        }
+        bricks.save_hollow(*level, *time, &words);
+    }
+}
+
+fn hollow_bit(words: &[u64], index: u32) -> bool {
+    let word = (index / 64) as usize;
+    words
+        .get(word)
+        .is_some_and(|held| (held >> (index % 64)) & 1 == 1)
+}
+
+fn set_hollow_bit(words: &mut Vec<u64>, index: u32) {
+    let word = (index / 64) as usize;
+    words.resize(word + 1, 0);
+    words[word] |= 1u64 << (index % 64);
 }
 
 fn group(known: &HashMap<(u32, usize, u32), bool>) -> Vec<(u32, usize, Vec<u32>)> {
@@ -211,5 +265,66 @@ impl Cache {
 
     pub(crate) fn accepts(&self, bytes: u64) -> bool {
         bytes <= self.limit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hollow_bit, persist, set_hollow_bit};
+    use crate::task::Bricks;
+    use grana_volume::{BrickData, BrickRequest, NoData};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Recording {
+        saved: Mutex<Vec<(usize, u32, Vec<u64>)>>,
+    }
+
+    impl Bricks for Recording {
+        fn read(&self, _: BrickRequest, _: &grana_warp::Warps) -> Result<BrickData, String> {
+            unreachable!("persist never reads")
+        }
+
+        fn empty(&self, _: BrickRequest, _: &grana_warp::Warps) -> Result<Option<NoData>, String> {
+            unreachable!("persist never probes")
+        }
+
+        fn save_hollow(&self, level: usize, time: u32, words: &[u64]) {
+            self.saved
+                .lock()
+                .expect("the recording lock")
+                .push((level, time, words.to_vec()));
+        }
+    }
+
+    #[test]
+    fn hollow_bits_round_trip_and_stay_in_bounds() {
+        let mut words = Vec::new();
+        assert!(!hollow_bit(&words, 0));
+        set_hollow_bit(&mut words, 65);
+        assert!(hollow_bit(&words, 65));
+        assert!(!hollow_bit(&words, 64));
+        assert!(!hollow_bit(&words, 10_000));
+    }
+
+    #[test]
+    fn persist_merges_newly_known_hollow_bricks_into_the_summary() {
+        let bricks = Recording::default();
+        let probed = [(2u32, 1usize)].into_iter().collect();
+        let summaries = [((2u32, 1usize), vec![0b101u64])].into_iter().collect();
+        let known = [
+            ((2u32, 1usize, 0u32), true),
+            ((2u32, 1usize, 3u32), true),
+            ((2u32, 1usize, 4u32), false),
+            ((2u32, 0usize, 5u32), true),
+        ]
+        .into_iter()
+        .collect();
+        persist(&probed, &summaries, &known, &bricks);
+        let saved = bricks.saved.lock().expect("the recording lock");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].0, 1);
+        assert_eq!(saved[0].1, 2);
+        assert_eq!(saved[0].2, vec![0b1101u64]);
     }
 }

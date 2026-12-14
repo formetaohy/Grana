@@ -743,6 +743,36 @@ impl Renderer {
         self.apply_seed();
     }
 
+    pub fn hollow_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
+        self.resources
+            .as_ref()
+            .map_or_else(Vec::new, |resources| resources.atlas.hollow_words())
+    }
+
+    pub fn hollow_digest(&self) -> u64 {
+        self.resources
+            .as_ref()
+            .map_or(0, |resources| resources.atlas.hollow_digest())
+    }
+
+    pub fn hollow_known(&self) -> u64 {
+        self.resources
+            .as_ref()
+            .map_or(0, |resources| resources.atlas.hollow_known())
+    }
+
+    pub fn hollow_digest_at(&self, time: u32) -> u64 {
+        self.resources
+            .as_ref()
+            .map_or(0, |resources| resources.atlas.hollow_digest_at(time))
+    }
+
+    pub fn hollow_holds_time(&self, time: u32) -> bool {
+        self.resources
+            .as_ref()
+            .is_some_and(|resources| resources.atlas.hollow_holds_time(time))
+    }
+
     fn apply_seed(&mut self) {
         let Self {
             resources, seed, ..

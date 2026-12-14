@@ -1,0 +1,14 @@
+[package]
+name = "grana-plugin-reference"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+grana-plugin-api = { workspace = true }
+
+[lints]
+workspace = true

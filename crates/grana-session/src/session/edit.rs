@@ -17,6 +17,7 @@ enum Refresh {
     Filter,
     Edit,
     Seed,
+    Transform,
 }
 
 #[derive(Default)]
@@ -497,6 +498,33 @@ impl Session {
         Ok(())
     }
 
+    pub(super) fn transform_frames(
+        &mut self,
+        set: ObjectSetId,
+        source: ObjectSetId,
+        pinned: &grana_plugin_api::Pinned,
+        params: &[f32],
+    ) -> Result<(), Fault> {
+        let spots = {
+            let Some(scene) = self.scene.as_ref() else {
+                return Err(Fault::DatasetNotOpen);
+            };
+            scene.transform_spots(source)?
+        };
+        let runtime = grana_plugin_api::installed()
+            .ok_or_else(|| Fault::external("the plugin runtime is not installed".to_string()))?;
+        let moved = runtime
+            .transform(pinned, &spots, params)
+            .map_err(|error| Fault::external(error.to_string()))?;
+        let Some(scene) = self.scene.as_mut() else {
+            return Err(Fault::DatasetNotOpen);
+        };
+        scene.apply_transform(set, &moved)?;
+        scene.apply_curation(set)?;
+        scene.clear_tracks(set);
+        Ok(())
+    }
+
     pub(super) fn copy_frames(
         &mut self,
         set: ObjectSetId,
@@ -565,6 +593,39 @@ impl Session {
                         None => return,
                     }
                 }
+                Some(Refresh::Transform) => {
+                    let transformed = self.scene.as_ref().and_then(|scene| {
+                        scene.objects.get(set).and_then(|object| {
+                            object
+                                .provenance()
+                                .transformed()
+                                .map(|(source, pinned, params)| {
+                                    (source, pinned.clone(), params.to_vec())
+                                })
+                        })
+                    });
+                    let Some((source, pinned, params)) = transformed else {
+                        continue;
+                    };
+                    match self.transform_frames(set, source, &pinned, &params) {
+                        Ok(()) => {
+                            if let Some(scene) = self.scene.as_mut() {
+                                scene.clear_tracks(set);
+                            }
+                            self.defer_relations(set);
+                            self.resume_relations(set);
+                            self.start_tracks(set);
+                        }
+                        Err(detail) => {
+                            self.notices.say(Message::error(Notice::context(
+                                What::Applying,
+                                self.object_name(set),
+                                Notice::fault(detail),
+                            )));
+                            return;
+                        }
+                    }
+                }
                 Some(Refresh::Edit) => self.enqueue_edit(set, Rollback::Keep, Follow::Refresh),
                 Some(Refresh::Seed) => {
                     if self.recipe.is_some() {
@@ -581,6 +642,7 @@ impl Session {
         let object = self.scene.as_ref()?.objects.get(set)?;
         Some(match object.provenance() {
             grana_scene::Provenance::Filtered { .. } => Refresh::Filter,
+            grana_scene::Provenance::Transformed { .. } => Refresh::Transform,
             grana_scene::Provenance::Edited { .. } | grana_scene::Provenance::Masked { .. } => {
                 Refresh::Edit
             }

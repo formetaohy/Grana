@@ -30,6 +30,7 @@ pub struct MeasureState {
     pub visibility: bool,
     pub view: MeasureView,
     pub axes: Option<[String; 2]>,
+    pub plugin: Option<(grana_plugin_api::Pinned, Vec<f32>)>,
 }
 
 pub struct Measure {
@@ -68,6 +69,7 @@ pub struct Measure {
     deferred_filter: Option<FilterIntent>,
     time: u32,
     dirty: bool,
+    plugin: Option<(grana_plugin_api::Pinned, Vec<f32>)>,
 }
 
 impl Default for Measure {
@@ -114,6 +116,7 @@ impl Measure {
             deferred_filter: None,
             time: 0,
             dirty: false,
+            plugin: None,
         }
     }
 
@@ -127,6 +130,18 @@ impl Measure {
 
     pub fn target(&self) -> Option<ObjectSetId> {
         self.target
+    }
+
+    pub fn plugin(&self) -> Option<&(grana_plugin_api::Pinned, Vec<f32>)> {
+        self.plugin.as_ref()
+    }
+
+    pub fn set_plugin(&mut self, plugin: Option<(grana_plugin_api::Pinned, Vec<f32>)>) {
+        if self.plugin == plugin {
+            return;
+        }
+        self.plugin = plugin;
+        self.invalidate();
     }
 
     pub fn set_target(&mut self, target: Option<ObjectSetId>, scene: &Scene) {
@@ -799,6 +814,7 @@ impl Measure {
             visibility: self.visibility,
             view: self.view,
             axes: names.axes,
+            plugin: self.plugin.clone(),
         }
     }
 
@@ -834,6 +850,7 @@ impl Measure {
         self.time = scene.time();
         self.visibility = state.visibility;
         self.view = state.view;
+        self.plugin = state.plugin.clone();
         self.drop_table();
         self.clear_target();
         self.origin = None;
@@ -877,9 +894,16 @@ impl Measure {
         let request = self.laid(scene, id, request);
         let key = request.key();
         self.pending = Some(key);
-        let table = Some(Arc::new(
-            request.with_retained(self.retained_keys()).build(),
-        ));
+        let request = request.with_plugin(self.plugin.clone());
+        let table = match request.with_retained(self.retained_keys()).build() {
+            Ok(table) => Some(Arc::new(table)),
+            Err(fault) => {
+                self.fault = Some(fault);
+                self.drop_table();
+                self.pending_state = None;
+                return;
+            }
+        };
         self.install(key, table);
     }
 
@@ -928,7 +952,25 @@ impl Measure {
     pub fn state_hash(&self) -> u64 {
         let mut hash = self.document_hash();
         hash = mix(hash, self.set.map_or(0, ObjectSetId::raw));
-        mix(hash, self.target.map_or(0, ObjectSetId::raw))
+        hash = mix(hash, self.target.map_or(0, ObjectSetId::raw));
+        match &self.plugin {
+            None => hash,
+            Some((pinned, params)) => {
+                hash = mix_key(hash, pinned.name());
+                hash = mix(
+                    hash,
+                    u64::from_le_bytes(
+                        pinned.digest().bytes()[..8]
+                            .try_into()
+                            .expect("a digest prefix"),
+                    ),
+                );
+                for param in params {
+                    hash = mix(hash, u64::from(param.to_bits()));
+                }
+                hash
+            }
+        }
     }
 
     pub fn document_hash(&self) -> u64 {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use grana_format::zarr::{Labels, Plate};
 use grana_volume::{Extent, Pyramid, VoxelData};
+use grana_warp::Warp;
 
 use crate::{Error, Series, Source};
 
@@ -330,6 +331,19 @@ impl Reader {
             channel,
             &[0..extent.x(), 0..extent.y(), z..z + 1],
         )
+    }
+
+    pub(crate) fn warp(&self) -> Warp {
+        match self {
+            Self::Zarr(image) => image.warp().clone(),
+            Self::Tiff(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Readout(_) => Warp::IDENTITY,
+        }
     }
 
     pub(crate) fn stamp(

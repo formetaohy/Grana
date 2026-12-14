@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["crates/grana-plugin-guest"]
 
 [workspace.package]
 version = "0.2.3"
@@ -74,6 +75,8 @@ lerc-rs = "0.8"
 oxideav-mjpeg = { version = "0.1", default-features = false }
 zstd = "0.13"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "51" }
 grana-animation = { version = "0.2.3", path = "crates/grana-animation" }
 grana-archive = { version = "0.2.3", path = "crates/grana-archive" }
 grana-assign = { version = "0.2.3", path = "crates/grana-assign" }
@@ -132,6 +135,9 @@ grana-update = { version = "0.2.3", path = "crates/grana-update" }
 grana-video = { version = "0.2.3", path = "crates/grana-video" }
 grana-weight = { version = "0.2.3", path = "crates/grana-weight" }
 grana-warp = { version = "0.2.3", path = "crates/grana-warp" }
+grana-plugin-api = { version = "0.2.3", path = "crates/grana-plugin-api" }
+grana-plugin-host = { version = "0.2.3", path = "crates/grana-plugin-host" }
+grana-plugin-reference = { version = "0.2.3", path = "crates/grana-plugin-reference" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -158,6 +164,7 @@ path = "src/main.rs"
 grana-app = { workspace = true }
 grana-gpu = { workspace = true }
 grana-log = { workspace = true }
+grana-plugin-host = { workspace = true }
 
 [build-dependencies]
 embed-resource = { workspace = true }

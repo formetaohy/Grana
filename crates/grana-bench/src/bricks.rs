@@ -60,6 +60,11 @@ pub struct Run {
     pub cache_hit_rate: f32,
     pub decoded_bytes: u64,
     pub amplification: f32,
+    pub plane_served: u64,
+    pub plane_reused: u64,
+    pub plane_built: u64,
+    pub plane_disk_bytes: u64,
+    pub plane_computed_bytes: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -238,6 +243,11 @@ pub fn run(config: &Config) -> Result<Report, String> {
                 cache_hit_rate: outcome.hit_rate,
                 decoded_bytes: outcome.decoded,
                 amplification: outcome.amplification,
+                plane_served: outcome.reuse.served(),
+                plane_reused: outcome.reuse.hits,
+                plane_built: outcome.reuse.built,
+                plane_disk_bytes: outcome.reuse.disk_bytes,
+                plane_computed_bytes: outcome.reuse.computed_bytes,
             });
         }
     }
@@ -262,6 +272,7 @@ struct Outcome {
     decoded: u64,
     amplification: f32,
     hit_rate: f32,
+    reuse: grana_image::PlaneReuse,
     executor: Arc<Executor>,
 }
 
@@ -291,6 +302,7 @@ fn burst(
             decode.requested_bytes(),
         )
     });
+    let reuse_before = image.plane_reuse();
     let samples = Arc::new(
         (0..count)
             .map(|_| std::sync::Mutex::new(None::<Sample>))
@@ -395,6 +407,7 @@ fn burst(
         decoded,
         amplification,
         hit_rate,
+        reuse: image.plane_reuse().delta(reuse_before),
         executor,
     })
 }

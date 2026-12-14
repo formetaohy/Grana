@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use grana_measure::{
-    Aggregate, Child, ChildField, ColocMetric, Frame, FrameSource, Group, Grouping, Kind, Measured,
-    ObjectColoc, Objects, RelationRow, Table, channel_keys,
+    Aggregate, Child, ChildField, ColocMetric, Column, Frame, FrameSource, Group, Grouping, Kind,
+    Measured, Measurement, ObjectColoc, Objects, RelationRow, Table, Unit, channel_keys,
 };
 use grana_object::{RelationFrame, TrackSet};
 use grana_volume::Space;
@@ -176,6 +176,7 @@ pub struct TableRequest {
     coloc: Option<Arc<ObjectColoc>>,
     basis: Option<Arc<Table>>,
     retained: Vec<String>,
+    plugin: Option<(grana_plugin_api::Pinned, Vec<f32>)>,
 }
 
 pub enum TableRequestOutcome {
@@ -268,6 +269,7 @@ impl TableRequest {
             coloc: set.shared_object_coloc(),
             basis: None,
             retained: Vec::new(),
+            plugin: None,
         })))
     }
 
@@ -281,11 +283,16 @@ impl TableRequest {
         self
     }
 
+    pub fn with_plugin(mut self, plugin: Option<(grana_plugin_api::Pinned, Vec<f32>)>) -> Self {
+        self.plugin = plugin;
+        self
+    }
+
     pub fn key(&self) -> MeasureKey {
         self.key
     }
 
-    pub fn build(self) -> Table {
+    pub fn build(self) -> Result<Table, grana_i18n::Fault> {
         let Self {
             key,
             source,
@@ -296,6 +303,7 @@ impl TableRequest {
             coloc,
             basis,
             retained,
+            plugin,
         } = self;
         let keys = channel_keys(source.channels());
         let source: Arc<dyn FrameSource> = Arc::new(source);
@@ -366,6 +374,18 @@ impl TableRequest {
                 table = table.with_column(column, values);
             }
         }
+        let plugin_values = match &plugin {
+            None => None,
+            Some((_, _)) if group != Group::Object => {
+                return Err(grana_i18n::Fault::external(
+                    "a plugin measure needs the object grouping".to_string(),
+                ));
+            }
+            Some((pinned, params)) => Some((
+                pinned.clone(),
+                plugin_values(&table, &keys, pinned, params)?,
+            )),
+        };
         let resident = if retained.is_empty() {
             crate::measure::default_retained(&table)
         } else {
@@ -376,8 +396,97 @@ impl TableRequest {
         };
         table.retain(resident.iter().copied());
         table.materialize_many(&resident);
-        table
+        if let Some((pinned, values)) = plugin_values {
+            let label = pinned.name().to_string();
+            let key = format!(
+                "plugin_{}",
+                label
+                    .chars()
+                    .map(|character| {
+                        if character.is_ascii_alphanumeric() {
+                            character
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect::<String>()
+            );
+            table = table.with_column(Column::new(label, key, Unit::Count, 3), values);
+        }
+        Ok(table)
     }
+}
+
+fn plugin_values(
+    table: &Table,
+    keys: &[String],
+    pinned: &grana_plugin_api::Pinned,
+    params: &[f32],
+) -> Result<Vec<Measured>, grana_i18n::Fault> {
+    let invalid = |detail: String| grana_i18n::Fault::external(detail);
+    let runtime = grana_plugin_api::installed()
+        .ok_or_else(|| invalid("the plugin runtime is not installed".to_string()))?;
+    let column = |key: &str| {
+        table
+            .column(key)
+            .ok_or_else(|| invalid(format!("the measuring table has no {key} column")))
+            .map(|column| table.materialize(column))
+    };
+    let ids = column("object")?;
+    let frames = column("frame")?;
+    let mut positions = Vec::with_capacity(3);
+    for axis in 0..3 {
+        positions.push(column(&Measurement::Position(axis).key(keys))?);
+    }
+    let volumes = match table.column(&Measurement::Volume.key(keys)) {
+        Some(volume) => table.materialize(volume),
+        None => {
+            let diameters = column(&Measurement::Diameter.key(keys))?;
+            diameters
+                .iter()
+                .map(|measured| {
+                    measured
+                        .present()
+                        .map_or(grana_measure::Measured::ABSENT, |diameter| {
+                            grana_measure::Measured::new(
+                                std::f64::consts::PI / 6.0 * diameter * diameter * diameter,
+                                1,
+                            )
+                        })
+                })
+                .collect::<Vec<_>>()
+                .into()
+        }
+    };
+    let volumes: &[Measured] = &volumes;
+    let mut rows = Vec::with_capacity(table.rows());
+    for row in 0..table.rows() {
+        let value = |values: &[Measured], name: &str| -> Result<f64, grana_i18n::Fault> {
+            values[row]
+                .present()
+                .ok_or_else(|| invalid(format!("the measuring table lacks a {name} at row {row}")))
+        };
+        let id = value(&ids, "object")?;
+        let frame = value(&frames, "frame")?;
+        let position = [
+            value(&positions[0], "position")? as f32,
+            value(&positions[1], "position")? as f32,
+            value(&positions[2], "position")? as f32,
+        ];
+        rows.push(grana_plugin_api::MeasureRow {
+            id: id as u64,
+            frame: frame as u32,
+            position,
+            volume: value(volumes, "volume")? as f32,
+        });
+    }
+    let measured = runtime
+        .measure(pinned, &rows, params)
+        .map_err(|failure| invalid(failure.to_string()))?;
+    Ok(measured
+        .into_iter()
+        .map(|value| Measured::new(f64::from(value), 1))
+        .collect())
 }
 
 fn aggregate_scores(

@@ -58,6 +58,9 @@ impl Protocol {
                     operator_info(&linear.name, linear.tint, linear.intensity)
                 }
                 DerivedSpec::Boolean(boolean) => presence_info(&boolean.name, boolean.tint),
+                DerivedSpec::Plugin(plugin) => {
+                    operator_info(&plugin.name, plugin.tint, plugin.intensity)
+                }
             };
             channels.push(info.clone());
             infos.push(info);
@@ -182,6 +185,14 @@ impl Protocol {
                             .collect::<Result<Vec<usize>, ProtocolError>>()?,
                         boolean.name.clone(),
                         boolean.tint,
+                    ),
+                    DerivedSpec::Plugin(plugin) => SceneDerivedSpec::processed(
+                        source,
+                        plugin.name.clone(),
+                        plugin.tint,
+                        Intensity::new(plugin.intensity[0], plugin.intensity[1]),
+                        grana_plugin_api::Pinned::new(plugin.plugin.clone(), plugin.sha256),
+                        plugin.params.clone(),
                     ),
                 })
             })

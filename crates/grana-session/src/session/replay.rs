@@ -349,6 +349,27 @@ impl Session {
                         return;
                     }
                 },
+                Step::Transform {
+                    set,
+                    source,
+                    pinned,
+                    params,
+                } => match self.transform_frames(set, source, &pinned, &params) {
+                    Ok(()) => {
+                        self.derive_settled(set, false);
+                        self.advance_step();
+                        continue;
+                    }
+                    Err(detail) => {
+                        self.abort_recipe();
+                        self.notices.say(Message::error(Notice::context(
+                            What::Replaying,
+                            self.object_name(set),
+                            Notice::fault(detail),
+                        )));
+                        return;
+                    }
+                },
                 Step::Edit { set, .. } => {
                     self.enqueue_edit(set, Rollback::Keep, Follow::Refresh);
                     return;

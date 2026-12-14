@@ -163,6 +163,20 @@ fn render(report: &Report) -> String {
             "amplification = {}\n",
             number(f64::from(run.amplification))
         ));
+        out.push_str(&format!("plane_served = {}\n", run.plane_served));
+        out.push_str(&format!("plane_reused = {}\n", run.plane_reused));
+        out.push_str(&format!("plane_built = {}\n", run.plane_built));
+        out.push_str(&format!("plane_disk_bytes = {}\n", run.plane_disk_bytes));
+        out.push_str(&format!(
+            "plane_computed_bytes = {}\n",
+            run.plane_computed_bytes
+        ));
+        let reuse_rate = if run.plane_served == 0 {
+            0.0
+        } else {
+            run.plane_reused as f64 / run.plane_served as f64
+        };
+        out.push_str(&format!("plane_reuse_rate = {}\n", number(reuse_rate)));
     }
     out
 }
