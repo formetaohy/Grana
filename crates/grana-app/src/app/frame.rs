@@ -286,7 +286,7 @@ impl App {
         };
         (0..self.panes.active()).any(|index| {
             let info = engine.info(grana_render::SlotId::new(index as u32));
-            (info.drawn && !info.terminal()) || info.fading
+            (info.drawn && !info.complete()) || info.fading
         })
     }
 

@@ -63,7 +63,6 @@ struct Prepared {
     rebuilt: bool,
     ready: bool,
     invalidate: bool,
-    restyled: bool,
     lanes: u32,
     rays: u32,
     stamp: u64,
@@ -121,7 +120,7 @@ impl Renderer {
         self.info_mut().composed = false;
         self.info_mut().samples = 0;
         self.info_mut().stamp = 0;
-        self.info_mut().refinement = crate::Refinement::default();
+        self.info_mut().limit = frame.delivery.samples();
         self.info_mut().presented = self.residence.shown();
         let preparing = std::time::Instant::now();
         let prepared = match self.prepare(device, &mut encoder, target, &frame, shot) {
@@ -144,30 +143,6 @@ impl Renderer {
         self.cadence.prepared += preparing.elapsed().as_secs_f64();
         self.info_mut().stamp = prepared.stamp;
         self.info_mut().accumulated = target.accumulated;
-        if frame.delivery.judges()
-            && !prepared.started.resets_accumulation()
-            && let Some(refinement) =
-                self.conclude(device, frame.delivery.budget(), prepared.stamp)?
-        {
-            if std::env::var_os("GRANA_TRACE").is_some() {
-                eprintln!(
-                    "concluded acc={} gen={} refinement={:?}",
-                    self.info().accumulated,
-                    self.residence.generation(),
-                    refinement
-                );
-            }
-            self.info_mut().drawn = true;
-            self.info_mut().composed = true;
-            self.info_mut().refinement = refinement;
-            if frame.delivery.interactive() {
-                target.evacuate();
-            }
-            let (counters, _) = self.transfer.submit(encoder, queue);
-            self.transferred += counters;
-            self.info_mut().submissions += 1;
-            return Ok(self.info());
-        }
         if prepared.started.resets_accumulation() {
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
@@ -189,28 +164,15 @@ impl Renderer {
         }
         let quantum = match prepared.started.resets_accumulation() {
             true => 1,
-            false => {
-                let base = match frame.delivery.interactive() && frame.delivery.judges() {
-                    true => match self.residual().live() {
-                        Some((pixels, live)) => {
-                            let batch = pixels.checked_div(u64::from(live.max(1))).unwrap_or(8);
-                            batch.clamp(1, crate::table::SAMPLE_SLOTS as u64) as u32
-                        }
-                        None => frame.delivery.quantum(),
-                    },
-                    false => frame.delivery.quantum(),
-                };
-                base.min(frame.delivery.budget().saturating_sub(target.accumulated))
-            }
+            false => frame
+                .delivery
+                .quantum()
+                .min(frame.delivery.samples().saturating_sub(target.accumulated)),
         };
         if quantum == 0 {
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.accumulated;
-            self.info_mut().refinement = self.residual().exhausted(frame.delivery.budget());
-            if self.info().refinement.terminal() && frame.delivery.interactive() {
-                target.evacuate();
-            }
             let (counters, _) = self.transfer.submit(encoder, queue);
             self.transferred += counters;
             self.info_mut().submissions += 1;
@@ -221,10 +183,7 @@ impl Renderer {
             "a sample quantum fits the uniform ring"
         );
         let encoding = std::time::Instant::now();
-        let mut judged = false;
         let valid = !prepared.started.resets_accumulation();
-        let measuring =
-            frame.delivery.judges() && target.accumulated >= crate::residual::SCAN_FLOOR;
         for done in 1..=quantum {
             let last = done == quantum;
             let slot = done - 1;
@@ -238,12 +197,7 @@ impl Renderer {
                 self.invalidate_wavefront(device, &mut encoder, target, slot);
             }
             self.record(device, &mut encoder, target, &frame, &prepared, slot);
-            self.accumulate(device, &mut encoder, target, &frame, &prepared, slot);
-            if last && valid && measuring {
-                self.scan_wavefront(device, &mut encoder, target, slot);
-            }
-            judged |= frame.delivery.judges()
-                && self.judge(device, &mut encoder, target, &frame, prepared.stamp);
+            self.accumulate(device, &mut encoder, target, &prepared, slot);
             if let Some(profiler) = self.profiler.as_mut() {
                 profiler.mark(&mut encoder);
             }
@@ -260,10 +214,6 @@ impl Renderer {
         let (counters, submitted) = self.transfer.submit(encoder, queue);
         self.transferred += counters;
         let submitted_in = submitting.elapsed().as_secs_f64();
-        if judged {
-            self.residual().submitted(submitted.clone());
-            self.residual().register();
-        }
         self.pending.push_back(submitted);
         while self.pending.len() > crate::renderer::RUNAHEAD {
             let oldest = self
@@ -278,30 +228,16 @@ impl Renderer {
         self.cadence.quanta += 1;
         self.cadence.encode += encoded;
         self.cadence.submit += submitted_in;
-        let refinement = match frame.delivery.judges() {
-            true => self.residual().refinement(frame.delivery.budget()),
-            false => match target.accumulated >= frame.delivery.budget() {
-                true => self.residual().exhausted(frame.delivery.budget()),
-                false => crate::Refinement::default(),
-            },
-        };
-        self.info_mut().refinement = refinement;
-        if refinement.terminal() && frame.delivery.interactive() {
-            target.evacuate();
-        }
-        let frozen = self.residual().frozen();
-        self.info_mut().frozen = frozen;
+        self.info_mut().accumulated = target.accumulated;
         profile::resolve(self.profiler.as_mut(), device, queue);
 
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
-                "judge acc={} gen={} history={} settled={} frozen={} refinement={:?}",
+                "sample acc={} gen={} history={} settled={}",
                 self.info().accumulated,
                 self.residence.generation(),
                 self.info().history,
                 self.info().settled,
-                self.info().frozen,
-                self.info().refinement
             );
         }
         Ok(self.info())
@@ -364,7 +300,6 @@ impl Renderer {
             layers: layer_limit,
             rays: self_rays,
             transfer,
-            volume,
             ..
         } = self;
         let info = infos.entry(current).or_default();
@@ -562,7 +497,6 @@ impl Renderer {
                 .restyle
                 .diff_splats(frame.time, scene.splats, &mut self.invalidations, quiet);
         }
-        let restyled = started.recomposited || started.resplatted || started.reshadowed;
         if quiet && started.reshadowed {
             let (low, high) = resources.pyramid.level(0).bounds();
             self.invalidations.push(Invalidation {
@@ -577,32 +511,6 @@ impl Renderer {
         let invalidations =
             self.invalidations
                 .rasterize(self.current, frame.time, projection, frame.size);
-        if target.evacuated
-            && (!quiet
-                || invalidations.is_some()
-                || self
-                    .residuals
-                    .get(&current)
-                    .and_then(crate::residual::Residual::stamp)
-                    != Some(stamp))
-        {
-            allocate::rematerialize(device, layouts, target, manifest);
-            if manifest.temporal && target.wavefront.is_some() && target.lane.is_some() {
-                let stats = target.stats(device, layouts);
-                let settle = target.settle(device, layouts);
-                let wavefront = target
-                    .wavefront
-                    .as_ref()
-                    .expect("a rematerialized frame holds its wavefront");
-                volume.reunite(
-                    encoder,
-                    resources.scene.group(0),
-                    &stats,
-                    &settle,
-                    wavefront,
-                );
-            }
-        }
         let invalidate = match (invalidations, target.wavefront.as_ref()) {
             (Some(bitmap), Some(wavefront)) => {
                 transfer.buffer(
@@ -665,7 +573,6 @@ impl Renderer {
             rebuilt: stale,
             ready: outlook.ready,
             invalidate,
-            restyled,
             lanes: lanes as u32,
             rays: *self_rays as u32,
             stamp,
@@ -710,12 +617,7 @@ impl Renderer {
         let mut data = prepared.data;
         data.march[3] = crate::frame::STEP_SCALE;
         let continuing = !prepared.started.resets_accumulation();
-        data.jitter = [
-            offset.x,
-            offset.y,
-            f32::from(u8::from(continuing && frame.delivery.judges())),
-            (phase % 2) as f32,
-        ];
+        data.jitter = [offset.x, offset.y, 0.0, (phase % 2) as f32];
         data.tag[1] = phase / 2;
         data.window[2] = u32::from(frame.delivery.holds());
         data.lane = [prepared.lanes, prepared.rays, 0, 0];
@@ -726,12 +628,6 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
-        data.settle = [
-            crate::residual::code_values(self.present.format()),
-            frame.exposure,
-            crate::residual::target(),
-            0.0,
-        ];
         data.flags = [
             f32::from(u8::from(shot.transparent)),
             f32::from(u8::from(continuing)),
@@ -742,9 +638,8 @@ impl Renderer {
             .scene
             .write_frame(transfer, encoder, slot as usize, data);
         info.rebuilt = prepared.rebuilt;
-        if target.temporal.is_some() && target.wavefront.is_some() && data.jitter[2] < 0.5 {
-            let stats = target.stats(device, layouts);
-            let settle = target.settle(device, layouts);
+        if target.temporal.is_some() && target.wavefront.is_some() {
+            let reset = target.reset(device, layouts);
             let wavefront = target
                 .wavefront
                 .as_ref()
@@ -752,8 +647,8 @@ impl Renderer {
             volume.fill(
                 encoder,
                 resources.scene.group(slot as usize),
-                &stats,
-                &settle,
+                wavefront.control(),
+                &reset,
                 wavefront,
             );
         }
@@ -842,16 +737,11 @@ impl Renderer {
         device: &Device,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
-        frame: &Frame<'_, '_>,
         prepared: &Prepared,
         slot: u32,
     ) {
-        if prepared.started.resets_accumulation() || prepared.restyled {
-            self.invalidate_residual();
-        }
         let current = self.current;
         let Self {
-            layouts,
             temporal,
             resources,
             infos,
@@ -869,19 +759,15 @@ impl Renderer {
             return;
         }
         let valid = !prepared.started.resets_accumulation();
-        let stream = target.phase % 2 == 1;
         resolve::accumulate(resolve::Accumulate {
             device,
             transfer,
             encoder,
-            layouts,
             temporal,
             scene: resources.scene.group(slot as usize),
             target,
             slot: slot as usize,
-            depth: frame.delivery.depth(),
             valid,
-            stream,
         });
         info.history = true;
         info.accumulated = target.accumulated;
@@ -906,8 +792,7 @@ impl Renderer {
         let Some(resources) = resources.as_ref() else {
             return;
         };
-        let stats = target.stats(device, layouts);
-        let settle = target.settle(device, layouts);
+        let reset = target.reset(device, layouts);
         let wavefront = target
             .wavefront
             .as_ref()
@@ -915,107 +800,10 @@ impl Renderer {
         volume.invalidate(
             encoder,
             resources.scene.group(slot as usize),
-            &stats,
-            &settle,
+            wavefront.control(),
+            &reset,
             wavefront,
         );
-    }
-
-    fn scan_wavefront(
-        &mut self,
-        device: &Device,
-        encoder: &mut CommandEncoder,
-        target: &mut FrameTarget,
-        slot: u32,
-    ) {
-        if target.wavefront.is_none() {
-            return;
-        }
-        let Self {
-            layouts,
-            resources,
-            volume,
-            ..
-        } = self;
-        let Some(resources) = resources.as_ref() else {
-            return;
-        };
-        let stats = target.stats(device, layouts);
-        let settle = target.settle(device, layouts);
-        let wavefront = target
-            .wavefront
-            .as_ref()
-            .expect("a wavefront frame holds its wavefront");
-        volume.scan(
-            encoder,
-            resources.scene.group(slot as usize),
-            &stats,
-            &settle,
-            wavefront,
-        );
-    }
-
-    fn judge(
-        &mut self,
-        device: &Device,
-        encoder: &mut CommandEncoder,
-        target: &FrameTarget,
-        frame: &Frame<'_, '_>,
-        stamp: u64,
-    ) -> bool {
-        if !self.info().drawn {
-            return false;
-        }
-        let Some(history) = target.temporal.as_ref() else {
-            return false;
-        };
-        let index = self.info().accumulated;
-        let judged = self.residual().due(index) && self.residual().outstanding().is_none();
-        if !judged {
-            return false;
-        }
-        let transparent = self.transparency(frame);
-        let current = self.current;
-        let Self {
-            residuals,
-            transfer,
-            ..
-        } = self;
-        let residual = residuals
-            .get_mut(&current)
-            .expect("the current slot residual is ensured when a frame draws");
-        residual.stride(index);
-        residual.stage(
-            device,
-            transfer,
-            encoder,
-            crate::residual::Stage {
-                history,
-                region: frame.viewport,
-                exposure: frame.exposure,
-                transparent,
-                stamp,
-                index,
-            },
-        );
-        true
-    }
-
-    fn conclude(
-        &mut self,
-        device: &Device,
-        budget: u32,
-        stamp: u64,
-    ) -> Result<Option<crate::Refinement>, String> {
-        if self.residual().outstanding().is_some() {
-            self.residual().poll(device, grana_gpu::Poll::Now)?;
-            self.cadence.conclude += 1;
-        }
-        if self.residual().stamp() != Some(stamp) {
-            return Ok(None);
-        }
-        let refinement = self.residual().refinement(budget);
-        Ok(refinement.terminal().then_some(refinement))
     }
 
     fn show(

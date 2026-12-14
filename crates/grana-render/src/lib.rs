@@ -27,7 +27,6 @@ mod present;
 mod profile;
 mod renderer;
 mod reserve;
-mod residual;
 mod schema;
 mod section;
 mod shader;
@@ -35,7 +34,6 @@ mod shadow;
 mod slots;
 mod splat;
 mod statistics;
-mod streams;
 mod surface;
 mod table;
 mod target;
@@ -58,7 +56,6 @@ pub use renderer::{
     Cadence, Delivery, Frame, FrameInfo, FrameParts, Placement, Renderer, Requests, SlotId,
     ViewInfo,
 };
-pub use residual::Refinement;
 pub use schema::{
     ChannelRow, ChannelRowParts, Digest, Layer, LayerKey, Overlay, SceneFrame, Style, Versions,
     overlay_digest,
@@ -67,7 +64,6 @@ pub use splat::{
     SPLAT_LEVELS, Splat, SplatChunk, SplatGeometry, SplatLevel, SplatStyle, Splats, splat_bytes,
 };
 pub use statistics::Statistics;
-pub use streams::Streams;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SampledLevel {

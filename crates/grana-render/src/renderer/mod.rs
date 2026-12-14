@@ -11,8 +11,7 @@ mod signature;
 mod timing;
 mod view;
 
-use crate::residual::Refinement;
-use plan::Residence;
+use crate::renderer::plan::Residence;
 use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
@@ -60,6 +59,12 @@ const DUMMY_VOXEL: [u16; PACK] = [0; PACK];
 
 const FADE_DRAWS: f32 = 10.0;
 
+const INTERACTIVE_SAMPLES: u32 = 64;
+
+const CAPTURE_SAMPLES: u32 = 256;
+
+const REPRODUCIBLE_BATCH: u32 = 8;
+
 const PICK_LIFETIME: u64 = 2;
 
 const UNIT: f32 = 65535.0;
@@ -96,6 +101,7 @@ pub struct FrameInfo {
     pub samples: u32,
     pub(crate) presented: Option<u32>,
     pub accumulated: u32,
+    pub limit: u32,
     pub history: bool,
     pub rebuilt: bool,
     pub settled: bool,
@@ -103,20 +109,14 @@ pub struct FrameInfo {
     pub truncated: bool,
     pub starved: bool,
     pub fading: bool,
-    pub refinement: Refinement,
     pub composed: bool,
-    pub frozen: u32,
     pub submissions: u64,
     pub stamp: u64,
 }
 
 impl FrameInfo {
-    pub fn refined(self) -> bool {
-        self.refinement.refined()
-    }
-
-    pub fn terminal(self) -> bool {
-        self.refinement.terminal()
+    pub fn complete(self) -> bool {
+        self.limit > 0 && self.accumulated >= self.limit
     }
 
     pub fn stable(self) -> bool {
@@ -130,7 +130,7 @@ impl FrameInfo {
     }
 
     pub fn presentable(self) -> bool {
-        self.stable() && self.refinement.terminal()
+        self.stable() && self.complete()
     }
 }
 
@@ -153,7 +153,6 @@ pub struct Cadence {
     pub(crate) quanta: u64,
     pub(crate) encode: f64,
     pub(crate) submit: f64,
-    pub(crate) conclude: u64,
     pub(crate) waited: f64,
     pub(crate) total: f64,
     pub(crate) prepared: f64,
@@ -171,10 +170,6 @@ impl Cadence {
 
     pub fn submit(&self) -> f64 {
         self.submit
-    }
-
-    pub fn conclude(&self) -> u64 {
-        self.conclude
     }
 
     pub fn waited(&self) -> f64 {
@@ -202,8 +197,7 @@ pub(crate) struct SliceTargets<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Delivery {
-    budget: u32,
-    judge: bool,
+    samples: u32,
     awaits: bool,
     holds: bool,
     prefetch: bool,
@@ -212,18 +206,16 @@ pub struct Delivery {
 
 impl Delivery {
     pub const IMMEDIATE: Self = Self {
-        budget: crate::residual::INTERACTIVE_BUDGET,
-        judge: true,
+        samples: INTERACTIVE_SAMPLES,
         awaits: false,
         holds: false,
         prefetch: true,
         reproducible: false,
     };
 
-    pub fn refining(samples: NonZeroU32) -> Self {
+    pub fn capped(samples: NonZeroU32) -> Self {
         Self {
-            budget: samples.get(),
-            judge: true,
+            samples: samples.get(),
             awaits: false,
             holds: false,
             prefetch: true,
@@ -233,8 +225,7 @@ impl Delivery {
 
     pub fn assured(samples: NonZeroU32) -> Self {
         Self {
-            budget: samples.get(),
-            judge: false,
+            samples: samples.get(),
             awaits: true,
             holds: true,
             prefetch: false,
@@ -244,8 +235,7 @@ impl Delivery {
 
     pub fn captured(samples: Option<NonZeroU32>) -> Self {
         Self {
-            budget: samples.map_or(crate::residual::CAPTURE_BUDGET, NonZeroU32::get),
-            judge: true,
+            samples: samples.map_or(CAPTURE_SAMPLES, NonZeroU32::get),
             awaits: true,
             holds: true,
             prefetch: true,
@@ -255,8 +245,7 @@ impl Delivery {
 
     pub fn exact(samples: NonZeroU32) -> Self {
         Self {
-            budget: samples.get(),
-            judge: false,
+            samples: samples.get(),
             awaits: false,
             holds: true,
             prefetch: true,
@@ -266,7 +255,7 @@ impl Delivery {
 
     pub fn quantum(self) -> u32 {
         match self.reproducible {
-            true => crate::residual::CAPTURE_BATCH,
+            true => REPRODUCIBLE_BATCH,
             false => 1,
         }
     }
@@ -287,20 +276,8 @@ impl Delivery {
         self.holds
     }
 
-    pub(crate) fn judges(self) -> bool {
-        self.judge
-    }
-
-    pub fn budget(self) -> u32 {
-        self.budget
-    }
-
-    pub fn depth(self) -> u32 {
-        self.budget
-    }
-
-    pub(crate) fn interactive(self) -> bool {
-        !self.reproducible
+    pub fn samples(self) -> u32 {
+        self.samples
     }
 }
 
@@ -450,7 +427,6 @@ pub struct Renderer {
     temporal: temporal::Resolve,
     current: SlotId,
     declared: HashSet<SlotId>,
-    residuals: HashMap<SlotId, crate::residual::Residual>,
     fades: HashMap<SlotId, Option<Fade>>,
     sections: Sections,
     sliced: HashMap<SlotId, bool>,
@@ -561,10 +537,6 @@ impl Renderer {
             temporal,
             current: SlotId::PRIMARY,
             declared: HashSet::from([SlotId::PRIMARY]),
-            residuals: HashMap::from([(
-                SlotId::PRIMARY,
-                crate::residual::Residual::new(device, format, pipelines),
-            )]),
             fades: HashMap::new(),
             sections,
             sliced: HashMap::new(),
@@ -613,7 +585,6 @@ impl Renderer {
         if let Some(target) = self.targets.take_out(slot) {
             drop(target);
         }
-        self.residuals.remove(&slot);
         self.fades.remove(&slot);
         self.sliced.remove(&slot);
         self.viewports.remove(&slot);
@@ -623,26 +594,6 @@ impl Renderer {
         self.stamps.remove(&slot);
         self.times.remove(&slot);
         self.residence.drop_slot(slot);
-    }
-
-    fn ensure_slot(&mut self, device: &Device) {
-        if !self.residuals.contains_key(&self.current) {
-            let slot = self.current;
-            let residual = crate::residual::Residual::new(device, self.format(), &self.pipelines);
-            self.residuals.insert(slot, residual);
-        }
-    }
-
-    fn residual(&mut self) -> &mut crate::residual::Residual {
-        self.residuals
-            .get_mut(&self.current)
-            .expect("the current slot residual is ensured when a frame draws")
-    }
-
-    fn invalidate_residual(&mut self) {
-        if let Some(residual) = self.residuals.get_mut(&self.current) {
-            residual.invalidate();
-        }
     }
 
     fn clear_fade(&mut self) {
@@ -1204,9 +1155,6 @@ impl Renderer {
 
     fn restart_all(&mut self) {
         self.targets.restart_all();
-        for residual in self.residuals.values_mut() {
-            residual.invalidate();
-        }
         for fade in self.fades.values_mut() {
             *fade = None;
         }
@@ -1362,7 +1310,6 @@ impl Renderer {
         }
         self.current = frame.slot;
         self.declared.insert(frame.slot);
-        self.ensure_slot(device);
         let size = frame.size;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.poll(device)?;
@@ -1392,7 +1339,7 @@ impl Renderer {
             false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
         }
         let mut attempts = 0u32;
-        let (mut target, created) = loop {
+        let (mut target, _) = loop {
             let (target, created) = self.targets.take(
                 self.current,
                 device,
@@ -1423,9 +1370,6 @@ impl Renderer {
                 false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
             }
         };
-        if created {
-            self.invalidate_residual();
-        }
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
         self.invalidations.retire(self.declared.iter().copied());
@@ -1614,7 +1558,6 @@ impl Renderer {
         resources.damage(&scopes, &mut self.residence);
         self.residence.bump();
         self.targets.restart(self.current);
-        self.invalidate_residual();
     }
 
     pub fn request_pick(
@@ -1923,26 +1866,6 @@ impl Renderer {
         let (counters, _) = self.transfer.submit(encoder, queue);
         self.transferred += counters;
         Ok(())
-    }
-
-    pub fn read_streams(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        slot: SlotId,
-    ) -> Result<crate::Streams, String> {
-        let target = self
-            .targets
-            .current(slot)
-            .ok_or_else(|| "a drawn frame holds no target".to_string())?;
-        if target.evacuated {
-            return Err("a converged frame released its stream history".to_string());
-        }
-        let history = target
-            .temporal
-            .as_ref()
-            .ok_or_else(|| "an accumulated frame holds its stream history".to_string())?;
-        crate::streams::read(device, queue, history, target.size)
     }
 
     pub fn sampled(&mut self, device: &Device, queue: &Queue) -> Result<crate::Sampled, String> {

@@ -88,8 +88,8 @@ impl Invalidations {
         let whole = self.items[start..].iter().any(|item| item.time == u32::MAX);
         if whole {
             self.consumed.insert(slot, self.items.len());
-            let tiles = size[0].div_ceil(crate::temporal::TILE_SIDE) as usize
-                * size[1].div_ceil(crate::temporal::TILE_SIDE) as usize;
+            let tiles = size[0].div_ceil(crate::wavefront::TILE_SIDE) as usize
+                * size[1].div_ceil(crate::wavefront::TILE_SIDE) as usize;
             return Some(vec![1u32; tiles]);
         }
         let items = self.items[start..]
@@ -101,18 +101,18 @@ impl Invalidations {
         if items.is_empty() {
             return None;
         }
-        let tiles_x = size[0].div_ceil(crate::temporal::TILE_SIDE);
-        let tiles_y = size[1].div_ceil(crate::temporal::TILE_SIDE);
+        let tiles_x = size[0].div_ceil(crate::wavefront::TILE_SIDE);
+        let tiles_y = size[1].div_ceil(crate::wavefront::TILE_SIDE);
         let mut bitmap = vec![0u32; tiles_x as usize * tiles_y as usize];
         for item in items {
             if let Some((low, high)) = footprint(projection, item.low, item.high, size) {
                 let first_tile = [
-                    (low[0] / crate::temporal::TILE_SIDE as f32) as u32,
-                    (low[1] / crate::temporal::TILE_SIDE as f32) as u32,
+                    (low[0] / crate::wavefront::TILE_SIDE as f32) as u32,
+                    (low[1] / crate::wavefront::TILE_SIDE as f32) as u32,
                 ];
                 let last_tile = [
-                    (high[0] / crate::temporal::TILE_SIDE as f32) as u32,
-                    (high[1] / crate::temporal::TILE_SIDE as f32) as u32,
+                    (high[0] / crate::wavefront::TILE_SIDE as f32) as u32,
+                    (high[1] / crate::wavefront::TILE_SIDE as f32) as u32,
                 ];
                 for y in first_tile[1]..=last_tile[1].min(tiles_y - 1) {
                     for x in first_tile[0]..=last_tile[0].min(tiles_x - 1) {

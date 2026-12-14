@@ -432,7 +432,7 @@ impl Engine {
         {
             return false;
         }
-        info.terminal() && !info.fading && info.settled
+        info.complete() && !info.fading && info.settled
     }
 
     pub fn view(&self, slot: SlotId) -> Option<&TextureView> {
@@ -492,15 +492,6 @@ impl Engine {
             pixels.extend_from_slice(&padded[start..start + row]);
         }
         Ok((pixels, size))
-    }
-
-    pub fn read_streams(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        slot: SlotId,
-    ) -> Result<grana_render::Streams, String> {
-        self.renderer.read_streams(device, queue, slot)
     }
 
     pub fn sampled(

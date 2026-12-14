@@ -226,9 +226,7 @@ pub(super) struct FrameTarget {
     pub(super) volume: Option<crate::target::Volume>,
     pub(super) lane: Option<crate::lane::Lanes>,
     pub(super) wavefront: Option<crate::wavefront::Wavefront>,
-    stats: Option<BindGroup>,
-    compose: Option<BindGroup>,
-    settle: Option<BindGroup>,
+    reset: Option<BindGroup>,
     temporal_groups: [Option<BindGroup>; crate::table::SAMPLE_SLOTS],
     pub(super) size: [u32; 2],
     pub(super) layers: Option<u64>,
@@ -243,7 +241,6 @@ pub(super) struct FrameTarget {
     pub(super) window: Option<Window>,
     pub(super) accumulated: u32,
     pub(super) phase: u32,
-    pub(super) evacuated: bool,
     pub(super) restyle: super::restyle::Restyle,
 }
 
@@ -295,9 +292,7 @@ impl FrameTarget {
             volume: None,
             lane: None,
             wavefront: None,
-            stats: None,
-            compose: None,
-            settle: None,
+            reset: None,
             temporal_groups: std::array::from_fn(|_| None),
             size,
             layers: None,
@@ -312,41 +307,8 @@ impl FrameTarget {
             window: None,
             accumulated: 0,
             phase: 0,
-            evacuated: false,
             restyle: super::restyle::Restyle::default(),
         }
-    }
-
-    pub(super) fn evacuate(&mut self) -> u64 {
-        if self.evacuated {
-            return 0;
-        }
-        let before = self.bytes();
-        let Some(history) = self.temporal.as_mut() else {
-            return 0;
-        };
-        if !history.evacuate() {
-            return 0;
-        }
-        self.wavefront = None;
-        self.lane = None;
-        self.volume = None;
-        self.stats = None;
-        self.compose = None;
-        self.settle = None;
-        self.temporal_groups = std::array::from_fn(|_| None);
-        self.evacuated = true;
-        let freed = before - self.bytes();
-        grana_log::info!(
-            target: "grana::render",
-            freed = freed,
-            "a converged frame releases its accumulation state"
-        );
-        freed
-    }
-
-    pub(super) fn rematerialize(&mut self) {
-        self.evacuated = false;
     }
 
     pub(super) fn objects(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
@@ -379,54 +341,58 @@ impl FrameTarget {
             .clone()
     }
 
-    pub(super) fn stats(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
-        if self.stats.is_none() {
-            let lanes = self
-                .lane
-                .as_ref()
-                .expect("a sampled frame holds its ray lanes");
-            let history = self
-                .temporal
-                .as_ref()
-                .expect("a temporal frame holds its history");
-            self.stats = Some(super::resolve::stats_group(device, layouts, history, lanes));
-        }
-        self.stats
-            .as_ref()
-            .expect("the temporal stats group is ready")
-            .clone()
+    pub(super) fn invalidate_bindings(&mut self) {
+        self.reset = None;
+        self.temporal_groups = std::array::from_fn(|_| None);
     }
 
-    pub(super) fn settle(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
-        if self.settle.is_none() {
-            let history = self
-                .temporal
-                .as_ref()
-                .expect("a temporal frame holds its history");
-            self.settle = Some(super::resolve::settle_group(device, layouts, history));
-        }
-        self.settle
-            .as_ref()
-            .expect("the settle group is ready")
-            .clone()
-    }
-
-    pub(super) fn compose(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
-        if self.compose.is_none() {
+    pub(super) fn reset(&mut self, device: &Device, layouts: &Layouts) -> BindGroup {
+        if self.reset.is_none() {
             let wavefront = self
                 .wavefront
                 .as_ref()
-                .expect("a composed volume frame holds its wavefront");
-            let states = self
-                .temporal
+                .expect("a marched frame holds its wavefront");
+            let lanes = self
+                .lane
                 .as_ref()
-                .expect("a composed volume frame holds its history")
-                .states();
-            self.compose = Some(wavefront.compose(device, layouts, states));
+                .expect("a marched frame holds its ray lanes");
+            self.reset = Some(
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("grana.wavefront.reset.group"),
+                    layout: &layouts.wavefront_reset,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wavefront.invalidations().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: lanes.states().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: lanes.ray_tags().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: lanes.retire_cursors().as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: self
+                                .temporal
+                                .as_ref()
+                                .expect("a reset frame holds its temporal history")
+                                .counts()
+                                .as_entire_binding(),
+                        },
+                    ],
+                }),
+            );
         }
-        self.compose
+        self.reset
             .as_ref()
-            .expect("the wavefront compose group is ready")
+            .expect("the wavefront reset group is ready")
             .clone()
     }
 
@@ -441,13 +407,15 @@ impl FrameTarget {
             let Self {
                 temporal,
                 scene,
+                lane,
                 temporal_groups,
                 ..
             } = self;
             let history = temporal
                 .as_ref()
                 .expect("a temporal frame holds its history");
-            temporal_groups[index] = Some(pass.bind(device, slot, scene.color(), history));
+            let lanes = lane.as_ref().expect("a temporal frame holds its ray lanes");
+            temporal_groups[index] = Some(pass.bind(device, slot, scene.color(), history, lanes));
         }
         self.temporal_groups[index]
             .as_ref()

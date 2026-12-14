@@ -183,7 +183,7 @@ impl Bench<'_> {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             let info = self.draw_with(slot, camera, time, delivery);
-            if info.terminal() {
+            if info.complete() {
                 return info;
             }
             self.pump(&mut packed);
@@ -925,7 +925,7 @@ fn composite_restyle_preserves_accumulation() {
         bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
     };
     assert!(
-        converged.terminal(),
+        converged.complete(),
         "the judged frame converges before restyling: {converged:?}"
     );
     assert!(
@@ -1004,7 +1004,7 @@ fn composite_restyle_preserves_accumulation() {
         bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
     };
     assert!(
-        resumed.terminal(),
+        resumed.complete(),
         "the restyled frame re-converges without restarting: {resumed:?}"
     );
     stage.scene.channels[0].enabled = false;
@@ -1031,7 +1031,7 @@ fn composite_restyle_preserves_accumulation() {
 }
 
 #[test]
-fn settled_frame_freezes_and_recovers() {
+fn frame_completes_and_recovers() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
@@ -1064,18 +1064,12 @@ fn settled_frame_freezes_and_recovers() {
             SlotId::PRIMARY,
             &camera,
             stage.scene.time(),
-            Delivery::refining(
-                std::num::NonZeroU32::new(16_384).expect("a sample budget is positive"),
-            ),
+            Delivery::capped(std::num::NonZeroU32::new(64).expect("a sample count is positive")),
         )
     };
     assert!(
-        settled.terminal(),
-        "the judged frame reaches a terminal refinement: {settled:?}"
-    );
-    assert!(
-        settled.frozen > 0,
-        "the settled frame froze at least one pixel through the wavefront scan: {settled:?}"
+        settled.complete(),
+        "the frame reaches its sample count: {settled:?}"
     );
     let image = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
     assert!(
@@ -1098,7 +1092,7 @@ fn settled_frame_freezes_and_recovers() {
         bench.converge(SlotId::PRIMARY, &shifted, stage.scene.time())
     };
     assert!(
-        recovered.terminal(),
+        recovered.complete(),
         "the frame re-converges after the camera moves: {recovered:?}"
     );
     let moved = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
@@ -1109,181 +1103,5 @@ fn settled_frame_freezes_and_recovers() {
     assert!(
         moved.iter().any(|code| *code != 0),
         "the recovered picture holds content"
-    );
-}
-
-#[test]
-fn motion_restarts_stream_statistics() {
-    let Some(headless) = Headless::shared().ok() else {
-        return;
-    };
-    let Some(stage) = arena() else {
-        return;
-    };
-    let device = &headless.device;
-    let queue = &headless.queue;
-    let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
-    let world = stage.scene.dataset.world_size();
-    let mut camera = Camera::new(35.0);
-    camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
-    let mut renderer = renderer(&headless);
-    renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
-        .expect("the renderer holds the fixture dataset");
-    let mut cache = Cache::new();
-    let settled = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
-        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
-    };
-    assert!(
-        settled.terminal(),
-        "the judged frame converges before the camera moves: {settled:?}"
-    );
-    let mut shifted = camera.clone();
-    shifted.orbit(Vec2::new(0.2, 0.0));
-    let mut last = FrameInfo::default();
-    for _ in 0..6 {
-        let mut packed = Vec::new();
-        let info = {
-            let mut bench = Bench {
-                renderer: &mut renderer,
-                device,
-                queue,
-                stage: &stage,
-                cache: &mut cache,
-                target: &view,
-            };
-            let info = bench.draw_with(
-                SlotId::PRIMARY,
-                &shifted,
-                stage.scene.time(),
-                Delivery::IMMEDIATE,
-            );
-            bench.pump(&mut packed);
-            info
-        };
-        last = info;
-    }
-    let streams = renderer
-        .read_streams(device, queue, SlotId::PRIMARY)
-        .expect("the accumulated frame reads its stream statistics");
-    assert_eq!(streams.size(), SIZE, "the stream grid covers the view");
-    let pixels = streams.pixels();
-    assert_eq!(
-        streams.counts().len(),
-        pixels,
-        "every view pixel holds a stream count pair"
-    );
-    let mut accumulated = 0usize;
-    let mut violations = Vec::new();
-    for (pixel, counts) in streams.counts().iter().enumerate() {
-        let total = (counts & 0xffff) + (counts >> 16);
-        if total == 0 {
-            continue;
-        }
-        accumulated += 1;
-        if total > last.accumulated * grana_render::RAY_SLOTS as u32 {
-            violations.push((pixel, total));
-        }
-    }
-    assert!(
-        accumulated > 0,
-        "some pixels accumulated fresh samples after the camera moved"
-    );
-    assert!(
-        violations.is_empty(),
-        "stream statistics restart with the camera pose: {} pixels carry {} stale samples beyond the {} ray retirements the {} frames since the move can hold",
-        violations.len(),
-        violations
-            .iter()
-            .map(|(_, total)| *total)
-            .max()
-            .unwrap_or(0),
-        last.accumulated * grana_render::RAY_SLOTS as u32,
-        last.accumulated
-    );
-}
-
-#[test]
-fn converged_frame_evacuates_and_recovers() {
-    let Some(headless) = Headless::shared().ok() else {
-        return;
-    };
-    let Some(stage) = arena() else {
-        return;
-    };
-    let device = &headless.device;
-    let queue = &headless.queue;
-    let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
-    let world = stage.scene.dataset.world_size();
-    let mut camera = Camera::new(35.0);
-    camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
-    let mut renderer = renderer(&headless);
-    renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
-        .expect("the renderer holds the fixture dataset");
-    let mut cache = Cache::new();
-    let settled = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
-        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
-    };
-    assert!(
-        settled.terminal(),
-        "the judged frame converges before evacuation: {settled:?}"
-    );
-    let image = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
-    assert!(
-        image.iter().any(|code| *code != 0),
-        "the terminal picture holds content"
-    );
-    assert!(
-        renderer
-            .read_streams(device, queue, SlotId::PRIMARY)
-            .is_err(),
-        "the converged frame released its stream statistics"
-    );
-    let mut shifted = camera.clone();
-    shifted.orbit(Vec2::new(0.2, 0.0));
-    let recovered = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
-        bench.converge(SlotId::PRIMARY, &shifted, stage.scene.time())
-    };
-    assert!(
-        recovered.terminal(),
-        "the evacuated frame re-materializes and re-converges: {recovered:?}"
-    );
-    let moved = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
-    assert!(
-        moved.iter().any(|code| *code != 0),
-        "the recovered picture holds content"
-    );
-    assert_ne!(
-        moved, image,
-        "the recovered camera presents its own converged picture"
     );
 }

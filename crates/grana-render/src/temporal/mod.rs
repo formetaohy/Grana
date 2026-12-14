@@ -1,7 +1,7 @@
 mod history;
 mod resolve;
 
-pub(crate) use history::{History, TILE_SIDE};
+pub(crate) use history::History;
 pub(crate) use resolve::{Resolve, State};
 
 pub(crate) const APERTURE_PHASE: u32 = 9;

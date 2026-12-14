@@ -26,22 +26,22 @@ pub(super) fn targets(
         target.surface = None;
         target.objects = None;
     }
-    if manifest.temporal && !target.evacuated {
+    if manifest.temporal {
         if target.wavefront.is_none() {
             target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
         }
-    } else if !manifest.temporal {
+    } else {
         target.wavefront = None;
     }
-    if manifest.volume && !target.evacuated {
+    if manifest.volume {
         if target.volume.is_none() {
             let volume = crate::target::Volume::new(device, &layouts.volume_read, size);
             target.volume = Some(volume);
         }
-    } else if !manifest.volume {
+    } else {
         target.volume = None;
     }
-    if manifest.temporal && !target.evacuated {
+    if manifest.temporal {
         let lanes = manifest.lanes.max(1);
         let stale = target
             .lane
@@ -55,8 +55,9 @@ pub(super) fn targets(
                 lanes,
                 manifest.rays,
             ));
+            target.invalidate_bindings();
         }
-    } else if !manifest.temporal {
+    } else {
         target.lane = None;
     }
     if manifest.translucent {
@@ -69,41 +70,4 @@ pub(super) fn targets(
         target.oit = None;
     }
     Ok(())
-}
-
-pub(super) fn rematerialize(
-    device: &Device,
-    layouts: &Layouts,
-    target: &mut FrameTarget,
-    manifest: crate::budget::Manifest,
-) {
-    if !target.evacuated {
-        return;
-    }
-    let size = target.size;
-    if manifest.temporal {
-        target.wavefront = Some(crate::wavefront::Wavefront::new(device, layouts, size));
-        target
-            .temporal
-            .as_mut()
-            .expect("an evacuated frame keeps its temporal history")
-            .rematerialize(device);
-    }
-    if manifest.volume {
-        target.volume = Some(crate::target::Volume::new(
-            device,
-            &layouts.volume_read,
-            size,
-        ));
-    }
-    if manifest.temporal {
-        target.lane = Some(crate::lane::Lanes::new(
-            device,
-            layouts,
-            size,
-            manifest.lanes.max(1),
-            manifest.rays,
-        ));
-    }
-    target.rematerialize();
 }

@@ -65,13 +65,11 @@ struct Row {
     truncated: bool,
     starved: bool,
     presentable: bool,
-    frozen: u32,
     idle_iterations: u32,
     idle_submissions: u64,
     image: String,
     accumulated: u32,
-    residual: Option<f32>,
-    refinement: String,
+    limit: u32,
     audit: Option<Audit>,
     cadence: grana_render::Cadence,
 }
@@ -609,8 +607,7 @@ impl Driver<'_> {
                     shelf_hits = reads.held,
                     iterations,
                     accumulated = info.accumulated,
-                    refinement = ?info.refinement,
-                    frozen = info.frozen,
+                    limit = info.limit,
                     report_ms = (reporting.elapsed().as_secs_f64() * 1000.0) as u32,
                     "the renderer reports its streaming counters"
                 );
@@ -687,7 +684,7 @@ impl Driver<'_> {
                 }
             } else if started.elapsed() >= self.limit {
                 return Err(format!(
-                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident in {} slots, truncated {}, presentable {}, working {}, retrying {}, surfaces {}, requests {}, prefetch {}, drawn {}, accumulated {}, refined {}",
+                    "step {} never converged within {} seconds: level {}, {} of {} bricks resident in {} slots, truncated {}, presentable {}, working {}, retrying {}, surfaces {}, requests {}, prefetch {}, drawn {}, accumulated {} of {}",
                     index + 1,
                     self.limit.as_secs(),
                     info.view.level,
@@ -703,7 +700,7 @@ impl Driver<'_> {
                     self.engine.prefetch_pending(),
                     drawn,
                     info.accumulated,
-                    info.refined(),
+                    info.limit,
                 ));
             }
             std::thread::sleep(IDLE_POLL);
@@ -728,13 +725,6 @@ impl Driver<'_> {
                             .to_string(),
                     );
                 }
-                let streams = self.engine.read_streams(
-                    &self.headless.device,
-                    &self.headless.queue,
-                    grana_render::SlotId::PRIMARY,
-                )?;
-                let exposure = self.session.scene().map_or(1.0, |scene| scene.exposure);
-                write_streams(self.output, &stem, &streams, exposure)?;
                 let sampled = self
                     .engine
                     .sampled(&self.headless.device, &self.headless.queue)?;
@@ -798,15 +788,6 @@ impl Driver<'_> {
         grana_raster::write(&path, &raster)
             .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
         let time = self.session.scene().map_or(0, |scene| scene.time());
-        let (residual, refinement) = match info.refinement {
-            grana_render::Refinement::Refining { residual, .. } => {
-                (Some(residual), "refining".to_string())
-            }
-            grana_render::Refinement::Converged { residual } => {
-                (Some(residual), "converged".to_string())
-            }
-            grana_render::Refinement::Spent { residual } => (Some(residual), "spent".to_string()),
-        };
         Ok(Row {
             name: step.name.clone().unwrap_or(stem),
             time,
@@ -820,13 +801,11 @@ impl Driver<'_> {
             truncated: info.truncated,
             starved: info.starved,
             presentable: info.presentable(),
-            frozen: info.frozen,
             idle_iterations,
             idle_submissions,
             image,
             accumulated: info.accumulated,
-            residual,
-            refinement,
+            limit: info.limit,
             audit,
             cadence,
         })
@@ -954,7 +933,7 @@ impl Driver<'_> {
                 )?;
                 iterations += 1;
                 let info = self.engine.info(grana_render::SlotId::PRIMARY);
-                if info.accumulated >= reference.budget()
+                if info.accumulated >= reference.samples()
                     && converged_presentable(self.session, self.engine, info)
                 {
                     let view = info.view;
@@ -1001,49 +980,6 @@ fn write_sampled(output: &Path, stem: &str, sampled: &grana_render::Sampled) -> 
         sampled.total().fallback()
     ));
     let path = output.join(format!("{stem}-sampled.toml"));
-    std::fs::write(&path, meta)
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))
-}
-
-fn write_streams(
-    output: &Path,
-    stem: &str,
-    streams: &grana_render::Streams,
-    exposure: f32,
-) -> Result<(), String> {
-    let mut bytes = Vec::with_capacity(
-        (streams.first().len()
-            + streams.second().len()
-            + streams.states().len()
-            + streams.counts().len()
-            + streams.squares().len())
-            * 4,
-    );
-    for value in streams.first() {
-        bytes.extend_from_slice(&value.to_ne_bytes());
-    }
-    for value in streams.second() {
-        bytes.extend_from_slice(&value.to_ne_bytes());
-    }
-    for value in streams.states() {
-        bytes.extend_from_slice(&value.to_ne_bytes());
-    }
-    for value in streams.counts() {
-        bytes.extend_from_slice(&value.to_ne_bytes());
-    }
-    for value in streams.squares() {
-        bytes.extend_from_slice(&value.to_ne_bytes());
-    }
-    let path = output.join(format!("{stem}-streams.bin"));
-    std::fs::write(&path, &bytes)
-        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
-    let meta = format!(
-        "width = {}\nheight = {}\nexposure = {:.6}\n",
-        streams.size()[0],
-        streams.size()[1],
-        exposure
-    );
-    let path = output.join(format!("{stem}-streams.toml"));
     std::fs::write(&path, meta)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))
 }
@@ -1207,22 +1143,14 @@ fn write_report(path: &Path, rows: &[Row], failure: Option<(usize, &str)>) -> Re
         text.push_str(&format!("truncated = {}\n", row.truncated));
         text.push_str(&format!("starved = {}\n", row.starved));
         text.push_str(&format!("presentable = {}\n", row.presentable));
-        text.push_str(&format!("frozen = {}\n", row.frozen));
         text.push_str(&format!("idle_iterations = {}\n", row.idle_iterations));
         text.push_str(&format!("idle_submissions = {}\n", row.idle_submissions));
         text.push_str(&format!("accumulated = {}\n", row.accumulated));
-        text.push_str(&format!(
-            "refinement = {}\n",
-            toml::Value::String(row.refinement.clone())
-        ));
-        if let Some(residual) = row.residual {
-            text.push_str(&format!("residual = {residual:.4}\n"));
-        }
+        text.push_str(&format!("limit = {}\n", row.limit));
         if row.cadence.quanta() > 0 {
             text.push_str(&format!("cadence_quanta = {}\n", row.cadence.quanta()));
             text.push_str(&format!("cadence_encode = {:.4}\n", row.cadence.encode()));
             text.push_str(&format!("cadence_submit = {:.4}\n", row.cadence.submit()));
-            text.push_str(&format!("cadence_conclude = {}\n", row.cadence.conclude()));
             text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited()));
         }
         text.push_str(&format!(

@@ -1,17 +1,7 @@
-@group(6) @binding(0) var<storage, read_write> settle_states: array<atomic<u32>>;
-@group(6) @binding(1) var<storage, read> wavefront: array<u32>;
-@group(6) @binding(2) var<storage, read> control: Control;
-@group(6) @binding(3) var volume_write: texture_storage_2d<r32float, write>;
-@group(6) @binding(4) var<storage, read_write> march_states: array<MarchState>;
-@group(6) @binding(5) var<storage, read_write> ray_colors: array<vec4<f32>>;
-@group(6) @binding(6) var<storage, read_write> ray_tags: array<atomic<u32>>;
-
-fn wavefront_slot(serial: u32) -> u32 {
-    if (control.mode == CONTROL_IDENTITY) {
-        return serial;
-    }
-    return wavefront[serial];
-}
+@group(6) @binding(0) var volume_write: texture_storage_2d<r32float, write>;
+@group(6) @binding(1) var<storage, read_write> march_states: array<MarchState>;
+@group(6) @binding(2) var<storage, read_write> ray_colors: array<vec4<f32>>;
+@group(6) @binding(3) var<storage, read_write> ray_tags: array<atomic<u32>>;
 
 fn base_ndc(pixel: vec2<i32>) -> vec2<f32> {
     let local = (vec2<f32>(pixel) - frame.viewport.xy + vec2<f32>(0.5, 0.5)) / frame.viewport.zw;
@@ -52,9 +42,9 @@ fn cs_main(
     }
     let stride = groups.x * MARCH_TILE;
     let persisted = frame.flags.y > 0.5;
-    for (var serial = id.x; serial < control.count; serial = serial + stride) {
-        let slot = wavefront_slot(serial);
-        let pixel = wavefront_pixel(slot);
+    let count = wavefront_pixel_count();
+    for (var serial = id.x; serial < count; serial = serial + stride) {
+        let pixel = wavefront_pixel(serial);
         let lane_index = pixel_slot(pixel) * ray_slots() + ray;
         var state = march_states[lane_index];
         if (!persisted || (state.flags & (MARCH_STARTED | MARCH_DONE)) == 0u) {
@@ -68,8 +58,7 @@ fn cs_main(
         if ((state.flags & MARCH_DONE) != 0u) {
             if (atomicLoad(&ray_tags[lane_index]) == RAY_CONSUMED) {
                 ray_colors[lane_index] = composite_lanes();
-                let tag = (state.epoch + 1u) | select(RAY_BLOCKED, 0u, (state.flags & MARCH_PROVEN) != 0u);
-                atomicStore(&ray_tags[lane_index], tag);
+                atomicStore(&ray_tags[lane_index], state.epoch + 1u);
                 state.epoch = state.epoch + ray_slots();
                 state.cursor = 0.0;
                 state.edge = 0.0;

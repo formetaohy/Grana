@@ -43,7 +43,6 @@ struct FrameData {
     levels: array<LevelField, LEVEL_LIMIT>,
     window: vec4<u32>,
     lane: vec4<u32>,
-    settle: vec4<f32>,
     flags: vec4<f32>,
     pack_channels: array<vec4<u32>, PACK_LIMIT>,
 }

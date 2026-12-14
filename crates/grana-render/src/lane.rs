@@ -1,5 +1,6 @@
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferDescriptor, BufferUsages, Device,
+    TextureView,
 };
 
 use crate::layout::Layouts;
@@ -35,7 +36,6 @@ pub(crate) const MARCH_STATE_BYTES: u64 = 32;
 pub(crate) struct Lanes {
     write: BindGroup,
     read: BindGroup,
-    records: Buffer,
     states: Buffer,
     ray_tags: Buffer,
     ray_colors: Buffer,
@@ -94,7 +94,6 @@ impl Lanes {
         Self {
             write,
             read,
-            records: buffer,
             states,
             ray_tags,
             ray_colors,
@@ -133,8 +132,34 @@ impl Lanes {
         &self.retire_cursors
     }
 
-    pub(crate) fn records(&self) -> &Buffer {
-        &self.records
+    pub(crate) fn march(
+        &self,
+        device: &Device,
+        layouts: &Layouts,
+        depth: &TextureView,
+    ) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("grana.lanes.march.group"),
+            layout: &layouts.wavefront_march,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(depth),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: self.states.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: self.ray_colors.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: self.ray_tags.as_entire_binding(),
+                },
+            ],
+        })
     }
 
     pub(crate) fn write(&self) -> BindGroup {
