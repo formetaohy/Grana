@@ -931,6 +931,7 @@ pub(crate) fn apply(
     event: PlotEvent,
     measure: &Measure,
     scene: Option<&grana_scene::Scene>,
+    pane: usize,
     camera: &mut grana_display::Camera,
     workspace: &mut Workspace,
     commands: &mut Vec<Command>,
@@ -974,7 +975,7 @@ pub(crate) fn apply(
     if let Some((set, observation)) = focus
         && let Some(scene) = scene
     {
-        crate::fitting::focus_observation(scene, set, observation, camera, workspace);
+        crate::fitting::focus_observation(scene, set, observation, pane, camera, workspace);
     }
 }
 

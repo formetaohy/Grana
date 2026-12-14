@@ -384,6 +384,14 @@ impl Residence {
         self.active_slot = Some(slot);
     }
 
+    pub(crate) fn drop_slot(&mut self, slot: SlotId) {
+        self.saved.remove(&slot);
+        if self.active_slot == Some(slot) {
+            self.active_slot = None;
+            self.active = SlotPlan::sized(self.grids.len());
+        }
+    }
+
     fn mark_mirrors_stale(&mut self) {
         self.active.mirrors_stale = true;
         for plan in self.saved.values_mut() {

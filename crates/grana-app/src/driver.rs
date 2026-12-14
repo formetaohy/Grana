@@ -660,7 +660,7 @@ impl Driver<'_> {
                     },
                 )?;
                 iterations += 1;
-                info = self.engine.info();
+                info = self.engine.info(grana_render::SlotId::PRIMARY);
                 submitted = info.submissions;
                 drawn = true;
             }
@@ -711,9 +711,11 @@ impl Driver<'_> {
             phases.looped += looped;
         }
         let cadence = self.engine.cadence();
-        let (pixels, image_size) = self
-            .engine
-            .read_image(&self.headless.device, &self.headless.queue)?;
+        let (pixels, image_size) = self.engine.read_image(
+            &self.headless.device,
+            &self.headless.queue,
+            grana_render::SlotId::PRIMARY,
+        )?;
         let stem = match &step.image {
             Some(image) => plain_stem(image)?,
             None => format!("{:02}", index + 1),
@@ -726,9 +728,11 @@ impl Driver<'_> {
                             .to_string(),
                     );
                 }
-                let streams = self
-                    .engine
-                    .read_streams(&self.headless.device, &self.headless.queue)?;
+                let streams = self.engine.read_streams(
+                    &self.headless.device,
+                    &self.headless.queue,
+                    grana_render::SlotId::PRIMARY,
+                )?;
                 let exposure = self.session.scene().map_or(1.0, |scene| scene.exposure);
                 write_streams(self.output, &stem, &streams, exposure)?;
                 let sampled = self
@@ -949,15 +953,17 @@ impl Driver<'_> {
                     },
                 )?;
                 iterations += 1;
-                let info = self.engine.info();
+                let info = self.engine.info(grana_render::SlotId::PRIMARY);
                 if info.accumulated >= reference.budget()
                     && converged_presentable(self.session, self.engine, info)
                 {
                     let view = info.view;
                     if view.demand == 0 || view.resident >= view.demand {
-                        let (pixels, _) = self
-                            .engine
-                            .read_image(&self.headless.device, &self.headless.queue)?;
+                        let (pixels, _) = self.engine.read_image(
+                            &self.headless.device,
+                            &self.headless.queue,
+                            grana_render::SlotId::PRIMARY,
+                        )?;
                         return Ok(Pass::Complete {
                             pixels,
                             resident: view.resident,

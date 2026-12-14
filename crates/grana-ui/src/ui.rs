@@ -42,7 +42,7 @@ pub struct Ui<A = ()> {
     pub(crate) scrollbars: Vec<(Rect, Axis, crate::scroll::ScrollState)>,
     pub(crate) overlay: LayerBuffer,
     pub(crate) damage: crate::paint::Damage,
-    pub(crate) scene_bounds: Rect,
+    pub(crate) scene_bounds: HashMap<usize, Rect>,
     pub(crate) scene_seen: bool,
     pub(crate) change: Change,
     pub(crate) scale: f32,
@@ -74,7 +74,7 @@ pub struct Ui<A = ()> {
     pub(crate) hovered_since: Option<(NodeId, f32)>,
     pub(crate) tooltip: Option<(NodeId, String)>,
     pub(crate) clipboard: Box<dyn Clipboard>,
-    pub(crate) scene_revision: Option<u64>,
+    pub(crate) scene_revisions: HashMap<usize, u64>,
     pub(crate) preedit: Option<String>,
     pub(crate) animation: Vec<NodeId>,
     pub(crate) scrolling: Vec<NodeId>,
@@ -102,7 +102,7 @@ impl<A: Clone> Ui<A> {
             scrollbars: Vec::new(),
             overlay: LayerBuffer::default(),
             damage: crate::paint::Damage::None,
-            scene_bounds: Rect::ZERO,
+            scene_bounds: HashMap::new(),
             scene_seen: false,
             change: Change::default(),
             scale: 1.0,
@@ -134,7 +134,7 @@ impl<A: Clone> Ui<A> {
             hovered_since: None,
             tooltip: None,
             clipboard: Box::new(NullClipboard),
-            scene_revision: None,
+            scene_revisions: HashMap::new(),
             preedit: None,
             animation: Vec::new(),
             scrolling: Vec::new(),
@@ -228,11 +228,11 @@ impl<A: Clone> Ui<A> {
         }
     }
 
-    pub fn set_scene_revision(&mut self, revision: u64) {
-        if self.scene_revision == Some(revision) {
+    pub fn set_scene_revision(&mut self, pane: usize, revision: u64) {
+        if self.scene_revisions.get(&pane) == Some(&revision) {
             return;
         }
-        self.scene_revision = Some(revision);
+        self.scene_revisions.insert(pane, revision);
         self.change.scene = true;
     }
 
@@ -433,11 +433,13 @@ impl<A: Clone> Ui<A> {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        scene: Option<&wgpu::TextureView>,
+        scenes: &[Option<&wgpu::TextureView>],
     ) {
         let mut damage = self.damage;
         if self.change.scene {
-            damage.add(self.scene_bounds);
+            for bounds in self.scene_bounds.values() {
+                damage.add(*bounds);
+            }
         }
         if self.change.reset {
             damage.full();
@@ -457,7 +459,7 @@ impl<A: Clone> Ui<A> {
                 encoder,
                 PaintFrame {
                     target,
-                    scene,
+                    scenes,
                     scene_changed: change.scene,
                     reset: change.reset,
                     damage,
@@ -479,7 +481,7 @@ impl<A: Clone> Ui<A> {
 
     pub fn capture(
         &mut self,
-        scene: Option<&wgpu::TextureView>,
+        scenes: &[Option<&wgpu::TextureView>],
     ) -> Result<(Vec<u8>, [u32; 2], wgpu::TextureFormat), String> {
         let mut encoder =
             self.renderer
@@ -494,7 +496,7 @@ impl<A: Clone> Ui<A> {
                 images: &self.images,
             },
             layer_set(&self.layers, &self.overlay),
-            scene,
+            scenes,
         );
         self.renderer.read_color(encoder, &image)
     }

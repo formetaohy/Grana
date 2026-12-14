@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use grana_display::CameraState;
@@ -15,7 +16,6 @@ use crate::view::{self, Cache, KeyCache, LabelRows, PickRows, RenderedScene};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Content {
-    slot: SlotId,
     scene: u64,
     overlays: u64,
     camera: CameraState,
@@ -29,8 +29,7 @@ struct Content {
 
 impl Content {
     fn same_structure(&self, other: &Self) -> bool {
-        self.slot == other.slot
-            && self.scene == other.scene
+        self.scene == other.scene
             && self.overlays == other.overlays
             && self.camera == other.camera
             && self.tile == other.tile
@@ -84,22 +83,32 @@ struct Failure {
     detail: String,
 }
 
-pub struct Engine {
-    renderer: Renderer,
-    slot: SlotId,
-    pending_pick: Option<Identities>,
+#[derive(Default)]
+struct Slot {
+    image: Option<ViewportImage>,
     prepared: Option<Prepared>,
     plan: Option<Plan>,
-    cache: Cache,
-    keys: KeyCache,
-    image: Option<ViewportImage>,
-    readback: Option<grana_gpu::Readback>,
     content: Option<Content>,
     settled: Option<(Content, u64)>,
     failure: Option<Failure>,
-    generation: u64,
-    image_revision: u64,
+    pending_pick: Option<Identities>,
+    revision: u64,
     info: FrameInfo,
+}
+
+impl Slot {
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+pub struct Engine {
+    renderer: Renderer,
+    slots: HashMap<SlotId, Slot>,
+    cache: Cache,
+    keys: KeyCache,
+    readback: Option<grana_gpu::Readback>,
+    generation: u64,
 }
 
 impl Engine {
@@ -112,20 +121,11 @@ impl Engine {
     ) -> Result<Self, String> {
         Ok(Self {
             renderer: Renderer::new(device, queue, format, ledger, pipelines)?,
-            slot: SlotId::PRIMARY,
-            pending_pick: None,
-            prepared: None,
-            plan: None,
+            slots: HashMap::from([(SlotId::PRIMARY, Slot::default())]),
             cache: Cache::new(),
             keys: KeyCache::new(),
-            image: None,
             readback: None,
-            content: None,
-            settled: None,
-            failure: None,
             generation: 0,
-            image_revision: 0,
-            info: FrameInfo::default(),
         })
     }
 
@@ -140,16 +140,30 @@ impl Engine {
         assert!(budget > 0, "the engine keeps a positive texture budget");
         self.renderer
             .set_dataset(device, pyramid, budget, size, demand)?;
-        self.pending_pick = None;
-        self.prepared = None;
-        self.plan = None;
         self.cache.clear();
         self.keys.clear();
-        self.content = None;
-        self.settled = None;
-        self.failure = None;
-        self.info = FrameInfo::default();
+        for slot in self.slots.values_mut() {
+            slot.reset();
+        }
         Ok(())
+    }
+
+    pub fn drop_slot(&mut self, slot: SlotId) {
+        assert!(slot != SlotId::PRIMARY, "the primary slot never drops");
+        self.slots.remove(&slot);
+        self.renderer.drop_slot(slot);
+    }
+
+    pub fn reconcile_slots(&mut self, active: usize) {
+        let dropping = self
+            .slots
+            .keys()
+            .copied()
+            .filter(|slot| *slot != SlotId::PRIMARY && slot.index() as usize >= active)
+            .collect::<Vec<_>>();
+        for slot in dropping {
+            self.drop_slot(slot);
+        }
     }
 
     pub fn holds(&self, pyramid: &Pyramid) -> bool {
@@ -159,19 +173,19 @@ impl Engine {
     pub fn invalidate(&mut self, pyramid: &Pyramid) {
         self.renderer.invalidate(pyramid);
         self.generation = self.renderer.generation();
-        self.pending_pick = None;
-        self.content = None;
-        self.settled = None;
-        self.failure = None;
-        self.info = FrameInfo::default();
+        for slot in self.slots.values_mut() {
+            slot.reset();
+        }
     }
 
     pub fn restart_capture(&mut self) {
         self.renderer.restart();
-        self.content = None;
-        self.settled = None;
-        self.failure = None;
-        self.info = FrameInfo::default();
+        for slot in self.slots.values_mut() {
+            slot.content = None;
+            slot.settled = None;
+            slot.failure = None;
+            slot.info = FrameInfo::default();
+        }
     }
 
     pub fn damage(&mut self, damages: &[Damage]) {
@@ -241,36 +255,58 @@ impl Engine {
         if view.size[0] == 0 || view.size[1] == 0 {
             return Err("a viewport covers at least one pixel".to_string());
         }
-        self.slot = view.slot;
         self.renderer.set_exporting(false);
+        let slot_id = view.slot;
         let keys = self.keys.key(view.scene);
         let content = self.content_of(&view, keys);
-        if self.settled == Some((content, self.info.stamp)) && self.resolved() {
-            return Ok(());
-        }
-        self.settled = None;
-        if let Some(previous) = self.content
-            && previous.exposure != content.exposure
-            && previous.same_structure(&content)
-            && self.represent(device, queue, view.scene.exposure)?
+        if self
+            .slots
+            .get(&slot_id)
+            .is_some_and(|slot| slot.settled == Some((content, slot.info.stamp)))
+            && self.resolved(slot_id)
         {
-            self.content = Some(content);
             return Ok(());
         }
-        if let Some(failure) = self.failure.as_ref().filter(|held| held.content == content) {
-            return Err(failure.detail.clone());
+        {
+            let slot = self.slots.entry(slot_id).or_default();
+            slot.settled = None;
+            let exposure_only = slot.content.is_some_and(|previous| {
+                previous.exposure != content.exposure && previous.same_structure(&content)
+            }) && slot.image.is_some();
+            if exposure_only {
+                let image = slot.image.as_ref().expect("the shortcut needs an image");
+                if self.renderer.present_only(
+                    device,
+                    queue,
+                    slot_id,
+                    &image.view,
+                    view.scene.exposure,
+                    false,
+                )? {
+                    slot.content = Some(content);
+                    slot.revision = slot.revision.wrapping_add(1);
+                    return Ok(());
+                }
+            }
+            if let Some(failure) = slot.failure.as_ref().filter(|held| held.content == content) {
+                return Err(failure.detail.clone());
+            }
         }
         match self.render(device, queue, view, keys, content) {
             Ok(()) => {
-                self.failure = None;
+                self.slots
+                    .get_mut(&slot_id)
+                    .expect("a drawn slot exists")
+                    .failure = None;
                 Ok(())
             }
             Err(detail) => {
-                self.failure = Some(Failure {
+                let slot = self.slots.entry(slot_id).or_default();
+                slot.failure = Some(Failure {
                     content,
                     detail: detail.clone(),
                 });
-                self.info = FrameInfo::default();
+                slot.info = FrameInfo::default();
                 Err(detail)
             }
         }
@@ -278,7 +314,6 @@ impl Engine {
 
     fn content_of(&self, view: &View<'_>, keys: view::Key) -> Content {
         Content {
-            slot: view.slot,
             scene: keys.digest(),
             overlays: grana_render::overlay_digest(view.overlays),
             camera: view.camera.state(),
@@ -300,9 +335,6 @@ impl Engine {
         content: Content,
     ) -> Result<(), String> {
         let size = view.size;
-        if self.image.as_ref().is_none_or(|image| image.size != size) {
-            self.image = Some(ViewportImage::new(device, size, self.renderer.format()));
-        }
         let targets = view::plan_with(
             view.scene,
             Some(view::Lens {
@@ -311,11 +343,15 @@ impl Engine {
             }),
             &mut self.cache,
         )?;
-        let detail = match &self.plan {
+        let slot = self.slots.entry(view.slot).or_default();
+        if slot.image.as_ref().is_none_or(|image| image.size != size) {
+            slot.image = Some(ViewportImage::new(device, size, self.renderer.format()));
+        }
+        let detail = match &slot.plan {
             Some(plan) if plan.holds(keys, &targets) => Arc::clone(&plan.targets),
             _ => {
                 let targets = Arc::new(targets);
-                self.plan = Some(Plan {
+                slot.plan = Some(Plan {
                     topology: keys.topology(),
                     classification: keys.classification(),
                     targets: Arc::clone(&targets),
@@ -323,14 +359,14 @@ impl Engine {
                 targets
             }
         };
-        if self.prepared.as_ref().is_none_or(|prepared| {
+        if slot.prepared.as_ref().is_none_or(|prepared| {
             prepared.topology != keys.topology()
                 || prepared.classification != keys.classification()
                 || prepared.targets.as_ref() != detail.as_ref()
         }) {
             let budget = self.renderer.splat_budget();
             let rendered = view::frame(view.scene, &detail, &mut self.cache, budget)?;
-            self.prepared = Some(Prepared {
+            slot.prepared = Some(Prepared {
                 topology: keys.topology(),
                 classification: keys.classification(),
                 appearance: keys.appearance(),
@@ -338,7 +374,7 @@ impl Engine {
                 targets: detail,
                 rendered,
             });
-        } else if let Some(prepared) = self.prepared.as_mut()
+        } else if let Some(prepared) = slot.prepared.as_mut()
             && (prepared.appearance != keys.appearance() || prepared.display != keys.display())
         {
             prepared.appearance = keys.appearance();
@@ -347,68 +383,75 @@ impl Engine {
             prepared.rendered =
                 view::frame(view.scene, &prepared.targets, &mut self.cache, budget)?;
         }
-        let info = {
-            let Self {
-                renderer,
-                prepared,
-                image,
-                ..
-            } = self;
-            let prepared = prepared.as_ref().expect("the rendered scene is ready");
-            let image = image.as_ref().expect("the viewport image is ready");
-            frame::draw(
-                renderer,
-                device,
-                queue,
-                frame::Draw {
-                    target: &image.view,
-                    view: View {
-                        slot: view.slot,
-                        scene: view.scene,
-                        camera: view.camera,
-                        size,
-                        delivery: view.delivery,
-                        overlays: view.overlays,
-                    },
+        let slot = self
+            .slots
+            .get_mut(&view.slot)
+            .expect("the slot is prepared");
+        let prepared = slot.prepared.as_ref().expect("the rendered scene is ready");
+        let image = slot.image.as_ref().expect("the viewport image is ready");
+        let info = frame::draw(
+            &mut self.renderer,
+            device,
+            queue,
+            frame::Draw {
+                target: &image.view,
+                view: View {
+                    slot: view.slot,
+                    scene: view.scene,
+                    camera: view.camera,
+                    size,
+                    delivery: view.delivery,
+                    overlays: view.overlays,
                 },
-                &prepared.rendered,
-            )?
-        };
-        self.info = info;
-        self.content = Some(content);
-        self.settled = self.resolved().then_some((content, info.stamp));
+            },
+            &prepared.rendered,
+        )?;
+        {
+            let slot = self.slots.get_mut(&view.slot).expect("the slot is drawn");
+            slot.info = info;
+            slot.content = Some(content);
+        }
+        let resolved = self.resolved(view.slot);
+        let slot = self.slots.get_mut(&view.slot).expect("the slot is drawn");
+        slot.settled = resolved.then_some((content, info.stamp));
         if info.drawn {
-            self.image_revision = self.image_revision.wrapping_add(1);
+            slot.revision = slot.revision.wrapping_add(1);
         }
         Ok(())
     }
 
-    fn represent(&mut self, device: &Device, queue: &Queue, exposure: f32) -> Result<bool, String> {
-        let Some(image) = self.image.as_ref() else {
-            return Ok(false);
+    fn resolved(&self, id: SlotId) -> bool {
+        let Some(slot) = self.slots.get(&id) else {
+            return false;
         };
-        if !self
-            .renderer
-            .present_only(device, queue, self.slot, &image.view, exposure, false)?
+        let info = slot.info;
+        if slot.image.is_none()
+            || !info.drawn
+            || info.stamp == 0
+            || info.stamp != self.renderer.stamp(id)
         {
-            return Ok(false);
+            return false;
         }
-        self.image_revision = self.image_revision.wrapping_add(1);
-        Ok(true)
+        info.terminal() && !info.fading && info.settled
     }
 
-    pub fn view(&self) -> Option<&TextureView> {
-        self.image.as_ref().map(|image| &image.view)
+    pub fn view(&self, slot: SlotId) -> Option<&TextureView> {
+        self.slots
+            .get(&slot)
+            .and_then(|slot| slot.image.as_ref())
+            .map(|image| &image.view)
     }
 
     pub fn read_image(
         &mut self,
         device: &Device,
         queue: &Queue,
+        slot: SlotId,
     ) -> Result<(Vec<u8>, [u32; 2]), String> {
         let image = self
-            .image
-            .as_ref()
+            .slots
+            .get(&slot)
+            .and_then(|slot| slot.image.as_ref())
             .ok_or_else(|| "the engine has not drawn a frame".to_string())?;
         let size = image.size;
         let stride = grana_render::picture_stride(size[0]);
@@ -426,13 +469,13 @@ impl Engine {
             ));
         }
         let readback = self.readback.as_mut().expect("the readback ring exists");
-        let slot = readback
+        let stage = readback
             .reserve()
             .ok_or_else(|| "the engine readback ring stalled".to_string())?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.engine.readback"),
         });
-        readback.stage_image(&mut encoder, slot, &image.texture, size, stride);
+        readback.stage_image(&mut encoder, stage, &image.texture, size, stride);
         let submitted = queue.submit([encoder.finish()]);
         readback.submitted(submitted);
         readback.register();
@@ -455,8 +498,9 @@ impl Engine {
         &mut self,
         device: &Device,
         queue: &Queue,
+        slot: SlotId,
     ) -> Result<grana_render::Streams, String> {
-        self.renderer.read_streams(device, queue, self.slot)
+        self.renderer.read_streams(device, queue, slot)
     }
 
     pub fn sampled(
@@ -467,12 +511,14 @@ impl Engine {
         self.renderer.sampled(device, queue)
     }
 
-    pub fn image_revision(&self) -> u64 {
-        self.image_revision
+    pub fn image_revision(&self, slot: SlotId) -> u64 {
+        self.slots.get(&slot).map_or(0, |slot| slot.revision)
     }
 
-    pub fn info(&self) -> FrameInfo {
-        self.info
+    pub fn info(&self, slot: SlotId) -> FrameInfo {
+        self.slots
+            .get(&slot)
+            .map_or_else(FrameInfo::default, |slot| slot.info)
     }
 
     pub fn set_level_pin(&mut self, pin: Option<usize>) {
@@ -487,60 +533,65 @@ impl Engine {
         self.renderer.reset_cadence();
     }
 
-    pub fn failure(&self) -> Option<&str> {
-        self.failure.as_ref().map(|failure| failure.detail.as_str())
+    pub fn failure(&self, slot: SlotId) -> Option<&str> {
+        self.slots
+            .get(&slot)
+            .and_then(|slot| slot.failure.as_ref())
+            .map(|failure| failure.detail.as_str())
     }
 
-    fn resolved(&self) -> bool {
-        let info = self.info;
-        if self.image.is_none()
-            || !info.drawn
-            || info.stamp == 0
-            || info.stamp != self.renderer.stamp()
-        {
+    pub fn request_pick(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        slot: SlotId,
+        point: [u32; 2],
+    ) -> bool {
+        let Some(entry) = self.slots.get(&slot) else {
+            return false;
+        };
+        if entry.pending_pick.is_some() {
             return false;
         }
-        info.terminal() && !info.fading && info.settled
-    }
-
-    pub fn request_pick(&mut self, device: &Device, queue: &Queue, point: [u32; 2]) -> bool {
-        if self.pending_pick.is_some() {
-            return false;
-        }
-        let Some(image) = self.image.as_ref() else {
+        let Some(image) = entry.image.as_ref() else {
             return false;
         };
         if point[0] >= image.size[0] || point[1] >= image.size[1] {
             return false;
         }
-        let Self {
-            renderer,
-            pending_pick,
-            prepared,
-            ..
-        } = self;
-        let Some(prepared) = prepared.as_ref() else {
-            return false;
-        };
-        if !renderer.request_pick(device, queue, self.slot, point) {
+        if !self.renderer.request_pick(device, queue, slot, point) {
             return false;
         }
-        *pending_pick = Some(Identities {
+        let Some(prepared) = entry.prepared.as_ref() else {
+            return false;
+        };
+        let identities = Identities {
             picks: prepared.rendered.picks().to_vec(),
             labels: prepared.rendered.label_rows().to_vec(),
             members: prepared.rendered.members.clone(),
-        });
+        };
+        self.slots
+            .get_mut(&slot)
+            .expect("the picked slot exists")
+            .pending_pick = Some(identities);
         true
     }
 
-    pub fn poll_pick(&mut self, device: &Device) -> Result<Option<Picked>, String> {
-        if self.pending_pick.is_none() {
-            return Ok(None);
-        }
-        let Some(pick) = self.renderer.poll_pick(device, self.slot)? else {
+    pub fn poll_pick(&mut self, device: &Device, slot: SlotId) -> Result<Option<Picked>, String> {
+        let Some(entry) = self.slots.get(&slot) else {
             return Ok(None);
         };
-        let identities = self.pending_pick.take().expect("the pick was pending");
+        if entry.pending_pick.is_none() {
+            return Ok(None);
+        }
+        let Some(pick) = self.renderer.poll_pick(device, slot)? else {
+            return Ok(None);
+        };
+        let identities = self
+            .slots
+            .get_mut(&slot)
+            .and_then(|slot| slot.pending_pick.take())
+            .expect("the pick was pending");
         let picked = match pick {
             PickId::None => Picked::Miss,
             PickId::Expired => Picked::Abandoned,
@@ -575,7 +626,9 @@ impl Engine {
         Ok(Some(picked))
     }
 
-    pub fn pick_pending(&self) -> bool {
-        self.pending_pick.is_some()
+    pub fn pick_pending(&self, slot: SlotId) -> bool {
+        self.slots
+            .get(&slot)
+            .is_some_and(|slot| slot.pending_pick.is_some())
     }
 }

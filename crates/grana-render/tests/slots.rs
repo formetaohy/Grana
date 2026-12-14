@@ -350,6 +350,98 @@ fn two_slots_coexist_and_present_independently() {
 }
 
 #[test]
+fn dropped_slot_releases_and_primary_survives() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera_a = Camera::new(35.0);
+    camera_a.fit(world, 1.0);
+    let mut camera_b = camera_a.clone();
+    camera_b.orbit(Vec2::new(0.9, 0.35));
+    let (_texture, view) = draw_texture(device);
+    let second = SlotId::new(1);
+
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
+        bench.settle(second, &camera_b, stage.scene.time());
+    }
+    let primary = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert!(
+        renderer.stamp(second) != 0,
+        "the drawn second slot carries a stream stamp"
+    );
+    assert!(
+        renderer.request_pick(device, queue, second, [SIZE[0] / 2, SIZE[1] / 2]),
+        "the second slot accepts a pick before it drops"
+    );
+
+    renderer.drop_slot(second);
+    assert!(
+        !renderer.pick_pending(second),
+        "dropping the slot abandons its pending pick"
+    );
+    assert_eq!(
+        renderer.stamp(second),
+        0,
+        "dropping the slot clears its stamp"
+    );
+
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
+    }
+    assert_eq!(
+        picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene),
+        primary,
+        "dropping the second slot leaves the primary picture untouched"
+    );
+
+    {
+        let mut bench = Bench {
+            renderer: &mut renderer,
+            device,
+            queue,
+            stage: &stage,
+            cache: &mut cache,
+            target: &view,
+        };
+        let info = bench.settle(second, &camera_b, stage.scene.time());
+        assert!(
+            info.drawn,
+            "a dropped slot redraws when it is declared again"
+        );
+    }
+}
+
+#[test]
 fn unknown_slot_has_no_present_or_pick_state() {
     let Some(headless) = Headless::shared().ok() else {
         return;

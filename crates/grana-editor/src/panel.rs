@@ -7,7 +7,7 @@ use grana_ui::{
 use grana_volume::{Calibration, CalibrationOrigin};
 
 use crate::message::Message;
-use crate::stage::Stage;
+use crate::panes::Panes;
 use crate::state::{View, Workspace};
 
 mod header;
@@ -149,19 +149,18 @@ pub fn build(
     ui: &mut grana_ui::Ui<Message>,
     actions: Vec<Message>,
     view: &SessionView<'_>,
-    camera: &mut grana_display::Camera,
-    stage: &mut Stage,
+    panes: &mut Panes,
     workspace: &mut Workspace,
 ) -> Frame {
     let mut frame = Frame::default();
-    apply(ui, actions, view, camera, stage, workspace, &mut frame);
+    apply(ui, actions, view, panes, workspace, &mut frame);
     ui.set_language(workspace.language);
     if let Some(panel) = workspace.panel {
         workspace.last_panel = panel;
     }
     let full = Rect::from_min_size(Vec2::ZERO, ui.size());
     let Some(scene) = view.scene else {
-        stage.set_viewport(full);
+        panes.assign(full);
         let elements = {
             let mut ctx = ui.build();
             let mut elements = crate::chrome::view(&mut ctx, full, workspace.chrome);
@@ -184,7 +183,17 @@ pub fn build(
     };
     workspace.prepare(view, ui.size());
     let frames = scene.frame_count() as usize;
-    stage.set_viewport(full);
+    {
+        let mut ctx = ui.build();
+        let layout = Layout::new(&mut ctx, workspace, frames, full);
+        let area = if panes.gallery() {
+            layout.safe.shrink(STAGE_INSET)
+        } else {
+            full
+        };
+        panes.assign(area);
+    }
+    let focused = panes.focused_pane();
     let state = View {
         access: view.access,
         revision: view.revision,
@@ -203,8 +212,9 @@ pub fn build(
         views: view.views,
         recent: view.recent,
         import: view.import,
-        camera: &*camera,
-        stage: &*stage,
+        camera: focused.camera(),
+        stage: focused.stage(),
+        panes: &*panes,
         workspace: &*workspace,
         export: view.export,
     };
@@ -250,7 +260,6 @@ pub(crate) struct Layout {
     pub toolbar_left: Rect,
     pub toolbar_right: Rect,
     pub sidebar: Rect,
-    pub viewport: Rect,
     pub safe: Rect,
     pub transport: Option<Rect>,
     pub dock: Option<Rect>,
@@ -340,7 +349,6 @@ impl Layout {
             toolbar_left,
             toolbar_right,
             sidebar,
-            viewport: full,
             safe: safe_rect(workspace, frames, full),
             transport,
             dock,

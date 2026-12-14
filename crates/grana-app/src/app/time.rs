@@ -36,7 +36,7 @@ impl App {
         let key = Keyframe {
             at,
             time: scene.time(),
-            camera: self.camera.state(),
+            camera: self.panes.pane(0).camera().state(),
         };
         let index = self.session.insert_keyframe(key);
         self.workspace.playback.position = at;
@@ -96,16 +96,26 @@ impl App {
         if self.workspace.playback.previewing {
             self.workspace.flight = None;
         }
-        let Some((flight, started)) = self.workspace.flight else {
+        let Some((pane, flight, started)) = self.workspace.flight else {
             return;
         };
-        let elapsed = started.elapsed().as_secs_f32();
-        if elapsed >= flight.span() {
-            self.camera.restore(flight.target());
+        if pane >= self.panes.active() {
             self.workspace.flight = None;
             return;
         }
-        self.camera.restore(flight.sample(elapsed));
+        let elapsed = started.elapsed().as_secs_f32();
+        if elapsed >= flight.span() {
+            self.panes
+                .pane_mut(pane)
+                .camera_mut()
+                .restore(flight.target());
+            self.workspace.flight = None;
+            return;
+        }
+        self.panes
+            .pane_mut(pane)
+            .camera_mut()
+            .restore(flight.sample(elapsed));
     }
 
     pub(super) fn flying(&self) -> bool {
@@ -115,7 +125,7 @@ impl App {
     pub(super) fn pose_animation(&mut self) {
         let position = self.workspace.playback.position;
         if let Some(sample) = self.session.timeline().sample(position) {
-            self.camera.restore(sample.camera);
+            self.panes.primary_mut().camera_mut().restore(sample.camera);
             self.session.set_time(sample.time);
         }
     }
@@ -142,7 +152,7 @@ impl App {
             return;
         };
         self.workspace.flight = None;
-        grana_editor::slice_step(scene, &mut self.camera, steps);
+        grana_editor::slice_step(scene, self.panes.focused_pane_mut().camera_mut(), steps);
     }
 
     pub(super) fn step_time(&mut self, delta: i64) {

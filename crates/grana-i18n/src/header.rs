@@ -7,6 +7,7 @@ labels! {
     settings => "Settings" / "设置";
     analysis => "Analysis" / "分析";
     frame_volume => "Frame volume" / "适配视图";
+    gallery => "Section gallery" / "剖面画廊";
     nothing_to_undo => "Nothing to undo" / "无可撤销";
     nothing_to_redo => "Nothing to redo" / "无可重做";
     minimize_window => "Minimize" / "最小化";

@@ -276,7 +276,7 @@ impl<'a> Painter<'a> {
             Fill::None => {}
             Fill::Solid(color) => self.rect(rect, corners, color),
             Fill::Gradient(top, bottom) => self.gradient(rect, corners, top, bottom),
-            Fill::Scene(uv) => self.scene(rect, corners, uv),
+            Fill::Scene(uv) => self.scene_pane(0, rect, corners, uv),
         }
         if border.width > 0.0 && border.color.alpha > 0.0 {
             let mut instance = Instance::blank(KIND_SURFACE);
@@ -305,7 +305,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    pub fn scene(&mut self, rect: Rect, corners: Corners, uv: [f32; 4]) {
+    pub fn scene_pane(&mut self, pane: usize, rect: Rect, corners: Corners, uv: [f32; 4]) {
         if rect.is_empty() {
             return;
         }
@@ -313,6 +313,7 @@ impl<'a> Painter<'a> {
         instance.rect = [rect.min.x, rect.min.y, rect.width(), rect.height()];
         instance.corners = corners_array(corners.resolved(rect.size()));
         instance.uv = uv;
+        instance.meta[2] = pane as u32;
         self.push(instance);
     }
 

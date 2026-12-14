@@ -2,8 +2,9 @@ use grana_object::ObjectId;
 use grana_scene::Retention;
 use grana_session::{Command, SessionView};
 
-use super::{DOCK_DEFAULT, DOCK_MINIMUM, Frame, Panel, Stage};
+use super::{DOCK_DEFAULT, DOCK_MINIMUM, Frame, Panel};
 use crate::message::{Message, UpdateAction};
+use crate::panes::Panes;
 use crate::prompt::{Choice as PromptChoice, Prompt};
 use crate::state::{CalibrationSheet, UpdateRequest, Workspace};
 
@@ -11,8 +12,7 @@ pub fn apply(
     ui: &mut grana_ui::Ui<Message>,
     actions: Vec<Message>,
     view: &SessionView<'_>,
-    camera: &mut grana_display::Camera,
-    stage: &mut Stage,
+    panes: &mut Panes,
     workspace: &mut Workspace,
     frame: &mut Frame,
 ) {
@@ -364,22 +364,33 @@ pub fn apply(
             Message::FitView => {
                 workspace.flight = None;
                 if let Some(scene) = view.scene {
-                    crate::fitting::fit_camera(scene, camera, stage.aspect());
+                    let pane = panes.focused_pane_mut();
+                    let aspect = pane.stage().aspect();
+                    crate::fitting::fit_camera(scene, pane.camera_mut(), aspect);
                 }
+            }
+            Message::ToggleGallery(gallery) => {
+                panes.set_gallery(gallery);
+                workspace.flight = None;
             }
             Message::SetCameraProjection(index) => {
                 if let Some(projection) = grana_display::CameraProjection::from_index(index) {
-                    camera.set_projection(projection);
+                    panes
+                        .focused_pane_mut()
+                        .camera_mut()
+                        .set_projection(projection);
                 }
             }
             Message::ToggleSlice(enabled) => {
                 workspace.flight = None;
                 if let Some(scene) = view.scene {
+                    let pane = panes.focused_pane_mut();
                     if enabled {
-                        let axis = camera.slice().map_or(2, |slice| slice.axis());
-                        crate::fitting::enter_slice(scene, camera, axis, stage.aspect());
+                        let axis = pane.camera().slice().map_or(2, |slice| slice.axis());
+                        let aspect = pane.stage().aspect();
+                        crate::fitting::enter_slice(scene, pane.camera_mut(), axis, aspect);
                     } else {
-                        camera.clear_slice();
+                        pane.camera_mut().clear_slice();
                     }
                 }
             }
@@ -388,24 +399,36 @@ pub fn apply(
                 if let Some(scene) = view.scene
                     && axis < 3
                 {
-                    crate::fitting::enter_slice(scene, camera, axis, stage.aspect());
+                    let pane = panes.focused_pane_mut();
+                    let aspect = pane.stage().aspect();
+                    crate::fitting::enter_slice(scene, pane.camera_mut(), axis, aspect);
                 }
             }
             Message::SetSliceDepth(at) => {
                 workspace.flight = None;
                 if let Some(scene) = view.scene {
-                    crate::fitting::set_slice_depth(scene, camera, at);
+                    crate::fitting::set_slice_depth(
+                        scene,
+                        panes.focused_pane_mut().camera_mut(),
+                        at,
+                    );
                 }
             }
             Message::SetAperture(value) => {
-                camera.set_aperture(value.clamp(0.0, grana_display::APERTURE_LIMIT));
+                panes
+                    .focused_pane_mut()
+                    .camera_mut()
+                    .set_aperture(value.clamp(0.0, grana_display::APERTURE_LIMIT));
             }
             Message::SetFocus(value) => {
-                camera.set_focus(value.clamp(1.0e-3, grana_display::FOCUS_LIMIT));
+                panes
+                    .focused_pane_mut()
+                    .camera_mut()
+                    .set_focus(value.clamp(1.0e-3, grana_display::FOCUS_LIMIT));
             }
             Message::FocusCamera => {
                 workspace.flight = None;
-                camera.focus_at_pivot();
+                panes.focused_pane_mut().camera_mut().focus_at_pivot();
             }
             Message::SetPsfThreshold(value) => {
                 workspace.psf_threshold = value.clamp(1.0, 64.0);
@@ -416,14 +439,27 @@ pub fn apply(
             Message::SetExport(export) => {
                 commands.push(Command::SetExport(export));
             }
-            Message::Plot(event) => {
-                crate::plot::apply(event, view.measure, view.scene, camera, workspace, commands)
-            }
+            Message::Plot(event) => crate::plot::apply(
+                event,
+                view.measure,
+                view.scene,
+                panes.focus(),
+                panes.focused_pane_mut().camera_mut(),
+                workspace,
+                commands,
+            ),
             Message::Locate(row) => {
                 if let Some((set, observation)) = crate::plot::locate(view.measure, row, commands)
                     && let Some(scene) = view.scene
                 {
-                    crate::fitting::focus_observation(scene, set, observation, camera, workspace);
+                    crate::fitting::focus_observation(
+                        scene,
+                        set,
+                        observation,
+                        panes.focus(),
+                        panes.focused_pane_mut().camera_mut(),
+                        workspace,
+                    );
                 }
             }
             Message::Preview(preview) => workspace.preview = preview,

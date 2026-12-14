@@ -1,6 +1,5 @@
 use glam::{Vec2, Vec3};
-use grana_display::Camera;
-use grana_editor::{AnnotationTool, GrabDrag, MaskBrush, PaintDrag, Stage, ToolDrag};
+use grana_editor::{AnnotationTool, GrabDrag, MaskBrush, PaintDrag, ToolDrag};
 use grana_engine::Picked;
 use grana_scene::{AnnotationId, ObjectFrame, ObjectSetId};
 use grana_session::{Command, MaskMode, MaskTool, ObjectAnchor, Session};
@@ -9,6 +8,13 @@ use winit::window::CursorIcon;
 
 use super::input::interface_cursor;
 use super::{App, Surface, TOOL_CLICK_SLOP};
+
+struct PaneInteraction {
+    pane: usize,
+    interaction: grana_editor::Interaction,
+    hovered: Option<(AnnotationId, grana_figure::AnnotationPart)>,
+}
+
 impl App {
     pub(super) fn interact_viewport(&mut self) {
         if self.session.scene().is_none() {
@@ -21,12 +27,11 @@ impl App {
             }
             return;
         }
-        let (interaction, hovered, cursor) = {
+        let interactions = {
             let App {
                 surface,
                 session,
-                camera,
-                stage,
+                panes,
                 workspace,
                 annotation_placement,
                 ..
@@ -41,110 +46,148 @@ impl App {
             let blocked = surface.ui.pointer_over_chrome()
                 || surface.ui.pointer_over_widget()
                 || surface.ui.pointer_captured();
-            let hovered = (!blocked && tool.is_none() && workspace.seed.is_none())
-                .then(|| annotation_hit(surface, session, camera, stage, annotation_placement))
-                .flatten();
-            let pressed = surface.ui.input().button(UiButton::Primary).pressed;
-            let grabbed = hovered.is_some() && pressed;
-            let interaction = stage.input(
-                &mut surface.ui,
-                camera,
-                grana_editor::Intent {
-                    tool,
-                    paint,
-                    grabbed,
-                },
-            );
-            if interaction.camera {
-                if let Some(scene) = session.scene() {
-                    camera.clamp_focus(0.5 * scene.dataset.world_size());
+            let pressed = surface.ui.input().button(UiButton::Primary).pressed
+                || surface.ui.input().button(UiButton::Secondary).pressed
+                || surface.ui.input().button(UiButton::Middle).pressed;
+            if (pressed || surface.ui.input().wheel().y != 0.0) && !blocked {
+                let pointer = surface.ui.input().position();
+                if let Some(pane) = panes.at(pointer) {
+                    panes.set_focus(pane);
                 }
-                surface.window.request_redraw();
             }
-            if let Some(steps) = interaction.slice
-                && let Some(scene) = session.scene()
-            {
-                grana_editor::slice_step(scene, camera, steps);
-                surface.window.request_redraw();
+            let mut interactions = Vec::new();
+            for (index, pane) in panes.iter_active_mut() {
+                if !pane.stage().laid_out() {
+                    continue;
+                }
+                let hovered = (!blocked && tool.is_none() && workspace.seed.is_none())
+                    .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
+                    .flatten();
+                let grabbed = hovered.is_some() && pressed;
+                let (stage, camera) = pane.interact();
+                let interaction = stage.input(
+                    &mut surface.ui,
+                    camera,
+                    grana_editor::Intent {
+                        tool,
+                        paint,
+                        grabbed,
+                    },
+                );
+                if interaction.camera {
+                    if let Some(scene) = session.scene() {
+                        camera.clamp_focus(0.5 * scene.dataset.world_size());
+                    }
+                    surface.window.request_redraw();
+                }
+                if let Some(steps) = interaction.slice
+                    && let Some(scene) = session.scene()
+                {
+                    grana_editor::slice_step(scene, camera, steps);
+                    surface.window.request_redraw();
+                }
+                interactions.push(PaneInteraction {
+                    pane: index,
+                    interaction,
+                    hovered,
+                });
             }
-            let cursor = if paint || workspace.seed.is_some() || tool.is_some() {
-                CursorIcon::Crosshair
-            } else if interaction.grab.is_some() {
-                CursorIcon::Grabbing
-            } else if hovered.is_some() {
-                CursorIcon::Move
-            } else {
-                interface_cursor(surface.ui.cursor())
+            let mut cursor = interactions
+                .iter()
+                .find(|held| held.interaction.grab.is_some())
+                .map(|_| CursorIcon::Grabbing);
+            if cursor.is_none() {
+                cursor = interactions
+                    .iter()
+                    .find(|held| held.hovered.is_some())
+                    .map(|_| CursorIcon::Move);
+            }
+            let cursor = match (paint, workspace.seed.is_some(), tool.is_some(), cursor) {
+                (true, _, _, _) | (_, true, _, _) | (_, _, true, _) => CursorIcon::Crosshair,
+                (_, _, _, Some(icon)) => icon,
+                _ => interface_cursor(surface.ui.cursor()),
             };
-            (interaction, hovered, cursor)
+            (interactions, cursor)
         };
-        if interaction.camera || interaction.slice.is_some() {
+        let (interactions, cursor) = interactions;
+        if interactions
+            .iter()
+            .any(|held| held.interaction.camera || held.interaction.slice.is_some())
+        {
             self.camera_touched = true;
             self.workspace.flight = None;
         }
         self.push_cursor(cursor);
-        if interaction.cancelled {
-            self.mask_path.clear();
-            self.workspace.annotation_drag = None;
-        }
-        if let Some((id, part)) = hovered
-            && interaction.grab.is_some()
-            && self.workspace.annotation_drag.is_none()
-        {
-            self.workspace.annotation_drag = Some((id, part));
-            self.apply(vec![Command::SelectAnnotation(Some(id))]);
-        }
-        if let Some(tool) = interaction.tool {
-            self.use_tool(tool);
-        }
-        if let Some(grab) = interaction.grab {
-            self.drag_annotation(grab);
-        } else {
-            self.workspace.annotation_drag = None;
-        }
-        if let Some(drag) = interaction.paint {
-            self.paint_mask(drag);
-        }
-        if let Some(point) = interaction.pick {
-            match self.workspace.seed {
-                Some(set) => self.place_seed(set, point, interaction.modifiers.alt),
-                None => {
-                    let toggle = interaction.modifiers.shift || interaction.modifiers.control;
-                    self.pick(point, toggle);
-                }
+        for held in interactions {
+            let PaneInteraction {
+                pane,
+                interaction,
+                hovered,
+            } = held;
+            if interaction.cancelled {
+                self.mask_path.clear();
+                self.workspace.annotation_drag = None;
+                continue;
             }
-            self.request_redraw();
+            if let Some((id, part)) = hovered
+                && interaction.grab.is_some()
+                && self.workspace.annotation_drag.is_none()
+            {
+                self.workspace.annotation_drag = Some((id, part));
+                self.apply(vec![Command::SelectAnnotation(Some(id))]);
+            }
+            if let Some(tool) = interaction.tool {
+                self.use_tool(pane, tool);
+            }
+            if let Some(grab) = interaction.grab {
+                self.drag_annotation(pane, grab);
+            } else if self.workspace.annotation_drag.is_some() {
+                self.workspace.annotation_drag = None;
+            }
+            if let Some(drag) = interaction.paint {
+                self.paint_mask(pane, drag);
+            }
+            if let Some(point) = interaction.pick {
+                match self.workspace.seed {
+                    Some(set) => self.place_seed(pane, set, point, interaction.modifiers.alt),
+                    None => {
+                        let toggle = interaction.modifiers.shift || interaction.modifiers.control;
+                        self.pick(pane, point, toggle);
+                    }
+                }
+                self.request_redraw();
+            }
         }
     }
 
-    pub(super) fn use_tool(&mut self, drag: ToolDrag) {
+    pub(super) fn use_tool(&mut self, pane: usize, drag: ToolDrag) {
         let Some(tool) = self.workspace.annotation_tool else {
             return;
         };
         match tool {
-            AnnotationTool::Roi => self.draw_region(drag),
+            AnnotationTool::Roi => self.draw_region(pane, drag),
             AnnotationTool::Point | AnnotationTool::Distance | AnnotationTool::Text => {
                 if !drag.finished || (drag.position - drag.start).length() > TOOL_CLICK_SLOP {
                     return;
                 }
-                self.place_annotation(tool, drag.position);
+                self.place_annotation(pane, tool, drag.position);
             }
         }
     }
 
-    pub(super) fn draw_region(&mut self, drag: ToolDrag) {
+    pub(super) fn draw_region(&mut self, pane: usize, drag: ToolDrag) {
         if !drag.finished {
             return;
         }
         if (drag.position - drag.start).length() <= TOOL_CLICK_SLOP {
-            self.default_region(drag.start);
+            self.default_region(pane, drag.start);
             return;
         }
         let (Some(from), Some(to)) = (
-            self.annotation_point(drag.start),
-            self.annotation_point(drag.position),
+            self.annotation_point(pane, drag.start),
+            self.annotation_point(pane, drag.position),
         ) else {
-            self.default_region(drag.start);
+            self.default_region(pane, drag.start);
             return;
         };
         let Some(scene) = self.session.scene() else {
@@ -173,8 +216,8 @@ impl App {
         (0.5 * world.abs().dot(normal.abs())).max(voxel)
     }
 
-    pub(super) fn default_region(&mut self, point: Vec2) {
-        let Some(centre) = self.annotation_point(point) else {
+    pub(super) fn default_region(&mut self, pane: usize, point: Vec2) {
+        let Some(centre) = self.annotation_point(pane, point) else {
             return;
         };
         let Some(scene) = self.session.scene() else {
@@ -191,7 +234,7 @@ impl App {
         ))]);
     }
 
-    pub(super) fn drag_annotation(&mut self, drag: GrabDrag) {
+    pub(super) fn drag_annotation(&mut self, pane: usize, drag: GrabDrag) {
         let Some((id, part)) = self.workspace.annotation_drag else {
             return;
         };
@@ -201,7 +244,7 @@ impl App {
         if drag.delta.length_squared() <= 0.0 {
             return;
         }
-        let Some(offset) = self.annotation_offset(id, drag.delta) else {
+        let Some(offset) = self.annotation_offset(pane, id, drag.delta) else {
             return;
         };
         let Some(scene) = self.session.scene() else {
@@ -231,24 +274,30 @@ impl App {
         }
     }
 
-    pub(super) fn annotation_offset(&self, id: AnnotationId, delta: Vec2) -> Option<Vec3> {
+    pub(super) fn annotation_offset(
+        &self,
+        pane: usize,
+        id: AnnotationId,
+        delta: Vec2,
+    ) -> Option<Vec3> {
         let scene = self.session.scene()?;
         let anchor = scene.annotations.get(id)?.kind().anchor();
-        let rect = self.stage.viewport();
+        let pane = self.panes.pane(pane);
+        let rect = pane.stage().viewport();
         if rect.height() <= 0.0 {
             return None;
         }
-        let camera = &self.camera;
+        let camera = pane.camera();
         let depth = (Vec3::from(anchor) - camera.eye()).dot(camera.forward());
         let per_point = camera.world_per_point(rect.height(), depth);
         Some(camera.right() * delta.x * per_point - camera.up() * delta.y * per_point)
     }
 
-    pub(super) fn paint_mask(&mut self, drag: PaintDrag) {
+    pub(super) fn paint_mask(&mut self, pane: usize, drag: PaintDrag) {
         let Some(brush) = self.workspace.mask else {
             return;
         };
-        let Some(point) = self.annotation_point(drag.position) else {
+        let Some(point) = self.annotation_point(pane, drag.position) else {
             self.mask_path.clear();
             return;
         };
@@ -363,7 +412,7 @@ impl App {
         });
     }
 
-    pub(super) fn place_seed(&mut self, set: ObjectSetId, point: Vec2, remove: bool) {
+    pub(super) fn place_seed(&mut self, pane: usize, set: ObjectSetId, point: Vec2, remove: bool) {
         if self
             .session
             .scene()
@@ -371,13 +420,13 @@ impl App {
         {
             return;
         }
-        let position = match self.camera.slice() {
-            Some(_) => match self.annotation_point(point) {
+        let position = match self.panes.pane(pane).camera().slice() {
+            Some(_) => match self.annotation_point(pane, point) {
                 Some(position) => position,
                 None => return,
             },
             None => {
-                let Some((origin, direction)) = self.volume_ray(point) else {
+                let Some((origin, direction)) = self.volume_ray(pane, point) else {
                     return;
                 };
                 let Some(scene) = self.session.scene() else {
@@ -388,7 +437,7 @@ impl App {
                     Ok(Some(hit)) => hit.to_array(),
                     Ok(None) => match self.session.seed_peak(channel, origin, direction) {
                         Ok(Some(peak)) => peak,
-                        Ok(None) => match self.annotation_point(point) {
+                        Ok(None) => match self.annotation_point(pane, point) {
                             Some(position) => position,
                             None => return,
                         },
@@ -425,12 +474,13 @@ impl App {
         self.apply(vec![Command::AddSeed { set, position }]);
     }
 
-    pub(super) fn volume_ray(&self, point: Vec2) -> Option<(Vec3, Vec3)> {
-        let region = self.stage.region();
+    pub(super) fn volume_ray(&self, pane: usize, point: Vec2) -> Option<(Vec3, Vec3)> {
+        let pane = self.panes.pane(pane);
+        let region = pane.stage().region();
         if region[2] == 0 || region[3] == 0 {
             return None;
         }
-        let position = self.stage.surface().pixels(point);
+        let position = pane.stage().surface().pixels(point);
         let x = position.x;
         let y = position.y;
         let ndc = Vec2::new(
@@ -438,18 +488,16 @@ impl App {
             1.0 - 2.0 * (y - region[1] as f32) / region[3] as f32,
         );
         let aspect = region[2] as f32 / region[3] as f32;
-        let ray = self.camera.ray(ndc, aspect);
+        let ray = pane.camera().ray(ndc, aspect);
         Some((ray.origin, ray.direction))
     }
 
-    pub(super) fn annotation_point(&self, point: Vec2) -> Option<[f32; 3]> {
+    pub(super) fn annotation_point(&self, pane: usize, point: Vec2) -> Option<[f32; 3]> {
         let scene = self.session.scene()?;
-        let (origin, direction) = self.volume_ray(point)?;
+        let (origin, direction) = self.volume_ray(pane, point)?;
+        let camera = self.panes.pane(pane).camera();
         let half = 0.5 * scene.dataset.world_size();
-        let plane = self
-            .camera
-            .slice()
-            .map(|slice| slice.plane(self.camera.pivot()));
+        let plane = camera.slice().map(|slice| slice.plane(camera.pivot()));
         let (normal, offset) = match plane {
             Some(plane) => (plane.normal(), plane.offset()),
             None => {
@@ -465,8 +513,8 @@ impl App {
                 if clip.enabled() {
                     (clip.normal(), clip.offset())
                 } else {
-                    let normal = self.camera.forward();
-                    (normal, normal.dot(self.camera.pivot()))
+                    let normal = camera.forward();
+                    (normal, normal.dot(camera.pivot()))
                 }
             }
         };
@@ -482,8 +530,8 @@ impl App {
         Some(position.to_array())
     }
 
-    pub(super) fn place_annotation(&mut self, tool: AnnotationTool, point: Vec2) {
-        let Some(position) = self.annotation_point(point) else {
+    pub(super) fn place_annotation(&mut self, pane: usize, tool: AnnotationTool, point: Vec2) {
+        let Some(position) = self.annotation_point(pane, point) else {
             return;
         };
         match tool {
@@ -508,57 +556,73 @@ impl App {
         }
     }
 
-    pub(super) fn pick(&mut self, point: Vec2, toggle: bool) {
+    pub(super) fn pick(&mut self, pane: usize, point: Vec2, toggle: bool) {
+        if self.pick_toggle.is_some() {
+            return;
+        }
         let Some(surface) = self.surface.as_ref() else {
             return;
         };
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        let region = self.stage.region();
-        let position = self.stage.surface().pixels(point);
+        let pane_state = self.panes.pane(pane);
+        let region = pane_state.stage().region();
+        let position = pane_state.stage().surface().pixels(point);
         let x = position.x - region[0] as f32;
         let y = position.y - region[1] as f32;
         if x < 0.0 || y < 0.0 || x >= region[2] as f32 || y >= region[3] as f32 {
             return;
         }
         let point = [x.round() as u32, y.round() as u32];
-        if engine.request_pick(surface.device(), surface.queue(), point) {
-            self.pick_toggle = Some(toggle);
+        if engine.request_pick(
+            surface.device(),
+            surface.queue(),
+            grana_render::SlotId::new(pane as u32),
+            point,
+        ) {
+            self.pick_toggle = Some((pane, toggle));
         }
     }
 
     pub(super) fn poll_pick(&mut self) {
+        let Some((_, toggle)) = self.pick_toggle else {
+            return;
+        };
         let Some(surface) = self.surface.as_ref() else {
             return;
         };
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        if !engine.pick_pending() {
+        for index in 0..self.panes.active() {
+            let slot = grana_render::SlotId::new(index as u32);
+            if !engine.pick_pending(slot) {
+                continue;
+            }
+            let picked = match engine.poll_pick(surface.device(), slot) {
+                Ok(Some(picked)) => picked,
+                Ok(None) => return,
+                Err(detail) => {
+                    self.fail(detail);
+                    return;
+                }
+            };
+            self.pick_toggle = None;
+            let selection = match picked {
+                Picked::Hit(selection) => Some(selection),
+                Picked::Seed | Picked::Abandoned => return,
+                Picked::Miss => None,
+            };
+            match (selection, toggle) {
+                (Some(selection), true) => {
+                    self.apply(vec![Command::ToggleSelect(selection)]);
+                }
+                (selection, _) => {
+                    self.apply(vec![Command::Select(selection)]);
+                }
+            }
             return;
-        }
-        let picked = match engine.poll_pick(surface.device()) {
-            Ok(Some(picked)) => picked,
-            Ok(None) => return,
-            Err(detail) => {
-                self.fail(detail);
-                return;
-            }
-        };
-        let toggle = self.pick_toggle.take().unwrap_or(false);
-        let selection = match picked {
-            Picked::Hit(selection) => Some(selection),
-            Picked::Seed | Picked::Abandoned => return,
-            Picked::Miss => None,
-        };
-        match (selection, toggle) {
-            (Some(selection), true) => {
-                self.apply(vec![Command::ToggleSelect(selection)]);
-            }
-            (selection, _) => {
-                self.apply(vec![Command::Select(selection)]);
-            }
         }
     }
 }
@@ -566,23 +630,25 @@ impl App {
 fn annotation_hit(
     surface: &Surface,
     session: &Session,
-    camera: &Camera,
-    stage: &Stage,
+    pane: &grana_editor::Pane,
     placement: &mut Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
+    index: usize,
 ) -> Option<(AnnotationId, grana_figure::AnnotationPart)> {
     let pointer = surface.ui.input().position();
-    if !stage.contains(pointer) {
+    if !pane.stage().contains(pointer) {
         return None;
     }
     let scene = session.scene()?;
-    let rect = stage.viewport();
+    let rect = pane.stage().viewport();
     if rect.height() <= 0.0 {
         return None;
     }
+    let camera = pane.camera();
     let key = AnnotationKey {
         revision: session.revision(),
         time: scene.time(),
         camera: camera.digest(),
+        pane: index,
         rect: [
             rect.min.x.to_bits(),
             rect.min.y.to_bits(),
@@ -612,5 +678,6 @@ pub(super) struct AnnotationKey {
     revision: grana_scene::Revision,
     time: u32,
     camera: u64,
+    pane: usize,
     rect: [u32; 4],
 }

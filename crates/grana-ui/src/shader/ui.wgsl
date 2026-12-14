@@ -251,7 +251,6 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         let color = textureSampleLevel(scene, scene_sampler, in.uv, 0.0);
         return vec4<f32>(color.rgb * mask, mask);
     }
-
     if (kind == KIND_IMAGE) {
         let color = textureSampleLevel(images, images_sampler, in.uv, 0.0);
         let alpha = color.a * instance.color.a * mask;
@@ -275,4 +274,32 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         return fill * (1.0 - ink) + vec4<f32>(border.rgb * ink, ink);
     }
     return premultiplied(vec4<f32>(rgb, alpha), mask);
+}
+
+@fragment
+fn fs_scene(in: VertexOut) -> @location(0) vec4<f32> {
+    let instance = instances[in.index];
+    let scale = uniforms.scale;
+
+    let clip_centre = (instance.clip.xy + instance.clip.zw * 0.5) * scale;
+    let clip_half = instance.clip.zw * scale * 0.5;
+    let clip_distance = squircle(in.position_px - clip_centre, clip_half, instance.clip_corners * scale);
+    if (clip_distance > 0.5) {
+        discard;
+    }
+    let clip_mask = coverage(clip_distance);
+
+    let size = instance.rect.zw * scale;
+    let centre = (instance.rect.xy + instance.rect.zw * 0.5) * scale;
+    let p = in.position_px - centre;
+    let half = size * 0.5;
+    let radius = instance.corners * scale;
+    let distance = squircle(p, half, radius);
+    if (distance > 0.5) {
+        discard;
+    }
+    let mask = coverage(distance) * clip_mask;
+
+    let color = textureSampleLevel(scene, scene_sampler, in.uv, 0.0);
+    return vec4<f32>(color.rgb * mask, mask);
 }

@@ -276,6 +276,7 @@ fn actions<'a>(
         .children([undo_element, redo_element]);
 
     let sliced = state.camera.slice().is_some();
+    let gallery = state.panes.gallery();
     let fit = crate::view::icon_button(
         ctx,
         "view.fit",
@@ -287,7 +288,7 @@ fn actions<'a>(
     )
     .shaped(Corners::group_horizontal(
         0,
-        2,
+        3,
         Corners::CAPSULE,
         inner,
         false,
@@ -307,15 +308,35 @@ fn actions<'a>(
     )
     .shaped(Corners::group_horizontal(
         1,
-        2,
+        3,
         Corners::CAPSULE,
         inner,
         sliced,
     ));
+    let gallery_btn = crate::view::icon_button(
+        ctx,
+        "view.gallery.toggle",
+        Icon::Grid,
+        30.0,
+        if gallery {
+            Role::Tonal
+        } else {
+            Role::SurfaceHigh
+        },
+        grana_i18n::header::gallery(ctx.language()),
+        Message::ToggleGallery(!gallery),
+    )
+    .shaped(Corners::group_horizontal(
+        2,
+        3,
+        Corners::CAPSULE,
+        inner,
+        gallery,
+    ));
     let tools_group = grana_ui::row()
         .gap(theme.metrics.group_gap())
         .align(Align::Center)
-        .children([fit, slice_btn]);
+        .children([fit, slice_btn, gallery_btn]);
 
     let pending = state.io.pending > 0 || !state.jobs.is_empty();
     let mut children = Vec::new();

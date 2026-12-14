@@ -302,6 +302,10 @@ impl SlotId {
     pub fn new(index: u32) -> Self {
         Self(index)
     }
+
+    pub fn index(self) -> u32 {
+        self.0
+    }
 }
 
 pub struct Frame<'a, 'b> {
@@ -406,7 +410,7 @@ pub struct Renderer {
     dummy_ao: BindGroup,
 
     atlas_sampler: Sampler,
-    time: u32,
+    times: HashMap<SlotId, u32>,
     budget: u64,
     residency_target: u64,
     total: u64,
@@ -462,7 +466,7 @@ pub struct Renderer {
     claim: Claim,
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
-    stamp: u64,
+    stamps: HashMap<SlotId, u64>,
 }
 
 pub(crate) const RUNAHEAD: usize = 2;
@@ -517,7 +521,7 @@ impl Renderer {
             dummy_oit,
             dummy_ao,
             atlas_sampler,
-            time: 0,
+            times: HashMap::new(),
             budget: total,
             residency_target: total,
             total,
@@ -576,7 +580,7 @@ impl Renderer {
             claim: dummy_claim,
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
-            stamp: 0,
+            stamps: HashMap::new(),
         };
         let held = renderer.support();
         if !renderer.claim.resize(held.max(1)) {
@@ -590,6 +594,24 @@ impl Renderer {
 
     pub fn declare_slot(&mut self, slot: SlotId) {
         self.declared.insert(slot);
+    }
+
+    pub fn drop_slot(&mut self, slot: SlotId) {
+        assert!(slot != SlotId::PRIMARY, "the primary slot never drops");
+        self.declared.remove(&slot);
+        if let Some(target) = self.targets.take_out(slot) {
+            drop(target);
+        }
+        self.residuals.remove(&slot);
+        self.fades.remove(&slot);
+        self.sliced.remove(&slot);
+        self.viewports.remove(&slot);
+        self.regions.remove(&slot);
+        self.picks.remove(&slot);
+        self.infos.remove(&slot);
+        self.stamps.remove(&slot);
+        self.times.remove(&slot);
+        self.residence.drop_slot(slot);
     }
 
     fn ensure_slot(&mut self, device: &Device) {
@@ -626,16 +648,8 @@ impl Renderer {
         self.infos.entry(self.current).or_default()
     }
 
-    fn reset_info(&mut self) {
-        self.infos.remove(&self.current);
-    }
-
-    fn pick_state(&mut self) -> &mut PickState {
-        self.picks.entry(self.current).or_default()
-    }
-
-    pub fn stamp(&self) -> u64 {
-        self.stamp
+    pub fn stamp(&self, slot: SlotId) -> u64 {
+        self.stamps.get(&slot).copied().unwrap_or(0)
     }
     pub fn format(&self) -> TextureFormat {
         self.present.format()
@@ -1023,16 +1037,17 @@ impl Renderer {
             }
             Reset::Residency(_) => return Ok(installed),
         }
-        self.time = 0;
-        self.sliced.remove(&self.current);
-        self.viewports.remove(&self.current);
-        self.regions.remove(&self.current);
-        let pick = self.pick_state();
-        pick.readback = None;
-        pick.pending = false;
-        self.clear_fade();
-        self.reset_info();
-        self.stamp = 0;
+        self.times.clear();
+        self.sliced.clear();
+        self.viewports.clear();
+        self.regions.clear();
+        for pick in self.picks.values_mut() {
+            pick.readback = None;
+            pick.pending = false;
+        }
+        self.fades.clear();
+        self.infos.clear();
+        self.stamps.clear();
         Ok(installed)
     }
 
@@ -1173,28 +1188,31 @@ impl Renderer {
         resources.invalidate();
         self.transfer.discard();
         self.residence.invalidate();
-        self.targets.restart(self.current);
-        self.invalidate_residual();
-        self.reset_info();
-        self.stamp = 0;
+        self.restart_all();
+    }
+
+    fn restart_all(&mut self) {
+        self.targets.restart_all();
+        for residual in self.residuals.values_mut() {
+            residual.invalidate();
+        }
+        for fade in self.fades.values_mut() {
+            *fade = None;
+        }
+        self.infos.clear();
+        self.stamps.clear();
     }
 
     pub fn begin_export(&mut self, samples: u32) {
         assert!(samples > 0, "an export draws at least one sample");
         self.targets.clear();
         self.residence.begin_export();
-        self.invalidate_residual();
+        self.restart_all();
         self.exporting = true;
-        self.clear_fade();
-        self.reset_info();
     }
 
     pub fn restart(&mut self) {
-        self.targets.restart(self.current);
-        self.invalidate_residual();
-        self.clear_fade();
-        self.reset_info();
-        self.stamp = 0;
+        self.restart_all();
     }
 
     pub fn set_exporting(&mut self, exporting: bool) {
@@ -1491,11 +1509,15 @@ impl Renderer {
     }
 
     pub fn retry_all(&mut self) {
-        let time = self.time;
         let Some(resources) = self.resources.as_mut() else {
             return;
         };
-        resources.forget_unavailable_time(time);
+        let mut times = self.times.values().copied().collect::<Vec<_>>();
+        times.sort_unstable();
+        times.dedup();
+        for time in times {
+            resources.forget_unavailable_time(time);
+        }
         self.residence.retry_all();
     }
 

@@ -549,7 +549,7 @@ pub struct Workspace {
     pub(crate) overlay: Overlay,
     pub(crate) drag: PlotDrag,
     pub preview: Option<(ObjectSetId, grana_measure::Observation)>,
-    pub flight: Option<(grana_display::Flight, std::time::Instant)>,
+    pub flight: Option<(usize, grana_display::Flight, std::time::Instant)>,
 }
 
 impl Default for Workspace {
@@ -722,6 +722,7 @@ pub struct View<'a> {
     pub import: &'a [grana_session::ImportNote],
     pub camera: &'a Camera,
     pub stage: &'a Stage,
+    pub panes: &'a crate::panes::Panes,
     pub workspace: &'a Workspace,
     pub export: Export,
 }

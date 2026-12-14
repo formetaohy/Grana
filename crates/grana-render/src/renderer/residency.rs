@@ -135,6 +135,14 @@ impl ViewKey {
     }
 }
 
+fn restart(target: &mut FrameTarget) {
+    target.layers = None;
+    target.content = None;
+    target.detail = None;
+    target.phase = 0;
+    target.accumulated = 0;
+}
+
 pub(super) struct TargetCache {
     targets: HashMap<SlotId, FrameTarget>,
 }
@@ -154,11 +162,17 @@ impl TargetCache {
         let Some(target) = self.targets.get_mut(&slot) else {
             return;
         };
-        target.layers = None;
-        target.content = None;
-        target.detail = None;
-        target.phase = 0;
-        target.accumulated = 0;
+        restart(target);
+    }
+
+    pub(super) fn take_out(&mut self, slot: SlotId) -> Option<FrameTarget> {
+        self.targets.remove(&slot)
+    }
+
+    pub(super) fn restart_all(&mut self) {
+        for target in self.targets.values_mut() {
+            restart(target);
+        }
     }
 
     pub(super) fn current(&self, slot: SlotId) -> Option<&FrameTarget> {

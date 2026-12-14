@@ -117,6 +117,7 @@ pub enum Message {
         features: Vec<grana_measure::Measurement>,
     },
     FitView,
+    ToggleGallery(bool),
     Plot(PlotEvent),
     Locate(usize),
     Preview(Option<(ObjectSetId, grana_measure::Observation)>),

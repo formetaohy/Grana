@@ -61,18 +61,18 @@ impl App {
 
     pub(super) fn view_state(&self) -> ViewState {
         ViewState {
-            camera: self.camera.state(),
+            camera: self.panes.pane(0).camera().state(),
             timeline: self.session.timeline().clone(),
             export: self.session.export(),
         }
     }
 
     pub(super) fn apply_view(&mut self, view: &ViewState) {
-        self.camera.restore(view.camera);
+        self.panes.primary_mut().camera_mut().restore(view.camera);
         self.session.restore_timeline(view.timeline.clone());
         self.workspace.playback.selected = None;
         self.workspace.playback.position = 0.0;
-        self.needs_fit = false;
+        self.panes.pane_mut(0).mark_fitted();
     }
 
     pub(super) fn dirty(&self) -> bool {

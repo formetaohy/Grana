@@ -330,8 +330,8 @@ impl Renderer {
         shot: Shot,
     ) -> Result<Prepared, Halt> {
         let view = shot.view;
-        let switched = self.time != frame.time;
-        self.time = frame.time;
+        let switched = self.times.get(&frame.slot) != Some(&frame.time);
+        self.times.insert(frame.slot, frame.time);
         self.delivery = frame.delivery;
         self.viewports.insert(self.current, frame.viewport);
         self.regions.insert(self.current, view.region);
@@ -528,7 +528,7 @@ impl Renderer {
             frame.exposure,
             shot.transparent,
         );
-        self.stamp = stamp;
+        self.stamps.insert(current, stamp);
         info.stamp = stamp;
         let started = timing::begin(Begin {
             target,

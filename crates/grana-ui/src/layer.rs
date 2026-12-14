@@ -276,11 +276,13 @@ impl<A: Clone> Ui<A> {
                     Vec2::new(instance.rect[0], instance.rect[1]),
                     Vec2::new(instance.rect[2], instance.rect[3]),
                 );
-                self.scene_bounds = if self.scene_seen {
-                    self.scene_bounds.union(rect)
-                } else {
-                    rect
-                };
+                let pane = instance.meta[2] as usize;
+                match self.scene_bounds.get_mut(&pane) {
+                    Some(bounds) => *bounds = bounds.union(rect),
+                    None => {
+                        self.scene_bounds.insert(pane, rect);
+                    }
+                }
                 self.scene_seen = true;
             }
         }

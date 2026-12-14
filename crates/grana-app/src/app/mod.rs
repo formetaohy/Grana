@@ -4,8 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use grana_display::Camera;
-use grana_editor::{Frame, Stage, Workspace};
+use grana_editor::{Frame, Panes, Workspace};
 use grana_engine::Engine;
 use grana_gpu::Gpu;
 use grana_i18n::Language;
@@ -117,12 +116,10 @@ pub(crate) struct App {
     startup: Option<String>,
     requested_dataset: bool,
     exiting: bool,
-    camera: Camera,
-    stage: Stage,
+    panes: Panes,
     workspace: Workspace,
     replaced: Revision,
     content: Revision,
-    needs_fit: bool,
     last_advance: Option<Instant>,
     last_animation: Option<Instant>,
     repaint_at: Option<Instant>,
@@ -133,7 +130,7 @@ pub(crate) struct App {
     fatal: Option<String>,
     ime: bool,
     ime_area: Option<(i32, i32, u32, u32)>,
-    pick_toggle: Option<bool>,
+    pick_toggle: Option<(usize, bool)>,
     mask_path: Vec<[f32; 3]>,
     plate: Option<(String, usize)>,
     export: Export,
@@ -208,12 +205,10 @@ impl App {
             requested_dataset: startup.is_some(),
             startup,
             exiting: false,
-            camera: Camera::new(35.0),
-            stage: Stage::new(),
+            panes: Panes::default(),
             workspace,
             replaced: Revision::ZERO,
             content: Revision::ZERO,
-            needs_fit: true,
             last_advance: None,
             last_animation: None,
             repaint_at: None,
@@ -322,7 +317,7 @@ impl App {
         if self.engine.is_some() {
             return;
         }
-        if !self.stage.laid_out() {
+        if !self.panes.laid_out() {
             return;
         }
         let Some(pending) = self.pending_engine.take() else {
@@ -382,7 +377,7 @@ impl App {
         let Some(size) = self.surface.as_mut().map(Surface::synchronize) else {
             return;
         };
-        self.stage.set_surface(size);
+        self.panes.set_surface(size);
         let pumping = Instant::now();
         if !self.pump() {
             return;
@@ -694,10 +689,17 @@ impl App {
             return;
         };
         let captured = match source {
-            Source::Live => surface
-                .ui
-                .capture(self.engine.as_ref().and_then(grana_engine::Engine::view)),
-            Source::Picture(view) => surface.ui.capture(Some(view)),
+            Source::Live => {
+                let scene = [self
+                    .engine
+                    .as_ref()
+                    .and_then(|engine| engine.view(grana_render::SlotId::PRIMARY))];
+                surface.ui.capture(&scene)
+            }
+            Source::Picture(view) => {
+                let scene = [Some(view)];
+                surface.ui.capture(&scene)
+            }
         };
         let (pixels, size, format) = match captured {
             Ok(captured) => captured,
@@ -831,7 +833,7 @@ impl ApplicationHandler<Wake> for App {
                 if let Some(surface) = self.surface.as_ref() {
                     self.chrome.refresh(&surface.window);
                     if !self.camera_touched {
-                        self.needs_fit = true;
+                        self.panes.reset_fit();
                     }
                     surface.window.request_redraw();
                 }

@@ -20,7 +20,7 @@ impl App {
         let Some(caret) = surface.ui.edit_caret() else {
             return;
         };
-        let scale = self.stage.surface().scale();
+        let scale = self.panes.pane(0).stage().surface().scale();
         let area = (
             (caret.min.x * scale).round() as i32,
             (caret.min.y * scale).round() as i32,
@@ -109,8 +109,16 @@ impl App {
             Key::Named(NamedKey::Space) => self.toggle_play(),
             Key::Named(NamedKey::ArrowRight) => self.step_time(1),
             Key::Named(NamedKey::ArrowLeft) => self.step_time(-1),
-            Key::Named(NamedKey::ArrowUp) if self.camera.slice().is_some() => self.step_slice(1),
-            Key::Named(NamedKey::ArrowDown) if self.camera.slice().is_some() => self.step_slice(-1),
+            Key::Named(NamedKey::ArrowUp)
+                if self.panes.focused_pane().camera().slice().is_some() =>
+            {
+                self.step_slice(1)
+            }
+            Key::Named(NamedKey::ArrowDown)
+                if self.panes.focused_pane().camera().slice().is_some() =>
+            {
+                self.step_slice(-1)
+            }
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => return,
             Key::Named(NamedKey::Escape) => {
                 if self.workspace.annotation_pending.take().is_none()
@@ -143,7 +151,7 @@ impl App {
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
-        let scale = self.stage.surface().scale();
+        let scale = self.panes.pane(0).stage().surface().scale();
         let input = surface.ui.input_mut();
         match event {
             WindowEvent::CursorMoved { position, .. } => input.push(UiEvent::Moved(UiVec2::new(

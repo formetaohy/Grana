@@ -42,8 +42,7 @@ impl App {
             surface,
             session,
             engine,
-            camera,
-            stage,
+            panes,
             workspace,
             export,
             output,
@@ -60,10 +59,12 @@ impl App {
         let actions = surface
             .ui
             .update(points, size.scale(), self.start.elapsed().as_secs_f64());
-        let failure = engine.as_ref().and_then(grana_engine::Engine::failure);
+        let failure = engine
+            .as_ref()
+            .and_then(|engine| engine.failure(grana_render::SlotId::PRIMARY));
         let view = session_view(session, export.progress(), output.as_deref(), failure);
-        stage.set_surface(size);
-        let frame = grana_editor::build(&mut surface.ui, actions, &view, camera, stage, workspace);
+        panes.set_surface(size);
+        let frame = grana_editor::build(&mut surface.ui, actions, &view, panes, workspace);
         let wait = surface.ui.finish();
         (frame, wait)
     }
@@ -74,8 +75,7 @@ impl App {
                 surface,
                 session,
                 engine,
-                camera,
-                stage,
+                panes,
                 workspace,
                 export,
                 output,
@@ -85,16 +85,17 @@ impl App {
                 return false;
             };
             let size = surface.size();
-            let failure = engine.as_ref().and_then(grana_engine::Engine::failure);
+            let failure = engine
+                .as_ref()
+                .and_then(|engine| engine.failure(grana_render::SlotId::PRIMARY));
             let view = session_view(session, export.progress(), output.as_deref(), failure);
-            stage.set_surface(size);
+            panes.set_surface(size);
             let mut frame = Frame::default();
             grana_editor::apply(
                 &mut surface.ui,
                 vec![message],
                 &view,
-                camera,
-                stage,
+                panes,
                 workspace,
                 &mut frame,
             );

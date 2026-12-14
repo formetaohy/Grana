@@ -121,7 +121,7 @@ impl<'a> Layers<'a> {
 
 pub(crate) struct PaintFrame<'a> {
     pub target: &'a TextureView,
-    pub scene: Option<&'a TextureView>,
+    pub scenes: &'a [Option<&'a TextureView>],
     pub scene_changed: bool,
     pub reset: bool,
     pub damage: Damage,
@@ -208,6 +208,7 @@ pub struct Renderer {
     blit: RenderPipeline,
     erase: RenderPipeline,
     ui: RenderPipeline,
+    scene: RenderPipeline,
     figure: RenderPipeline,
     ui_layout: BindGroupLayout,
     blit_layout: BindGroupLayout,
@@ -222,6 +223,18 @@ pub struct Renderer {
     canvas_generation: u64,
     blit_cache: Option<(u64, BindGroup)>,
     ui_groups: [Option<(u64, BindGroup)>; SLOTS],
+    filtered: Filtered,
+    scene_instances: Buffer,
+    scene_capacity: usize,
+    scene_groups: std::collections::HashMap<(usize, usize), BindGroup>,
+}
+
+#[derive(Default)]
+struct Filtered {
+    revision: u64,
+    content: Vec<Instance>,
+    scenes: Vec<Instance>,
+    uploaded: bool,
 }
 
 struct Canvas {
@@ -348,6 +361,31 @@ impl Renderer {
             PREMULTIPLIED,
             pipelines,
         );
+        let scene = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("grana.ui.scene"),
+            layout: Some(&ui_pipeline_layout),
+            vertex: VertexState {
+                module: &ui_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(FragmentState {
+                module: &ui_shader,
+                entry_point: Some("fs_scene"),
+                compilation_options: Default::default(),
+                targets: &[Some(ColorTargetState {
+                    format,
+                    blend: Some(PREMULTIPLIED),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: pipelines.cache(),
+        });
         let figure = instance_pipeline(
             device,
             "grana.ui.figure",
@@ -384,6 +422,7 @@ impl Renderer {
             blit,
             erase,
             ui,
+            scene,
             figure,
             ui_layout,
             blit_layout,
@@ -407,6 +446,10 @@ impl Renderer {
             canvas_generation: 0,
             blit_cache: None,
             ui_groups: std::array::from_fn(|_| None),
+            filtered: Filtered::default(),
+            scene_instances: instance_buffer(device, "grana.ui.instances.scene", MINIMUM_INSTANCES),
+            scene_capacity: MINIMUM_INSTANCES,
+            scene_groups: std::collections::HashMap::new(),
         }
     }
 
@@ -450,7 +493,7 @@ impl Renderer {
     pub(crate) fn paint(&mut self, encoder: &mut CommandEncoder, frame: PaintFrame<'_>) {
         let PaintFrame {
             target: target_view,
-            scene,
+            scenes,
             scene_changed,
             reset,
             damage,
@@ -469,21 +512,23 @@ impl Renderer {
             damage
         };
         let (scissors, count) = damage.scissors(|rect| self.clip(rect), self.region());
-        self.prepare_groups(atlases, scene);
+        self.prepare_groups(atlases);
+        self.prepare_scenes(scenes, atlases);
         let groups = self.layer_groups(&layers);
         if matches!(damage, Damage::Full) {
-            self.paint_whole(encoder, target_view, &groups);
+            self.paint_whole(encoder, target_view, scenes, &groups);
             self.canvas_stale = true;
             return;
         }
         let canvas = self.canvas.as_ref().expect("the renderer is sized");
         if self.canvas_stale {
-            self.paint_whole(encoder, &canvas.view, &groups);
+            self.paint_whole(encoder, &canvas.view, scenes, &groups);
             self.canvas_stale = false;
         } else if count > 0 {
             self.paint_layers(
                 encoder,
                 &canvas.view,
+                scenes,
                 &[groups[Layer::Content.index()]],
                 &scissors[..count],
                 true,
@@ -491,6 +536,7 @@ impl Renderer {
             self.paint_layers(
                 encoder,
                 &canvas.view,
+                scenes,
                 &groups[1..],
                 &scissors[..count],
                 false,
@@ -523,7 +569,7 @@ impl Renderer {
         encoder: &mut CommandEncoder,
         atlases: Atlases<'_>,
         layers: Layers<'_>,
-        scene: Option<&TextureView>,
+        scenes: &[Option<&TextureView>],
     ) -> Texture {
         assert!(
             self.size[0] > 0 && self.size[1] > 0,
@@ -531,10 +577,11 @@ impl Renderer {
         );
         let layers = layers.all();
         self.upload(&layers);
-        self.prepare_groups(atlases, scene);
+        self.prepare_groups(atlases);
+        self.prepare_scenes(scenes, atlases);
         let image = Canvas::new(&self.device, self.size, self.format);
         let groups = self.layer_groups(&layers);
-        self.paint_whole(encoder, &image.view, &groups);
+        self.paint_whole(encoder, &image.view, scenes, &groups);
         image.texture
     }
 
@@ -602,21 +649,47 @@ impl Renderer {
     }
 
     fn upload(&mut self, layers: &[&LayerBuffer; SLOTS]) -> bool {
-        let changed: [bool; SLOTS] =
-            std::array::from_fn(|index| self.revisions[index] != layers[index].revision);
+        self.filter_content(layers[0]);
+        let mut changed = false;
         for index in 0..SLOTS {
-            if !changed[index] {
+            if self.revisions[index] == layers[index].revision {
                 continue;
             }
-            self.buffers.buffers[index].upload(
-                &self.device,
-                &self.queue,
-                "grana.ui.instances",
-                layers[index],
-            );
+            if index == 0 {
+                self.upload_content();
+            } else {
+                self.buffers.buffers[index].upload(
+                    &self.device,
+                    &self.queue,
+                    "grana.ui.instances",
+                    layers[index],
+                );
+            }
             self.revisions[index] = layers[index].revision;
+            changed = true;
         }
-        changed.iter().any(|changed| *changed)
+        changed
+    }
+
+    fn upload_content(&mut self) {
+        if self.filtered.content.is_empty() {
+            return;
+        }
+        let total = self.filtered.content.len();
+        if self.buffers.buffers[0].capacity < total {
+            self.buffers.buffers[0].capacity = total.next_power_of_two().max(MINIMUM_INSTANCES);
+            self.buffers.buffers[0].buffer = instance_buffer(
+                &self.device,
+                "grana.ui.instances.content",
+                self.buffers.buffers[0].capacity,
+            );
+            self.buffers.buffers[0].generation = self.buffers.buffers[0].generation.wrapping_add(1);
+        }
+        self.queue.write_buffer(
+            &self.buffers.buffers[0].buffer,
+            0,
+            bytemuck::cast_slice(&self.filtered.content),
+        );
     }
 
     fn layer_groups<'a>(
@@ -628,7 +701,11 @@ impl Renderer {
                 .as_ref()
                 .expect("the interface group is cached")
                 .1;
-            (group, layers[index].material.len())
+            let count = match index {
+                0 => self.filtered.content.len(),
+                _ => layers[index].material.len(),
+            };
+            (group, count)
         })
     }
 
@@ -636,6 +713,7 @@ impl Renderer {
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,
+        scenes: &[Option<&TextureView>],
         layers: &[(&BindGroup, usize)],
     ) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -651,6 +729,7 @@ impl Renderer {
             })],
             ..Default::default()
         });
+        self.draw_scenes(&mut pass, scenes);
         pass.set_pipeline(&self.ui);
         for (group, count) in layers {
             if *count == 0 {
@@ -661,11 +740,9 @@ impl Renderer {
         }
     }
 
-    fn prepare_groups(&mut self, atlases: Atlases<'_>, scene: Option<&TextureView>) {
-        let scene_id = scene.map_or(0, |view| view as *const TextureView as usize);
-        let scene = scene.unwrap_or(&self.dummy);
+    fn prepare_groups(&mut self, atlases: Atlases<'_>) {
         for slot in 0..SLOTS {
-            let key = group_key(scene_id, self.buffers.buffers[slot].generation, atlases);
+            let key = group_key(0, self.buffers.buffers[slot].generation, atlases);
             if self.ui_groups[slot]
                 .as_ref()
                 .is_some_and(|(held, _)| *held == key)
@@ -674,11 +751,100 @@ impl Renderer {
             }
             let group = self.ui_group(
                 atlases,
-                scene,
+                &self.dummy.clone(),
                 &self.buffers.buffers[slot].buffer,
                 &self.uniforms,
             );
             self.ui_groups[slot] = Some((key, group));
+        }
+    }
+
+    fn filter_content(&mut self, content: &LayerBuffer) {
+        if self.filtered.revision == content.revision {
+            return;
+        }
+        self.filtered.revision = content.revision;
+        self.filtered.content.clear();
+        self.filtered.scenes.clear();
+        for instance in &content.material {
+            if instance.meta[0] == crate::paint::KIND_SCENE {
+                self.filtered.scenes.push(*instance);
+            } else {
+                self.filtered.content.push(*instance);
+            }
+        }
+        self.filtered.uploaded = false;
+    }
+
+    fn prepare_scenes(&mut self, scenes: &[Option<&TextureView>], atlases: Atlases<'_>) {
+        if self.filtered.scenes.is_empty() {
+            self.scene_groups.clear();
+            return;
+        }
+        if self.scene_capacity < self.filtered.scenes.len() {
+            self.scene_capacity = self
+                .filtered
+                .scenes
+                .len()
+                .next_power_of_two()
+                .max(MINIMUM_INSTANCES);
+            self.scene_instances = instance_buffer(
+                &self.device,
+                "grana.ui.instances.scene",
+                self.scene_capacity,
+            );
+            self.scene_groups.clear();
+        }
+        self.queue.write_buffer(
+            &self.scene_instances,
+            0,
+            bytemuck::cast_slice(&self.filtered.scenes),
+        );
+        let live = self
+            .filtered
+            .scenes
+            .iter()
+            .map(|instance| {
+                let pane = instance.meta[2] as usize;
+                let view = scenes.get(pane).copied().flatten();
+                (
+                    pane,
+                    view.map_or(0, |view| view as *const TextureView as usize),
+                )
+            })
+            .collect::<std::collections::HashSet<_>>();
+        self.scene_groups.retain(|key, _| live.contains(key));
+        for (pane, view_id) in live {
+            if self.scene_groups.contains_key(&(pane, view_id)) {
+                continue;
+            }
+            let view = scenes.get(pane).copied().flatten().unwrap_or(&self.dummy);
+            let group = self.ui_group(atlases, view, &self.scene_instances, &self.uniforms);
+            self.scene_groups.insert((pane, view_id), group);
+        }
+    }
+
+    fn draw_scenes<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, scenes: &[Option<&TextureView>]) {
+        if self.filtered.scenes.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.scene);
+        let mut panes: Vec<(usize, u32, u32)> = Vec::new();
+        for (index, instance) in self.filtered.scenes.iter().enumerate() {
+            let pane = instance.meta[2] as usize;
+            match panes.last_mut() {
+                Some((held, _, end)) if *held == pane => *end = index as u32 + 1,
+                _ => panes.push((pane, index as u32, index as u32 + 1)),
+            }
+        }
+        for (pane, first, end) in panes {
+            let view = scenes.get(pane).copied().flatten();
+            let view_id = view.map_or(0, |view| view as *const TextureView as usize);
+            let Some(group) = self.scene_groups.get(&(pane, view_id)) else {
+                continue;
+            };
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..6, first..end);
         }
     }
 
@@ -698,6 +864,7 @@ impl Renderer {
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,
+        scenes: &[Option<&TextureView>],
         layers: &[(&BindGroup, usize)],
         scissors: &[[u32; 4]],
         erase: bool,
@@ -724,8 +891,9 @@ impl Renderer {
                 pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
                 pass.draw(0..3, 0..1);
             }
-            pass.set_pipeline(&self.ui);
             pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
+            self.draw_scenes(&mut pass, scenes);
+            pass.set_pipeline(&self.ui);
             for (group, count) in layers {
                 if *count == 0 {
                     continue;

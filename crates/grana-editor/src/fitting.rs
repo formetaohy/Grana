@@ -7,7 +7,7 @@ use crate::state::Workspace;
 const OBJECT_FILL: f32 = 2.4;
 const TRACK_FILL: f32 = 4.0;
 
-pub(crate) fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
+pub fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
     let Some((axis, index, _, _)) = slice_position(scene, camera) else {
         camera.fit(scene.dataset.world_size(), aspect);
         return;
@@ -22,7 +22,7 @@ pub(crate) fn fit_camera(scene: &Scene, camera: &mut Camera, aspect: f32) {
     );
 }
 
-pub(crate) fn enter_slice(scene: &Scene, camera: &mut Camera, axis: usize, aspect: f32) {
+pub fn enter_slice(scene: &Scene, camera: &mut Camera, axis: usize, aspect: f32) {
     let level = scene.dataset.pyramid().level(0);
     let frame = level.slice_frame(axis);
     let kept = camera.slice().filter(|slice| slice.axis() == axis);
@@ -97,6 +97,7 @@ pub(crate) fn focus_observation(
     scene: &Scene,
     set: ObjectSetId,
     observation: grana_measure::Observation,
+    pane: usize,
     camera: &mut Camera,
     workspace: &mut Workspace,
 ) {
@@ -120,7 +121,7 @@ pub(crate) fn focus_observation(
         None => pivot,
     };
     workspace.flight =
-        Flight::new(camera.state(), target).map(|flight| (flight, std::time::Instant::now()));
+        Flight::new(camera.state(), target).map(|flight| (pane, flight, std::time::Instant::now()));
 }
 
 pub(crate) fn observation_position(

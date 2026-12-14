@@ -170,7 +170,7 @@ impl App {
     pub(super) fn pose(&self) -> Pose {
         Pose {
             time: self.session.scene().map_or(0, |scene| scene.time()),
-            camera: self.camera.state(),
+            camera: self.panes.pane(0).camera().state(),
         }
     }
 
@@ -600,7 +600,7 @@ impl App {
             return;
         };
         let directory = parent.join(format!("{stem}-sequence"));
-        let camera = self.camera.state();
+        let camera = self.panes.pane(0).camera().state();
         let poses = (0..frames).map(|time| Pose { time, camera }).collect();
         let size = self.output_size(width, false);
         self.start_export(Plan {

@@ -24,26 +24,83 @@ pub(super) fn view<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let backdrop = palette.surface_dim();
-    let stage = state.stage;
-    let region = stage.region();
-    let quad = stage.quad();
+    let gallery = state.panes.gallery();
+    let frames = state
+        .panes
+        .iter_active()
+        .map(|(index, pane)| {
+            let region = pane.stage().region();
+            let quad = pane.stage().quad();
+            (index, region, quad)
+        })
+        .collect::<Vec<_>>();
+    let key = frames
+        .iter()
+        .map(|(index, region, quad)| (*index, *region, edges(*quad)))
+        .collect::<Vec<_>>();
     let content = grana_ui::canvas(Length::Fill, full.height())
-        .view(region, move |_, painter, info| {
+        .view(key, move |_, painter, info| {
             painter.rect(info.rect, Corners::ZERO, backdrop);
-            painter.scene(quad, Corners::ZERO, [0.0, 0.0, 1.0, 1.0]);
+            for (index, _, quad) in &frames {
+                painter.scene_pane(*index, *quad, Corners::ZERO, [0.0, 0.0, 1.0, 1.0]);
+            }
         })
         .named("stage.content")
         .at(full)
         .layer(Layer::Content);
     elements.push(content);
-    elements.push(overlay_view(state, layout));
-    if state.camera.slice().is_none() {
-        elements.extend(region_handles(state, layout));
+    for (index, pane) in state.panes.iter_active() {
+        elements.push(overlay_view(state, layout, index, pane.stage().viewport()));
+        if pane.camera().slice().is_none() {
+            elements.extend(region_handles(
+                state,
+                layout,
+                index,
+                pane.stage().viewport(),
+            ));
+        }
+        if gallery {
+            elements.push(pane_chip(ctx, state, index, pane.stage().viewport()));
+        }
     }
     elements.extend(recording_chip(ctx, layout, state));
     elements.extend(viewer_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
     elements
+}
+
+fn pane_chip<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    index: usize,
+    viewport: Rect,
+) -> Element<'a, Message> {
+    const NAMES: [&str; 4] = ["3D", "XY", "XZ", "YZ"];
+    let focused = state.panes.focus() == index;
+    let theme = *ctx.theme();
+    let palette = theme.palette;
+    let tint = if focused {
+        palette.primary()
+    } else {
+        palette.on_surface_variant()
+    };
+    let fill = if focused {
+        palette.primary_container()
+    } else {
+        palette.surface_container_high()
+    };
+    let font = theme.font(Level::Label);
+    let name = NAMES[index.min(3)];
+    let origin = viewport.min + Vec2::new(STAGE_INSET, STAGE_INSET);
+    grana_ui::canvas(Length::Fixed(34.0), 20.0)
+        .view((index, focused, name), move |_, painter, info| {
+            let rect = info.rect;
+            painter.rect(rect, Corners::capsule(), fill);
+            painter.text_in(rect, name, TextStyle::new(font, tint), Align::Center);
+        })
+        .key(Key::index("stage.pane", index))
+        .at(Rect::from_min_size(origin, Vec2::new(34.0, 20.0)))
+        .layer(Layer::Content)
 }
 
 fn viewer_chip<'a>(
@@ -830,19 +887,20 @@ fn dashed(painter: &mut grana_ui::Painter, from: Vec2, to: Vec2, width: f32, col
 
 fn viewport<'a>(
     state: &'a View<'a>,
-    layout: &Layout,
+    camera: &'a grana_display::Camera,
+    rect: Rect,
+    safe: Rect,
     labels: &'a [Label],
     annotations: &'a [grana_figure::AnnotationItem],
 ) -> Viewport<'a> {
-    let rect = layout.viewport;
     let preview = state.workspace.preview.and_then(|(set, observation)| {
         crate::fitting::observation_position(state.scene, set, observation, state.scene.time())
     });
     Viewport {
-        camera: state.camera,
+        camera,
         world: state.scene.dataset.world_size(),
         rect,
-        safe: layout.safe.shrink(STAGE_INSET),
+        safe,
         region: &state.scene.region,
         clip: state.scene.clip,
         legends: state.workspace.overlay.legends(),
@@ -867,16 +925,23 @@ struct OverlayKey {
     pending: [u32; 4],
     preview: u64,
     language: grana_i18n::Language,
+    pane: usize,
 }
 
 impl OverlayKey {
-    fn new(state: &View<'_>, layout: &Layout) -> Self {
+    fn new(
+        state: &View<'_>,
+        pane: usize,
+        camera: &grana_display::Camera,
+        rect: Rect,
+        safe: Rect,
+    ) -> Self {
         Self {
             revision: state.revision,
             labels: state.workspace.overlay.stamp(),
-            camera: state.camera.digest(),
-            viewport: edges(layout.viewport),
-            safe: edges(layout.safe.shrink(STAGE_INSET)),
+            camera: camera.digest(),
+            viewport: edges(rect),
+            safe: edges(safe),
             world: state
                 .scene
                 .dataset
@@ -888,6 +953,7 @@ impl OverlayKey {
             }),
             preview: preview_stamp(state),
             language: state.workspace.language,
+            pane,
         }
     }
 }
@@ -913,37 +979,63 @@ fn edges(rect: Rect) -> [u32; 4] {
     ]
 }
 
-fn overlay_view<'a>(state: &'a View<'a>, layout: &Layout) -> Element<'a, Message> {
-    let key = OverlayKey::new(state, layout);
-    let slot = *layout;
-    grana_ui::canvas(Length::Fill, slot.viewport.height())
+fn overlay_view<'a>(
+    state: &'a View<'a>,
+    layout: &Layout,
+    pane: usize,
+    rect: Rect,
+) -> Element<'a, Message> {
+    let camera = state.panes.pane(pane).camera();
+    let safe = pane_safe(state, layout, rect);
+    let key = OverlayKey::new(state, pane, camera, rect, safe);
+    grana_ui::canvas(Length::Fill, rect.height())
         .view(key, move |_, painter, _info| {
-            let sliced = state.camera.slice().is_some();
+            let sliced = camera.slice().is_some();
             let labels = if sliced {
                 &[][..]
             } else {
                 state.workspace.overlay.labels()
             };
             let annotations = overlay::annotations(state.scene, state.scene.time());
-            let viewport = viewport(state, &slot, labels, &annotations);
+            let viewport = viewport(state, camera, rect, safe, labels, &annotations);
             overlay::paint(painter, &viewport);
         })
-        .named("stage.overlay")
-        .at(slot.viewport)
+        .key(Key::index("stage.overlay", pane))
+        .at(rect)
         .layer(Layer::Content)
 }
 
-fn region_handles<'a>(state: &'a View<'a>, layout: &Layout) -> Vec<Element<'a, Message>> {
+fn pane_safe(state: &View<'_>, layout: &Layout, rect: Rect) -> Rect {
+    match state.panes.gallery() {
+        true => rect.shrink(STAGE_INSET),
+        false => layout.safe.shrink(STAGE_INSET),
+    }
+}
+
+fn region_handles<'a>(
+    state: &'a View<'a>,
+    layout: &Layout,
+    pane: usize,
+    rect: Rect,
+) -> Vec<Element<'a, Message>> {
     let labels: [Label; 0] = [];
     let annotations: [grana_figure::AnnotationItem; 0] = [];
-    let viewport = viewport(state, layout, &labels, &annotations);
+    let camera = state.panes.pane(pane).camera();
+    let viewport = viewport(
+        state,
+        camera,
+        rect,
+        pane_safe(state, layout, rect),
+        &labels,
+        &annotations,
+    );
     overlay::handles(&viewport)
         .into_iter()
-        .map(region_handle)
+        .map(move |handle| region_handle(pane, handle))
         .collect()
 }
 
-fn region_handle<'a>(handle: Handle) -> Element<'a, Message> {
+fn region_handle<'a>(pane: usize, handle: Handle) -> Element<'a, Message> {
     let Handle {
         axis,
         side,
@@ -961,7 +1053,7 @@ fn region_handle<'a>(handle: Handle) -> Element<'a, Message> {
                 REGION.lerp(REGION_ACTIVE, active),
             );
         })
-        .key(Key::new(format!("region.handle.{}.{side}", axis)))
+        .key(Key::new(format!("region.handle.{pane}.{axis}.{side}")))
         .at(rect)
         .layer(Layer::Content)
         .on_drag_vector(move |delta| {
