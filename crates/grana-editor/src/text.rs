@@ -39,6 +39,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::ResetWindow => ("window reset", "重置窗口"),
         Action::Transfer => ("transfer function", "传递函数"),
         Action::Derived => ("derived channel", "派生通道"),
+        Action::PluginTransform => ("plugin transform", "插件变换"),
         Action::ObjectVisible => ("object visibility", "对象可见性"),
         Action::ObjectLabels => ("object labels", "对象标签"),
         Action::ObjectHidden => ("hidden objects", "隐藏对象"),

@@ -16,6 +16,7 @@ labels! {
     surface_lighting => "Surface Lighting" / "表面光照";
     transfer_curve => "Transfer Curve" / "传递曲线";
     bead_calibration => "Bead Calibration" / "微球校准";
+    plugins => "Plugins" / "插件";
 
     perspective => "Perspective" / "透视";
     orthographic => "Orthographic" / "正交";
@@ -132,6 +133,7 @@ messages! {
     measured_psf(layers: u32, x: u32, y: u32, z: u32) => "{layers} layers · {x}×{y}×{z}" / "{layers} 层 · {x}×{y}×{z}";
     divides(numerator: &str, denominator: &str) => "{numerator} / {denominator}" / "{numerator} / {denominator}";
     processed_by(plugin: &str) => "Processed by {plugin}" / "由插件 {plugin} 处理";
+    plugin_failure(detail: &str) => "Plugins unavailable: {detail}" / "插件不可用：{detail}";
     dye_name(index: usize) => "Dye {index}" / "染料 {index}";
     center(axis: &str) => "Center {axis}" / "中心 {axis}";
     size(axis: &str) => "Size {axis}" / "尺寸 {axis}";

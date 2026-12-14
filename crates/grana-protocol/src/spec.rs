@@ -1140,6 +1140,19 @@ impl DriftSpec {
                         )));
                     }
                 }
+                WarpSpec::Affine { matrix, offset } => {
+                    if matrix
+                        .iter()
+                        .flatten()
+                        .chain(offset.iter())
+                        .any(|value| !value.is_finite() || value.abs() > limit)
+                    {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the affine warp of frame {} stays inside the volume",
+                            index + 1
+                        )));
+                    }
+                }
             }
         }
         if let Some(lattice) = &self.lattice {
@@ -1161,6 +1174,7 @@ impl DriftSpec {
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
                 WarpSpec::Shift { offset } => Warp::shift(*offset),
+                WarpSpec::Affine { matrix, offset } => Warp::affine(*matrix, *offset),
                 WarpSpec::Field { values } => {
                     let lattice = self
                         .lattice
@@ -1254,6 +1268,16 @@ impl RegistrationSpec {
                         )));
                     }
                 }
+                WarpSpec::Affine { matrix, offset } => {
+                    if matrix.iter().flatten().chain(offset.iter()).any(|value| {
+                        !value.is_finite() || value.abs() > grana_scene::Registration::LIMIT
+                    }) {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the affine warp of channel {} stays inside the volume",
+                            index + 1
+                        )));
+                    }
+                }
             }
         }
         if let Some(lattice) = &self.lattice {
@@ -1267,6 +1291,7 @@ impl RegistrationSpec {
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
                 WarpSpec::Shift { offset } => Warp::shift(*offset),
+                WarpSpec::Affine { matrix, offset } => Warp::affine(*matrix, *offset),
                 WarpSpec::Field { values } => {
                     let lattice = self.lattice.as_ref().ok_or(
                         grana_i18n::Fault::RegistrationLatticeMissing { channel: index + 1 },
@@ -1336,8 +1361,16 @@ impl LatticeSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum WarpSpec {
-    Shift { offset: [f32; 3] },
-    Field { values: Vec<[f32; 3]> },
+    Shift {
+        offset: [f32; 3],
+    },
+    Field {
+        values: Vec<[f32; 3]>,
+    },
+    Affine {
+        matrix: [[f32; 3]; 3],
+        offset: [f32; 3],
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

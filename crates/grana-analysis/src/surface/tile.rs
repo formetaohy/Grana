@@ -191,7 +191,11 @@ impl<'a> Tile<'a> {
                 }
             }
             let nodes_bytes = self.nodes.len() as u64 * std::mem::size_of::<Node>() as u64
-                + self.accumulators.len() as u64 * std::mem::size_of::<SampleAccumulator>() as u64;
+                + self
+                    .accumulators
+                    .iter()
+                    .map(SampleAccumulator::bytes)
+                    .sum::<u64>();
             if nodes_bytes > crate::work::SURFACE_FRAGMENT_BYTES {
                 return TileResult::Failed(Fault::SurfaceFragment {
                     bytes: nodes_bytes,
@@ -351,8 +355,11 @@ impl<'a> Tile<'a> {
 
 fn output_bytes(output: &TileOutput) -> u64 {
     let nodes = output.nodes.len() as u64 * std::mem::size_of::<Node>() as u64;
-    let accumulators =
-        output.accumulators.len() as u64 * std::mem::size_of::<SampleAccumulator>() as u64;
+    let accumulators = output
+        .accumulators
+        .iter()
+        .map(SampleAccumulator::bytes)
+        .sum::<u64>();
     let necks = output.necks.len() as u64 * 12;
     let seeds = output.seeds.len() as u64 * 8;
     let vertices = output.vertices.len() as u64 * std::mem::size_of::<MeshVertex>() as u64;

@@ -127,6 +127,16 @@ pub enum Command {
     AddBleachChannel {
         source: usize,
     },
+    AddPluginChannel {
+        source: usize,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    },
+    ApplyPluginTransform {
+        set: ObjectSetId,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    },
     UnmixChannels {
         dyes: Vec<(String, Vec<f32>)>,
     },
@@ -384,6 +394,7 @@ pub enum Command {
     ResetRendering,
     SetMeasureSet(Option<ObjectSetId>),
     SetMeasureTarget(Option<ObjectSetId>),
+    SetMeasurePlugin(Option<(grana_plugin_api::Pinned, Vec<f32>)>),
     TrainClassifier {
         set: ObjectSetId,
         features: Vec<Measurement>,
@@ -582,6 +593,7 @@ pub enum Action {
     ResetWindow,
     Transfer,
     Derived,
+    PluginTransform,
     ObjectVisible,
     ObjectLabels,
     ObjectHidden,
@@ -767,6 +779,10 @@ impl Command {
             Self::AddArithmeticChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBooleanChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBleachChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddPluginChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::ApplyPluginTransform { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::PluginTransform, set.raw()))
+            }
             Self::UnmixChannels { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::SetSmoothChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
@@ -959,6 +975,7 @@ impl Command {
             Self::SetShading(_) => Nature::View(Some(Edit::new(Action::Shading))),
             Self::ResetRendering => Nature::View(Some(Edit::new(Action::ResetRendering))),
             Self::SetMeasureSet(_) => Nature::View(None),
+            Self::SetMeasurePlugin(_) => Nature::View(None),
             Self::SetMeasureTarget(_) => Nature::View(None),
             Self::SetMeasureGroup(_) => Nature::View(Some(Edit::new(Action::MeasureGroup))),
             Self::SetMeasureAggregate(_) => Nature::View(Some(Edit::new(Action::MeasureAggregate))),

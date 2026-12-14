@@ -112,10 +112,10 @@ pub fn import(
                 window[2][0]..window[2][1],
             ];
             let data = match warp.field_grid() {
-                None => label
+                None if warp.affine_parts().is_none() => label
                     .read(time, label_level, &ranges, voxels)
                     .map_err(|error| Fault::external(error.to_string()))?,
-                Some(_) => warped(label, time, label_level, &ranges, info, warp, limits)?,
+                _ => warped(label, time, label_level, &ranges, info, warp, limits)?,
             };
             let warps = request.drifts.warps(time, pyramid.channel_count());
             let mut channels = Vec::with_capacity(pyramid.channel_count());
@@ -170,7 +170,25 @@ fn warped(
 ) -> Result<Vec<u32>, Fault> {
     use glam::Vec3;
     let inverse = info.basis().inverse();
-    let magnitude = warp.magnitude();
+    let world_origin = Vec3::from(info.origin());
+    let world_matrix = info.basis().matrix();
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for corner in 0..8usize {
+        let index = [0, 1, 2].map(|axis| {
+            if (corner >> axis) & 1 == 1 {
+                ranges[axis].end as f32
+            } else {
+                ranges[axis].start as f32
+            }
+        });
+        let point = (world_origin + world_matrix * Vec3::from(index)).to_array();
+        for axis in 0..3 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let magnitude = warp.bound(low, high);
     let pad = [0, 1, 2].map(|axis| {
         let row = inverse.row(axis);
         (magnitude * (row.x.abs() + row.y.abs() + row.z.abs())).ceil() as i64 + 1

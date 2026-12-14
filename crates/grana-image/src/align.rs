@@ -57,11 +57,11 @@ impl Plan {
 
 pub(crate) fn plan(ranges: &[Range<u32>; 3], level: Level, warp: &Warp, limits: [u32; 3]) -> Plan {
     match warp.field_grid() {
-        None => {
+        None if warp.affine_parts().is_none() => {
             let delta = level.basis().inverse() * Vec3::from(warp.translation());
             Plan::Shift(shift_plan(ranges, delta.to_array(), limits))
         }
-        Some(_) => Plan::Field(FieldPlan {
+        _ => Plan::Field(FieldPlan {
             source: field_source(ranges, level, warp, limits),
             level,
             warp: warp.clone(),
@@ -107,7 +107,25 @@ fn field_source(
     limits: [u32; 3],
 ) -> [Range<u32>; 3] {
     let inverse = level.basis().inverse();
-    let magnitude = warp.magnitude();
+    let origin = Vec3::from(level.origin());
+    let matrix = level.basis().matrix();
+    let mut low = [f32::INFINITY; 3];
+    let mut high = [f32::NEG_INFINITY; 3];
+    for corner in 0..8usize {
+        let index = [0, 1, 2].map(|axis| {
+            if (corner >> axis) & 1 == 1 {
+                ranges[axis].end as f32
+            } else {
+                ranges[axis].start as f32
+            }
+        });
+        let point = (origin + matrix * Vec3::from(index)).to_array();
+        for axis in 0..3 {
+            low[axis] = low[axis].min(point[axis]);
+            high[axis] = high[axis].max(point[axis]);
+        }
+    }
+    let magnitude = warp.bound(low, high);
     [0, 1, 2].map(|axis| {
         let row = inverse.row(axis);
         let reach = magnitude * (row.x.abs() + row.y.abs() + row.z.abs());

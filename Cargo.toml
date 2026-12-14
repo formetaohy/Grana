@@ -75,6 +75,7 @@ lerc-rs = "0.8"
 oxideav-mjpeg = { version = "0.1", default-features = false }
 zstd = "0.13"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
+datasketches = { version = "0.7", default-features = false, features = ["kll"] }
 wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
 wasmtime-wasi = { version = "51" }
 grana-animation = { version = "0.2.3", path = "crates/grana-animation" }

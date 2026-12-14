@@ -28,7 +28,7 @@ pub use cell::CellSet;
 pub use dynamics::Dynamics;
 pub use filament::{FilamentSet, FilamentStatistics, FilamentTopology, Skeleton, SkeletonMeasures};
 pub use identity::{ObjectId, ObjectIdSource, ObjectIds, TrackId, TrackIdSource, TrackIds};
-pub use intensity::{IntensityTable, SampleAccumulator, SampleStatistics};
+pub use intensity::{IntensityTable, SampleAccumulator, SampleShape, SampleStatistics};
 pub use label::LabelRaster;
 pub use layout::TrackLayout;
 pub use localization::{ClusterSpec, LocalizationFilter, LocalizationSpec};

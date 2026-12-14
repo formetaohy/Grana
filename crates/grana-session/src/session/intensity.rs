@@ -181,7 +181,7 @@ impl<'a> Sampler<'a> {
         }
         Ok(Sampled {
             intensities: accumulators
-                .into_iter()
+                .iter()
                 .map(SampleAccumulator::statistics)
                 .collect(),
             level: index,

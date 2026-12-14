@@ -120,6 +120,7 @@ messages! {
     painted_from(name: &str, strokes: usize) => "{name} · {strokes} strokes" / "{name} · {strokes} 笔";
     merged_from(names: &str) => "{names}" / "{names}";
     transformed_by(plugin: &str, name: &str) => "{name} · {plugin}" / "{name} · {plugin}";
+    transform_with(plugin: &str) => "Transform · {plugin}" / "变换 · {plugin}";
     import_statistics(frames: usize, objects: usize) => "{frames}f · {objects} objects" / "{frames} 帧 · {objects} 个对象";
     import_sampled(frames: usize, objects: usize) => "{frames}f · {objects} objects" / "{frames} 帧 · {objects} 个对象";
     removed(count: usize) => "{count} removed" / "{count} 移除";

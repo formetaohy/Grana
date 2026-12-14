@@ -82,6 +82,7 @@ pub fn term(language: Language, english: &str) -> Option<String> {
 
 labels! {
     set => "Set" / "对象集";
+    plugin => "Plugin" / "插件";
     view => "View" / "视图";
     table => "Table" / "表格";
     histogram => "Histogram" / "直方图";

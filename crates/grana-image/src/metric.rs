@@ -230,7 +230,22 @@ fn gather(
     let matrix = target.basis().matrix();
     let inverse = source.basis().inverse();
     let origin = Vec3::from(target.origin()) - Vec3::from(source.origin());
-    let magnitude = warp.magnitude();
+    let world_origin = Vec3::from(target.origin());
+    let mut world_low = Vec3::splat(f32::INFINITY);
+    let mut world_high = Vec3::splat(f32::NEG_INFINITY);
+    for corner in 0..8usize {
+        let index = [0, 1, 2].map(|axis| {
+            if (corner >> axis) & 1 == 1 {
+                ranges[axis].end as f32 + 0.5
+            } else {
+                ranges[axis].start as f32 - 0.5
+            }
+        });
+        let point = world_origin + matrix * Vec3::from(index);
+        world_low = world_low.min(point);
+        world_high = world_high.max(point);
+    }
+    let magnitude = warp.bound(world_low.to_array(), world_high.to_array());
     let pad = [0, 1, 2].map(|axis| {
         let row = inverse.row(axis);
         magnitude * (row.x.abs() + row.y.abs() + row.z.abs()) + 1.0

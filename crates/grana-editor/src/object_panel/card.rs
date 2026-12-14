@@ -256,6 +256,25 @@ pub(super) fn object_menu<'a>(
             Message::Command(Command::DuplicateObject(id)),
         ));
     }
+    if authoring && kind == ObjectKind::Spots && set.detected() > 0 {
+        for entry in grana_plugin_host::Registry::installed()
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.capabilities().transform)
+        {
+            rows.push(action_row(
+                ctx,
+                &format!("object.{}.menu.transform.{}", id.raw(), entry.name()),
+                Icon::Layers,
+                &grana_i18n::object::transform_with(language, entry.name()),
+                Message::Command(Command::ApplyPluginTransform {
+                    set: id,
+                    pinned: entry.pinned(),
+                    params: Vec::new(),
+                }),
+            ));
+        }
+    }
     if authoring && set.detected() > 0 {
         rows.push(action_row(
             ctx,

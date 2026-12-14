@@ -128,6 +128,16 @@ impl Session {
                 self.add_boolean_channel(operator, channels);
             }
             Command::AddBleachChannel { source } => self.add_bleach_channel(source),
+            Command::AddPluginChannel {
+                source,
+                pinned,
+                params,
+            } => self.add_plugin_channel(source, pinned, params),
+            Command::ApplyPluginTransform {
+                set,
+                pinned,
+                params,
+            } => self.apply_plugin_transform(set, pinned, params),
             Command::UnmixChannels { dyes } => self.add_unmixed_channels(dyes),
             Command::SetSmoothChannel { channel, sigma } => {
                 self.set_smooth_channel(channel, sigma);
@@ -819,6 +829,9 @@ impl Session {
                     self.measure.set_target(target, scene);
                 }
             }
+            Command::SetMeasurePlugin(plugin) => {
+                self.measure.set_plugin(plugin);
+            }
             Command::TrainClassifier { set, features } => self.train_classifier(set, features),
             Command::ClearClassifier(set) => {
                 if let Some(scene) = self.scene.as_mut() {
@@ -833,6 +846,9 @@ impl Session {
             Command::SetMeasureGroup(group) => {
                 if let Some(scene) = self.scene.as_mut() {
                     self.measure.set_group(group, scene);
+                }
+                if group != grana_measure::Group::Object {
+                    self.measure.set_plugin(None);
                 }
             }
             Command::SetMeasureAggregate(aggregate) => {

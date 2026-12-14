@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use grana_plugin_api::{Digest, Failure, Manifest, ManifestError, Pinned, Runtime};
+use grana_plugin_api::{Capabilities, Digest, Failure, Manifest, ManifestError, Pinned, Runtime};
 
 use crate::host::{HostError, Plugin};
 
@@ -11,6 +11,37 @@ const DIRECTORY: &str = "plugins";
 #[derive(Default)]
 pub struct Registry {
     plugins: BTreeMap<String, Arc<Plugin>>,
+    failure: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    name: String,
+    version: u32,
+    digest: Digest,
+    capabilities: Capabilities,
+}
+
+impl Entry {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    pub fn digest(&self) -> Digest {
+        self.digest
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities
+    }
+
+    pub fn pinned(&self) -> Pinned {
+        Pinned::new(self.name.clone(), self.digest)
+    }
 }
 
 impl Registry {
@@ -55,7 +86,10 @@ impl Registry {
             }
             plugins.insert(name, Arc::new(Plugin::new(parsed, bytes)));
         }
-        Ok(Self { plugins })
+        Ok(Self {
+            plugins,
+            failure: None,
+        })
     }
 
     pub fn register(&mut self, manifest: Manifest, bytes: Vec<u8>) {
@@ -85,8 +119,34 @@ impl Registry {
         self.plugins.keys().map(String::as_str).collect()
     }
 
+    pub fn entries(&self) -> Vec<Entry> {
+        self.plugins
+            .values()
+            .map(|plugin| {
+                let manifest = plugin.manifest();
+                Entry {
+                    name: manifest.name.clone(),
+                    version: manifest.version,
+                    digest: plugin.digest(),
+                    capabilities: manifest.capabilities,
+                }
+            })
+            .collect()
+    }
+
     pub fn digest(&self, name: &str) -> Option<Digest> {
         self.plugins.get(name).map(|plugin| plugin.digest())
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
+    fn stopped(detail: String) -> Self {
+        Self {
+            plugins: BTreeMap::new(),
+            failure: Some(detail),
+        }
     }
 
     pub fn installed() -> &'static Arc<Registry> {
@@ -100,7 +160,7 @@ impl Registry {
                 Ok(registry) => Arc::new(registry),
                 Err(error) => {
                     grana_log::error!(target: "grana::plugin", %error, "the plugin registry stopped");
-                    Arc::new(Registry::default())
+                    Arc::new(Registry::stopped(error.to_string()))
                 }
             }
         })
@@ -155,11 +215,71 @@ impl Runtime for Registry {
 #[cfg(test)]
 mod tests {
     use super::Registry;
+    use grana_plugin_api::{Capabilities, Digest, Limits, Manifest};
 
     #[test]
     fn a_directory_without_a_registry_holds_no_plugin() {
         let directory = std::env::temp_dir().join("grana-plugin-registry-empty");
         let registry = Registry::load_dir(&directory).expect("a missing directory is empty");
         assert!(registry.is_empty());
+    }
+
+    #[test]
+    fn the_registry_lists_every_plugin_with_its_capabilities_and_pin() {
+        let mut registry = Registry::default();
+        registry.register(
+            Manifest {
+                name: "alpha".to_string(),
+                version: 2,
+                wasm: "alpha.wasm".to_string(),
+                limits: Limits {
+                    fuel: 1_000,
+                    memory_bytes: 1 << 20,
+                },
+                capabilities: Capabilities {
+                    channel: true,
+                    transform: false,
+                    measure: true,
+                },
+            },
+            b"alpha module".to_vec(),
+        );
+        registry.register(
+            Manifest {
+                name: "beta".to_string(),
+                version: 1,
+                wasm: "beta.wasm".to_string(),
+                limits: Limits {
+                    fuel: 1_000,
+                    memory_bytes: 1 << 20,
+                },
+                capabilities: Capabilities {
+                    channel: false,
+                    transform: true,
+                    measure: false,
+                },
+            },
+            b"beta module".to_vec(),
+        );
+        let entries = registry.entries();
+        assert_eq!(entries.len(), 2);
+        let alpha = &entries[0];
+        assert_eq!(alpha.name(), "alpha");
+        assert_eq!(alpha.version(), 2);
+        assert!(alpha.capabilities().channel);
+        assert!(alpha.capabilities().measure);
+        assert!(!alpha.capabilities().transform);
+        assert_eq!(alpha.pinned().name(), "alpha");
+        assert_eq!(alpha.pinned().digest(), Digest::of(b"alpha module"));
+        assert!(entries[1].capabilities().transform);
+        assert!(!entries[1].capabilities().channel);
+    }
+
+    #[test]
+    fn a_stopped_registry_keeps_its_failure() {
+        let registry = Registry::stopped("the manifest is not valid".to_string());
+        assert!(registry.is_empty());
+        assert_eq!(registry.failure(), Some("the manifest is not valid"));
+        assert_eq!(Registry::default().failure(), None);
     }
 }

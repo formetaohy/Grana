@@ -7,7 +7,7 @@ use grana_object::{
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
@@ -21,7 +21,7 @@ const EMPTY: u8 = 0;
 const TRACED: u8 = 1;
 const LABEL_BYTES: usize = size_of::<u32>();
 const STATISTICS_BYTES: usize = 110;
-const SAMPLE_BYTES: usize = 40;
+const SAMPLE_BYTES: usize = 80;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Key {
@@ -395,8 +395,40 @@ fn sample_statistics(bytes: &[u8]) -> Option<SampleStatistics> {
     {
         return None;
     }
-    Some(SampleStatistics::new(
-        mean, minimum, maximum, deviation, sum,
+    let shape = |at: usize| {
+        let value = read_f64(bytes, at);
+        if value.is_nan() {
+            Some(None)
+        } else if value.is_finite() {
+            Some(Some(value))
+        } else {
+            None
+        }
+    };
+    let skewness = shape(40)?;
+    let kurtosis = shape(48)?;
+    let lower_quartile = shape(56)?;
+    let median = shape(64)?;
+    let upper_quartile = shape(72)?;
+    let ordered =
+        |low: Option<f64>, high: Option<f64>| low.zip(high).is_none_or(|(held, next)| held <= next);
+    if ![lower_quartile, median, upper_quartile]
+        .into_iter()
+        .flatten()
+        .all(|value| minimum <= value && value <= maximum)
+        || !ordered(lower_quartile, median)
+        || !ordered(median, upper_quartile)
+        || !ordered(lower_quartile, upper_quartile)
+    {
+        return None;
+    }
+    Some(SampleStatistics::measured(
+        mean,
+        minimum,
+        maximum,
+        deviation,
+        sum,
+        grana_object::SampleShape::new(lower_quartile, median, upper_quartile, skewness, kurtosis),
     ))
 }
 
@@ -406,10 +438,15 @@ fn write_sample(payload: &mut Vec<u8>, sample: SampleStatistics) {
         sample.minimum(),
         sample.maximum(),
         sample.deviation(),
+        sample.sum(),
+        sample.skewness().unwrap_or(f64::NAN),
+        sample.kurtosis().unwrap_or(f64::NAN),
+        sample.lower_quartile().unwrap_or(f64::NAN),
+        sample.median().unwrap_or(f64::NAN),
+        sample.upper_quartile().unwrap_or(f64::NAN),
     ] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
-    payload.extend_from_slice(&sample.sum().to_le_bytes());
 }
 
 fn write_statistics(payload: &mut Vec<u8>, statistics: SurfaceStatistics) {

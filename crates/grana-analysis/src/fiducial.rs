@@ -71,11 +71,12 @@ pub fn fiducial_registration(
         })
         .collect::<Vec<_>>();
     let trimmed = trim(&mut samples, lattice, scale);
-    let warp =
+    let warp = rigid_warp(&samples, scale).unwrap_or_else(|| {
         drift::deform(&samples, lattice, scale, drift::Smoothing::EXACT).unwrap_or_else(|| {
             let mean = drift::mean(&samples).expect("the kept pairs carry a displacement");
             Warp::shift(mean)
-        });
+        })
+    });
     let residual = samples
         .iter()
         .map(|sample| {
@@ -89,6 +90,28 @@ pub fn fiducial_registration(
         pairs: trimmed,
         residual: residual.sqrt(),
     })
+}
+
+fn rigid_warp(samples: &[Sample], scale: f32) -> Option<Warp> {
+    let moving = samples
+        .iter()
+        .map(|sample| sample.point)
+        .collect::<Vec<_>>();
+    let target = samples
+        .iter()
+        .map(|sample| [0, 1, 2].map(|axis| sample.point[axis] - sample.shift[axis]))
+        .collect::<Vec<_>>();
+    let warp = Warp::rigid_fit(&target, &moving)?;
+    let residual = samples
+        .iter()
+        .zip(&target)
+        .map(|(sample, point)| {
+            let offset = [0, 1, 2].map(|axis| sample.shift[axis] - warp.sample(*point)[axis]);
+            offset.iter().map(|value| value * value).sum::<f32>()
+        })
+        .sum::<f32>()
+        / samples.len() as f32;
+    (residual.sqrt() <= scale).then_some(warp)
 }
 
 fn bounds(reference: &[[f32; 3]], moving: &[[f32; 3]]) -> Result<([f32; 3], [f32; 3]), Fault> {
@@ -377,4 +400,89 @@ fn median_of(values: &[f32]) -> f32 {
     let mut sorted = values.to_vec();
     sorted.sort_by(f32::total_cmp);
     sorted[sorted.len() / 2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fiducial_registration;
+
+    fn cloud() -> Vec<[f32; 3]> {
+        let mut points = Vec::new();
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32
+        };
+        for _ in 0..60 {
+            points.push([next() * 12.0, next() * 12.0, next() * 12.0]);
+        }
+        points
+    }
+
+    fn rotated(points: &[[f32; 3]]) -> Vec<[f32; 3]> {
+        let radians = 5.0f32.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        points
+            .iter()
+            .map(|point| {
+                let x = point[0] - 6.0;
+                let y = point[1] - 6.0;
+                [
+                    cos * x - sin * y + 6.0 + 2.0,
+                    sin * x + cos * y + 6.0 - 1.0,
+                    point[2] + 1.0,
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rotated_bead_cloud_registers_as_a_rigid_warp() {
+        let reference = cloud();
+        let moving = rotated(&reference);
+        let registered = fiducial_registration(&reference, &moving, 0.1)
+            .expect("the rotated cloud pairs and registers");
+        assert!(
+            registered.warp().affine_parts().is_some(),
+            "a rigid bead motion registers as an affine warp: warp={:?} pairs={} residual={}",
+            registered.warp(),
+            registered.pairs(),
+            registered.residual()
+        );
+        for point in &reference {
+            let placed = registered.warp().placed(*point);
+            let nearest = moving
+                .iter()
+                .map(|candidate| {
+                    [0, 1, 2]
+                        .map(|axis| placed[axis] - candidate[axis])
+                        .iter()
+                        .map(|value| value * value)
+                        .sum::<f32>()
+                })
+                .fold(f32::INFINITY, f32::min)
+                .sqrt();
+            assert!(
+                nearest < 0.1,
+                "the placed bead lands on a reference bead: {nearest}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sheared_bead_cloud_does_not_register_as_rigid() {
+        let reference = cloud();
+        let moving = reference
+            .iter()
+            .map(|point| [point[0] + 0.08 * point[1], point[1], point[2]])
+            .collect::<Vec<_>>();
+        let registered =
+            fiducial_registration(&reference, &moving, 0.1).expect("the sheared cloud pairs");
+        assert!(
+            registered.warp().affine_parts().is_none(),
+            "a shear is not a rigid motion"
+        );
+    }
 }

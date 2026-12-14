@@ -315,7 +315,7 @@ impl FilamentScan {
         let intensities = IntensityTable::new(
             self.channels.count(),
             accumulators
-                .into_iter()
+                .iter()
                 .map(SampleAccumulator::statistics)
                 .collect(),
         );

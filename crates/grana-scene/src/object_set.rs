@@ -2830,9 +2830,11 @@ impl ObjectSet {
             changed = true;
             let rebase = |point: [f32; 3]| displaced(from, to, point);
             let reframe = match (from.field_grid(), to.field_grid()) {
-                (None, None) => Reframe::Shift(
-                    [0, 1, 2].map(|axis| from.translation()[axis] - to.translation()[axis]),
-                ),
+                (None, None) if from.affine_parts().is_none() && to.affine_parts().is_none() => {
+                    Reframe::Shift(
+                        [0, 1, 2].map(|axis| from.translation()[axis] - to.translation()[axis]),
+                    )
+                }
                 _ => Reframe::Warp(&rebase),
             };
             rebased_seed.push((time, from.clone(), to.clone()));
@@ -2868,9 +2870,11 @@ impl ObjectSet {
         for (time, from, to) in &rebased_seed {
             let rebase = |point: [f32; 3]| displaced(from, to, point);
             let reframe = match (from.field_grid(), to.field_grid()) {
-                (None, None) => Reframe::Shift(
-                    [0, 1, 2].map(|axis| from.translation()[axis] - to.translation()[axis]),
-                ),
+                (None, None) if from.affine_parts().is_none() && to.affine_parts().is_none() => {
+                    Reframe::Shift(
+                        [0, 1, 2].map(|axis| from.translation()[axis] - to.translation()[axis]),
+                    )
+                }
                 _ => Reframe::Warp(&rebase),
             };
             self.curation = Arc::new(self.curation.rebased(&reframe, *time as u32));

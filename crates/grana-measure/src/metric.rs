@@ -12,15 +12,25 @@ pub enum Statistic {
     Minimum,
     Maximum,
     Deviation,
+    Median,
+    LowerQuartile,
+    UpperQuartile,
+    Skewness,
+    Kurtosis,
 }
 
 impl Statistic {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 10] = [
         Self::Mean,
         Self::Sum,
         Self::Minimum,
         Self::Maximum,
         Self::Deviation,
+        Self::Median,
+        Self::LowerQuartile,
+        Self::UpperQuartile,
+        Self::Skewness,
+        Self::Kurtosis,
     ];
 
     pub fn index(self) -> u8 {
@@ -30,6 +40,11 @@ impl Statistic {
             Self::Minimum => 2,
             Self::Maximum => 3,
             Self::Deviation => 4,
+            Self::Median => 5,
+            Self::LowerQuartile => 6,
+            Self::UpperQuartile => 7,
+            Self::Skewness => 8,
+            Self::Kurtosis => 9,
         }
     }
 
@@ -44,6 +59,11 @@ impl Statistic {
             Self::Minimum => "minimum",
             Self::Maximum => "maximum",
             Self::Deviation => "deviation",
+            Self::Median => "median",
+            Self::LowerQuartile => "lower quartile",
+            Self::UpperQuartile => "upper quartile",
+            Self::Skewness => "skewness",
+            Self::Kurtosis => "kurtosis",
         }
     }
 
@@ -54,6 +74,11 @@ impl Statistic {
             Self::Minimum => "min",
             Self::Maximum => "max",
             Self::Deviation => "std",
+            Self::Median => "median",
+            Self::LowerQuartile => "q1",
+            Self::UpperQuartile => "q3",
+            Self::Skewness => "skew",
+            Self::Kurtosis => "kurtosis",
         }
     }
 
@@ -67,6 +92,11 @@ impl Statistic {
             Self::Minimum => statistics.minimum(),
             Self::Maximum => statistics.maximum(),
             Self::Deviation => statistics.deviation(),
+            Self::Median => statistics.median().unwrap_or(f64::NAN),
+            Self::LowerQuartile => statistics.lower_quartile().unwrap_or(f64::NAN),
+            Self::UpperQuartile => statistics.upper_quartile().unwrap_or(f64::NAN),
+            Self::Skewness => statistics.skewness().unwrap_or(f64::NAN),
+            Self::Kurtosis => statistics.kurtosis().unwrap_or(f64::NAN),
         }
     }
 }

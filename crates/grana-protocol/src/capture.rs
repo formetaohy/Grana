@@ -1045,6 +1045,9 @@ impl MeasureSpec {
 }
 
 fn warp_spec(warp: &grana_warp::Warp) -> WarpSpec {
+    if let Some((matrix, offset)) = warp.affine_parts() {
+        return WarpSpec::Affine { matrix, offset };
+    }
     match warp.field_grid() {
         Some(grid) => WarpSpec::Field {
             values: grid.values().to_vec(),

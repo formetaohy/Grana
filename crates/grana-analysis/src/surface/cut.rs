@@ -292,7 +292,7 @@ impl<'a> Merged<'a> {
         let equal = self.rank[left as usize] == self.rank[right as usize];
         let loser = self.nodes[right as usize];
         for channel in 0..self.channels {
-            let other = self.accumulators[right as usize * self.channels + channel];
+            let other = self.accumulators[right as usize * self.channels + channel].clone();
             self.accumulators[left as usize * self.channels + channel].merge(&other);
         }
         self.nodes[left as usize].absorb(loser);

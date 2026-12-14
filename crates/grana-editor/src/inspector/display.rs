@@ -619,6 +619,50 @@ pub(super) fn display<'a>(
                 ratio_rows,
             ));
             ops.push(boolean_menu(ctx, scene, index));
+            let registry = grana_plugin_host::Registry::installed();
+            if let Some(failure) = registry.failure() {
+                ops.push(view::weak(
+                    ctx,
+                    &grana_i18n::inspector::plugin_failure(language, failure),
+                ));
+            }
+            let channel_plugins = registry
+                .entries()
+                .into_iter()
+                .filter(|entry| entry.capabilities().channel)
+                .collect::<Vec<_>>();
+            if !channel_plugins.is_empty() {
+                ops.push(
+                    view::button_with(
+                        ctx,
+                        grana_i18n::inspector::plugins(language),
+                        Role::SurfaceHigh,
+                        Length::Fill,
+                    )
+                    .named("display.plugin")
+                    .press(Message::Noop),
+                );
+                let mut plugin_rows = Vec::new();
+                for entry in &channel_plugins {
+                    plugin_rows.push(view::menu_row(
+                        ctx,
+                        &format!("display.plugin.{}", entry.name()),
+                        entry.name(),
+                        false,
+                        Some(Message::Command(Command::AddPluginChannel {
+                            source: index,
+                            pinned: entry.pinned(),
+                            params: Vec::new(),
+                        })),
+                    ));
+                }
+                ops.push(view::menu(
+                    ctx,
+                    Key::new("display.plugin"),
+                    220.0,
+                    plugin_rows,
+                ));
+            }
             if derived.is_none() {
                 let depth = scene.dataset.world_size().z * 0.5;
                 let psf_key = Key::new("display.psf");

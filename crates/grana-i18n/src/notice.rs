@@ -139,6 +139,7 @@ pub enum Notice {
     CellsGrowNucleusObjectSet,
     CellsGrowSurfaceNucleusObject,
     ChannelIntensityRangeNormalize,
+    ChannelIntensityRangePlugin,
     ChannelIntensityRangeSmooth,
     ChannelRegistrationFinishedAfterLocalizations,
     ChannelRegistrationFinishedWhileDocument,
@@ -231,6 +232,9 @@ pub enum Notice {
     CalibratingRestored(String),
     SmoothedChannel(String, String),
     BackgroundChannel(String, String),
+    PluginChannel(String, String, String),
+    PluginChannelMissing,
+    PluginTransformed(String, String),
     CalibratingRatio(String),
     CalibratingLinear(String),
     BooleanChannel(String),
@@ -923,6 +927,10 @@ impl Notice {
                 true => "the channel has no intensity range to smooth".to_string(),
                 false => "该通道没有可平滑的强度范围".to_string(),
             },
+            Self::ChannelIntensityRangePlugin => match english {
+                true => "the channel has no intensity range for the plugin".to_string(),
+                false => "该通道没有可交给插件的强度范围".to_string(),
+            },
             Self::ChannelRegistrationFinishedAfterLocalizations => match english {
                 true => "the channel registration finished after the localizations or channels it aligned changed, so its result was discarded".to_string(),
                 false => "通道配准完成时，它对齐的定位点或通道已变化，结果被丢弃".to_string(),
@@ -1258,6 +1266,18 @@ impl Notice {
             Self::BackgroundChannel(name, source) => match english {
                 true => format!("background channel {name} removes the background of {source}"),
                 false => format!("背景通道 {name} 去除 {source} 的背景"),
+            },
+            Self::PluginChannel(name, source, plugin) => match english {
+                true => format!("plugin channel {name} processes {source} with {plugin}"),
+                false => format!("插件通道 {name} 用 {plugin} 处理 {source}"),
+            },
+            Self::PluginChannelMissing => match english {
+                true => "the channel the plugin processes is missing".to_string(),
+                false => "待处理的通道不存在".to_string(),
+            },
+            Self::PluginTransformed(name, plugin) => match english {
+                true => format!("object set {name} is transformed by {plugin}"),
+                false => format!("对象集 {name} 由插件 {plugin} 变换"),
             },
             Self::CalibratingRatio(name) => match english {
                 true => format!("calibrating ratio channel {name}"),

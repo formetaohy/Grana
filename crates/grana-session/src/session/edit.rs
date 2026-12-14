@@ -498,13 +498,12 @@ impl Session {
         Ok(())
     }
 
-    pub(super) fn transform_frames(
-        &mut self,
-        set: ObjectSetId,
+    fn moved_spots(
+        &self,
         source: ObjectSetId,
         pinned: &grana_plugin_api::Pinned,
         params: &[f32],
-    ) -> Result<(), Fault> {
+    ) -> Result<Vec<grana_plugin_api::SpotData>, Fault> {
         let spots = {
             let Some(scene) = self.scene.as_ref() else {
                 return Err(Fault::DatasetNotOpen);
@@ -513,9 +512,19 @@ impl Session {
         };
         let runtime = grana_plugin_api::installed()
             .ok_or_else(|| Fault::external("the plugin runtime is not installed".to_string()))?;
-        let moved = runtime
+        runtime
             .transform(pinned, &spots, params)
-            .map_err(|error| Fault::external(error.to_string()))?;
+            .map_err(|error| Fault::external(error.to_string()))
+    }
+
+    pub(super) fn transform_frames(
+        &mut self,
+        set: ObjectSetId,
+        source: ObjectSetId,
+        pinned: &grana_plugin_api::Pinned,
+        params: &[f32],
+    ) -> Result<(), Fault> {
+        let moved = self.moved_spots(source, pinned, params)?;
         let Some(scene) = self.scene.as_mut() else {
             return Err(Fault::DatasetNotOpen);
         };
@@ -523,6 +532,77 @@ impl Session {
         scene.apply_curation(set)?;
         scene.clear_tracks(set);
         Ok(())
+    }
+
+    pub(super) fn apply_plugin_transform(
+        &mut self,
+        set: ObjectSetId,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    ) {
+        if self.recipe.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let subject = self.object_name(set);
+        let moved = match self.moved_spots(set, &pinned, &params) {
+            Ok(moved) => moved,
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    subject,
+                    Notice::fault(detail),
+                )));
+                return;
+            }
+        };
+        let derived = {
+            let Some(scene) = self.scene.as_mut() else {
+                return;
+            };
+            match scene.transformed_object(set, "transformed", pinned.clone(), params) {
+                Ok(Some(derived)) => derived,
+                Ok(None) => {
+                    self.notices.say(Message::error(Notice::ObjectSetBeDerived));
+                    return;
+                }
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        subject,
+                        Notice::fault(detail),
+                    )));
+                    return;
+                }
+            }
+        };
+        let applied = {
+            let Some(scene) = self.scene.as_mut() else {
+                return;
+            };
+            scene
+                .apply_transform(derived, &moved)
+                .and_then(|_| scene.apply_curation(derived).map(|_| ()))
+        };
+        if let Err(detail) = applied {
+            self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                subject,
+                Notice::fault(detail),
+            )));
+            return;
+        }
+        if let Some(scene) = self.scene.as_mut() {
+            scene.clear_tracks(derived);
+        }
+        self.defer_relations(derived);
+        self.resume_relations(derived);
+        self.start_tracks(derived);
+        let name = self.object_name(derived);
+        self.notices.say(Message::info(Notice::PluginTransformed(
+            name,
+            pinned.name().to_string(),
+        )));
     }
 
     pub(super) fn copy_frames(
@@ -1404,5 +1484,82 @@ mod tests {
             ),
             _ => panic!("a merged paint keeps its rollback kind"),
         }
+    }
+
+    #[test]
+    fn a_plugin_transform_derives_a_transformed_set() {
+        use std::sync::{Arc, Once};
+
+        crate::test_ledger();
+        static RUNTIME: Once = Once::new();
+        RUNTIME.call_once(|| {
+            let mut registry = grana_plugin_host::Registry::default();
+            registry.register(
+                grana_plugin_reference::reference_manifest(),
+                grana_plugin_reference::reference_wasm().to_vec(),
+            );
+            let _ = grana_plugin_api::install(Arc::new(registry));
+        });
+        let pyramid = grana_volume::Pyramid::new(
+            vec![grana_volume::Level::new(
+                grana_volume::Extent::new(16, 16, 4),
+                grana_volume::Spacing::new(1.0, 1.0, 1.0),
+            )],
+            1,
+            vec![grana_volume::ChannelInfo::declared(
+                "channel",
+                [1.0, 0.0, 0.0],
+                grana_volume::Intensity::new(0.0, 255.0),
+                grana_volume::VoxelFormat::U8,
+            )],
+            1,
+            1.0,
+            grana_volume::Calibration::Uncalibrated,
+        );
+        let mut scene = Scene::new(grana_scene::Dataset::synthetic("fixture", pyramid));
+        let source = scene.add_object(grana_scene::ObjectKind::Spots, 0);
+        let spots = grana_object::SpotSet::new(
+            0,
+            grana_object::ObjectIds::new([
+                grana_object::ObjectId::new(1),
+                grana_object::ObjectId::new(2),
+            ]),
+            vec![
+                grana_object::Spot::new([1.0, 1.0, 1.0], 2.0, 0.9),
+                grana_object::Spot::new([5.0, 5.0, 5.0], 1.0, 0.8),
+            ],
+            grana_object::IntensityTable::new(1, vec![None, None]),
+        );
+        scene
+            .objects
+            .install(source, 0, grana_scene::ObjectFrame::Spots(Arc::new(spots)))
+            .expect("the spot frame installs")
+            .expect("the spot set is present");
+        let digest = grana_plugin_api::Digest::of(grana_plugin_reference::reference_wasm());
+        let pinned = grana_plugin_api::Pinned::new("reference", digest);
+        let mut session = Session::new();
+        session.scene = Some(scene);
+        session.apply_plugin_transform(source, pinned, vec![1.0, 0.0, 0.0, 1.5, 2.0]);
+        let scene = session.scene().expect("the scene is open");
+        let transformed = scene
+            .objects
+            .iter()
+            .find(|candidate| candidate.provenance().transformed().is_some())
+            .expect("the transform derives a set");
+        let (recorded_source, recorded_pinned, _) = transformed
+            .provenance()
+            .transformed()
+            .expect("the set pins its plugin");
+        assert_eq!(recorded_source, source);
+        assert_eq!(recorded_pinned.digest(), digest);
+        let frame = transformed
+            .frame_shared(0)
+            .expect("the frame reads")
+            .expect("one frame");
+        let grana_scene::ObjectFrame::Spots(spots) = frame.as_ref() else {
+            panic!("the transformed frame holds spots");
+        };
+        assert_eq!(spots.len(), 1, "the small spot is dropped by the threshold");
+        assert_eq!(spots.spots()[0].center(), [2.0, 1.0, 1.0]);
     }
 }

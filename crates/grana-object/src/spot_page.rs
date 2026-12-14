@@ -8,7 +8,8 @@ use crate::{IntensityTable, ObjectId, ObjectIds, SampleStatistics, Spot, SpotSet
 
 const RECORD_BYTES: usize = 32;
 const ID_BYTES: usize = 4;
-const STATISTICS_BYTES: usize = 40;
+const STATISTICS_BYTES: usize = 80;
+const LEGACY_STATISTICS_BYTES: usize = 40;
 const HEADER_BYTES: usize = 12;
 
 pub struct SpotPage {
@@ -68,6 +69,24 @@ impl Payload for SpotPage {
                     cell[16..24].copy_from_slice(&statistics.maximum().to_le_bytes());
                     cell[24..32].copy_from_slice(&statistics.deviation().to_le_bytes());
                     cell[32..40].copy_from_slice(&statistics.sum().to_le_bytes());
+                    cell[40..48]
+                        .copy_from_slice(&statistics.skewness().unwrap_or(f64::NAN).to_le_bytes());
+                    cell[48..56]
+                        .copy_from_slice(&statistics.kurtosis().unwrap_or(f64::NAN).to_le_bytes());
+                    cell[56..64].copy_from_slice(
+                        &statistics
+                            .lower_quartile()
+                            .unwrap_or(f64::NAN)
+                            .to_le_bytes(),
+                    );
+                    cell[64..72]
+                        .copy_from_slice(&statistics.median().unwrap_or(f64::NAN).to_le_bytes());
+                    cell[72..80].copy_from_slice(
+                        &statistics
+                            .upper_quartile()
+                            .unwrap_or(f64::NAN)
+                            .to_le_bytes(),
+                    );
                 }
                 None => {
                     cell = [0u8; STATISTICS_BYTES];
@@ -113,8 +132,13 @@ impl Decode for SpotPage {
         let mut table = Vec::with_capacity(sections.count * sections.channels);
         for _ in 0..sections.count * sections.channels {
             let mut cell = [0u8; STATISTICS_BYTES];
-            source.read_exact(&mut cell).ok()?;
-            table.push(statistics_cell(&cell)?);
+            let size = if sections.legacy {
+                LEGACY_STATISTICS_BYTES
+            } else {
+                STATISTICS_BYTES
+            };
+            source.read_exact(&mut cell[..size]).ok()?;
+            table.push(statistics_cell(&cell[..size], sections.legacy)?);
         }
         Some(Self::new(Arc::new(SpotSet::new(
             sections.level,
@@ -141,8 +165,15 @@ impl Decode for SpotPage {
             }
         }
         let mut cell = [0u8; STATISTICS_BYTES];
+        let size = if sections.legacy {
+            LEGACY_STATISTICS_BYTES
+        } else {
+            STATISTICS_BYTES
+        };
         for _ in 0..sections.count * sections.channels {
-            if source.read_exact(&mut cell).is_err() || statistics_cell(&cell).is_none() {
+            if source.read_exact(&mut cell[..size]).is_err()
+                || statistics_cell(&cell[..size], sections.legacy).is_none()
+            {
                 return false;
             }
         }
@@ -169,12 +200,19 @@ impl SpotPage {
         let channels =
             u32::from_le_bytes(header[8..12].try_into().expect("a header word is aligned"))
                 as usize;
+        let legacy =
+            checked_encoded_bytes_with(count, channels, LEGACY_STATISTICS_BYTES) == Some(length);
         if channels == 0
-            || checked_encoded_bytes(count, channels) != Some(length)
+            || (!legacy && checked_encoded_bytes(count, channels) != Some(length))
             || count != keep.len()
         {
             return None;
         }
+        let statistics_bytes = if legacy {
+            LEGACY_STATISTICS_BYTES
+        } else {
+            STATISTICS_BYTES
+        };
         let kept = keep.iter().filter(|kept| **kept).count();
         let mut head = [0u8; HEADER_BYTES];
         head[0..4].copy_from_slice(&level.to_le_bytes());
@@ -188,7 +226,7 @@ impl SpotPage {
         if !stream_records(source, sink, keep, &mut anchors) {
             return None;
         }
-        if !stream_runs(source, sink, keep, STATISTICS_BYTES * channels) {
+        if !stream_runs(source, sink, keep, statistics_bytes * channels) {
             return None;
         }
         Some(anchors)
@@ -283,6 +321,7 @@ struct Sections {
     level: usize,
     count: usize,
     channels: usize,
+    legacy: bool,
 }
 
 impl Sections {
@@ -292,13 +331,19 @@ impl Sections {
         let level = u32::from_le_bytes(header[0..4].try_into().ok()?) as usize;
         let count = u32::from_le_bytes(header[4..8].try_into().ok()?) as usize;
         let channels = u32::from_le_bytes(header[8..12].try_into().ok()?) as usize;
-        if channels == 0 || checked_encoded_bytes(count, channels)? != length {
+        if channels == 0 {
+            return None;
+        }
+        let legacy =
+            checked_encoded_bytes_with(count, channels, LEGACY_STATISTICS_BYTES) == Some(length);
+        if !legacy && checked_encoded_bytes(count, channels)? != length {
             return None;
         }
         Some(Self {
             level,
             count,
             channels,
+            legacy,
         })
     }
 
@@ -336,8 +381,13 @@ fn spot_record(bytes: &[u8]) -> Option<Spot> {
     Some(Spot::grouped(center, sigma, quality, group))
 }
 
-fn statistics_cell(bytes: &[u8]) -> Option<Option<SampleStatistics>> {
-    let cell = bytes.get(..STATISTICS_BYTES)?;
+fn statistics_cell(bytes: &[u8], legacy: bool) -> Option<Option<SampleStatistics>> {
+    let size = if legacy {
+        LEGACY_STATISTICS_BYTES
+    } else {
+        STATISTICS_BYTES
+    };
+    let cell = bytes.get(..size)?;
     let read = |at: usize| {
         f64::from_le_bytes(
             cell[at..at + 8]
@@ -350,8 +400,25 @@ fn statistics_cell(bytes: &[u8]) -> Option<Option<SampleStatistics>> {
     let maximum = read(16);
     let deviation = read(24);
     let sum = read(32);
+    let raw = [40, 48, 56, 64, 72].map(|at| if legacy { 0.0 } else { read(at) });
+    if !legacy && raw.iter().any(|value| value.is_infinite()) {
+        return None;
+    }
+    let present = |value: f64| (!value.is_nan()).then_some(value);
+    let (skewness, kurtosis, lower_quartile, median, upper_quartile) = if legacy {
+        (None, None, None, None, None)
+    } else {
+        (
+            present(raw[0]),
+            present(raw[1]),
+            present(raw[2]),
+            present(raw[3]),
+            present(raw[4]),
+        )
+    };
     if mean.is_nan() {
-        if minimum != 0.0 || maximum != 0.0 || deviation != 0.0 || sum != 0.0 {
+        let shape_absent = legacy || raw.iter().all(|value| *value == 0.0);
+        if minimum != 0.0 || maximum != 0.0 || deviation != 0.0 || sum != 0.0 || !shape_absent {
             return None;
         }
         return Some(None);
@@ -366,8 +433,33 @@ fn statistics_cell(bytes: &[u8]) -> Option<Option<SampleStatistics>> {
     {
         return None;
     }
-    Some(Some(SampleStatistics::new(
-        mean, minimum, maximum, deviation, sum,
+    for value in [skewness, kurtosis, lower_quartile, median, upper_quartile]
+        .into_iter()
+        .flatten()
+    {
+        if !value.is_finite() {
+            return None;
+        }
+    }
+    let ordered =
+        |low: Option<f64>, high: Option<f64>| low.zip(high).is_none_or(|(held, next)| held <= next);
+    if ![lower_quartile, median, upper_quartile]
+        .into_iter()
+        .flatten()
+        .all(|value| minimum <= value && value <= maximum)
+        || !ordered(lower_quartile, median)
+        || !ordered(median, upper_quartile)
+        || !ordered(lower_quartile, upper_quartile)
+    {
+        return None;
+    }
+    Some(Some(SampleStatistics::measured(
+        mean,
+        minimum,
+        maximum,
+        deviation,
+        sum,
+        crate::SampleShape::new(lower_quartile, median, upper_quartile, skewness, kurtosis),
     )))
 }
 
@@ -376,6 +468,104 @@ fn encoded_bytes(count: usize, channels: usize) -> usize {
 }
 
 fn checked_encoded_bytes(count: usize, channels: usize) -> Option<usize> {
-    let stride = (ID_BYTES + RECORD_BYTES).checked_add(STATISTICS_BYTES.checked_mul(channels)?)?;
+    checked_encoded_bytes_with(count, channels, STATISTICS_BYTES)
+}
+
+fn checked_encoded_bytes_with(
+    count: usize,
+    channels: usize,
+    statistics_bytes: usize,
+) -> Option<usize> {
+    let stride = (ID_BYTES + RECORD_BYTES).checked_add(statistics_bytes.checked_mul(channels)?)?;
     HEADER_BYTES.checked_add(count.checked_mul(stride)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use grana_store::{Decode, Payload};
+
+    use super::SpotPage;
+    use crate::{IntensityTable, ObjectId, ObjectIds, SampleStatistics, Spot, SpotSet};
+
+    fn measured() -> SampleStatistics {
+        SampleStatistics::measured(
+            12.5,
+            0.0,
+            40.0,
+            3.25,
+            500.0,
+            crate::SampleShape::new(Some(6.0), Some(11.0), Some(18.0), Some(0.75), Some(-0.5)),
+        )
+    }
+
+    fn spots() -> SpotSet {
+        SpotSet::new(
+            0,
+            ObjectIds::new([ObjectId::new(1), ObjectId::new(2)]),
+            vec![
+                Spot::new([1.0, 2.0, 3.0], 2.0, 0.9),
+                Spot::new([4.0, 5.0, 6.0], 1.5, 0.8),
+            ],
+            IntensityTable::new(1, vec![Some(measured()), None]),
+        )
+    }
+
+    #[test]
+    fn a_spot_page_round_trips_its_shape_statistics() {
+        let page = SpotPage::new(Arc::new(spots()));
+        let bytes = page.encode();
+        let restored = SpotPage::decode(&bytes).expect("the page decodes");
+        let held = restored
+            .spots()
+            .intensities()
+            .object(0, 0)
+            .expect("measured");
+        assert_eq!(held.median(), Some(11.0));
+        assert_eq!(held.lower_quartile(), Some(6.0));
+        assert_eq!(held.upper_quartile(), Some(18.0));
+        assert_eq!(held.skewness(), Some(0.75));
+        assert_eq!(held.kurtosis(), Some(-0.5));
+        assert_eq!(restored.spots().intensities().object(1, 0), None);
+    }
+
+    #[test]
+    fn a_legacy_spot_page_decodes_without_shape_statistics() {
+        let mut bytes = Vec::new();
+        let mut header = [0u8; 12];
+        header[0..4].copy_from_slice(&0u32.to_le_bytes());
+        header[4..8].copy_from_slice(&2u32.to_le_bytes());
+        header[8..12].copy_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&header);
+        for id in [1u32, 2] {
+            bytes.extend_from_slice(&id.to_le_bytes());
+        }
+        for center in [[1.0f32, 2.0, 3.0], [4.0, 5.0, 6.0]] {
+            for value in center {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [1.0f32, 1.0, 1.0] {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(&0.9f32.to_le_bytes());
+            bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+        }
+        for value in [12.5f64, 0.0, 40.0, 3.25, 500.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut absent = [0u8; 40];
+        absent[0..8].copy_from_slice(&f64::NAN.to_le_bytes());
+        bytes.extend_from_slice(&absent);
+        let restored = SpotPage::decode(&bytes).expect("the legacy page decodes");
+        let held = restored
+            .spots()
+            .intensities()
+            .object(0, 0)
+            .expect("measured");
+        assert_eq!(held.mean(), 12.5);
+        assert_eq!(held.median(), None);
+        assert_eq!(held.skewness(), None);
+        assert_eq!(restored.spots().intensities().object(1, 0), None);
+    }
 }

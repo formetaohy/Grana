@@ -186,6 +186,62 @@ impl Session {
         }
     }
 
+    pub(super) fn add_plugin_channel(
+        &mut self,
+        source: usize,
+        pinned: grana_plugin_api::Pinned,
+        params: Vec<f32>,
+    ) {
+        if self.recipe.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let Some(scene) = self.scene.as_ref() else {
+            return;
+        };
+        let Some(info) = scene.dataset.channels().get(source) else {
+            self.notices
+                .say(Message::error(Notice::PluginChannelMissing));
+            return;
+        };
+        if info.intensity().span() <= 0.0 {
+            self.notices
+                .say(Message::error(Notice::ChannelIntensityRangePlugin));
+            return;
+        }
+        let plugin = pinned.name().to_string();
+        let name = scene.unique_channel_name(&format!("{} · {}", info.name(), plugin));
+        let tint = info.tint();
+        let intensity = if info.intensity().span() > 0.0 {
+            info.intensity()
+        } else {
+            Intensity::new(0.0, 1.0)
+        };
+        let source_name = info.name().to_string();
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        let subject = name.clone();
+        match scene.add_derived(DerivedSpec::processed(
+            source, name, tint, intensity, pinned, params,
+        )) {
+            Ok(channel) => {
+                let name = scene.dataset.channels()[channel].name().to_string();
+                self.relayout_channels();
+                self.notices.say(Message::info(Notice::PluginChannel(
+                    name,
+                    source_name,
+                    plugin,
+                )));
+            }
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                subject,
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
     pub(super) fn add_ratio_channel(&mut self, numerator: usize, denominator: usize) {
         if self.recipe.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
@@ -1171,10 +1227,16 @@ mod tests {
     fn scene(names: &[&str]) -> Scene {
         let channels = names
             .iter()
-            .map(|name| grana_volume::Channel::new(*name, [0.5, 0.5, 0.5], VoxelData::U8(vec![0])))
+            .map(|name| {
+                grana_volume::Channel::new(
+                    *name,
+                    [0.5, 0.5, 0.5],
+                    VoxelData::U8(vec![0, 64, 128, 255]),
+                )
+            })
             .collect();
         let volume = Volume::new(
-            grana_volume::Extent::new(1, 1, 1),
+            grana_volume::Extent::new(4, 1, 1),
             Spacing::new(1.0, 1.0, 1.0),
             channels,
         );
@@ -1461,5 +1523,24 @@ mod tests {
             derived_before + 2,
             "one redo restores the whole batch of unmixed channels"
         );
+    }
+
+    #[test]
+    fn a_plugin_channel_derives_from_the_named_source() {
+        crate::test_ledger();
+        let mut session = Session::new();
+        session.scene = Some(scene(&["chan"]));
+        let pinned = grana_plugin_api::Pinned::new(
+            "reference",
+            grana_plugin_api::Digest::of(b"the reference module"),
+        );
+        session.add_plugin_channel(0, pinned, Vec::new());
+        let scene = session.scene().expect("the scene is open");
+        assert_eq!(scene.derived().len(), 1);
+        assert_eq!(scene.derived()[0].spec().name(), "chan · reference");
+        assert!(matches!(
+            scene.derived()[0].spec().operation(),
+            Operation::Plugin(_)
+        ));
     }
 }

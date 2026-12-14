@@ -2233,7 +2233,51 @@ impl Decode for SampleStatistics {
         if minimum > mean || mean > maximum || deviation < 0.0 || !(sum.is_finite() && sum >= 0.0) {
             return Err(FAULT_VALUE);
         }
-        Ok(Self::new(mean, minimum, maximum, deviation, sum))
+        if !reader.since(118) {
+            return Ok(Self::new(mean, minimum, maximum, deviation, sum));
+        }
+        let shape = |reader: &mut Reader<'_>| -> Result<Option<f64>, &'static str> {
+            let value = reader.f64()?;
+            if value.is_nan() {
+                Ok(None)
+            } else if value.is_finite() {
+                Ok(Some(value))
+            } else {
+                Err(FAULT_VALUE)
+            }
+        };
+        let lower_quartile = shape(reader)?;
+        let median = shape(reader)?;
+        let upper_quartile = shape(reader)?;
+        let skewness = shape(reader)?;
+        let kurtosis = shape(reader)?;
+        let ordered = |low: Option<f64>, high: Option<f64>| {
+            low.zip(high).is_none_or(|(held, next)| held <= next)
+        };
+        if ![lower_quartile, median, upper_quartile]
+            .into_iter()
+            .flatten()
+            .all(|value| minimum <= value && value <= maximum)
+            || !ordered(lower_quartile, median)
+            || !ordered(median, upper_quartile)
+            || !ordered(lower_quartile, upper_quartile)
+        {
+            return Err(FAULT_VALUE);
+        }
+        Ok(Self::measured(
+            mean,
+            minimum,
+            maximum,
+            deviation,
+            sum,
+            grana_object::SampleShape::new(
+                lower_quartile,
+                median,
+                upper_quartile,
+                skewness,
+                kurtosis,
+            ),
+        ))
     }
 }
 
@@ -2445,6 +2489,17 @@ impl Decode for Warp {
                     values.push(value);
                 }
                 Ok(Self::field(Grid::new(dims, origin, step, values)))
+            }
+            2 => {
+                let mut matrix = [[0f32; 3]; 3];
+                for value in matrix.iter_mut().flatten() {
+                    *value = finite(reader.f32()?)?;
+                }
+                let mut offset = [0f32; 3];
+                for value in &mut offset {
+                    *value = finite(reader.f32()?)?;
+                }
+                Ok(Self::affine(matrix, offset))
             }
             _ => Err(FAULT_TAG),
         }
@@ -2853,4 +2908,76 @@ fn decode_ids(reader: &mut Reader<'_>) -> Result<ObjectIds, &'static str> {
         ids.push(decode_id(reader)?);
     }
     ObjectIds::checked(ids).ok_or(FAULT_VALUE)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use grana_codec::Encoder;
+    use grana_store::SpillStore;
+    use grana_sync::Cancel;
+
+    use super::{Decode, Reader};
+    use crate::codec::Encode;
+
+    fn decode_statistics(bytes: &[u8], schema: u32) -> grana_object::SampleStatistics {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.to_vec());
+        let mut report = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            store,
+            &cancel,
+            &mut report,
+            schema,
+        );
+        grana_object::SampleStatistics::decode(&mut reader).expect("the statistics decode")
+    }
+
+    #[test]
+    fn a_schema_118_statistics_record_round_trips_its_shape() {
+        let held = grana_object::SampleStatistics::measured(
+            12.5,
+            0.0,
+            40.0,
+            3.25,
+            500.0,
+            grana_object::SampleShape::new(
+                Some(6.0),
+                Some(11.0),
+                Some(18.0),
+                Some(0.75),
+                Some(-0.5),
+            ),
+        );
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let restored = decode_statistics(&bytes, 118);
+        assert_eq!(restored.median(), Some(11.0));
+        assert_eq!(restored.lower_quartile(), Some(6.0));
+        assert_eq!(restored.upper_quartile(), Some(18.0));
+        assert_eq!(restored.skewness(), Some(0.75));
+        assert_eq!(restored.kurtosis(), Some(-0.5));
+    }
+
+    #[test]
+    fn a_schema_117_statistics_record_decodes_without_shape() {
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            for value in [12.5f64, 0.0, 40.0, 3.25, 500.0] {
+                writer.f64(value);
+            }
+        }
+        let restored = decode_statistics(&bytes, 117);
+        assert_eq!(restored.mean(), 12.5);
+        assert_eq!(restored.median(), None);
+        assert_eq!(restored.skewness(), None);
+    }
 }

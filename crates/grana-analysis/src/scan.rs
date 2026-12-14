@@ -166,7 +166,7 @@ impl SpotScanner {
         }
         limits.report();
         let intensities = accumulators
-            .into_iter()
+            .iter()
             .map(SampleAccumulator::statistics)
             .collect::<Vec<_>>();
         Ok(Some(SpotSet::new(

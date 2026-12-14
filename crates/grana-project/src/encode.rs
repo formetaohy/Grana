@@ -395,6 +395,12 @@ impl Encode for Warp {
                     writer.f32(*value);
                 }
             }
+            Self::Affine(matrix, offset) => {
+                writer.u8(2);
+                for value in matrix.iter().flatten().chain(offset.iter()) {
+                    writer.f32(*value);
+                }
+            }
             Self::Field(grid) => {
                 writer.u8(1);
                 for value in grid.dims() {
@@ -1445,6 +1451,11 @@ impl Encode for SampleStatistics {
         writer.f64(self.maximum());
         writer.f64(self.deviation());
         writer.f64(self.sum());
+        writer.f64(self.lower_quartile().unwrap_or(f64::NAN));
+        writer.f64(self.median().unwrap_or(f64::NAN));
+        writer.f64(self.upper_quartile().unwrap_or(f64::NAN));
+        writer.f64(self.skewness().unwrap_or(f64::NAN));
+        writer.f64(self.kurtosis().unwrap_or(f64::NAN));
     }
 }
 

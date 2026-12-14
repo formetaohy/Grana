@@ -2,4 +2,4 @@ mod host;
 mod registry;
 
 pub use host::{HostError, MeasureData, Plugin, SpotData};
-pub use registry::Registry;
+pub use registry::{Entry, Registry};

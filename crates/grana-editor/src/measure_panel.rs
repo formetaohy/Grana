@@ -170,6 +170,44 @@ fn toolbar<'a>(
             },
         ));
     }
+    if group == Group::Object {
+        let registry = grana_plugin_host::Registry::installed();
+        let plugins = registry
+            .entries()
+            .into_iter()
+            .filter(|entry| entry.capabilities().measure)
+            .collect::<Vec<_>>();
+        if !plugins.is_empty() {
+            let current = state
+                .measure
+                .plugin()
+                .map(|(pinned, _)| pinned.name().to_string());
+            let selected = current
+                .as_ref()
+                .and_then(|name| plugins.iter().position(|entry| entry.name() == name))
+                .map_or(0, |index| index + 1);
+            let mut labels = vec![grana_i18n::common::none(language).to_string()];
+            labels.extend(plugins.iter().map(|entry| entry.name().to_string()));
+            items.push(field_label(ctx, grana_i18n::measure::plugin(language)));
+            items.push(combo(
+                ctx,
+                "measure.plugin",
+                148.0,
+                selected,
+                &labels,
+                move |index| match index {
+                    0 => Message::Command(Command::SetMeasurePlugin(None)),
+                    _ => match plugins.get(index - 1) {
+                        Some(entry) => Message::Command(Command::SetMeasurePlugin(Some((
+                            entry.pinned(),
+                            Vec::new(),
+                        )))),
+                        None => Message::Noop,
+                    },
+                },
+            ));
+        }
+    }
     if state.measure.table().is_some() && !matches!(group, Group::Track | Group::Molecule) {
         let scope = state.measure.scope();
         let scope_index = Scope::ALL
