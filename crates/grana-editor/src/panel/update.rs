@@ -369,8 +369,8 @@ pub fn apply(
                     crate::fitting::fit_camera(scene, pane.camera_mut(), aspect);
                 }
             }
-            Message::ToggleGallery(gallery) => {
-                panes.set_gallery(gallery);
+            Message::ToggleGallery => {
+                panes.set_gallery(!panes.gallery());
                 workspace.flight = None;
             }
             Message::SetCameraProjection(index) => {

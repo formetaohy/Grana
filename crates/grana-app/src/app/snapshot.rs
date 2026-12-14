@@ -8,6 +8,7 @@ pub struct Snapshot {
     path: PathBuf,
     samples: Option<NonZeroU32>,
     projection: Option<Projection>,
+    gallery: bool,
 }
 
 impl Snapshot {
@@ -16,6 +17,7 @@ impl Snapshot {
             path,
             samples,
             projection,
+            gallery: false,
         }
     }
 
@@ -29,5 +31,14 @@ impl Snapshot {
 
     pub fn projection(&self) -> Option<Projection> {
         self.projection
+    }
+
+    pub fn gallery(&self) -> bool {
+        self.gallery
+    }
+
+    pub fn with_gallery(mut self, gallery: bool) -> Self {
+        self.gallery = gallery;
+        self
     }
 }

@@ -246,18 +246,7 @@ pub(crate) fn pending(
 }
 
 fn project(view_projection: Mat4, point: Vec3, rect: Rect) -> Option<Vec2> {
-    let clip = view_projection * point.extend(1.0);
-    if clip.w <= 1.0e-6 {
-        return None;
-    }
-    let ndc = clip.truncate() / clip.w;
-    if !(-1.2..=1.2).contains(&ndc.x) || !(-1.2..=1.2).contains(&ndc.y) {
-        return None;
-    }
-    let at = Vec2::new(
-        rect.min.x + (ndc.x * 0.5 + 0.5) * rect.width(),
-        rect.min.y + (0.5 - ndc.y * 0.5) * rect.height(),
-    );
+    let at = crate::crosshair::project(view_projection, point, rect)?;
     (at.x >= rect.min.x - MARGIN
         && at.x <= rect.max.x + MARGIN
         && at.y >= rect.min.y - MARGIN

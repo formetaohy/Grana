@@ -324,7 +324,7 @@ fn actions<'a>(
             Role::SurfaceHigh
         },
         grana_i18n::header::gallery(ctx.language()),
-        Message::ToggleGallery(!gallery),
+        Message::ToggleGallery,
     )
     .shaped(Corners::group_horizontal(
         2,

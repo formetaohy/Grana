@@ -172,7 +172,7 @@ impl Panes {
             .map(|(index, _)| index)
     }
 
-    pub(crate) fn assign(&mut self, area: Rect) {
+    pub fn assign(&mut self, area: Rect) {
         let gallery = self.gallery;
         for (index, pane) in self.panes.iter_mut().enumerate() {
             let viewport = match (gallery, index) {

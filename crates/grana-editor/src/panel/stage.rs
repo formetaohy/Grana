@@ -50,6 +50,9 @@ pub(super) fn view<'a>(
         .layer(Layer::Content);
     elements.push(content);
     for (index, pane) in state.panes.iter_active() {
+        if gallery {
+            elements.push(crosshair_view(state, index, pane.stage().viewport()));
+        }
         elements.push(overlay_view(state, layout, index, pane.stage().viewport()));
         if pane.camera().slice().is_none() {
             elements.extend(region_handles(
@@ -67,6 +70,43 @@ pub(super) fn view<'a>(
     elements.extend(viewer_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
     elements
+}
+
+fn crosshair_view<'a>(state: &'a View<'a>, pane: usize, rect: Rect) -> Element<'a, Message> {
+    let camera = state.panes.pane(pane).camera();
+    let key = (
+        pane,
+        edges(rect),
+        camera.digest(),
+        crate::fitting::ortho_slices(state.scene, state.panes),
+    );
+    grana_ui::canvas(Length::Fill, rect.height())
+        .view(key, move |_, painter, _info| {
+            let previous = painter.clip();
+            painter.push_clip(rect, Corners::ZERO);
+            if camera.slice().is_some() {
+                for line in crate::fitting::crosshair_lines(state.scene, state.panes, pane) {
+                    painter.segment(
+                        line.from,
+                        line.to,
+                        1.4,
+                        grana_figure::AXIS_COLORS[line.axis],
+                    );
+                }
+            } else {
+                for (axis, segments) in
+                    crate::fitting::section_frames(state.scene, state.panes, pane)
+                {
+                    for (from, to) in segments {
+                        painter.segment(from, to, 1.2, grana_figure::AXIS_COLORS[axis]);
+                    }
+                }
+            }
+            painter.pop_clip(previous);
+        })
+        .key(Key::index("stage.crosshair", pane))
+        .at(rect)
+        .layer(Layer::Content)
 }
 
 fn pane_chip<'a>(

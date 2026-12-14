@@ -1,7 +1,8 @@
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use grana_display::{Camera, Flight, Slice};
 use grana_scene::{ObjectSetId, Scene};
 
+use crate::panes::Panes;
 use crate::state::Workspace;
 
 const OBJECT_FILL: f32 = 2.4;
@@ -86,6 +87,83 @@ pub(crate) fn slice_position(scene: &Scene, camera: &Camera) -> Option<(usize, u
         index as f32 / last as f32
     };
     Some((slice.axis(), index, frame.count(), at))
+}
+
+pub fn place_slice_at(scene: &Scene, camera: &mut Camera, point: Vec3) {
+    let Some(slice) = camera.slice() else {
+        return;
+    };
+    let level = scene.dataset.pyramid().level(0);
+    let index = level.slice_index(slice.axis(), point.to_array());
+    let center = Vec3::from(level.slice_center(slice.axis(), index));
+    camera.place_slice(center + in_plane(camera.pivot(), center, slice));
+}
+
+pub fn ortho_slices(scene: &Scene, panes: &Panes) -> Vec<(usize, u32)> {
+    panes
+        .iter_active()
+        .filter_map(|(_, pane)| {
+            let slice = pane.camera().slice()?;
+            let canonical = pane.ortho()?;
+            (canonical == slice.axis()).then(|| {
+                let level = scene.dataset.pyramid().level(0);
+                let index = level.slice_index(canonical, pane.camera().pivot().to_array());
+                (canonical, index)
+            })
+        })
+        .collect()
+}
+
+pub fn crosshair_lines(scene: &Scene, panes: &Panes, pane: usize) -> Vec<grana_figure::CrossLine> {
+    let target = panes.pane(pane);
+    let Some(slice) = target.camera().slice() else {
+        return Vec::new();
+    };
+    if target.ortho() != Some(slice.axis()) {
+        return Vec::new();
+    }
+    let rect = target.stage().viewport();
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return Vec::new();
+    }
+    let slices = ortho_slices(scene, panes);
+    let Some(&viewing) = slices.iter().find(|&&(axis, _)| axis == slice.axis()) else {
+        return Vec::new();
+    };
+    let level = scene.dataset.pyramid().level(0);
+    let projection = view_projection(target.camera(), rect, scene);
+    grana_figure::cross_lines(level, viewing, &slices, projection, rect)
+}
+
+fn view_projection(camera: &Camera, rect: grana_ui::Rect, scene: &Scene) -> glam::Mat4 {
+    let world = scene.dataset.world_size();
+    camera.view_projection(rect.width() / rect.height().max(1.0), 0.5 * world.length())
+}
+
+pub fn section_frames(
+    scene: &Scene,
+    panes: &Panes,
+    pane: usize,
+) -> Vec<(usize, Vec<(Vec2, Vec2)>)> {
+    let target = panes.pane(pane);
+    if target.ortho().is_some() {
+        return Vec::new();
+    }
+    let rect = target.stage().viewport();
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return Vec::new();
+    }
+    let level = scene.dataset.pyramid().level(0);
+    let projection = view_projection(target.camera(), rect, scene);
+    ortho_slices(scene, panes)
+        .into_iter()
+        .map(|(axis, index)| {
+            (
+                axis,
+                grana_figure::section_frame(level, axis, index, projection, rect),
+            )
+        })
+        .collect()
 }
 
 fn in_plane(pivot: Vec3, center: Vec3, slice: Slice) -> Vec3 {

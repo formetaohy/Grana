@@ -132,6 +132,7 @@ pub(crate) struct App {
     ime_area: Option<(i32, i32, u32, u32)>,
     pick_toggle: Option<(usize, bool)>,
     mask_path: Vec<[f32; 3]>,
+    crosshair_drag: Option<(usize, u8)>,
     plate: Option<(String, usize)>,
     export: Export,
     resume: Option<Resume>,
@@ -189,6 +190,10 @@ impl App {
         } else {
             Fit::Startup
         };
+        let mut panes = Panes::default();
+        if capture.as_ref().is_some_and(|snapshot| snapshot.gallery()) {
+            panes.set_gallery(true);
+        }
         Self {
             surface: None,
             session,
@@ -205,7 +210,7 @@ impl App {
             requested_dataset: startup.is_some(),
             startup,
             exiting: false,
-            panes: Panes::default(),
+            panes,
             workspace,
             replaced: Revision::ZERO,
             content: Revision::ZERO,
@@ -221,6 +226,7 @@ impl App {
             ime_area: None,
             pick_toggle: None,
             mask_path: Vec::new(),
+            crosshair_drag: None,
             plate: None,
             export: Export::new(),
             resume: None,

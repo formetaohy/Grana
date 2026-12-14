@@ -1,4 +1,5 @@
 mod annotation;
+mod crosshair;
 mod figure;
 mod labels;
 pub mod lineage;
@@ -9,6 +10,7 @@ pub use annotation::{
     Item as AnnotationItem, Part as AnnotationPart, Placed as PlacedAnnotation,
     collect as annotations, pick as pick_annotation, volume as volume_annotations,
 };
+pub use crosshair::{AXIS_COLORS, CrossLine, cross_lines, hit, project, section_frame};
 pub use figure::{Contents, instances, marks};
 pub use labels::{Depth, Label, LabelScratch, Placed as PlacedLabel, labels, volume_labels};
 pub use link::{LinkStroke, link_stroke};

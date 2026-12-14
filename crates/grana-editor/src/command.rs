@@ -42,6 +42,7 @@ pub(crate) enum Action {
     Undo,
     Redo,
     Fit,
+    Gallery,
     Panel(Panel),
     ClosePanel,
 }
@@ -60,6 +61,7 @@ impl Action {
             Self::Undo => Message::Command(Command::Undo),
             Self::Redo => Message::Command(Command::Redo),
             Self::Fit => Message::FitView,
+            Self::Gallery => Message::ToggleGallery,
             Self::Panel(panel) => Message::SetPanel(Some(panel)),
             Self::ClosePanel => Message::SetPanel(None),
         }
@@ -139,6 +141,12 @@ pub(crate) const SPECS: &[Spec] = &[
         symbol: Icon::Fit,
         shortcut: Some(Shortcut::new('f', false)),
         action: Action::Fit,
+    },
+    Spec {
+        id: "view.gallery",
+        symbol: Icon::Grid,
+        shortcut: Some(Shortcut::new('g', false)),
+        action: Action::Gallery,
     },
     Spec {
         id: "panel.close",

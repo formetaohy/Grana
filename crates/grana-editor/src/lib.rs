@@ -33,14 +33,17 @@ pub use grana_ui::widget;
 pub use chart::{comparison_page, page as chart_page};
 pub use chrome::{ChromeView, WindowAction, title_band};
 pub use command::shortcut;
-pub use fitting::{enter_slice, fit_camera, slice_step};
+pub use fitting::{
+    crosshair_lines, enter_slice, fit_camera, ortho_slices, place_slice_at, section_frames,
+    slice_step,
+};
 pub use grana_chart::Page as ChartPage;
 pub use message::{Message, PlotEvent, UpdateAction};
 pub use panel::{Frame, Panel, apply, build};
 pub use panes::{Pane, Panes};
 pub use prompt::{Choice as PromptChoice, Prompt};
 pub use shell::STARTUP_SIZE;
-pub use stage::{GrabDrag, Intent, Interaction, PaintDrag, Stage, ToolDrag};
+pub use stage::{CrossDrag, GrabDrag, Intent, Interaction, PaintDrag, Stage, ToolDrag};
 pub use state::{
     AnnotationTool, CalibrationSheet, Disclosures, ExportTab, MaskBrush, MaskBrushTool, Playback,
     RelationMetric, Settings, SettingsRequest, SettingsTab, StorageView, Update, UpdateFailure,

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 #[global_allocator]
 static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
 
-const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] [--projection <maximum|blend|shading>] | grana --capture <image.png> --view <project|dataset> [--samples <n>] [--projection <maximum|blend|shading>] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] [--projection <maximum|blend|shading>] | grana --session <project|dataset> <script.toml> | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --synthesize <spec.toml> <output.zarr> | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
+const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] [--projection <maximum|blend|shading>] [--gallery] | grana --capture <image.png> --view <project|dataset> [--samples <n>] [--projection <maximum|blend|shading>] [--gallery] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] [--projection <maximum|blend|shading>] | grana --session <project|dataset> <script.toml> | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --synthesize <spec.toml> <output.zarr> | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
 
 fn main() -> ExitCode {
     console();
@@ -156,6 +156,7 @@ fn capture(arguments: &[String]) -> Option<ExitCode> {
     let mut samples = None;
     let mut projection = None;
     let mut viewer = false;
+    let mut gallery = false;
     let mut index = 0;
     while index < arguments.len() {
         match arguments[index].as_str() {
@@ -171,6 +172,10 @@ fn capture(arguments: &[String]) -> Option<ExitCode> {
                 viewer = true;
                 index += 1;
             }
+            "--gallery" => {
+                gallery = true;
+                index += 1;
+            }
             option if option.starts_with("--") => return None,
             value => {
                 match (&path, &startup) {
@@ -182,7 +187,7 @@ fn capture(arguments: &[String]) -> Option<ExitCode> {
             }
         }
     }
-    let snapshot = grana_app::Snapshot::new(path?, samples, projection);
+    let snapshot = grana_app::Snapshot::new(path?, samples, projection).with_gallery(gallery);
     Some(match viewer {
         true => grana_app::viewer(Some(snapshot), startup),
         false => grana_app::gui(Some(snapshot), startup),

@@ -27,10 +27,17 @@ pub struct PaintDrag {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+pub struct CrossDrag {
+    pub position: Vec2,
+    pub finished: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Intent {
     pub tool: Option<AnnotationTool>,
     pub paint: bool,
     pub grabbed: bool,
+    pub crosshair: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -40,6 +47,7 @@ pub struct Interaction {
     pub tool: Option<ToolDrag>,
     pub grab: Option<GrabDrag>,
     pub paint: Option<PaintDrag>,
+    pub cross: Option<CrossDrag>,
     pub slice: Option<i32>,
     pub cancelled: bool,
     pub modifiers: Modifiers,
@@ -52,6 +60,7 @@ enum Drag {
     Tool,
     Grab,
     Paint,
+    Cross,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,6 +168,7 @@ impl Stage {
             tool,
             paint,
             grabbed,
+            crosshair,
         } = intent;
         let mut interaction = Interaction::default();
         let slice = camera.slice().is_some();
@@ -219,6 +229,14 @@ impl Stage {
                         });
                     }
                 }
+                Drag::Cross => {
+                    if self.press.is_some() {
+                        interaction.cross = Some(CrossDrag {
+                            position: pointer,
+                            finished: false,
+                        });
+                    }
+                }
             }
             if let Some(press) = self.press.as_mut()
                 && (pointer - press.cursor).length() > CLICK_SLOP
@@ -244,6 +262,8 @@ impl Stage {
                     Drag::Tool
                 } else if button == Button::Primary && grabbed {
                     Drag::Grab
+                } else if button == Button::Primary && crosshair {
+                    Drag::Cross
                 } else if button == Button::Primary && !slice {
                     Drag::Orbit
                 } else {
@@ -257,6 +277,12 @@ impl Stage {
                 });
                 if drag == Drag::Paint {
                     interaction.paint = Some(PaintDrag {
+                        position: pointer,
+                        finished: false,
+                    });
+                }
+                if drag == Drag::Cross {
+                    interaction.cross = Some(CrossDrag {
                         position: pointer,
                         finished: false,
                     });
@@ -292,6 +318,12 @@ impl Stage {
                     }
                     (Drag::Paint, Some(_)) => {
                         interaction.paint = Some(PaintDrag {
+                            position: pointer,
+                            finished: true,
+                        });
+                    }
+                    (Drag::Cross, Some(_)) => {
+                        interaction.cross = Some(CrossDrag {
                             position: pointer,
                             finished: true,
                         });

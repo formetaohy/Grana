@@ -13,6 +13,7 @@ struct PaneInteraction {
     pane: usize,
     interaction: grana_editor::Interaction,
     hovered: Option<(AnnotationId, grana_figure::AnnotationPart)>,
+    crosshair: u8,
 }
 
 impl App {
@@ -55,6 +56,28 @@ impl App {
                     panes.set_focus(pane);
                 }
             }
+            let crosshairs: Vec<u8> = panes
+                .iter_active()
+                .map(|(index, pane)| {
+                    if blocked
+                        || tool.is_some()
+                        || workspace.seed.is_some()
+                        || workspace.mask.is_some()
+                        || !panes.gallery()
+                        || pane.camera().slice().is_none()
+                    {
+                        return 0;
+                    }
+                    let pointer = surface.ui.input().position();
+                    if !pane.stage().contains(pointer) {
+                        return 0;
+                    }
+                    let Some(scene) = session.scene() else {
+                        return 0;
+                    };
+                    grana_figure::hit(&grana_editor::crosshair_lines(scene, panes, index), pointer)
+                })
+                .collect();
             let mut interactions = Vec::new();
             for (index, pane) in panes.iter_active_mut() {
                 if !pane.stage().laid_out() {
@@ -64,6 +87,7 @@ impl App {
                     .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
                     .flatten();
                 let grabbed = hovered.is_some() && pressed;
+                let crosshair = crosshairs.get(index).copied().unwrap_or(0);
                 let (stage, camera) = pane.interact();
                 let interaction = stage.input(
                     &mut surface.ui,
@@ -72,6 +96,7 @@ impl App {
                         tool,
                         paint,
                         grabbed,
+                        crosshair: crosshair != 0,
                     },
                 );
                 if interaction.camera {
@@ -90,6 +115,7 @@ impl App {
                     pane: index,
                     interaction,
                     hovered,
+                    crosshair,
                 });
             }
             let mut cursor = interactions
@@ -99,7 +125,11 @@ impl App {
             if cursor.is_none() {
                 cursor = interactions
                     .iter()
-                    .find(|held| held.hovered.is_some())
+                    .find(|held| {
+                        held.hovered.is_some()
+                            || held.crosshair != 0
+                            || held.interaction.cross.is_some()
+                    })
                     .map(|_| CursorIcon::Move);
             }
             let cursor = match (paint, workspace.seed.is_some(), tool.is_some(), cursor) {
@@ -110,10 +140,11 @@ impl App {
             (interactions, cursor)
         };
         let (interactions, cursor) = interactions;
-        if interactions
-            .iter()
-            .any(|held| held.interaction.camera || held.interaction.slice.is_some())
-        {
+        if interactions.iter().any(|held| {
+            held.interaction.camera
+                || held.interaction.slice.is_some()
+                || held.interaction.cross.is_some()
+        }) {
             self.camera_touched = true;
             self.workspace.flight = None;
         }
@@ -123,11 +154,22 @@ impl App {
                 pane,
                 interaction,
                 hovered,
+                crosshair,
             } = held;
             if interaction.cancelled {
                 self.mask_path.clear();
                 self.workspace.annotation_drag = None;
+                self.crosshair_drag = None;
                 continue;
+            }
+            if let Some(cross) = interaction.cross {
+                if self.crosshair_drag.is_none() {
+                    self.crosshair_drag = (crosshair != 0).then_some((pane, crosshair));
+                }
+                self.drag_crosshair(pane, cross);
+                self.request_redraw();
+            } else if self.crosshair_drag.is_some_and(|(held, _)| held == pane) {
+                self.crosshair_drag = None;
             }
             if let Some((id, part)) = hovered
                 && interaction.grab.is_some()
@@ -157,6 +199,47 @@ impl App {
                 }
                 self.request_redraw();
             }
+        }
+    }
+
+    pub(super) fn drag_crosshair(&mut self, pane: usize, drag: grana_editor::CrossDrag) {
+        let Some((source, axes)) = self.crosshair_drag else {
+            return;
+        };
+        if source != pane {
+            return;
+        }
+        let Some(point) = self.annotation_point(pane, drag.position) else {
+            if drag.finished {
+                self.crosshair_drag = None;
+            }
+            return;
+        };
+        if drag.finished {
+            self.crosshair_drag = None;
+        }
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let targets = self
+            .panes
+            .iter_active()
+            .filter(|(index, target)| {
+                let canonical = target.ortho();
+                *index != pane
+                    && canonical.is_some_and(|axis| {
+                        axes & (1 << axis) != 0
+                            && target
+                                .camera()
+                                .slice()
+                                .is_some_and(|slice| slice.axis() == axis)
+                    })
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        for index in targets {
+            let camera = self.panes.pane_mut(index).camera_mut();
+            grana_editor::place_slice_at(scene, camera, glam::Vec3::from(point));
         }
     }
 
