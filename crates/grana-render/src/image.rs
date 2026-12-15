@@ -41,7 +41,7 @@ impl<'a> Pixels<'a> {
     }
 
     pub fn blank(&self) -> bool {
-        (0..self.size[1]).all(|line| self.row(line).iter().all(|byte| *byte == 0))
+        blank(self.bytes, self.size, self.stride, PICTURE_BYTES)
     }
 
     pub fn row(&self, line: u32) -> &'a [u8] {
@@ -52,6 +52,22 @@ impl<'a> Pixels<'a> {
         let start = line as usize * self.stride;
         &self.bytes[start..start + row(self.size[0]) as usize]
     }
+}
+
+pub fn blank(bytes: &[u8], size: [u32; 2], stride: usize, texel: u32) -> bool {
+    assert!(
+        size[0] > 0 && size[1] > 0 && texel > 0,
+        "a displayed frame covers at least one texel"
+    );
+    let row = size[0] as usize * texel as usize;
+    assert!(
+        stride >= row && bytes.len() >= stride * size[1] as usize,
+        "a displayed frame covers every texel of its rows"
+    );
+    (0..size[1] as usize).all(|line| {
+        let start = line * stride;
+        bytes[start..start + row].iter().all(|byte| *byte == 0)
+    })
 }
 
 fn row(width: u32) -> u64 {
@@ -102,9 +118,20 @@ pub(crate) fn read<R>(
     read: impl FnOnce(Pixels<'_>) -> R,
 ) -> Result<R, String> {
     let stride = stride(size[0]);
+    let bytes = stride
+        .checked_mul(u64::from(size[1]))
+        .ok_or_else(|| "the picture readback size overflows".to_string())?;
+    let limit = device.limits().max_buffer_size;
+    if bytes > limit {
+        return Err(format!(
+            "the picture readback needs {:.1} MiB and the device limits one buffer to {:.1} MiB",
+            bytes as f64 / (1u64 << 20) as f64,
+            limit as f64 / (1u64 << 20) as f64
+        ));
+    }
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("grana.image"),
-        size: stride * u64::from(size[1]),
+        size: bytes,
         usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -181,5 +208,13 @@ mod tests {
         let mut filled = vec![0u8; stride * 2];
         filled[0] = 1;
         assert!(!Pixels::new(&filled, [1, 2], stride).blank());
+        let mut narrow = vec![0u8; stride * 2];
+        narrow[16] = 9;
+        assert!(
+            super::blank(&narrow, [1, 2], stride, 4),
+            "byte pictures ignore padding too"
+        );
+        narrow[0] = 1;
+        assert!(!super::blank(&narrow, [1, 2], stride, 4));
     }
 }

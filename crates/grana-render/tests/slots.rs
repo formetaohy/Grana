@@ -1063,3 +1063,180 @@ fn wide_march_bands_time_and_reproduce() {
         );
     }
 }
+
+#[test]
+fn rejected_negotiations_leave_the_renderer_intact() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device, SIZE);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
+    }
+    let settled = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    let before = renderer.statistics();
+    assert!(
+        renderer
+            .set_dataset(device, &pyramid, 1, SIZE, grana_render::Demand::full())
+            .is_err(),
+        "a dataset wider than its budget is rejected"
+    );
+    assert_eq!(renderer.claimed(), before.residency());
+    assert_eq!(renderer.frames(), before.frames());
+    assert_eq!(renderer.statistics().residency(), before.residency());
+    assert!(renderer.holds(&pyramid));
+    let placement = grana_render::Placement::new(
+        budget,
+        grana_render::Detail::new(0, 1),
+        grana_render::FrameBudget::new(SIZE, grana_render::Demand::full()),
+        0,
+        1,
+    );
+    assert!(
+        renderer.reserve(device, &pyramid, placement).is_err(),
+        "an export ceiling below its frame footprint is rejected"
+    );
+    assert_eq!(renderer.claimed(), before.residency());
+    assert_eq!(renderer.frames(), before.frames());
+    assert_eq!(renderer.statistics().residency(), before.residency());
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
+    }
+    assert_eq!(
+        picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene),
+        settled,
+        "a rejected negotiation leaves the settled picture untouched"
+    );
+}
+
+#[test]
+fn hollow_seed_extends_incrementally() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    let grid = grana_volume::BrickGrid::new(pyramid.level(0).extent());
+    assert!(grid.count() >= 2, "the fixture spreads over several bricks");
+    renderer.seed_hollow(vec![(0, 0, vec![0])]);
+    assert!(renderer.hollow_holds_time(0));
+    let digest = renderer.hollow_digest();
+    renderer.extend_hollow(0, 0, &[1]);
+    let words = renderer.hollow_words();
+    let held = words
+        .iter()
+        .find(|(time, level, _)| *time == 0 && *level == 0)
+        .expect("the seeded level is recorded");
+    assert_eq!(held.2[0] & 0b11, 0b11, "both hollow bricks are seeded");
+    assert_ne!(renderer.hollow_digest(), digest);
+    assert!(renderer.hollow_known() >= 2);
+}
+
+#[test]
+fn prefetch_counts_issued_and_hits() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    static LEDGER: std::sync::Once = std::sync::Once::new();
+    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("assets/data/leica_timelapse.lif");
+    let Ok(image) = Image::open(&Source::file(path)) else {
+        return;
+    };
+    let pyramid = image.pyramid().clone();
+    if pyramid.frame_count() < 2 {
+        return;
+    }
+    let scene = Scene::new(Dataset::lif(image.name().to_string(), pyramid.clone()));
+    let mut stage = Stage { image, scene };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let size = [64u32, 64];
+    let budget = 17 << 20;
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device, size);
+    let mut renderer = renderer(&headless);
+    let mut demand = grana_render::Demand::none();
+    demand.set_volume(true);
+    demand.set_temporal(true);
+    renderer
+        .set_dataset(device, &pyramid, budget, size, demand)
+        .expect("the renderer holds the time series in a compact residency");
+    let mut cache = Cache::new();
+    let mut packed = Vec::new();
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        {
+            let mut bench = Bench::wide(
+                &mut renderer,
+                device,
+                queue,
+                &stage,
+                &mut cache,
+                &view,
+                size,
+            );
+            bench.draw_with(SlotId::PRIMARY, &camera, 0, Delivery::IMMEDIATE);
+            bench.pump(&mut packed);
+        }
+        if renderer.statistics().prefetched() > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the idle frame never issues its next-time prefetch"
+        );
+    }
+    stage.scene.set_time(1);
+    for _ in 0..4 {
+        let mut bench = Bench::wide(
+            &mut renderer,
+            device,
+            queue,
+            &stage,
+            &mut cache,
+            &view,
+            size,
+        );
+        bench.draw_with(SlotId::PRIMARY, &camera, 1, Delivery::IMMEDIATE);
+        bench.pump(&mut packed);
+        if renderer.statistics().prefetch_hits() > 0 {
+            break;
+        }
+    }
+    let statistics = renderer.statistics();
+    assert!(statistics.prefetched() > 0, "prefetch issues are counted");
+    assert!(
+        statistics.prefetch_hits() > 0,
+        "a prefetched brick demanded on its time counts as a hit"
+    );
+}

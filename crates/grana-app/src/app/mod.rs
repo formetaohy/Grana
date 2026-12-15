@@ -694,11 +694,10 @@ impl App {
                 return;
             }
         };
-        if pixels.iter().all(|byte| *byte == 0) {
+        if grana_render::blank_pixels(&pixels, size, size[0] as usize * 4, 4) {
             self.abandon_capture(
                 path,
-                "the captured frame is entirely black: the graphics driver returned an empty frame"
-                    .to_string(),
+                grana_i18n::Fault::BlackFrame.text(self.workspace.language),
             );
             return;
         }

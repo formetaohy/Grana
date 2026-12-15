@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
 
 use grana_store::{DiskCache, DiskEntry};
 
@@ -31,28 +30,33 @@ fn discard_removes_the_cached_file() {
 }
 
 #[test]
-fn open_sweeps_stale_staging_files_and_keeps_fresh_ones() {
-    let root = directory("sweep");
-    let staging = root.join("staging");
-    std::fs::create_dir_all(&staging).expect("the staging directory is created");
-    let stale = staging.join("00000001-0000000000000001.part");
-    let fresh = staging.join("00000001-0000000000000002.part");
-    let other = staging.join("notes.txt");
+fn saving_replaces_an_existing_payload_and_recovers_staging() {
+    let root = directory("replace");
+    let key = entry("channel-a", "slice-0.slice");
+    let folder = root.join("channel-a");
+    std::fs::create_dir_all(&folder).expect("the entry folder is created");
+    let backup = folder.join(".slice-0.slice.old");
+    let stale = folder.join(".slice-0.slice.123-1.part");
+    std::fs::write(&backup, b"old backup").expect("the backup is written");
     std::fs::write(&stale, b"half-written").expect("the stale part is written");
-    std::fs::write(&fresh, b"in-progress").expect("the fresh part is written");
-    std::fs::write(&other, b"not a part file").expect("the other file is written");
-    let backdated = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
-    std::fs::File::options()
-        .write(true)
-        .open(&stale)
-        .expect("the stale part opens")
-        .set_modified(backdated)
-        .expect("the stale part is backdated");
     let cache = DiskCache::open(&root, 1 << 20, 1 << 19).expect("the cache opens");
-    drop(cache);
-    assert!(!stale.exists(), "a stale part file is swept");
-    assert!(fresh.exists(), "a fresh part file survives the sweep");
-    assert!(other.exists(), "an unrelated file survives the sweep");
+    assert!(!stale.exists(), "an interrupted staging file is removed");
+    assert!(!backup.exists(), "a superseded backup is removed");
+    cache.save(&key, b"first").expect("the first payload saves");
+    cache
+        .save(&key, b"second")
+        .expect("an existing payload is replaced");
+    assert_eq!(
+        cache.load(&key),
+        Some(b"second".to_vec()),
+        "the replacement payload is visible"
+    );
+    let leftovers = std::fs::read_dir(&folder)
+        .expect("the entry folder lists")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(leftovers, vec!["slice-0.slice".to_string()]);
 }
 
 #[test]

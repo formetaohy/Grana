@@ -15,7 +15,7 @@ use crate::capture;
 use crate::compose::{self, Composer};
 use crate::figure::{self, Figure};
 use crate::plan::{Destination, Plan, Pose, Still, camera, detail_lens, still};
-use crate::sink::Sink;
+use crate::sink::{Output, Sink};
 use grana_i18n::Fault;
 use grana_page::Format;
 
@@ -76,6 +76,7 @@ impl Footprint {
 pub(crate) enum Step {
     Running,
     Complete(PathBuf),
+    Picture { pixels: Vec<u8>, size: [u32; 2] },
     Failed(Fault),
 }
 
@@ -90,6 +91,7 @@ pub(crate) struct Export {
     levels: Vec<usize>,
     samples: u32,
     transparent: bool,
+    picture_only: bool,
     language: grana_i18n::Language,
     figure: Option<Format>,
     draw: (Texture, TextureView),
@@ -123,15 +125,7 @@ impl Export {
             language,
             samples,
         } = setup;
-        let Plan {
-            destination,
-            size,
-            transparent,
-            poses,
-            fps,
-            region: _,
-            samples: _,
-        } = plan;
+        let (destination, size, transparent, poses, fps, _region, _samples) = plan.into_parts();
         assert!(!poses.is_empty(), "an export holds at least one pose");
         if matches!(
             destination,
@@ -140,6 +134,7 @@ impl Export {
             return Err(Fault::VectorNoRenderer);
         }
         let movie = matches!(destination, Destination::Movie { .. });
+        let picture_only = matches!(destination, Destination::Picture);
         assert!(!movie || fps > 0, "a movie holds a positive frame rate");
         assert!(
             !movie || size.height().is_multiple_of(2) && size.width().is_multiple_of(2),
@@ -175,12 +170,18 @@ impl Export {
         let picture_view = picture.create_view(&TextureViewDescriptor::default());
         let stride = grana_render::picture_stride(viewport.size[0]);
         let readback_bytes = stride * u64::from(viewport.size[1]);
-        let readback = Readback::new(
+        let readback = Readback::try_new(
             device,
             "grana.export.readback",
             readback_bytes,
             READBACK_SLOTS,
-        );
+        )
+        .map_err(|_| Fault::ReadbackMemory {
+            width: viewport.size[0],
+            height: viewport.size[1],
+            mebibytes: (readback_bytes >> 20) as u32,
+            limit: (device.limits().max_buffer_size >> 20) as u32,
+        })?;
         let sink = match destination {
             Destination::Image { path } => match kind.expect("the still was classified") {
                 Still::Png => Sink::Png { path },
@@ -199,6 +200,7 @@ impl Export {
                 sequence: grana_video::Sequence::start(&directory, &stem, poses.len() as u32)
                     .map_err(|error| Fault::external(error.to_string()))?,
             },
+            Destination::Picture => Sink::Picture { pixels: None },
         };
         let lens = detail_lens(&poses, viewport.size[1]);
         let allocated = 2 * capture::bytes(format, viewport.size)
@@ -226,6 +228,7 @@ impl Export {
             levels,
             samples,
             transparent,
+            picture_only,
             language,
             figure,
             draw: (draw, draw_view),
@@ -295,32 +298,29 @@ impl Export {
             renderer.restart();
         }
         let camera = camera(&pose.camera);
-        renderer.set_transparent(self.transparent);
-        renderer.set_export_floor(self.levels[self.frame.min(self.levels.len() - 1)]);
         let overlays = grana_engine::overlays(scene);
-        let frame = rendered.frame(&overlays);
-        let info = match renderer.draw(
+        let info = match grana_engine::draw(
+            renderer,
             device,
             queue,
-            grana_render::Frame::new(grana_render::FrameParts {
+            grana_engine::FrameRequest {
                 slot: grana_render::SlotId::PRIMARY,
                 target: &self.draw.1,
-                size: self.viewport.size,
+                scene,
+                rendered,
                 camera: &camera,
-                viewport: self.viewport.region,
-                time: scene.time(),
-                region: scene.region,
-                clip: scene.clip,
-                exposure: scene.exposure,
-                scene: &frame,
+                size: self.viewport.size,
                 delivery: Delivery::assured(
                     std::num::NonZeroU32::new(self.samples)
                         .expect("an export accumulates at least one sample"),
                 ),
-            }),
+                overlays: &overlays,
+                transparent: self.transparent,
+                floor: Some(self.levels[self.frame.min(self.levels.len() - 1)]),
+            },
         ) {
             Ok(info) => info,
-            Err(error) => return self.fail(Fault::external(error.to_string())),
+            Err(error) => return self.fail(Fault::external(error)),
         };
         self.attempts += 1;
         if info.truncated || info.starved {
@@ -413,7 +413,8 @@ impl Export {
         self.written += 1;
         if self.written == self.poses.len() {
             return Some(match sink.finish() {
-                Ok(path) => Step::Complete(path),
+                Ok(Output::Path(path)) => Step::Complete(path),
+                Ok(Output::Picture { pixels, size }) => Step::Picture { pixels, size },
                 Err(fault) => Step::Failed(fault),
             });
         }
@@ -441,46 +442,56 @@ impl Export {
                 None => return Err(Fault::ReadbackStalled),
             },
         };
-        let legends = grana_figure::legends(drawn.scene, self.language)?;
-        let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
-        let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
-        let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
-        let camera = camera(&drawn.pose.camera);
-        let figure = Figure {
-            viewport: &self.viewport,
-            camera: &camera,
-            world: drawn.scene.dataset.world_size(),
-            labels: &labels,
-            annotations: &annotations,
-            legends: &legends,
-            caption: Some(&caption),
-            backdrop: !self.transparent,
-            space: drawn.scene.space(),
-        };
-        let instances = figure::instances(ui, figure, &mut self.scratch);
         let size = self.viewport.size;
-        let scale = self.viewport.pixels_per_point;
         let overlay = &self.overlay.1;
-        ui.flush(drawn.queue);
-        let mut encoder = drawn
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("grana.export.figure"),
-            });
-        capture::clear(&mut encoder, overlay);
-        let (figure, atlas, images) = ui.renderer_and_atlas();
-        figure.paint_figure(
-            &mut encoder,
-            grana_ui::Figure {
-                target: overlay,
-                size,
-                scale,
-                instances: &instances,
-            },
-            atlas,
-            images,
-        );
-        drawn.queue.submit([encoder.finish()]);
+        if self.picture_only {
+            let mut encoder = drawn
+                .device
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("grana.export.picture_overlay"),
+                });
+            capture::clear(&mut encoder, overlay);
+            drawn.queue.submit([encoder.finish()]);
+        } else {
+            let legends = grana_figure::legends(drawn.scene, self.language)?;
+            let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
+            let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
+            let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
+            let camera = camera(&drawn.pose.camera);
+            let figure = Figure {
+                viewport: &self.viewport,
+                camera: &camera,
+                world: drawn.scene.dataset.world_size(),
+                labels: &labels,
+                annotations: &annotations,
+                legends: &legends,
+                caption: Some(&caption),
+                backdrop: !self.transparent,
+                space: drawn.scene.space(),
+            };
+            let instances = figure::instances(ui, figure, &mut self.scratch);
+            let scale = self.viewport.pixels_per_point;
+            ui.flush(drawn.queue);
+            let mut encoder = drawn
+                .device
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("grana.export.figure"),
+                });
+            capture::clear(&mut encoder, overlay);
+            let (figure, atlas, images) = ui.renderer_and_atlas();
+            figure.paint_figure(
+                &mut encoder,
+                grana_ui::Figure {
+                    target: overlay,
+                    size,
+                    scale,
+                    instances: &instances,
+                },
+                atlas,
+                images,
+            );
+            drawn.queue.submit([encoder.finish()]);
+        }
         drawn.renderer.present_picture(
             drawn.device,
             drawn.queue,

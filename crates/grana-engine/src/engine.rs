@@ -9,10 +9,10 @@ use grana_scene::{Item, Selection};
 use grana_volume::{BrickRequest, Clip, Damage, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{Device, Queue, TextureFormat, TextureView};
 
-use crate::frame::{self, View};
+use crate::frame::View;
 use crate::image::ViewportImage;
 use crate::splat::SplatMembers;
-use crate::view::{self, Cache, KeyCache, LabelRows, PickRows, RenderedScene};
+use crate::view::{self, Cache, KeyCache, LabelRows, PickRows, SceneCache};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Content {
@@ -59,29 +59,6 @@ struct Identities {
     members: Vec<SplatMembers>,
 }
 
-struct Prepared {
-    topology: u64,
-    classification: u64,
-    appearance: u64,
-    display: u64,
-    targets: Arc<view::Targets>,
-    rendered: RenderedScene,
-}
-
-struct Plan {
-    topology: u64,
-    classification: u64,
-    targets: Arc<view::Targets>,
-}
-
-impl Plan {
-    fn holds(&self, keys: view::Key, targets: &view::Targets) -> bool {
-        self.topology == keys.topology()
-            && self.classification == keys.classification()
-            && self.targets.as_ref() == targets
-    }
-}
-
 struct Failure {
     detail: String,
 }
@@ -89,8 +66,7 @@ struct Failure {
 #[derive(Default)]
 struct Slot {
     image: Option<ViewportImage>,
-    prepared: Option<Prepared>,
-    plan: Option<Plan>,
+    scene: SceneCache,
     content: Option<Content>,
     settled: Option<(Content, u64)>,
     failure: Option<Failure>,
@@ -329,6 +305,7 @@ impl Engine {
             return;
         }
         let mut pending = Vec::new();
+        let mut added = false;
         for level in 0..image.pyramid().level_count() {
             if self
                 .hollow_seed
@@ -338,20 +315,27 @@ impl Engine {
                 continue;
             }
             if let Some(words) = image.hollow(level, time) {
-                pending.push((time, level, hollow_indices(&words)));
+                let indices = hollow_indices(&words);
+                added |= !indices.is_empty();
+                pending.push((time, level, indices));
             }
         }
-        if !pending.is_empty() {
-            self.hollow_seed.extend(pending);
+        let seeded = self.hollow_seed.iter().any(|(held, _, _)| *held == time);
+        for (held, level, indices) in pending {
+            if !indices.is_empty() {
+                self.renderer.extend_hollow(held, level, &indices);
+            }
+            self.hollow_seed.push((held, level, indices));
+        }
+        if seeded && !added {
+            self.renderer.reapply_hollow(time);
         }
         if self.hollow_seed.iter().any(|(held, _, _)| *held == time) {
-            let accumulated = self.hollow_seed.clone();
-            self.renderer.seed_hollow(accumulated);
+            self.hollow_seeded
+                .insert(time, self.renderer.hollow_digest_at(time));
+            self.hollow_saved_known = self.renderer.hollow_known();
+            self.hollow_saved_digest = self.renderer.hollow_digest();
         }
-        self.hollow_seeded
-            .insert(time, self.renderer.hollow_digest_at(time));
-        self.hollow_saved_known = self.renderer.hollow_known();
-        self.hollow_saved_digest = self.renderer.hollow_digest();
     }
 
     fn archive_hollow(&mut self, slot_id: SlotId, unwarped: bool) {
@@ -384,7 +368,6 @@ impl Engine {
         if view.size[0] == 0 || view.size[1] == 0 {
             return Err("a viewport covers at least one pixel".to_string());
         }
-        self.renderer.set_exporting(false);
         let slot_id = view.slot;
         let keys = self.keys.key(view.scene);
         let content = self.content_of(&view, keys);
@@ -462,84 +445,52 @@ impl Engine {
         content: Content,
     ) -> Result<(), String> {
         let size = view.size;
-        let targets = view::plan_with(
+        let Self {
+            renderer,
+            slots,
+            cache,
+            ..
+        } = self;
+        let slot = slots.entry(view.slot).or_default();
+        if slot.image.as_ref().is_none_or(|image| image.size != size) {
+            slot.image = Some(ViewportImage::new(device, size, renderer.format()));
+        }
+        let budget = renderer.splat_budget();
+        let rendered = slot.scene.prepare(
+            keys,
             view.scene,
             Some(view::Lens {
                 camera: view.camera,
                 height: size[1],
             }),
-            &mut self.cache,
+            cache,
+            budget,
         )?;
-        let slot = self.slots.entry(view.slot).or_default();
-        if slot.image.as_ref().is_none_or(|image| image.size != size) {
-            slot.image = Some(ViewportImage::new(device, size, self.renderer.format()));
-        }
-        let detail = match &slot.plan {
-            Some(plan) if plan.holds(keys, &targets) => Arc::clone(&plan.targets),
-            _ => {
-                let targets = Arc::new(targets);
-                slot.plan = Some(Plan {
-                    topology: keys.topology(),
-                    classification: keys.classification(),
-                    targets: Arc::clone(&targets),
-                });
-                targets
-            }
-        };
-        if slot.prepared.as_ref().is_none_or(|prepared| {
-            prepared.topology != keys.topology()
-                || prepared.classification != keys.classification()
-                || prepared.targets.as_ref() != detail.as_ref()
-        }) {
-            let budget = self.renderer.splat_budget();
-            let rendered = view::frame(view.scene, &detail, &mut self.cache, budget)?;
-            slot.prepared = Some(Prepared {
-                topology: keys.topology(),
-                classification: keys.classification(),
-                appearance: keys.appearance(),
-                display: keys.display(),
-                targets: detail,
-                rendered,
-            });
-        } else if let Some(prepared) = slot.prepared.as_mut()
-            && (prepared.appearance != keys.appearance() || prepared.display != keys.display())
-        {
-            prepared.appearance = keys.appearance();
-            prepared.display = keys.display();
-            let budget = self.renderer.splat_budget();
-            prepared.rendered =
-                view::frame(view.scene, &prepared.targets, &mut self.cache, budget)?;
-        }
-        let slot = self
-            .slots
-            .get_mut(&view.slot)
-            .expect("the slot is prepared");
-        let prepared = slot.prepared.as_ref().expect("the rendered scene is ready");
         let image = slot.image.as_ref().expect("the viewport image is ready");
-        let info = frame::draw(
-            &mut self.renderer,
+        let info = crate::draw(
+            renderer,
             device,
             queue,
-            frame::Draw {
+            crate::FrameRequest {
+                slot: view.slot,
                 target: &image.view,
-                view: View {
-                    slot: view.slot,
-                    scene: view.scene,
-                    camera: view.camera,
-                    size,
-                    delivery: view.delivery,
-                    overlays: view.overlays,
-                },
+                scene: view.scene,
+                rendered,
+                camera: view.camera,
+                size,
+                delivery: view.delivery,
+                overlays: view.overlays,
+                transparent: false,
+                floor: None,
             },
-            &prepared.rendered,
         )?;
-        {
-            let slot = self.slots.get_mut(&view.slot).expect("the slot is drawn");
-            slot.info = info;
-            slot.content = Some(content);
-        }
-        let resolved = self.resolved(view.slot);
-        let slot = self.slots.get_mut(&view.slot).expect("the slot is drawn");
+        slot.info = info;
+        slot.content = Some(content);
+        let resolved = {
+            let slot = slots.get(&view.slot).expect("the slot is drawn");
+            resolved(view.slot, slot, renderer)
+        };
+        let slot = slots.get_mut(&view.slot).expect("the slot is drawn");
         slot.settled = resolved.then_some((content, info.stamp));
         if info.drawn {
             slot.revision = slot.revision.wrapping_add(1);
@@ -551,15 +502,7 @@ impl Engine {
         let Some(slot) = self.slots.get(&id) else {
             return false;
         };
-        let info = slot.info;
-        if slot.image.is_none()
-            || !info.drawn
-            || info.stamp == 0
-            || info.stamp != self.renderer.stamp(id)
-        {
-            return false;
-        }
-        info.complete() && info.settled
+        resolved(id, slot, &self.renderer)
     }
 
     pub fn view(&self, slot: SlotId) -> Option<&TextureView> {
@@ -581,17 +524,28 @@ impl Engine {
             .and_then(|slot| slot.image.as_ref())
             .ok_or_else(|| "the engine has not drawn a frame".to_string())?;
         let size = image.size;
-        let stride = grana_render::picture_stride(size[0]);
-        let bytes = stride * u64::from(size[1]);
+        let row = u64::from(size[0]) * 4;
+        let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64);
+        let reach = stride
+            .checked_mul(u64::from(size[1]))
+            .ok_or_else(|| "the engine readback size overflows".to_string())?;
+        let limit = device.limits().max_buffer_size;
+        if reach > limit {
+            return Err(format!(
+                "the engine readback needs {:.1} MiB and the device limits one buffer to {:.1} MiB",
+                reach as f64 / (1u64 << 20) as f64,
+                limit as f64 / (1u64 << 20) as f64
+            ));
+        }
         if self
             .readback
             .as_ref()
-            .is_none_or(|readback| readback.bytes() != bytes)
+            .is_none_or(|readback| readback.bytes() != reach)
         {
             self.readback = Some(grana_gpu::Readback::new(
                 device,
                 "grana.engine.readback",
-                bytes,
+                reach,
                 1,
             ));
         }
@@ -609,7 +563,7 @@ impl Engine {
         let padded = readback
             .take_with(device, grana_gpu::Poll::Await, |_, mapped| mapped.to_vec())?
             .ok_or_else(|| "the awaited readback did not resolve".to_string())?;
-        let pixels = if stride == u64::from(size[0]) * 4 {
+        let pixels = if stride == row {
             padded
         } else {
             let row = size[0] as usize * 4;
@@ -620,7 +574,7 @@ impl Engine {
             }
             stripped
         };
-        if pixels.iter().all(|byte| *byte == 0) {
+        if grana_render::blank_pixels(&pixels, size, size[0] as usize * 4, 4) {
             return Err(
                 "the captured frame is entirely black: the graphics driver returned an empty frame"
                     .to_string(),
@@ -679,13 +633,13 @@ impl Engine {
             if point[0] >= image.size[0] || point[1] >= image.size[1] {
                 return false;
             }
-            let Some(prepared) = entry.prepared.as_ref() else {
+            let Some(rendered) = entry.scene.rendered() else {
                 return false;
             };
             Identities {
-                picks: prepared.rendered.picks().to_vec(),
-                labels: prepared.rendered.label_rows().to_vec(),
-                members: prepared.rendered.members.clone(),
+                picks: rendered.picks().to_vec(),
+                labels: rendered.label_rows().to_vec(),
+                members: rendered.members.clone(),
             }
         };
         if !self.renderer.request_pick(device, queue, slot, point) {
@@ -752,4 +706,12 @@ impl Engine {
             .get(&slot)
             .is_some_and(|slot| slot.pending_pick.is_some())
     }
+}
+
+fn resolved(id: SlotId, slot: &Slot, renderer: &Renderer) -> bool {
+    let info = slot.info;
+    if slot.image.is_none() || !info.drawn || info.stamp == 0 || info.stamp != renderer.stamp(id) {
+        return false;
+    }
+    info.complete() && info.settled
 }

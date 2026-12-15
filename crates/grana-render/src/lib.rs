@@ -43,7 +43,8 @@ mod window;
 pub use budget::{Demand, FrameBudget, splat_budget};
 pub use detail::{Detail, LevelDemand, Residency, count, demanded, fitted, residency};
 pub use image::{
-    Pixels, bytes as picture_bytes, stride as picture_stride, target as picture_target,
+    Pixels, blank as blank_pixels, bytes as picture_bytes, stride as picture_stride,
+    target as picture_target,
 };
 pub use label::{LABEL_LIMIT, Label, Labels, label_span};
 pub use mesh::SurfaceInfo;

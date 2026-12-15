@@ -18,12 +18,18 @@ const CHANNELS: [(&str, [f32; 3]); 4] = [
     ("Alpha", [1.0, 1.0, 1.0]),
 ];
 
+pub(crate) enum Output {
+    Path(PathBuf),
+    Picture { pixels: Vec<u8>, size: [u32; 2] },
+}
+
 pub(crate) enum Sink {
     Png { path: PathBuf },
     Tiff { path: PathBuf },
     Figure { path: PathBuf },
     Movie { path: PathBuf, recorder: Recorder },
     Sequence { sequence: Sequence },
+    Picture { pixels: Option<(Vec<u8>, [u32; 2])> },
 }
 
 impl Sink {
@@ -121,6 +127,10 @@ impl Sink {
             Self::Figure { .. } => {
                 unreachable!("a vector figure is written from the resolved frame")
             }
+            Self::Picture { pixels } => {
+                *pixels = Some((crate::quantize::rgba8(picture, transparent), size));
+                Ok(())
+            }
             Self::Movie { recorder, .. } => {
                 let quantizer = Quantizer::new(size, 4, Depth::Eight, transparent, true);
                 let stride = quantizer.stride();
@@ -153,20 +163,25 @@ impl Sink {
         }
     }
 
-    pub(crate) fn finish(self) -> Result<PathBuf, Fault> {
+    pub(crate) fn finish(self) -> Result<Output, Fault> {
         match self {
-            Self::Png { path } => Ok(path),
-            Self::Tiff { path } => Ok(path),
-            Self::Figure { path } => Ok(path),
+            Self::Png { path } => Ok(Output::Path(path)),
+            Self::Tiff { path } => Ok(Output::Path(path)),
+            Self::Figure { path } => Ok(Output::Path(path)),
             Self::Movie { path, recorder } => {
                 recorder
                     .finish()
                     .map_err(|error| Fault::external(error.to_string()))?;
-                Ok(path)
+                Ok(Output::Path(path))
             }
             Self::Sequence { sequence } => sequence
                 .finish()
+                .map(Output::Path)
                 .map_err(|error| Fault::external(error.to_string())),
+            Self::Picture { pixels } => {
+                let (pixels, size) = pixels.expect("a picture sink stored its frame");
+                Ok(Output::Picture { pixels, size })
+            }
         }
     }
 
@@ -180,6 +195,7 @@ impl Sink {
                 remove_partial(&path);
             }
             Self::Sequence { sequence } => sequence.discard(),
+            Self::Picture { .. } => {}
         }
     }
 }

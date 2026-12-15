@@ -4,7 +4,7 @@ use std::sync::Arc;
 use grana_sync::{Cancel, Mutex, MutexGuard};
 
 use grana_display::OutputSize;
-use grana_offline::{Destination, Offline, Outcome, Plan, Pose, Task};
+use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::{Capture, CaptureKind, CaptureRequest, Channels};
 use grana_scene::Scene;
 
@@ -82,13 +82,13 @@ impl Capture for OfflineCapture {
         };
         let camera = request.view.camera;
         let rendered = Arc::new(Channels::render(channels.image_shared(), scene));
-        let (destination, poses, fps) = match request.kind {
-            CaptureKind::Still { time } => (
-                Destination::Image {
-                    path: path.to_path_buf(),
-                },
-                vec![Pose { time, camera }],
-                0,
+        let plan = match request.kind {
+            CaptureKind::Still { time } => Plan::image(
+                path.to_path_buf(),
+                size,
+                request.transparent,
+                Pose { time, camera },
+                scene.region,
             ),
             CaptureKind::Movie => {
                 let poses = grana_offline::poses(&request.view.timeline);
@@ -97,12 +97,13 @@ impl Capture for OfflineCapture {
                         path: path.display().to_string(),
                     });
                 }
-                (
-                    Destination::Movie {
-                        path: path.to_path_buf(),
-                    },
+                Plan::movie(
+                    path.to_path_buf(),
+                    size,
+                    request.transparent,
                     poses,
                     request.view.timeline.fps(),
+                    scene.region,
                 )
             }
             CaptureKind::Sequence => {
@@ -113,13 +114,13 @@ impl Capture for OfflineCapture {
                     });
                 }
                 let poses = (0..frames).map(|time| Pose { time, camera }).collect();
-                (
-                    Destination::Sequence {
-                        directory: path.to_path_buf(),
-                        stem: grana_session::slug(scene.dataset.name()),
-                    },
+                Plan::sequence(
+                    path.to_path_buf(),
+                    grana_session::slug(scene.dataset.name()),
+                    size,
+                    request.transparent,
                     poses,
-                    0,
+                    scene.region,
                 )
             }
         };
@@ -127,15 +128,7 @@ impl Capture for OfflineCapture {
             grana_pipeline::surface::Cache::new(Arc::clone(&rendered), scene)?,
         )));
         let task = Task {
-            plan: Plan {
-                destination,
-                size,
-                transparent: request.transparent,
-                poses,
-                fps,
-                region: scene.region,
-                samples: grana_offline::SAMPLES,
-            },
+            plan,
             scene: scene.snapshot().into_scene(),
             bricks: Arc::new(ImageBricks::new(rendered)),
             surfaces,
@@ -144,6 +137,10 @@ impl Capture for OfflineCapture {
         };
         match offline.run(task, cancel, &mut |_, _| {}) {
             Outcome::Complete { .. } => Ok(()),
+            Outcome::Picture { .. } => Err(grana_i18n::Fault::InternalFault {
+                subject: "the offline capture".to_string(),
+                detail: "a capture task returned a bare picture".to_string(),
+            }),
             Outcome::Failed { detail } => Err(detail),
             Outcome::Cancelled => Err(grana_i18n::Fault::Cancelled),
         }

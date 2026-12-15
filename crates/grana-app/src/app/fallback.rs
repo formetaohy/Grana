@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use grana_display::OutputSize;
-use grana_offline::{Destination, Plan};
+use grana_offline::Plan;
 use grana_render::Profile;
 
 use super::App;
@@ -82,18 +82,12 @@ impl App {
             (scene.time(), scene.region)
         };
         let pose = self.pose();
-        let drawn = viewport_path();
-        let plan = Plan {
-            destination: Destination::Image {
-                path: drawn.clone(),
-            },
-            size: OutputSize::of(width, height),
-            transparent: false,
-            poses: vec![pose],
-            fps: 0,
+        let plan = Plan::picture(
+            OutputSize::of(width, height),
+            pose,
             region,
-            samples: snapshot.samples().unwrap_or(grana_offline::SAMPLES),
-        };
+            snapshot.samples().unwrap_or(grana_offline::SAMPLES),
+        );
         let language = self.workspace.language;
         if self.engine.take().is_some() {
             grana_log::info!(
@@ -138,20 +132,23 @@ impl App {
         };
         self.fallback = None;
         match finish {
-            Finish::Complete(written) => self.compose_fallback(&snapshot, &written),
+            Finish::Picture { pixels, size } => self.compose_fallback(&snapshot, pixels, size),
+            Finish::Complete => {
+                self.abandon_capture(
+                    snapshot.path(),
+                    "the fallback export returned a file instead of a picture".to_string(),
+                );
+            }
             Finish::Failed(fault) => {
-                discard(&viewport_path());
                 self.abandon_capture(snapshot.path(), fault.text(self.workspace.language));
             }
             Finish::Cancelled => {
-                discard(&viewport_path());
                 self.abandon_capture(
                     snapshot.path(),
                     grana_i18n::app::export_cancelled(self.workspace.language).to_string(),
                 );
             }
             Finish::Stopped => {
-                discard(&viewport_path());
                 self.abandon_capture(
                     snapshot.path(),
                     grana_i18n::app::export_worker_stopped(self.workspace.language).to_string(),
@@ -160,19 +157,10 @@ impl App {
         }
     }
 
-    fn compose_fallback(&mut self, snapshot: &Snapshot, drawn: &Path) {
-        let picture = match grana_raster::read(drawn) {
-            Ok(picture) => picture,
-            Err(error) => {
-                self.abandon_capture(snapshot.path(), error.to_string());
-                return;
-            }
-        };
-        discard(drawn);
+    fn compose_fallback(&mut self, snapshot: &Snapshot, pixels: Vec<u8>, size: [u32; 2]) {
         let Some(surface) = self.surface.as_ref() else {
             return;
         };
-        let size = picture.size();
         let texture = surface.device().create_texture(&wgpu::TextureDescriptor {
             label: Some("grana.fallback.picture"),
             size: wgpu::Extent3d {
@@ -190,12 +178,11 @@ impl App {
         let stride =
             (size[0] as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
         let mut padded = vec![0u8; stride * size[1] as usize];
-        let source = picture.pixels();
         for row in 0..size[1] as usize {
             let from = row * size[0] as usize * 4;
             let to = row * stride;
             padded[to..to + size[0] as usize * 4]
-                .copy_from_slice(&source[from..from + size[0] as usize * 4]);
+                .copy_from_slice(&pixels[from..from + size[0] as usize * 4]);
         }
         surface.queue().write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -227,14 +214,6 @@ impl App {
         self.write_frame(snapshot, Source::Picture(&view));
         self.exiting = true;
     }
-}
-
-fn viewport_path() -> PathBuf {
-    std::env::temp_dir().join(format!("grana-viewport-{}.png", std::process::id()))
-}
-
-fn discard(path: &Path) {
-    let _ = std::fs::remove_file(path);
 }
 
 impl App {

@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_engine::RenderedScene;
 use grana_gpu::{Claim, Consumer, Headless, Pipelines};
 use grana_render::{FrameBudget, Renderer};
 use grana_scene::Scene;
@@ -26,6 +25,7 @@ const STREAM_BYTES: u64 = 4 << 30;
 
 pub enum Outcome {
     Complete { path: PathBuf },
+    Picture { pixels: Vec<u8>, size: [u32; 2] },
     Failed { detail: Fault },
     Cancelled,
 }
@@ -88,7 +88,7 @@ impl Offline {
             surfaces,
             language,
         } = task;
-        scene.region = plan.region;
+        scene.region = plan.region();
         if let Err(detail) = plan::validate(&plan) {
             return Outcome::Failed { detail };
         }
@@ -103,7 +103,7 @@ impl Offline {
             };
             return outcome;
         }
-        if let Destination::Lineage { path, set } = &plan.destination {
+        if let Destination::Lineage { path, set } = plan.destination() {
             progress(0, 1);
             let surface = crate::surface::Surface {
                 device: &self.device,
@@ -112,7 +112,7 @@ impl Offline {
                 pipelines: &self.pipelines,
             };
             let outcome =
-                match crate::lineage::write(&surface, &scene, *set, path, plan.size.to_array()) {
+                match crate::lineage::write(&surface, &scene, *set, path, plan.size().to_array()) {
                     Ok(path) => Outcome::Complete { path },
                     Err(fault) => Outcome::Failed { detail: fault },
                 };
@@ -123,9 +123,9 @@ impl Offline {
         }
         let traced = std::env::var_os("GRANA_TRACE").is_some();
         let pyramid = scene.dataset.pyramid().clone();
-        let size = plan.size.to_array();
+        let size = plan.size().to_array();
         let mut demand = grana_engine::demand(&scene);
-        demand.set_transparent(demand.transparent() || plan.transparent);
+        demand.set_transparent(demand.transparent() || plan.transparent());
         let needed = match plan::residency(&plan, &pyramid, demand.volume()) {
             Ok(needed) => needed,
             Err(detail) => return Outcome::Failed { detail },
@@ -245,7 +245,7 @@ impl Offline {
             };
         }
         let samples = match demand.volume() {
-            true => plan.samples.get(),
+            true => plan.samples().get(),
             false => 1,
         };
         self.renderer.begin_export(samples);
@@ -278,7 +278,7 @@ impl Offline {
             );
         }
         progress(0, export.progress().1);
-        let mut prepared: Option<(u32, grana_engine::Targets, u64, RenderedScene)> = None;
+        let mut frames = grana_engine::SceneCache::new();
         let mut shown: Option<u32> = None;
         let mut cache = grana_engine::Cache::new();
         let mut keys = grana_engine::KeyCache::new();
@@ -349,30 +349,13 @@ impl Offline {
                 }
             }
             let iteration = std::time::Instant::now();
-            let targets = match grana_engine::plan_with(&scene, export.lens(), &mut cache) {
-                Ok(targets) => targets,
-                Err(error) => {
-                    export.discard();
-                    return Outcome::Failed {
-                        detail: Fault::external(error.to_string()),
-                    };
-                }
-            };
-            let topology = keys.key(&scene).topology();
-            let stale = prepared.as_ref().is_none_or(|(time, cached, key, _)| {
-                *time != pose.time || *cached != targets || *key != topology
-            });
-            if stale {
-                let budget = self.renderer.splat_budget();
-                match grana_engine::frame(&scene, &targets, &mut cache, budget) {
-                    Ok(rendered) => prepared = Some((pose.time, targets, topology, rendered)),
-                    Err(error) => {
-                        export.discard();
-                        return Outcome::Failed {
-                            detail: Fault::external(error.to_string()),
-                        };
-                    }
-                }
+            let key = keys.key(&scene);
+            let budget = self.renderer.splat_budget();
+            if let Err(error) = frames.prepare(key, &scene, export.lens(), &mut cache, budget) {
+                export.discard();
+                return Outcome::Failed {
+                    detail: Fault::external(error),
+                };
             }
             let planned = iteration.elapsed();
             let prepped = iteration.saturating_duration_since(wake);
@@ -387,7 +370,7 @@ impl Offline {
                     detail: Fault::external(detail.to_string()),
                 };
             }
-            let rendered = &prepared.as_ref().expect("the prepared scene is ready").3;
+            let rendered = frames.rendered().expect("the prepared scene is ready");
             let transferred = self.renderer.statistics();
             match export.render(
                 &mut self.renderer,
@@ -405,6 +388,11 @@ impl Offline {
                     let (frame, total) = export.progress();
                     progress(frame, total);
                     return Outcome::Complete { path };
+                }
+                Step::Picture { pixels, size } => {
+                    let (frame, total) = export.progress();
+                    progress(frame, total);
+                    return Outcome::Picture { pixels, size };
                 }
                 Step::Failed(fault) => return Outcome::Failed { detail: fault },
             }

@@ -360,6 +360,39 @@ impl Placement {
     }
 }
 
+#[derive(Clone)]
+struct HollowSeed {
+    time: u32,
+    level: usize,
+    indices: Vec<u32>,
+    applied: usize,
+}
+
+#[derive(Clone)]
+struct Transaction {
+    claim: u64,
+    budget: u64,
+    residency_target: u64,
+    total: u64,
+    ceiling: u64,
+    frames: u64,
+    mesh_budget: u64,
+    surface_plan: u64,
+    demand: budget::Demand,
+    layers: u64,
+    export_level: Option<usize>,
+    pin: Option<usize>,
+    streaming: bool,
+    wanted: usize,
+    deficit: usize,
+    export_ceiling: u64,
+    export_surface: u64,
+    seed: Vec<HollowSeed>,
+    reclaim: bool,
+    degraded: Option<String>,
+    exporting: bool,
+}
+
 pub struct Renderer {
     layouts: Layouts,
     present: Present,
@@ -398,7 +431,7 @@ pub struct Renderer {
     deficit: usize,
     export_ceiling: u64,
     export_surface: u64,
-    seed: Vec<(u32, usize, Vec<u32>)>,
+    seed: Vec<HollowSeed>,
     reclaim: bool,
     degraded: Option<String>,
     temporal: temporal::Resolve,
@@ -412,7 +445,6 @@ pub struct Renderer {
     picks: HashMap<SlotId, PickState>,
     sequence: u64,
     infos: HashMap<SlotId, FrameInfo>,
-    plans: u64,
     waits: u64,
     uploads: u64,
     rewritten: u64,
@@ -523,7 +555,6 @@ impl Renderer {
             picks: HashMap::new(),
             sequence: 0,
             infos: HashMap::new(),
-            plans: 0,
             waits: 0,
             uploads: 0,
             rewritten: 0,
@@ -685,7 +716,76 @@ impl Renderer {
         Ok(plan.slots().capacity())
     }
 
+    fn transaction(&self) -> Transaction {
+        Transaction {
+            claim: self.claim.bytes(),
+            budget: self.budget,
+            residency_target: self.residency_target,
+            total: self.total,
+            ceiling: self.ceiling,
+            frames: self.frames,
+            mesh_budget: self.mesh_budget,
+            surface_plan: self.surface_plan,
+            demand: self.demand,
+            layers: self.layers,
+            export_level: self.export_level,
+            pin: self.pin,
+            streaming: self.streaming,
+            wanted: self.wanted,
+            deficit: self.deficit,
+            export_ceiling: self.export_ceiling,
+            export_surface: self.export_surface,
+            seed: self.seed.clone(),
+            reclaim: self.reclaim,
+            degraded: self.degraded.clone(),
+            exporting: self.exporting,
+        }
+    }
+
+    fn rollback(&mut self, held: Transaction) {
+        self.budget = held.budget;
+        self.residency_target = held.residency_target;
+        self.total = held.total;
+        self.ceiling = held.ceiling;
+        self.frames = held.frames;
+        self.mesh_budget = held.mesh_budget;
+        self.surface_plan = held.surface_plan;
+        self.demand = held.demand;
+        self.layers = held.layers;
+        self.export_level = held.export_level;
+        self.pin = held.pin;
+        self.streaming = held.streaming;
+        self.wanted = held.wanted;
+        self.deficit = held.deficit;
+        self.export_ceiling = held.export_ceiling;
+        self.export_surface = held.export_surface;
+        self.seed = held.seed;
+        self.reclaim = held.reclaim;
+        self.degraded = held.degraded;
+        self.exporting = held.exporting;
+        assert!(
+            self.claim.resize(held.claim),
+            "a rolled back renderer restores the claim it started with"
+        );
+    }
+
     pub fn reserve(
+        &mut self,
+        device: &Device,
+        pyramid: &Pyramid,
+        placement: Placement,
+    ) -> Result<(), String> {
+        let held = self.transaction();
+        match self.reserve_inner(device, pyramid, placement) {
+            Ok(()) => Ok(()),
+            Err(detail) => {
+                self.rollback(held);
+                Err(detail)
+            }
+        }
+    }
+
+    fn reserve_inner(
         &mut self,
         device: &Device,
         pyramid: &Pyramid,
@@ -752,7 +852,57 @@ impl Renderer {
     }
 
     pub fn seed_hollow(&mut self, seed: Vec<(u32, usize, Vec<u32>)>) {
-        self.seed = seed;
+        self.seed = seed
+            .into_iter()
+            .map(|(time, level, indices)| HollowSeed {
+                time,
+                level,
+                indices,
+                applied: 0,
+            })
+            .collect();
+        self.apply_seed();
+    }
+
+    pub fn extend_hollow(&mut self, time: u32, level: usize, indices: &[u32]) {
+        if indices.is_empty() {
+            return;
+        }
+        if self.resources.as_ref().is_some_and(|resources| {
+            level < resources.pyramid.level_count() && !resources.atlas.hollow_holds_time(time)
+        }) {
+            for entry in &mut self.seed {
+                if entry.time == time {
+                    entry.applied = 0;
+                }
+            }
+        }
+        let position = match self
+            .seed
+            .iter()
+            .position(|entry| entry.time == time && entry.level == level)
+        {
+            Some(position) => position,
+            None => {
+                self.seed.push(HollowSeed {
+                    time,
+                    level,
+                    indices: Vec::new(),
+                    applied: 0,
+                });
+                self.seed.len() - 1
+            }
+        };
+        self.seed[position].indices.extend_from_slice(indices);
+        self.apply_seed();
+    }
+
+    pub fn reapply_hollow(&mut self, time: u32) {
+        for entry in &mut self.seed {
+            if entry.time == time {
+                entry.applied = 0;
+            }
+        }
         self.apply_seed();
     }
 
@@ -794,16 +944,22 @@ impl Renderer {
             return;
         };
         let mut forgotten = Vec::new();
-        for (time, level, indices) in seed {
-            if *level >= resources.pyramid.level_count() {
+        for entry in seed.iter_mut() {
+            if entry.applied >= entry.indices.len() {
                 continue;
             }
-            for index in indices {
-                let (times, _) = resources
-                    .atlas
-                    .assign_hollow(*time, *level, *index as usize);
+            if entry.level >= resources.pyramid.level_count() {
+                entry.applied = entry.indices.len();
+                continue;
+            }
+            for &index in &entry.indices[entry.applied..] {
+                let (times, _) =
+                    resources
+                        .atlas
+                        .assign_hollow(entry.time, entry.level, index as usize);
                 forgotten.extend(times);
             }
+            entry.applied = entry.indices.len();
         }
         resources.drop_hollows(&forgotten);
     }
@@ -897,12 +1053,14 @@ impl Renderer {
                 Ok(plan) => plan,
                 Err(detail) => break Err(detail),
             };
-            if !self.claim.resize(peak.saturating_add(plan.total())) {
+            let needed = peak.saturating_add(plan.total()).max(previous_claim);
+            if !self.claim.resize(needed) {
                 if let Some(resident) = held.take() {
                     drop(resident);
                     peak = 0;
                 }
-                if !self.claim.resize(peak.saturating_add(plan.total())) {
+                let needed = peak.saturating_add(plan.total()).max(previous_claim);
+                if !self.claim.resize(needed) {
                     let Some(next) = allocation.shrink(least) else {
                         break Err(unaffordable(plan.total()));
                     };
@@ -982,6 +1140,9 @@ impl Renderer {
             resources.atlas.restore_hollow(hollow);
             resources.atlas.restore_unavailable(unavailable);
         }
+        for entry in &mut self.seed {
+            entry.applied = 0;
+        }
         self.apply_seed();
         if let Some(meshes) = self.meshes.as_mut() {
             meshes.set_budget(self.mesh_budget);
@@ -1012,16 +1173,17 @@ impl Renderer {
         Ok(installed)
     }
 
-    fn settle(&mut self) -> Result<(), String> {
+    fn settle(&mut self, floor: u64) -> Result<(), String> {
         let held = self
             .budget
             .saturating_add(self.frames)
             .saturating_add(self.splat_budget())
             .saturating_add(self.support());
-        if held == self.claim.bytes() {
+        let wanted = held.max(floor);
+        if wanted == self.claim.bytes() {
             return Ok(());
         }
-        if !self.claim.resize(held) {
+        if !self.claim.resize(wanted) {
             return Err(format!(
                 "the renderer holds {:.1} MiB of textures and the running analyses leave no room for it",
                 held as f64 / (1u64 << 20) as f64
@@ -1039,6 +1201,26 @@ impl Renderer {
         slice: bool,
         surface: u64,
     ) -> Result<(), String> {
+        let held = self.transaction();
+        match self.fit_inner(device, queue, size, demand, slice, surface) {
+            Ok(()) => Ok(()),
+            Err(detail) => {
+                self.rollback(held);
+                Err(detail)
+            }
+        }
+    }
+
+    fn fit_inner(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        size: [u32; 2],
+        demand: budget::Demand,
+        slice: bool,
+        surface: u64,
+    ) -> Result<(), String> {
+        let claim = self.claim.bytes();
         if self.exporting {
             return Ok(());
         }
@@ -1068,7 +1250,7 @@ impl Renderer {
         })?;
         self.frames = split.frames;
         self.layers = split.layers;
-        self.settle()?;
+        self.settle(claim)?;
         if split
             .residency
             .abs_diff(self.residency_target)
@@ -1090,6 +1272,7 @@ impl Renderer {
                 )?;
             }
         }
+        self.settle(0)?;
         Ok(())
     }
 
@@ -1121,7 +1304,9 @@ impl Renderer {
     }
 
     pub fn set_transparent(&mut self, transparent: bool) {
-        self.transparent = transparent;
+        if self.transparent != transparent {
+            self.transparent = transparent;
+        }
     }
 
     pub fn holds(&self, pyramid: &Pyramid) -> bool {
@@ -1164,13 +1349,6 @@ impl Renderer {
         self.restart_all();
     }
 
-    pub fn set_exporting(&mut self, exporting: bool) {
-        self.exporting = exporting;
-        if !exporting {
-            self.export_level = None;
-        }
-    }
-
     pub fn set_export_floor(&mut self, floor: usize) {
         assert!(
             self.exporting,
@@ -1184,6 +1362,24 @@ impl Renderer {
     }
 
     pub fn set_dataset(
+        &mut self,
+        device: &Device,
+        pyramid: &Pyramid,
+        budget: u64,
+        size: [u32; 2],
+        demand: budget::Demand,
+    ) -> Result<(), String> {
+        let held = self.transaction();
+        match self.set_dataset_inner(device, pyramid, budget, size, demand) {
+            Ok(()) => Ok(()),
+            Err(detail) => {
+                self.rollback(held);
+                Err(detail)
+            }
+        }
+    }
+
+    fn set_dataset_inner(
         &mut self,
         device: &Device,
         pyramid: &Pyramid,
@@ -1239,7 +1435,16 @@ impl Renderer {
             },
             Reset::Dataset,
         )?;
-        self.settle()?;
+        let held = self
+            .budget
+            .saturating_add(self.frames)
+            .saturating_add(self.splat_budget())
+            .saturating_add(self.support());
+        assert_eq!(
+            self.claim.bytes(),
+            held,
+            "an installed dataset charges exactly the textures it holds"
+        );
         Ok(())
     }
 
@@ -1494,8 +1699,9 @@ impl Renderer {
                         self.mesh_budget,
                     )
                 });
+        let (prefetched, prefetch_hits) = self.residence.prefetch_counts();
         Statistics {
-            plans: self.plans,
+            plans: self.residence.plans(),
             waits: self.waits,
             uploads: self.uploads,
             rewritten: self.rewritten,
@@ -1512,8 +1718,8 @@ impl Renderer {
             chunks: self.transferred.chunks,
             staged: self.transferred.staged,
             payload: self.transferred.payload,
-            prefetched: 0,
-            prefetch_hits: 0,
+            prefetched,
+            prefetch_hits,
             frames: self.frames,
             splats: self.splats.as_ref().map_or(0, SplatPasses::bytes),
             splat_instances: self.splats.as_ref().map_or(0, SplatPasses::instances),

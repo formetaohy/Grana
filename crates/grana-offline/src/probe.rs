@@ -43,15 +43,15 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         progress,
     } = scan;
     assert!(limit > 0, "an export that probes holds at least one brick");
-    let size = plan.size.to_array();
+    let size = plan.size().to_array();
     let mut views = plan
-        .poses
+        .poses()
         .iter()
         .map(|pose| {
             let camera = plan::camera(&pose.camera);
             (
                 pose.time,
-                grana_render::demanded(pyramid, &camera, size, plan.region, 0),
+                grana_render::demanded(pyramid, &camera, size, plan.region(), 0),
             )
         })
         .collect::<Vec<_>>();

@@ -204,6 +204,43 @@ pub fn recover_inside(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn canonical(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    let mut missing = Vec::new();
+    let mut cursor = normalized.as_path();
+    loop {
+        match fs::canonicalize(cursor) {
+            Ok(mut base) => {
+                for part in missing.iter().rev() {
+                    base.push(part);
+                }
+                return Ok(base);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(name) = cursor.file_name() else {
+                    return Err(error);
+                };
+                missing.push(name.to_os_string());
+                let Some(parent) = cursor.parent() else {
+                    return Err(error);
+                };
+                cursor = parent;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let atomic = Atomic::file(path)?;
     fs::write(atomic.staging(), bytes)?;
@@ -420,6 +457,11 @@ fn segment(target: &Path) -> io::Result<String> {
                 format!("`{}` names no entry to write", target.display()),
             )
         })
+}
+
+pub fn artifact(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| artifact_target(name).is_some())
 }
 
 fn artifact_target(entry: &str) -> Option<&str> {

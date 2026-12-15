@@ -16,7 +16,7 @@ pub struct Pose {
     pub camera: CameraState,
 }
 
-pub enum Destination {
+pub(crate) enum Destination {
     Image {
         path: PathBuf,
     },
@@ -38,6 +38,7 @@ pub enum Destination {
         directory: PathBuf,
         stem: String,
     },
+    Picture,
 }
 
 pub fn poses(timeline: &grana_animation::Timeline) -> Vec<Pose> {
@@ -51,13 +52,198 @@ pub fn poses(timeline: &grana_animation::Timeline) -> Vec<Pose> {
 }
 
 pub struct Plan {
-    pub destination: Destination,
-    pub size: OutputSize,
-    pub transparent: bool,
-    pub poses: Vec<Pose>,
-    pub fps: u32,
-    pub region: Region,
-    pub samples: NonZeroU32,
+    destination: Destination,
+    size: OutputSize,
+    transparent: bool,
+    poses: Vec<Pose>,
+    fps: u32,
+    region: Region,
+    samples: NonZeroU32,
+}
+
+impl Plan {
+    fn common(
+        destination: Destination,
+        size: OutputSize,
+        transparent: bool,
+        poses: Vec<Pose>,
+        fps: u32,
+        region: Region,
+        samples: NonZeroU32,
+    ) -> Self {
+        Self {
+            destination,
+            size,
+            transparent,
+            poses,
+            fps,
+            region,
+            samples,
+        }
+    }
+
+    pub fn image(
+        path: PathBuf,
+        size: OutputSize,
+        transparent: bool,
+        pose: Pose,
+        region: Region,
+    ) -> Self {
+        Self::common(
+            Destination::Image { path },
+            size,
+            transparent,
+            vec![pose],
+            0,
+            region,
+            SAMPLES,
+        )
+    }
+
+    pub fn figure(
+        path: PathBuf,
+        size: OutputSize,
+        transparent: bool,
+        pose: Pose,
+        region: Region,
+    ) -> Self {
+        Self::common(
+            Destination::Figure { path },
+            size,
+            transparent,
+            vec![pose],
+            0,
+            region,
+            SAMPLES,
+        )
+    }
+
+    pub fn chart(path: PathBuf, page: grana_chart::Page, pose: Pose, region: Region) -> Self {
+        let size = page.size();
+        Self::common(
+            Destination::Chart { path, page },
+            OutputSize::of(size[0], size[1]),
+            false,
+            vec![pose],
+            0,
+            region,
+            SAMPLES,
+        )
+    }
+
+    pub fn lineage(
+        path: PathBuf,
+        set: grana_scene::ObjectSetId,
+        size: OutputSize,
+        pose: Pose,
+        region: Region,
+    ) -> Self {
+        Self::common(
+            Destination::Lineage { path, set },
+            size,
+            false,
+            vec![pose],
+            0,
+            region,
+            SAMPLES,
+        )
+    }
+
+    pub fn movie(
+        path: PathBuf,
+        size: OutputSize,
+        transparent: bool,
+        poses: Vec<Pose>,
+        fps: u32,
+        region: Region,
+    ) -> Self {
+        Self::common(
+            Destination::Movie { path },
+            size,
+            transparent,
+            poses,
+            fps,
+            region,
+            SAMPLES,
+        )
+    }
+
+    pub fn sequence(
+        directory: PathBuf,
+        stem: String,
+        size: OutputSize,
+        transparent: bool,
+        poses: Vec<Pose>,
+        region: Region,
+    ) -> Self {
+        Self::common(
+            Destination::Sequence { directory, stem },
+            size,
+            transparent,
+            poses,
+            0,
+            region,
+            SAMPLES,
+        )
+    }
+
+    pub fn picture(size: OutputSize, pose: Pose, region: Region, samples: NonZeroU32) -> Self {
+        Self::common(
+            Destination::Picture,
+            size,
+            false,
+            vec![pose],
+            0,
+            region,
+            samples,
+        )
+    }
+
+    pub(crate) fn destination(&self) -> &Destination {
+        &self.destination
+    }
+
+    pub(crate) fn size(&self) -> OutputSize {
+        self.size
+    }
+
+    pub(crate) fn transparent(&self) -> bool {
+        self.transparent
+    }
+
+    pub(crate) fn poses(&self) -> &[Pose] {
+        &self.poses
+    }
+
+    pub(crate) fn region(&self) -> Region {
+        self.region
+    }
+
+    pub(crate) fn samples(&self) -> NonZeroU32 {
+        self.samples
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Destination,
+        OutputSize,
+        bool,
+        Vec<Pose>,
+        u32,
+        Region,
+        NonZeroU32,
+    ) {
+        (
+            self.destination,
+            self.size,
+            self.transparent,
+            self.poses,
+            self.fps,
+            self.region,
+            self.samples,
+        )
+    }
 }
 
 pub(crate) struct Needed {
@@ -118,7 +304,11 @@ pub(crate) fn validate(plan: &Plan) -> Result<(), Fault> {
     if plan.poses.is_empty() {
         return Err(Fault::PoseMissing);
     }
-    if matches!(plan.destination, Destination::Image { .. }) && plan.poses.len() != 1 {
+    if matches!(
+        plan.destination,
+        Destination::Image { .. } | Destination::Picture
+    ) && plan.poses.len() != 1
+    {
         return Err(Fault::ImageOneFrame);
     }
     if matches!(plan.destination, Destination::Lineage { .. }) {
@@ -152,7 +342,8 @@ pub(crate) fn validate(plan: &Plan) -> Result<(), Fault> {
         Destination::Lineage { .. }
         | Destination::Chart { .. }
         | Destination::Movie { .. }
-        | Destination::Sequence { .. } => false,
+        | Destination::Sequence { .. }
+        | Destination::Picture => false,
     };
     if wide {
         let size = plan.size.to_array();

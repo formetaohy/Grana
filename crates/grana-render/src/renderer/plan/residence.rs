@@ -367,6 +367,10 @@ pub(crate) struct Residence {
     active: SlotPlan,
     saved: HashMap<SlotId, SlotPlan>,
     active_slot: Option<SlotId>,
+    plans: u64,
+    prefetch_issued: u64,
+    prefetch_hits: u64,
+    prefetch_ready: HashSet<BrickRequest>,
     seen_volume: HashSet<BrickRequest>,
     seen_prefetch: HashSet<BrickRequest>,
     seen_unavailable: HashSet<BrickRequest>,
@@ -404,6 +408,10 @@ impl Residence {
             active: SlotPlan::default(),
             saved: HashMap::new(),
             active_slot: None,
+            plans: 0,
+            prefetch_issued: 0,
+            prefetch_hits: 0,
+            prefetch_ready: HashSet::new(),
             seen_volume: HashSet::new(),
             seen_prefetch: HashSet::new(),
             seen_unavailable: HashSet::new(),
@@ -477,6 +485,7 @@ impl Residence {
         self.paced.restart();
         self.refreshes.clear();
         self.prefetched.clear();
+        self.prefetch_ready.clear();
         self.key = None;
         self.time = None;
         self.planned = false;
@@ -510,6 +519,7 @@ impl Residence {
         self.planned = false;
         self.refreshes.clear();
         self.prefetched.clear();
+        self.prefetch_ready.clear();
         self.shift = None;
         self.clear_mirrors();
         for held in &mut self.visible {
@@ -531,6 +541,7 @@ impl Residence {
         self.paced.restart();
         self.refreshes.clear();
         self.prefetched.clear();
+        self.prefetch_ready.clear();
         self.planned = false;
     }
 
@@ -633,6 +644,19 @@ impl Residence {
 
     pub(crate) fn clear_prefetch(&mut self) {
         self.prefetched.clear();
+        self.prefetch_ready.clear();
+    }
+
+    pub(crate) fn plans(&self) -> u64 {
+        self.plans
+    }
+
+    pub(crate) fn prefetch_counts(&self) -> (u64, u64) {
+        (self.prefetch_issued, self.prefetch_hits)
+    }
+
+    pub(crate) fn prefetch_arrived(&mut self, requests: Vec<BrickRequest>) {
+        self.prefetch_ready.extend(requests);
     }
 
     pub(crate) fn refreshes(&mut self) -> &mut RequestSet {
@@ -643,6 +667,7 @@ impl Residence {
         for request in requests {
             self.prefetched.remove(request);
             self.refreshes.remove(request);
+            self.prefetch_ready.remove(request);
         }
     }
 
@@ -743,6 +768,28 @@ impl Residence {
             }
         }
         self.rebuild_mirrors(window, time, atlas);
+        let mut hits = 0u64;
+        let mut ready = std::mem::take(&mut self.prefetch_ready);
+        ready.retain(|request| {
+            let Some(grid) = self.grids.get(request.level) else {
+                return false;
+            };
+            let index = grid.index(request.coord);
+            if atlas.slot(request.time, request.level, index).is_none() {
+                return false;
+            }
+            if request.time != time {
+                return true;
+            }
+            if self.demanded(request.level, index) {
+                hits += 1;
+                false
+            } else {
+                true
+            }
+        });
+        self.prefetch_ready = ready;
+        self.prefetch_hits = self.prefetch_hits.wrapping_add(hits);
     }
 
     fn categorize(&self, atlas: &Atlas, time: u32, level: usize, index: usize) -> Category {
@@ -1242,6 +1289,7 @@ impl Residence {
         window: Window,
         sharing: usize,
     ) -> Replayed {
+        self.plans = self.plans.wrapping_add(1);
         let atlas = &mut *poll.atlas;
         let pyramid = poll.pyramid;
         let delivery = poll.delivery;
@@ -1319,6 +1367,7 @@ impl Residence {
                         if held.contains(&request) || !self.prefetched.insert(request) {
                             continue;
                         }
+                        self.prefetch_issued = self.prefetch_issued.wrapping_add(1);
                         requests.prefetch.push(request);
                         inserted.push(request);
                         room -= 1;

@@ -311,6 +311,7 @@ impl Resources {
         let mut discarded = 0u64;
         let mut footprints = Vec::new();
         let mut flood = false;
+        let mut arrived_prefetch = Vec::new();
         let total = *channels;
         let arrivals = {
             let placement = Placement {
@@ -357,7 +358,7 @@ impl Resources {
                 let Some(index) = placement.index(request, packed) else {
                     unreachable!("the arrival was resolved from a valid placement")
                 };
-                prefetched.remove(request);
+                let prefetch = prefetched.remove(request);
                 if let Some(slot) = atlas.slot(held, level, index) {
                     let refresh = refreshes.remove(request);
                     if refresh || !scope.covers(total) {
@@ -386,6 +387,9 @@ impl Resources {
                             flooded(&mut footprints, &mut flood, pyramid, level, request.coord);
                         }
                     }
+                    if prefetch {
+                        arrived_prefetch.push(*request);
+                    }
                     settled.push(*request);
                     continue;
                 }
@@ -408,6 +412,7 @@ impl Resources {
                     held,
                     level,
                     index,
+                    prefetch,
                 });
                 refreshes.remove(request);
             }
@@ -505,10 +510,14 @@ impl Resources {
                 pending.request.coord,
             );
             for pending in &missing[*leader..scope_end] {
+                if pending.prefetch {
+                    arrived_prefetch.push(pending.request);
+                }
                 settled.push(pending.request);
             }
         }
         residence.set_generation(generation);
+        residence.prefetch_arrived(arrived_prefetch);
         stage(transfer, atlas, bricks, staged);
         let uploaded = settled.len();
         for request in settled {
@@ -640,6 +649,7 @@ struct Pending {
     held: u32,
     level: usize,
     index: usize,
+    prefetch: bool,
 }
 
 pub(super) struct Uploaded {

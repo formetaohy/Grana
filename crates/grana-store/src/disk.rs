@@ -1,7 +1,4 @@
 use std::collections::HashMap;
-use std::ffi::OsStr;
-use std::fs::File;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -12,11 +9,6 @@ use grana_file::modified;
 
 use crate::Error;
 
-const STAGING: &str = "staging";
-const PART_SUFFIX: &str = ".part";
-const STALE: std::time::Duration = std::time::Duration::from_secs(60);
-
-static NONCE: AtomicU64 = AtomicU64::new(0);
 static ACCOUNTING: OnceLock<Mutex<HashMap<PathBuf, Accounting>>> = OnceLock::new();
 
 type Accounting = Arc<Mutex<Option<u64>>>;
@@ -64,7 +56,6 @@ fn segment(value: &str) -> bool {
 
 pub struct DiskCache {
     root: PathBuf,
-    staging: PathBuf,
     bytes: Accounting,
     recent: Mutex<HashMap<PathBuf, u64>>,
     tick: AtomicU64,
@@ -75,16 +66,18 @@ pub struct DiskCache {
 impl DiskCache {
     pub fn open(root: &Path, budget: u64, retain: u64) -> Result<Self, Error> {
         assert!(budget >= retain, "a disk cache retains within its budget");
-        let staging = root.join(STAGING);
-        std::fs::create_dir_all(&staging).map_err(|error| Error::Create {
-            path: staging.clone(),
+        std::fs::create_dir_all(root).map_err(|error| Error::Create {
+            path: root.to_path_buf(),
             detail: error.to_string(),
         })?;
-        sweep(&staging);
+        let root = grana_file::canonical(root).map_err(|error| Error::Create {
+            path: root.to_path_buf(),
+            detail: error.to_string(),
+        })?;
+        recover(&root)?;
         Ok(Self {
-            root: root.to_path_buf(),
-            staging,
-            bytes: accounting(root)?,
+            bytes: accounting(&root)?,
+            root,
             recent: Mutex::new(HashMap::new()),
             tick: AtomicU64::new(0),
             budget,
@@ -108,7 +101,6 @@ impl DiskCache {
             });
         };
         std::fs::create_dir_all(parent).map_err(|error| cache_error(&path, error))?;
-        std::fs::create_dir_all(&self.staging).map_err(|error| cache_error(&path, error))?;
         let replaced = match std::fs::metadata(&path) {
             Ok(metadata) if metadata.is_file() => metadata.len(),
             _ => 0,
@@ -120,30 +112,20 @@ impl DiskCache {
             self.touch(&path);
             return Ok(());
         }
-        let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
-        let staging = self
-            .staging
-            .join(format!("{:08x}-{nonce:016x}.part", std::process::id()));
-        let written = (|| {
-            let mut file = File::create(&staging)?;
-            file.write_all(payload)
-        })();
-        if let Err(error) = written {
-            let _ = std::fs::remove_file(&staging);
-            return Err(cache_error(&path, error));
-        }
-        if let Err(error) = std::fs::rename(&staging, &path) {
-            let _ = std::fs::remove_file(&staging);
-            return Err(cache_error(&path, error));
-        }
+        grana_file::write(&path, payload).map_err(|error| cache_error(&path, error))?;
         self.touch(&path);
         self.grow(payload.len() as u64, replaced);
         Ok(())
     }
 
     pub fn clear(root: &Path) -> std::io::Result<u64> {
+        let root = match grana_file::canonical(root) {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        };
         let mut freed = 0;
-        let entries = match std::fs::read_dir(root) {
+        let entries = match std::fs::read_dir(&root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(error) => return Err(error),
@@ -160,7 +142,7 @@ impl DiskCache {
                 remove(&path, false)?;
             }
         }
-        reset(root).map_err(|error| std::io::Error::other(error.to_string()))?;
+        reset(&root).map_err(|error| std::io::Error::other(error.to_string()))?;
         Ok(freed)
     }
 
@@ -265,13 +247,13 @@ impl DiskCache {
             return entries;
         };
         for directory in directories.flatten() {
-            if directory.file_name() == OsStr::new(STAGING) {
-                continue;
-            }
             let Ok(files) = std::fs::read_dir(directory.path()) else {
                 continue;
             };
             for file in files.flatten() {
+                if grana_file::artifact(&file.file_name()) {
+                    continue;
+                }
                 let Ok(metadata) = file.metadata() else {
                     continue;
                 };
@@ -330,37 +312,30 @@ fn directory_bytes(path: &Path) -> u64 {
         .sum()
 }
 
-fn sweep(staging: &Path) {
-    let Ok(entries) = std::fs::read_dir(staging) else {
-        return;
+fn recover(root: &Path) -> Result<(), Error> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(Error::Create {
+                path: root.to_path_buf(),
+                detail: error.to_string(),
+            });
+        }
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !name.ends_with(PART_SUFFIX) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .ok()
-            .filter(|metadata| metadata.is_file())
-            .and_then(|metadata| grana_file::age(&metadata))
-            .is_some_and(|age| age > STALE);
-        if !stale {
-            continue;
-        }
-        if let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            grana_log::alert!(
-                "the stale staging file `{}` could not be removed: {error}",
-                path.display()
-            );
+    for entry in entries {
+        let entry = entry.map_err(|error| Error::Create {
+            path: root.to_path_buf(),
+            detail: error.to_string(),
+        })?;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            grana_file::recover_inside(&entry.path()).map_err(|error| Error::Cache {
+                path: entry.path(),
+                detail: error.to_string(),
+            })?;
         }
     }
+    Ok(())
 }
 
 fn remove(path: &Path, directory: bool) -> std::io::Result<()> {

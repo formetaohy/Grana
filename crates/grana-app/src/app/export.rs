@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use grana_exec::Poll;
@@ -10,7 +9,7 @@ use grana_scene::Scene;
 use std::time::Instant;
 
 use grana_display::OutputSize;
-use grana_offline::{Destination, Pose};
+use grana_offline::Pose;
 use grana_session::{Inquiry, SessionView};
 
 use super::App;
@@ -24,7 +23,8 @@ pub(crate) enum Report {
 
 #[derive(Clone, Debug)]
 pub(super) enum Finish {
-    Complete(PathBuf),
+    Complete,
+    Picture { pixels: Vec<u8>, size: [u32; 2] },
     Failed(grana_i18n::Fault),
     Cancelled,
     Stopped,
@@ -109,7 +109,11 @@ impl Export {
                 }
                 Poll::Event(Event::Finished { outcome }) => {
                     self.finish = Some(match &outcome {
-                        Outcome::Complete { path } => Finish::Complete(path.clone()),
+                        Outcome::Complete { .. } => Finish::Complete,
+                        Outcome::Picture { pixels, size } => Finish::Picture {
+                            pixels: pixels.clone(),
+                            size: *size,
+                        },
                         Outcome::Failed { detail } => Finish::Failed(detail.clone()),
                         Outcome::Cancelled => Finish::Cancelled,
                     });
@@ -138,10 +142,11 @@ impl App {
     pub(super) fn poll_export(&mut self) {
         let language = self.workspace.language;
         for report in self.export.poll() {
-            self.output = Some(match report {
+            let message = match report {
                 Report::Finished(Outcome::Complete { path }) => {
                     grana_i18n::app::saved(language, &grana_offline::name(&path))
                 }
+                Report::Finished(Outcome::Picture { .. }) => continue,
                 Report::Finished(Outcome::Failed { detail }) => {
                     grana_i18n::app::export_failed(language, &detail.text(language))
                 }
@@ -149,7 +154,8 @@ impl App {
                     grana_i18n::app::export_cancelled(language).to_string()
                 }
                 Report::Closed => grana_i18n::app::export_worker_stopped(language).to_string(),
-            });
+            };
+            self.output = Some(message);
         }
     }
 
@@ -259,16 +265,14 @@ impl App {
             return;
         };
         let size = self.output_size(width, false);
-        let poses = vec![self.pose()];
-        self.start_export(Plan {
-            destination: Destination::Image { path },
+        let pose = self.pose();
+        self.start_export(Plan::image(
+            path,
             size,
-            transparent: self.session.export().transparent,
-            poses,
-            fps: 0,
-            region: scene.region,
-            samples: grana_offline::SAMPLES,
-        });
+            self.session.export().transparent,
+            pose,
+            scene.region,
+        ));
     }
 
     pub(super) fn begin_figure(&mut self) {
@@ -305,16 +309,14 @@ impl App {
             return;
         };
         let size = self.output_size(width, false);
-        let poses = vec![self.pose()];
-        self.start_export(Plan {
-            destination: Destination::Figure { path },
+        let pose = self.pose();
+        self.start_export(Plan::figure(
+            path,
             size,
-            transparent: self.session.export().transparent,
-            poses,
-            fps: 0,
-            region: scene.region,
-            samples: grana_offline::SAMPLES,
-        });
+            self.session.export().transparent,
+            pose,
+            scene.region,
+        ));
     }
 
     fn page_width(&self) -> u32 {
@@ -412,16 +414,8 @@ impl App {
             return false;
         };
         drop(view);
-        let size = page.size();
-        self.start_export(Plan {
-            destination: Destination::Chart { path, page },
-            size: grana_display::OutputSize::of(size[0], size[1]),
-            transparent: false,
-            poses: vec![self.pose()],
-            fps: 0,
-            region,
-            samples: grana_offline::SAMPLES,
-        });
+        let pose = self.pose();
+        self.start_export(Plan::chart(path, page, pose, region));
         true
     }
 
@@ -488,15 +482,14 @@ impl App {
                     return;
                 }
             };
-        self.start_export(Plan {
-            destination: Destination::Lineage { path, set },
-            size: OutputSize::of(size[0], size[1]),
-            transparent: false,
-            poses: vec![self.pose()],
-            fps: 0,
+        let pose = self.pose();
+        self.start_export(Plan::lineage(
+            path,
+            set,
+            OutputSize::of(size[0], size[1]),
+            pose,
             region,
-            samples: grana_offline::SAMPLES,
-        });
+        ));
     }
 
     pub(super) fn begin_movie(&mut self, transparent: bool) {
@@ -548,15 +541,7 @@ impl App {
         let poses = grana_offline::poses(self.session.timeline());
         let fps = self.session.timeline().fps();
         let size = self.output_size(width, true);
-        self.start_export(Plan {
-            destination: Destination::Movie { path },
-            size,
-            transparent,
-            poses,
-            fps,
-            region,
-            samples: grana_offline::SAMPLES,
-        });
+        self.start_export(Plan::movie(path, size, transparent, poses, fps, region));
     }
 
     pub(super) fn begin_sequence(&mut self) {
@@ -603,15 +588,15 @@ impl App {
         let camera = self.panes.pane(0).camera().state();
         let poses = (0..frames).map(|time| Pose { time, camera }).collect();
         let size = self.output_size(width, false);
-        self.start_export(Plan {
-            destination: Destination::Sequence { directory, stem },
+        let transparent = self.session.export().transparent;
+        self.start_export(Plan::sequence(
+            directory,
+            stem,
             size,
-            transparent: self.session.export().transparent,
+            transparent,
             poses,
-            fps: 0,
             region,
-            samples: grana_offline::SAMPLES,
-        });
+        ));
     }
 
     pub(super) fn cancel_export(&mut self) {

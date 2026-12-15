@@ -48,7 +48,7 @@ impl Lease {
 }
 
 fn path(target: &Path) -> io::Result<PathBuf> {
-    let absolute = std::path::absolute(target)?;
+    let absolute = crate::canonical(target)?;
     let mut hash = OFFSET;
     for unit in units(&absolute) {
         hash ^= u64::from(unit);
@@ -83,3 +83,22 @@ use std::os::windows::ffi::OsStrExt;
 
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+
+#[cfg(test)]
+mod tests {
+    use super::path;
+
+    #[test]
+    fn equivalent_paths_lock_one_file() {
+        let root = std::env::temp_dir().join(format!("grana-lease-{}", std::process::id()));
+        let nested = root.join("nested");
+        std::fs::create_dir_all(&nested).expect("the fixture directory is created");
+        let direct = root.join("output.bin");
+        let variant = nested.join("..").join("output.bin");
+        assert_eq!(
+            path(&direct).expect("the direct lock path resolves"),
+            path(&variant).expect("the equivalent lock path resolves")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

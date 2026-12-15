@@ -474,6 +474,94 @@ pub(crate) fn display_digest(scene: &Scene) -> u64 {
     display.finish()
 }
 
+pub struct SceneCache {
+    targets: Option<TargetCache>,
+    rendered: Option<RenderedCache>,
+}
+
+struct TargetCache {
+    topology: u64,
+    classification: u64,
+    targets: Arc<Targets>,
+}
+
+struct RenderedCache {
+    key: Key,
+    targets: Arc<Targets>,
+    rendered: RenderedScene,
+}
+
+impl Default for SceneCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SceneCache {
+    pub fn new() -> Self {
+        Self {
+            targets: None,
+            rendered: None,
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.targets = None;
+        self.rendered = None;
+    }
+
+    pub fn retained(&self, key: Key) -> bool {
+        self.rendered.as_ref().is_some_and(|held| held.key == key)
+    }
+
+    pub fn rendered(&self) -> Option<&RenderedScene> {
+        self.rendered.as_ref().map(|held| &held.rendered)
+    }
+
+    pub fn prepare(
+        &mut self,
+        key: Key,
+        scene: &Scene,
+        lens: Option<Lens<'_>>,
+        cache: &mut Cache,
+        budget: u64,
+    ) -> Result<&RenderedScene, String> {
+        let targets = plan_with(scene, lens, cache)?;
+        let targets = match &self.targets {
+            Some(held)
+                if held.topology == key.topology()
+                    && held.classification == key.classification()
+                    && held.targets.as_ref() == &targets =>
+            {
+                Arc::clone(&held.targets)
+            }
+            _ => {
+                let held = Arc::new(targets);
+                self.targets = Some(TargetCache {
+                    topology: key.topology(),
+                    classification: key.classification(),
+                    targets: Arc::clone(&held),
+                });
+                held
+            }
+        };
+        let stale = self
+            .rendered
+            .as_ref()
+            .is_none_or(|held| held.key != key || held.targets.as_ref() != targets.as_ref());
+        if stale {
+            let rendered = frame(scene, &targets, cache, budget)?;
+            self.rendered = Some(RenderedCache {
+                key,
+                targets,
+                rendered,
+            });
+        }
+        let held = self.rendered.as_ref().expect("the rendered scene is ready");
+        Ok(&held.rendered)
+    }
+}
+
 pub fn plan(scene: &Scene, lens: Option<Lens<'_>>) -> Result<Targets, String> {
     plan_with(scene, lens, &mut Cache::new())
 }

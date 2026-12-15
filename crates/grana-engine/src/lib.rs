@@ -11,8 +11,10 @@ mod viewport;
 
 pub use demand::demand;
 pub use engine::{Engine, Picked};
-pub use frame::View;
+pub use frame::{FrameRequest, View, draw};
 pub use grana_render::Overlay;
 pub use overlay::overlays;
-pub use view::{Cache, Key, KeyCache, Lens, RenderedScene, Targets, frame, plan, plan_with};
+pub use view::{
+    Cache, Key, KeyCache, Lens, RenderedScene, SceneCache, Targets, frame, plan, plan_with,
+};
 pub use viewport::Viewport;

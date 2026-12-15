@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
-use grana_offline::{Destination, Offline, Outcome, Plan, Pose, Task};
+use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
 use grana_project::ViewState;
 use grana_scene::Scene;
@@ -110,21 +110,16 @@ pub fn run(request: &Request) -> Result<PathBuf, Fault> {
             });
         }
         let camera = Camera::new(35.0);
-        Plan {
-            destination: Destination::Lineage {
-                path: request.output.clone(),
-                set,
-            },
-            size: OutputSize::of(size[0], size[1]),
-            transparent: false,
-            poses: vec![Pose {
+        Plan::lineage(
+            request.output.clone(),
+            set,
+            OutputSize::of(size[0], size[1]),
+            Pose {
                 time,
                 camera: camera.state(),
-            }],
-            fps: 0,
-            region: scene.region,
-            samples: grana_offline::SAMPLES,
-        }
+            },
+            scene.region,
+        )
     } else {
         let mut camera = Camera::new(35.0);
         let mut timeline = session.timeline().clone();
@@ -238,6 +233,10 @@ pub fn run(request: &Request) -> Result<PathBuf, Fault> {
     }
     match outcome {
         Outcome::Complete { path } => Ok(path),
+        Outcome::Picture { .. } => Err(Fault::InternalFault {
+            subject: "the offline render".to_string(),
+            detail: "a render task returned a bare picture".to_string(),
+        }),
         Outcome::Failed { detail } => Err(detail),
         Outcome::Cancelled => Err(Fault::Cancelled),
     }
@@ -256,7 +255,8 @@ struct Job<'a> {
 impl Job<'_> {
     fn plan(&self) -> Result<Plan, Fault> {
         let camera = self.camera.state();
-        let (destination, poses, fps) = match self.kind {
+        let region = self.scene.region;
+        match self.kind {
             DestinationKind::Image => {
                 let frames = self.scene.frame_count();
                 let time = self.request.time.unwrap_or(self.scene.time());
@@ -266,13 +266,13 @@ impl Job<'_> {
                         frame: time,
                     });
                 }
-                (
-                    Destination::Image {
-                        path: self.output.to_path_buf(),
-                    },
-                    vec![Pose { time, camera }],
-                    0,
-                )
+                Ok(Plan::image(
+                    self.output.to_path_buf(),
+                    self.size,
+                    self.request.transparent,
+                    Pose { time, camera },
+                    region,
+                ))
             }
             DestinationKind::Figure => {
                 let frames = self.scene.frame_count();
@@ -283,26 +283,27 @@ impl Job<'_> {
                         frame: time,
                     });
                 }
-                (
-                    Destination::Figure {
-                        path: self.output.to_path_buf(),
-                    },
-                    vec![Pose { time, camera }],
-                    0,
-                )
+                Ok(Plan::figure(
+                    self.output.to_path_buf(),
+                    self.size,
+                    self.request.transparent,
+                    Pose { time, camera },
+                    region,
+                ))
             }
             DestinationKind::Movie => {
                 let poses = grana_offline::poses(self.timeline);
                 if poses.is_empty() {
                     return Err(Fault::NoKeyframeFilm);
                 }
-                (
-                    Destination::Movie {
-                        path: self.output.to_path_buf(),
-                    },
+                Ok(Plan::movie(
+                    self.output.to_path_buf(),
+                    self.size,
+                    self.request.transparent,
                     poses,
                     self.timeline.fps(),
-                )
+                    region,
+                ))
             }
             DestinationKind::Sequence => {
                 let frames = self.scene.frame_count();
@@ -310,28 +311,19 @@ impl Job<'_> {
                     return Err(Fault::DatasetNoFrames);
                 }
                 let poses = (0..frames).map(|time| Pose { time, camera }).collect();
-                (
-                    Destination::Sequence {
-                        directory: self.output.to_path_buf(),
-                        stem: grana_session::slug(self.scene.dataset.name()),
-                    },
+                Ok(Plan::sequence(
+                    self.output.to_path_buf(),
+                    grana_session::slug(self.scene.dataset.name()),
+                    self.size,
+                    self.request.transparent,
                     poses,
-                    0,
-                )
+                    region,
+                ))
             }
             DestinationKind::Lineage => {
                 unreachable!("a lineage page is planned before the camera fits")
             }
-        };
-        Ok(Plan {
-            destination,
-            size: self.size,
-            transparent: self.request.transparent,
-            poses,
-            fps,
-            region: self.scene.region,
-            samples: grana_offline::SAMPLES,
-        })
+        }
     }
 }
 

@@ -61,11 +61,11 @@ struct BrickCopy {
 }
 
 impl Slab {
-    fn create(device: &Device) -> Self {
+    fn create(device: &Device, bytes: usize) -> Self {
         Self {
             buffer: device.create_buffer(&BufferDescriptor {
                 label: Some("grana.transfer.slab"),
-                size: SLAB_BYTES as u64,
+                size: bytes as u64,
                 usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
                 mapped_at_creation: true,
             }),
@@ -76,6 +76,7 @@ impl Slab {
 
 pub struct Transfer {
     device: Device,
+    slab_bytes: usize,
     slabs: Vec<Slab>,
     pending: Vec<BrickCopy>,
     sender: Sender<u64>,
@@ -88,9 +89,14 @@ pub struct Transfer {
 
 impl Transfer {
     pub fn new(device: &Device) -> Self {
+        let limit = usize::try_from(device.limits().max_buffer_size)
+            .unwrap_or(usize::MAX)
+            .max(ALIGNMENT);
+        let slab_bytes = SLAB_BYTES.min(limit / ALIGNMENT * ALIGNMENT).max(ALIGNMENT);
         let (sender, receiver) = mpsc::channel();
         Self {
             device: device.clone(),
+            slab_bytes,
             slabs: Vec::new(),
             pending: Vec::new(),
             sender,
@@ -100,6 +106,14 @@ impl Transfer {
             counters: Counters::default(),
             gather_seconds: 0.0,
         }
+    }
+
+    pub fn slab_bytes(&self) -> usize {
+        self.slab_bytes
+    }
+
+    pub fn inflight_limit(&self) -> u64 {
+        INFLIGHT_STAGING_BYTES
     }
 
     fn collect(&mut self) {
@@ -124,19 +138,19 @@ impl Transfer {
 
     fn write(&mut self, length: usize) -> (Buffer, u64) {
         assert!(
-            length <= SLAB_BYTES,
+            length <= self.slab_bytes,
             "a staged segment fits one slab: {length} bytes"
         );
         let aligned = length.next_multiple_of(ALIGNMENT);
         if let Some(slab) = self.slabs.last_mut()
-            && slab.cursor + aligned <= SLAB_BYTES
+            && slab.cursor + aligned <= self.slab_bytes
         {
             let offset = slab.cursor as u64;
             slab.cursor += aligned;
             return (slab.buffer.clone(), offset);
         }
         self.throttle();
-        let mut slab = Slab::create(&self.device);
+        let mut slab = Slab::create(&self.device, self.slab_bytes);
         slab.cursor = aligned;
         self.slabs.push(slab);
         self.epoch_slabs += 1;
@@ -162,7 +176,7 @@ impl Transfer {
         let mut start = 0usize;
         let mut copies = 0u64;
         while start < bytes.len() {
-            let segment = (bytes.len() - start).min(SLAB_BYTES);
+            let segment = (bytes.len() - start).min(self.slab_bytes);
             let (buffer, offset) = self.write(segment);
             {
                 let mut view = buffer
@@ -214,7 +228,7 @@ impl Transfer {
         for z in 0..extent[2] as usize {
             let mut y = 0usize;
             while y < height {
-                let lines = (SLAB_BYTES / row_bytes).max(1).min(height - y);
+                let lines = (self.slab_bytes / row_bytes).max(1).min(height - y);
                 let length = row_bytes * lines;
                 let source = (z * height + y) * row;
                 let (buffer, offset) = self.write(length);
@@ -319,8 +333,8 @@ impl Transfer {
         let mut start = 0usize;
         while start < columns.len() {
             let room = match self.slabs.last() {
-                Some(slab) => SLAB_BYTES - slab.cursor,
-                None => SLAB_BYTES,
+                Some(slab) => self.slab_bytes - slab.cursor,
+                None => self.slab_bytes,
             };
             let width = run_columns(room, side, texel);
             let count = width.min(columns.len() - start);
@@ -422,7 +436,7 @@ impl Transfer {
             slab.buffer.unmap();
         }
         let encoders = vec![encoder.finish()];
-        let staged = self.epoch_slabs * SLAB_BYTES as u64;
+        let staged = self.epoch_slabs * self.slab_bytes as u64;
         self.epoch_slabs = 0;
         let submission = queue.submit(encoders);
         if staged > 0 {

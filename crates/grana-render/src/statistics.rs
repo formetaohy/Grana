@@ -36,6 +36,10 @@ impl Statistics {
         self.plans
     }
 
+    pub fn waits(&self) -> u64 {
+        self.waits
+    }
+
     pub fn uploads(&self) -> u64 {
         self.uploads
     }
@@ -96,12 +100,28 @@ impl Statistics {
         self.payload
     }
 
+    pub fn prefetched(&self) -> u64 {
+        self.prefetched
+    }
+
+    pub fn prefetch_hits(&self) -> u64 {
+        self.prefetch_hits
+    }
+
     pub fn frames(&self) -> u64 {
         self.frames
     }
 
     pub fn splats(&self) -> u64 {
         self.splats
+    }
+
+    pub fn splat_instances(&self) -> u64 {
+        self.splat_instances
+    }
+
+    pub fn residency(&self) -> u64 {
+        self.residency
     }
 
     pub fn atlas(&self) -> u64 {
@@ -116,7 +136,15 @@ impl Statistics {
         self.times
     }
 
+    pub fn records(&self) -> u64 {
+        self.records
+    }
+
     pub fn surfaces(&self) -> u64 {
         self.surfaces
+    }
+
+    pub fn unavailable(&self) -> u64 {
+        self.unavailable
     }
 }

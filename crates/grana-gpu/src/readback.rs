@@ -82,15 +82,43 @@ impl Readback {
             "a readback slot is a whole number of aligned bytes"
         );
         assert!(slots > 0, "a readback ring holds at least one slot");
-        size * slots as u64
+        size.saturating_mul(slots as u64)
     }
 
-    pub fn new(device: &Device, label: &'static str, size: u64, slots: usize) -> Self {
+    pub fn validate(device: &Device, size: u64, slots: usize) -> Result<(), String> {
         assert!(
             size > 0 && size.is_multiple_of(COPY_ALIGNMENT),
             "a readback slot is a whole number of aligned bytes"
         );
         assert!(slots > 0, "a readback ring holds at least one slot");
+        let limit = device.limits().max_buffer_size;
+        if size > limit {
+            return Err(format!(
+                "a readback slot needs {:.1} MiB and the device limits one buffer to {:.1} MiB",
+                size as f64 / (1u64 << 20) as f64,
+                limit as f64 / (1u64 << 20) as f64
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn try_new(
+        device: &Device,
+        label: &'static str,
+        size: u64,
+        slots: usize,
+    ) -> Result<Self, String> {
+        Self::validate(device, size, slots)?;
+        Ok(Self::allocate(device, label, size, slots))
+    }
+
+    pub fn new(device: &Device, label: &'static str, size: u64, slots: usize) -> Self {
+        Self::validate(device, size, slots)
+            .expect("a readback ring fits the device's buffer limit");
+        Self::allocate(device, label, size, slots)
+    }
+
+    fn allocate(device: &Device, label: &'static str, size: u64, slots: usize) -> Self {
         let slots = (0..slots)
             .map(|_| Slot {
                 buffer: device.create_buffer(&BufferDescriptor {

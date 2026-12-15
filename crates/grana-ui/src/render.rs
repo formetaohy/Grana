@@ -633,9 +633,18 @@ impl Renderer {
     ) -> Result<(Vec<u8>, [u32; 2], TextureFormat), String> {
         let [width, height] = self.size;
         let padded = (width * 4).div_ceil(READBACK_ALIGNMENT) * READBACK_ALIGNMENT;
+        let bytes = u64::from(padded) * u64::from(height);
+        let limit = self.device.limits().max_buffer_size;
+        if bytes > limit {
+            return Err(format!(
+                "the interface readback needs {:.1} MiB and the device limits one buffer to {:.1} MiB",
+                bytes as f64 / (1u64 << 20) as f64,
+                limit as f64 / (1u64 << 20) as f64
+            ));
+        }
         let buffer = self.device.create_buffer(&BufferDescriptor {
             label: Some("grana.ui.readback"),
-            size: u64::from(padded * height),
+            size: bytes,
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
