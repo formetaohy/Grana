@@ -63,6 +63,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         && let Some(volume) = target.volume.as_ref()
     {
         volume_pass.march(
+            device,
             encoder,
             MarchFrame {
                 scene: table.group(),

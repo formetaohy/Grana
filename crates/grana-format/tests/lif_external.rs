@@ -776,3 +776,26 @@ fn lifext_direct_inherits_parent_block() {
         "a lifext without its parent LIF fails to open"
     );
 }
+
+#[test]
+fn flim_images_are_refused_by_name() {
+    ledger();
+    let dir = dir("flim");
+    let image = concat!(
+        "<SingleMoleculeDetection IsImage=\"true\"><Dataset><RawData><Dimensions>",
+        "<Dimension><DimensionIdentifier>X</DimensionIdentifier><Size>4</Size></Dimension>",
+        "<Dimension><DimensionIdentifier>Y</DimensionIdentifier><Size>3</Size></Dimension>",
+        "<Dimension><DimensionIdentifier>Z</DimensionIdentifier><Size>1</Size></Dimension>",
+        "<Dimension><DimensionIdentifier>C</DimensionIdentifier><Size>1</Size></Dimension>",
+        "</Dimensions></RawData></Dataset></SingleMoleculeDetection>",
+    );
+    let path = write_inline(&dir, image, &[0u8; 24]);
+    let error = match Image::open(&path, 0) {
+        Ok(_) => panic!("the FLIM image must not open"),
+        Err(error) => error,
+    };
+    assert!(
+        error.to_string().contains("FLIM"),
+        "the rejection names FLIM: {error}"
+    );
+}

@@ -21,14 +21,17 @@ pub(crate) fn acquire(path: &Path) -> Result<Arc<Model>> {
         if let Some(resident) = guard.as_ref()
             && resident.path == path
         {
+            grana_log::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
             return Ok(Arc::clone(&resident.model));
         }
     }
+    grana_log::info!(target: "grana::segment", cache = "miss", "the segmentation model is not resident");
     let model = Arc::new(Model::open(path)?);
     let mut guard = resident.lock().map_err(|_| Error::Poisoned)?;
     if let Some(resident) = guard.as_ref()
         && resident.path == path
     {
+        grana_log::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
         return Ok(Arc::clone(&resident.model));
     }
     *guard = Some(Resident {

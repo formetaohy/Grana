@@ -24,6 +24,17 @@ fn axis(out: &mut Vec<u8>, code: u8, start: i32, size: i32, stored: i32) {
 }
 
 fn czi_file(pixel_type: i32, compression: i32, payload: &[u8], width: u32, height: u32) -> Vec<u8> {
+    czi_file_depth(pixel_type, compression, payload, width, height, 1)
+}
+
+fn czi_file_depth(
+    pixel_type: i32,
+    compression: i32,
+    payload: &[u8],
+    width: u32,
+    height: u32,
+    depth: i32,
+) -> Vec<u8> {
     let header_body = 256usize;
     let directory_at = 32 + header_body;
     let directory_body = 1024usize;
@@ -50,7 +61,7 @@ fn czi_file(pixel_type: i32, compression: i32, payload: &[u8], width: u32, heigh
     axis(&mut out, b'Y', 0, height as i32, height as i32);
     axis(&mut out, b'C', 0, 1, 1);
     axis(&mut out, b'T', 0, 1, 1);
-    axis(&mut out, b'Z', 0, 1, 1);
+    axis(&mut out, b'Z', 0, depth, depth);
     out.resize(directory_at + 32 + directory_body, 0);
     assert_eq!(out.len(), subblock_at);
     let subblock_body = 288 + payload.len() - 32;
@@ -91,6 +102,24 @@ fn write_fixture(
     std::fs::write(
         &path,
         czi_file(pixel_type, compression, payload, width, height),
+    )
+    .unwrap();
+    path
+}
+
+fn write_fixture_depth(
+    name: &str,
+    pixel_type: i32,
+    compression: i32,
+    payload: &[u8],
+    width: u32,
+    height: u32,
+    depth: i32,
+) -> PathBuf {
+    let path = dir(name).join("image.czi");
+    std::fs::write(
+        &path,
+        czi_file_depth(pixel_type, compression, payload, width, height, depth),
     )
     .unwrap();
     path
@@ -500,5 +529,29 @@ fn lzw_bgr24_decodes_in_bgr_order() {
                 .collect::<Vec<u8>>(),
         );
         assert_eq!(read_plane(&path, channel, 3, 2), expected);
+    }
+}
+
+#[test]
+fn multi_plane_jpeg_family_subblocks_are_refused_by_name() {
+    ledger();
+    for (name, compression, label) in [
+        ("jpeg-depth2", 1, "JPEG"),
+        ("lossless-jpeg-depth2", 3, "lossless JPEG"),
+        ("jpegxr-depth2", 4, "JPEG XR"),
+    ] {
+        let path = write_fixture_depth(name, 0, compression, &[0u8; 24], 3, 2, 2);
+        let error = match Image::open(&path, 0) {
+            Ok(image) => match image.read_region(0, 0, 0, 0..3, 0..2, 0..1) {
+                Ok(_) => panic!("the {label} multi-plane subblock must not decode"),
+                Err(error) => error,
+            },
+            Err(error) => error,
+        };
+        let detail = error.to_string();
+        assert!(
+            detail.contains("several planes") && detail.contains(label),
+            "the {label} rejection names the layout: {detail}"
+        );
     }
 }

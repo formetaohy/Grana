@@ -357,7 +357,16 @@ fn open(
         ),
     };
     let (tables, tables_error) = match reader.tables() {
-        Ok(tables) => (tables, None),
+        Ok(tables) => {
+            let missed = tables.missed().to_vec();
+            let fault = (!missed.is_empty()).then(|| {
+                grana_i18n::Fault::external(format!(
+                    "the remote store cannot list {} table entries, which were left unread",
+                    missed.join(", ")
+                ))
+            });
+            (tables, fault)
+        }
         Err(detail) => (
             grana_image::Tables::empty(),
             Some(grana_i18n::Fault::external(detail.to_string())),

@@ -23,6 +23,7 @@ rustfft = { workspace = true }
 
 [dev-dependencies]
 grana-synth = { workspace = true }
+hdf5-pure = { workspace = true }
 grana-store = { workspace = true }
 
 [lints]

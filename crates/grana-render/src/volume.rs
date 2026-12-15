@@ -1,11 +1,15 @@
+use std::num::NonZeroU64;
+
 use grana_gpu::Pipelines;
+use grana_sync::Mutex;
 use wgpu::{
-    BindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, ColorTargetState,
-    ColorWrites, CommandEncoder, CompareFunction, ComputePassDescriptor, ComputePipeline,
-    ComputePipelineDescriptor, DepthStencilState, Device, FragmentState, LoadOp, MultisampleState,
-    Operations, PipelineLayout, PrimitiveState, RenderPass, RenderPassColorAttachment,
-    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, StencilState, StoreOp,
-    TextureView, VertexState,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BlendComponent, BlendFactor,
+    BlendOperation, BlendState, Buffer, BufferBinding, BufferDescriptor, BufferUsages,
+    ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, ComputePassDescriptor,
+    ComputePipeline, ComputePipelineDescriptor, DepthStencilState, Device, FragmentState, LoadOp,
+    MultisampleState, Operations, PipelineLayout, PrimitiveState, Queue, RenderPass,
+    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
+    StencilState, StoreOp, TextureView, VertexState,
 };
 
 use crate::layout::Layouts;
@@ -47,6 +51,15 @@ const SLICE_PARTS: &[Part] = &[
 ];
 
 const MARCH_TILE: u32 = 8;
+const BAND_WORKGROUPS: u32 = 4096;
+const BAND_BYTES: u64 = 16;
+
+struct Bands {
+    buffer: Buffer,
+    group: BindGroup,
+    slots: usize,
+    stride: u64,
+}
 
 pub(crate) const BLEND: BlendState = BlendState {
     color: BlendComponent {
@@ -66,6 +79,9 @@ pub(crate) struct VolumePass {
     composite: RenderPipeline,
     slice: RenderPipeline,
     pick: RenderPipeline,
+    band_layout: BindGroupLayout,
+    bands: Mutex<Option<Bands>>,
+    queue: Queue,
 }
 
 pub(crate) struct MarchFrame<'a> {
@@ -103,7 +119,12 @@ pub(crate) struct SliceFrame<'a> {
 }
 
 impl VolumePass {
-    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
+    pub(crate) fn new(
+        device: &Device,
+        queue: &Queue,
+        layouts: &Layouts,
+        pipelines: &Pipelines,
+    ) -> Self {
         let mut march_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
         march_parts.extend_from_slice(MARCH_CORE);
         march_parts.extend_from_slice(&[Part::Raw(crate::shader::MARCH_COMPUTE)]);
@@ -178,10 +199,35 @@ impl VolumePass {
             composite,
             slice,
             pick,
+            band_layout: layouts.march_band.clone(),
+            bands: Mutex::new(None),
+            queue: queue.clone(),
         }
     }
 
-    pub(crate) fn march(&self, encoder: &mut CommandEncoder, frame: MarchFrame<'_>) {
+    pub(crate) fn march(
+        &self,
+        device: &Device,
+        encoder: &mut CommandEncoder,
+        frame: MarchFrame<'_>,
+    ) {
+        let workgroups_x = frame.region[2].div_ceil(MARCH_TILE);
+        let workgroups_y = frame.region[3].div_ceil(MARCH_TILE);
+        if workgroups_x == 0 || workgroups_y == 0 {
+            return;
+        }
+        let band_height = (BAND_WORKGROUPS / workgroups_x).max(1);
+        let count = workgroups_y.div_ceil(band_height) as usize;
+        let (group, buffer, stride) = self.band_slot(device, count);
+        for slot in 0..count {
+            let origin_y = slot as u32 * band_height * MARCH_TILE;
+            let extent_y = band_height
+                .saturating_mul(MARCH_TILE)
+                .min(frame.region[3] - origin_y);
+            let data = [0u32, origin_y, frame.region[2], extent_y];
+            self.queue
+                .write_buffer(&buffer, slot as u64 * stride, bytemuck::cast_slice(&data));
+        }
         let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
             label: Some("grana.volume.march.pass"),
             timestamp_writes: None,
@@ -193,11 +239,50 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.output, &[]);
-        pass.dispatch_workgroups(
-            frame.region[2].div_ceil(MARCH_TILE),
-            frame.region[3].div_ceil(MARCH_TILE),
-            1,
-        );
+        for slot in 0..count {
+            let first = slot as u32 * band_height;
+            let height = band_height.min(workgroups_y - first);
+            pass.set_bind_group(6, &group, &[slot as u32 * stride as u32]);
+            pass.dispatch_workgroups(workgroups_x, height, 1);
+        }
+    }
+
+    fn band_slot(&self, device: &Device, count: usize) -> (BindGroup, Buffer, u64) {
+        let mut held = self.bands.lock_or_reset(|slot| *slot = None);
+        let ready = held.as_ref().is_some_and(|bands| bands.slots >= count);
+        if !ready {
+            let stride =
+                u64::from(device.limits().min_uniform_buffer_offset_alignment).max(BAND_BYTES);
+            let slots = count
+                .max(held.as_ref().map_or(16, |bands| bands.slots * 2))
+                .max(16);
+            let buffer = device.create_buffer(&BufferDescriptor {
+                label: Some("grana.volume.march.bands"),
+                size: slots as u64 * stride,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("grana.volume.march.band"),
+                layout: &self.band_layout,
+                entries: &[BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(BufferBinding {
+                        buffer: &buffer,
+                        offset: 0,
+                        size: NonZeroU64::new(BAND_BYTES),
+                    }),
+                }],
+            });
+            *held = Some(Bands {
+                buffer,
+                group,
+                slots,
+                stride,
+            });
+        }
+        let bands = held.as_ref().expect("the band slots were prepared");
+        (bands.group.clone(), bands.buffer.clone(), bands.stride)
     }
 
     pub(crate) fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {

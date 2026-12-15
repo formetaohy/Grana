@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 use burn::prelude::*;
 use burn::tensor::TensorData;
@@ -144,7 +145,9 @@ impl Segmenter {
                 "the segmentation region exceeds the prediction budget; narrow the region",
             ));
         }
+        let started = Instant::now();
         let normalised = normalize::stack(planes);
+        let normalize_ms = millis(started);
         let mut labels = vec![0u32; area * depth as usize];
         let mut offset = 0u32;
         for (index, plane) in normalised.iter().enumerate() {
@@ -165,6 +168,17 @@ impl Segmenter {
             offset = highest;
             labels[index * area..(index + 1) * area].copy_from_slice(&plane_labels);
             progress(index + 1);
+            if index == 0 {
+                grana_log::info!(
+                    target: "grana::segment",
+                    normalize_ms,
+                    first_plane_ms = millis(started),
+                    width,
+                    height,
+                    planes = depth,
+                    "the first segmentation plane finished"
+                );
+            }
         }
         if depth > 1 {
             crate::stitch::link(
@@ -262,6 +276,10 @@ impl Segmenter {
             channels: [foreground, vec![0f32; area], flow_y, flow_x],
         })
     }
+}
+
+fn millis(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 fn starts(length: u32) -> Vec<u32> {

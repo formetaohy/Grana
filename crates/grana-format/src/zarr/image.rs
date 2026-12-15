@@ -86,6 +86,7 @@ enum Kind {
 pub struct GroupImage {
     root: Root,
     group: String,
+    base: String,
     name: String,
     version: String,
     minor: u32,
@@ -116,10 +117,18 @@ impl Image {
     }
 
     pub fn open_root(root: Root, group: &str) -> Result<Self, Error> {
+        Self::open_based(root, group, group)
+    }
+
+    pub fn open_spatial(root: Root, group: &str) -> Result<Self, Error> {
+        Self::open_based(root, group, "/")
+    }
+
+    fn open_based(root: Root, group: &str, base: &str) -> Result<Self, Error> {
         let attributes = crate::zarr::hcs::attributes(&root, group)?;
         let fields = crate::zarr::hcs::fields(&attributes);
         if fields.contains_key("multiscales") {
-            let image = GroupImage::open(&root, group, attributes, Footprint::Display)?;
+            let image = GroupImage::open(&root, group, attributes, Footprint::Display, base)?;
             return Ok(Self {
                 kind: Kind::Group(Box::new(image)),
             });
@@ -236,12 +245,12 @@ impl GroupImage {
     pub fn open_group(path: &Path, group: &str) -> Result<Self, Error> {
         let root = Root::local(path)?;
         let attributes = crate::zarr::hcs::attributes(&root, group)?;
-        Self::open(&root, group, attributes, Footprint::Display)
+        Self::open(&root, group, attributes, Footprint::Display, group)
     }
 
     pub(crate) fn open_member(root: &Root, group: &str) -> Result<Self, Error> {
         let attributes = crate::zarr::hcs::attributes(root, group)?;
-        Self::open(root, group, attributes, Footprint::Source)
+        Self::open(root, group, attributes, Footprint::Source, group)
     }
 
     pub(crate) fn open(
@@ -249,6 +258,7 @@ impl GroupImage {
         group: &str,
         attributes: Map<String, Value>,
         footprint: Footprint,
+        base: &str,
     ) -> Result<Self, Error> {
         let tag = root.tag(group);
         let metadata = metadata::parse(root, group, &attributes)?;
@@ -428,6 +438,7 @@ impl GroupImage {
         Ok(Self {
             root: root.clone(),
             group: group.to_string(),
+            base: base.to_string(),
             name,
             version: metadata.version,
             minor: metadata.minor,
@@ -571,11 +582,11 @@ impl GroupImage {
             .map(|level| level.layout.clone())
             .collect::<Vec<_>>();
         let frame = crate::zarr::frame::Frame::new(self.pyramid.placement(), &layouts);
-        crate::zarr::label::read_at(&self.root, &self.group, &frame)
+        crate::zarr::label::read_at(&self.root, &self.base, &frame)
     }
 
     pub fn tables(&self) -> Result<crate::zarr::Tables, Error> {
-        crate::zarr::tables::read_at(&self.root, &self.group)
+        crate::zarr::tables::read_at(&self.root, &self.base)
     }
 
     pub fn pyramid(&self) -> &Pyramid {

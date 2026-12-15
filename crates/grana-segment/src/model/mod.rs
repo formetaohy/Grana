@@ -3,6 +3,7 @@ pub(crate) mod encoder;
 mod head;
 
 use std::path::Path;
+use std::time::Instant;
 
 use burn::prelude::*;
 
@@ -25,15 +26,19 @@ impl Model {
             device.memory_persistent_allocations(
                 (path, device.clone()),
                 |(path, device)| -> Result<_> {
+                    let started = Instant::now();
                     let checkpoint = checkpoint::Checkpoint::open(&path)?;
+                    let archive_ms = millis(started);
                     let weights = checkpoint.bytes();
+                    let started = Instant::now();
                     let encoder = encoder::Encoder::load(&checkpoint, &device)?;
                     let head = head::Head::load(&checkpoint, &device)?;
-                    Ok((encoder, head, weights))
+                    let load_ms = millis(started);
+                    Ok((encoder, head, weights, archive_ms, load_ms))
                 },
             )
         }));
-        let (encoder, head, weights) = match caught {
+        let (encoder, head, weights, archive_ms, load_ms) = match caught {
             Ok(loaded) => loaded?,
             Err(payload) => {
                 if crate::device::dead(&device) {
@@ -50,6 +55,7 @@ impl Model {
                 "the segmentation device was lost while the model was loading",
             ));
         }
+        grana_log::info!(target: "grana::segment", archive_ms, load_ms, weights, "the segmentation model loaded");
         Ok(Self {
             encoder,
             head,
@@ -75,6 +81,10 @@ impl Model {
         }
         Ok(self.head.forward(self.encoder.forward(input)))
     }
+}
+
+fn millis(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]

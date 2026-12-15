@@ -1,12 +1,12 @@
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use grana_gpu::layout::{
     sampler, storage, storage_texture, storage_texture_format, texture, uniform,
 };
 use wgpu::{
-    BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Device,
-    PipelineLayout, PipelineLayoutDescriptor, SamplerBindingType, ShaderStages, TextureSampleType,
-    TextureViewDimension,
+    BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType,
+    BufferBindingType, Device, PipelineLayout, PipelineLayoutDescriptor, SamplerBindingType,
+    ShaderStages, TextureSampleType, TextureViewDimension,
 };
 
 use grana_volume::PACK_LIMIT;
@@ -34,6 +34,7 @@ pub(crate) struct Layouts {
     pub occupancy: BindGroupLayout,
     pub volume_read: BindGroupLayout,
     pub volume_output: BindGroupLayout,
+    pub march_band: BindGroupLayout,
     pub volume_march: PipelineLayout,
     pub volume_pick: PipelineLayout,
     pub volume_composite: PipelineLayout,
@@ -252,6 +253,19 @@ impl Layouts {
                 storage_texture_format(1, ShaderStages::COMPUTE, wgpu::TextureFormat::Rgba16Float),
             ],
         });
+        let march_band = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("grana.volume.march.band.layout"),
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::COMPUTE,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: NonZeroU64::new(16),
+                },
+                count: None,
+            }],
+        });
         let volume_march = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.march.layout"),
             bind_group_layouts: &[
@@ -261,6 +275,7 @@ impl Layouts {
                 Some(&depth),
                 Some(&occupancy),
                 Some(&volume_output),
+                Some(&march_band),
             ],
             immediate_size: 0,
         });
@@ -379,6 +394,7 @@ impl Layouts {
             occupancy,
             volume_read,
             volume_output,
+            march_band,
             volume_march,
             volume_pick,
             volume_composite,

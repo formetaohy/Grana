@@ -434,6 +434,7 @@ impl Session {
             Origin::Synthetic => None,
             Origin::Zarr
             | Origin::Tiff
+            | Origin::Bdv
             | Origin::Czi
             | Origin::Nd2
             | Origin::Lif
@@ -660,6 +661,7 @@ impl Session {
             (true, _) => Dataset::remote(opened.name, opened.pyramid),
             (false, Some(Format::Zarr)) => Dataset::zarr(opened.name, opened.pyramid),
             (false, Some(Format::Tiff)) => Dataset::tiff(opened.name, opened.pyramid),
+            (false, Some(Format::Bdv)) => Dataset::bdv(opened.name, opened.pyramid),
             (false, Some(Format::Czi)) => Dataset::czi(opened.name, opened.pyramid),
             (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
             (false, Some(Format::Lif)) => Dataset::lif(opened.name, opened.pyramid),

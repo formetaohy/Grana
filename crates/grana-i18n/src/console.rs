@@ -44,6 +44,8 @@ labels! {
     batch_cancelled => "the batch was cancelled" / "批处理已取消";
     batch_stopped => "the batch stopped before it finished" / "批处理在完成前停止";
     batch_input_closed => "the batch console closed, so pause and cancel are unavailable" / "批处理控制台已关闭，暂停与取消不可用";
+    deconvolve_optics => "the optical parameters lie outside their physical ranges" / "光学参数超出物理范围";
+    deconvolve_settings => "the deconvolution settings lie outside their ranges (1 to 1000 iterations, finite non-negative damping)" / "去卷积设置超出范围（迭代 1 到 1000，阻尼为有限非负数）";
 }
 
 messages! {
@@ -65,6 +67,9 @@ messages! {
     update_failed(reason: &str) => "the update stopped: {reason}" / "更新停止：{reason}";
     tiles_unreadable(reason: &str) => "failed to read the tiles: {reason}" / "读取瓦片失败：{reason}";
     stitch_failed(reason: &str) => "the stitch failed: {reason}" / "拼接失败：{reason}";
+    deconvolve_failed(reason: &str) => "the multi-view deconvolution failed: {reason}" / "多视角去卷积失败：{reason}";
+
+    deconvolved(width: u32, height: u32, depth: u32, views: usize, levels: usize, mebibytes: f64) => "{width} × {height} × {depth} · {views} views · {levels} levels · {mebibytes:.1} MiB" / "{width} × {height} × {depth} · {views} 个视角 · {levels} 级 · {mebibytes:.1} MiB";
     stitch_grid(columns: usize, rows: usize, tiles: usize) => "the {columns} × {rows} grid does not cover {tiles} tiles" / "{columns} × {rows} 的网格覆盖不了 {tiles} 块瓦片";
     stitch_series(series: usize, count: usize) => "the tiles hold {count} series and series {series} was requested" / "瓦片有 {count} 个序列，请求的是序列 {series}";
     stitch_channel(series: usize, channel: usize, count: usize) => "the tiles name {count} channels in series {series} and channel {channel} was requested" / "瓦片在序列 {series} 中有 {count} 个通道，请求的是通道 {channel}";

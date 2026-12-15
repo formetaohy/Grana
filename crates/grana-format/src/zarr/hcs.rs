@@ -142,6 +142,7 @@ pub enum Kind {
     Well,
     Image,
     Collection,
+    Spatial,
 }
 
 impl Kind {
@@ -152,6 +153,8 @@ impl Kind {
             Self::Well
         } else if fields.get("multiscales").is_some() {
             Self::Image
+        } else if fields.get("spatialdata_attrs").is_some() {
+            Self::Spatial
         } else {
             Self::Collection
         }

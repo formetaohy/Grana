@@ -463,7 +463,7 @@ impl Renderer {
         let sections = Sections::new(device, &layouts, pipelines);
         let temporal = temporal::Resolve::new(device, &layouts, pipelines);
         let present = Present::new(device, format, pipelines);
-        let volume = VolumePass::new(device, &layouts, pipelines);
+        let volume = VolumePass::new(device, queue, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
         let overlay = Overlays::new(device, pipelines);
         let dummy_claim = ledger.claim_up_to(Consumer::Render, 1).ok_or_else(|| {

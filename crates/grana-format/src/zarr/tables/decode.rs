@@ -1,11 +1,10 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use zarrs::array::data_type::string;
 use zarrs::array::{Array, ArraySubset};
 use zarrs::group::Group;
-use zarrs::storage::{ReadableStorageTraits, StoreKey, StorePrefix};
+use zarrs::storage::{ReadableStorageTraits, StoreKey};
 
 use crate::zarr::Error;
 use crate::zarr::element;
@@ -63,44 +62,16 @@ pub(super) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>,
         })
 }
 
-fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
-    let origin = root.tag(group);
-    let prefix =
-        StorePrefix::new(format!("{}/", group.trim_matches('/'))).map_err(|error| Error::Open {
-            path: origin.clone(),
-            detail: error.to_string(),
-        })?;
-    let listed = root
-        .listable()
-        .list_dir(&prefix)
-        .map_err(|error| Error::Open {
-            path: origin,
-            detail: format!("failed to list the group: {error}"),
-        })?;
-    let base = format!("{}/", group.trim_matches('/'));
-    let mut found = BTreeSet::new();
-    for prefix in listed.prefixes() {
-        let name = prefix.as_str().trim_end_matches('/');
-        if let Some(rest) = name.strip_prefix(&base)
-            && let Some(first) = rest.split('/').next()
-            && !first.is_empty()
-        {
-            found.insert(first.to_string());
-        }
-    }
-    for key in listed.keys() {
-        let name = key.as_str();
-        if let Some(rest) = name.strip_prefix(&base)
-            && !rest.contains('/')
-            && !MARKERS.contains(&rest)
-        {
-            found.insert(rest.to_string());
-        }
-    }
-    Ok(found.into_iter().collect())
+pub(super) fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
+    root.children(group)
 }
 
-pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, Error> {
+pub(super) fn frame(
+    root: &Root,
+    group: &str,
+    slot: &str,
+    missed: &mut Vec<String>,
+) -> Result<DataFrame, Error> {
     let path = hcs::join(group, slot);
     let origin = root.tag(&path);
     let attributes = attributes(root, &path)?;
@@ -141,15 +112,22 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
                 format!("the `{slot}` column order is not a list"),
             ));
         }
-        None => {
-            let mut held = Vec::new();
-            for name in children(root, &path)? {
-                if name != index_name {
-                    held.push((name.clone(), column(root, &path, &name)?));
+        None => match children(root, &path) {
+            Ok(names) => {
+                let mut held = Vec::new();
+                for name in names {
+                    if name != index_name {
+                        held.push((name.clone(), column(root, &path, &name)?));
+                    }
                 }
+                held
             }
-            held
-        }
+            Err(_) if root.path().is_none() => {
+                missed.push(origin.clone());
+                Vec::new()
+            }
+            Err(error) => return Err(error),
+        },
     };
     for (name, values) in &columns {
         if values.len() != rows {
@@ -235,7 +213,12 @@ pub(super) fn matrix(root: &Root, group: &str, name: &str) -> Result<Matrix, Err
     }
 }
 
-pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error> {
+pub(super) fn embed(
+    root: &Root,
+    group: &str,
+    name: &str,
+    missed: &mut Vec<String>,
+) -> Result<Embed, Error> {
     let path = hcs::join(group, name);
     let origin = root.tag(&path);
     match open_array(root, &path) {
@@ -244,7 +227,7 @@ pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error
             let attributes = attributes(root, &path)?;
             let encoding = encoding(&origin, &attributes)?;
             match encoding.as_str() {
-                "dataframe" => frame(root, group, name).map(Embed::Frame),
+                "dataframe" => frame(root, group, name, missed).map(Embed::Frame),
                 "csr_matrix" => sparse(root, &path, &origin, true).map(Embed::Matrix),
                 "csc_matrix" => sparse(root, &path, &origin, false).map(Embed::Matrix),
                 other => Err(unsupported(
@@ -256,7 +239,12 @@ pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error
     }
 }
 
-pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Vec<String>, Error> {
+pub(super) fn mapping_entries(
+    root: &Root,
+    group: &str,
+    slot: &str,
+    missed: &mut Vec<String>,
+) -> Result<Vec<String>, Error> {
     let path = hcs::join(group, slot);
     if !present(root, &path)? {
         return Ok(Vec::new());
@@ -265,6 +253,10 @@ pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Ve
         Ok(names) => Ok(names),
         Err(_) if slot == "obsm" && present(root, &hcs::join(&path, "spatial"))? => {
             Ok(vec!["spatial".to_string()])
+        }
+        Err(_) if root.path().is_none() => {
+            missed.push(root.tag(&path));
+            Ok(Vec::new())
         }
         Err(error) => Err(error),
     }

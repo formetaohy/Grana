@@ -15,6 +15,7 @@ const COMPRESSION_DEFLATE_LEGACY: u16 = 32946;
 const COMPRESSION_PACKBITS: u16 = 32773;
 const COMPRESSION_JPEG2000: u16 = 34712;
 const COMPRESSION_JPEG2000_RAW: u16 = 34713;
+const COMPRESSION_JBIG: u16 = 34661;
 const COMPRESSION_LERC: u16 = 34887;
 const COMPRESSION_XZ: u16 = 34925;
 const COMPRESSION_ZSTD: u16 = 50000;
@@ -35,6 +36,7 @@ pub(crate) enum Compression {
     PackBits,
     Jpeg,
     Jpeg2000,
+    Jbig,
     Lerc,
     Xz,
     Zstd,
@@ -50,6 +52,7 @@ impl Compression {
             COMPRESSION_FAX4 => Self::Fax { group: 4 },
             COMPRESSION_OJPEG | COMPRESSION_JPEG => Self::Jpeg,
             COMPRESSION_JPEG2000 | COMPRESSION_JPEG2000_RAW => Self::Jpeg2000,
+            COMPRESSION_JBIG => Self::Jbig,
             COMPRESSION_DEFLATE | COMPRESSION_DEFLATE_LEGACY => Self::Deflate,
             COMPRESSION_PACKBITS => Self::PackBits,
             COMPRESSION_LERC => Self::Lerc,
@@ -90,6 +93,10 @@ impl Compression {
             Self::PackBits => packbits(input, block.expected),
             Self::Jpeg => jpeg(input, block),
             Self::Jpeg2000 => jpeg2000(input, block),
+            Self::Jbig => Err(
+                "the TIFF JBIG compression is not supported; Grana holds no JBIG layout sample or decoder"
+                    .to_string(),
+            ),
             Self::Lerc => lerc(input, block),
             Self::Xz => scratch.xz(input, block.expected),
             Self::Zstd => scratch.expand(input, block.expected),

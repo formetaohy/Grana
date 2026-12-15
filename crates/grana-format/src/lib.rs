@@ -1,3 +1,4 @@
+pub mod bdv;
 pub mod czi;
 pub mod ims;
 mod jpeg;

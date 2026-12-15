@@ -14,6 +14,7 @@ use crate::{Error, Series, Source};
 pub enum Format {
     Zarr,
     Tiff,
+    Bdv,
     Czi,
     Nd2,
     Lif,
@@ -25,6 +26,7 @@ pub enum Format {
 pub(crate) enum Reader {
     Zarr(grana_format::zarr::Image),
     Tiff(grana_format::tiff::Image),
+    Bdv(grana_format::bdv::Image),
     Czi(grana_format::czi::Image),
     Nd2(grana_format::nd2::Image),
     Lif(grana_format::lif::Image),
@@ -124,6 +126,22 @@ impl Reader {
                 .collect();
             return Ok((Self::Ims(image), scenes));
         }
+        if grana_format::bdv::is_bdv(path) {
+            let image = grana_format::bdv::Image::open(path, series)?;
+            let scenes = image
+                .scenes()
+                .iter()
+                .map(|scene| {
+                    Series::new(
+                        scene.extent(),
+                        scene.channels() as usize,
+                        scene.frames(),
+                        scene.name().map(str::to_string),
+                    )
+                })
+                .collect();
+            return Ok((Self::Bdv(image), scenes));
+        }
         if is_tiff(path)? {
             let image = grana_format::tiff::Image::open(path, series)?;
             let series = image
@@ -176,6 +194,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.pyramid(),
             Self::Tiff(image) => image.pyramid(),
+            Self::Bdv(image) => image.pyramid(),
             Self::Czi(image) => image.pyramid(),
             Self::Nd2(image) => image.pyramid(),
             Self::Lif(image) => image.pyramid(),
@@ -189,6 +208,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.name(),
             Self::Tiff(image) => image.name(),
+            Self::Bdv(image) => image.name(),
             Self::Czi(image) => image.name(),
             Self::Nd2(image) => image.name(),
             Self::Lif(image) => image.name(),
@@ -202,6 +222,7 @@ impl Reader {
         match self {
             Self::Zarr(_) => Some(Format::Zarr),
             Self::Tiff(_) => Some(Format::Tiff),
+            Self::Bdv(_) => Some(Format::Bdv),
             Self::Czi(_) => Some(Format::Czi),
             Self::Nd2(_) => Some(Format::Nd2),
             Self::Lif(_) => Some(Format::Lif),
@@ -216,6 +237,7 @@ impl Reader {
             Self::Readout(image) => Some(image.family()),
             Self::Zarr(_)
             | Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -228,6 +250,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.transfer(),
             Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -241,6 +264,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.labels()?),
             Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -254,6 +278,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.tables()?),
             Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -267,6 +292,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Some(image.decode()),
             Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -280,6 +306,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.identity(),
             Self::Tiff(image) => Some(image.stamp()),
+            Self::Bdv(image) => Some(image.stamp()),
             Self::Czi(image) => Some(image.stamp()),
             Self::Nd2(image) => Some(image.stamp()),
             Self::Lif(image) => Some(image.stamp()),
@@ -298,6 +325,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.empty(time, level, coord)?),
             Self::Tiff(image) => Ok(image.empty(time, level, coord)?),
+            Self::Bdv(_) => Ok(None),
             Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -321,6 +349,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Tiff(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Bdv(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Czi(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Nd2(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Lif(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
@@ -350,6 +379,7 @@ impl Reader {
         match self {
             Self::Zarr(image) => image.warp().clone(),
             Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)
@@ -372,6 +402,7 @@ impl Reader {
                 Ok(image.stamps(level, time, channel, 0..extent.x(), 0..extent.y(), z)?)
             }
             Self::Tiff(image) => Ok(Some(image.stamp())),
+            Self::Bdv(image) => Ok(Some(image.stamp())),
             Self::Czi(image) => Ok(Some(image.stamp())),
             Self::Nd2(image) => Ok(Some(image.stamp())),
             Self::Lif(image) => Ok(Some(image.stamp())),
@@ -392,7 +423,11 @@ fn open_zarr(
     series: usize,
     group: Option<&str>,
 ) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
-    let plate = grana_format::zarr::group_kind(&root)? == grana_format::zarr::GroupKind::Plate;
+    let kind = grana_format::zarr::group_kind(&root)?;
+    if kind == grana_format::zarr::GroupKind::Spatial {
+        return open_spatial(root, location, series, group);
+    }
+    let plate = kind == grana_format::zarr::GroupKind::Plate;
     if let Some(group) = group {
         let image = grana_format::zarr::Image::open_root(root.clone(), group)?;
         let listed = if plate {
@@ -426,6 +461,64 @@ fn open_zarr(
         })?;
     let image = grana_format::zarr::Image::open_root(root.clone(), entry.path())?;
     let listed = collection_series(&root, &collection, series, &image)?;
+    Ok((image, listed))
+}
+
+fn open_spatial(
+    root: grana_format::zarr::Root,
+    location: &Path,
+    series: usize,
+    group: Option<&str>,
+) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
+    let names = grana_format::zarr::spatial_images(&root)?;
+    let unsupported = |detail: String| Error::Unsupported {
+        path: location.to_path_buf(),
+        detail,
+    };
+    let selected = match group {
+        Some(group) => {
+            let name = group
+                .trim_matches('/')
+                .strip_prefix("images/")
+                .ok_or_else(|| {
+                    unsupported(format!(
+                        "the group `{group}` is not an image of the SpatialData store"
+                    ))
+                })?;
+            names.iter().position(|held| held == name).ok_or_else(|| {
+                unsupported(format!("the SpatialData store holds no image `{name}`"))
+            })?
+        }
+        None => {
+            if series >= names.len() {
+                return Err(unsupported(format!(
+                    "the SpatialData store holds {} images and image {series} was requested",
+                    names.len()
+                )));
+            }
+            series
+        }
+    };
+    let name = names
+        .get(selected)
+        .expect("the selected image was enumerated")
+        .clone();
+    let image = grana_format::zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
+    let paths = names
+        .iter()
+        .map(|held| format!("/images/{held}"))
+        .collect::<Vec<_>>();
+    let refs = paths.iter().map(String::as_str).collect::<Vec<_>>();
+    let outlines = grana_format::zarr::outlines(&root, &refs)?;
+    let mut listed = Vec::with_capacity(names.len());
+    for (held, outline) in names.iter().zip(&outlines) {
+        listed.push(Series::new(
+            outline.extent(),
+            outline.channels() as usize,
+            outline.frames(),
+            Some(held.clone()),
+        ));
+    }
     Ok((image, listed))
 }
 
@@ -557,6 +650,9 @@ pub fn is_image(path: &Path) -> bool {
     if grana_format::nd2::is_nd2(path) {
         return true;
     }
+    if grana_format::bdv::is_bdv(path) {
+        return true;
+    }
     grana_format::readout::has_extension(path) && grana_format::readout::is_supported(path)
 }
 
@@ -603,6 +699,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
     if grana_format::ims::is_ims(path) {
         return Ok(grana_format::ims::scene_count(path)?);
     }
+    if grana_format::bdv::is_bdv(path) {
+        return Ok(grana_format::bdv::xml::parse(path)?.setups.len());
+    }
     if grana_format::readout::is_supported(path) {
         return Ok(grana_format::readout::scene_count(path)?);
     }
@@ -615,6 +714,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
 fn series_count_at(root: &grana_format::zarr::Root) -> Result<usize, Error> {
     if let Some(plate) = plate_of_root(root)? {
         return Ok(plate.len().max(1));
+    }
+    if grana_format::zarr::group_kind(root)? == grana_format::zarr::GroupKind::Spatial {
+        return Ok(grana_format::zarr::spatial_images(root)?.len().max(1));
     }
     Ok(collection_of_root(root)?.map_or(1, |collection| collection.series().len().max(1)))
 }
@@ -653,6 +755,13 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
             .map(|scene| scene.name().map(str::to_string))
             .collect());
     }
+    if grana_format::bdv::is_bdv(path) {
+        return Ok(grana_format::bdv::xml::parse(path)?
+            .setups
+            .iter()
+            .map(|setup| setup.name.clone())
+            .collect());
+    }
     if grana_format::readout::is_supported(path) {
         return Ok(grana_format::readout::scenes(path)?
             .into_iter()
@@ -671,6 +780,12 @@ fn series_names_at(root: &grana_format::zarr::Root) -> Result<Vec<Option<String>
             .fields()
             .iter()
             .map(|field| Some(field.name().to_string()))
+            .collect());
+    }
+    if grana_format::zarr::group_kind(root)? == grana_format::zarr::GroupKind::Spatial {
+        return Ok(grana_format::zarr::spatial_images(root)?
+            .into_iter()
+            .map(Some)
             .collect());
     }
     Ok(collection_of_root(root)?

@@ -171,6 +171,9 @@ pub struct Table {
     pub x: Option<Matrix>,
     pub layers: Vec<(String, Matrix)>,
     pub obsm: Vec<(String, Embed)>,
+    pub varm: Vec<(String, Embed)>,
+    pub varp: Vec<(String, Matrix)>,
+    pub obsp: Vec<(String, Matrix)>,
 }
 
 impl Table {
@@ -200,11 +203,19 @@ impl Table {
 #[derive(Clone, Debug, Default)]
 pub struct Tables {
     tables: Vec<Table>,
+    missed: Vec<String>,
 }
 
 impl Tables {
     pub fn empty() -> Self {
-        Self { tables: Vec::new() }
+        Self {
+            tables: Vec::new(),
+            missed: Vec::new(),
+        }
+    }
+
+    pub fn missed(&self) -> &[String] {
+        &self.missed
     }
 
     pub fn tables(&self) -> &[Table] {
@@ -228,24 +239,40 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     }
     let origin = root.tag(&tables_group);
     let attributes = decode::attributes(root, &tables_group)?;
-    let names = attributes
-        .get("tables")
-        .and_then(Value::as_array)
-        .ok_or_else(|| decode::metadata_error(&origin, "the tables group lists no table"))?
-        .iter()
-        .map(|name| {
-            name.as_str()
-                .ok_or_else(|| decode::metadata_error(&origin, "a table name is not a string"))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let names: Vec<String> = match attributes.get("tables").and_then(Value::as_array) {
+        Some(list) => list
+            .iter()
+            .map(|name| {
+                name.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| decode::metadata_error(&origin, "a table name is not a string"))
+            })
+            .collect::<Result<Vec<_>, Error>>()?,
+        None if attributes.contains_key("tables") => {
+            return Err(decode::metadata_error(
+                &origin,
+                "the tables group lists its tables as neither a list",
+            ));
+        }
+        None => match decode::children(root, &tables_group) {
+            Ok(found) if !found.is_empty() => found,
+            _ => {
+                return Err(decode::metadata_error(
+                    &origin,
+                    "the tables group lists no table",
+                ));
+            }
+        },
+    };
     for name in &names {
         named(&origin, name)?;
     }
     let mut tables = Vec::with_capacity(names.len());
-    for name in names {
-        tables.push(table(root, group, &tables_group, name)?);
+    let mut missed = Vec::new();
+    for name in &names {
+        tables.push(table(root, group, &tables_group, name, &mut missed)?);
     }
-    Ok(Tables { tables })
+    Ok(Tables { tables, missed })
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {
@@ -270,7 +297,13 @@ fn recover(root: &Root, group: &str) -> Result<(), Error> {
     })
 }
 
-fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Result<Table, Error> {
+fn table(
+    root: &Root,
+    image_group: &str,
+    tables_group: &str,
+    name: &str,
+    missed: &mut Vec<String>,
+) -> Result<Table, Error> {
     let group = hcs::join(tables_group, name);
     let origin = root.tag(&group);
     let attributes = decode::attributes(root, &group)?;
@@ -317,8 +350,8 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
             }
         }
     }
-    let obs = decode::frame(root, &group, "obs")?;
-    let var = decode::frame(root, &group, "var")?;
+    let obs = decode::frame(root, &group, "obs", missed)?;
+    let var = decode::frame(root, &group, "var", missed)?;
     let rows = obs.rows();
     let vars = var.rows();
     let x = if decode::present(root, &hcs::join(&group, "X"))? {
@@ -330,15 +363,15 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         None
     };
     let mut layers = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "layers")? {
+    for entry in decode::mapping_entries(root, &group, "layers", missed)? {
         let matrix = decode::matrix(root, &group, &format!("layers/{entry}"))?;
         agree(&origin, &format!("layers/{entry}"), matrix.rows(), rows)?;
         agree(&origin, &format!("layers/{entry}"), matrix.cols(), vars)?;
         layers.push((entry, matrix));
     }
     let mut obsm = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "obsm")? {
-        let embed = decode::embed(root, &group, &format!("obsm/{entry}"))?;
+    for entry in decode::mapping_entries(root, &group, "obsm", missed)? {
+        let embed = decode::embed(root, &group, &format!("obsm/{entry}"), missed)?;
         if embed.rows() != rows {
             return Err(decode::metadata_error(
                 &origin,
@@ -349,6 +382,34 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
             ));
         }
         obsm.push((entry, embed));
+    }
+    let mut varm = Vec::new();
+    for entry in decode::mapping_entries(root, &group, "varm", missed)? {
+        let embed = decode::embed(root, &group, &format!("varm/{entry}"), missed)?;
+        if embed.rows() != vars {
+            return Err(decode::metadata_error(
+                &origin,
+                format!(
+                    "the varm entry `{entry}` holds {} rows for {vars} variables",
+                    embed.rows()
+                ),
+            ));
+        }
+        varm.push((entry, embed));
+    }
+    let mut varp = Vec::new();
+    for entry in decode::mapping_entries(root, &group, "varp", missed)? {
+        let matrix = decode::matrix(root, &group, &format!("varp/{entry}"))?;
+        agree(&origin, &format!("varp/{entry}"), matrix.rows(), vars)?;
+        agree(&origin, &format!("varp/{entry}"), matrix.cols(), vars)?;
+        varp.push((entry, matrix));
+    }
+    let mut obsp = Vec::new();
+    for entry in decode::mapping_entries(root, &group, "obsp", missed)? {
+        let matrix = decode::matrix(root, &group, &format!("obsp/{entry}"))?;
+        agree(&origin, &format!("obsp/{entry}"), matrix.rows(), rows)?;
+        agree(&origin, &format!("obsp/{entry}"), matrix.cols(), rows)?;
+        obsp.push((entry, matrix));
     }
     Ok(Table {
         name: name.to_string(),
@@ -362,6 +423,9 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         x,
         layers,
         obsm,
+        varm,
+        varp,
+        obsp,
     })
 }
 

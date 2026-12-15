@@ -6,6 +6,7 @@ pub enum Origin {
     Synthetic,
     Zarr,
     Tiff,
+    Bdv,
     Czi,
     Nd2,
     Lif,
@@ -44,6 +45,14 @@ impl Dataset {
             name: name.into(),
             pyramid,
             origin: Origin::Tiff,
+        }
+    }
+
+    pub fn bdv(name: impl Into<String>, pyramid: Pyramid) -> Self {
+        Self {
+            name: name.into(),
+            pyramid,
+            origin: Origin::Bdv,
         }
     }
 

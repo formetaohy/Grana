@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -138,6 +138,48 @@ impl Root {
                 tag: self.tag(directory),
             },
         }
+    }
+
+    pub(crate) fn children(&self, group: &str) -> Result<Vec<String>, Error> {
+        const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
+        let origin = self.tag(group);
+        let trimmed = group.trim_matches('/');
+        let base = if trimmed.is_empty() {
+            String::new()
+        } else {
+            format!("{trimmed}/")
+        };
+        let prefix = StorePrefix::new(base.clone()).map_err(|error| Error::Open {
+            path: origin.clone(),
+            detail: error.to_string(),
+        })?;
+        let listed = self
+            .listable()
+            .list_dir(&prefix)
+            .map_err(|error| Error::Open {
+                path: origin.clone(),
+                detail: format!("failed to list the group: {error}"),
+            })?;
+        let mut found = BTreeSet::new();
+        for prefix in listed.prefixes() {
+            let name = prefix.as_str().trim_end_matches('/');
+            if let Some(rest) = name.strip_prefix(&base)
+                && let Some(first) = rest.split('/').next()
+                && !first.is_empty()
+            {
+                found.insert(first.to_string());
+            }
+        }
+        for key in listed.keys() {
+            let name = key.as_str();
+            if let Some(rest) = name.strip_prefix(&base)
+                && !rest.contains('/')
+                && !MARKERS.contains(&rest)
+            {
+                found.insert(rest.to_string());
+            }
+        }
+        Ok(found.into_iter().collect())
     }
 
     pub(crate) fn readable(&self) -> Arc<dyn ReadableStorageTraits> {

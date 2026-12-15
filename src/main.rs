@@ -7,7 +7,7 @@ use std::process::ExitCode;
 #[global_allocator]
 static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
 
-const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] [--projection <maximum|blend|shading>] [--gallery] | grana --capture <image.png> --view <project|dataset> [--samples <n>] [--projection <maximum|blend|shading>] [--gallery] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] [--projection <maximum|blend|shading>] | grana --session <project|dataset> <script.toml> | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --synthesize <spec.toml> <output.zarr> | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
+const USAGE: &str = "usage: grana [<dataset>] | grana --view <project|dataset> | grana --capture <image.png> [<dataset>] [--samples <n>] [--projection <maximum|blend|shading>] [--gallery] | grana --capture <image.png> --view <project|dataset> [--samples <n>] [--projection <maximum|blend|shading>] [--gallery] | grana --render <project|dataset> <image.png|image.ome.tif|image.svg|image.pdf|movie.mp4|movie.mov|folder> [--width <n>] [--height <n>] [--time <n>] [--view <name>] [--lineage <set>] [--transparent] [--projection <maximum|blend|shading>] | grana --session <project|dataset> <script.toml> | grana --batch <protocol.toml> <datasets> <output> [--jobs <n>] [--project] [--channels] | grana --stitch <folder> <output.zarr> <rows>x<cols> [--channel <n>] [--series <n>] | grana --deconvolve <bdv.xml> <output.zarr> --na <n> --wavelength <n> [--timepoint <n>] [--iterations <n>] [--tikhonov <n>] [--immersion <n>] [--sample <n>] [--depth <n>] | grana --synthesize <spec.toml> <output.zarr> | grana --clear-cache | grana --apply-update <setup> --wait <pid> --launch <exe>";
 
 fn main() -> ExitCode {
     console();
@@ -97,6 +97,7 @@ fn run(arguments: &[String]) -> Option<ExitCode> {
             _ => None,
         },
         Some("--stitch") => grana_app::stitch_command(&arguments[1..]),
+        Some("--deconvolve") => grana_app::deconvolve_command(&arguments[1..]),
         Some("--clear-cache") => match arguments {
             [_] => Some(grana_app::clear_cache()),
             _ => None,

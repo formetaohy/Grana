@@ -9,6 +9,8 @@ pub enum Error {
     #[error(transparent)]
     Tiff(#[from] grana_format::tiff::Error),
     #[error(transparent)]
+    Bdv(#[from] grana_format::bdv::Error),
+    #[error(transparent)]
     Czi(#[from] grana_format::czi::Error),
     #[error(transparent)]
     Nd2(#[from] grana_format::nd2::Error),
@@ -43,6 +45,7 @@ impl Error {
             Self::Open { .. }
             | Self::Zarr(_)
             | Self::Tiff(_)
+            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)

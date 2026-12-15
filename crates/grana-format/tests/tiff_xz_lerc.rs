@@ -157,3 +157,21 @@ fn xz_truncated_stream_fails() {
     };
     assert!(failed);
 }
+
+#[test]
+fn jbig_compression_is_refused_by_name() {
+    ledger();
+    let path = dir("jbig").join("jbig.tiff");
+    std::fs::write(&path, tiff(6, 4, 1, 34661, 1, 1, &[0xff; 8])).unwrap();
+    let error = match Image::open(&path, 0) {
+        Ok(image) => match image.read_region(0, 0, 0, 0..6, 0..4, 0..1) {
+            Ok(_) => panic!("the JBIG strip must not decode"),
+            Err(error) => error,
+        },
+        Err(error) => error,
+    };
+    assert!(
+        error.to_string().contains("JBIG"),
+        "the rejection names JBIG: {error}"
+    );
+}

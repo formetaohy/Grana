@@ -1,3 +1,5 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 
@@ -228,6 +230,70 @@ fn write_fixture(root: &Path) {
         FillValue::from(0.0f32),
         &[1.0, 2.0, 3.0, 4.0],
     );
+    group(
+        &store,
+        "/tables/cells/varm",
+        json!({ "encoding-type": "dict", "encoding-version": "0.1.0" }),
+    );
+    fill::<f32>(
+        &store,
+        "/tables/cells/varm/pcs",
+        &[2, 2],
+        float32(),
+        FillValue::from(0.0f32),
+        &[7.0, 8.0, 9.0, 10.0],
+    );
+    group(
+        &store,
+        "/tables/cells/varp",
+        json!({ "encoding-type": "dict", "encoding-version": "0.1.0" }),
+    );
+    group(
+        &store,
+        "/tables/cells/varp/corr",
+        json!({
+            "encoding-type": "csr_matrix",
+            "encoding-version": "0.1.0",
+            "shape": [2, 2],
+        }),
+    );
+    fill::<f32>(
+        &store,
+        "/tables/cells/varp/corr/data",
+        &[1],
+        float32(),
+        FillValue::from(0.0f32),
+        &[0.5],
+    );
+    fill::<i64>(
+        &store,
+        "/tables/cells/varp/corr/indices",
+        &[1],
+        int64(),
+        FillValue::from(0i64),
+        &[1],
+    );
+    fill::<i64>(
+        &store,
+        "/tables/cells/varp/corr/indptr",
+        &[3],
+        int64(),
+        FillValue::from(0i64),
+        &[0, 0, 1],
+    );
+    group(
+        &store,
+        "/tables/cells/obsp",
+        json!({ "encoding-type": "dict", "encoding-version": "0.1.0" }),
+    );
+    fill::<f32>(
+        &store,
+        "/tables/cells/obsp/knn",
+        &[2, 2],
+        float32(),
+        FillValue::from(0.0f32),
+        &[0.0, 1.0, 1.0, 0.0],
+    );
 }
 
 #[test]
@@ -265,6 +331,19 @@ fn an_anndata_table_reads_with_its_columns_and_regions() {
     let spatial = &table.obsm[0].1;
     assert!(matches!(spatial, Embed::Matrix(_)));
     assert_eq!(spatial.rows(), 2);
+    assert_eq!(table.varm.len(), 1);
+    assert_eq!(table.varm[0].0, "pcs");
+    assert!(matches!(table.varm[0].1, Embed::Matrix(ref matrix) if matrix.value(1, 0) == 9.0));
+    assert_eq!(table.varp.len(), 1);
+    assert_eq!(table.varp[0].0, "corr");
+    assert!(matches!(table.varp[0].1, Matrix::Csr { .. }));
+    assert_eq!(table.varp[0].1.value(1, 1), 0.5);
+    assert_eq!(table.varp[0].1.value(0, 1), 0.0);
+    assert_eq!(table.obsp.len(), 1);
+    assert_eq!(table.obsp[0].0, "knn");
+    assert_eq!(table.obsp[0].1.value(0, 1), 1.0);
+    assert_eq!(table.obsp[0].1.value(1, 1), 0.0);
+    assert!(tables.missed().is_empty());
 }
 
 #[test]
@@ -366,4 +445,180 @@ fn the_plate_sample_tables_match_their_deposited_values() {
     );
     let well = tables.get("well_ROI_table").expect("the well roi table");
     assert_eq!(well.row_count(), 1);
+}
+
+fn write_broken_fixture(root: &Path) {
+    let store: Store = Arc::new(FilesystemStore::new(root).expect("the fixture store opens"));
+    group(
+        &store,
+        "/",
+        json!({
+            "ome": {
+                "version": "0.5",
+                "multiscales": [{
+                    "name": "fixture",
+                    "axes": [
+                        { "name": "c", "type": "channel" },
+                        { "name": "z", "type": "space" },
+                        { "name": "y", "type": "space" },
+                        { "name": "x", "type": "space" },
+                    ],
+                    "datasets": [{
+                        "path": "0",
+                        "coordinateTransformations": [
+                            { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0] },
+                        ],
+                    }],
+                }],
+            },
+        }),
+    );
+    fill::<u8>(
+        &store,
+        "/0",
+        &[1, 2, 2, 2],
+        uint8(),
+        FillValue::from(0u8),
+        &[3u8; 8],
+    );
+    group(&store, "/tables", json!({ "tables": ["cells"] }));
+    group(
+        &store,
+        "/tables/cells",
+        json!({ "encoding-type": "anndata", "encoding-version": "0.1.0" }),
+    );
+    for frame in ["obs", "var"] {
+        group(
+            &store,
+            &format!("/tables/cells/{frame}"),
+            json!({
+                "_index": "_index",
+                "column-order": [],
+                "encoding-type": "dataframe",
+                "encoding-version": "0.2.0",
+            }),
+        );
+    }
+    fill::<i64>(
+        &store,
+        "/tables/cells/obs/_index",
+        &[2],
+        int64(),
+        FillValue::from(0i64),
+        &[10, 20],
+    );
+    fill::<String>(
+        &store,
+        "/tables/cells/var/_index",
+        &[1],
+        string(),
+        FillValue::from(String::new()),
+        &["area".to_string()],
+    );
+    group(
+        &store,
+        "/tables/cells/obsp",
+        json!({ "encoding-type": "dict", "encoding-version": "0.1.0" }),
+    );
+    fill::<f32>(
+        &store,
+        "/tables/cells/obsp/knn",
+        &[3, 2],
+        float32(),
+        FillValue::from(0.0f32),
+        &[0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+    );
+}
+
+#[test]
+fn an_obsp_entry_with_the_wrong_extent_is_rejected() {
+    ledger();
+    let root = directory("broken");
+    write_broken_fixture(&root);
+    let image = Image::open(&root).expect("the broken fixture opens");
+    let error = image.tables().expect_err("the mismatched obsp is rejected");
+    assert!(
+        error.to_string().contains("knn"),
+        "the rejection names the entry: {error}"
+    );
+}
+
+fn serve(root: PathBuf) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("the fixture server binds");
+    let port = listener.local_addr().expect("the fixture port").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let root = root.clone();
+            std::thread::spawn(move || {
+                let mut received = Vec::new();
+                let mut byte = [0u8; 1];
+                while !received.ends_with(b"\r\n\r\n") && received.len() < 1 << 16 {
+                    match stream.read(&mut byte) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => received.push(byte[0]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&received).into_owned();
+                let mut parts = head.split_whitespace();
+                let method = parts.next().unwrap_or_default();
+                let target = parts.next().unwrap_or_default();
+                let key = target.split('?').next().unwrap_or_default();
+                let relative = key.trim_start_matches('/');
+                let path = root.join(
+                    relative
+                        .split('/')
+                        .filter(|part| !part.is_empty() && *part != "..")
+                        .collect::<PathBuf>(),
+                );
+                let (status, body) = match std::fs::read(&path) {
+                    Ok(bytes) => ("200 OK", bytes),
+                    Err(_) => ("404 Not Found", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\ncontent-type: application/octet-stream\r\netag: \"fixture\"\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                if method != "HEAD" {
+                    let _ = stream.write_all(&body);
+                }
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}/image.ome.zarr")
+}
+
+#[test]
+fn a_remote_table_leaves_unlistable_mappings_unread_but_reads_the_rest() {
+    ledger();
+    let root = directory("remote");
+    write_fixture(&root);
+    let served = root.parent().expect("the fixture parent").to_path_buf();
+    let url = serve(served);
+    let store = grana_format::zarr::Root::remote(&url).expect("the remote root opens");
+    let image = Image::open_root(store, "/").expect("the remote fixture opens");
+    let tables = image.tables().expect("the remote tables read");
+    let table = tables.get("cells").expect("the cells table is listed");
+    assert_eq!(table.x_column("mean"), Some(vec![2.5, 4.5]));
+    assert_eq!(
+        table.obs.column("state"),
+        Some([Cell::Text("dead".to_string()), Cell::Missing].as_slice())
+    );
+    assert!(table.layers.is_empty());
+    assert!(table.varm.is_empty());
+    assert!(table.varp.is_empty());
+    assert!(table.obsp.is_empty());
+    assert_eq!(table.obsm.len(), 1);
+    assert_eq!(table.obsm[0].0, "spatial");
+    let missed = tables.missed();
+    assert_eq!(missed.len(), 4, "the unlisted mappings: {missed:?}");
+    for slot in ["layers", "varm", "varp", "obsp"] {
+        assert!(
+            missed.iter().any(|held| held.contains(slot)),
+            "the {slot} mapping is reported missed: {missed:?}"
+        );
+    }
 }
