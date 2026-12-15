@@ -4425,6 +4425,7 @@ dependencies = [
  "burn",
  "burn-cubecl",
  "cubek",
+ "grana-file",
  "grana-gpu",
  "grana-log",
  "grana-sync",
@@ -4623,10 +4624,9 @@ dependencies = [
  "grana-dir",
  "grana-file",
  "grana-log",
+ "grana-net",
  "grana-sync",
- "sha2",
  "thiserror 2.0.21",
- "ureq 3.5.1",
 ]
 
 [[package]]

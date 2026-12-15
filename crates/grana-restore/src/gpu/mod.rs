@@ -4,19 +4,21 @@ mod pipeline;
 mod workspace;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use grana_gpu::{Claim, Consumer, Ledger};
 use grana_optics::KernelBank;
 
 use self::pipeline::Pipelines;
 use self::workspace::Workspace;
 
-use crate::{Job, JointGrid, JointView};
+use crate::{BLOCK, Job, JointGrid, JointView};
 
 const WORKGROUP: [u32; 3] = [8, 8, 4];
-const BLOCK: u32 = 4;
 const BATCH_VOXELS: u64 = 16 << 20;
 const BATCH_BYTES: u64 = 512 << 20;
-const POOL_BYTES: u64 = 192 << 20;
+const POOL_SHARE: u64 = 8;
+const POOL_LIMIT: u64 = 64 << 20;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -26,11 +28,18 @@ pub(crate) struct Dims {
     padded: [u32; 4],
 }
 
+struct Pooled {
+    workspace: Workspace,
+    claim: Claim,
+}
+
 pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipelines: Pipelines,
-    workspaces: HashMap<[u32; 3], Vec<Workspace>>,
+    joint: joint::Pipelines,
+    ledger: Arc<Ledger>,
+    workspaces: HashMap<[u32; 3], Vec<Pooled>>,
     pooled: u64,
 }
 
@@ -38,13 +47,43 @@ impl Gpu {
     pub(crate) fn new() -> Result<Self, String> {
         let headless = grana_gpu::Headless::shared()?;
         let pipelines = Pipelines::new(&headless.device);
+        let joint = joint::Pipelines::new(&headless.device);
+        let ledger = Arc::clone(headless.ledger());
         Ok(Self {
             device: headless.device,
             queue: headless.queue,
             pipelines,
+            joint,
+            ledger,
             workspaces: HashMap::new(),
             pooled: 0,
         })
+    }
+
+    fn pool_limit(&self) -> u64 {
+        (self.ledger.total() / POOL_SHARE).min(POOL_LIMIT)
+    }
+
+    fn claim(&mut self, bytes: u64) -> Result<Claim, String> {
+        loop {
+            if let Some(claim) = self.ledger.claim(Consumer::Restore, bytes) {
+                return Ok(claim);
+            }
+            let evicted = self
+                .workspaces
+                .values_mut()
+                .find(|pool| !pool.is_empty())
+                .map(|pool| pool.remove(0));
+            if let Some(evicted) = evicted {
+                self.pooled = self.pooled.saturating_sub(evicted.claim.bytes());
+                continue;
+            }
+            return Err(format!(
+                "the deconvolution needs {:.1} MiB of graphics memory, above the {:.1} MiB the graphics allowance leaves free",
+                bytes as f64 / (1u64 << 20) as f64,
+                self.ledger.spare() as f64 / (1u64 << 20) as f64,
+            ));
+        }
     }
 
     pub(crate) fn restore_batch(
@@ -67,6 +106,13 @@ impl Gpu {
                 {
                     break;
                 }
+                if end == start && job_memory > BATCH_BYTES {
+                    return Err(format!(
+                        "one deconvolution job needs {:.1} MiB of graphics memory, above the {:.1} MiB batch limit",
+                        job_memory as f64 / (1u64 << 20) as f64,
+                        BATCH_BYTES as f64 / (1u64 << 20) as f64,
+                    ));
+                }
                 voxels += job_voxels;
                 memory += job_memory;
                 end += 1;
@@ -82,7 +128,7 @@ impl Gpu {
         let mut active = Vec::with_capacity(jobs.len());
         for job in jobs {
             let bases = bases(job, bank);
-            let workspace = self.take(job.dims, kernel, bank, &bases);
+            let (workspace, claim) = self.take(job.dims, kernel, bank, &bases)?;
             let uniform = Dims {
                 volume: [job.dims[0], job.dims[1], job.dims[2], 0],
                 kernel: [kernel[0], kernel[1], kernel[2], 0],
@@ -95,14 +141,14 @@ impl Gpu {
             };
             workspace.write_uniforms(&self.queue, &uniform);
             workspace.write_source(&self.queue, job.source);
-            active.push((workspace, job.iterations));
+            active.push((workspace, job.iterations, claim));
         }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.restore"),
             });
-        for (workspace, _) in &active {
+        for (workspace, _, _) in &active {
             encoder.copy_buffer_to_buffer(
                 &workspace.measured,
                 0,
@@ -111,7 +157,7 @@ impl Gpu {
                 workspace.bytes(),
             );
         }
-        for (workspace, iterations) in &active {
+        for (workspace, iterations, _) in &active {
             let pad = pad_dispatch(workspace.padded);
             let convolution = convolution_dispatch(workspace.dims);
             let mut current = 0;
@@ -143,7 +189,7 @@ impl Gpu {
         }
         let submitted = self.queue.submit([encoder.finish()]);
         let mut mapped = Vec::with_capacity(active.len());
-        for (workspace, _) in &active {
+        for (workspace, _, _) in &active {
             let slice = workspace.staging.slice(..workspace.bytes());
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
             slice.map_async(wgpu::MapMode::Read, move |result| {
@@ -170,8 +216,8 @@ impl Gpu {
             drop(range);
             active[index].0.staging.unmap();
         }
-        for (workspace, _) in active {
-            self.store(workspace);
+        for (workspace, _, claim) in active {
+            self.store(workspace, claim);
         }
         Ok(results)
     }
@@ -185,15 +231,20 @@ impl Gpu {
         tikhonov: f32,
         cancel: &grana_exec::Cancel,
     ) -> Result<Vec<f32>, String> {
+        let memory = crate::joint_memory(shared.dims, views);
+        let claim = self.claim(memory)?;
         let workspace = joint::JointWorkspace::new(
             &self.device,
             &self.queue,
+            &self.joint,
             shared,
             initial,
             views,
             tikhonov,
         )?;
-        workspace.run(&self.device, &self.queue, iterations, cancel)
+        let restored = workspace.run(&self.device, &self.queue, &self.joint, iterations, cancel);
+        drop(claim);
+        restored
     }
 
     fn take(
@@ -202,25 +253,30 @@ impl Gpu {
         kernel: [u32; 3],
         bank: &KernelBank,
         bases: &[u32],
-    ) -> Workspace {
+    ) -> Result<(Workspace, Claim), String> {
         let taps_bytes = bank.values().len() as u64 * 4;
         if let Some(pool) = self.workspaces.get_mut(&dims) {
-            while let Some(workspace) = pool.pop() {
-                if workspace.kernel == kernel && workspace.fits_taps(taps_bytes) {
+            while let Some(pooled) = pool.pop() {
+                if pooled.workspace.kernel == kernel && pooled.workspace.fits_taps(taps_bytes) {
                     self.queue.write_buffer(
-                        &workspace.taps,
+                        &pooled.workspace.taps,
                         0,
                         bytemuck::cast_slice(bank.values()),
                     );
-                    self.queue
-                        .write_buffer(&workspace.bases, 0, bytemuck::cast_slice(bases));
-                    self.pooled -= workspace.memory();
-                    return workspace;
+                    self.queue.write_buffer(
+                        &pooled.workspace.bases,
+                        0,
+                        bytemuck::cast_slice(bases),
+                    );
+                    self.pooled = self.pooled.saturating_sub(pooled.claim.bytes());
+                    return Ok((pooled.workspace, pooled.claim));
                 }
-                self.pooled -= workspace.memory();
+                self.pooled = self.pooled.saturating_sub(pooled.claim.bytes());
             }
         }
-        Workspace::new(
+        let memory = workspace_memory(dims, kernel, bank);
+        let claim = self.claim(memory)?;
+        let workspace = Workspace::new(
             &self.device,
             &self.queue,
             &self.pipelines,
@@ -228,19 +284,19 @@ impl Gpu {
             kernel,
             bases,
             bank.values(),
-        )
+        )?;
+        Ok((workspace, claim))
     }
 
-    fn store(&mut self, workspace: Workspace) {
-        let memory = workspace.memory();
-        if self.pooled + memory > POOL_BYTES {
+    fn store(&mut self, workspace: Workspace, claim: Claim) {
+        if self.pooled + claim.bytes() > self.pool_limit() {
             return;
         }
-        self.pooled += memory;
+        self.pooled += claim.bytes();
         self.workspaces
             .entry(workspace.dims)
             .or_default()
-            .push(workspace);
+            .push(Pooled { workspace, claim });
     }
 }
 
@@ -266,7 +322,8 @@ fn workspace_memory(dims: [u32; 3], kernel: [u32; 3], bank: &KernelBank) -> u64 
     let stride = padded[0] + BLOCK;
     let padded_voxels = u64::from(stride) * u64::from(padded[1]) * u64::from(padded[2]);
     let taps = (bank.values().len() as u64 * 4).max(16);
-    voxels * 4 * 5 + padded_voxels * 4 + taps + u64::from(padded[2]) * 4 + 64
+    let bases = (u64::from(padded[2]) * 4).max(4);
+    voxels * 4 * 5 + padded_voxels * 4 + taps + bases + size_of::<Dims>() as u64
 }
 
 fn pad_dispatch(padded: [u32; 3]) -> [u32; 3] {

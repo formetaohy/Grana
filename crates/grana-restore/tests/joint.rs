@@ -36,22 +36,18 @@ fn a_single_identity_view_restores_on_the_device() {
     }
     let kernel = gaussian_kernel();
     let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let view = JointView {
-        dims: [side as u32; 3],
-        spacing: [1.0, 1.0, 1.0],
-        measured: &measured,
-        kernel_dims: [5, 5, 5],
-        kernel: &kernel,
-        forward: identity,
-        forward_offset: [0.0; 3],
-        inverse: identity,
-        inverse_offset: [0.0; 3],
-    };
-    let shared = JointGrid {
-        dims: [side as u32; 3],
-        spacing: [1.0, 1.0, 1.0],
-        origin: [0.0; 3],
-    };
+    let view = JointView::new(
+        [side as u32; 3],
+        [1.0, 1.0, 1.0],
+        &measured,
+        [5, 5, 5],
+        &kernel,
+        identity,
+        [0.0; 3],
+        identity,
+        [0.0; 3],
+    );
+    let shared = JointGrid::new([side as u32; 3], [1.0, 1.0, 1.0], [0.0; 3]);
     let restored = restorer
         .joint_restore(
             &shared,

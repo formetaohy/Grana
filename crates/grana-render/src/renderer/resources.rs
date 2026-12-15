@@ -312,10 +312,21 @@ impl Resources {
         let mut footprints = Vec::new();
         let mut flood = false;
         let total = *channels;
-        let arrivals = bricks
-            .iter()
-            .map(|(request, _)| residence.arrival(request))
-            .collect::<Vec<_>>();
+        let arrivals = {
+            let placement = Placement {
+                pyramid,
+                arena,
+                total,
+            };
+            bricks
+                .iter()
+                .map(|(request, packed)| {
+                    placement
+                        .index(request, packed)
+                        .map(|_| residence.arrival(request))
+                })
+                .collect::<Vec<_>>()
+        };
         {
             let placement = Placement {
                 pyramid,
@@ -325,6 +336,11 @@ impl Resources {
             let (prefetched, refreshes) = residence.streams();
             for (position, ((request, packed), arrival)) in bricks.iter().zip(arrivals).enumerate()
             {
+                let Some(arrival) = arrival else {
+                    prefetched.remove(request);
+                    dropped.push(*request);
+                    continue;
+                };
                 if arrival == Arrival::Superseded {
                     prefetched.remove(request);
                     superseded += 1;
@@ -339,22 +355,36 @@ impl Resources {
                     ..
                 } = *request;
                 let Some(index) = placement.index(request, packed) else {
-                    prefetched.remove(request);
-                    dropped.push(*request);
-                    continue;
+                    unreachable!("the arrival was resolved from a valid placement")
                 };
                 prefetched.remove(request);
                 if let Some(slot) = atlas.slot(held, level, index) {
                     let refresh = refreshes.remove(request);
                     if refresh || !scope.covers(total) {
-                        rewritten += 1;
-                        for (pack, block) in packed.packs() {
-                            staged.push((pack, slot, position));
-                            occupy(occupancy, &pyramid.pack_layout().packs()[pack], slot, block);
+                        if packed.empty() {
+                            let (times, _) = atlas.assign_hollow(held, level, index);
+                            forgotten.extend(times);
+                            occupancy.reset(slot);
+                            occupancy.touch(slot);
+                            if let Some(table) = tables[level].as_mut() {
+                                table.set_record(arena, index, BrickRecord::hollow(held, content));
+                            }
+                            generation += 1;
+                        } else {
+                            rewritten += 1;
+                            for (pack, block) in packed.packs() {
+                                staged.push((pack, slot, position));
+                                occupy(
+                                    occupancy,
+                                    &pyramid.pack_layout().packs()[pack],
+                                    slot,
+                                    block,
+                                );
+                            }
+                            occupancy.touch(slot);
+                            generation += 1;
+                            flooded(&mut footprints, &mut flood, pyramid, level, request.coord);
                         }
-                        occupancy.touch(slot);
-                        generation += 1;
-                        flooded(&mut footprints, &mut flood, pyramid, level, request.coord);
                     }
                     settled.push(*request);
                     continue;

@@ -9,7 +9,6 @@ use burn::tensor::TensorReadError;
 use crate::Result;
 use crate::cache;
 use crate::error::Error;
-use crate::model::Model;
 use crate::model::encoder::SIDE;
 use crate::normalize;
 use crate::plan::Plan;
@@ -22,21 +21,28 @@ const CHANNELS: usize = 4;
 const PREDICTION_BYTES_PER_VOXEL: u64 = (CHANNELS * size_of::<f32>()) as u64;
 const PREDICTION_BUDGET: u64 = 2 << 30;
 
+pub struct VolumeInput<'a> {
+    pub planes: &'a [Vec<f32>],
+    pub width: u32,
+    pub height: u32,
+    pub spacing: [f64; 3],
+}
+
 pub struct Segmenter {
-    model: Arc<Model>,
+    resident: Arc<cache::Resident>,
     settings: Settings,
 }
 
 impl Segmenter {
     pub fn open(path: &Path, settings: Settings, ledger: &Arc<grana_gpu::Ledger>) -> Result<Self> {
         Ok(Self {
-            model: cache::acquire(path, ledger)?,
+            resident: cache::acquire(path, ledger)?,
             settings,
         })
     }
 
     pub fn resident_bytes(&self) -> u64 {
-        self.model.resident_bytes()
+        self.resident.model.resident_bytes()
     }
 
     pub fn settings(&self) -> Settings {
@@ -57,25 +63,23 @@ impl Segmenter {
 
     pub fn segment(
         &self,
-        planes: &[Vec<f32>],
-        width: u32,
-        height: u32,
-        spacing: [f64; 3],
+        input: VolumeInput<'_>,
         plan: Plan,
+        cancel: &grana_sync::Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
         if let Some(report) = grana_gpu::health() {
             return Err(Error::device(report.detail));
         }
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.run(planes, width, height, spacing, plan, progress)
+            self.run(input, plan, cancel, progress)
         }));
         let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.model.device().memory_cleanup();
+            self.resident.model.device().memory_cleanup();
         }));
         let mut cleanup_lost: Option<String> = None;
         if let Err(payload) = cleanup {
-            if crate::device::dead(self.model.device()) {
+            if crate::device::dead(self.resident.model.device()) {
                 let detail = format!(
                     "the segmentation device was lost: {}",
                     crate::device::describe(payload.as_ref())
@@ -99,7 +103,7 @@ impl Segmenter {
         match caught {
             Ok(volume) => volume,
             Err(payload) => {
-                if crate::device::dead(self.model.device()) {
+                if crate::device::dead(self.resident.model.device()) {
                     return Err(Error::device_lost(format!(
                         "the segmentation device was lost: {}",
                         crate::device::describe(payload.as_ref())
@@ -112,17 +116,29 @@ impl Segmenter {
 
     fn run(
         &self,
-        planes: &[Vec<f32>],
-        width: u32,
-        height: u32,
-        spacing: [f64; 3],
+        input: VolumeInput<'_>,
         plan: Plan,
+        cancel: &grana_sync::Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
+        let VolumeInput {
+            planes,
+            width,
+            height,
+            spacing,
+        } = input;
         let depth = planes.len() as u32;
         if width == 0 || height == 0 || depth == 0 {
             return Err(Error::input(
                 "a segmented volume needs a positive width, height and depth",
+            ));
+        }
+        if spacing
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err(Error::input(
+                "a segmented volume needs a finite positive voxel spacing",
             ));
         }
         let area = (width as usize)
@@ -155,21 +171,29 @@ impl Segmenter {
         let mut labels = vec![0u32; area * depth as usize];
         let mut offset = 0u32;
         for (index, plane) in normalised.iter().enumerate() {
-            let prediction = self.predict_plane(plane, width, height, plan)?;
+            if cancel.cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let prediction = self.predict_plane(plane, width, height, plan, cancel)?;
             let mut plane_labels = postprocess::labels(
                 &prediction,
                 spacing,
                 self.settings.foreground_threshold(),
                 self.settings.density_threshold(),
             );
-            let mut highest = 0u32;
+            let local = plane_labels
+                .iter()
+                .copied()
+                .max()
+                .expect("a segmented plane holds at least one label");
             for value in &mut plane_labels {
                 if *value > 0 {
                     *value += offset;
-                    highest = highest.max(*value);
                 }
             }
-            offset = highest;
+            offset = offset
+                .checked_add(local)
+                .ok_or_else(|| Error::input("the segmentation labels overflow the object count"))?;
             labels[index * area..(index + 1) * area].copy_from_slice(&plane_labels);
             progress(index + 1);
             if index == 0 {
@@ -194,7 +218,6 @@ impl Segmenter {
             );
         }
         let mut volume = Volume::new(width, height, depth, labels);
-        volume.renumber();
         let mut measure = spacing[0] * spacing[1] * spacing[2];
         if planes.len() == 1 {
             measure /= spacing[2];
@@ -209,6 +232,7 @@ impl Segmenter {
         width: u32,
         height: u32,
         plan: Plan,
+        cancel: &grana_sync::Cancel,
     ) -> Result<Prediction> {
         let width = width as usize;
         let height = height as usize;
@@ -221,8 +245,11 @@ impl Segmenter {
                 origins.push((x, y));
             }
         }
-        let device = self.model.device().clone();
+        let device = self.resident.model.device().clone();
         for chunk in origins.chunks(plan.batch()) {
+            if cancel.cancelled() {
+                return Err(Error::Cancelled);
+            }
             let mut values = vec![0f32; chunk.len() * SIDE * SIDE];
             for (slot, &(origin_x, origin_y)) in chunk.iter().enumerate() {
                 let base = slot * SIDE * SIDE;
@@ -241,7 +268,7 @@ impl Segmenter {
                 TensorData::new(values, vec![chunk.len(), 1, SIDE, SIDE]),
                 &device,
             );
-            let output = self.model.forward(input)?;
+            let output = self.resident.model.forward(input)?;
             let read = readback(output.try_into_vec_as::<f32>())?;
             let tile = 3 * SIDE * SIDE;
             for (slot, &(origin_x, origin_y)) in chunk.iter().enumerate() {

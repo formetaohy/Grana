@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -141,8 +141,15 @@ impl Root {
     }
 
     pub(crate) fn children(&self, group: &str) -> Result<Vec<String>, Error> {
-        const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
         let origin = self.tag(group);
+        if let Store::Remote(store) = &self.store {
+            let trimmed = group.trim_matches('/');
+            return store.children(trimmed).map_err(|detail| Error::Open {
+                path: origin,
+                detail,
+            });
+        }
+        const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
         let trimmed = group.trim_matches('/');
         let base = if trimmed.is_empty() {
             String::new()
@@ -286,6 +293,7 @@ pub(crate) struct RemoteStore {
     probes: Mutex<HashMap<String, (Presence, Instant)>>,
     blocks: Pages<String, Vec<u8>, String>,
     transfer: Arc<Transfer>,
+    hierarchy: Mutex<Option<BTreeMap<String, BTreeSet<String>>>>,
 }
 
 impl Drop for RemoteStore {
@@ -322,6 +330,7 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
         probes,
         blocks,
         transfer,
+        hierarchy: Mutex::new(None),
     });
     LIVE.fetch_add(1, Ordering::Relaxed);
     held.insert(key, Arc::downgrade(&store));
@@ -340,6 +349,81 @@ fn fingerprint(presence: &Presence) -> String {
 }
 
 impl RemoteStore {
+    fn children(&self, group: &str) -> Result<Vec<String>, String> {
+        let hierarchy = {
+            let mut held = self.hierarchy.lock_or_reset(|held| *held = None);
+            if held.is_none() {
+                *held = Some(self.load_hierarchy()?);
+            }
+            held.as_ref().expect("the hierarchy loaded").clone()
+        };
+        Ok(hierarchy
+            .get(group)
+            .map(|names| names.iter().cloned().collect())
+            .unwrap_or_default())
+    }
+
+    fn load_hierarchy(&self) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+        let root_key = StoreKey::new("zarr.json").map_err(|error| error.to_string())?;
+        let metadata = match self.get(&root_key).map_err(|error| error.to_string())? {
+            Some(bytes) => {
+                let document: serde_json::Value = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("the root zarr metadata is not JSON: {error}"))?;
+                document
+                    .get("consolidated_metadata")
+                    .and_then(|held| held.get("metadata"))
+                    .and_then(serde_json::Value::as_object)
+                    .map(|held| held.keys().cloned().collect::<Vec<_>>())
+            }
+            None => None,
+        };
+        let keys = match metadata {
+            Some(keys) => keys,
+            None => {
+                let key = StoreKey::new(".zmetadata").map_err(|error| error.to_string())?;
+                let bytes = self
+                    .get(&key)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| {
+                        "a remote store cannot enumerate its groups without consolidated metadata"
+                            .to_string()
+                    })?;
+                let document: serde_json::Value = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("the consolidated metadata is not JSON: {error}"))?;
+                document
+                    .get("metadata")
+                    .and_then(serde_json::Value::as_object)
+                    .ok_or_else(|| {
+                        "the remote consolidated metadata holds no metadata map".to_string()
+                    })?
+                    .keys()
+                    .cloned()
+                    .collect()
+            }
+        };
+        let mut hierarchy = BTreeMap::<String, BTreeSet<String>>::new();
+        for key in keys {
+            let key = key.trim_matches('/');
+            let path = ["/zarr.json", "/.zgroup", "/.zattrs", "/.zarray"]
+                .iter()
+                .find_map(|suffix| key.strip_suffix(suffix))
+                .or_else(|| (key == "zarr.json").then_some(""))
+                .ok_or_else(|| format!("the consolidated metadata names an unknown key `{key}`"))?;
+            if path.is_empty() {
+                continue;
+            }
+            let (parent, child) = match path.rsplit_once('/') {
+                Some((parent, child)) => (parent, child),
+                None => ("", path),
+            };
+            hierarchy
+                .entry(parent.to_string())
+                .or_default()
+                .insert(child.to_string());
+        }
+        Ok(hierarchy)
+    }
+
     fn url(&self, key: &str) -> String {
         self.target.join(key)
     }

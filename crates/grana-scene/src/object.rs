@@ -541,6 +541,19 @@ impl ObjectFrame {
         }
     }
 
+    pub fn sources(&self) -> &[u32] {
+        match self {
+            Self::Spots(set) => set.sources(),
+            Self::Surfaces(set) => set.sources(),
+            Self::Filaments(set) => set.sources(),
+            Self::Cells(set) => set.bodies().sources(),
+        }
+    }
+
+    pub fn source(&self, object: usize) -> Option<u32> {
+        self.sources().get(object).copied()
+    }
+
     pub fn id_of(&self, object: usize) -> Option<ObjectId> {
         self.ids().get(object)
     }

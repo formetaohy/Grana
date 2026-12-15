@@ -6,7 +6,7 @@ use wgpu::{
     TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
 };
 
-const COPY_ALIGNMENT: u64 = 256;
+const COPY_ALIGNMENT: u64 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64;
 
 const PICTURE_FORMAT: TextureFormat = crate::target::WIDE_FORMAT;
 

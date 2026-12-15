@@ -519,7 +519,7 @@ fn objects(
         ObjectKind::Filaments => geff::Kind::Filaments,
     };
     let mut shapes = Vec::new();
-    let mut labels = Vec::new();
+    let mut sources: Vec<Option<u32>> = Vec::new();
     let mut intensities = Vec::new();
     let mut measured = true;
     let offset = total - frames.len();
@@ -542,7 +542,7 @@ fn objects(
                 continue;
             }
             shapes.push(shape(&row.frame, geometry.as_deref(), object)?);
-            labels.push(object as u64 + 1);
+            sources.push(row.frame.source(object));
             if complete {
                 intensities.push(
                     (0..channels)
@@ -557,6 +557,20 @@ fn objects(
         }
         progress(offset + done + 1, total);
     }
+    let labels = if sources.iter().any(Option::is_some) {
+        sources
+            .into_iter()
+            .map(|source| {
+                source.map(u64::from).ok_or_else(|| {
+                    Fault::external(
+                        "the exported object set mixes source-labelled and unlabelled objects",
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, Fault>>()?
+    } else {
+        Vec::new()
+    };
     Ok(Objects::new(
         kind,
         shapes,

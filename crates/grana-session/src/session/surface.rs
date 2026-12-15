@@ -167,11 +167,7 @@ impl Surfaces {
             self.tried.insert(key, (count, fault));
             return None;
         }
-        self.tried.remove(&key);
-        let (_, fault) = self
-            .tried
-            .remove(&key)
-            .expect("a surface that used its attempts keeps their last fault");
+        let fault = self.tried.remove(&key).map_or(fault, |(_, last)| last);
         grana_log::error!(
             target: "grana::session",
             channel,

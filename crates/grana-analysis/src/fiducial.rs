@@ -65,7 +65,7 @@ pub fn fiducial_registration(
     let mut samples = pairs
         .iter()
         .map(|(reference, moving)| Sample {
-            point: *moving,
+            point: *reference,
             shift: [0, 1, 2].map(|axis| moving[axis] - reference[axis]),
             weight: 1.0,
         })
@@ -93,20 +93,19 @@ pub fn fiducial_registration(
 }
 
 fn rigid_warp(samples: &[Sample], scale: f32) -> Option<Warp> {
-    let moving = samples
+    let source = samples
         .iter()
         .map(|sample| sample.point)
         .collect::<Vec<_>>();
     let target = samples
         .iter()
-        .map(|sample| [0, 1, 2].map(|axis| sample.point[axis] - sample.shift[axis]))
+        .map(|sample| [0, 1, 2].map(|axis| sample.point[axis] + sample.shift[axis]))
         .collect::<Vec<_>>();
-    let warp = Warp::rigid_fit(&target, &moving)?;
+    let warp = Warp::rigid_fit(&source, &target)?;
     let residual = samples
         .iter()
-        .zip(&target)
-        .map(|(sample, point)| {
-            let offset = [0, 1, 2].map(|axis| sample.shift[axis] - warp.sample(*point)[axis]);
+        .map(|sample| {
+            let offset = [0, 1, 2].map(|axis| sample.shift[axis] - warp.sample(sample.point)[axis]);
             offset.iter().map(|value| value * value).sum::<f32>()
         })
         .sum::<f32>()

@@ -8,13 +8,14 @@ use crate::Error;
 use crate::Result;
 use crate::model::Model;
 
-struct Resident {
-    path: PathBuf,
-    model: Arc<Model>,
+pub(crate) struct Resident {
+    pub(crate) model: Arc<Model>,
     claim: Claim,
+    path: PathBuf,
+    stamp: Option<grana_file::Stamp>,
 }
 
-static RESIDENT: OnceLock<Mutex<Option<Resident>>> = OnceLock::new();
+static RESIDENT: OnceLock<Mutex<Option<Arc<Resident>>>> = OnceLock::new();
 
 fn claim_resident(ledger: &Arc<Ledger>, bytes: u64) -> Result<Claim> {
     ledger.claim(Consumer::Inference, bytes).ok_or_else(|| {
@@ -26,34 +27,27 @@ fn claim_resident(ledger: &Arc<Ledger>, bytes: u64) -> Result<Claim> {
     })
 }
 
-pub(crate) fn acquire(path: &Path, ledger: &Arc<Ledger>) -> Result<Arc<Model>> {
+pub(crate) fn acquire(path: &Path, ledger: &Arc<Ledger>) -> Result<Arc<Resident>> {
     let resident = RESIDENT.get_or_init(|| Mutex::new(None));
+    let mut guard = resident.lock().map_err(|_| Error::Poisoned)?;
+    let stamp = grana_file::Stamp::held(path);
+    if let Some(held) = guard.as_ref()
+        && held.path == path
+        && held.stamp == stamp
+        && Arc::ptr_eq(held.claim.ledger(), ledger)
     {
-        let mut guard = resident.lock().map_err(|_| Error::Poisoned)?;
-        if let Some(held) = guard.as_mut()
-            && held.path == path
-        {
-            if !Arc::ptr_eq(held.claim.ledger(), ledger) {
-                held.claim = claim_resident(ledger, held.model.resident_bytes())?;
-            }
-            grana_log::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
-            return Ok(Arc::clone(&held.model));
-        }
+        grana_log::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
+        return Ok(Arc::clone(held));
     }
     grana_log::info!(target: "grana::segment", cache = "miss", "the segmentation model is not resident");
     let model = Arc::new(Model::open(path)?);
     let claim = claim_resident(ledger, model.resident_bytes())?;
-    let mut guard = resident.lock().map_err(|_| Error::Poisoned)?;
-    if let Some(held) = guard.as_ref()
-        && held.path == path
-    {
-        grana_log::info!(target: "grana::segment", cache = "hit", "the segmentation model is already resident");
-        return Ok(Arc::clone(&held.model));
-    }
-    *guard = Some(Resident {
+    let held = Arc::new(Resident {
         path: path.to_path_buf(),
-        model: Arc::clone(&model),
+        stamp,
+        model,
         claim,
     });
-    Ok(model)
+    *guard = Some(Arc::clone(&held));
+    Ok(held)
 }

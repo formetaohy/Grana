@@ -629,10 +629,13 @@ impl Renderer {
 
     pub fn rebudget(&mut self, budget: u64) -> Result<(), String> {
         assert!(budget > 0, "a renderer needs a positive texture budget");
+        let claim = self.claim.bytes().min(budget);
+        if !self.claim.resize(claim) {
+            return Err(unaffordable(claim));
+        }
         self.total = budget;
         self.ceiling = self.ceiling.min(budget);
         self.export_ceiling = budget;
-        self.claim.resize(self.claim.bytes().min(budget));
         Ok(())
     }
 
@@ -790,16 +793,19 @@ impl Renderer {
         let Some(resources) = resources.as_mut() else {
             return;
         };
+        let mut forgotten = Vec::new();
         for (time, level, indices) in seed {
             if *level >= resources.pyramid.level_count() {
                 continue;
             }
             for index in indices {
-                resources
+                let (times, _) = resources
                     .atlas
                     .assign_hollow(*time, *level, *index as usize);
+                forgotten.extend(times);
             }
         }
+        resources.drop_hollows(&forgotten);
     }
 
     pub fn degraded(&self) -> Option<&str> {
@@ -856,6 +862,7 @@ impl Renderer {
         let max_dimension = device.limits().max_texture_dimension_3d;
         let labels = self.labels_capacity(pyramid);
         let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
+        let previous_claim = self.claim.bytes();
         let mut allocation = allocation;
         let mut shrunk = false;
         let mut held = self.resources.take();
@@ -940,12 +947,17 @@ impl Renderer {
             Ok(held) => held,
             Err(detail) => {
                 self.resources = held;
-                if !self.claim.resize(peak) {
-                    return Err(unaffordable(peak));
+                if !self.claim.resize(previous_claim) {
+                    return Err(unaffordable(previous_claim));
                 }
                 return Err(detail);
             }
         };
+        if !self.claim.resize(plan.total()) {
+            self.resources = held;
+            let _ = self.claim.resize(previous_claim);
+            return Err(unaffordable(plan.total()));
+        }
         if let Reset::Residency(queue) = reset
             && let Some(old) = held
                 .as_ref()
@@ -975,13 +987,6 @@ impl Renderer {
             meshes.set_budget(self.mesh_budget);
         }
         drop(held);
-        if !self.claim.resize(plan.total()) {
-            grana_log::warn!(
-                target: "grana::render",
-                total = plan.total(),
-                "the device allowance tightened under the install, so the ledger trails reality until the next settle"
-            );
-        }
         if shrunk {
             self.ceiling = self.ceiling.min(self.budget);
         }
@@ -1037,10 +1042,7 @@ impl Renderer {
         if self.exporting {
             return Ok(());
         }
-        self.demand = budget::Demand {
-            splats: self.demand.splats || demand.splats,
-            ..demand
-        };
+        self.demand = demand;
         let live = self.claim.ledger().total();
         let total = self.total.min(live);
         let mut held = 0u64;

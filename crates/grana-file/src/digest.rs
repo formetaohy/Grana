@@ -35,6 +35,23 @@ pub fn sha256(path: &Path) -> io::Result<[u8; 32]> {
     Ok(hasher.finalize().into())
 }
 
+pub fn sha256_cancellable(path: &Path, cancel: &Cancel) -> io::Result<Option<[u8; 32]>> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; BUFFER];
+    loop {
+        if cancel.cancelled() {
+            return Ok(None);
+        }
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(Some(hasher.finalize().into()))
+}
+
 pub fn digested(
     path: &Path,
     cancelled: &Cancel,

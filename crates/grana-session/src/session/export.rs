@@ -502,15 +502,11 @@ impl Session {
     }
 
     pub(super) fn finish_measure(&mut self, key: MeasureKey, table: Option<Table>) {
-        if self.measure.install(key, table.map(std::sync::Arc::new))
-            != grana_scene::Installed::Table
-        {
-            return;
-        }
-        let Some((path, deferred, name)) = self.tasks.take_csv() else {
+        let installed = self.measure.install(key, table.map(std::sync::Arc::new));
+        let Some((path, name)) = self.tasks.take_csv_for(key) else {
             return;
         };
-        if deferred != key {
+        if installed != grana_scene::Installed::Table {
             self.notices.say(Message::error(Notice::StatisticsChanged(
                 name,
                 path.display().to_string(),

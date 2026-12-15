@@ -129,6 +129,9 @@ pub fn interop(
 }
 
 fn sources(slots: &[usize], objects: &Objects) -> Result<Vec<u32>, Fault> {
+    if objects.labels().is_empty() {
+        return Ok(Vec::new());
+    }
     slots
         .iter()
         .map(|slot| {

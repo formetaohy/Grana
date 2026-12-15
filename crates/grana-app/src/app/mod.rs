@@ -668,6 +668,7 @@ impl App {
         let path = snapshot.path();
         let state = self.capture_state();
         let Some(surface) = self.surface.as_mut() else {
+            self.abandon_capture(path, "the window surface is not available".to_string());
             return;
         };
         let captured = match source {
@@ -711,15 +712,17 @@ impl App {
             pixels
         };
         let raster = grana_raster::Raster::new(size[0], size[1], pixels);
-        grana_log::info!(
-            target: "grana::app",
-            path = %path.display(),
-            %state,
-            "writing a settled capture"
-        );
-        self.report_capture(path, &state);
         match grana_raster::write(path, &raster) {
-            Ok(()) => grana_log::alert!("grana: saved {}", path.display()),
+            Ok(()) => {
+                grana_log::info!(
+                    target: "grana::app",
+                    path = %path.display(),
+                    %state,
+                    "writing a settled capture"
+                );
+                self.report_capture(path, &state);
+                grana_log::alert!("grana: saved {}", path.display());
+            }
             Err(error) => self.abandon_capture(path, error.to_string()),
         }
     }

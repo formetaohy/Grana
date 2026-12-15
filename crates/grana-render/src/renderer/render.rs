@@ -107,6 +107,7 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.frame"),
         });
+        profile::begin(self.profiler.as_mut(), &mut encoder);
         self.transfer.encode(&mut encoder);
         self.info_mut().drawn = false;
         self.info_mut().composed = false;
@@ -158,13 +159,24 @@ impl Renderer {
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
             self.info_mut().accumulated = target.reported();
-            let (counters, _) = self.transfer.submit(encoder, queue);
+            self.info_mut().stamp = prepared.stamp;
+            self.show(device, &mut encoder, target, &frame, prepared.ready);
+            self.residence.mark_shown(frame.time);
+            self.info_mut().presented = Some(frame.time);
+            let (counters, submitted) = self.transfer.submit(encoder, queue);
             self.transferred += counters;
             self.info_mut().submissions += 1;
+            self.pending.push_back(submitted);
+            while self.pending.len() > crate::renderer::RUNAHEAD {
+                let oldest = self
+                    .pending
+                    .pop_front()
+                    .expect("an overlong runahead holds an oldest frame");
+                grana_gpu::drain(device, Some(oldest))?;
+            }
             return Ok(self.info());
         }
         let encoding = std::time::Instant::now();
-        profile::begin(self.profiler.as_mut(), &mut encoder);
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }

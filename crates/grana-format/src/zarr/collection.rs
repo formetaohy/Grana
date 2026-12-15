@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use grana_volume::Extent;
 use serde_json::{Map, Value};
-use zarrs::storage::{Bytes, StoreKey, StorePrefix};
+use zarrs::storage::{Bytes, StoreKey};
 
 use crate::zarr::Error;
 use crate::zarr::hcs;
@@ -164,16 +164,8 @@ fn numbered(count: usize) -> Vec<String> {
 }
 
 fn listed(root: &Root) -> Result<Vec<String>, Error> {
-    let listing = root
-        .listable()
-        .list_dir(&StorePrefix::root())
-        .map_err(|error| Error::Open {
-            path: root.tag("/"),
-            detail: format!("failed to list the image groups of the collection: {error}"),
-        })?;
     let mut groups = BTreeMap::new();
-    for prefix in listing.prefixes() {
-        let name = prefix.as_str().trim_end_matches('/');
+    for name in root.children("/")? {
         if let Ok(index) = name.parse::<usize>()
             && name == index.to_string()
         {

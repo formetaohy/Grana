@@ -25,6 +25,8 @@ struct Content {
     exposure: u32,
     size: [u32; 2],
     generation: u64,
+    pin: Option<usize>,
+    delivery: grana_render::Delivery,
 }
 
 impl Content {
@@ -37,6 +39,8 @@ impl Content {
             && self.clip == other.clip
             && self.size == other.size
             && self.generation == other.generation
+            && self.pin == other.pin
+            && self.delivery == other.delivery
     }
 }
 
@@ -79,7 +83,6 @@ impl Plan {
 }
 
 struct Failure {
-    content: Content,
     detail: String,
 }
 
@@ -124,6 +127,7 @@ pub struct Engine {
     keys: KeyCache,
     readback: Option<grana_gpu::Readback>,
     generation: u64,
+    pin: Option<usize>,
     hollow_archive: Option<Arc<grana_image::Image>>,
     hollow_seeded: HashMap<u32, u64>,
     hollow_seed: Vec<(u32, usize, Vec<u32>)>,
@@ -146,6 +150,7 @@ impl Engine {
             keys: KeyCache::new(),
             readback: None,
             generation: 0,
+            pin: None,
             hollow_archive: None,
             hollow_seeded: HashMap::new(),
             hollow_seed: Vec::new(),
@@ -165,6 +170,7 @@ impl Engine {
         assert!(budget > 0, "the engine keeps a positive texture budget");
         self.renderer
             .set_dataset(device, pyramid, budget, size, demand)?;
+        self.generation = self.renderer.generation();
         self.cache.clear();
         self.keys.clear();
         self.renderer.seed_hollow(Vec::new());
@@ -411,9 +417,6 @@ impl Engine {
                     return Ok(());
                 }
             }
-            if let Some(failure) = slot.failure.as_ref().filter(|held| held.content == content) {
-                return Err(failure.detail.clone());
-            }
         }
         match self.render(device, queue, view, keys, content) {
             Ok(()) => {
@@ -426,7 +429,6 @@ impl Engine {
             Err(detail) => {
                 let slot = self.slots.entry(slot_id).or_default();
                 slot.failure = Some(Failure {
-                    content,
                     detail: detail.clone(),
                 });
                 slot.info = FrameInfo::default();
@@ -446,6 +448,8 @@ impl Engine {
             exposure: view.scene.exposure.to_bits(),
             size: view.size,
             generation: self.generation,
+            pin: self.pin,
+            delivery: view.delivery,
         }
     }
 
@@ -636,6 +640,7 @@ impl Engine {
     }
 
     pub fn set_level_pin(&mut self, pin: Option<usize>) {
+        self.pin = pin;
         self.renderer.set_level_pin(pin);
     }
 
@@ -661,29 +666,31 @@ impl Engine {
         slot: SlotId,
         point: [u32; 2],
     ) -> bool {
-        let Some(entry) = self.slots.get(&slot) else {
-            return false;
+        let identities = {
+            let Some(entry) = self.slots.get(&slot) else {
+                return false;
+            };
+            if entry.pending_pick.is_some() {
+                return false;
+            }
+            let Some(image) = entry.image.as_ref() else {
+                return false;
+            };
+            if point[0] >= image.size[0] || point[1] >= image.size[1] {
+                return false;
+            }
+            let Some(prepared) = entry.prepared.as_ref() else {
+                return false;
+            };
+            Identities {
+                picks: prepared.rendered.picks().to_vec(),
+                labels: prepared.rendered.label_rows().to_vec(),
+                members: prepared.rendered.members.clone(),
+            }
         };
-        if entry.pending_pick.is_some() {
-            return false;
-        }
-        let Some(image) = entry.image.as_ref() else {
-            return false;
-        };
-        if point[0] >= image.size[0] || point[1] >= image.size[1] {
-            return false;
-        }
         if !self.renderer.request_pick(device, queue, slot, point) {
             return false;
         }
-        let Some(prepared) = entry.prepared.as_ref() else {
-            return false;
-        };
-        let identities = Identities {
-            picks: prepared.rendered.picks().to_vec(),
-            labels: prepared.rendered.label_rows().to_vec(),
-            members: prepared.rendered.members.clone(),
-        };
         self.slots
             .get_mut(&slot)
             .expect("the picked slot exists")

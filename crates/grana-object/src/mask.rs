@@ -262,7 +262,7 @@ impl Mask {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.extent.contains(&0)
+        self.extent.contains(&0) || self.bits.iter().all(|word| *word == 0)
     }
 
     pub fn dilated(&self, radius: f32) -> Result<Mask, Fault> {

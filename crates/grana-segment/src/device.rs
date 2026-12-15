@@ -8,17 +8,15 @@ use burn::tensor::wgpu::WgpuBackend;
 use crate::Result;
 use crate::error::Error;
 
-static DEVICE: OnceLock<Device> = OnceLock::new();
-
 pub(crate) fn open() -> Result<Device> {
     if let Some(report) = grana_gpu::health() {
         return Err(Error::device(report.detail));
     }
-    if let Some(device) = DEVICE.get() {
-        return Ok(device.clone());
-    }
-    let device = acquire()?;
-    Ok(DEVICE.get_or_init(|| device).clone())
+    static DEVICE: OnceLock<std::result::Result<Device, String>> = OnceLock::new();
+    DEVICE
+        .get_or_init(|| acquire().map_err(|error| error.to_string()))
+        .clone()
+        .map_err(Error::device)
 }
 
 pub(crate) fn dead(device: &Device) -> bool {

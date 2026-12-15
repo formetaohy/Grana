@@ -255,7 +255,11 @@ impl Session {
                         scene.set_localization_group_colored(set, molecules.group_colored());
                         scene.set_localization_projected(set, molecules.projected());
                     }
-                    if molecules.clustered() {
+                    let clusters_ready = self
+                        .recipe
+                        .as_ref()
+                        .is_some_and(|recipe| recipe.clusters_ready());
+                    if molecules.clustered() && !clusters_ready {
                         if let Err(detail) = self.start_clusters(set) {
                             self.abort_recipe();
                             self.notices.say(Message::error(Notice::context(
@@ -266,8 +270,7 @@ impl Session {
                         }
                         return;
                     }
-                    self.advance_step();
-                    continue;
+                    self.start_localizations(set);
                 }
                 Step::Relation {
                     source,
@@ -448,6 +451,16 @@ impl Session {
                 .any(|set| analysis.job().involves(*set))
         });
         if waiting {
+            return;
+        }
+        if matches!(job, Job::Clusters(_))
+            && matches!(recipe.step(), grana_protocol::Step::Localize { molecules, .. } if molecules.clustered())
+        {
+            let Some(recipe) = self.recipe.as_mut() else {
+                return;
+            };
+            recipe.clusters_done();
+            self.drive_recipe();
             return;
         }
         let Some(recipe) = self.recipe.as_mut() else {

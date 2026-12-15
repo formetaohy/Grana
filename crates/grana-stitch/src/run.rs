@@ -318,10 +318,10 @@ impl Mosaic {
         {
             registration += 1;
         }
-        let coarse = base.level(registration).extent();
+        let held = base.level(registration).spacing();
         let scale = [
-            f64::from(extent.x()) / f64::from(coarse.x()),
-            f64::from(extent.y()) / f64::from(coarse.y()),
+            f64::from(held.x()) / f64::from(spacing.x()),
+            f64::from(held.y()) / f64::from(spacing.y()),
         ];
         let calibration = base.calibration();
         let placement = base.placement();
@@ -437,17 +437,6 @@ impl Mosaic {
     }
 
     fn fill(
-        &self,
-        time: u32,
-        channel: usize,
-        origin: [u32; 3],
-        length: [u32; 3],
-        out: &mut [f32],
-    ) -> Result<(), String> {
-        self.fill_base(time, channel, origin, length, out)
-    }
-
-    fn fill_base(
         &self,
         time: u32,
         channel: usize,

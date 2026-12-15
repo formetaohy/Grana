@@ -183,10 +183,9 @@ impl Objects {
             !shapes.is_empty(),
             "a graph carries a shape for at least one detection"
         );
-        assert_eq!(
-            labels.len(),
-            shapes.len(),
-            "every graph shape carries its segmentation label"
+        assert!(
+            labels.is_empty() || labels.len() == shapes.len(),
+            "every graph shape carries its segmentation label or the graph carries none"
         );
         assert!(
             labels.iter().all(|label| *label > 0),

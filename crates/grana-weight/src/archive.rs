@@ -14,11 +14,11 @@ const LOCATOR_SIZE: u64 = 20;
 const ZIP64_PREFIX: u64 = 56;
 const SCAN: u64 = EOCD_SIZE + 65_535;
 
-pub(crate) fn normalize(path: &Path, digest: &str) -> Result<String, Error> {
+pub(crate) fn normalize(path: &Path, cancel: &Cancel, digest: &str) -> Result<String, Error> {
     let truncated = strip(path)?;
     match truncated {
         None => Ok(digest.to_string()),
-        Some(()) => crate::integrity::digest(path, &Cancel::new()),
+        Some(()) => crate::integrity::digest(path, cancel),
     }
 }
 
@@ -74,7 +74,10 @@ fn rewrite(file: &mut File, length: u64) -> std::io::Result<Option<(u64, Vec<u8>
         return Ok(None);
     }
     let offset64 = u64::from_le_bytes(locator[8..16].try_into().expect("a locator offset"));
-    if offset64 + ZIP64_PREFIX > length || offset64 >= start + eocd_at as u64 - LOCATOR_SIZE {
+    let Some(zip64_end) = offset64.checked_add(ZIP64_PREFIX) else {
+        return Ok(None);
+    };
+    if zip64_end > length || offset64 >= start + eocd_at as u64 - LOCATOR_SIZE {
         return Ok(None);
     }
     let mut head = [0u8; ZIP64_PREFIX as usize];
@@ -88,8 +91,16 @@ fn rewrite(file: &mut File, length: u64) -> std::io::Result<Option<(u64, Vec<u8>
     let directory64 = u64::from_le_bytes(head[40..48].try_into().expect("a zip64 directory size"));
     let offset64_directory =
         u64::from_le_bytes(head[48..56].try_into().expect("a zip64 directory offset"));
-    let follows = offset64 + 12 + size64;
-    if follows + LOCATOR_SIZE != start + eocd_at as u64 {
+    let Some(follows) = offset64
+        .checked_add(12)
+        .and_then(|at| at.checked_add(size64))
+    else {
+        return Ok(None);
+    };
+    let Some(locator_end) = follows.checked_add(LOCATOR_SIZE) else {
+        return Ok(None);
+    };
+    if locator_end != start + eocd_at as u64 {
         return Ok(None);
     }
     let entries = u16::from_le_bytes([eocd[10], eocd[11]]);
@@ -108,8 +119,12 @@ fn locate(tail: &[u8]) -> Option<usize> {
     let mut at = tail.len();
     while at >= 4 {
         let found = tail[..at].windows(4).rposition(|window| window == EOCD)?;
-        let comment = u16::from_le_bytes([tail[found + 20], tail[found + 21]]) as usize;
-        if found + EOCD_SIZE as usize + comment == tail.len() {
+        let end = found.checked_add(EOCD_SIZE as usize)?;
+        if end > tail.len() {
+            return None;
+        }
+        let comment = u16::from_le_bytes([tail[end - 2], tail[end - 1]]) as usize;
+        if end.checked_add(comment) == Some(tail.len()) {
             return Some(found);
         }
         at = found;
@@ -180,7 +195,8 @@ mod tests {
     #[test]
     fn a_zip64_end_record_is_stripped_when_the_plain_record_agrees() {
         let path = fixture("strip", &archive());
-        let digest = normalize(&path, "pinned").expect("the archive normalizes");
+        let cancel = Cancel::new();
+        let digest = normalize(&path, &cancel, "pinned").expect("the archive normalizes");
         let stored = std::fs::read(&path).expect("the normalized archive reads");
         let mut wanted = b"payload-bytes".to_vec();
         wanted.extend(eocd(3, 30, 13));
@@ -197,7 +213,8 @@ mod tests {
         let mut bytes = b"payload-bytes".to_vec();
         bytes.extend(eocd(3, 30, 13));
         let path = fixture("plain", &bytes);
-        let digest = normalize(&path, "pinned").expect("the archive normalizes");
+        let cancel = Cancel::new();
+        let digest = normalize(&path, &cancel, "pinned").expect("the archive normalizes");
         assert_eq!(digest, "pinned");
         assert_eq!(std::fs::read(&path).expect("the archive reads"), bytes);
         let _ = std::fs::remove_file(&path);
@@ -211,7 +228,8 @@ mod tests {
         bytes.extend(locator(offset64));
         bytes.extend(eocd(u16::MAX, u32::MAX, u32::MAX));
         let path = fixture("saturated", &bytes);
-        let digest = normalize(&path, "pinned").expect("the archive normalizes");
+        let cancel = Cancel::new();
+        let digest = normalize(&path, &cancel, "pinned").expect("the archive normalizes");
         assert_eq!(digest, "pinned");
         assert_eq!(std::fs::read(&path).expect("the archive reads"), bytes);
         let _ = std::fs::remove_file(&path);

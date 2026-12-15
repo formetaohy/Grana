@@ -214,7 +214,7 @@ impl Client {
     pub fn get(&self, url: &str, span: Option<Span>) -> Result<Option<Fetch>, Error> {
         let mut validators = Validators::default();
         let fetched = attempt(Vec::new(), |held| {
-            self.drain(url, span, held, &mut validators)
+            self.drain(url, span, held, &mut validators, Some(BODY_LIMIT))
         })?;
         Ok(fetched.map(|(bytes, resumed)| Fetch {
             bytes,
@@ -254,7 +254,9 @@ impl Client {
             progress,
         };
         let mut validators = Validators::default();
-        let Some((sink, _)) = attempt(sink, |sink| self.drain(url, None, sink, &mut validators))?
+        let Some((sink, _)) = attempt(sink, |sink| {
+            self.drain(url, None, sink, &mut validators, None)
+        })?
         else {
             return Err(Error::Status {
                 url: url.to_string(),
@@ -270,6 +272,7 @@ impl Client {
         wanted: Option<Span>,
         mut store: S,
         validators: &mut Validators,
+        limit: Option<u64>,
     ) -> Outcome<S, Option<(S, u64)>> {
         let base = store.held();
         if let Some(length) = wanted.and_then(Span::length)
@@ -347,7 +350,7 @@ impl Client {
         if let Some(want) = want {
             store.expect(base.saturating_add(want));
         }
-        match read(&mut response, url, want, &mut store) {
+        match read(&mut response, url, want, &mut store, limit) {
             Body::Complete => Outcome::Ready(Some((store, base))),
             Body::Truncated(error) => Outcome::Retry(error, store),
             Body::Refused(error) => Outcome::Refuse(error),
@@ -527,16 +530,23 @@ fn read<S: Store>(
     url: &str,
     want: Option<u64>,
     store: &mut S,
+    limit: Option<u64>,
 ) -> Body {
     let already = store.held();
-    let exceeds =
-        want.is_some_and(|want| already.checked_add(want).is_none_or(|end| end > BODY_LIMIT));
-    if already > BODY_LIMIT || exceeds {
+    let exceeds = limit.is_some_and(|limit| {
+        already > limit
+            || want.is_some_and(|want| already.checked_add(want).is_none_or(|end| end > limit))
+    });
+    if exceeds {
         return Body::Refused(Error::Size {
             url: url.to_string(),
         });
     }
-    let guard = want.map_or(BODY_LIMIT - already, |want| want.saturating_add(1));
+    let guard = match (limit, want) {
+        (_, Some(want)) => want.saturating_add(1),
+        (Some(limit), None) => limit.saturating_sub(already).saturating_add(1),
+        (None, None) => u64::MAX,
+    };
     let mut reader = response.body_mut().with_config().limit(guard).reader();
     let mut buffer = [0u8; CHUNK];
     let mut gained: u64 = 0;
@@ -564,7 +574,7 @@ fn read<S: Store>(
             url: url.to_string(),
             detail: format!("the server sent {gained} of the {want} bytes still awaited"),
         }),
-        _ if store.held() > BODY_LIMIT => Body::Refused(Error::Size {
+        _ if limit.is_some_and(|limit| store.held() > limit) => Body::Refused(Error::Size {
             url: url.to_string(),
         }),
         _ => Body::Complete,

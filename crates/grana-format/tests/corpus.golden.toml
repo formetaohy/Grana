@@ -33,3 +33,8 @@ digest = "efdebafcdc60bf99ff98bafd0e5d252c5940e8568144e5eab97e6fbaec0c3e03"
 ["zeiss_tzyx.czi"]
 bytes = 1310720
 digest = "6b2bac61851abe1612dfc21807e56ee18721b957c98f096d9196f8f4bb1837b1"
+
+["ER_black_labels.tif"]
+bytes = 2097152
+digest = "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee"
+

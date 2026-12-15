@@ -208,6 +208,9 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     if script.width == 0 || script.height == 0 {
         return Err("a session script sizes its viewport to at least one pixel".to_string());
     }
+    if script.width > 16384 || script.height > 16384 {
+        return Err("a session script sizes its viewport within 16384 pixels".to_string());
+    }
     if script.steps.is_empty() {
         return Err("a session script holds at least one step".to_string());
     }
@@ -222,8 +225,11 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     }
     let mut session = open(input)?;
     let headless = Headless::shared()?;
-    if script.budget.is_some_and(|budget| budget > (1u64 << 44)) {
-        return Err("a session script budgets at most 17592186044416 MiB".to_string());
+    if script
+        .budget
+        .is_some_and(|budget| budget == 0 || budget > (u64::MAX >> 20))
+    {
+        return Err("a session script budgets a positive whole number of MiB".to_string());
     }
     if script
         .timeout
@@ -546,7 +552,9 @@ impl Driver<'_> {
         let mut idle_iterations = 0u32;
         let mut idle_submissions = 0u64;
         let mut cadence_span: Option<(grana_render::Cadence, u32)> = None;
-        let mut memory_reported = Instant::now() - Duration::from_secs(1);
+        let mut memory_reported = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
         let mut phases = Phases::default();
         const IDLE_PROOF: u32 = 12;
         loop {
@@ -1055,7 +1063,6 @@ fn exchange(engine: &mut Engine, session: &mut Session) -> ExchangeCost {
         engine.upload(&bricks);
     }
     let uploaded = uploading.elapsed().as_secs_f64();
-    let requesting = std::time::Instant::now();
     let abandoned = session.take_abandoned();
     if !abandoned.is_empty() {
         engine.abandon(&abandoned);
@@ -1064,7 +1071,6 @@ fn exchange(engine: &mut Engine, session: &mut Session) -> ExchangeCost {
     if !retries.is_empty() {
         engine.retry(&retries);
     }
-    let _ = requesting.elapsed().as_secs_f64();
     let polling_requests = std::time::Instant::now();
     let time = session.scene().map_or(0, |scene| scene.time());
     let mut admitted = 0.0;

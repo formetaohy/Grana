@@ -80,7 +80,17 @@ fn cpsam_segmentation_matches_the_upstream_masks() {
         .plan(1 << 40)
         .expect("the plan fits the granted spare memory");
     let volume = segmenter
-        .segment(&[values], 256, 256, [1.0, 1.0, 1.0], plan, &mut |_| {})
+        .segment(
+            grana_segment::VolumeInput {
+                planes: &[values],
+                width: 256,
+                height: 256,
+                spacing: [1.0, 1.0, 1.0],
+            },
+            plan,
+            &grana_sync::Cancel::new(),
+            &mut |_| {},
+        )
         .expect("the plane segments");
     let labels = volume.labels();
     assert_eq!(labels.len(), reference.len());

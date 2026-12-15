@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 burn = { workspace = true }
+grana-file = { workspace = true }
 grana-gpu = { workspace = true }
 grana-log = { workspace = true }
 grana-sync = { workspace = true }

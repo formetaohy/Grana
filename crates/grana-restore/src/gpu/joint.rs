@@ -25,7 +25,7 @@ struct Params {
     inverse: [[f32; 4]; 3],
 }
 
-struct Pipelines {
+pub(crate) struct Pipelines {
     layout: BindGroupLayout,
     resample_to_view: ComputePipeline,
     resample_back: ComputePipeline,
@@ -39,7 +39,7 @@ struct Pipelines {
 }
 
 impl Pipelines {
-    fn new(device: &Device) -> Self {
+    pub(crate) fn new(device: &Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("grana.restore.joint"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shader/joint.wgsl").into()),
@@ -96,7 +96,6 @@ struct ViewWorkspace {
 }
 
 pub(crate) struct JointWorkspace {
-    pipelines: Pipelines,
     views: Vec<ViewWorkspace>,
     estimate: Buffer,
     staging: Buffer,
@@ -107,6 +106,7 @@ impl JointWorkspace {
     pub(crate) fn new(
         device: &Device,
         queue: &Queue,
+        pipelines: &Pipelines,
         shared: &JointGrid,
         initial: &[f32],
         views: &[JointView<'_>],
@@ -116,7 +116,6 @@ impl JointWorkspace {
         let cap = limits
             .max_buffer_size
             .min(limits.max_storage_buffer_binding_size);
-        let pipelines = Pipelines::new(device);
         let shared_voxels = voxels_of(shared.dims);
         let storage = |label: &str, bytes: u64| -> Result<Buffer, String> {
             if bytes > cap {
@@ -135,18 +134,18 @@ impl JointWorkspace {
         let numerator = storage("grana.restore.joint.numerator", shared_voxels * 4)?;
         let denominator = storage("grana.restore.joint.denominator", shared_voxels * 4)?;
         queue.write_buffer(&estimate, 0, bytemuck::cast_slice(initial));
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("grana.restore.joint.staging"),
-            size: shared_voxels * 4,
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         if shared_voxels * 4 > cap {
             return Err(format!(
                 "the multi-view deconvolution staging buffer needs {} bytes, beyond the device limit of {cap} bytes",
                 shared_voxels * 4
             ));
         }
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("grana.restore.joint.staging"),
+            size: shared_voxels * 4,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut workspaces = Vec::with_capacity(views.len());
         for view in views {
             let voxels = voxels_of(view.dims);
@@ -228,7 +227,6 @@ impl JointWorkspace {
             });
         }
         Ok(Self {
-            pipelines,
             views: workspaces,
             estimate,
             staging,
@@ -240,6 +238,7 @@ impl JointWorkspace {
         &self,
         device: &Device,
         queue: &Queue,
+        pipelines: &Pipelines,
         iterations: u32,
         cancel: &Cancel,
     ) -> Result<Vec<f32>, String> {
@@ -248,7 +247,7 @@ impl JointWorkspace {
         for view in &self.views {
             dispatch(
                 &mut encoder,
-                &self.pipelines.resample_cover,
+                &pipelines.resample_cover,
                 &view.group,
                 cover_groups,
             );
@@ -262,54 +261,49 @@ impl JointWorkspace {
             let first = &self.views[0];
             dispatch(
                 &mut encoder,
-                &self.pipelines.zero_numerator,
+                &pipelines.zero_numerator,
                 &first.group,
                 cover_groups,
             );
             for view in &self.views {
                 dispatch(
                     &mut encoder,
-                    &self.pipelines.resample_to_view,
+                    &pipelines.resample_to_view,
                     &view.group,
                     dispatch_of(view.dims),
                 );
                 dispatch(
                     &mut encoder,
-                    &self.pipelines.pad_projected,
+                    &pipelines.pad_projected,
                     &view.group,
                     dispatch_of(view.padded),
                 );
                 dispatch(
                     &mut encoder,
-                    &self.pipelines.blur,
+                    &pipelines.blur,
                     &view.group,
                     blur_dispatch(view.dims),
                 );
                 dispatch(
                     &mut encoder,
-                    &self.pipelines.pad_ratio,
+                    &pipelines.pad_ratio,
                     &view.group,
                     dispatch_of(view.padded),
                 );
                 dispatch(
                     &mut encoder,
-                    &self.pipelines.correct,
+                    &pipelines.correct,
                     &view.group,
                     blur_dispatch(view.dims),
                 );
                 dispatch(
                     &mut encoder,
-                    &self.pipelines.resample_back,
+                    &pipelines.resample_back,
                     &view.group,
                     cover_groups,
                 );
             }
-            dispatch(
-                &mut encoder,
-                &self.pipelines.update,
-                &first.group,
-                cover_groups,
-            );
+            dispatch(&mut encoder, &pipelines.update, &first.group, cover_groups);
             submit_and_wait(queue, device, encoder)?;
         }
         let bytes = voxels_of(self.shared_dims) * 4;

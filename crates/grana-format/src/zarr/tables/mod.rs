@@ -203,7 +203,6 @@ impl Table {
 #[derive(Clone, Debug, Default)]
 pub struct Tables {
     tables: Vec<Table>,
-    missed: Vec<String>,
     unsupported: Vec<String>,
 }
 
@@ -211,13 +210,8 @@ impl Tables {
     pub fn empty() -> Self {
         Self {
             tables: Vec::new(),
-            missed: Vec::new(),
             unsupported: Vec::new(),
         }
-    }
-
-    pub fn missed(&self) -> &[String] {
-        &self.missed
     }
 
     pub fn unsupported(&self) -> &[String] {
@@ -240,11 +234,10 @@ impl Tables {
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     let tables_group = hcs::join(group, "tables");
     recover(root, &tables_group)?;
-    let unsupported = unsupported_elements(root, group);
+    let unsupported = unsupported_elements(root, group)?;
     if !decode::present(root, &tables_group)? {
         return Ok(Tables {
             tables: Vec::new(),
-            missed: Vec::new(),
             unsupported,
         });
     }
@@ -265,44 +258,51 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
                 "the tables group lists its tables as neither a list",
             ));
         }
-        None => match decode::children(root, &tables_group) {
-            Ok(found) if !found.is_empty() => found,
-            _ => {
+        None => {
+            let found = decode::children(root, &tables_group)?;
+            if found.is_empty() {
                 return Err(decode::metadata_error(
                     &origin,
                     "the tables group lists no table",
                 ));
             }
-        },
+            found
+        }
     };
     for name in &names {
         named(&origin, name)?;
     }
+    if names
+        .iter()
+        .enumerate()
+        .any(|(slot, name)| names[..slot].iter().any(|held| held == name))
+    {
+        return Err(decode::metadata_error(
+            &origin,
+            "the tables group names a table twice",
+        ));
+    }
     let mut tables = Vec::with_capacity(names.len());
-    let mut missed = Vec::new();
     for name in &names {
-        tables.push(table(root, group, &tables_group, name, &mut missed)?);
+        tables.push(table(root, group, &tables_group, name)?);
     }
     Ok(Tables {
         tables,
-        missed,
         unsupported,
     })
 }
 
-fn unsupported_elements(root: &Root, group: &str) -> Vec<String> {
-    if !group.trim_matches('/').is_empty() || root.path().is_none() {
-        return Vec::new();
+fn unsupported_elements(root: &Root, group: &str) -> Result<Vec<String>, Error> {
+    if !group.trim_matches('/').is_empty() {
+        return Ok(Vec::new());
     }
     let mut held = Vec::new();
     for section in ["shapes", "points"] {
-        if let Ok(names) = root.children(&format!("/{section}")) {
-            for name in names {
-                held.push(format!("{section}/{name}"));
-            }
+        for name in root.children(&format!("/{section}"))? {
+            held.push(format!("{section}/{name}"));
         }
     }
-    held
+    Ok(held)
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {
@@ -327,13 +327,7 @@ fn recover(root: &Root, group: &str) -> Result<(), Error> {
     })
 }
 
-fn table(
-    root: &Root,
-    image_group: &str,
-    tables_group: &str,
-    name: &str,
-    missed: &mut Vec<String>,
-) -> Result<Table, Error> {
+fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Result<Table, Error> {
     let group = hcs::join(tables_group, name);
     let origin = root.tag(&group);
     let attributes = decode::attributes(root, &group)?;
@@ -380,8 +374,8 @@ fn table(
             }
         }
     }
-    let obs = decode::frame(root, &group, "obs", missed)?;
-    let var = decode::frame(root, &group, "var", missed)?;
+    let obs = decode::frame(root, &group, "obs")?;
+    let var = decode::frame(root, &group, "var")?;
     let rows = obs.rows();
     let vars = var.rows();
     let x = if decode::present(root, &hcs::join(&group, "X"))? {
@@ -393,15 +387,15 @@ fn table(
         None
     };
     let mut layers = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "layers", missed)? {
+    for entry in decode::mapping_entries(root, &group, "layers")? {
         let matrix = decode::matrix(root, &group, &format!("layers/{entry}"))?;
         agree(&origin, &format!("layers/{entry}"), matrix.rows(), rows)?;
         agree(&origin, &format!("layers/{entry}"), matrix.cols(), vars)?;
         layers.push((entry, matrix));
     }
     let mut obsm = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "obsm", missed)? {
-        let embed = decode::embed(root, &group, &format!("obsm/{entry}"), missed)?;
+    for entry in decode::mapping_entries(root, &group, "obsm")? {
+        let embed = decode::embed(root, &group, &format!("obsm/{entry}"))?;
         if embed.rows() != rows {
             return Err(decode::metadata_error(
                 &origin,
@@ -414,8 +408,8 @@ fn table(
         obsm.push((entry, embed));
     }
     let mut varm = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "varm", missed)? {
-        let embed = decode::embed(root, &group, &format!("varm/{entry}"), missed)?;
+    for entry in decode::mapping_entries(root, &group, "varm")? {
+        let embed = decode::embed(root, &group, &format!("varm/{entry}"))?;
         if embed.rows() != vars {
             return Err(decode::metadata_error(
                 &origin,
@@ -428,14 +422,14 @@ fn table(
         varm.push((entry, embed));
     }
     let mut varp = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "varp", missed)? {
+    for entry in decode::mapping_entries(root, &group, "varp")? {
         let matrix = decode::matrix(root, &group, &format!("varp/{entry}"))?;
         agree(&origin, &format!("varp/{entry}"), matrix.rows(), vars)?;
         agree(&origin, &format!("varp/{entry}"), matrix.cols(), vars)?;
         varp.push((entry, matrix));
     }
     let mut obsp = Vec::new();
-    for entry in decode::mapping_entries(root, &group, "obsp", missed)? {
+    for entry in decode::mapping_entries(root, &group, "obsp")? {
         let matrix = decode::matrix(root, &group, &format!("obsp/{entry}"))?;
         agree(&origin, &format!("obsp/{entry}"), matrix.rows(), rows)?;
         agree(&origin, &format!("obsp/{entry}"), matrix.cols(), rows)?;
@@ -488,7 +482,14 @@ fn region_of(
 }
 
 fn resolve(image_group: &str, tables_group: &str, stored: &str) -> Option<String> {
-    let mut parts: Vec<&str> = tables_group.trim_matches('/').split('/').collect();
+    if stored.starts_with('/') || stored.contains('\\') {
+        return None;
+    }
+    let mut parts: Vec<&str> = tables_group
+        .trim_matches('/')
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
     for part in stored.trim_matches('/').split('/') {
         match part {
             "" | "." => {}

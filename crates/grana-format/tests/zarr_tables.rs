@@ -343,7 +343,6 @@ fn an_anndata_table_reads_with_its_columns_and_regions() {
     assert_eq!(table.obsp[0].0, "knn");
     assert_eq!(table.obsp[0].1.value(0, 1), 1.0);
     assert_eq!(table.obsp[0].1.value(1, 1), 0.0);
-    assert!(tables.missed().is_empty());
 }
 
 #[test]
@@ -591,11 +590,61 @@ fn serve(root: PathBuf) -> String {
     format!("http://127.0.0.1:{port}/image.ome.zarr")
 }
 
+fn consolidate(root: &Path) {
+    fn walk(directory: &Path, root: &Path, metadata: &mut Map<String, Value>) {
+        for entry in std::fs::read_dir(directory).expect("the fixture lists") {
+            let path = entry.expect("the fixture entry").path();
+            if path.is_dir() {
+                walk(&path, root, metadata);
+            } else if path.file_name().and_then(|name| name.to_str()) == Some("zarr.json")
+                && path != root.join("zarr.json")
+            {
+                let key = path
+                    .strip_prefix(root)
+                    .expect("the metadata lies under the fixture")
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let value: Value = serde_json::from_str(
+                    &std::fs::read_to_string(&path).expect("the metadata reads"),
+                )
+                .expect("the metadata parses");
+                metadata.insert(key, value);
+            }
+        }
+    }
+
+    let mut metadata = Map::new();
+    walk(root, root, &mut metadata);
+    let path = root.join("zarr.json");
+    let mut document: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the root metadata reads"))
+            .expect("the root metadata parses");
+    document
+        .as_object_mut()
+        .expect("the root metadata is an object")
+        .insert(
+            "consolidated_metadata".to_string(),
+            json!({
+                "kind": "inline",
+                "must_understand": false,
+                "metadata": metadata,
+            }),
+        );
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&document).expect("the consolidated metadata serializes"),
+    )
+    .expect("the consolidated metadata writes");
+}
+
 #[test]
-fn a_remote_table_leaves_unlistable_mappings_unread_but_reads_the_rest() {
+fn a_remote_table_reads_every_mapping_from_consolidated_metadata() {
     ledger();
     let root = directory("remote");
     write_fixture(&root);
+    consolidate(&root);
     let served = root.parent().expect("the fixture parent").to_path_buf();
     let url = serve(served);
     let store = grana_format::zarr::Root::remote(&url).expect("the remote root opens");
@@ -607,18 +656,29 @@ fn a_remote_table_leaves_unlistable_mappings_unread_but_reads_the_rest() {
         table.obs.column("state"),
         Some([Cell::Text("dead".to_string()), Cell::Missing].as_slice())
     );
-    assert!(table.layers.is_empty());
-    assert!(table.varm.is_empty());
-    assert!(table.varp.is_empty());
-    assert!(table.obsp.is_empty());
+    assert_eq!(table.layers.len(), 1);
+    assert_eq!(table.layers[0].0, "counts");
+    assert_eq!(table.varm.len(), 1);
+    assert_eq!(table.varp.len(), 1);
+    assert_eq!(table.obsp.len(), 1);
     assert_eq!(table.obsm.len(), 1);
     assert_eq!(table.obsm[0].0, "spatial");
-    let missed = tables.missed();
-    assert_eq!(missed.len(), 4, "the unlisted mappings: {missed:?}");
-    for slot in ["layers", "varm", "varp", "obsp"] {
-        assert!(
-            missed.iter().any(|held| held.contains(slot)),
-            "the {slot} mapping is reported missed: {missed:?}"
-        );
-    }
+}
+
+#[test]
+fn a_remote_table_without_consolidated_metadata_is_refused() {
+    ledger();
+    let root = directory("remote-open");
+    write_fixture(&root);
+    let served = root.parent().expect("the fixture parent").to_path_buf();
+    let url = serve(served);
+    let store = grana_format::zarr::Root::remote(&url).expect("the remote root opens");
+    let image = Image::open_root(store, "/").expect("the remote fixture opens");
+    let error = image
+        .tables()
+        .expect_err("a remote store without consolidated metadata cannot list tables");
+    assert!(
+        error.to_string().contains("consolidated metadata"),
+        "the refusal names the metadata gap: {error}"
+    );
 }

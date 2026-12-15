@@ -66,12 +66,7 @@ pub(super) fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
     root.children(group)
 }
 
-pub(super) fn frame(
-    root: &Root,
-    group: &str,
-    slot: &str,
-    missed: &mut Vec<String>,
-) -> Result<DataFrame, Error> {
+pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, Error> {
     let path = hcs::join(group, slot);
     let origin = root.tag(&path);
     let attributes = attributes(root, &path)?;
@@ -112,22 +107,15 @@ pub(super) fn frame(
                 format!("the `{slot}` column order is not a list"),
             ));
         }
-        None => match children(root, &path) {
-            Ok(names) => {
-                let mut held = Vec::new();
-                for name in names {
-                    if name != index_name {
-                        held.push((name.clone(), column(root, &path, &name)?));
-                    }
+        None => {
+            let mut held = Vec::new();
+            for name in children(root, &path)? {
+                if name != index_name {
+                    held.push((name.clone(), column(root, &path, &name)?));
                 }
-                held
             }
-            Err(_) if root.path().is_none() => {
-                missed.push(origin.clone());
-                Vec::new()
-            }
-            Err(error) => return Err(error),
-        },
+            held
+        }
     };
     for (name, values) in &columns {
         if values.len() != rows {
@@ -173,17 +161,19 @@ fn categorical(root: &Root, group: &str, origin: &str) -> Result<Vec<Cell>, Erro
         .iter()
         .map(|code| match code {
             Cell::Number(value) => {
-                let code = *value as i64;
-                if code < 0 {
-                    Ok(Cell::Missing)
-                } else {
-                    let slot = usize::try_from(code).map_err(|_| {
-                        unsupported(origin, "a categorical code lies outside the categories")
-                    })?;
-                    categories.get(slot).cloned().ok_or_else(|| {
-                        unsupported(origin, "a categorical code lies outside the categories")
-                    })
+                if !value.is_finite() || value.fract() != 0.0 || *value < -1.0 {
+                    return Err(metadata_error(
+                        origin,
+                        "a categorical code is not a missing flag or a category index".to_string(),
+                    ));
                 }
+                if *value == -1.0 {
+                    return Ok(Cell::Missing);
+                }
+                let slot = *value as usize;
+                categories.get(slot).cloned().ok_or_else(|| {
+                    metadata_error(origin, "a categorical code lies outside the categories")
+                })
             }
             _ => Err(metadata_error(
                 origin,
@@ -213,12 +203,7 @@ pub(super) fn matrix(root: &Root, group: &str, name: &str) -> Result<Matrix, Err
     }
 }
 
-pub(super) fn embed(
-    root: &Root,
-    group: &str,
-    name: &str,
-    missed: &mut Vec<String>,
-) -> Result<Embed, Error> {
+pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error> {
     let path = hcs::join(group, name);
     let origin = root.tag(&path);
     match open_array(root, &path) {
@@ -227,7 +212,7 @@ pub(super) fn embed(
             let attributes = attributes(root, &path)?;
             let encoding = encoding(&origin, &attributes)?;
             match encoding.as_str() {
-                "dataframe" => frame(root, group, name, missed).map(Embed::Frame),
+                "dataframe" => frame(root, group, name).map(Embed::Frame),
                 "csr_matrix" => sparse(root, &path, &origin, true).map(Embed::Matrix),
                 "csc_matrix" => sparse(root, &path, &origin, false).map(Embed::Matrix),
                 other => Err(unsupported(
@@ -239,27 +224,12 @@ pub(super) fn embed(
     }
 }
 
-pub(super) fn mapping_entries(
-    root: &Root,
-    group: &str,
-    slot: &str,
-    missed: &mut Vec<String>,
-) -> Result<Vec<String>, Error> {
+pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Vec<String>, Error> {
     let path = hcs::join(group, slot);
     if !present(root, &path)? {
         return Ok(Vec::new());
     }
-    match children(root, &path) {
-        Ok(names) => Ok(names),
-        Err(_) if slot == "obsm" && present(root, &hcs::join(&path, "spatial"))? => {
-            Ok(vec!["spatial".to_string()])
-        }
-        Err(_) if root.path().is_none() => {
-            missed.push(root.tag(&path));
-            Ok(Vec::new())
-        }
-        Err(error) => Err(error),
-    }
+    children(root, &path)
 }
 
 pub(super) fn text_attributes(

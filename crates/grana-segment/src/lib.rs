@@ -12,6 +12,7 @@ mod volume;
 
 pub use error::Error;
 pub use inference::Segmenter;
+pub use inference::VolumeInput;
 pub use plan::Plan;
 pub use settings::Settings;
 pub use volume::{Component, Volume};

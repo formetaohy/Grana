@@ -326,6 +326,7 @@ pub(crate) struct SlotPlan {
     planned: bool,
     verified: bool,
     hollow_fitted: u64,
+    fitted: Option<Fitted>,
     plan: Vec<BrickRequest>,
     replayed: Option<(PollKey, Replayed)>,
 }
@@ -980,10 +981,10 @@ impl Residence {
         let changed = self.key != Some(input) || self.time != Some(time) || refit;
         let capacity = atlas.slots().min(budget);
         let mut scratch = std::mem::take(&mut self.measured);
-        let mut fitted = Fitted {
+        let mut fitted = self.fitted.unwrap_or(Fitted {
             level: hint,
             fits: true,
-        };
+        });
         let window = if changed || scratch.len() <= last {
             measure_into(
                 &mut scratch,
@@ -1006,6 +1007,7 @@ impl Residence {
                 },
             );
             fitted = fitted_from(&scratch[hint..=last], hint, last, capacity);
+            self.fitted = Some(fitted);
             self.hollow_fitted = hollow_digest;
             if std::env::var_os("GRANA_TRACE").is_some() {
                 let measured = scratch[hint..=last]

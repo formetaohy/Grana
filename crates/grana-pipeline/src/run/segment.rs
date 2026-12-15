@@ -257,9 +257,22 @@ impl Slicer<'_> {
         ];
         let mut volume = self
             .segmenter
-            .segment(&planes, width, height, spacing, plan, progress)
-            .map_err(|error| Fault::SegmentFailed {
-                detail: error.to_string(),
+            .segment(
+                grana_segment::VolumeInput {
+                    planes: &planes,
+                    width,
+                    height,
+                    spacing,
+                },
+                plan,
+                cancel,
+                progress,
+            )
+            .map_err(|error| match error {
+                grana_segment::Error::Cancelled => Fault::Cancelled,
+                error => Fault::SegmentFailed {
+                    detail: error.to_string(),
+                },
             })?;
         volume.filter(|[x, y, z]| {
             let position = [

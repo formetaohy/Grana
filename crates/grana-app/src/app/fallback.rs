@@ -187,6 +187,16 @@ impl App {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let stride =
+            (size[0] as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let mut padded = vec![0u8; stride * size[1] as usize];
+        let source = picture.pixels();
+        for row in 0..size[1] as usize {
+            let from = row * size[0] as usize * 4;
+            let to = row * stride;
+            padded[to..to + size[0] as usize * 4]
+                .copy_from_slice(&source[from..from + size[0] as usize * 4]);
+        }
         surface.queue().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
@@ -194,10 +204,10 @@ impl App {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            picture.pixels(),
+            &padded,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(size[0] * 4),
+                bytes_per_row: Some(stride as u32),
                 rows_per_image: Some(size[1]),
             },
             wgpu::Extent3d {

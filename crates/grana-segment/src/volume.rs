@@ -19,14 +19,20 @@ pub struct Volume {
 
 impl Volume {
     pub fn new(width: u32, height: u32, depth: u32, labels: Vec<u32>) -> Self {
-        let count = labels.iter().copied().max().unwrap_or(0);
-        Self {
+        assert_eq!(
+            labels.len(),
+            width as usize * height as usize * depth as usize,
+            "a segmented volume holds one label per voxel"
+        );
+        let mut volume = Self {
             width,
             height,
             depth,
             labels,
-            count,
-        }
+            count: 0,
+        };
+        volume.renumber();
+        volume
     }
 
     pub fn width(&self) -> u32 {

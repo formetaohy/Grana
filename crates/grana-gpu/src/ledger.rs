@@ -15,6 +15,7 @@ pub enum Consumer {
     Render,
     Inference,
     Export,
+    Restore,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,6 +23,7 @@ struct Claims {
     render: u64,
     inference: u64,
     export: u64,
+    restore: u64,
 }
 
 impl Claims {
@@ -30,6 +32,7 @@ impl Claims {
             Consumer::Render => self.render,
             Consumer::Inference => self.inference,
             Consumer::Export => self.export,
+            Consumer::Restore => self.restore,
         }
     }
 
@@ -37,6 +40,7 @@ impl Claims {
         self.render
             .saturating_add(self.inference)
             .saturating_add(self.export)
+            .saturating_add(self.restore)
     }
 
     fn add(&mut self, consumer: Consumer, bytes: u64) {
@@ -44,6 +48,7 @@ impl Claims {
             Consumer::Render => self.render = self.render.saturating_add(bytes),
             Consumer::Inference => self.inference = self.inference.saturating_add(bytes),
             Consumer::Export => self.export = self.export.saturating_add(bytes),
+            Consumer::Restore => self.restore = self.restore.saturating_add(bytes),
         }
     }
 }
@@ -64,6 +69,7 @@ fn poisoned(claims: &mut Claims) {
         render: u64::MAX,
         inference: u64::MAX,
         export: u64::MAX,
+        restore: u64::MAX,
     };
     grana_log::alert!("the graphics ledger lock was poisoned; the budget is treated as exhausted");
 }
@@ -111,6 +117,7 @@ impl Ledger {
             render = claims.of(Consumer::Render),
             inference = claims.of(Consumer::Inference),
             export = claims.of(Consumer::Export),
+            restore = claims.of(Consumer::Restore),
             spare = self.total().saturating_sub(held),
             budget_local = pool.local(),
             budget_shared = pool.non_local(),
@@ -201,6 +208,12 @@ impl Claim {
                     .saturating_sub(self.bytes)
                     .saturating_add(bytes);
             }
+            Consumer::Restore => {
+                claims.restore = claims
+                    .restore
+                    .saturating_sub(self.bytes)
+                    .saturating_add(bytes);
+            }
         }
         self.bytes = bytes;
         true
@@ -214,6 +227,7 @@ impl Drop for Claim {
             Consumer::Render => claims.render = claims.render.saturating_sub(self.bytes),
             Consumer::Inference => claims.inference = claims.inference.saturating_sub(self.bytes),
             Consumer::Export => claims.export = claims.export.saturating_sub(self.bytes),
+            Consumer::Restore => claims.restore = claims.restore.saturating_sub(self.bytes),
         }
     }
 }
@@ -230,6 +244,7 @@ fn allowance(memory: &Memory) -> u64 {
     };
     (pool / share * (share - 1))
         .max(FLOOR)
+        .min(pool)
         .min(crate::cap().unwrap_or(u64::MAX))
 }
 

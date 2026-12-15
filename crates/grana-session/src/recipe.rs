@@ -9,6 +9,7 @@ pub(crate) struct Recipe {
     pairs: Vec<(ColocPair, ColocThresholds)>,
     settings: ColocSettings,
     step: usize,
+    clusters_ready: bool,
 }
 
 impl Recipe {
@@ -29,6 +30,7 @@ impl Recipe {
             pairs,
             settings,
             step: 0,
+            clusters_ready: false,
         }
     }
 
@@ -46,6 +48,15 @@ impl Recipe {
 
     pub(crate) fn advance(&mut self) {
         self.step = (self.step + 1).min(self.steps.len() - 1);
+        self.clusters_ready = false;
+    }
+
+    pub(crate) fn clusters_ready(&self) -> bool {
+        self.clusters_ready
+    }
+
+    pub(crate) fn clusters_done(&mut self) {
+        self.clusters_ready = true;
     }
 
     pub(crate) fn pair(&self, index: usize) -> (ColocPair, ColocThresholds) {
@@ -84,7 +95,11 @@ impl Recipe {
             Step::Detect { set, .. } => Some(Job::Detect(*set)),
             Step::Import { set } => Some(Job::Import(*set)),
             Step::Localize { set, molecules } => {
-                molecules.clustered().then_some(Job::Clusters(*set))
+                if molecules.clustered() && !self.clusters_ready {
+                    Some(Job::Clusters(*set))
+                } else {
+                    Some(Job::Localizations(*set))
+                }
             }
             Step::Relation {
                 source,

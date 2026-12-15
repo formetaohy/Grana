@@ -8,7 +8,7 @@ use zarrs::array::builder::ArrayBuilderFillValue;
 use zarrs::array::{Array, ArrayBuilder, ArraySubset, data_type};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::{Group, GroupBuilder};
-use zarrs::storage::WritableStorageTraits;
+use zarrs::storage::{ReadableStorageTraits, WritableStorageTraits};
 
 use crate::error::Error;
 use crate::lineage::{Detection, Edge, Lineage};
@@ -59,7 +59,9 @@ pub fn write_objects(
     axes: &Axes,
     objects: &Objects,
 ) -> Result<(), Error> {
-    if objects.shapes().len() != lineage.len() || objects.labels().len() != lineage.len() {
+    if objects.shapes().len() != lineage.len()
+        || (!objects.labels().is_empty() && objects.labels().len() != lineage.len())
+    {
         return Err(Error::Graph {
             detail: "the graph shapes do not cover every node".to_string(),
         });
@@ -221,7 +223,11 @@ fn store(
         group(&store, &format!("/nodes/props/{name}"), Map::new())?;
     }
     if let Some(objects) = objects {
-        for name in object_properties(objects.kind(), objects.channels() > 0) {
+        for name in object_properties(
+            objects.kind(),
+            objects.channels() > 0,
+            !objects.labels().is_empty(),
+        ) {
             group(&store, &format!("/nodes/props/{name}"), Map::new())?;
         }
     }
@@ -620,7 +626,8 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
             detail: "the graph nodes do not cover its detections".to_string(),
         });
     }
-    let labels = read_labels(&store, &graph, &ids, metadata)?;
+    let labels = read_labels(&store, &graph, &ids, metadata, &related)?;
+    let labelled = !labels.is_empty();
     let intensities = read_intensities(&store, &graph, &ids, metadata)?;
     let shapes = read_shapes(&store, &graph, &ids, kind)?;
     let mut by_slot: Vec<Option<Vec<grana_object::SampleStatistics>>> = match intensities {
@@ -631,11 +638,15 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
     for (slot, id) in ids.iter().enumerate() {
         pending.insert(
             *id,
-            (shapes[slot].clone(), labels[slot], by_slot[slot].take()),
+            (
+                shapes[slot].clone(),
+                labelled.then(|| labels[slot]),
+                by_slot[slot].take(),
+            ),
         );
     }
     let mut ordered = Vec::with_capacity(lineage.len());
-    let mut ordered_labels = Vec::with_capacity(lineage.len());
+    let mut ordered_labels = Vec::with_capacity(if labelled { lineage.len() } else { 0 });
     let mut ordered_intensities = Vec::with_capacity(lineage.len());
     for detection in lineage.detections() {
         let (shape, label, intensity) =
@@ -645,7 +656,9 @@ pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects
                     detail: format!("the node {} carries no shape", detection.id()),
                 })?;
         ordered.push(shape);
-        ordered_labels.push(label);
+        if let Some(label) = label {
+            ordered_labels.push(label);
+        }
         ordered_intensities.push(intensity);
     }
     let intensities = if ordered_intensities.iter().all(Option::is_none) {
@@ -718,11 +731,17 @@ fn read_labels(
     graph: &Group<FilesystemStore>,
     ids: &[u64],
     metadata: &Map<String, Value>,
+    related: &[Related],
 ) -> Result<Vec<u64>, Error> {
-    if !declared(metadata, "seg_id") {
-        return Ok((1..=ids.len() as u64).collect());
+    let property = related
+        .iter()
+        .filter_map(Related::node_prop)
+        .find(|name| declared(metadata, name))
+        .unwrap_or("seg_id");
+    if !declared(metadata, property) {
+        return Ok(Vec::new());
     }
-    let values = read_ids(store, graph, "nodes/props/seg_id/values")?;
+    let values = read_ids(store, graph, &format!("nodes/props/{property}/values"))?;
     if values.len() != ids.len() {
         return Err(Error::Format {
             detail: "the segmentation labels do not cover every node".to_string(),
@@ -815,6 +834,17 @@ fn read_shapes(
         let positions = mesh_positions(&vertices, &vertex_values, slot, *id)?;
         let normals = mesh_positions(&normals, &normal_values, slot, *id)?;
         let triangles = mesh_indices(&indices, &index_values, slot, *id)?;
+        if positions.len() != normals.len()
+            || positions.is_empty()
+            || triangles.is_empty()
+            || triangles
+                .iter()
+                .any(|index| *index as usize >= positions.len())
+        {
+            return Err(Error::Format {
+                detail: format!("the node {id} carries an invalid triangle mesh"),
+            });
+        }
         let mesh = Mesh::new(positions, normals, triangles);
         shapes.push(match kind {
             Kind::Surfaces => Shape::Surface {
@@ -1415,7 +1445,19 @@ fn read_missing(
     graph: &Group<FilesystemStore>,
     path: &str,
 ) -> Result<Vec<bool>, Error> {
-    if Array::open(store.clone(), &array_path(graph, path)).is_err() {
+    let marker = format!("{}/zarr.json", array_path(graph, path));
+    let key = zarrs::storage::StoreKey::new(marker.trim_start_matches('/')).map_err(|error| {
+        Error::Read {
+            detail: format!("{path}: {error}"),
+        }
+    })?;
+    if store
+        .get(&key)
+        .map_err(|error| Error::Read {
+            detail: format!("{path}: {error}"),
+        })?
+        .is_none()
+    {
         return Ok(Vec::new());
     }
     Ok(read_u8(store, graph, path)?
@@ -1721,7 +1763,9 @@ fn declare_objects(attributes: &mut Value, objects: Option<&Objects>) {
         .get_mut("node_props_metadata")
         .and_then(Value::as_object_mut)
     {
-        properties.insert("seg_id".to_string(), property("seg_id", "uint64", None));
+        if !objects.labels().is_empty() {
+            properties.insert("seg_id".to_string(), property("seg_id", "uint64", None));
+        }
         properties.insert(POLYGON.to_string(), variable(POLYGON, "float32"));
         if objects.kind() != Kind::Points {
             properties.insert(MESH_VERTEX.to_string(), variable(MESH_VERTEX, "float32"));
@@ -1788,8 +1832,12 @@ fn declare_objects(attributes: &mut Value, objects: Option<&Objects>) {
     }
 }
 
-fn object_properties(kind: Kind, intensities: bool) -> Vec<&'static str> {
-    let mut names = vec!["seg_id", POLYGON];
+fn object_properties(kind: Kind, intensities: bool, labelled: bool) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if labelled {
+        names.push("seg_id");
+    }
+    names.push(POLYGON);
     match kind {
         Kind::Points => {}
         Kind::Surfaces => names.extend([
@@ -1825,14 +1873,16 @@ fn write_shapes(
     objects: &Objects,
 ) -> Result<(), Error> {
     let count = lineage.len() as u64;
-    array(
-        store,
-        "/nodes/props/seg_id/values",
-        vec![count],
-        data_type::uint64(),
-        0u64,
-        objects.labels(),
-    )?;
+    if !objects.labels().is_empty() {
+        array(
+            store,
+            "/nodes/props/seg_id/values",
+            vec![count],
+            data_type::uint64(),
+            0u64,
+            objects.labels(),
+        )?;
+    }
     let mut polygons = Vec::with_capacity(lineage.len() * 3);
     let mut points = Vec::new();
     let mut vertex_rows = Vec::new();

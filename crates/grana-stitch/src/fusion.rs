@@ -242,6 +242,9 @@ fn gather(grid: &Grid, region: Region, view: &View<'_>, dims: [u32; 3]) -> Optio
         ];
         let first = ((held[0] - reach) / stride - 0.5 - GATHER_MARGIN).floor();
         let last = ((held[1] + reach) / stride - 0.5 + GATHER_MARGIN).ceil();
+        if last < 0.0 || first > room {
+            return None;
+        }
         let first = first.clamp(0.0, room) as u32;
         let last = (last.clamp(0.0, room) as u32 + 1).min(dims[axis]);
         if last <= first {

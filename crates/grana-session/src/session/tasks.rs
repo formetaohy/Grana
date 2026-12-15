@@ -711,8 +711,17 @@ impl Tasks {
         self.pending_csv.is_some()
     }
 
-    pub(super) fn take_csv(&mut self) -> Option<(PathBuf, MeasureKey, String)> {
-        self.pending_csv.take()
+    pub(super) fn take_csv_for(&mut self, key: MeasureKey) -> Option<(PathBuf, String)> {
+        if self
+            .pending_csv
+            .as_ref()
+            .is_some_and(|(_, held, _)| *held == key)
+        {
+            let (path, _, name) = self.pending_csv.take().expect("the matching export exists");
+            Some((path, name))
+        } else {
+            None
+        }
     }
 
     pub(super) fn clear(&mut self) {

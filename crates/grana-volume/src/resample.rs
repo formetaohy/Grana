@@ -25,6 +25,9 @@ pub fn resample<T: VoxelValue>(
 }
 
 pub fn nearest_index(dims: [usize; 3], position: [f64; 3]) -> Option<usize> {
+    if position.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
     let at = [
         position[0].round() as i64,
         position[1].round() as i64,
@@ -52,6 +55,9 @@ fn linear<T: VoxelValue>(
     position: [f64; 3],
     no_data: Option<NoData>,
 ) -> Option<f64> {
+    if position.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
     let low = [
         position[0].floor(),
         position[1].floor(),

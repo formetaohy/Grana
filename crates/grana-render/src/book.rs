@@ -339,8 +339,8 @@ impl Hollows {
         if self.frames.holds(time, level, index) {
             return Vec::new();
         }
-        let forgotten = self.remember(time);
         self.frames.set(time, level, index);
+        let forgotten = self.remember(time);
         self.known = self.known.wrapping_add(1);
         forgotten
     }
@@ -635,10 +635,13 @@ impl Book {
         level: usize,
         index: usize,
     ) -> (Vec<u32>, Vec<(u32, usize, usize)>) {
-        self.unavailable.clear(time, level, index);
+        let cleared = self.unavailable.clear(time, level, index);
+        let changed = !self.hollow.holds(time, level, index);
         let forgotten = self.hollow.assign(time, level, index);
-        self.epoch = self.epoch.wrapping_add(1);
-        self.push_journal(time, level, index, None);
+        if changed || cleared {
+            self.epoch = self.epoch.wrapping_add(1);
+            self.push_journal(time, level, index, None);
+        }
         let dropped = self.drain_hollow_journal();
         (forgotten, dropped)
     }
@@ -652,9 +655,9 @@ impl Book {
             return;
         }
         if self.unavailable.set(time, level, index) {
+            self.epoch = self.epoch.wrapping_add(1);
             self.push_journal(time, level, index, None);
         }
-        self.epoch = self.epoch.wrapping_add(1);
     }
 
     pub(crate) fn retry(&mut self, time: u32, level: usize, index: usize) {
@@ -665,8 +668,11 @@ impl Book {
     }
 
     pub(crate) fn retry_time(&mut self, time: u32) {
-        self.epoch = self.epoch.wrapping_add(1);
         let bricks = self.unavailable.take_time(time);
+        if bricks.is_empty() {
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
         for (level, index) in bricks {
             self.push_journal(time, level, index, None);
         }
