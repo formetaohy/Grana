@@ -11,7 +11,7 @@ use std::os::unix::fs::FileExt;
 use std::os::windows::fs::FileExt;
 
 use grana_sync::Cancel;
-use xxhash_rust::xxh3::Xxh3;
+use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::model::Asset;
@@ -42,6 +42,13 @@ pub(crate) fn fetch(
     atomic
         .commit()
         .map_err(|error| Error::storage(format!("`{}`: {error}", target.display())))?;
+    let digest = match crate::archive::normalize(target, &digest) {
+        Ok(digest) => digest,
+        Err(error) => {
+            let _ = fs::remove_file(target);
+            return Err(error);
+        }
+    };
     if let Err(error) = crate::integrity::record_digest(target, &digest) {
         let _ = fs::remove_file(target);
         return Err(error);
@@ -239,7 +246,7 @@ fn stream(
         File::create(staging)
             .map_err(|error| Error::storage(format!("`{}`: {error}", staging.display())))?,
     );
-    let mut hasher = Xxh3::new();
+    let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; BUFFER];
     let mut written = 0u64;
     loop {
@@ -270,7 +277,7 @@ fn stream(
     if written != asset.length {
         return Err(Error::download("the download is incomplete"));
     }
-    let digest = format!("{:032x}", hasher.digest128());
+    let digest = crate::integrity::hex(&hasher.finalize().into());
     if digest != asset.checksum {
         let _ = fs::remove_file(staging);
         return Err(Error::Checksum);
@@ -307,20 +314,7 @@ fn write_at(file: &File, data: &[u8], offset: u64) -> std::io::Result<()> {
 }
 
 fn verify(asset: &Asset, path: &Path) -> Result<String, Error> {
-    let mut file = File::open(path)
-        .map_err(|error| Error::storage(format!("`{}`: {error}", path.display())))?;
-    let mut hasher = Xxh3::new();
-    let mut buffer = vec![0u8; BUFFER];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| Error::storage(format!("`{}`: {error}", path.display())))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    let digest = format!("{:032x}", hasher.digest128());
+    let digest = crate::integrity::digest(path, &Cancel::new())?;
     if digest != asset.checksum {
         let _ = fs::remove_file(path);
         return Err(Error::Checksum);

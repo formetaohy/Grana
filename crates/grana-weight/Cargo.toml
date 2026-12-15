@@ -13,7 +13,7 @@ grana-log = { workspace = true }
 grana-sync = { workspace = true }
 thiserror = { workspace = true }
 ureq = { workspace = true }
-xxhash-rust = { workspace = true }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true

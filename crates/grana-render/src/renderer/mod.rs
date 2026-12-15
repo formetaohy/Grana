@@ -1,4 +1,5 @@
 mod allocate;
+mod arrival;
 mod draw;
 mod plan;
 mod render;
@@ -10,6 +11,7 @@ mod timing;
 mod view;
 
 use crate::renderer::plan::Residence;
+use arrival::{Bounds, Footprint};
 use residency::{FrameTarget, TargetCache};
 use resources::Resources;
 use signature::Signature;
@@ -427,6 +429,10 @@ pub struct Renderer {
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
     stamps: HashMap<SlotId, u64>,
+    arrivals: Vec<Bounds>,
+    arrival_epoch: u64,
+    arrival_flood: bool,
+    footprint: Footprint,
 }
 
 pub(crate) const RUNAHEAD: usize = 2;
@@ -534,6 +540,10 @@ impl Renderer {
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
             stamps: HashMap::new(),
+            arrivals: Vec::new(),
+            arrival_epoch: 0,
+            arrival_flood: false,
+            footprint: Footprint::default(),
         };
         let held = renderer.support();
         if !renderer.claim.resize(held.max(1)) {
@@ -1385,6 +1395,12 @@ impl Renderer {
             return;
         };
         let uploaded = resources.upload(bricks, &mut self.transfer, &mut self.residence);
+        if !uploaded.arrivals.is_empty() || uploaded.flood {
+            self.arrivals.clear();
+            self.arrivals.extend(uploaded.arrivals.iter().copied());
+            self.arrival_flood = uploaded.flood;
+            self.arrival_epoch = self.arrival_epoch.wrapping_add(1);
+        }
         self.uploads += uploaded.written as u64;
         self.rewritten += uploaded.rewritten as u64;
         self.churned += uploaded.churned as u64;

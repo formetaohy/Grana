@@ -15,14 +15,16 @@ const PARTS: &[Part] = &[Part::Scene, Part::Fragment(crate::shader::TEMPORAL)];
 const TILE: u32 = 8;
 
 #[derive(Clone, Copy)]
-pub(crate) struct State {
+pub(crate) struct State<'a> {
     pub(crate) valid: bool,
+    pub(crate) dirty: Option<(&'a [u32], [u32; 2])>,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct Uniforms {
     flags: [f32; 4],
+    tiling: [u32; 4],
 }
 
 pub(crate) struct Resolve {
@@ -41,6 +43,7 @@ impl Resolve {
                 grana_gpu::layout::storage(2, ShaderStages::COMPUTE, false),
                 grana_gpu::layout::storage(3, ShaderStages::COMPUTE, false),
                 storage_texture(4, crate::target::SCENE_FORMAT),
+                grana_gpu::layout::storage(5, ShaderStages::COMPUTE, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -100,6 +103,10 @@ impl Resolve {
                     binding: 4,
                     resource: BindingResource::TextureView(history.resolved()),
                 },
+                BindGroupEntry {
+                    binding: 5,
+                    resource: history.dirty().as_entire_binding(),
+                },
             ],
         })
     }
@@ -108,12 +115,27 @@ impl Resolve {
         &self,
         transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
-        state: State,
+        history: &History,
+        state: State<'_>,
     ) {
-        let uniforms = Uniforms {
-            flags: [f32::from(u8::from(state.valid)), 0.0, 0.0, 0.0],
+        let (flags, tiling, words) = match state.dirty {
+            Some((words, tiles)) => (
+                [f32::from(u8::from(state.valid)), 1.0, 0.0, 0.0],
+                [tiles[0], tiles[1], crate::temporal::TILE, 0],
+                Some(words),
+            ),
+            None => (
+                [f32::from(u8::from(state.valid)), 0.0, 0.0, 0.0],
+                [0, 0, crate::temporal::TILE, 0],
+                None,
+            ),
         };
+        let uniforms = Uniforms { flags, tiling };
         transfer.buffer(encoder, &self.uniforms, 0, bytemuck::bytes_of(&uniforms));
+        match words {
+            Some(words) => history.write_dirty(transfer, encoder, words),
+            None => history.clear_dirty(transfer, encoder),
+        }
     }
 
     pub(crate) fn encode(

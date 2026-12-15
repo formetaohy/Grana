@@ -128,7 +128,7 @@ pub(crate) fn load(root: &Root, group: &str, spec: &FieldTransform) -> Result<Wa
     let field_group = hcs::join(group, &spec.path);
     let field_tag = root.tag(&field_group);
     let attributes = hcs::attributes(root, &field_group)?;
-    let metadata = crate::zarr::metadata::parse(&field_tag, &attributes)?;
+    let metadata = crate::zarr::metadata::parse(root, &field_group, &attributes)?;
     let axes = match &metadata.source.name {
         Some(name) => metadata
             .systems

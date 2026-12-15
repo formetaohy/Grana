@@ -38,7 +38,6 @@ impl Started {
             || self.recomposited
             || self.reshadowed
             || self.resplatted
-            || self.regenerated
     }
 }
 
@@ -88,5 +87,92 @@ pub(super) fn begin(begin: Begin<'_>) -> Started {
         changed,
         windowed,
         regenerated,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn started() -> Started {
+        Started {
+            refresh: false,
+            remarched: false,
+            recomposited: false,
+            reshadowed: false,
+            resplatted: false,
+            moved: false,
+            changed: false,
+            windowed: false,
+            regenerated: false,
+        }
+    }
+
+    #[test]
+    fn a_brick_arrival_invalidates_a_footprint_instead_of_the_whole_view() {
+        let arrival = Started {
+            regenerated: true,
+            ..started()
+        };
+        assert!(!arrival.resets_accumulation());
+    }
+
+    #[test]
+    fn every_view_wide_change_still_restarts_the_accumulation() {
+        let causes: [(&str, Started); 7] = [
+            (
+                "refresh",
+                Started {
+                    refresh: true,
+                    ..started()
+                },
+            ),
+            (
+                "changed",
+                Started {
+                    changed: true,
+                    ..started()
+                },
+            ),
+            (
+                "moved",
+                Started {
+                    moved: true,
+                    ..started()
+                },
+            ),
+            (
+                "windowed",
+                Started {
+                    windowed: true,
+                    ..started()
+                },
+            ),
+            (
+                "recomposited",
+                Started {
+                    recomposited: true,
+                    ..started()
+                },
+            ),
+            (
+                "reshadowed",
+                Started {
+                    reshadowed: true,
+                    ..started()
+                },
+            ),
+            (
+                "resplatted",
+                Started {
+                    resplatted: true,
+                    ..started()
+                },
+            ),
+        ];
+        for (name, cause) in causes {
+            assert!(cause.resets_accumulation(), "{name}");
+        }
+        assert!(!started().resets_accumulation());
     }
 }

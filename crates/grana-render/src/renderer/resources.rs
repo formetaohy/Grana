@@ -8,9 +8,12 @@ use crate::brick::BrickRecord;
 use crate::occupancy::Occupancy;
 use crate::reserve::Plan;
 
+use super::arrival::Bounds;
 use super::plan::Arrival;
 use super::*;
+
 const APRON: u32 = 1;
+const ARRIVAL_LIMIT: usize = 8192;
 
 pub(super) enum Shortfall {
     Memory,
@@ -306,6 +309,8 @@ impl Resources {
         let mut forgotten = Vec::new();
         let mut superseded = 0usize;
         let mut discarded = 0u64;
+        let mut footprints = Vec::new();
+        let mut flood = false;
         let total = *channels;
         let arrivals = bricks
             .iter()
@@ -349,6 +354,7 @@ impl Resources {
                         }
                         occupancy.touch(slot);
                         generation += 1;
+                        flooded(&mut footprints, &mut flood, pyramid, level, request.coord);
                     }
                     settled.push(*request);
                     continue;
@@ -363,7 +369,6 @@ impl Resources {
                     if let Some(table) = tables[level].as_mut() {
                         table.set_record(arena, index, BrickRecord::hollow(held, content));
                     }
-                    generation += 1;
                     settled.push(*request);
                     continue;
                 }
@@ -417,6 +422,13 @@ impl Resources {
                 other.drop_record(arena, brick.index, brick.time);
             }
             evicted_total += 1;
+            flooded(
+                &mut footprints,
+                &mut flood,
+                pyramid,
+                brick.level,
+                BrickGrid::new(pyramid.level(brick.level).extent()).coord(brick.index),
+            );
             released.push((brick.time, brick.level, brick.index));
         }
         let mut denied = Vec::new();
@@ -455,6 +467,13 @@ impl Resources {
                 );
             }
             generation += 1;
+            flooded(
+                &mut footprints,
+                &mut flood,
+                pyramid,
+                pending.level,
+                pending.request.coord,
+            );
             for pending in &missing[*leader..scope_end] {
                 settled.push(pending.request);
             }
@@ -478,6 +497,8 @@ impl Resources {
             discarded,
             rewritten,
             churned: evicted_total,
+            arrivals: footprints,
+            flood,
         }
     }
 
@@ -554,6 +575,35 @@ impl Resources {
     }
 }
 
+fn flooded(
+    footprints: &mut Vec<Bounds>,
+    flood: &mut bool,
+    pyramid: &Pyramid,
+    level: usize,
+    coord: BrickCoord,
+) {
+    if *flood {
+        return;
+    }
+    if footprints.len() >= ARRIVAL_LIMIT {
+        *flood = true;
+        footprints.clear();
+        return;
+    }
+    footprints.push(arrival_bounds(pyramid, level, coord));
+}
+
+fn arrival_bounds(pyramid: &Pyramid, level: usize, coord: BrickCoord) -> Bounds {
+    let source = pyramid.level(level);
+    let extent = source.extent();
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let low = [coord.x(), coord.y(), coord.z()].map(|value| value * BRICK_SIDE);
+    let low = [0, 1, 2].map(|axis| low[axis].saturating_sub(1));
+    let high = [0, 1, 2].map(|axis| (low[axis] + BRICK_SIDE + 1).min(limits[axis]));
+    let (minimum, maximum) = source.cell_bounds(low, high);
+    Bounds::new(minimum, maximum)
+}
+
 struct Pending {
     request: BrickRequest,
     position: usize,
@@ -570,6 +620,8 @@ pub(super) struct Uploaded {
     pub(super) discarded: u64,
     pub(super) rewritten: usize,
     pub(super) churned: usize,
+    pub(super) arrivals: Vec<Bounds>,
+    pub(super) flood: bool,
 }
 
 struct Placement<'a> {

@@ -307,6 +307,7 @@ impl App {
             "the capture reported its milestones"
         );
         if let Some((profile, counted)) = self.trace.measured() {
+            let worst_march = profile.worst_march();
             let average = profile.scaled(1.0 / counted as f32);
             let detail = average
                 .sections()
@@ -316,6 +317,7 @@ impl App {
             grana_log::info!(
                 target: "grana::capture",
                 samples = counted,
+                worst_march,
                 average = average.total(),
                 %detail,
                 "the capture attributed its samples"

@@ -1,4 +1,5 @@
 use super::allocate;
+use super::arrival::{Footprint, Renewal, Stream};
 use super::draw;
 use super::plan::{self, Adapt};
 use super::resolve;
@@ -133,25 +134,30 @@ impl Renderer {
         };
         self.cadence.prepared += preparing.elapsed().as_secs_f64();
         self.info_mut().stamp = prepared.stamp;
-        self.info_mut().accumulated = target.accumulated;
-        if prepared.started.resets_accumulation() {
-            if std::env::var_os("GRANA_TRACE").is_some() {
-                eprintln!(
-                    "restart acc={} phase={} refresh={} changed={} moved={}",
-                    target.accumulated,
-                    target.phase,
-                    prepared.started.refresh,
-                    prepared.started.changed,
-                    prepared.started.moved
-                );
-            }
-            target.accumulated = 0;
+        let mut footprint = std::mem::take(&mut self.footprint);
+        let renewal = self.renew(target, &prepared, &mut footprint);
+        self.info_mut().accumulated = target.reported();
+        let traced = (renewal.global || renewal.masked || prepared.started.regenerated)
+            && std::env::var_os("GRANA_TRACE").is_some();
+        if traced {
+            eprintln!(
+                "renew acc={} fresh={} phase={} refresh={} changed={} moved={} regenerated={} masked={}",
+                target.accumulated,
+                target.fresh,
+                target.phase,
+                prepared.started.refresh,
+                prepared.started.changed,
+                prepared.started.moved,
+                prepared.started.regenerated,
+                renewal.masked
+            );
         }
-        let remaining = frame.delivery.samples().saturating_sub(target.accumulated);
+        let remaining = frame.delivery.samples().saturating_sub(target.reported());
         if remaining == 0 {
+            self.footprint = footprint;
             self.info_mut().drawn = true;
             self.info_mut().composed = true;
-            self.info_mut().accumulated = target.accumulated;
+            self.info_mut().accumulated = target.reported();
             let (counters, _) = self.transfer.submit(encoder, queue);
             self.transferred += counters;
             self.info_mut().submissions += 1;
@@ -163,7 +169,11 @@ impl Renderer {
             profiler.mark(&mut encoder);
         }
         self.record(device, &mut encoder, target, &frame, &prepared);
-        self.accumulate(device, &mut encoder, target, &prepared);
+        let dirty = renewal
+            .masked
+            .then(|| (footprint.words(), footprint.tiles()));
+        self.accumulate(device, &mut encoder, target, renewal.global, dirty);
+        self.footprint = footprint;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
@@ -579,13 +589,40 @@ impl Renderer {
             &mut Marks::of(profiler.as_mut()),
         );
         target.accumulated = target.accumulated.saturating_add(1);
+        target.fresh = target.fresh.saturating_add(1);
         target.phase = target.phase.wrapping_add(1);
         info.drawn = true;
-        info.accumulated = target.accumulated;
+        info.accumulated = target.reported();
         info.samples = info.samples.saturating_add(1);
         info.composed = true;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
+    }
+
+    fn renew(
+        &self,
+        target: &mut FrameTarget,
+        prepared: &Prepared,
+        footprint: &mut Footprint,
+    ) -> Renewal {
+        let renewal = footprint.renew(Stream {
+            reset: prepared.started.resets_accumulation(),
+            regenerated: prepared.started.regenerated,
+            previous: target.arrival,
+            epoch: self.arrival_epoch,
+            flood: self.arrival_flood,
+            bounds: &self.arrivals,
+            projection: Mat4::from_cols_array_2d(&prepared.data.view_projection),
+            region: prepared.shot.view.region,
+        });
+        target.arrival = Some(self.arrival_epoch);
+        if renewal.global {
+            target.accumulated = 0;
+            target.fresh = 0;
+        } else if renewal.masked {
+            target.fresh = 0;
+        }
+        renewal
     }
 
     fn accumulate(
@@ -593,7 +630,8 @@ impl Renderer {
         device: &Device,
         encoder: &mut CommandEncoder,
         target: &mut FrameTarget,
-        prepared: &Prepared,
+        global: bool,
+        dirty: Option<(&[u32], [u32; 2])>,
     ) {
         let current = self.current;
         let Self {
@@ -611,7 +649,7 @@ impl Renderer {
             info.history = false;
             return;
         }
-        let valid = !prepared.started.resets_accumulation();
+        let valid = !global;
         let region = self.regions[&current];
         resolve::accumulate(resolve::Accumulate {
             device,
@@ -622,9 +660,10 @@ impl Renderer {
             target,
             region,
             valid,
+            dirty,
         });
         info.history = true;
-        info.accumulated = target.accumulated;
+        info.accumulated = target.reported();
     }
 
     fn show(

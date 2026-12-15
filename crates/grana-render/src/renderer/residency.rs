@@ -140,8 +140,10 @@ fn restart(target: &mut FrameTarget) {
     target.content = None;
     target.generation = None;
     target.detail = None;
+    target.arrival = None;
     target.phase = 0;
     target.accumulated = 0;
+    target.fresh = 0;
 }
 
 pub(super) struct TargetCache {
@@ -238,6 +240,8 @@ pub(super) struct FrameTarget {
     pub(super) camera: Option<Mat4>,
     pub(super) window: Option<Window>,
     pub(super) accumulated: u32,
+    pub(super) fresh: u32,
+    pub(super) arrival: Option<u64>,
     pub(super) phase: u32,
 }
 
@@ -284,6 +288,8 @@ impl FrameTarget {
             camera: None,
             window: None,
             accumulated: 0,
+            fresh: 0,
+            arrival: None,
             phase: 0,
         }
     }
@@ -316,6 +322,10 @@ impl FrameTarget {
             .as_ref()
             .expect("the object surface group is ready")
             .clone()
+    }
+
+    pub(super) fn reported(&self) -> u32 {
+        self.accumulated.min(self.fresh)
     }
 
     pub(super) fn temporal_bind(

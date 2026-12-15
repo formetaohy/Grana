@@ -61,6 +61,7 @@ impl Phase {
 pub struct Profile {
     spans: [f32; Phase::LIMIT],
     total: f32,
+    worst_march: f32,
 }
 
 impl Profile {
@@ -72,17 +73,23 @@ impl Profile {
         self.total
     }
 
+    pub fn worst_march(self) -> f32 {
+        self.worst_march
+    }
+
     pub fn add(&mut self, other: Self) {
         for (held, value) in self.spans.iter_mut().zip(other.spans) {
             *held += value;
         }
         self.total += other.total;
+        self.worst_march = self.worst_march.max(other.worst_march);
     }
 
     pub fn scaled(self, factor: f32) -> Self {
         Self {
             spans: self.spans.map(|span| span * factor),
             total: self.total * factor,
+            worst_march: self.worst_march,
         }
     }
 
@@ -197,6 +204,7 @@ impl Profiler {
                 profile.spans[index] = millis(marks[index], marks[index + 1]);
             }
             profile.total = millis(marks[0], marks[Phase::LIMIT]);
+            profile.worst_march = profile.spans[Phase::March.index()];
             profile
         };
         if let Some(profile) = self.readback.take_with(device, Poll::Now, read)? {
@@ -232,5 +240,33 @@ pub(super) fn begin(profiler: Option<&mut Profiler>, encoder: &mut CommandEncode
 pub(super) fn resolve(profiler: Option<&mut Profiler>, device: &Device, queue: &Queue) {
     if let Some(profiler) = profiler {
         profiler.resolve(device, queue);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Phase, Profile};
+
+    fn profiled(march: f32) -> Profile {
+        let mut profile = Profile::default();
+        profile.spans[Phase::March.index()] = march;
+        profile.total = march;
+        profile.worst_march = march;
+        profile
+    }
+
+    #[test]
+    fn accumulation_keeps_the_worst_march_span() {
+        let mut total = profiled(2.0);
+        total.add(profiled(5.0));
+        total.add(profiled(3.0));
+        assert_eq!(total.of(Phase::March), 10.0);
+        assert_eq!(total.worst_march(), 5.0);
+        assert_eq!(
+            total.scaled(0.25).worst_march(),
+            5.0,
+            "averaging spans never dilutes the worst single dispatch"
+        );
+        assert_eq!(total.scaled(0.25).of(Phase::March), 2.5);
     }
 }

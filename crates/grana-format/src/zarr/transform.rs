@@ -2,6 +2,10 @@ use serde_json::Value;
 
 use crate::zarr::Error;
 
+pub(crate) trait Matrices {
+    fn resolve(&self, path: &str) -> Result<Vec<Vec<f64>>, Error>;
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Affine {
     rows: usize,
@@ -49,6 +53,18 @@ impl Affine {
         let dimensions = matrix.len();
         if matrix.iter().any(|row| row.len() != dimensions) {
             return Err("a rotation matrix is square".to_string());
+        }
+        for (first, left) in matrix.iter().enumerate() {
+            for (second, right) in matrix.iter().enumerate() {
+                let dot: f64 = left.iter().zip(right).map(|(a, b)| a * b).sum();
+                let expected = if first == second { 1.0 } else { 0.0 };
+                if (dot - expected).abs() > 1.0e-4 {
+                    return Err("a rotation matrix is orthonormal".to_string());
+                }
+            }
+        }
+        if (determinant(matrix) - 1.0).abs() > 1.0e-4 {
+            return Err("a rotation matrix has determinant one".to_string());
         }
         let mut affine = Self::zero(dimensions, dimensions);
         for (row, values) in matrix.iter().enumerate() {
@@ -236,6 +252,37 @@ impl Affine {
     }
 }
 
+fn determinant(matrix: &[Vec<f64>]) -> f64 {
+    let dimensions = matrix.len();
+    let mut rows = matrix.to_vec();
+    let mut value = 1.0;
+    for column in 0..dimensions {
+        let pivot = (column..dimensions)
+            .max_by(|&left, &right| {
+                rows[left][column]
+                    .abs()
+                    .total_cmp(&rows[right][column].abs())
+            })
+            .expect("a determinant pivot row exists");
+        if rows[pivot][column] == 0.0 {
+            return 0.0;
+        }
+        if pivot != column {
+            rows.swap(pivot, column);
+            value = -value;
+        }
+        value *= rows[column][column];
+        for row in column + 1..dimensions {
+            let factor = rows[row][column] / rows[column][column];
+            for entry in column..dimensions {
+                let held = rows[column][entry];
+                rows[row][entry] -= factor * held;
+            }
+        }
+    }
+    value
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FieldKind {
     Displacements,
@@ -269,6 +316,7 @@ pub(crate) fn extract(
     value: &Value,
     input: usize,
     output: usize,
+    matrices: &dyn Matrices,
 ) -> Result<(Affine, Option<FieldStep>, Affine), Error> {
     let kind = value
         .get("type")
@@ -283,13 +331,13 @@ pub(crate) fn extract(
                 Affine::identity(output),
             ))
         }
-        "sequence" => extract_sequence(path, value, input, output),
+        "sequence" => extract_sequence(path, value, input, output, matrices),
         "bijection" => {
             let forward = value
                 .get("forward")
                 .ok_or_else(|| detail(path, "a bijection transform names no forward"))?;
             if contains_field(forward) {
-                extract(path, forward, input, output)
+                extract(path, forward, input, output, matrices)
             } else if contains_field(value) {
                 Err(Error::Unsupported {
                     path: path.to_string(),
@@ -299,14 +347,14 @@ pub(crate) fn extract(
                 })
             } else {
                 Ok((
-                    parse(path, value, input, output)?,
+                    parse(path, value, input, output, matrices)?,
                     None,
                     Affine::identity(output),
                 ))
             }
         }
         _ => Ok((
-            parse(path, value, input, output)?,
+            parse(path, value, input, output, matrices)?,
             None,
             Affine::identity(output),
         )),
@@ -344,10 +392,15 @@ fn field_step(path: &str, value: &Value, kind: &str) -> Result<FieldStep, Error>
             step.interpolation = grana_warp::Interpolation::CubicBspline;
             Ok(step)
         }
+        Some(Value::String(interpolation)) if interpolation == "windowed-sinc" => {
+            let mut step = held();
+            step.interpolation = grana_warp::Interpolation::WindowedSinc;
+            Ok(step)
+        }
         Some(Value::String(_)) => Err(Error::Unsupported {
             path: path.to_string(),
             detail: format!(
-                "the `{kind}` field interpolation is not linear, nearest, cubic or bspline-cubic"
+                "the `{kind}` field interpolation is not linear, nearest, cubic, bspline-cubic or windowed-sinc"
             ),
         }),
         Some(_) => Err(detail(
@@ -362,6 +415,7 @@ fn extract_sequence(
     value: &Value,
     input: usize,
     output: usize,
+    matrices: &dyn Matrices,
 ) -> Result<(Affine, Option<FieldStep>, Affine), Error> {
     let transformations = value
         .get("transformations")
@@ -377,9 +431,9 @@ fn extract_sequence(
     let mut current = input;
     for entry in transformations {
         let (inner_input, inner_output) =
-            dimensions(path, entry, current, output).map_err(unsupported)?;
+            dimensions(path, entry, current, output, matrices).map_err(unsupported)?;
         let (child_before, child_step, child_after) =
-            extract(path, entry, inner_input, inner_output)?;
+            extract(path, entry, inner_input, inner_output, matrices)?;
         match (&step, &child_step) {
             (None, None) => {
                 let plain = child_after
@@ -420,6 +474,7 @@ pub(crate) fn parse(
     value: &Value,
     input: usize,
     output: usize,
+    matrices: &dyn Matrices,
 ) -> Result<Affine, Error> {
     let kind = value
         .get("type")
@@ -440,7 +495,7 @@ pub(crate) fn parse(
             Affine::translation(&numbers(path, value, "translation", input)?)
         }
         "affine" => {
-            let rows = matrix(path, value, "affine")?;
+            let rows = matrix(path, value, "affine", matrices)?;
             let mut affine = Affine::zero(output, input);
             if rows.len() != output || rows.iter().any(|row| row.len() != input + 1) {
                 return Err(detail(
@@ -458,7 +513,7 @@ pub(crate) fn parse(
         }
         "rotation" => {
             require_same(input, output).map_err(unsupported)?;
-            let rows = matrix(path, value, "rotation")?;
+            let rows = matrix(path, value, "rotation", matrices)?;
             Affine::rotation(&rows).map_err(unsupported)?
         }
         "mapAxis" => {
@@ -500,8 +555,8 @@ pub(crate) fn parse(
             let mut current = input;
             for entry in transformations {
                 let (inner_input, inner_output) =
-                    dimensions(path, entry, current, output).map_err(unsupported)?;
-                let inner = parse(path, entry, inner_input, inner_output)?;
+                    dimensions(path, entry, current, output, matrices).map_err(unsupported)?;
+                let inner = parse(path, entry, inner_input, inner_output, matrices)?;
                 total = inner.composite(&total).map_err(unsupported)?;
                 current = inner_output;
             }
@@ -523,7 +578,10 @@ pub(crate) fn parse(
             for entry in transformations {
                 let inputs = indices(path, entry, "inputAxes")?;
                 let outputs = indices(path, entry, "outputAxes")?;
-                let inner = parse(path, entry, inputs.len(), outputs.len())?;
+                let child = entry
+                    .get("transformation")
+                    .ok_or_else(|| detail(path, "a byDimension entry names no transformation"))?;
+                let inner = parse(path, child, inputs.len(), outputs.len(), matrices)?;
                 for (row, output_axis) in outputs.iter().enumerate() {
                     if *output_axis >= output {
                         return Err(detail(path, "a byDimension output axis is out of range"));
@@ -556,7 +614,7 @@ pub(crate) fn parse(
             let forward = value
                 .get("forward")
                 .ok_or_else(|| detail(path, "a bijection transform names no forward"))?;
-            parse(path, forward, input, output)?
+            parse(path, forward, input, output, matrices)?
         }
         "coordinates" | "displacements" => {
             return Err(Error::Unsupported {
@@ -602,6 +660,7 @@ fn dimensions(
     value: &Value,
     input: usize,
     output: usize,
+    matrices: &dyn Matrices,
 ) -> Result<(usize, usize), String> {
     let kind = value
         .get("type")
@@ -626,24 +685,12 @@ fn dimensions(
             (dimensions, dimensions)
         }
         "rotation" => {
-            let dimensions = value
-                .get("rotation")
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .ok_or_else(|| format!("the `rotation` transform of `{path}` holds no matrix"))?;
+            let (dimensions, _) = matrix_shape(path, value, "rotation", matrices)?;
             (dimensions, dimensions)
         }
         "affine" => {
-            let rows = value
-                .get("affine")
-                .and_then(Value::as_array)
-                .ok_or_else(|| format!("the `affine` transform of `{path}` holds no matrix"))?;
-            let columns = rows
-                .first()
-                .and_then(Value::as_array)
-                .map(Vec::len)
-                .unwrap_or(0);
-            (columns.saturating_sub(1), rows.len())
+            let (rows, columns) = matrix_shape(path, value, "affine", matrices)?;
+            (columns.saturating_sub(1), rows)
         }
         "identity" => (input, input),
         "projectAxis" => {
@@ -683,29 +730,99 @@ fn numbers(path: &str, value: &Value, key: &str, count: usize) -> Result<Vec<f64
         .collect()
 }
 
-fn matrix(path: &str, value: &Value, key: &str) -> Result<Vec<Vec<f64>>, Error> {
-    let stored = value
-        .get(key)
-        .ok_or_else(|| detail(path, format!("the `{key}` transform holds no matrix")))?;
-    let rows = stored
-        .as_array()
-        .ok_or_else(|| detail(path, format!("the `{key}` transform is not a matrix")))?;
-    rows.iter()
-        .map(|row| {
-            row.as_array()
-                .ok_or_else(|| detail(path, format!("a `{key}` matrix row is not an array")))?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_f64()
-                        .filter(|value| value.is_finite())
+fn matrix(
+    path: &str,
+    value: &Value,
+    key: &str,
+    matrices: &dyn Matrices,
+) -> Result<Vec<Vec<f64>>, Error> {
+    match (value.get(key), value.get("path")) {
+        (Some(_), Some(_)) => Err(detail(
+            path,
+            format!("the `{key}` transform holds both a matrix and a path"),
+        )),
+        (Some(stored), None) => {
+            let rows = stored
+                .as_array()
+                .ok_or_else(|| detail(path, format!("the `{key}` transform is not a matrix")))?;
+            rows.iter()
+                .map(|row| {
+                    row.as_array()
                         .ok_or_else(|| {
-                            detail(path, format!("a `{key}` matrix entry is not finite"))
+                            detail(path, format!("a `{key}` matrix row is not an array"))
+                        })?
+                        .iter()
+                        .map(|value| {
+                            value
+                                .as_f64()
+                                .filter(|value| value.is_finite())
+                                .ok_or_else(|| {
+                                    detail(path, format!("a `{key}` matrix entry is not finite"))
+                                })
                         })
+                        .collect()
                 })
                 .collect()
-        })
-        .collect()
+        }
+        (None, Some(stored)) => {
+            let target = stored
+                .as_str()
+                .filter(|held| !held.is_empty())
+                .ok_or_else(|| detail(path, format!("the `{key}` transform names no path")))?;
+            let rows = matrices.resolve(target)?;
+            for row in &rows {
+                for entry in row {
+                    if !entry.is_finite() {
+                        return Err(detail(
+                            path,
+                            format!("a `{key}` matrix entry is not finite"),
+                        ));
+                    }
+                }
+            }
+            Ok(rows)
+        }
+        (None, None) => Err(detail(
+            path,
+            format!("the `{key}` transform holds no matrix"),
+        )),
+    }
+}
+
+fn matrix_shape(
+    path: &str,
+    value: &Value,
+    key: &str,
+    matrices: &dyn Matrices,
+) -> Result<(usize, usize), String> {
+    match (value.get(key), value.get("path")) {
+        (Some(_), Some(_)) => Err(format!(
+            "the `{key}` transform of `{path}` holds both a matrix and a path"
+        )),
+        (Some(stored), None) => {
+            let rows = stored
+                .as_array()
+                .ok_or_else(|| format!("the `{key}` transform of `{path}` holds no matrix"))?;
+            let columns = rows
+                .first()
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0);
+            Ok((rows.len(), columns))
+        }
+        (None, Some(stored)) => {
+            let target = stored
+                .as_str()
+                .filter(|held| !held.is_empty())
+                .ok_or_else(|| format!("the `{key}` transform of `{path}` names no path"))?;
+            let rows = matrices
+                .resolve(target)
+                .map_err(|error| error.to_string())?;
+            let columns = rows.first().map_or(0, Vec::len);
+            Ok((rows.len(), columns))
+        }
+        (None, None) => Err(format!("the `{key}` transform of `{path}` holds no matrix")),
+    }
 }
 
 fn indices(path: &str, value: &Value, key: &str) -> Result<Vec<usize>, Error> {
@@ -737,8 +854,29 @@ mod tests {
 
     use super::*;
 
+    #[derive(Default)]
+    struct Stub(std::collections::BTreeMap<String, Vec<Vec<f64>>>);
+
+    impl Matrices for Stub {
+        fn resolve(&self, path: &str) -> Result<Vec<Vec<f64>>, Error> {
+            self.0.get(path).cloned().ok_or_else(|| Error::Unsupported {
+                path: path.to_string(),
+                detail: "the stub holds no matrix at this path".to_string(),
+            })
+        }
+    }
+
+    fn stub(entries: &[(&str, Vec<Vec<f64>>)]) -> Stub {
+        Stub(
+            entries
+                .iter()
+                .map(|(path, rows)| (path.to_string(), rows.clone()))
+                .collect(),
+        )
+    }
+
     fn parsed(value: Value) -> Result<Affine, Error> {
-        parse("image", &value, 3, 3)
+        parse("image", &value, 3, 3, &Stub::default())
     }
 
     #[test]
@@ -746,10 +884,10 @@ mod tests {
         let duplicated = json!({
             "type": "byDimension",
             "transformations": [
-                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
-                {"type": "scale", "scale": [3.0], "inputAxes": [0], "outputAxes": [0]},
-                {"type": "scale", "scale": [4.0], "inputAxes": [1], "outputAxes": [1]},
-                {"type": "scale", "scale": [5.0], "inputAxes": [2], "outputAxes": [2]}
+                {"transformation": {"type": "scale", "scale": [2.0]}, "inputAxes": [0], "outputAxes": [0]},
+                {"transformation": {"type": "scale", "scale": [3.0]}, "inputAxes": [0], "outputAxes": [0]},
+                {"transformation": {"type": "scale", "scale": [4.0]}, "inputAxes": [1], "outputAxes": [1]},
+                {"transformation": {"type": "scale", "scale": [5.0]}, "inputAxes": [2], "outputAxes": [2]}
             ]
         });
         assert!(
@@ -759,8 +897,8 @@ mod tests {
         let unwritten = json!({
             "type": "byDimension",
             "transformations": [
-                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
-                {"type": "scale", "scale": [3.0], "inputAxes": [1], "outputAxes": [1]}
+                {"transformation": {"type": "scale", "scale": [2.0]}, "inputAxes": [0], "outputAxes": [0]},
+                {"transformation": {"type": "scale", "scale": [3.0]}, "inputAxes": [1], "outputAxes": [1]}
             ]
         });
         assert!(
@@ -770,15 +908,109 @@ mod tests {
         let complete = json!({
             "type": "byDimension",
             "transformations": [
-                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
-                {"type": "scale", "scale": [3.0], "inputAxes": [1], "outputAxes": [1]},
-                {"type": "scale", "scale": [4.0], "inputAxes": [2], "outputAxes": [2]}
+                {"transformation": {"type": "scale", "scale": [2.0]}, "inputAxes": [0], "outputAxes": [0]},
+                {"transformation": {"type": "scale", "scale": [3.0]}, "inputAxes": [1], "outputAxes": [1]},
+                {"transformation": {"type": "scale", "scale": [4.0]}, "inputAxes": [2], "outputAxes": [2]}
             ]
         });
         let affine = parsed(complete).expect("every output axis written once parses");
         assert_eq!(affine.linear(0, 0), 2.0);
         assert_eq!(affine.linear(1, 1), 3.0);
         assert_eq!(affine.linear(2, 2), 4.0);
+        let flat = json!({
+            "type": "byDimension",
+            "transformations": [
+                {"type": "scale", "scale": [2.0], "inputAxes": [0], "outputAxes": [0]},
+                {"type": "scale", "scale": [3.0], "inputAxes": [1], "outputAxes": [1]},
+                {"type": "scale", "scale": [4.0], "inputAxes": [2], "outputAxes": [2]}
+            ]
+        });
+        assert!(
+            parsed(flat).is_err(),
+            "a byDimension entry without its transformation child is rejected"
+        );
+    }
+
+    #[test]
+    fn a_non_orthonormal_rotation_matrix_is_rejected() {
+        let scaled = json!({
+            "type": "rotation",
+            "rotation": [[2.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        });
+        assert!(
+            parsed(scaled).is_err(),
+            "a rotation that stretches an axis is not a rotation"
+        );
+        let reflected = json!({
+            "type": "rotation",
+            "rotation": [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        });
+        assert!(
+            parsed(reflected).is_err(),
+            "a reflection is orthonormal but improper"
+        );
+    }
+
+    #[test]
+    fn an_affine_matrix_at_a_path_parses_like_the_inline_matrix() {
+        let held = stub(&[(
+            "placement",
+            vec![
+                vec![1.0, 0.0, 0.0, 5.0],
+                vec![0.0, 2.0, 0.0, 6.0],
+                vec![0.0, 0.0, 1.0, 7.0],
+            ],
+        )]);
+        let value = json!({"type": "affine", "path": "placement"});
+        let affine = parse("image", &value, 3, 3, &held).expect("the path matrix parses");
+        assert_eq!(affine.linear(1, 1), 2.0);
+        assert_eq!(affine.offset(0), 5.0);
+        assert_eq!(affine.offset(2), 7.0);
+        let inline = json!({
+            "type": "affine",
+            "affine": [[1.0, 0.0, 0.0, 5.0], [0.0, 2.0, 0.0, 6.0], [0.0, 0.0, 1.0, 7.0]]
+        });
+        let inline_affine = parsed(inline).expect("the inline matrix parses");
+        assert_eq!(inline_affine.linear(1, 1), affine.linear(1, 1));
+        assert_eq!(inline_affine.offset(0), affine.offset(0));
+        let both = json!({
+            "type": "affine",
+            "affine": [[1.0, 0.0, 0.0, 5.0], [0.0, 2.0, 0.0, 6.0], [0.0, 0.0, 1.0, 7.0]],
+            "path": "placement"
+        });
+        assert!(
+            parse("image", &both, 3, 3, &held).is_err(),
+            "a matrix held both inline and at a path is ambiguous and rejected"
+        );
+        assert!(
+            parse("image", &value, 3, 3, &Stub::default()).is_err(),
+            "a path naming no held matrix is rejected"
+        );
+    }
+
+    #[test]
+    fn a_rotation_matrix_at_a_path_carries_a_sequence_step() {
+        let held = stub(&[(
+            "turn",
+            vec![
+                vec![0.0, -1.0, 0.0],
+                vec![1.0, 0.0, 0.0],
+                vec![0.0, 0.0, 1.0],
+            ],
+        )]);
+        let value = json!({
+            "type": "sequence",
+            "transformations": [
+                {"type": "rotation", "path": "turn"},
+                {"type": "displacements", "path": "field", "interpolation": "linear"}
+            ]
+        });
+        let (before, step, _) = extract("image", &value, 3, 3, &held)
+            .expect("the sequence extracts over a path matrix");
+        assert_eq!(before.linear(0, 1), -1.0);
+        assert_eq!(before.linear(1, 0), 1.0);
+        let step = step.expect("the sequence carries its field");
+        assert_eq!(step.path, "field");
     }
 
     #[test]
@@ -791,7 +1023,8 @@ mod tests {
                 {"type": "translation", "translation": [10.0, 20.0, 30.0]}
             ]
         });
-        let (before, step, after) = extract("image", &value, 3, 3).expect("the field extracts");
+        let (before, step, after) =
+            extract("image", &value, 3, 3, &Stub::default()).expect("the field extracts");
         let step = step.expect("the sequence carries its field");
         assert_eq!(step.path, "field");
         assert_eq!(step.kind, FieldKind::Displacements);
@@ -810,7 +1043,8 @@ mod tests {
             "path": "field",
             "interpolation": "nearest"
         });
-        let (_, step, _) = extract("image", &value, 3, 3).expect("the nearest field extracts");
+        let (_, step, _) =
+            extract("image", &value, 3, 3, &Stub::default()).expect("the nearest field extracts");
         let step = step.expect("the transform carries its field");
         assert_eq!(step.interpolation, grana_warp::Interpolation::Nearest);
     }
@@ -823,7 +1057,8 @@ mod tests {
                 "path": "field",
                 "interpolation": spelling
             });
-            let (_, step, _) = extract("image", &value, 3, 3).expect("the cubic field extracts");
+            let (_, step, _) =
+                extract("image", &value, 3, 3, &Stub::default()).expect("the cubic field extracts");
             let step = step.expect("the transform carries its field");
             assert_eq!(step.interpolation, grana_warp::Interpolation::CubicBspline);
         }
@@ -832,20 +1067,34 @@ mod tests {
             "path": "field",
             "interpolation": "bspline-cubic"
         });
-        let (_, step, _) = extract("image", &value, 3, 3).expect("the cubic field extracts");
+        let (_, step, _) =
+            extract("image", &value, 3, 3, &Stub::default()).expect("the cubic field extracts");
         let step = step.expect("the transform carries its field");
         assert_eq!(step.interpolation, grana_warp::Interpolation::CubicBspline);
     }
 
     #[test]
-    fn a_non_linear_field_is_refused() {
+    fn a_windowed_sinc_field_extracts() {
         let value = json!({
             "type": "displacements",
             "path": "field",
             "interpolation": "windowed-sinc"
         });
+        let (_, step, _) =
+            extract("image", &value, 3, 3, &Stub::default()).expect("the sinc field extracts");
+        let step = step.expect("the transform carries its field");
+        assert_eq!(step.interpolation, grana_warp::Interpolation::WindowedSinc);
+    }
+
+    #[test]
+    fn an_unknown_field_interpolation_is_refused() {
+        let value = json!({
+            "type": "displacements",
+            "path": "field",
+            "interpolation": "quintic"
+        });
         assert!(
-            extract("image", &value, 3, 3).is_err(),
+            extract("image", &value, 3, 3, &Stub::default()).is_err(),
             "a field sampling grana cannot honour is refused at the probe"
         );
     }
@@ -858,7 +1107,8 @@ mod tests {
             "inverse": {"type": "affine", "affine": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]}
         });
         assert!(contains_field(&value));
-        let (_, step, _) = extract("image", &value, 3, 3).expect("the forward field extracts");
+        let (_, step, _) =
+            extract("image", &value, 3, 3, &Stub::default()).expect("the forward field extracts");
         let step = step.expect("the bijection carries its field");
         assert_eq!(step.path, "field");
         assert_eq!(step.interpolation, grana_warp::Interpolation::Nearest);
@@ -873,7 +1123,7 @@ mod tests {
         });
         assert!(contains_field(&value));
         assert!(
-            extract("image", &value, 3, 3).is_err(),
+            extract("image", &value, 3, 3, &Stub::default()).is_err(),
             "a field extraction cannot half apply the inverse direction"
         );
     }

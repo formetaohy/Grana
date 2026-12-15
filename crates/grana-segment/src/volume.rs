@@ -115,7 +115,7 @@ impl Volume {
         cropped
     }
 
-    fn renumber(&mut self) {
+    pub(crate) fn renumber(&mut self) {
         let mut maximum = 0u32;
         for label in &self.labels {
             maximum = maximum.max(*label);

@@ -12,8 +12,6 @@ pub(crate) struct Checkpoint {
     reader: PytorchReader,
 }
 
-const NORMALIZATION_EPSILON: f32 = 1.0e-5;
-
 impl Checkpoint {
     pub(crate) fn open(path: &Path) -> Result<Self> {
         let reader = PytorchReader::new(path).map_err(|error| {
@@ -140,6 +138,7 @@ impl Linear {
 pub(crate) struct Norm {
     weight: Tensor<1>,
     bias: Tensor<1>,
+    epsilon: f32,
 }
 
 impl Norm {
@@ -148,11 +147,13 @@ impl Norm {
         weight: &str,
         bias: &str,
         device: &Device,
+        epsilon: f32,
     ) -> Result<Self> {
         let length = checkpoint.shape(weight)?[0];
         Ok(Self {
             weight: checkpoint.vector(weight, length, device)?,
             bias: checkpoint.vector(bias, length, device)?,
+            epsilon,
         })
     }
 
@@ -161,34 +162,14 @@ impl Norm {
             input,
             self.weight.clone(),
             Some(self.bias.clone()),
-            1.0e-6,
+            f64::from(self.epsilon),
         )
-    }
-}
-
-pub(crate) struct ChannelNorm {
-    weight: Tensor<1>,
-    bias: Tensor<1>,
-    mean: Tensor<1>,
-    variance: Tensor<1>,
-}
-
-impl ChannelNorm {
-    pub(crate) fn load(checkpoint: &Checkpoint, prefix: &str, device: &Device) -> Result<Self> {
-        let weight = format!("{prefix}.weight");
-        let length = checkpoint.shape(&weight)?[0];
-        Ok(Self {
-            weight: checkpoint.vector(&weight, length, device)?,
-            bias: checkpoint.vector(&format!("{prefix}.bias"), length, device)?,
-            mean: checkpoint.vector(&format!("{prefix}.running_mean"), length, device)?,
-            variance: checkpoint.vector(&format!("{prefix}.running_var"), length, device)?,
-        })
     }
 }
 
 pub(crate) struct Conv2d {
     weight: Tensor<4>,
-    bias: Tensor<1>,
+    bias: Option<Tensor<1>>,
 }
 
 impl Conv2d {
@@ -201,8 +182,24 @@ impl Conv2d {
     ) -> Result<Self> {
         Ok(Self {
             weight: checkpoint.tensor(weight, &shape, device)?,
-            bias: checkpoint.vector(bias, shape[0], device)?,
+            bias: Some(checkpoint.vector(bias, shape[0], device)?),
         })
+    }
+
+    pub(crate) fn load_unbiased(
+        checkpoint: &Checkpoint,
+        weight: &str,
+        shape: [usize; 4],
+        device: &Device,
+    ) -> Result<Self> {
+        Ok(Self {
+            weight: checkpoint.tensor(weight, &shape, device)?,
+            bias: None,
+        })
+    }
+
+    pub(crate) fn loaded(weight: Tensor<4>, bias: Option<Tensor<1>>) -> Self {
+        Self { weight, bias }
     }
 
     pub(crate) fn forward(
@@ -214,94 +211,8 @@ impl Conv2d {
         burn::tensor::module::conv2d(
             input,
             self.weight.clone(),
-            Some(self.bias.clone()),
-            burn::tensor::ops::ConvOptions::new(stride, padding, [1, 1], 1),
-        )
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct Conv3d {
-    weight: Tensor<5>,
-    bias: Tensor<1>,
-    kernel: [usize; 3],
-}
-
-impl Conv3d {
-    pub(crate) fn load(
-        checkpoint: &Checkpoint,
-        weight: &str,
-        bias: &str,
-        shape: [usize; 5],
-        device: &Device,
-    ) -> Result<Self> {
-        checkpoint.expect(weight, &shape)?;
-        let values = crate::model::conv::channels_last_values(&checkpoint.values(weight)?, shape);
-        let [output, input, depth, height, width] = shape;
-        Ok(Self {
-            weight: Tensor::<5>::from_data(
-                TensorData::new(values, vec![output, depth, height, width, input]),
-                device,
-            ),
-            bias: checkpoint.vector(bias, output, device)?,
-            kernel: [depth, height, width],
-        })
-    }
-
-    pub(crate) fn narrow_outputs(self, start: usize, length: usize) -> Self {
-        Self {
-            weight: self.weight.narrow(0, start, length),
-            bias: self.bias.narrow(0, start, length),
-            kernel: self.kernel,
-        }
-    }
-
-    pub(crate) fn narrow_inputs(self, start: usize, length: usize) -> Self {
-        Self {
-            weight: self.weight.narrow(4, start, length),
-            bias: self.bias,
-            kernel: self.kernel,
-        }
-    }
-
-    pub(crate) fn silenced(self) -> Self {
-        Self {
-            weight: self.weight,
-            bias: self.bias * 0.0,
-            kernel: self.kernel,
-        }
-    }
-
-    pub(crate) fn device(&self) -> Device {
-        self.weight.device()
-    }
-
-    pub(crate) fn radius(&self) -> usize {
-        let [depth, height, width] = self.kernel;
-        assert!(
-            depth == height && height == width && width % 2 == 1,
-            "a chained decoder convolution is an odd cube"
-        );
-        width / 2
-    }
-
-    pub(crate) fn normalized(self, norm: &ChannelNorm) -> Self {
-        let count = self.bias.dims()[0];
-        let scale = norm.weight.clone() / (norm.variance.clone() + NORMALIZATION_EPSILON).sqrt();
-        Self {
-            weight: self.weight * scale.clone().reshape([count, 1, 1, 1, 1]),
-            bias: (self.bias - norm.mean.clone()) * scale + norm.bias.clone(),
-            kernel: self.kernel,
-        }
-    }
-
-    pub(crate) fn forward(&self, input: Tensor<5>, padding: [usize; 3]) -> Result<Tensor<5>> {
-        crate::model::conv::convolve(
-            input,
-            self.weight.clone(),
             self.bias.clone(),
-            self.kernel,
-            padding,
+            burn::tensor::ops::ConvOptions::new(stride, padding, [1, 1], 1),
         )
     }
 }

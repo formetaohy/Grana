@@ -10,8 +10,7 @@ const DENSITY_MAXIMUM: f32 = 10_000.0;
 const VOLUME_MINIMUM: f32 = 0.001;
 const VOLUME_MAXIMUM: f32 = 1_000.0;
 const FOREGROUND_DEFAULT: f32 = 0.5;
-const DENSITY_2D_DEFAULT: f32 = 30.0;
-const DENSITY_3D_DEFAULT: f32 = 80.0;
+const DENSITY_DEFAULT: f32 = 30.0;
 const VOLUME_2D_DEFAULT: f32 = 0.0011;
 const VOLUME_3D_DEFAULT: f32 = 0.01;
 
@@ -53,18 +52,14 @@ impl SegmentParams {
     pub const FIELD_COUNT: usize = SEGMENT_FIELDS.len();
 
     pub fn new(depth: u32) -> Self {
-        if depth > 1 {
-            Self {
-                foreground_threshold: FOREGROUND_DEFAULT,
-                density_threshold: DENSITY_3D_DEFAULT,
-                minimum_volume: VOLUME_3D_DEFAULT,
-            }
-        } else {
-            Self {
-                foreground_threshold: FOREGROUND_DEFAULT,
-                density_threshold: DENSITY_2D_DEFAULT,
-                minimum_volume: VOLUME_2D_DEFAULT,
-            }
+        Self {
+            foreground_threshold: FOREGROUND_DEFAULT,
+            density_threshold: DENSITY_DEFAULT,
+            minimum_volume: if depth > 1 {
+                VOLUME_3D_DEFAULT
+            } else {
+                VOLUME_2D_DEFAULT
+            },
         }
     }
 

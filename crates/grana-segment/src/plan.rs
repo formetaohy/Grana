@@ -1,16 +1,13 @@
 use crate::Result;
 use crate::error::Error;
-use crate::model::decoder::{residency, workspace};
 
-pub(crate) const SIDE: usize = 1024;
+pub(crate) const BATCH: usize = 4;
 
-const DEFAULT_SPLITS: usize = 16;
-const QUERIES: usize = 256;
-const DRIVER_OVERHEAD: u64 = 128 << 20;
+const WORKSPACE_PER_TILE: u64 = 192 << 20;
+const DRIVER_OVERHEAD: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Plan {
-    splits: usize,
     peak: u64,
 }
 
@@ -19,30 +16,23 @@ impl Plan {
         self.peak
     }
 
-    pub(crate) fn splits(self) -> usize {
-        self.splits
+    pub(crate) fn batch(self) -> usize {
+        BATCH
     }
 
-    pub(crate) fn queries(self) -> usize {
-        QUERIES
-    }
-
-    pub(crate) fn of(weights: u64, depth: usize, spare: u64) -> Result<Self> {
-        let peak = Self::estimate(weights, depth, DEFAULT_SPLITS);
+    pub(crate) fn of(weights: u64, _depth: usize, spare: u64) -> Result<Self> {
+        let peak = Self::estimate(weights);
         if peak > spare {
             return Err(Error::input(format!(
-                "the segmentation model needs {:.1} GiB of graphics memory for a {depth} slice region, above the {:.1} GiB the renderer leaves free; segment a shallower region",
+                "the segmentation model needs {:.1} GiB of graphics memory, above the {:.1} GiB the renderer leaves free; segment a smaller region",
                 peak as f64 / (1u64 << 30) as f64,
                 spare as f64 / (1u64 << 30) as f64,
             )));
         }
-        Ok(Self {
-            splits: DEFAULT_SPLITS,
-            peak,
-        })
+        Ok(Self { peak })
     }
 
-    pub(crate) fn estimate(weights: u64, depth: usize, splits: usize) -> u64 {
-        weights + residency(depth) + workspace(depth, splits) + DRIVER_OVERHEAD
+    pub(crate) fn estimate(weights: u64) -> u64 {
+        weights + BATCH as u64 * WORKSPACE_PER_TILE + DRIVER_OVERHEAD
     }
 }

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 
 use grana_format::zarr::Image;
+use grana_volume::VoxelData;
 use serde_json::{Map, Value, json};
 use zarrs::array::data_type::{float32, uint8};
 use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
@@ -205,7 +206,9 @@ fn write_member_fixture(root: &Path) {
         json!({
             "version": "0.6",
             "scene": {
+                "coordinateSystems": [{ "name": "scene", "axes": axes() }],
                 "coordinateTransformations": [{
+                    "type": "sequence",
                     "input": { "path": "member", "name": "physical" },
                     "output": { "name": "scene" },
                     "transformations": [{ "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0] }],
@@ -246,6 +249,135 @@ fn write_member_fixture(root: &Path) {
                     "interpolation": "linear",
                     "input": { "name": "physical" },
                     "output": { "name": "output" },
+                }],
+            }],
+        }),
+    );
+    let mut member_builder = GroupBuilder::new();
+    member_builder.attributes(member_attributes);
+    member_builder
+        .build(store.clone(), "/member")
+        .expect("the member group builds")
+        .store_metadata()
+        .expect("the member group metadata writes");
+    let image = ArrayBuilder::new(
+        vec![1, 4, 8, 8],
+        vec![1, 4, 8, 8],
+        uint8(),
+        FillValue::from(0u8),
+    )
+    .build(store.clone(), "/member/0")
+    .expect("the member array builds");
+    image
+        .store_metadata()
+        .expect("the member array metadata writes");
+    let mut voxels = vec![10u8; 4 * 8 * 8];
+    voxels[(8 + 2) * 8 + 3] = 200;
+    image
+        .store_array_subset(
+            &ArraySubset::new_with_ranges(&[0..1, 0..4, 0..8, 0..8]),
+            &voxels,
+        )
+        .expect("the member voxels write");
+    let mut field_attributes = Map::new();
+    field_attributes.insert(
+        "ome".to_string(),
+        json!({
+            "version": "0.5",
+            "multiscales": [{
+                "name": "field",
+                "axes": [
+                    { "name": "c", "type": "channel" },
+                    { "name": "z", "type": "space", "unit": "micrometer" },
+                    { "name": "y", "type": "space", "unit": "micrometer" },
+                    { "name": "x", "type": "space", "unit": "micrometer" },
+                    { "name": "d", "type": "displacement", "discrete": true },
+                ],
+                "datasets": [{
+                    "path": "0",
+                    "coordinateTransformations": [
+                        { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0, 1.0] },
+                        { "type": "translation", "translation": [0.0, 0.0, 0.0, 0.0, 0.0] },
+                    ],
+                }],
+            }],
+        }),
+    );
+    let mut field_builder = GroupBuilder::new();
+    field_builder.attributes(field_attributes);
+    field_builder
+        .build(store.clone(), "/member/coordinateTransformations/dfield")
+        .expect("the member field group builds")
+        .store_metadata()
+        .expect("the member field group metadata writes");
+    let field = ArrayBuilder::new(
+        vec![1, 4, 8, 8, 4],
+        vec![1, 4, 8, 8, 4],
+        float32(),
+        FillValue::from(0.0f32),
+    )
+    .build(store.clone(), "/member/coordinateTransformations/dfield/0")
+    .expect("the member field array builds");
+    field
+        .store_metadata()
+        .expect("the member field array metadata writes");
+    let mut vectors = vec![0.0f32; 4 * 8 * 8 * 4];
+    for node in 0..4 * 8 * 8 {
+        vectors[node * 4 + 3] = 1.0;
+    }
+    field
+        .store_array_subset(
+            &ArraySubset::new_with_ranges(&[0..1, 0..4, 0..8, 0..8, 0..4]),
+            &vectors,
+        )
+        .expect("the member field vectors write");
+}
+
+fn write_direct_member_fixture(root: &Path) {
+    let store: Arc<dyn ReadableWritableStorageTraits> =
+        Arc::new(FilesystemStore::new(root).expect("the fixture store opens"));
+    let mut root_attributes = Map::new();
+    root_attributes.insert(
+        "ome".to_string(),
+        json!({
+            "version": "0.6",
+            "scene": {
+                "coordinateSystems": [{ "name": "scene", "axes": axes() }],
+                "coordinateTransformations": [{
+                    "type": "sequence",
+                    "input": { "path": "member", "name": "physical" },
+                    "output": { "name": "scene" },
+                    "transformations": [{ "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0] }],
+                }],
+            },
+        }),
+    );
+    let mut builder = GroupBuilder::new();
+    builder.attributes(root_attributes);
+    builder
+        .build(store.clone(), "/")
+        .expect("the fixture group builds")
+        .store_metadata()
+        .expect("the fixture group metadata writes");
+    let mut member_attributes = Map::new();
+    member_attributes.insert(
+        "ome".to_string(),
+        json!({
+            "version": "0.5",
+            "multiscales": [{
+                "name": "member",
+                "axes": axes(),
+                "datasets": [{
+                    "path": "0",
+                    "coordinateTransformations": [
+                        { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0] },
+                        { "type": "translation", "translation": [0.0, 0.0, 0.0, 0.0] },
+                    ],
+                }],
+                "coordinateTransformations": [{
+                    "type": "displacements",
+                    "path": "coordinateTransformations/dfield",
+                    "interpolation": "linear",
                 }],
             }],
         }),
@@ -399,12 +531,42 @@ fn a_field_group_with_its_component_axis_first_warps_the_image() {
 }
 
 #[test]
-fn a_scene_member_field_is_refused_at_open() {
+fn a_scene_member_field_stays_off_its_intrinsic_placement() {
     ledger();
     let root = directory("member");
     write_member_fixture(&root);
+    let member = Image::open_group(&root, "/member").expect("the standalone member opens");
+    assert_eq!(
+        member.warp().sample([3.0, 2.0, 1.0]),
+        [-1.0, 0.0, 0.0],
+        "the member field warps its own display by one voxel"
+    );
+    let scene = Image::open(&root).expect("the scene fixture opens");
+    let data = scene
+        .read_region(0, 0, 0, 0..8, 0..8, 0..4)
+        .expect("the scene region reads");
+    let VoxelData::U8(values) = data else {
+        panic!("the scene region holds bytes");
+    };
+    assert_eq!(
+        values[(8 + 2) * 8 + 3],
+        200,
+        "the feature keeps its intrinsic position in the scene"
+    );
+    assert_eq!(
+        values[(8 + 2) * 8 + 4],
+        10,
+        "the member field does not shift the feature in the scene"
+    );
+}
+
+#[test]
+fn a_direct_scene_member_field_is_refused_at_open() {
+    ledger();
+    let root = directory("direct-member");
+    write_direct_member_fixture(&root);
     let error = match Image::open(&root) {
-        Ok(_) => panic!("a warped scene member fails the open"),
+        Ok(_) => panic!("a warped direct scene member fails the open"),
         Err(error) => error,
     };
     assert!(
@@ -458,10 +620,28 @@ fn a_cubic_bspline_field_passes_through_its_nodes() {
 }
 
 #[test]
-fn a_cubic_field_is_refused_at_open() {
+fn a_windowed_sinc_field_passes_through_its_nodes() {
     ledger();
-    let root = directory("cubic");
-    write_fixture(&root, "displacements", "windowed-sinc", false, false);
+    let root = directory("windowed-sinc");
+    write_fixture(&root, "displacements", "windowed-sinc", false, true);
+    let image = Image::open(&root).expect("the windowed sinc fixture opens");
+    let node = image.warp().sample([2.0, 2.0, 1.0]);
+    assert!(
+        (node[0] + 2.0).abs() < 1.0e-3,
+        "a windowed sinc field reads its node value: {node:?}"
+    );
+    let midpoint = image.warp().sample([2.5, 2.0, 1.0]);
+    assert!(
+        (midpoint[0] + 2.5).abs() < 0.1,
+        "a windowed sinc field reproduces the ramp between its nodes: {midpoint:?}"
+    );
+}
+
+#[test]
+fn an_unknown_field_interpolation_is_refused_at_open() {
+    ledger();
+    let root = directory("quintic");
+    write_fixture(&root, "displacements", "quintic", false, false);
     assert!(
         Image::open(&root).is_err(),
         "a field interpolation grana does not honour fails the open"

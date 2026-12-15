@@ -54,6 +54,7 @@ const FAULT_TAG: &str = "the project data carries an unknown variant tag";
 const FAULT_SPILL: &str = "the project cannot store the geometry of a frame";
 const MAX_PROVENANCE_DEPTH: usize = 32;
 const INTERPOLATION_SCHEMA: u32 = 120;
+const WINDOWED_SINC_SCHEMA: u32 = 121;
 
 impl Decode for Project {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
@@ -2490,7 +2491,11 @@ impl Decode for Warp {
                     values.push(value);
                 }
                 let interpolation = if reader.since(INTERPOLATION_SCHEMA) {
-                    grana_warp::Interpolation::from_code(reader.u8()?).ok_or(FAULT_VALUE)?
+                    let code = reader.u8()?;
+                    if code == 3 && !reader.since(WINDOWED_SINC_SCHEMA) {
+                        return Err(FAULT_VALUE);
+                    }
+                    grana_warp::Interpolation::from_code(code).ok_or(FAULT_VALUE)?
                 } else {
                     grana_warp::Interpolation::Linear
                 };
@@ -2974,7 +2979,7 @@ mod tests {
         assert_eq!(restored.kurtosis(), Some(-0.5));
     }
 
-    fn decode_warp(bytes: &[u8], schema: u32) -> grana_warp::Warp {
+    fn decode_warp(bytes: &[u8], schema: u32) -> Result<grana_warp::Warp, &'static str> {
         let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
         let cancel = Cancel::new();
         let mut source = Cursor::new(bytes.to_vec());
@@ -2987,7 +2992,7 @@ mod tests {
             &mut report,
             schema,
         );
-        grana_warp::Warp::decode(&mut reader).expect("the warp decodes")
+        grana_warp::Warp::decode(&mut reader)
     }
 
     #[test]
@@ -3008,8 +3013,24 @@ mod tests {
                 let mut writer = Encoder::memory(&mut bytes);
                 held.encode(&mut writer);
             }
-            assert_eq!(decode_warp(&bytes, 120), held);
+            assert_eq!(decode_warp(&bytes, 120).expect("the warp decodes"), held);
         }
+        let held = Warp::field(
+            Grid::new(
+                [2, 1, 1],
+                [0.0; 3],
+                [1.0; 3],
+                vec![[0.0; 3], [10.0, 0.0, 0.0]],
+            )
+            .interpolated(Interpolation::WindowedSinc),
+        );
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        assert_eq!(decode_warp(&bytes, 121).expect("the warp decodes"), held);
+        assert!(decode_warp(&bytes, 120).is_err());
     }
 
     #[test]
@@ -3034,7 +3055,7 @@ mod tests {
                 }
             }
         }
-        let restored = decode_warp(&bytes, 119);
+        let restored = decode_warp(&bytes, 119).expect("the warp decodes");
         assert_eq!(restored.sample([0.5, 0.0, 0.0]), [5.0, 0.0, 0.0]);
     }
 

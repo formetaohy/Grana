@@ -10,6 +10,7 @@ mod hcs;
 mod identity;
 mod image;
 mod label;
+mod matrix;
 mod metadata;
 mod outline;
 mod parallel;

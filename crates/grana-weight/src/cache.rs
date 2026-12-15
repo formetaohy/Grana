@@ -10,5 +10,5 @@ pub(crate) fn stored() -> Result<PathBuf, Error> {
 fn directory() -> Result<PathBuf, Error> {
     let base =
         grana_dir::cache().ok_or_else(|| Error::storage("the system holds no cache directory"))?;
-    Ok(base.join("models").join("micro-sam"))
+    Ok(base.join("models").join("cellpose-sam"))
 }

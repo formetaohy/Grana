@@ -1,7 +1,6 @@
 mod checkpoint;
-mod conv;
-pub(crate) mod decoder;
-mod encoder;
+pub(crate) mod encoder;
+mod head;
 
 use std::path::Path;
 
@@ -9,10 +8,11 @@ use burn::prelude::*;
 
 use crate::Result;
 use crate::error::Error;
+use encoder::SIDE;
 
 pub(crate) struct Model {
     encoder: encoder::Encoder,
-    decoder: decoder::Decoder,
+    head: head::Head,
     device: Device,
     weights: u64,
 }
@@ -28,12 +28,12 @@ impl Model {
                     let checkpoint = checkpoint::Checkpoint::open(&path)?;
                     let weights = checkpoint.bytes();
                     let encoder = encoder::Encoder::load(&checkpoint, &device)?;
-                    let decoder = decoder::Decoder::load(&checkpoint, &device)?;
-                    Ok((encoder, decoder, weights))
+                    let head = head::Head::load(&checkpoint, &device)?;
+                    Ok((encoder, head, weights))
                 },
             )
         }));
-        let (encoder, decoder, weights) = match caught {
+        let (encoder, head, weights) = match caught {
             Ok(loaded) => loaded?,
             Err(payload) => {
                 if crate::device::dead(&device) {
@@ -52,7 +52,7 @@ impl Model {
         }
         Ok(Self {
             encoder,
-            decoder,
+            head,
             device,
             weights,
         })
@@ -66,17 +66,91 @@ impl Model {
         self.weights
     }
 
-    pub(crate) fn encode(&self, input: Tensor<4>, queries: usize) -> Result<Tensor<4>> {
-        self.encoder.forward(input, queries)
+    pub(crate) fn forward(&self, input: Tensor<4>) -> Result<Tensor<4>> {
+        let dims = input.dims();
+        if dims[1] != 1 || dims[2] != SIDE || dims[3] != SIDE {
+            return Err(Error::inference(format!(
+                "the segmentation model reads one channel of {SIDE}x{SIDE} tiles, found {dims:?}"
+            )));
+        }
+        Ok(self.head.forward(self.encoder.forward(input)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_f32(path: &str) -> Vec<f32> {
+        let bytes = std::fs::read(path).expect("the reference input reads");
+        assert_eq!(&bytes[0..6], b"\x93NUMPY");
+        let (header, offset) = if bytes[6] >= 2 {
+            let length = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+            (
+                String::from_utf8_lossy(&bytes[12..12 + length]).into_owned(),
+                12 + length,
+            )
+        } else {
+            let length = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
+            (
+                String::from_utf8_lossy(&bytes[10..10 + length]).into_owned(),
+                10 + length,
+            )
+        };
+        assert!(
+            header.contains("'<f4'") || header.contains("\"<f4\""),
+            "{header}"
+        );
+        assert!(!header.contains("True"), "{header}");
+        bytes[offset..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| f32::from_le_bytes(*word))
+            .collect()
     }
 
-    pub(crate) fn decode(
-        &self,
-        features: &dyn Fn(std::ops::Range<usize>) -> Result<Tensor<5>>,
-        depth: usize,
-        splits: usize,
-        emit: &mut dyn FnMut(usize, Tensor<5>) -> Result<()>,
-    ) -> Result<()> {
-        self.decoder.decode(features, depth, splits, emit)
+    #[test]
+    fn cpsam_forward_matches_the_upstream_output() {
+        let (Some(weights), Some(input), Some(reference)) = (
+            std::env::var_os("GRANA_CPSAM_WEIGHTS"),
+            std::env::var_os("GRANA_CPSAM_INPUT"),
+            std::env::var_os("GRANA_CPSAM_REFERENCE"),
+        ) else {
+            return;
+        };
+        let weights = Path::new(&weights);
+        let values = read_f32(input.to_str().expect("a utf8 path"));
+        assert_eq!(values.len(), SIDE * SIDE);
+        let expected = read_f32(reference.to_str().expect("a utf8 path"));
+        assert_eq!(expected.len(), 3 * SIDE * SIDE);
+        let model = Model::open(weights).expect("the pinned weights open");
+        let device = model.device().clone();
+        let tensor = Tensor::<4>::from_data(
+            burn::tensor::TensorData::new(values, vec![1, 1, SIDE, SIDE]),
+            &device,
+        );
+        let output = model.forward(tensor).expect("the model runs");
+        let produced = output
+            .try_into_vec_as::<f32>()
+            .expect("the model output reads back");
+        assert_eq!(produced.len(), expected.len());
+        let mut worst = 0f32;
+        let (mut dot, mut left, mut right) = (0f64, 0f64, 0f64);
+        for (held, want) in produced.iter().zip(&expected) {
+            worst = worst.max((held - want).abs());
+            dot += f64::from(*held) * f64::from(*want);
+            left += f64::from(*held).powi(2);
+            right += f64::from(*want).powi(2);
+        }
+        let cosine = dot / (left.sqrt() * right.sqrt());
+        assert!(
+            cosine > 0.9995,
+            "the Burn forward tracks the upstream output: cosine {cosine}, worst {worst}"
+        );
+        assert!(
+            worst < 0.1,
+            "the Burn forward tracks the upstream output per value: cosine {cosine}, worst {worst}"
+        );
     }
 }

@@ -2,8 +2,9 @@ use grana_volume::Calibration;
 use serde_json::{Map, Value};
 
 use crate::zarr::Error;
+use crate::zarr::root::Root;
 use crate::zarr::schema::Schema;
-use crate::zarr::transform::{self, Affine};
+use crate::zarr::transform::{self, Affine, Matrices};
 
 const DEPENDENCE_TOLERANCE: f64 = 1.0e-9;
 
@@ -152,7 +153,14 @@ impl System {
     }
 }
 
-pub(crate) fn parse(path: &str, attributes: &Map<String, Value>) -> Result<Metadata, Error> {
+pub(crate) fn parse(
+    root: &Root,
+    group: &str,
+    attributes: &Map<String, Value>,
+) -> Result<Metadata, Error> {
+    let tag = root.tag(group);
+    let path = tag.as_str();
+    let matrices = crate::zarr::matrix::Source::new(root, group);
     let (version, fields) = match attributes.get("ome") {
         Some(Value::Object(ome)) => {
             let version = ome
@@ -179,16 +187,21 @@ pub(crate) fn parse(path: &str, attributes: &Map<String, Value>) -> Result<Metad
     let systems = coordinate_systems(path, multiscales)?;
     let (frame, intrinsic) = match schema {
         Schema::Named => {
-            let (frame, system) = named(path, multiscales, schema, &systems)?;
+            let (frame, system) = named(path, multiscales, schema, &systems, &matrices)?;
             (frame, Some(system))
         }
-        Schema::Direct => (direct(path, multiscales, schema)?, None),
+        Schema::Direct => (direct(path, multiscales, schema, &matrices)?, None),
     };
-    let datasets = placed(path, multiscales, &frame)?;
+    let datasets = placed(path, multiscales, &frame, &matrices)?;
     let source = match &intrinsic {
         Some(system) => Intrinsic {
             name: Some(system.name.clone()),
-            datasets: placed(path, multiscales, &intrinsic_frame(schema, system))?,
+            datasets: placed(
+                path,
+                multiscales,
+                &intrinsic_frame(schema, system),
+                &matrices,
+            )?,
         },
         None => Intrinsic {
             name: None,
@@ -370,10 +383,20 @@ struct Frame {
     field: Option<FieldTransform>,
 }
 
-fn direct(path: &str, multiscale: &Value, schema: Schema) -> Result<Frame, Error> {
+fn direct(
+    path: &str,
+    multiscale: &Value,
+    schema: Schema,
+    matrices: &dyn Matrices,
+) -> Result<Frame, Error> {
     let axes = axes_of(path, multiscale.get("axes"))?;
     let declared = multiscale.get("coordinateTransformations").is_some();
-    let (global, field) = global_of(path, multiscale.get("coordinateTransformations"), &axes)?;
+    let (global, field) = global_of(
+        path,
+        multiscale.get("coordinateTransformations"),
+        &axes,
+        matrices,
+    )?;
     Ok(Frame {
         schema,
         source: axes.clone(),
@@ -389,6 +412,7 @@ fn global_of(
     path: &str,
     value: Option<&Value>,
     axes: &[Axis],
+    matrices: &dyn Matrices,
 ) -> Result<(Affine, Option<FieldTransform>), Error> {
     let dimensions = axes.len();
     let Some(value) = value else {
@@ -419,7 +443,8 @@ fn global_of(
                 });
             }
         }
-        let (before, step, after) = transform::extract(path, entry, dimensions, dimensions)?;
+        let (before, step, after) =
+            transform::extract(path, entry, dimensions, dimensions, matrices)?;
         let composed = after
             .composite(&before)
             .map_err(|error| metadata_error(path, error))?;
@@ -453,6 +478,7 @@ fn named(
     multiscale: &Value,
     schema: Schema,
     systems: &[System],
+    matrices: &dyn Matrices,
 ) -> Result<(Frame, System), Error> {
     let intrinsic = entries(path, multiscale)?
         .first()
@@ -479,7 +505,7 @@ fn named(
                 format!("the coordinate system `{intrinsic}` is not declared"),
             )
         })?;
-    let (global, target, shown, field) = display(path, multiscale, systems, &intrinsic)?;
+    let (global, target, shown, field) = display(path, multiscale, systems, &intrinsic, matrices)?;
     Ok((
         Frame {
             schema,
@@ -506,7 +532,12 @@ fn intrinsic_frame(schema: Schema, system: &System) -> Frame {
     }
 }
 
-fn placed(path: &str, multiscale: &Value, frame: &Frame) -> Result<Vec<Dataset>, Error> {
+fn placed(
+    path: &str,
+    multiscale: &Value,
+    frame: &Frame,
+    matrices: &dyn Matrices,
+) -> Result<Vec<Dataset>, Error> {
     let named = frame.schema == Schema::Named;
     entries(path, multiscale)?
         .iter()
@@ -515,7 +546,7 @@ fn placed(path: &str, multiscale: &Value, frame: &Frame) -> Result<Vec<Dataset>,
             let dimensions = frame.source.len();
             let declared = entry.get("coordinateTransformations");
             let local = match declared {
-                Some(value) => transforms(path, value, dimensions, dimensions)?,
+                Some(value) => transforms(path, value, dimensions, dimensions, matrices)?,
                 None if named => {
                     return Err(metadata_error(
                         path,
@@ -648,11 +679,26 @@ fn compose(placement: Placement<'_>) -> Result<Dataset, Error> {
     }
     let fallback_scale = |dimensions: usize| {
         (0..dimensions)
-            .map(|axis| total.linear(axis, axis))
+            .map(|axis| {
+                if axis < total.rows() && axis < total.columns() {
+                    total.linear(axis, axis)
+                } else {
+                    1.0
+                }
+            })
             .collect::<Vec<f64>>()
     };
-    let fallback_translation =
-        |dimensions: usize| (0..dimensions).map(|axis| total.offset(axis)).collect();
+    let fallback_translation = |dimensions: usize| {
+        (0..dimensions)
+            .map(|axis| {
+                if axis < total.rows() {
+                    total.offset(axis)
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    };
     let (scale, translation) = match entry {
         Some(entry) => components(
             path,
@@ -825,19 +871,25 @@ fn path_of<'a>(path: &str, entry: &'a Value) -> Result<&'a str, Error> {
         .ok_or_else(|| metadata_error(path, "a dataset names no array path"))
 }
 
-fn transforms(path: &str, value: &Value, input: usize, output: usize) -> Result<Affine, Error> {
+fn transforms(
+    path: &str,
+    value: &Value,
+    input: usize,
+    output: usize,
+    matrices: &dyn Matrices,
+) -> Result<Affine, Error> {
     match value {
         Value::Array(transforms) => {
             let mut total = Affine::identity(input);
             for entry in transforms {
-                let inner = transform::parse(path, entry, input, output)?;
+                let inner = transform::parse(path, entry, input, output, matrices)?;
                 total = inner
                     .composite(&total)
                     .map_err(|error| metadata_error(path, error))?;
             }
             Ok(total)
         }
-        Value::Object(_) => transform::parse(path, value, input, output),
+        Value::Object(_) => transform::parse(path, value, input, output, matrices),
         _ => Err(metadata_error(
             path,
             "a coordinate transformation is not a json object or array",
@@ -850,6 +902,7 @@ fn display(
     multiscale: &Value,
     systems: &[System],
     intrinsic: &str,
+    matrices: &dyn Matrices,
 ) -> Result<(Affine, System, bool, Option<FieldTransform>), Error> {
     let source = systems
         .iter()
@@ -896,8 +949,15 @@ fn display(
             continue;
         }
         if transform::contains_field(transform) {
-            let (affine, target, spec) =
-                field_display(path, transform, systems, intrinsic, input_name, output_name)?;
+            let (affine, target, spec) = field_display(
+                path,
+                transform,
+                systems,
+                intrinsic,
+                input_name,
+                output_name,
+                matrices,
+            )?;
             chosen = Some((affine, target));
             field = Some(spec);
             continue;
@@ -929,7 +989,13 @@ fn display(
         } else {
             (source.axes.len(), target.axes.len())
         };
-        let affine = transform::parse(path, transform, input_dimensions, output_dimensions)?;
+        let affine = transform::parse(
+            path,
+            transform,
+            input_dimensions,
+            output_dimensions,
+            matrices,
+        )?;
         let affine = if invert {
             affine.inverse().map_err(|error| Error::Unsupported {
                 path: path.to_string(),
@@ -953,6 +1019,7 @@ fn field_display(
     intrinsic: &str,
     input_name: &str,
     output_name: &str,
+    matrices: &dyn Matrices,
 ) -> Result<(Affine, System, FieldTransform), Error> {
     let unsupported = |detail: String| Error::Unsupported {
         path: path.to_string(),
@@ -996,6 +1063,7 @@ fn field_display(
                 side,
                 shown_system.axes.len(),
                 intrinsic_system.axes.len(),
+                matrices,
             )?;
             let step = step.expect("a bijection side carrying a field extracts its step");
             let composed = after
@@ -1022,6 +1090,7 @@ fn field_display(
         transform,
         input_system.axes.len(),
         output_system.axes.len(),
+        matrices,
     )?;
     let step = step.expect("a transform carrying a field extracts its step");
     let composed = after

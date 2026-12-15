@@ -244,7 +244,7 @@ impl GroupImage {
         footprint: Footprint,
     ) -> Result<Self, Error> {
         let tag = root.tag(group);
-        let metadata = metadata::parse(&tag, &attributes)?;
+        let metadata = metadata::parse(root, group, &attributes)?;
         let datasets = match footprint {
             Footprint::Display => &metadata.datasets,
             Footprint::Source => &metadata.source.datasets,
@@ -365,7 +365,7 @@ impl GroupImage {
                     },
                     other => other,
                 })?,
-            (Footprint::Source, Some(_)) => {
+            (Footprint::Source, Some(_)) if metadata.source.name.is_none() => {
                 return Err(Error::Unsupported {
                     path: origin.clone(),
                     detail: "a scene member carries a displacement field, which the scene \
@@ -456,7 +456,7 @@ impl GroupImage {
             path: tag.clone(),
             detail: error.to_string(),
         })?;
-        let metadata = metadata::parse(&tag, opened.attributes())?;
+        let metadata = metadata::parse(root, group, opened.attributes())?;
         let dataset = metadata
             .datasets
             .first()

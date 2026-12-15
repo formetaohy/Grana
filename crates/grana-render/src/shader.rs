@@ -125,3 +125,28 @@ pub(crate) fn module(device: &Device, label: &str, parts: &[Part]) -> ShaderModu
         source: ShaderSource::Wgsl(assemble(parts).into()),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn validate(parts: &[Part<'_>], entry: &str) {
+        let source = assemble(parts);
+        let module = wgpu::naga::front::wgsl::parse_str(&source).expect("the shader parses");
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("the shader validates");
+        assert!(
+            module.entry_points.iter().any(|point| point.name == entry),
+            "the shader exposes {entry}"
+        );
+    }
+
+    #[test]
+    fn the_temporal_resolve_shader_parses_and_validates() {
+        validate(&[Part::Scene, Part::Fragment(TEMPORAL)], "cs_main");
+    }
+}

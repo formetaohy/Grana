@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::zarr::Error;
 use crate::zarr::image::GroupImage;
 use crate::zarr::metadata::{self, Axis};
-use crate::zarr::transform::{self, Affine};
+use crate::zarr::transform::{self, Affine, Matrices};
 
 use super::grid::{EPSILON, basis_matrix, determinant, invert, metadata_error};
 
@@ -142,6 +142,7 @@ pub(super) fn links(
     transforms: &[Value],
     endpoints: &[Endpoint],
     nodes: &[Node],
+    matrices: &dyn Matrices,
 ) -> Result<Vec<Link>, Error> {
     let mut links = Vec::with_capacity(transforms.len());
     for (transform, pair) in transforms.iter().zip(endpoints.chunks(2)) {
@@ -162,6 +163,7 @@ pub(super) fn links(
             transform,
             nodes[from].axes.len(),
             nodes[to].axes.len(),
+            matrices,
         )?;
         let inverse = if affine.rows() == affine.columns() {
             Some(affine.inverse().map_err(|detail| {

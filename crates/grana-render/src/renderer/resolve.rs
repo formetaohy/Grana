@@ -11,6 +11,7 @@ pub(super) struct Accumulate<'a> {
     pub(super) target: &'a mut FrameTarget,
     pub(super) region: [u32; 4],
     pub(super) valid: bool,
+    pub(super) dirty: Option<(&'a [u32], [u32; 2])>,
 }
 
 pub(super) struct Present<'a> {
@@ -37,8 +38,13 @@ pub(super) fn accumulate(stage: Accumulate<'_>) {
         target,
         region,
         valid,
+        dirty,
     } = stage;
-    temporal_pass.write(transfer, encoder, temporal::State { valid });
+    let history = target
+        .temporal
+        .as_ref()
+        .expect("an accumulating frame holds its history");
+    temporal_pass.write(transfer, encoder, history, temporal::State { valid, dirty });
     let group = target.temporal_bind(device, temporal_pass);
     temporal_pass.encode(encoder, [scene, &group], region);
 }

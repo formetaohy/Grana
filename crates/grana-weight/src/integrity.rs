@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use grana_sync::{Cancel, Mutex};
-use xxhash_rust::xxh3::Xxh3;
+use sha2::{Digest, Sha256};
 
 use crate::Error;
 use crate::model::Asset;
@@ -23,7 +23,7 @@ fn verified() -> &'static Mutex<HashMap<PathBuf, Held>> {
 }
 
 fn sidecar(path: &Path) -> PathBuf {
-    path.with_extension("xxh128")
+    path.with_extension("sha256")
 }
 
 pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &Cancel) -> Result<bool, Error> {
@@ -36,7 +36,7 @@ pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &Cancel) -> Result<boo
     };
     let length = metadata.len();
     if length != asset.length {
-        return Ok(false);
+        return stored(path, &metadata, cancel);
     }
     let recorded = recorded(path)?;
     if recorded.as_deref() == Some(asset.checksum)
@@ -54,7 +54,31 @@ pub(crate) fn checked(asset: &Asset, path: &Path, cancel: &Cancel) -> Result<boo
     if digest != asset.checksum {
         return Ok(false);
     }
+    let digest = crate::archive::normalize(path, &digest)?;
     record_digest(path, &digest)?;
+    Ok(true)
+}
+
+fn stored(path: &Path, metadata: &std::fs::Metadata, cancel: &Cancel) -> Result<bool, Error> {
+    let Some(recorded) = recorded(path)? else {
+        return Ok(false);
+    };
+    if verified()
+        .lock_or_reset(|held| held.clear())
+        .get(path)
+        .is_some_and(|held| {
+            held.stamp == grana_file::Stamp::of(path, metadata) && held.digest == recorded
+        })
+    {
+        return Ok(true);
+    }
+    let digest = digest(path, cancel)?;
+    if digest != recorded {
+        return Ok(false);
+    }
+    if let Some(held) = stamp(path) {
+        remember(path, &digest, held);
+    }
     Ok(true)
 }
 
@@ -96,10 +120,10 @@ fn recorded(path: &Path) -> Result<Option<String>, Error> {
     }
 }
 
-fn digest(path: &Path, cancel: &Cancel) -> Result<String, Error> {
+pub(crate) fn digest(path: &Path, cancel: &Cancel) -> Result<String, Error> {
     let mut file = File::open(path)
         .map_err(|error| Error::storage(format!("`{}`: {error}", path.display())))?;
-    let mut hasher = Xxh3::new();
+    let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; BUFFER];
     loop {
         if cancel.cancelled() {
@@ -113,5 +137,80 @@ fn digest(path: &Path, cancel: &Cancel) -> Result<String, Error> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:032x}", hasher.digest128()))
+    Ok(hex(&hasher.finalize().into()))
+}
+
+pub(crate) fn hex(digest: &[u8; 32]) -> String {
+    let mut text = String::with_capacity(64);
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn fixture(name: &str, bytes: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "grana-weight-integrity-{name}-{}",
+            std::process::id()
+        ));
+        let mut file = File::create(&path).expect("the fixture is created");
+        file.write_all(bytes).expect("the fixture bytes write");
+        path
+    }
+
+    fn asset(length: u64) -> Asset {
+        Asset {
+            url: "",
+            length,
+            checksum: "pinned-elsewhere",
+        }
+    }
+
+    #[test]
+    fn a_normalized_file_is_accepted_against_its_recorded_digest() {
+        let path = fixture("stored.bin", b"normalized weights");
+        let digest = digest(&path, &Cancel::new()).expect("the fixture digest computes");
+        record_digest(&path, &digest).expect("the fixture digest records");
+        assert!(
+            checked(&asset(u64::MAX), &path, &Cancel::new()).expect("the stored file checks"),
+            "a normalized file whose digest matches its record is accepted"
+        );
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(sidecar(&path));
+    }
+
+    #[test]
+    fn a_tampered_normalized_file_is_refused() {
+        let path = fixture("tampered.bin", b"normalized weights");
+        let digest = digest(&path, &Cancel::new()).expect("the fixture digest computes");
+        record_digest(&path, &digest).expect("the fixture digest records");
+        let mut file = File::create(&path).expect("the fixture is rewritten");
+        file.write_all(b"forged weights, longer")
+            .expect("the forged bytes write");
+        drop(file);
+        assert!(
+            !checked(&asset(u64::MAX), &path, &Cancel::new()).expect("the stored file checks"),
+            "a normalized file past its recorded digest is refused"
+        );
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(sidecar(&path));
+    }
+
+    #[test]
+    fn a_normalized_file_without_a_record_is_refused() {
+        let path = fixture("unrecorded.bin", b"normalized weights");
+        let _ = fs::remove_file(sidecar(&path));
+        assert!(
+            !checked(&asset(u64::MAX), &path, &Cancel::new()).expect("the stored file checks"),
+            "a normalized file with no recorded digest is refused"
+        );
+        let _ = fs::remove_file(&path);
+    }
 }

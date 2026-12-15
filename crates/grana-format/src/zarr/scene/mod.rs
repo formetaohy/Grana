@@ -58,7 +58,8 @@ impl Scene {
             images.push(GroupImage::open_member(&root, member)?);
         }
         let nodes = nodes(&systems, &groups, &images);
-        let resolved = links(&tag, transforms, &endpoints, &nodes)?;
+        let matrices = crate::zarr::matrix::Source::new(&root, group);
+        let resolved = links(&tag, transforms, &endpoints, &nodes, &matrices)?;
         let reference = reference(&images)?;
         let display = display(&systems, &nodes, &groups, &images, reference)?;
         let mut members = Vec::with_capacity(groups.len());

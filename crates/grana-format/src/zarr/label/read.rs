@@ -300,11 +300,12 @@ fn image(
         path: origin.clone(),
         detail: error.to_string(),
     })?;
-    let metadata =
-        metadata::parse(&origin, group.attributes()).map_err(|error| Error::Metadata {
+    let metadata = metadata::parse(root, &group_path, group.attributes()).map_err(|error| {
+        Error::Metadata {
             path: origin.clone(),
             detail: error.to_string(),
-        })?;
+        }
+    })?;
     let mut frames = None;
     let mut levels = Vec::with_capacity(metadata.datasets.len());
     for dataset in metadata.datasets.iter() {

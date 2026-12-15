@@ -4,6 +4,9 @@ use grana_volume::Stretch;
 use serde::{Deserialize, Serialize};
 
 const LIMIT: f32 = 1_048_576.0;
+const SINC_TAPS: [i64; 6] = [-2, -1, 0, 1, 2, 3];
+const SINC_RADIUS: f32 = 3.0;
+const SINC_BOUND: f32 = 4.0;
 const DIGEST: u64 = 0xcbf2_9ce4_8422_2325;
 const DIGEST_PRIME: u64 = 0x0000_0100_0000_01b3;
 
@@ -15,6 +18,8 @@ pub enum Interpolation {
     Nearest,
     #[serde(rename = "bspline-cubic")]
     CubicBspline,
+    #[serde(rename = "windowed-sinc")]
+    WindowedSinc,
 }
 
 impl Interpolation {
@@ -23,6 +28,7 @@ impl Interpolation {
             Self::Linear => 0,
             Self::Nearest => 1,
             Self::CubicBspline => 2,
+            Self::WindowedSinc => 3,
         }
     }
 
@@ -31,6 +37,7 @@ impl Interpolation {
             0 => Some(Self::Linear),
             1 => Some(Self::Nearest),
             2 => Some(Self::CubicBspline),
+            3 => Some(Self::WindowedSinc),
             _ => None,
         }
     }
@@ -188,6 +195,36 @@ impl Grid {
             }
             return sum;
         }
+        if self.interpolation == Interpolation::WindowedSinc {
+            let taps = [0, 1, 2].map(|axis| {
+                let base = local[axis].floor() as i64;
+                let weights = SINC_TAPS.map(|tap| lanczos(local[axis] - (base + tap) as f32));
+                (base, weights)
+            });
+            let norm = taps
+                .iter()
+                .map(|(_, weights)| weights.iter().sum::<f32>())
+                .product::<f32>();
+            let mut sum = [0.0f32; 3];
+            for corner in 0..216usize {
+                let mut factor = 1.0f32;
+                let mut index = [0u32; 3];
+                for axis in 0..3 {
+                    let tap = (corner / 6usize.pow(axis as u32)) % 6;
+                    factor *= taps[axis].1[tap];
+                    index[axis] = mirrored(taps[axis].0 + SINC_TAPS[tap], self.dims[axis]);
+                }
+                if factor == 0.0 {
+                    continue;
+                }
+                let value = self.values
+                    [(index[0] + self.dims[0] * (index[1] + self.dims[1] * index[2])) as usize];
+                for (slot, component) in sum.iter_mut().zip(value) {
+                    *slot += component * factor;
+                }
+            }
+            return sum.map(|value| value / norm);
+        }
         let low = local.map(|value| value.floor() as u32);
         let high = [0, 1, 2].map(|axis| (low[axis] + 1).min(self.dims[axis] - 1));
         let weight = [0, 1, 2].map(|axis| local[axis] - low[axis] as f32);
@@ -227,13 +264,20 @@ impl Grid {
                 .coefficients
                 .as_ref()
                 .expect("a cubic grid carries its prefiltered coefficients"),
-            Interpolation::Linear | Interpolation::Nearest => &self.values,
+            Interpolation::Linear | Interpolation::Nearest | Interpolation::WindowedSinc => {
+                &self.values
+            }
         };
-        values
+        let peak = values
             .iter()
             .flatten()
             .map(|value| value.abs())
-            .fold(0.0, f32::max)
+            .fold(0.0, f32::max);
+        if self.interpolation == Interpolation::WindowedSinc {
+            peak * SINC_BOUND
+        } else {
+            peak
+        }
     }
 
     pub fn translation(&self) -> [f32; 3] {
@@ -326,6 +370,18 @@ impl PartialEq for Grid {
             && self.values == other.values
             && self.interpolation == other.interpolation
     }
+}
+
+fn lanczos(distance: f32) -> f32 {
+    if distance.abs() >= SINC_RADIUS {
+        return 0.0;
+    }
+    if distance == 0.0 {
+        return 1.0;
+    }
+    let scaled = std::f32::consts::PI * distance;
+    let reduced = scaled / SINC_RADIUS;
+    (scaled.sin() / scaled) * (reduced.sin() / reduced)
 }
 
 fn mirrored(index: i64, extent: u32) -> u32 {
@@ -450,7 +506,11 @@ mod tests {
             Interpolation::from_code(2),
             Some(Interpolation::CubicBspline)
         );
-        assert_eq!(Interpolation::from_code(3), None);
+        assert_eq!(
+            Interpolation::from_code(3),
+            Some(Interpolation::WindowedSinc)
+        );
+        assert_eq!(Interpolation::from_code(4), None);
     }
 
     fn dense_bspline(samples: &[f64], at: f64) -> f64 {
@@ -552,6 +612,103 @@ mod tests {
             .interpolated(Interpolation::CubicBspline);
         assert!(grid.magnitude() > 1.0, "coefficients outgrow the nodes");
         for step in 0..=400 {
+            let at = step as f32 / 100.0;
+            let read = grid.sample([at, 0.0, 0.0])[0].abs();
+            assert!(
+                read <= grid.magnitude(),
+                "sample {read} at {at} escapes the bound {}",
+                grid.magnitude()
+            );
+        }
+    }
+
+    fn dense_sinc(samples: &[f64], at: f64) -> f64 {
+        let kernel = |distance: f64| {
+            if distance.abs() >= 3.0 {
+                0.0
+            } else if distance == 0.0 {
+                1.0
+            } else {
+                let scaled = std::f64::consts::PI * distance;
+                let reduced = scaled / 3.0;
+                (scaled.sin() / scaled) * (reduced.sin() / reduced)
+            }
+        };
+        let mut total = 0.0f64;
+        let mut norm = 0.0f64;
+        for (index, value) in samples.iter().enumerate() {
+            let weight = kernel(at - index as f64);
+            total += weight * value;
+            norm += weight;
+        }
+        total / norm
+    }
+
+    #[test]
+    fn a_windowed_sinc_grid_passes_through_its_nodes() {
+        let samples = [0.0f32, 2.0, -1.0, 5.0, 3.0, -2.0, 4.0, 1.0];
+        let values: Vec<[f32; 3]> = samples.iter().map(|value| [*value, 0.0, 0.0]).collect();
+        let grid = Grid::new([8, 1, 1], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], values)
+            .interpolated(Interpolation::WindowedSinc);
+        for (index, value) in samples.iter().enumerate() {
+            let read = grid.sample([index as f32, 0.0, 0.0]);
+            assert!(
+                (read[0] - value).abs() < 1.0e-4,
+                "node {index} reads {} instead of {value}",
+                read[0]
+            );
+        }
+        for at in [3.25f32, 3.5, 3.75, 4.3] {
+            let expected = dense_sinc(
+                &samples
+                    .iter()
+                    .map(|value| f64::from(*value))
+                    .collect::<Vec<_>>(),
+                f64::from(at),
+            );
+            let read = grid.sample([at, 0.0, 0.0])[0];
+            assert!(
+                (f64::from(read) - expected).abs() < 1.0e-4,
+                "position {at} reads {read} instead of {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_windowed_sinc_grid_reproduces_a_constant_field() {
+        let grid = Grid::new(
+            [4, 3, 2],
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            vec![[7.0, -3.0, 2.0]; 24],
+        )
+        .interpolated(Interpolation::WindowedSinc);
+        for z in [0.0f32, 0.37, 1.0] {
+            for y in [0.0f32, 1.61, 2.0] {
+                for x in [0.0f32, 0.83, 3.0] {
+                    let read = grid.sample([x, y, z]);
+                    for (held, wanted) in read.iter().zip([7.0, -3.0, 2.0]) {
+                        assert!(
+                            (held - wanted).abs() < 1.0e-4,
+                            "a constant field reads {read:?} at {x},{y},{z}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_windowed_sinc_magnitude_bounds_every_sampled_value() {
+        let samples = [1.0f32, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0];
+        let values: Vec<[f32; 3]> = samples.iter().map(|value| [*value, 0.0, 0.0]).collect();
+        let grid = Grid::new([8, 1, 1], [0.0; 3], [1.0; 3], values)
+            .interpolated(Interpolation::WindowedSinc);
+        assert!(
+            grid.magnitude() > 1.0,
+            "the sinc kernel can overshoot its nodes"
+        );
+        for step in 0..=700 {
             let at = step as f32 / 100.0;
             let read = grid.sample([at, 0.0, 0.0])[0].abs();
             assert!(

@@ -20,5 +20,9 @@ grana-sync = { workspace = true }
 thiserror = { workspace = true }
 rustfft = { workspace = true }
 
+[dev-dependencies]
+grana-synth = { workspace = true }
+grana-store = { workspace = true }
+
 [lints]
 workspace = true

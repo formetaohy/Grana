@@ -1,9 +1,21 @@
-const LOWER: f64 = 2.0;
-const UPPER: f64 = 98.0;
+const LOWER: f64 = 1.0;
+const UPPER: f64 = 99.0;
 const EPSILON: f32 = 1.0e-7;
+const SAMPLE_LIMIT: usize = 1_000_000;
 
-pub(crate) fn plane(values: &[f32]) -> Vec<f32> {
-    let (low, high) = percentiles(values);
+pub(crate) fn stack(planes: &[Vec<f32>]) -> Vec<Vec<f32>> {
+    let borrowed = planes
+        .iter()
+        .map(|plane| plane.as_slice())
+        .collect::<Vec<_>>();
+    let (low, high) = percentiles(&borrowed);
+    planes
+        .iter()
+        .map(|plane| stretch(plane, low, high))
+        .collect()
+}
+
+fn stretch(values: &[f32], low: f32, high: f32) -> Vec<f32> {
     let span = high - low + EPSILON;
     values
         .iter()
@@ -11,13 +23,15 @@ pub(crate) fn plane(values: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-fn percentiles(values: &[f32]) -> (f32, f32) {
-    assert!(
-        !values.is_empty(),
-        "a normalized plane holds at least one value"
-    );
-    let mut work = values.to_vec();
-    (quantile(&mut work, LOWER), quantile(&mut work, UPPER))
+fn percentiles(planes: &[&[f32]]) -> (f32, f32) {
+    let total: usize = planes.iter().map(|plane| plane.len()).sum();
+    assert!(total > 0, "a normalized plane holds at least one value");
+    let stride = (total / SAMPLE_LIMIT).max(1);
+    let mut sample = Vec::with_capacity(total.div_ceil(stride));
+    for plane in planes {
+        sample.extend(plane.iter().step_by(stride).copied());
+    }
+    (quantile(&mut sample, LOWER), quantile(&mut sample, UPPER))
 }
 
 fn quantile(work: &mut [f32], percent: f64) -> f32 {
