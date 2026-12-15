@@ -172,6 +172,7 @@ pub struct TableRequest {
     tracks: Option<TrackSet>,
     frame_interval: f32,
     classifier: Option<grana_measure::Classifier>,
+    external: Vec<crate::ExternalColumn>,
     grouping: Grouping,
     coloc: Option<Arc<ObjectColoc>>,
     basis: Option<Arc<Table>>,
@@ -265,6 +266,7 @@ impl TableRequest {
             tracks: set.tracks().map(|layer| layer.set().clone()),
             frame_interval: scene.dataset.frame_interval(),
             classifier: set.classifier().cloned(),
+            external: set.external_columns().to_vec(),
             grouping: set.grouping().clone(),
             coloc: set.shared_object_coloc(),
             basis: None,
@@ -299,6 +301,7 @@ impl TableRequest {
             tracks,
             frame_interval,
             classifier,
+            external,
             grouping,
             coloc,
             basis,
@@ -372,6 +375,28 @@ impl TableRequest {
                     ),
                 };
                 table = table.with_column(column, values);
+            }
+        }
+        if group == Group::Object {
+            for column in &external {
+                if table.column(column.key()).is_some() {
+                    continue;
+                }
+                let mut values = vec![Measured::ABSENT; table.rows()];
+                source.visit_all(&mut |frame: Frame<'_>| {
+                    for object in 0..frame.objects().count() {
+                        let id = frame.objects().id(object);
+                        if let Some(value) = column.value(id)
+                            && let Some(row) = table.row_of_object(frame.time(), object)
+                        {
+                            values[row as usize] = Measured::new(value, 1);
+                        }
+                    }
+                });
+                table = table.with_column(
+                    Column::new(column.label(), column.key(), column.unit(), 3),
+                    values,
+                );
             }
         }
         let plugin_values = match &plugin {

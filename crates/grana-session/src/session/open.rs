@@ -501,6 +501,7 @@ impl Session {
         self.panes.clear();
         self.history.clear();
         self.label_images.clear();
+        self.tables = grana_image::Tables::empty();
         self.fingerprint = None;
         self.fingerprint_pending = false;
         self.fingerprint_failed = false;
@@ -680,6 +681,10 @@ impl Session {
         if imports {
             self.import_scene(opened.imports, &file);
         }
+        self.tables = opened.tables;
+        if imports && !self.tables.is_empty() {
+            self.import_tables(&file);
+        }
         self.remember_open(current.as_ref(), &name, selected);
         match fingerprint {
             Some(full) => {
@@ -714,6 +719,13 @@ impl Session {
             )));
         }
         if let Some(detail) = opened.imports_error {
+            self.notices.say(Message::error(Notice::context(
+                What::Reading,
+                self.dataset_name(),
+                Notice::fault(detail),
+            )));
+        }
+        if let Some(detail) = opened.tables_error {
             self.notices.say(Message::error(Notice::context(
                 What::Reading,
                 self.dataset_name(),

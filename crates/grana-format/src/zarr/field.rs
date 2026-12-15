@@ -223,7 +223,39 @@ pub(crate) fn load(root: &Root, group: &str, spec: &FieldTransform) -> Result<Wa
             "the displacement field declares no vector axis",
         ));
     };
-    if shape[component_axis] as usize != spec.output_axes.len() {
+    if axes[component_axis].discrete() != Some(true) {
+        return Err(unsupported(
+            &field_tag,
+            "the displacement field vector axis is not discrete",
+        ));
+    }
+    for (position, axis) in axes.iter().enumerate() {
+        if axis.kind() == AxisKind::Space && position < component_axis {
+            return Err(unsupported(
+                &field_tag,
+                "the displacement field vector axis follows a spatial axis",
+            ));
+        }
+        if axis.kind() == AxisKind::Time && position > component_axis {
+            return Err(unsupported(
+                &field_tag,
+                "the displacement field vector axis precedes the time axis",
+            ));
+        }
+    }
+    let expected = match spec.kind {
+        FieldKind::Displacements => {
+            if spec.input_axes.len() != spec.output_axes.len() {
+                return Err(unsupported(
+                    &field_tag,
+                    "a displacement field joins coordinate systems of different dimensions",
+                ));
+            }
+            spec.input_axes.len()
+        }
+        FieldKind::Coordinates => spec.output_axes.len(),
+    };
+    if shape[component_axis] as usize != expected {
         return Err(unsupported(
             &field_tag,
             "the displacement field vectors do not cover the output axes",

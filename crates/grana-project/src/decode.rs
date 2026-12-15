@@ -7,7 +7,7 @@ use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
 use grana_measure::{
     Aggregate, ChildField, ChildMetric, ClassifierState, Filter, Group, Grouping, MeasureView,
-    Measurement, Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement,
+    Measurement, Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement, Unit,
 };
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
@@ -27,12 +27,12 @@ use grana_profile::{Line, Profile, Sample, SampleContext};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
-    DerivedSpec, Drift, Drifts, FilterRange, ItemState, LabelExport, LassoPath, LinearSpec,
-    LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor, ObjectFrame,
-    ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Provenance, RatioSpec, Recipe,
-    Registration, RelationState, RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState,
-    SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor,
-    TrackEdit, TrackStyle, Visibility,
+    DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange, ItemState, LabelExport, LassoPath,
+    LinearSpec, LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor,
+    ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Provenance,
+    RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState, SceneStateParts,
+    Seeds, SelectionState, SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind,
+    TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -55,6 +55,7 @@ const FAULT_SPILL: &str = "the project cannot store the geometry of a frame";
 const MAX_PROVENANCE_DEPTH: usize = 32;
 const INTERPOLATION_SCHEMA: u32 = 120;
 const WINDOWED_SINC_SCHEMA: u32 = 121;
+const SOURCES_SCHEMA: u32 = 122;
 
 impl Decode for Project {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
@@ -853,6 +854,16 @@ impl Decode for SetState {
         let curation = Arc::<Curation>::decode(reader)?;
         let document = grana_scene::Revision::from_raw(reader.u64()?);
         let visibility = Visibility::decode(reader)?;
+        let external = if reader.since(SOURCES_SCHEMA) {
+            let count = reader.count(1)?;
+            let mut held = Vec::with_capacity(reserve(count));
+            for _ in 0..count {
+                held.push(ExternalColumn::decode(reader)?);
+            }
+            held
+        } else {
+            Vec::new()
+        };
         let state = Self::new(SetStateParts {
             id,
             key,
@@ -872,6 +883,7 @@ impl Decode for SetState {
             object_color,
             track_color,
             classifier,
+            external,
             grouping,
             object_coloc,
             label_export,
@@ -889,6 +901,44 @@ impl Decode for SetState {
         validate_visibility(state.visibility(), state.frames(), state.tracks())?;
         Ok(state)
     }
+}
+
+impl Decode for ExternalColumn {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let label = reader.string()?;
+        let key = reader.string()?;
+        let unit = unit_of(reader.u8()?)?;
+        let count = reader.count(12)?;
+        let mut values = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            let id = ObjectId::new(reader.u32()?);
+            let value = reader.f64()?;
+            if !value.is_finite() {
+                return Err(FAULT_VALUE);
+            }
+            values.push((id, value));
+        }
+        Ok(ExternalColumn::new(label, key, unit, values))
+    }
+}
+
+fn unit_of(tag: u8) -> Result<Unit, &'static str> {
+    Ok(match tag {
+        0 => Unit::Count,
+        1 => Unit::Percent,
+        2 => Unit::Second,
+        3 => Unit::Micrometer,
+        4 => Unit::SquareMicrometer,
+        5 => Unit::CubicMicrometer,
+        6 => Unit::MicrometerPerSecond,
+        7 => Unit::SquareMicrometerPerSecond,
+        8 => Unit::Voxel,
+        9 => Unit::SquareVoxel,
+        10 => Unit::CubicVoxel,
+        11 => Unit::VoxelPerSecond,
+        12 => Unit::SquareVoxelPerSecond,
+        _ => return Err(FAULT_TAG),
+    })
 }
 
 impl Decode for grana_measure::Mask {
@@ -1994,8 +2044,8 @@ impl Decode for SurfaceSet {
         else {
             return Err(FAULT_SHAPE);
         };
-        match reader.u8()? {
-            0 => Ok(set),
+        let set = match reader.u8()? {
+            0 => set,
             1 => {
                 reader.step();
                 let writer = spool(reader, TOPOLOGY_LIMIT)?;
@@ -2042,7 +2092,25 @@ impl Decode for SurfaceSet {
                         _ => FAULT_SPILL,
                     })?;
                 let topology = TopologyGeometry::from_spill(&topology_store, id, probe);
-                Ok(set.with_topology(topology))
+                set.with_topology(topology)
+            }
+            _ => return Err(FAULT_TAG),
+        };
+        if !reader.since(SOURCES_SCHEMA) {
+            return Ok(set);
+        }
+        match reader.u8()? {
+            0 => Ok(set),
+            1 => {
+                let count = reader.count(size_of::<u32>())?;
+                if count != set.objects().len() {
+                    return Err(FAULT_SHAPE);
+                }
+                let mut sources = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    sources.push(reader.u32()?);
+                }
+                Ok(set.with_sources(sources))
             }
             _ => Err(FAULT_TAG),
         }
@@ -3057,6 +3125,112 @@ mod tests {
         }
         let restored = decode_warp(&bytes, 119).expect("the warp decodes");
         assert_eq!(restored.sample([0.5, 0.0, 0.0]), [5.0, 0.0, 0.0]);
+    }
+
+    fn decode_surface_set(
+        bytes: &[u8],
+        schema: u32,
+    ) -> Result<grana_object::SurfaceSet, &'static str> {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.to_vec());
+        let mut report = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            store,
+            &cancel,
+            &mut report,
+            schema,
+        );
+        grana_object::SurfaceSet::decode(&mut reader)
+    }
+
+    fn sourced_surface_set() -> grana_object::SurfaceSet {
+        use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
+        use grana_object::{
+            IntensityTable, ObjectIds, Occupancy, SurfaceMeasure, SurfaceSet, SurfaceStatistics,
+            Truncation,
+        };
+        let tetra = |offset: f32, group: u32| {
+            let corners = [
+                [offset, 0.0, 0.0],
+                [offset + 1.0, 0.0, 0.0],
+                [offset, 1.0, 0.0],
+                [offset, 0.0, 1.0],
+            ];
+            let vertices = corners
+                .iter()
+                .map(|position| MeshVertex::new(*position, [0.0, 0.0, 1.0], group))
+                .collect::<Vec<_>>();
+            let indices = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+                .iter()
+                .flat_map(|face| face.iter().map(move |slot| slot + group * 4))
+                .collect::<Vec<_>>();
+            (vertices, indices, corners)
+        };
+        let (mut vertices, mut indices, corners_a) = tetra(0.0, 0);
+        let (other, indices_b, corners_b) = tetra(3.0, 1);
+        vertices.extend(other);
+        indices.extend(indices_b);
+        let mesh = Mesh::new(vertices, indices);
+        let statistics = |corners: &[[f32; 3]]| {
+            let low = [0, 1, 2].map(|axis| {
+                corners
+                    .iter()
+                    .map(|point| point[axis])
+                    .fold(f32::INFINITY, f32::min)
+            });
+            let high = [0, 1, 2].map(|axis| {
+                corners
+                    .iter()
+                    .map(|point| point[axis])
+                    .fold(f32::NEG_INFINITY, f32::max)
+            });
+            SurfaceStatistics::new(
+                Occupancy::new(1, 1.0),
+                SurfaceMeasure::new(1.0, 1.0),
+                [low[0] + 0.25, low[1] + 0.25, low[2] + 0.25],
+                Bounds::new(low, high),
+                SurfaceShape::of(corners, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]),
+                Truncation::Complete,
+            )
+        };
+        SurfaceSet::new(
+            0,
+            ObjectIds::placeholder(2),
+            mesh,
+            vec![statistics(&corners_a), statistics(&corners_b)],
+            IntensityTable::new(1, vec![None, None]),
+        )
+        .with_sources(vec![10, 20])
+    }
+
+    #[test]
+    fn a_schema_122_surface_record_round_trips_its_sources() {
+        let held = sourced_surface_set();
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let restored = decode_surface_set(&bytes, 122).expect("the sourced set decodes");
+        assert_eq!(restored, held);
+        assert_eq!(restored.sources(), [10, 20]);
+    }
+
+    #[test]
+    fn a_schema_121_surface_record_decodes_without_sources() {
+        let held = sourced_surface_set().with_sources(Vec::new());
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let legacy = &bytes[..bytes.len() - 1];
+        let restored = decode_surface_set(legacy, 121).expect("the legacy set decodes");
+        assert!(restored.sources().is_empty());
+        assert_eq!(restored.object_count(), 2);
     }
 
     #[test]

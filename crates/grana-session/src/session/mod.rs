@@ -29,6 +29,7 @@ mod scene_import;
 mod seed;
 mod stitch;
 mod surface;
+mod table_import;
 mod tasks;
 use grana_i18n::task::Label;
 use std::cell::Cell;
@@ -197,6 +198,7 @@ pub struct Session {
     labels_failed: Vec<grana_i18n::Fault>,
     edits: Edits,
     label_images: Vec<String>,
+    tables: grana_image::Tables,
     resume: Vec<(ObjectSetId, ObjectSetId, i32)>,
     recut: Option<(ObjectSetId, SurfaceCut)>,
     capturer: Option<CaptureFactory>,
@@ -308,6 +310,7 @@ impl Session {
             labels_failed: Vec::new(),
             edits: Edits::default(),
             label_images: Vec::new(),
+            tables: grana_image::Tables::empty(),
             resume: Vec::new(),
             recut: None,
             capturer: None,

@@ -86,22 +86,27 @@ fn write_fixture_transform(root: &Path, transform: Value, coordinates: bool, ram
     field_attributes.insert(
         "ome".to_string(),
         json!({
-            "version": "0.5",
+            "version": "0.6",
             "multiscales": [{
                 "name": "field",
-                "axes": [
-                    { "name": "c", "type": "channel" },
-                    { "name": "z", "type": "space", "unit": "micrometer" },
-                    { "name": "y", "type": "space", "unit": "micrometer" },
-                    { "name": "x", "type": "space", "unit": "micrometer" },
-                    { "name": "d", "type": if coordinates { "coordinate" } else { "displacement" }, "discrete": true },
-                ],
+                "coordinateSystems": [{
+                    "name": "physical",
+                    "axes": [
+                        { "name": "d", "type": if coordinates { "coordinate" } else { "displacement" }, "discrete": true },
+                        { "name": "c", "type": "channel", "discrete": true },
+                        { "name": "z", "type": "space", "unit": "micrometer", "discrete": false },
+                        { "name": "y", "type": "space", "unit": "micrometer", "discrete": false },
+                        { "name": "x", "type": "space", "unit": "micrometer", "discrete": false },
+                    ],
+                }],
                 "datasets": [{
                     "path": "0",
-                    "coordinateTransformations": [
-                        { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0, 1.0] },
-                        { "type": "translation", "translation": [0.0, 0.0, 0.0, 0.0, 0.0] },
-                    ],
+                    "coordinateTransformations": [{
+                        "type": "scale",
+                        "scale": [1.0, 1.0, 1.0, 1.0, 1.0],
+                        "input": { "path": "0" },
+                        "output": { "name": "physical" },
+                    }],
                 }],
             }],
         }),
@@ -133,8 +138,8 @@ fn write_fixture_transform(root: &Path, transform: Value, coordinates: bool, ram
         )
         .expect("the image voxels write");
     let field = ArrayBuilder::new(
-        vec![1, 4, 8, 8, 4],
-        vec![1, 4, 8, 8, 4],
+        vec![4, 1, 4, 8, 8],
+        vec![4, 1, 4, 8, 8],
         float32(),
         FillValue::from(0.0f32),
     )
@@ -143,24 +148,24 @@ fn write_fixture_transform(root: &Path, transform: Value, coordinates: bool, ram
     field
         .store_metadata()
         .expect("the field array metadata writes");
-    let mut vectors = vec![0.0f32; 4 * 8 * 8 * 4];
+    let mut vectors = vec![0.0f32; 4 * 4 * 8 * 8];
     for z in 0..4 {
         for y in 0..8 {
             for x in 0..8 {
-                let node = ((z * 8 + y) * 8 + x) * 4;
+                let node = (z * 8 + y) * 8 + x;
                 if coordinates {
-                    vectors[node + 1] = z as f32;
-                    vectors[node + 2] = y as f32;
-                    vectors[node + 3] = x as f32 + 1.0;
+                    vectors[node + 256] = z as f32;
+                    vectors[node + 512] = y as f32;
+                    vectors[node + 768] = x as f32 + 1.0;
                 } else {
-                    vectors[node + 3] = if ramp { x as f32 } else { 1.0 };
+                    vectors[node + 768] = if ramp { x as f32 } else { 1.0 };
                 }
             }
         }
     }
     field
         .store_array_subset(
-            &ArraySubset::new_with_ranges(&[0..1, 0..4, 0..8, 0..8, 0..4]),
+            &ArraySubset::new_with_ranges(&[0..4, 0..1, 0..4, 0..8, 0..8]),
             &vectors,
         )
         .expect("the field vectors write");
@@ -283,22 +288,27 @@ fn write_member_fixture(root: &Path) {
     field_attributes.insert(
         "ome".to_string(),
         json!({
-            "version": "0.5",
+            "version": "0.6",
             "multiscales": [{
                 "name": "field",
-                "axes": [
-                    { "name": "c", "type": "channel" },
-                    { "name": "z", "type": "space", "unit": "micrometer" },
-                    { "name": "y", "type": "space", "unit": "micrometer" },
-                    { "name": "x", "type": "space", "unit": "micrometer" },
-                    { "name": "d", "type": "displacement", "discrete": true },
-                ],
+                "coordinateSystems": [{
+                    "name": "physical",
+                    "axes": [
+                        { "name": "d", "type": "displacement", "discrete": true },
+                        { "name": "c", "type": "channel", "discrete": true },
+                        { "name": "z", "type": "space", "unit": "micrometer", "discrete": false },
+                        { "name": "y", "type": "space", "unit": "micrometer", "discrete": false },
+                        { "name": "x", "type": "space", "unit": "micrometer", "discrete": false },
+                    ],
+                }],
                 "datasets": [{
                     "path": "0",
-                    "coordinateTransformations": [
-                        { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0, 1.0] },
-                        { "type": "translation", "translation": [0.0, 0.0, 0.0, 0.0, 0.0] },
-                    ],
+                    "coordinateTransformations": [{
+                        "type": "scale",
+                        "scale": [1.0, 1.0, 1.0, 1.0, 1.0],
+                        "input": { "path": "0" },
+                        "output": { "name": "physical" },
+                    }],
                 }],
             }],
         }),
@@ -311,8 +321,8 @@ fn write_member_fixture(root: &Path) {
         .store_metadata()
         .expect("the member field group metadata writes");
     let field = ArrayBuilder::new(
-        vec![1, 4, 8, 8, 4],
-        vec![1, 4, 8, 8, 4],
+        vec![4, 1, 4, 8, 8],
+        vec![4, 1, 4, 8, 8],
         float32(),
         FillValue::from(0.0f32),
     )
@@ -321,13 +331,13 @@ fn write_member_fixture(root: &Path) {
     field
         .store_metadata()
         .expect("the member field array metadata writes");
-    let mut vectors = vec![0.0f32; 4 * 8 * 8 * 4];
+    let mut vectors = vec![0.0f32; 4 * 4 * 8 * 8];
     for node in 0..4 * 8 * 8 {
-        vectors[node * 4 + 3] = 1.0;
+        vectors[node + 768] = 1.0;
     }
     field
         .store_array_subset(
-            &ArraySubset::new_with_ranges(&[0..1, 0..4, 0..8, 0..8, 0..4]),
+            &ArraySubset::new_with_ranges(&[0..4, 0..1, 0..4, 0..8, 0..8]),
             &vectors,
         )
         .expect("the member field vectors write");
@@ -465,20 +475,15 @@ fn a_field_group_with_its_component_axis_first_warps_the_image() {
                 }],
                 "datasets": [{
                     "path": "0",
-                    "coordinateTransformations": [
-                        {
-                            "type": "scale",
-                            "scale": [1.0, 1.0, 1.0, 1.0],
-                            "input": { "path": "0" },
-                            "output": { "name": "physical" },
-                        },
-                        {
-                            "type": "translation",
-                            "translation": [0.0, 0.0, 0.0, 0.0],
-                            "input": { "path": "0" },
-                            "output": { "name": "physical" },
-                        },
-                    ],
+                    "coordinateTransformations": [{
+                        "type": "sequence",
+                        "input": { "path": "0" },
+                        "output": { "name": "physical" },
+                        "transformations": [
+                            { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0] },
+                            { "type": "translation", "translation": [0.0, 0.0, 0.0, 0.0] },
+                        ],
+                    }],
                 }],
             }],
         }),

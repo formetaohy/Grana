@@ -230,6 +230,7 @@ struct SurfaceParts {
     geometry: MeshGeometry,
     objects: Vec<SurfaceStatistics>,
     intensities: IntensityTable,
+    sources: Vec<u32>,
     topology: Option<TopologyGeometry>,
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
@@ -243,6 +244,7 @@ pub struct SurfaceSet {
     geometry: MeshGeometry,
     objects: Vec<SurfaceStatistics>,
     intensities: IntensityTable,
+    sources: Vec<u32>,
     topology: Option<TopologyGeometry>,
     leaves: Vec<Vec<u32>>,
     removed: Vec<u32>,
@@ -265,6 +267,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities,
+                sources: Vec::new(),
                 topology: None,
                 leaves: Vec::new(),
                 removed: Vec::new(),
@@ -289,6 +292,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities,
+                sources: Vec::new(),
                 topology: None,
                 leaves: Vec::new(),
                 removed: Vec::new(),
@@ -314,6 +318,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities,
+                sources: Vec::new(),
                 topology: None,
                 leaves: Vec::new(),
                 removed: Vec::new(),
@@ -328,6 +333,7 @@ impl SurfaceSet {
             geometry,
             objects,
             intensities,
+            sources,
             topology,
             leaves,
             removed,
@@ -336,6 +342,10 @@ impl SurfaceSet {
         assert!(
             agrees(geometry.probe(), &ids, &objects, &intensities),
             "every packed surface names an object"
+        );
+        assert!(
+            sources.is_empty() || sources.len() == objects.len(),
+            "a sourced surface set names the source label of every surface or of none"
         );
         assert!(
             leaves.is_empty() || leaves.len() == objects.len(),
@@ -347,6 +357,7 @@ impl SurfaceSet {
             geometry,
             objects,
             intensities,
+            sources,
             topology,
             leaves,
             removed,
@@ -367,6 +378,7 @@ impl SurfaceSet {
                 geometry: self.geometry.clone(),
                 objects: self.objects.clone(),
                 intensities: self.intensities.clone(),
+                sources: self.sources.clone(),
                 topology: self.topology.clone(),
                 leaves: self.leaves.clone(),
                 removed: self.removed.clone(),
@@ -396,6 +408,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities: self.intensities.clone(),
+                sources: self.sources.clone(),
                 topology,
                 leaves: self.leaves.clone(),
                 removed: self.removed.clone(),
@@ -422,6 +435,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities: self.intensities.clone(),
+                sources: self.sources.clone(),
                 topology,
                 leaves: self.leaves.clone(),
                 removed: self.removed.clone(),
@@ -625,6 +639,23 @@ impl SurfaceSet {
         &self.intensities
     }
 
+    pub fn sources(&self) -> &[u32] {
+        &self.sources
+    }
+
+    pub fn source(&self, object: usize) -> Option<u32> {
+        self.sources.get(object).copied()
+    }
+
+    pub fn with_sources(mut self, sources: Vec<u32>) -> Self {
+        assert!(
+            sources.is_empty() || sources.len() == self.objects.len(),
+            "a sourced surface set names the source label of every surface or of none"
+        );
+        self.sources = sources;
+        self
+    }
+
     pub fn object(&self, index: usize) -> Option<SurfaceStatistics> {
         self.objects.get(index).copied()
     }
@@ -660,6 +691,10 @@ impl SurfaceSet {
         let mut objects = self.objects.clone();
         objects.remove(object);
         let intensities = self.intensities.without(object);
+        let mut sources = self.sources.clone();
+        if !sources.is_empty() {
+            sources.remove(object);
+        }
         let mut removed = self.removed.clone();
         let mut leaves = self.leaves.clone();
         if let Some(mut pruned) = (object < leaves.len()).then(|| leaves.remove(object)) {
@@ -674,6 +709,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities,
+                sources,
                 topology: self.topology.clone(),
                 leaves,
                 removed,
@@ -699,10 +735,14 @@ impl SurfaceSet {
         let kept_count = keep.iter().filter(|kept| **kept).count();
         let mut objects = Vec::with_capacity(kept_count);
         let mut leaves = Vec::with_capacity(kept_count);
+        let mut sources = Vec::with_capacity(kept_count);
         let mut removed = self.removed.clone();
         for (object, kept) in keep.iter().enumerate() {
             if *kept {
                 objects.push(self.objects[object]);
+                if !self.sources.is_empty() {
+                    sources.push(self.sources[object]);
+                }
                 if carries {
                     leaves.push(self.leaves[object].clone());
                 }
@@ -721,6 +761,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities: self.intensities.retain(keep),
+                sources,
                 topology: self.topology.clone(),
                 leaves,
                 removed,
@@ -773,10 +814,14 @@ impl SurfaceSet {
         let replaced = edits.iter().any(|(_, replacement)| replacement.is_some());
         let channels = self.intensities.channels();
         let mut objects = Vec::with_capacity(self.objects.len() - dropped.len());
+        let mut sources = Vec::with_capacity(objects.capacity());
         let mut values = Vec::with_capacity(objects.capacity() * channels);
         for object in 0..self.objects.len() {
             if dropped.contains(&object) {
                 continue;
+            }
+            if !self.sources.is_empty() {
+                sources.push(self.sources[object]);
             }
             let held = edits
                 .iter()
@@ -825,6 +870,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities,
+                sources,
                 topology,
                 leaves,
                 removed,
@@ -846,6 +892,13 @@ impl SurfaceSet {
         let mut objects = self.objects.clone();
         objects.extend_from_slice(&other.objects);
         let intensities = self.intensities.merge(&other.intensities);
+        let sources = if !self.sources.is_empty() && !other.sources.is_empty() {
+            let mut held = self.sources.clone();
+            held.extend_from_slice(&other.sources);
+            held
+        } else {
+            Vec::new()
+        };
         let grown = match (self.topology.as_ref(), other.topology.as_ref()) {
             (Some(left), Some(right)) => {
                 assert_eq!(
@@ -888,6 +941,7 @@ impl SurfaceSet {
                 geometry,
                 objects,
                 intensities,
+                sources,
                 topology,
                 leaves,
                 removed,
@@ -911,6 +965,7 @@ impl PartialEq for SurfaceSet {
             && self.geometry == other.geometry
             && self.objects == other.objects
             && self.intensities == other.intensities
+            && self.sources == other.sources
             && self.leaves == other.leaves
             && self.removed == other.removed
     }

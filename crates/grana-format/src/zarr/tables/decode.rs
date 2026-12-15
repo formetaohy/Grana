@@ -1,0 +1,517 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+use zarrs::array::data_type::string;
+use zarrs::array::{Array, ArraySubset};
+use zarrs::group::Group;
+use zarrs::storage::{ReadableStorageTraits, StoreKey, StorePrefix};
+
+use crate::zarr::Error;
+use crate::zarr::element;
+use crate::zarr::hcs;
+use crate::zarr::root::Root;
+use crate::zarr::tables::{Cell, DataFrame, Embed, Matrix};
+
+const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
+const ELEMENT_LIMIT: u64 = 1 << 24;
+
+pub(super) fn metadata_error(path: &str, detail: impl Into<String>) -> Error {
+    Error::Metadata {
+        path: path.to_string(),
+        detail: detail.into(),
+    }
+}
+
+fn unsupported(path: &str, detail: impl Into<String>) -> Error {
+    Error::Unsupported {
+        path: path.to_string(),
+        detail: detail.into(),
+    }
+}
+
+pub(super) fn present(root: &Root, group: &str) -> Result<bool, Error> {
+    let store = root.readable();
+    present_in(&store, group)
+}
+
+fn present_in(store: &Arc<dyn ReadableStorageTraits>, group: &str) -> Result<bool, Error> {
+    for marker in MARKERS {
+        let path = hcs::join(group, marker);
+        let key = StoreKey::new(path.trim_start_matches('/')).map_err(|error| Error::Open {
+            path: group.to_string(),
+            detail: error.to_string(),
+        })?;
+        let value = store.get(&key).map_err(|error| Error::Read {
+            array: path.clone(),
+            detail: error.to_string(),
+        })?;
+        if value.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>, Error> {
+    let origin = root.tag(group);
+    Group::open(root.listable(), group)
+        .map(|opened| opened.attributes().clone())
+        .map_err(|error| Error::Open {
+            path: origin,
+            detail: error.to_string(),
+        })
+}
+
+fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
+    let origin = root.tag(group);
+    let prefix =
+        StorePrefix::new(format!("{}/", group.trim_matches('/'))).map_err(|error| Error::Open {
+            path: origin.clone(),
+            detail: error.to_string(),
+        })?;
+    let listed = root
+        .listable()
+        .list_dir(&prefix)
+        .map_err(|error| Error::Open {
+            path: origin,
+            detail: format!("failed to list the group: {error}"),
+        })?;
+    let base = format!("{}/", group.trim_matches('/'));
+    let mut found = BTreeSet::new();
+    for prefix in listed.prefixes() {
+        let name = prefix.as_str().trim_end_matches('/');
+        if let Some(rest) = name.strip_prefix(&base)
+            && let Some(first) = rest.split('/').next()
+            && !first.is_empty()
+        {
+            found.insert(first.to_string());
+        }
+    }
+    for key in listed.keys() {
+        let name = key.as_str();
+        if let Some(rest) = name.strip_prefix(&base)
+            && !rest.contains('/')
+            && !MARKERS.contains(&rest)
+        {
+            found.insert(rest.to_string());
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, Error> {
+    let path = hcs::join(group, slot);
+    let origin = root.tag(&path);
+    let attributes = attributes(root, &path)?;
+    let encoding = encoding(&origin, &attributes)?;
+    if encoding != "dataframe" {
+        return Err(metadata_error(
+            &origin,
+            format!("the `{slot}` slot is encoded as `{encoding}`, not a dataframe"),
+        ));
+    }
+    let index_name = attributes
+        .get("_index")
+        .and_then(Value::as_str)
+        .filter(|held| !held.is_empty())
+        .ok_or_else(|| metadata_error(&origin, format!("the `{slot}` frame names no index")))
+        .map(str::to_string)?;
+    let index = column(root, &path, &index_name)?;
+    let rows = index.len();
+    let columns = match attributes.get("column-order") {
+        Some(Value::Array(order)) => order
+            .iter()
+            .map(|name| {
+                let name = name.as_str().ok_or_else(|| {
+                    metadata_error(&origin, format!("the `{slot}` column order is not strings"))
+                })?;
+                if name == index_name {
+                    return Err(metadata_error(
+                        &origin,
+                        format!("the `{slot}` frame lists its index `{name}` as a column"),
+                    ));
+                }
+                Ok((name.to_string(), column(root, &path, name)?))
+            })
+            .collect::<Result<Vec<_>, Error>>()?,
+        Some(_) => {
+            return Err(metadata_error(
+                &origin,
+                format!("the `{slot}` column order is not a list"),
+            ));
+        }
+        None => {
+            let mut held = Vec::new();
+            for name in children(root, &path)? {
+                if name != index_name {
+                    held.push((name.clone(), column(root, &path, &name)?));
+                }
+            }
+            held
+        }
+    };
+    for (name, values) in &columns {
+        if values.len() != rows {
+            return Err(metadata_error(
+                &origin,
+                format!(
+                    "the column `{name}` of `{slot}` holds {} values for {rows} rows",
+                    values.len()
+                ),
+            ));
+        }
+    }
+    Ok(DataFrame {
+        index_name,
+        index,
+        columns,
+    })
+}
+
+pub(super) fn column(root: &Root, group: &str, name: &str) -> Result<Vec<Cell>, Error> {
+    let path = hcs::join(group, name);
+    let origin = root.tag(&path);
+    match open_array(root, &path) {
+        Ok(array) => cells(&origin, &array),
+        Err(_) => {
+            let attributes = attributes(root, &path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "categorical" => categorical(root, &path, &origin),
+                other => Err(unsupported(
+                    &origin,
+                    format!("the column `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+fn categorical(root: &Root, group: &str, origin: &str) -> Result<Vec<Cell>, Error> {
+    let categories = column(root, group, "categories")?;
+    let codes = column(root, group, "codes")?;
+    codes
+        .iter()
+        .map(|code| match code {
+            Cell::Number(value) => {
+                let code = *value as i64;
+                if code < 0 {
+                    Ok(Cell::Missing)
+                } else {
+                    let slot = usize::try_from(code).map_err(|_| {
+                        unsupported(origin, "a categorical code lies outside the categories")
+                    })?;
+                    categories.get(slot).cloned().ok_or_else(|| {
+                        unsupported(origin, "a categorical code lies outside the categories")
+                    })
+                }
+            }
+            _ => Err(metadata_error(
+                origin,
+                "a categorical code is not a number".to_string(),
+            )),
+        })
+        .collect()
+}
+
+pub(super) fn matrix(root: &Root, group: &str, name: &str) -> Result<Matrix, Error> {
+    let path = hcs::join(group, name);
+    let origin = root.tag(&path);
+    match open_array(root, &path) {
+        Ok(array) => dense(&origin, &array),
+        Err(_) => {
+            let attributes = attributes(root, &path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "csr_matrix" => sparse(root, &path, &origin, true),
+                "csc_matrix" => sparse(root, &path, &origin, false),
+                other => Err(unsupported(
+                    &origin,
+                    format!("the matrix `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error> {
+    let path = hcs::join(group, name);
+    let origin = root.tag(&path);
+    match open_array(root, &path) {
+        Ok(array) => Ok(Embed::Matrix(dense(&origin, &array)?)),
+        Err(_) => {
+            let attributes = attributes(root, &path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "dataframe" => frame(root, group, name).map(Embed::Frame),
+                "csr_matrix" => sparse(root, &path, &origin, true).map(Embed::Matrix),
+                "csc_matrix" => sparse(root, &path, &origin, false).map(Embed::Matrix),
+                other => Err(unsupported(
+                    &origin,
+                    format!("the embedding `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Vec<String>, Error> {
+    let path = hcs::join(group, slot);
+    if !present(root, &path)? {
+        return Ok(Vec::new());
+    }
+    match children(root, &path) {
+        Ok(names) => Ok(names),
+        Err(_) if slot == "obsm" && present(root, &hcs::join(&path, "spatial"))? => {
+            Ok(vec!["spatial".to_string()])
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn text_attributes(
+    root: &Root,
+    group: &str,
+    slot: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let path = hcs::join(group, slot);
+    if !present(root, &path)? {
+        return Ok(Vec::new());
+    }
+    let mut held: Vec<(String, String)> = attributes(root, &path)?
+        .iter()
+        .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string())))
+        .collect();
+    for name in ["instance_key", "region", "region_key"] {
+        if held.iter().any(|(key, _)| key == name) {
+            continue;
+        }
+        if let Ok(values) = column(root, &path, name)
+            && let Some(Cell::Text(text)) = values.first()
+        {
+            held.push((name.to_string(), text.clone()));
+        }
+    }
+    held.sort();
+    Ok(held)
+}
+
+fn encoding(origin: &str, attributes: &Map<String, Value>) -> Result<String, Error> {
+    attributes
+        .get("encoding-type")
+        .and_then(Value::as_str)
+        .filter(|held| !held.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| metadata_error(origin, "the node names no encoding type"))
+}
+
+fn open_array(root: &Root, path: &str) -> Result<Array<dyn ReadableStorageTraits>, Error> {
+    Array::open(root.readable(), path).map_err(|error| Error::Open {
+        path: path.to_string(),
+        detail: error.to_string(),
+    })
+}
+
+fn whole(array: &Array<dyn ReadableStorageTraits>) -> ArraySubset {
+    ArraySubset::new_with_ranges(
+        &array
+            .shape()
+            .iter()
+            .map(|extent| 0..*extent)
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn cells(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Vec<Cell>, Error> {
+    if array.shape().len() != 1 {
+        return Err(metadata_error(
+            origin,
+            "a table column is not one dimensional",
+        ));
+    }
+    let elements = array.shape()[0];
+    if elements > ELEMENT_LIMIT {
+        return Err(unsupported(
+            origin,
+            format!("the column holds {elements} values, more than can be held"),
+        ));
+    }
+    if array.data_type() == &string() {
+        let values = array
+            .retrieve_array_subset::<Vec<String>>(&whole(array))
+            .map_err(|error| Error::Read {
+                array: origin.to_string(),
+                detail: error.to_string(),
+            })?;
+        return Ok(values.into_iter().map(Cell::Text).collect());
+    }
+    let element = element::of(origin, array)?;
+    if element.components() != 1 {
+        return Err(unsupported(origin, "a table column holds complex values"));
+    }
+    let data = element::retrieve(array, &whole(array), origin)?;
+    Ok(numbers(&data).into_iter().map(Cell::Number).collect())
+}
+
+fn numbers(data: &grana_volume::VoxelData) -> Vec<f64> {
+    use grana_volume::VoxelData;
+    match data {
+        VoxelData::U8(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::U16(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::U32(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::U64(values) => values.iter().map(|value| *value as f64).collect(),
+        VoxelData::I8(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::I16(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::I32(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::I64(values) => values.iter().map(|value| *value as f64).collect(),
+        VoxelData::F32(values) => values.iter().map(|value| f64::from(*value)).collect(),
+        VoxelData::F64(values) => values.clone(),
+    }
+}
+
+fn dense(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Matrix, Error> {
+    let shape = array.shape();
+    if shape.len() != 2 {
+        return Err(metadata_error(
+            origin,
+            "a table matrix is not two dimensional",
+        ));
+    }
+    let (rows, columns) = (shape[0], shape[1]);
+    if rows
+        .checked_mul(columns)
+        .is_none_or(|count| count > ELEMENT_LIMIT)
+    {
+        return Err(unsupported(
+            origin,
+            format!("the matrix holds {rows} by {columns} values, more than can be held"),
+        ));
+    }
+    if array.data_type() == &string() {
+        return Err(unsupported(origin, "a table matrix holds strings"));
+    }
+    let element = element::of(origin, array)?;
+    if element.components() != 1 {
+        return Err(unsupported(origin, "a table matrix holds complex values"));
+    }
+    let data = element::retrieve(array, &whole(array), origin)?;
+    let values = numbers(&data);
+    let rows = usize::try_from(rows).map_err(|_| unsupported(origin, "the matrix is too large"))?;
+    let cols =
+        usize::try_from(columns).map_err(|_| unsupported(origin, "the matrix is too large"))?;
+    Ok(Matrix::Dense { rows, cols, values })
+}
+
+fn sparse(root: &Root, group: &str, origin: &str, csr: bool) -> Result<Matrix, Error> {
+    let attributes = attributes(root, group)?;
+    let shape = attributes
+        .get("shape")
+        .and_then(Value::as_array)
+        .ok_or_else(|| metadata_error(origin, "a sparse matrix names no shape"))?;
+    let pair = shape
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| metadata_error(origin, "a sparse matrix shape is not a size"))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    if pair.len() != 2 {
+        return Err(metadata_error(
+            origin,
+            "a sparse matrix shape is not a pair",
+        ));
+    }
+    let (rows, cols) = (pair[0], pair[1]);
+    let data = numeric_column(root, group, origin, "data")?;
+    let indices = index_column(root, group, origin, "indices")?;
+    let indptr = index_column(root, group, origin, "indptr")?;
+    let major = if csr { rows } else { cols };
+    let minor = if csr { cols } else { rows };
+    if indptr.len() != major + 1 {
+        return Err(metadata_error(
+            origin,
+            format!(
+                "a sparse matrix indptr holds {} entries for {major} major entries",
+                indptr.len()
+            ),
+        ));
+    }
+    if indptr.first() != Some(&0) || indptr.windows(2).any(|pair| pair[0] > pair[1]) {
+        return Err(metadata_error(
+            origin,
+            "a sparse matrix indptr is not a rising range from zero",
+        ));
+    }
+    if indptr.last() != Some(&data.len()) {
+        return Err(metadata_error(
+            origin,
+            "a sparse matrix indptr ends outside its data",
+        ));
+    }
+    if indices.iter().any(|index| *index >= minor) {
+        return Err(metadata_error(
+            origin,
+            "a sparse matrix index lies outside its minor dimension",
+        ));
+    }
+    if data.len() as u64 > ELEMENT_LIMIT {
+        return Err(unsupported(
+            origin,
+            "the sparse matrix holds more values than can be held",
+        ));
+    }
+    Ok(if csr {
+        Matrix::Csr {
+            rows,
+            cols,
+            data,
+            indices,
+            indptr,
+        }
+    } else {
+        Matrix::Csc {
+            rows,
+            cols,
+            data,
+            indices,
+            indptr,
+        }
+    })
+}
+
+fn numeric_column(root: &Root, group: &str, origin: &str, name: &str) -> Result<Vec<f64>, Error> {
+    column(root, group, name).and_then(|values| {
+        values
+            .into_iter()
+            .map(|value| match value {
+                Cell::Number(number) => Ok(number),
+                _ => Err(metadata_error(
+                    origin,
+                    format!("the sparse matrix `{name}` is not numeric"),
+                )),
+            })
+            .collect()
+    })
+}
+
+fn index_column(root: &Root, group: &str, origin: &str, name: &str) -> Result<Vec<usize>, Error> {
+    numeric_column(root, group, origin, name).and_then(|values| {
+        values
+            .iter()
+            .map(|value| {
+                if *value < 0.0 || value.fract() != 0.0 {
+                    return Err(metadata_error(
+                        origin,
+                        format!("the sparse matrix `{name}` is not a list of indices"),
+                    ));
+                }
+                usize::try_from(*value as u64).map_err(|_| {
+                    metadata_error(origin, format!("the sparse matrix `{name}` is too large"))
+                })
+            })
+            .collect()
+    })
+}

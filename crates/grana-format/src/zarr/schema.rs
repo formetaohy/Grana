@@ -41,8 +41,8 @@ impl Schema {
 
 pub(crate) fn axes(measured: bool) -> Vec<Value> {
     vec![
-        json!({ "name": "t", "type": "time", "unit": "second" }),
-        json!({ "name": "c", "type": "channel" }),
+        json!({ "name": "t", "type": "time", "unit": "second", "discrete": false }),
+        json!({ "name": "c", "type": "channel", "discrete": true }),
         space("z", measured),
         space("y", measured),
         space("x", measured),
@@ -51,9 +51,9 @@ pub(crate) fn axes(measured: bool) -> Vec<Value> {
 
 fn space(name: &str, measured: bool) -> Value {
     if measured {
-        json!({ "name": name, "type": "space", "unit": "micrometer" })
+        json!({ "name": name, "type": "space", "unit": "micrometer", "discrete": false })
     } else {
-        json!({ "name": name, "type": "space" })
+        json!({ "name": name, "type": "space", "discrete": false })
     }
 }
 

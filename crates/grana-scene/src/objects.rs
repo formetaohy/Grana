@@ -1571,6 +1571,18 @@ impl Objects {
         set.set_classifier(classifier, stamp)
     }
 
+    pub(crate) fn set_external(
+        &mut self,
+        id: ObjectSetId,
+        external: Vec<crate::ExternalColumn>,
+    ) -> bool {
+        let stamp = self.revisions.mint();
+        let Some(set) = self.get_mut(id) else {
+            return false;
+        };
+        set.set_external(external, stamp)
+    }
+
     pub(crate) fn set_grouping(
         &mut self,
         id: ObjectSetId,

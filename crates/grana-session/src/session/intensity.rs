@@ -70,7 +70,16 @@ impl<'a> Sampler<'a> {
         time: u32,
         spot: &ImportedSpot,
     ) -> Result<Sampled, grana_i18n::Fault> {
-        let ellipsoid = Ellipsoid::sphere(spot.center(), spot.radius());
+        self.spot_at(time, spot.center(), spot.radius())
+    }
+
+    pub(super) fn spot_at(
+        &mut self,
+        time: u32,
+        center: [f32; 3],
+        radius: f32,
+    ) -> Result<Sampled, grana_i18n::Fault> {
+        let ellipsoid = Ellipsoid::sphere(center, radius);
         let (low, high) = ellipsoid.bounds();
         self.sample(time, low, high, |level, low, high, mask| {
             spot_mask(level, low, high, ellipsoid, mask)

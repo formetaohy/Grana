@@ -250,6 +250,19 @@ impl Reader {
         }
     }
 
+    pub(crate) fn tables(&self) -> Result<grana_format::zarr::Tables, Error> {
+        match self {
+            Self::Zarr(image) => Ok(image.tables()?),
+            Self::Tiff(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Readout(_) => Ok(grana_format::zarr::Tables::empty()),
+        }
+    }
+
     pub(crate) fn decode(&self) -> Option<grana_format::zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),

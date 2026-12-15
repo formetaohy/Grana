@@ -195,6 +195,13 @@ impl Image {
         }
     }
 
+    pub fn tables(&self) -> Result<crate::zarr::Tables, Error> {
+        match &self.kind {
+            Kind::Group(image) => image.tables(),
+            Kind::Scene(_) => Ok(crate::zarr::Tables::empty()),
+        }
+    }
+
     pub fn pyramid(&self) -> &Pyramid {
         match &self.kind {
             Kind::Group(image) => image.pyramid(),
@@ -565,6 +572,10 @@ impl GroupImage {
             .collect::<Vec<_>>();
         let frame = crate::zarr::frame::Frame::new(self.pyramid.placement(), &layouts);
         crate::zarr::label::read_at(&self.root, &self.group, &frame)
+    }
+
+    pub fn tables(&self) -> Result<crate::zarr::Tables, Error> {
+        crate::zarr::tables::read_at(&self.root, &self.group)
     }
 
     pub fn pyramid(&self) -> &Pyramid {

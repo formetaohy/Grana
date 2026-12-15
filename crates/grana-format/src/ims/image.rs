@@ -66,6 +66,7 @@ struct Document {
     calibration: Calibration,
     channel_names: Vec<String>,
     channel_tints: Vec<[f32; 3]>,
+    channel_tables: Vec<Option<grana_volume::ColorTable>>,
     planes: Mutex<HashMap<String, Arc<PlaneDataset>>>,
     chunks: ChunkCache,
 }
@@ -252,6 +253,82 @@ fn color_of(text: Option<&String>) -> Option<[f32; 3]> {
         return None;
     }
     Some([0, 1, 2].map(|index| (values[index] * 255.0).round() as u8 as f32 / 255.0))
+}
+
+fn color_table_of(
+    store: &Store,
+    path: &Path,
+    channel: u32,
+    declared: Option<&String>,
+) -> Result<grana_volume::ColorTable, Error> {
+    let dataset_path = format!("DataSetInfo/Channel {channel}/ColorTable");
+    let invalid = |detail: String| Error::metadata(path, detail);
+    let dataset = store
+        .h5()
+        .dataset(&dataset_path)
+        .map_err(|error| Error::read(path, format!("{dataset_path}: {error}")))?;
+    let raw = dataset
+        .read_raw()
+        .map_err(|error| Error::read(path, format!("{dataset_path}: {error}")))?;
+    let text = std::str::from_utf8(&raw)
+        .map_err(|_| invalid(format!("the color table of channel {channel} is not text")))?;
+    parse_color_table(text, declared, path, channel)
+}
+
+fn parse_color_table(
+    text: &str,
+    declared: Option<&String>,
+    path: &Path,
+    channel: u32,
+) -> Result<grana_volume::ColorTable, Error> {
+    let invalid = |detail: String| Error::metadata(path, detail);
+    let mut values = Vec::new();
+    for token in text.split_whitespace() {
+        let value: f32 = token.parse().map_err(|_| {
+            invalid(format!(
+                "the color table of channel {channel} holds the non-number `{token}`"
+            ))
+        })?;
+        if !(0.0..=1.0).contains(&value) {
+            return Err(invalid(format!(
+                "the color table of channel {channel} holds {value}, outside the srgb range"
+            )));
+        }
+        values.push(value);
+    }
+    if !values.len().is_multiple_of(3) || values.is_empty() {
+        return Err(invalid(format!(
+            "the color table of channel {channel} does not hold whole colours"
+        )));
+    }
+    let entries = values.len() / 3;
+    let declared_entries = match declared {
+        None => entries,
+        Some(text) => text.trim().parse::<usize>().map_err(|_| {
+            invalid(format!(
+                "the color table length of channel {channel} is not a number"
+            ))
+        })?,
+    };
+    if declared_entries != entries {
+        return Err(invalid(format!(
+            "the color table of channel {channel} holds {entries} colours where {declared_entries} are declared"
+        )));
+    }
+    if !(2..=grana_volume::ColorTable::LIMIT).contains(&entries) {
+        return Err(invalid(format!(
+            "the color table of channel {channel} holds {entries} colours outside two to {}",
+            grana_volume::ColorTable::LIMIT
+        )));
+    }
+    Ok(grana_volume::ColorTable::new(
+        values
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+            .collect(),
+    ))
 }
 
 fn data_path(level: u32, time: u32, channel: u32) -> String {
@@ -553,6 +630,7 @@ impl Document {
         };
         let mut channel_names = Vec::with_capacity(channels.len());
         let mut channel_tints = Vec::with_capacity(channels.len());
+        let mut channel_tables = Vec::with_capacity(channels.len());
         for channel in 0..channels.len() as u32 {
             let info = info_groups
                 .get(&format!("Channel {channel}"))
@@ -564,8 +642,18 @@ impl Document {
                 .cloned()
                 .unwrap_or_else(|| name_of(channel));
             let tint = color_of(info.get("Color")).unwrap_or_else(|| tint_of(channel));
+            let table = match info.get("ColorMode").map(String::as_str) {
+                Some("TableColor") => Some(color_table_of(
+                    &store,
+                    path,
+                    channel,
+                    info.get("ColorTableLength"),
+                )?),
+                _ => None,
+            };
             channel_names.push(name);
             channel_tints.push(tint);
+            channel_tables.push(table);
         }
         let name = image_info
             .get("Name")
@@ -589,6 +677,7 @@ impl Document {
             calibration,
             channel_names,
             channel_tints,
+            channel_tables,
             planes: Mutex::new(HashMap::new()),
             chunks: ChunkCache::new(),
         })
@@ -670,12 +759,15 @@ impl Image {
             let measured = census.measure(None, |time, ranges| {
                 document.region_data(0, time, channel as u32, &ranges)
             })?;
-            channels.push(ChannelInfo::measured(
-                document.channel_names[channel].clone(),
-                document.channel_tints[channel],
-                measured,
-                document.format,
-            ));
+            let name = document.channel_names[channel].clone();
+            let tint = document.channel_tints[channel];
+            let info = match &document.channel_tables[channel] {
+                Some(table) => ChannelInfo::declared(name, tint, table.indices(), document.format)
+                    .with_color_table(table.clone())
+                    .with_background(measured.background()),
+                None => ChannelInfo::measured(name, tint, measured, document.format),
+            };
+            channels.push(info);
         }
         let spacing = document.spacing;
         let levels: Vec<Level> = document
@@ -771,5 +863,36 @@ impl Image {
         }
         self.document
             .region_data(level, time, channel as u32, &[x, y, z])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::parse_color_table;
+
+    #[test]
+    fn an_imaris_table_colour_parses_as_srgb_triples() {
+        let path = Path::new("fixture.ims");
+        let declared = "3".to_string();
+        let table = parse_color_table(
+            "0.000 0.000 0.000 0.196 0.631 0.169 0.008 0.008 0.008",
+            Some(&declared),
+            path,
+            0,
+        )
+        .expect("the table colour parses");
+        assert_eq!(table.indices().max(), 2.5);
+        let short = parse_color_table("0.0 0.0 0.0 1.0", None, path, 0);
+        assert!(short.is_err(), "a torn colour is refused");
+        let declared_mismatch =
+            parse_color_table("0.0 0.0 0.0 1.0 1.0 1.0", Some(&declared), path, 0);
+        assert!(
+            declared_mismatch.is_err(),
+            "an undeclared length is refused"
+        );
+        let out_of_range = parse_color_table("0.0 0.0 0.0 1.5 0.0 0.0", None, path, 0);
+        assert!(out_of_range.is_err(), "a component outside srgb is refused");
     }
 }

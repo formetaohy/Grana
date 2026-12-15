@@ -2034,6 +2034,14 @@ impl Scene {
         self.objects.set_classifier(id, None)
     }
 
+    pub fn set_external_columns(
+        &mut self,
+        id: ObjectSetId,
+        columns: Vec<crate::ExternalColumn>,
+    ) -> bool {
+        self.objects.set_external(id, columns)
+    }
+
     pub fn install_classifier(&mut self, id: ObjectSetId, classifier: Classifier) -> bool {
         self.objects.set_classifier(id, Some(classifier))
     }

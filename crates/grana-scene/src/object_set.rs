@@ -173,6 +173,7 @@ pub struct ObjectSet {
     object_coloring: Coloring<ObjectColor>,
     track_coloring: Coloring<TrackColor>,
     classifier: Option<Classifier>,
+    external: Vec<crate::ExternalColumn>,
     grouping: Grouping,
     object_coloc: Option<Arc<ObjectColoc>>,
     label_export: Option<LabelExport>,
@@ -233,6 +234,7 @@ impl ObjectSet {
             object_coloring: Coloring::new(),
             track_coloring: Coloring::new(),
             classifier: None,
+            external: Vec::new(),
             grouping: Grouping::default(),
             object_coloc: None,
             label_export: None,
@@ -455,6 +457,10 @@ impl ObjectSet {
         self.classifier.as_ref()
     }
 
+    pub fn external_columns(&self) -> &[crate::ExternalColumn] {
+        &self.external
+    }
+
     pub fn grouping(&self) -> &Grouping {
         &self.grouping
     }
@@ -663,6 +669,20 @@ impl ObjectSet {
                 self.label = None;
             }
         }
+        self.revision = stamp;
+        self.document = Revision::mint();
+        true
+    }
+
+    pub(crate) fn set_external(
+        &mut self,
+        external: Vec<crate::ExternalColumn>,
+        stamp: Revision,
+    ) -> bool {
+        if self.external == external {
+            return false;
+        }
+        self.external = external;
         self.revision = stamp;
         self.document = Revision::mint();
         true
@@ -1401,6 +1421,7 @@ impl ObjectSet {
             object_color: self.object_coloring.state(),
             track_color: self.track_coloring.state(),
             classifier: self.classifier.as_ref().map(Classifier::state),
+            external: self.external.clone(),
             grouping: self.grouping.clone(),
             object_coloc: self.object_coloc.clone(),
             label_export: self.label_export.clone(),
@@ -1462,6 +1483,7 @@ impl ObjectSet {
             object_color,
             track_color,
             classifier,
+            external,
             grouping,
             object_coloc,
             label_export,
@@ -1518,6 +1540,7 @@ impl ObjectSet {
                 .map(Classifier::restore)
                 .transpose()
                 .expect("a restored classifier keeps its coefficients"),
+            external,
             grouping,
             object_coloc: None,
             label_export,
@@ -2438,6 +2461,7 @@ impl ObjectSet {
             object_coloring,
             track_coloring: self.track_coloring.clone(),
             classifier: self.classifier.clone(),
+            external: self.external.clone(),
             grouping: self.grouping.clone(),
             object_coloc: None,
             label_export: None,
@@ -2614,6 +2638,25 @@ impl ObjectSet {
         let label = self
             .label
             .filter(|metric| !matches!(metric, ObjectColor::Coloc { .. }));
+        let mut external = self.external.clone();
+        for column in &other.external {
+            match external
+                .iter_mut()
+                .find(|held| held.key() == column.key() && held.label() == column.label())
+            {
+                Some(held) => {
+                    let mut values = held.values().to_vec();
+                    values.extend_from_slice(column.values());
+                    *held = crate::ExternalColumn::new(
+                        held.label().to_string(),
+                        held.key().to_string(),
+                        held.unit(),
+                        values,
+                    );
+                }
+                None => external.push(column.clone()),
+            }
+        }
         let mut merged = Self {
             id: self.id,
             key: self.key.clone(),
@@ -2638,6 +2681,7 @@ impl ObjectSet {
             object_coloring,
             track_coloring,
             classifier: self.classifier.clone(),
+            external,
             grouping: self.grouping.clone(),
             object_coloc: None,
             label_export: None,

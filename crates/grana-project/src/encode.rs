@@ -2,7 +2,7 @@ use grana_animation::{Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
 use grana_measure::{
-    ChildField, ChildMetric, ClassifierState, Filter, Grouping, Measurement, TrackMeasurement,
+    ChildField, ChildMetric, ClassifierState, Filter, Grouping, Measurement, TrackMeasurement, Unit,
 };
 use grana_measure::{
     ColocCell, ColocCost, ColocFrame, ColocJoint, ColocMoments, ColocPair, ColocSeries,
@@ -16,8 +16,8 @@ use grana_object::{
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
-    ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, FilterRange, ItemState,
-    LabelExport, LassoPath, LocalizationSource, MeasureState, ObjectColor, ObjectFrame,
+    ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange,
+    ItemState, LabelExport, LassoPath, LocalizationSource, MeasureState, ObjectColor, ObjectFrame,
     ObjectParams, Provenance, Recipe, Registration, RelationState, SceneState, Seeds,
     SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
@@ -586,6 +586,41 @@ impl Encode for SetState {
         self.curation().encode(writer);
         writer.u64(self.document().raw());
         self.visibility().encode(writer);
+        writer.count(self.external().len());
+        for column in self.external() {
+            column.encode(writer);
+        }
+    }
+}
+
+impl Encode for ExternalColumn {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.string(self.label());
+        writer.string(self.key());
+        writer.u8(unit_tag(self.unit()));
+        writer.count(self.values().len());
+        for (id, value) in self.values() {
+            writer.u32(id.raw());
+            writer.f64(*value);
+        }
+    }
+}
+
+fn unit_tag(unit: Unit) -> u8 {
+    match unit {
+        Unit::Count => 0,
+        Unit::Percent => 1,
+        Unit::Second => 2,
+        Unit::Micrometer => 3,
+        Unit::SquareMicrometer => 4,
+        Unit::CubicMicrometer => 5,
+        Unit::MicrometerPerSecond => 6,
+        Unit::SquareMicrometerPerSecond => 7,
+        Unit::Voxel => 8,
+        Unit::SquareVoxel => 9,
+        Unit::CubicVoxel => 10,
+        Unit::VoxelPerSecond => 11,
+        Unit::SquareVoxelPerSecond => 12,
     }
 }
 
@@ -1336,6 +1371,13 @@ impl Encode for SurfaceSet {
                 for basin in self.removed() {
                     writer.u32(*basin);
                 }
+            }
+        }
+        writer.u8(u8::from(!self.sources().is_empty()));
+        if !self.sources().is_empty() {
+            writer.count(self.sources().len());
+            for source in self.sources() {
+                writer.u32(*source);
             }
         }
     }

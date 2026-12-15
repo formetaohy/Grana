@@ -29,6 +29,8 @@ pub struct Opened {
     pub remote: bool,
     pub labels: Vec<String>,
     pub labels_error: Option<grana_i18n::Fault>,
+    pub tables: grana_image::Tables,
+    pub tables_error: Option<grana_i18n::Fault>,
     pub plate: Option<Plate>,
     pub field: usize,
     pub imports: grana_format::ims::Imported,
@@ -354,6 +356,13 @@ fn open(
             Some(grana_i18n::Fault::external(detail.to_string())),
         ),
     };
+    let (tables, tables_error) = match reader.tables() {
+        Ok(tables) => (tables, None),
+        Err(detail) => (
+            grana_image::Tables::empty(),
+            Some(grana_i18n::Fault::external(detail.to_string())),
+        ),
+    };
     let (imports, imports_error) = match (reader.format(), source.path()) {
         (Some(Format::Ims), Some(path)) => match grana_format::ims::imported(path) {
             Ok(imported) => (imported, None),
@@ -377,6 +386,8 @@ fn open(
         remote,
         labels,
         labels_error,
+        tables,
+        tables_error,
         plate,
         field,
         imports,

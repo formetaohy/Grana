@@ -432,11 +432,23 @@ impl Session {
                             Job::Recut(_) => !self.recut_current(index, set),
                             _ => false,
                         };
-                        if !stale
-                            && let Some(scene) = self.scene.as_mut()
-                            && let Err(detail) = scene.install(set, time, frame)
-                        {
-                            self.notices.say(Message::error(Notice::fault(detail)));
+                        let held = matches!(job, Job::Import(_)).then(|| match &frame {
+                            ObjectFrame::Surfaces(surfaces) => {
+                                Some((surfaces.sources().to_vec(), surfaces.ids().clone()))
+                            }
+                            _ => None,
+                        });
+                        let mut installed = false;
+                        if !stale && let Some(scene) = self.scene.as_mut() {
+                            match scene.install(set, time, frame) {
+                                Ok(_) => installed = true,
+                                Err(detail) => {
+                                    self.notices.say(Message::error(Notice::fault(detail)));
+                                }
+                            }
+                        }
+                        if installed && let Some(Some((sources, ids))) = held {
+                            self.attach_feature_tables(set, &sources, &ids);
                         }
                         if matches!(job, Job::Recut(_)) {
                             let input = if stale { None } else { self.recut_input(set) };

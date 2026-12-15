@@ -1,0 +1,548 @@
+use grana_image::{Cell, Embed, Matrix, Table};
+use grana_measure::Unit;
+use grana_object::{IntensityTable, ObjectId, ObjectIds, RADIUS_PER_SIGMA, Spot, SpotSet};
+use grana_scene::{ExternalColumn, IntensitySource, ObjectKind};
+
+use super::intensity::Sampler;
+use super::*;
+
+const GEOMETRY: [&str; 6] = [
+    "x_micrometer",
+    "y_micrometer",
+    "z_micrometer",
+    "len_x_micrometer",
+    "len_y_micrometer",
+    "len_z_micrometer",
+];
+
+impl Session {
+    pub(super) fn import_tables(&mut self, file: &str) {
+        let channels = self.channels.clone();
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        assert!(
+            scene.drifts().is_empty() && !scene.registration().aligned(),
+            "table geometry stands in the frame the volume starts in"
+        );
+        let count = scene.dataset.channels().len();
+        let mut sampler = channels
+            .as_deref()
+            .map(|channels| Sampler::new(channels, scene.drifts().clone(), 0));
+        let tables = std::mem::take(&mut self.tables);
+        for table in tables.tables() {
+            let Some(held) = spots_of(table) else {
+                continue;
+            };
+            let set = scene.objects.attached(
+                ObjectKind::Spots,
+                &table.name,
+                file,
+                IntensitySource::Sampled,
+                &scene.dataset,
+            );
+            let Some(ids) = scene.objects.get(set).map(|held| held.id_source()) else {
+                continue;
+            };
+            let committed = ids.commit(held.len());
+            let mut spots = Vec::with_capacity(held.len());
+            let mut intensities = Vec::with_capacity(held.len() * count);
+            for (center, sigma) in &held {
+                spots.push(Spot::gaussian(*center, *sigma, 0.0));
+                let radius = sigma
+                    .iter()
+                    .map(|value| value * RADIUS_PER_SIGMA)
+                    .collect::<Vec<_>>();
+                let radius = radius.iter().sum::<f32>() / radius.len() as f32;
+                match sampler
+                    .as_mut()
+                    .map(|sampler| sampler.spot_at(0, *center, radius.max(0.01)))
+                {
+                    Some(Ok(sampled)) => intensities.extend(sampled.intensities),
+                    _ => intensities.extend(std::iter::repeat_n(None, count)),
+                }
+            }
+            let frame = ObjectFrame::Spots(Arc::new(SpotSet::new(
+                0,
+                committed.clone(),
+                spots,
+                IntensityTable::new(count, intensities),
+            )));
+            if let Err(fault) = scene.objects.install(set, 0, frame) {
+                scene.objects.remove(set);
+                self.notices.say(Message::error(Notice::fault(fault)));
+                continue;
+            }
+            let row_ids: Vec<Option<ObjectId>> =
+                (0..held.len()).map(|row| committed.get(row)).collect();
+            let columns = table_columns(table, &row_ids, &GEOMETRY);
+            if !columns.is_empty() {
+                scene.set_external_columns(set, columns);
+            }
+        }
+        self.tables = tables;
+        self.touch();
+    }
+
+    pub(super) fn attach_feature_tables(
+        &mut self,
+        set: ObjectSetId,
+        sources: &[u32],
+        ids: &ObjectIds,
+    ) {
+        if sources.is_empty() {
+            return;
+        }
+        let Some(scene) = self.scene.as_mut() else {
+            return;
+        };
+        let Some(object) = scene.objects.get(set) else {
+            return;
+        };
+        let Some(label) = object.provenance().label().map(str::to_string) else {
+            return;
+        };
+        let mut merged = object.external_columns().to_vec();
+        let mut touched = false;
+        for table in self.tables.tables() {
+            let annotated = table.region_name.as_deref() == Some(label.as_str())
+                || table.region_path.as_deref() == Some(format!("labels/{label}").as_str());
+            if !annotated {
+                continue;
+            }
+            let Some(instances) = table.instance_values() else {
+                continue;
+            };
+            let row_ids: Vec<Option<ObjectId>> = instances
+                .iter()
+                .map(|cell| {
+                    instance_of(cell).and_then(|value| {
+                        sources
+                            .iter()
+                            .position(|held| *held == value)
+                            .and_then(|slot| ids.get(slot))
+                    })
+                })
+                .collect();
+            for column in table_columns(table, &row_ids, &[]) {
+                match merged.iter_mut().find(|held| held.key() == column.key()) {
+                    Some(held) => {
+                        let mut values = held.values().to_vec();
+                        values.extend_from_slice(column.values());
+                        *held = ExternalColumn::new(
+                            held.label().to_string(),
+                            held.key().to_string(),
+                            held.unit(),
+                            values,
+                        );
+                    }
+                    None => merged.push(column),
+                }
+                touched = true;
+            }
+        }
+        if touched {
+            scene.set_external_columns(set, merged);
+        }
+    }
+}
+
+fn spots_of(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
+    if let Some(held) = roi_spots(table) {
+        return Some(held);
+    }
+    if table.region_name.is_none() && table.region_path.is_none() {
+        return spatial_spots(table);
+    }
+    None
+}
+
+fn roi_spots(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
+    let mut columns = Vec::with_capacity(6);
+    for name in GEOMETRY {
+        columns.push(table.x_column(name)?);
+    }
+    let rows = columns[0].len();
+    if rows == 0 {
+        return None;
+    }
+    let mut held = Vec::with_capacity(rows);
+    for row in 0..rows {
+        let mut values = [0.0f64; 6];
+        for (slot, column) in columns.iter().enumerate() {
+            values[slot] = column[row];
+        }
+        if !values.iter().all(|value| value.is_finite())
+            || values[3..].iter().any(|value| *value <= 0.0)
+        {
+            return None;
+        }
+        let center = [0, 1, 2].map(|axis| (values[axis] + 0.5 * values[axis + 3]) as f32);
+        let sigma =
+            [0, 1, 2].map(|axis| (0.5 * values[axis + 3] / f64::from(RADIUS_PER_SIGMA)) as f32);
+        held.push((center, sigma));
+    }
+    Some(held)
+}
+
+fn spatial_spots(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
+    let (_, embed) = table.obsm.iter().find(|(name, _)| name == "spatial")?;
+    let Embed::Matrix(Matrix::Dense { cols, values, .. }) = embed else {
+        return None;
+    };
+    if *cols < 2 || *cols > 3 {
+        return None;
+    }
+    let sigma = 1.0 / RADIUS_PER_SIGMA;
+    let mut held = Vec::with_capacity(table.row_count());
+    for row in 0..table.row_count() {
+        let base = row * cols;
+        let point = &values[base..base + cols];
+        if !point.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        held.push((
+            [
+                point[0] as f32,
+                point[1] as f32,
+                point.get(2).copied().unwrap_or(0.0) as f32,
+            ],
+            [sigma; 3],
+        ));
+    }
+    (!held.is_empty()).then_some(held)
+}
+
+fn table_columns(
+    table: &Table,
+    row_ids: &[Option<ObjectId>],
+    exclude_x: &[&str],
+) -> Vec<ExternalColumn> {
+    let mut held = Vec::new();
+    if let Some(x) = &table.x {
+        for (slot, cell) in table.var.index.iter().enumerate() {
+            let Cell::Text(name) = cell else {
+                continue;
+            };
+            if exclude_x.contains(&name.as_str()) {
+                continue;
+            }
+            push_column(&mut held, table, name, x.column(slot), row_ids);
+        }
+    }
+    for (name, values) in &table.obs.columns {
+        if table.instance_key.as_deref() == Some(name.as_str())
+            || table.region_key.as_deref() == Some(name.as_str())
+        {
+            continue;
+        }
+        let numbers = values
+            .iter()
+            .map(|cell| cell.number().unwrap_or(f64::NAN))
+            .collect::<Vec<_>>();
+        push_column(&mut held, table, name, numbers, row_ids);
+    }
+    held
+}
+
+fn push_column(
+    held: &mut Vec<ExternalColumn>,
+    table: &Table,
+    name: &str,
+    values: Vec<f64>,
+    row_ids: &[Option<ObjectId>],
+) {
+    let pairs = values
+        .iter()
+        .zip(row_ids.iter())
+        .filter_map(|(value, id)| id.map(|id| (id, *value)))
+        .filter(|(_, value)| value.is_finite())
+        .collect::<Vec<_>>();
+    if pairs.is_empty() {
+        return;
+    }
+    let base = sanitize(&format!("ngff_{}_{}", table.name, name));
+    let mut key = base.clone();
+    let mut suffix = 2;
+    while held.iter().any(|column| column.key() == key) {
+        key = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    held.push(ExternalColumn::new(
+        name.to_string(),
+        key,
+        unit_of(name),
+        pairs,
+    ));
+}
+
+fn sanitize(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn unit_of(name: &str) -> Unit {
+    if name.contains("micrometer") {
+        Unit::Micrometer
+    } else if name.ends_with("_um3") || name.contains("volume") {
+        Unit::CubicMicrometer
+    } else if name.ends_with("_um2") || name.contains("area") {
+        Unit::SquareMicrometer
+    } else if name.ends_with("_um") {
+        Unit::Micrometer
+    } else {
+        Unit::Count
+    }
+}
+
+fn instance_of(cell: &Cell) -> Option<u32> {
+    match cell {
+        Cell::Number(value) => {
+            if value.fract() == 0.0 && *value >= 0.0 && *value <= f64::from(u32::MAX) {
+                Some(*value as u32)
+            } else {
+                None
+            }
+        }
+        Cell::Text(text) => text.trim().parse::<u32>().ok(),
+        Cell::Missing => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use zarrs::array::data_type::{float32, int64, string, uint8};
+    use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
+    use zarrs::filesystem::FilesystemStore;
+    use zarrs::group::GroupBuilder;
+    use zarrs::storage::ReadableWritableStorageTraits;
+
+    use super::super::Session;
+    use crate::Command;
+
+    type Store = Arc<dyn ReadableWritableStorageTraits>;
+
+    fn group(store: &Store, path: &str, attributes: serde_json::Value) {
+        let mut builder = GroupBuilder::new();
+        if let serde_json::Value::Object(object) = attributes {
+            builder.attributes(object);
+        }
+        builder
+            .build(store.clone(), path)
+            .expect("the fixture group builds")
+            .store_metadata()
+            .expect("the fixture group metadata writes");
+    }
+
+    fn fill<T: zarrs::array::Element>(
+        store: &Store,
+        path: &str,
+        shape: &[u64],
+        dtype: zarrs::array::DataType,
+        fill: FillValue,
+        values: &[T],
+    ) {
+        let array = ArrayBuilder::new(shape.to_vec(), shape.to_vec(), dtype, fill)
+            .build(store.clone(), path)
+            .expect("the fixture array builds");
+        array.store_metadata().expect("the array metadata writes");
+        let ranges: Vec<_> = shape.iter().map(|extent| 0..*extent).collect();
+        array
+            .store_array_subset(&ArraySubset::new_with_ranges(&ranges), values)
+            .expect("the values write");
+    }
+
+    fn fixture() -> PathBuf {
+        let root = std::env::temp_dir()
+            .join(format!("grana-session-tables-{}", std::process::id()))
+            .join("image.ome.zarr");
+        let _ = std::fs::remove_dir_all(root.parent().expect("the fixture has a parent"));
+        std::fs::create_dir_all(&root).expect("the fixture directory is created");
+        let store: Store = Arc::new(FilesystemStore::new(&root).expect("the fixture store opens"));
+        group(
+            &store,
+            "/",
+            serde_json::json!({
+                "multiscales": [{
+                    "version": "0.4",
+                    "name": "fixture",
+                    "axes": [
+                        { "name": "c", "type": "channel" },
+                        { "name": "z", "type": "space", "unit": "micrometer" },
+                        { "name": "y", "type": "space", "unit": "micrometer" },
+                        { "name": "x", "type": "space", "unit": "micrometer" },
+                    ],
+                    "datasets": [{
+                        "path": "0",
+                        "coordinateTransformations": [
+                            { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0] }
+                        ],
+                    }],
+                }],
+                "omero": { "channels": [{ "label": "mask" }] },
+            }),
+        );
+        fill::<u8>(
+            &store,
+            "/0",
+            &[1, 4, 16, 16],
+            uint8(),
+            FillValue::from(0u8),
+            &[10u8; 4 * 16 * 16],
+        );
+        group(&store, "/tables", serde_json::json!({ "tables": ["rois"] }));
+        group(
+            &store,
+            "/tables/rois",
+            serde_json::json!({
+                "encoding-type": "anndata",
+                "encoding-version": "0.1.0",
+                "type": "roi_table",
+            }),
+        );
+        group(
+            &store,
+            "/tables/rois/obs",
+            serde_json::json!({
+                "_index": "_index",
+                "column-order": [],
+                "encoding-type": "dataframe",
+                "encoding-version": "0.2.0",
+            }),
+        );
+        fill::<i64>(
+            &store,
+            "/tables/rois/obs/_index",
+            &[2],
+            int64(),
+            FillValue::from(0i64),
+            &[0, 1],
+        );
+        group(
+            &store,
+            "/tables/rois/var",
+            serde_json::json!({
+                "_index": "_index",
+                "column-order": [],
+                "encoding-type": "dataframe",
+                "encoding-version": "0.2.0",
+            }),
+        );
+        fill::<String>(
+            &store,
+            "/tables/rois/var/_index",
+            &[7],
+            string(),
+            FillValue::from(String::new()),
+            &[
+                "x_micrometer".to_string(),
+                "y_micrometer".to_string(),
+                "z_micrometer".to_string(),
+                "len_x_micrometer".to_string(),
+                "len_y_micrometer".to_string(),
+                "len_z_micrometer".to_string(),
+                "score".to_string(),
+            ],
+        );
+        fill::<f32>(
+            &store,
+            "/tables/rois/X",
+            &[2, 7],
+            float32(),
+            FillValue::from(0.0f32),
+            &[
+                1.0, 2.0, 0.0, 4.0, 4.0, 2.0, 10.0, 5.0, 6.0, 0.0, 4.0, 4.0, 2.0, 20.0,
+            ],
+        );
+        root
+    }
+
+    fn until(session: &mut Session, done: impl Fn(&Session) -> bool, what: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !done(session) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the session never reached {what}"
+            );
+            session.poll();
+            session.sync_measure();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        session.poll();
+        session.sync_measure();
+    }
+
+    #[test]
+    fn an_roi_table_imports_as_spots_with_its_score_column() {
+        crate::test_ledger();
+        let path = fixture();
+        let mut session = Session::new();
+        session.execute(Command::OpenPath(path.clone()));
+        until(
+            &mut session,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the table fixture dataset",
+        );
+        let scene = session.scene().expect("the fixture opens");
+        let set = scene
+            .objects
+            .iter()
+            .find(|held| held.name() == "rois")
+            .map(|held| held.id())
+            .expect("the roi table imports as a spot set");
+        let object = scene.objects.get(set).expect("the roi set stays");
+        let frame = object
+            .frame_shared(0)
+            .expect("the roi frame reads")
+            .expect("frame zero holds the roi spots");
+        let grana_scene::ObjectFrame::Spots(spots) = frame.as_ref() else {
+            panic!("the roi table imports as spots");
+        };
+        assert_eq!(spots.len(), 2);
+        assert_eq!(spots.spots()[0].center(), [3.0, 4.0, 1.0]);
+        assert_eq!(spots.spots()[1].center(), [7.0, 8.0, 1.0]);
+        let column = object
+            .external_columns()
+            .iter()
+            .find(|held| held.key() == "ngff_rois_score")
+            .expect("the score column attaches");
+        assert_eq!(
+            column.value(spots.ids().get(0).expect("the first id")),
+            Some(10.0)
+        );
+        assert_eq!(
+            column.value(spots.ids().get(1).expect("the second id")),
+            Some(20.0)
+        );
+        session.execute(Command::SetMeasureSet(Some(set)));
+        until(
+            &mut session,
+            |session| {
+                session
+                    .measure()
+                    .table()
+                    .is_some_and(|table| table.column("ngff_rois_score").is_some())
+            },
+            "a measure table holding the score column",
+        );
+        let table = session.measure().table().expect("the measure table builds");
+        let values = table.materialize(
+            table
+                .column("ngff_rois_score")
+                .expect("the score column measures"),
+        );
+        assert_eq!(values[0].present(), Some(10.0));
+        assert_eq!(values[1].present(), Some(20.0));
+        let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
+    }
+}

@@ -186,13 +186,17 @@ impl LabelBuilder {
                 intensities.push(accumulator.statistics());
             }
         }
-        Some(SurfaceSet::new(
-            level,
-            ObjectIds::placeholder(statistics.len()),
-            traced.mesh,
-            statistics,
-            IntensityTable::new(channels, intensities),
-        ))
+        let sources = traced.labels.clone();
+        Some(
+            SurfaceSet::new(
+                level,
+                ObjectIds::placeholder(statistics.len()),
+                traced.mesh,
+                statistics,
+                IntensityTable::new(channels, intensities),
+            )
+            .with_sources(sources),
+        )
     }
 
     fn measure(
