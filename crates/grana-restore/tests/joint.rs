@@ -39,7 +39,7 @@ fn a_single_identity_view_restores_on_the_device() {
     let view = JointView::new(
         [side as u32; 3],
         [1.0, 1.0, 1.0],
-        &measured,
+        measured.as_slice(),
         [5, 5, 5],
         &kernel,
         identity,
@@ -51,7 +51,7 @@ fn a_single_identity_view_restores_on_the_device() {
     let restored = restorer
         .joint_restore(
             &shared,
-            &measured,
+            measured.clone(),
             std::slice::from_ref(&view),
             5,
             0.0,

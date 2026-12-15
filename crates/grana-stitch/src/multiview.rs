@@ -17,6 +17,7 @@ use crate::{Error, Summary};
 
 const LEVEL_LIMIT: usize = 6;
 const LEVEL_FLOOR: u32 = 32;
+const CANCELLED: &str = "the multi-view deconvolution was cancelled";
 
 pub struct View {
     source: Source,
@@ -170,14 +171,40 @@ impl Reconstruction {
     }
 }
 
-#[derive(Clone)]
 struct Prepared {
-    values: Vec<f32>,
+    image: Image,
+    label: String,
+    time: u32,
+    channel: usize,
     extent: Extent,
     spacing: Spacing,
     warp: Warp,
     inverse: Warp,
     kernel: Kernel,
+}
+
+impl Prepared {
+    fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, Error> {
+        let data = self
+            .image
+            .read_region(self.time, 0, self.channel, ranges, &Warp::IDENTITY)
+            .map_err(|error| Error::new(error.to_string()))?;
+        let count = ranges.iter().map(Range::len).product::<usize>();
+        let values = (0..count).map(|index| data.value(index)).collect();
+        checked_intensities(&self.label, values)
+    }
+}
+
+fn checked_intensities(label: &str, values: Vec<f32>) -> Result<Vec<f32>, Error> {
+    if values
+        .iter()
+        .any(|value| !value.is_finite() || *value < 0.0)
+    {
+        return Err(Error::new(format!(
+            "{label} holds a negative or non-finite intensity, which deconvolution cannot read"
+        )));
+    }
+    Ok(values)
 }
 
 impl Sampler for Prepared {
@@ -190,18 +217,18 @@ impl Sampler for Prepared {
     }
 
     fn read(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, Error> {
-        let dims = dims_of(self.extent);
-        let mut values = Vec::new();
-        for z in ranges[2].clone() {
-            for y in ranges[1].clone() {
-                for x in ranges[0].clone() {
-                    values.push(
-                        self.values[x as usize + dims[0] * (y as usize + dims[1] * z as usize)],
-                    );
-                }
-            }
-        }
-        Ok(values)
+        self.values(ranges)
+    }
+}
+
+impl grana_restore::JointSource for Prepared {
+    fn read(&self, origin: [u32; 3], dims: [u32; 3]) -> Result<Vec<f32>, String> {
+        let ranges = [
+            origin[0]..origin[0] + dims[0],
+            origin[1]..origin[1] + dims[1],
+            origin[2]..origin[2] + dims[2],
+        ];
+        self.values(&ranges).map_err(|error| error.to_string())
     }
 }
 
@@ -401,38 +428,28 @@ fn prepare(view: &View, time: u32, channel: usize) -> Result<(Prepared, Meta), E
             channel + 1
         )));
     }
-    let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
-    let data = image
-        .read_region(time, 0, channel, &ranges, &Warp::IDENTITY)
-        .map_err(|error| Error::new(error.to_string()))?;
-    let count = extent.voxel_count() as usize;
-    let values: Vec<f32> = (0..count).map(|index| data.value(index)).collect();
-    if values
-        .iter()
-        .any(|value| !value.is_finite() || *value < 0.0)
-    {
-        return Err(Error::new(format!(
-            "{} holds a negative or non-finite intensity, which deconvolution cannot read",
-            source.label()
-        )));
-    }
     let inverse = view
         .warp
         .inverted()
         .ok_or_else(|| Error::new("a multi-view view carries an invertible registration warp"))?;
+    let label = source.label();
     let meta = Meta {
         info,
         calibration: pyramid.calibration(),
         interval: pyramid.frame_interval(),
     };
+    let kernel = kernel_of(&view.psf, spacing, &source)?;
     Ok((
         Prepared {
-            values,
+            image,
+            label,
+            time,
+            channel,
             extent,
             spacing,
             warp: view.warp.clone(),
             inverse,
-            kernel: kernel_of(&view.psf, spacing, &source)?,
+            kernel,
         },
         meta,
     ))
@@ -471,30 +488,44 @@ fn restore(
     let shared = dims_of(extent);
     let count = shared[0] * shared[1] * shared[2];
     let grid = fusion::Grid::new(origin, spacing);
-    let region = fusion::Region::new([0; 3], [extent.x(), extent.y(), extent.z()]);
     let fused_views = views
         .iter()
         .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
         .collect::<Vec<_>>();
     let mut estimate = vec![0.0f32; count];
-    fusion::blend(&grid, region, &fused_views, &mut estimate)?;
+    let blend_edge = 32u32;
+    for z in (0..extent.z()).step_by(blend_edge as usize) {
+        if cancel.cancelled() {
+            return Err(Error::new(CANCELLED));
+        }
+        let depth = blend_edge.min(extent.z() - z);
+        for y in (0..extent.y()).step_by(blend_edge as usize) {
+            let height = blend_edge.min(extent.y() - y);
+            for x in (0..extent.x()).step_by(blend_edge as usize) {
+                let width = blend_edge.min(extent.x() - x);
+                let block = fusion::Region::new([x, y, z], [width, height, depth]);
+                let mut values = vec![0.0f32; block.voxels()];
+                fusion::blend(&grid, block, &fused_views, &mut values)?;
+                for dz in 0..depth as usize {
+                    for dy in 0..height as usize {
+                        let global = (x as usize)
+                            + shared[0] * ((y as usize + dy) + shared[1] * (z as usize + dz));
+                        let local = width as usize * (dy + height as usize * dz);
+                        estimate[global..global + width as usize]
+                            .copy_from_slice(&values[local..local + width as usize]);
+                    }
+                }
+            }
+        }
+    }
     let mut joint_views = Vec::with_capacity(views.len());
     for view in views {
-        if view
-            .values
-            .iter()
-            .any(|value| !value.is_finite() || *value < 0.0)
-        {
-            return Err(Error::new(
-                "a multi-view view holds a negative or non-finite intensity",
-            ));
-        }
         let (forward, forward_offset) = affine_of(&view.warp)?;
         let (inverse, inverse_offset) = affine_of(&view.inverse)?;
         joint_views.push(JointView::new(
             dims32(view.extent),
             view.spacing.axes(),
-            &view.values,
+            grana_restore::JointPixels::Source(view),
             view.kernel.dims(),
             view.kernel.values(),
             forward,
@@ -508,7 +539,7 @@ fn restore(
         .map_err(Error::new)?
         .joint_restore(
             &shared_grid,
-            &estimate,
+            estimate,
             &joint_views,
             settings.iterations,
             settings.tikhonov,
@@ -559,32 +590,10 @@ mod tests {
 
     #[test]
     fn preprocessing_rejects_negative_intensity() {
-        let spacing = Spacing::new(1.0, 1.0, 1.0);
-        let psf = Psf::theoretical(PsfParams::new(1.2, 0.52, 1.33, 1.33, 0.0));
-        let source = Source::file(std::path::PathBuf::from("view.zarr"));
-        let kernel = kernel_of(&psf, spacing, &source).expect("the theoretical kernel builds");
-        let plain = Prepared {
-            values: vec![1.0; 8],
-            extent: Extent::new(2, 2, 2),
-            spacing,
-            warp: Warp::IDENTITY,
-            inverse: Warp::IDENTITY,
-            kernel,
-        };
-        let mut negative = plain.clone();
-        negative.values[0] = -1.0;
-        assert!(
-            restore(
-                std::slice::from_ref(&negative),
-                Extent::new(2, 2, 2),
-                spacing,
-                [0.0; 3],
-                &Settings::new(5, 0.0),
-                &Cancel::default(),
-            )
-            .is_err(),
-            "a negative intensity cannot deconvolve"
-        );
+        let error = checked_intensities("view.zarr", vec![1.0, -1.0])
+            .expect_err("a negative intensity cannot deconvolve");
+        assert!(error.to_string().contains("negative or non-finite"));
+        assert!(checked_intensities("view.zarr", vec![1.0, 2.0]).is_ok());
     }
 
     #[test]

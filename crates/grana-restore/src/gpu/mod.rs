@@ -1,5 +1,4 @@
 mod joint;
-pub(crate) use joint::PARAMS_BYTES;
 mod pipeline;
 mod workspace;
 
@@ -31,6 +30,12 @@ pub(crate) struct Dims {
 struct Pooled {
     workspace: Workspace,
     claim: Claim,
+}
+
+pub(crate) struct JointRun {
+    pub(crate) iterations: u32,
+    pub(crate) tikhonov: f32,
+    pub(crate) tile: Option<u32>,
 }
 
 pub(crate) struct Gpu {
@@ -225,24 +230,25 @@ impl Gpu {
     pub(crate) fn joint_restore(
         &mut self,
         shared: &JointGrid,
-        initial: &[f32],
+        initial: Vec<f32>,
         views: &[JointView<'_>],
-        iterations: u32,
-        tikhonov: f32,
         cancel: &grana_exec::Cancel,
+        run: JointRun,
     ) -> Result<Vec<f32>, String> {
-        let memory = crate::joint_memory(shared.dims, views);
-        let claim = self.claim(memory)?;
+        let plan = match run.tile {
+            Some(edge) => crate::tile::plan(shared, views, edge),
+            None => crate::tile::choose(shared, views, self.ledger.spare())?,
+        };
+        let claim = self.claim(plan.bytes)?;
         let workspace = joint::JointWorkspace::new(
             &self.device,
             &self.queue,
             &self.joint,
             shared,
-            initial,
             views,
-            tikhonov,
+            &plan,
         )?;
-        let restored = workspace.run(&self.device, &self.queue, &self.joint, iterations, cancel);
+        let restored = workspace.run(views, initial, run.iterations, run.tikhonov, cancel);
         drop(claim);
         restored
     }
