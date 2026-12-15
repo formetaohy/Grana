@@ -106,6 +106,19 @@ fn a_bdv_dataset_reads_its_views_levels_and_registrations() {
     let image = grana_format::bdv::Image::open(&xml, 0).expect("the first view opens");
     assert_eq!(image.scenes().len(), 2);
     assert_eq!(image.scenes()[1].name(), Some("angle 1"));
+    assert_eq!(
+        image.warp(0).translation(),
+        [-0.5, -0.5, -6.0],
+        "the view registration reaches the display warp"
+    );
+    let second_warp = grana_format::bdv::Image::open(&xml, 1)
+        .expect("the second view opens")
+        .warp(0)
+        .translation();
+    assert!(
+        second_warp[0] != image.warp(0).translation()[0],
+        "each view carries its own registration"
+    );
     assert_eq!(image.scenes()[0].extent().x(), 5);
     assert_eq!(image.scenes()[0].extent().y(), 4);
     assert_eq!(image.scenes()[0].extent().z(), 3);

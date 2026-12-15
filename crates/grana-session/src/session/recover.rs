@@ -23,9 +23,9 @@ impl Restore {
             ProjectSource::Remote { name, .. } => name,
         };
         let target = match &project.source {
-            ProjectSource::Synthetic { name } => RecoveryTarget::Synthetic(name.clone()),
+            ProjectSource::Synthetic { name } => RecoveryTarget::Text(name.clone()),
             ProjectSource::File { path, .. } => RecoveryTarget::File(path.clone()),
-            ProjectSource::Remote { url, .. } => RecoveryTarget::Remote(url.clone()),
+            ProjectSource::Remote { url, .. } => RecoveryTarget::Text(url.clone()),
         };
         project.fingerprint.hex() == entry.fingerprint()
             && name == entry.name()
@@ -121,8 +121,8 @@ impl Session {
         let source = self.source_ref()?;
         let target = match &source {
             ProjectSource::File { path, .. } => RecoveryTarget::File(path.clone()),
-            ProjectSource::Remote { url, .. } => RecoveryTarget::Remote(url.clone()),
-            ProjectSource::Synthetic { name } => RecoveryTarget::Synthetic(name.clone()),
+            ProjectSource::Remote { url, .. } => RecoveryTarget::Text(url.clone()),
+            ProjectSource::Synthetic { name } => RecoveryTarget::Text(name.clone()),
         };
         let scene = self.scene.as_ref()?;
         let name = scene.dataset.name().to_string();
@@ -233,8 +233,8 @@ impl Session {
         };
         let target = match &source {
             ProjectSource::File { path, .. } => RecoveryTarget::File(path.clone()),
-            ProjectSource::Remote { url, .. } => RecoveryTarget::Remote(url.clone()),
-            ProjectSource::Synthetic { name } => RecoveryTarget::Synthetic(name.clone()),
+            ProjectSource::Remote { url, .. } => RecoveryTarget::Text(url.clone()),
+            ProjectSource::Synthetic { name } => RecoveryTarget::Text(name.clone()),
         };
         entry.fingerprint() == fingerprint.hex() && entry.target().matches(&target)
     }

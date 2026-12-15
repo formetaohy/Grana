@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use grana_warp::Warp;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
@@ -65,6 +66,38 @@ impl Registration {
             composed = composed.compose(transform);
         }
         composed
+    }
+
+    pub fn physical(&self, voxel: [f64; 3], reference: [f64; 3]) -> Affine {
+        let inward = Affine {
+            matrix: [
+                [1.0 / voxel[0], 0.0, 0.0],
+                [0.0, 1.0 / voxel[1], 0.0],
+                [0.0, 0.0, 1.0 / voxel[2]],
+            ],
+            offset: [-0.5, -0.5, -0.5],
+        };
+        let outward = Affine {
+            matrix: [
+                [reference[0], 0.0, 0.0],
+                [0.0, reference[1], 0.0],
+                [0.0, 0.0, reference[2]],
+            ],
+            offset: [0.5 * reference[0], 0.5 * reference[1], 0.5 * reference[2]],
+        };
+        outward.compose(&self.composed().compose(&inward))
+    }
+
+    pub fn warp(&self, voxel: [f64; 3], reference: [f64; 3]) -> Option<Warp> {
+        let physical = self.physical(voxel, reference);
+        let matrix = physical.matrix.map(|row| row.map(|value| value as f32));
+        let offset = physical.offset.map(|value| value as f32);
+        if matrix.iter().flatten().any(|value| !value.is_finite())
+            || offset.iter().any(|value| !value.is_finite())
+        {
+            return None;
+        }
+        Warp::affine(matrix, offset).inverted()
     }
 }
 

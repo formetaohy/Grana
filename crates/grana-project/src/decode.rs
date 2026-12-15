@@ -53,10 +53,6 @@ const FAULT_SHAPE: &str = "the project data carries an inconsistent shape";
 const FAULT_TAG: &str = "the project data carries an unknown variant tag";
 const FAULT_SPILL: &str = "the project cannot store the geometry of a frame";
 const MAX_PROVENANCE_DEPTH: usize = 32;
-const INTERPOLATION_SCHEMA: u32 = 120;
-const WINDOWED_SINC_SCHEMA: u32 = 121;
-const SOURCES_SCHEMA: u32 = 122;
-const RELATED_SCHEMA: u32 = 123;
 
 impl Decode for Project {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
@@ -67,14 +63,12 @@ impl Decode for Project {
         let measure = MeasureState::decode(reader)?;
         let view = ViewState::decode(reader)?;
         let views = Vec::<NamedView>::decode(reader)?;
-        let panes = if reader.since(114) {
+        let panes = {
             let panes = Vec::<Pane>::decode(reader)?;
             match panes.is_empty() {
                 true => vec![Pane::new(view.clone())],
                 false => panes,
             }
-        } else {
-            vec![Pane::new(view.clone())]
         };
         let project = Self {
             shape,
@@ -453,9 +447,6 @@ impl Decode for SceneState {
         let derived = Vec::<Arc<DerivedSpec>>::decode(reader)?;
         let selected = reader.count(1)?;
         let shading = Shading::decode(reader)?;
-        if reader.schema() <= 109 {
-            positive(reader.f32()?)?;
-        }
         let exposure = positive(reader.f32()?)?;
         let region = Region::decode(reader)?;
         let clip = Clip::decode(reader)?;
@@ -636,13 +627,9 @@ fn srgb(reader: &mut Reader<'_>) -> Result<[f32; 3], &'static str> {
 }
 
 fn decode_tint(reader: &mut Reader<'_>) -> Result<Option<[f32; 3]>, &'static str> {
-    match reader.schema() {
-        ..=104 => Ok(None),
-        105..=106 => Ok(Some(srgb(reader)?)),
-        _ => match reader.bool()? {
-            true => Ok(Some(srgb(reader)?)),
-            false => Ok(None),
-        },
+    match reader.bool()? {
+        true => Ok(Some(srgb(reader)?)),
+        false => Ok(None),
     }
 }
 
@@ -650,10 +637,7 @@ impl Decode for ChannelState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let enabled = reader.bool()?;
         let opacity = unit(reader.f32()?)?;
-        let projection = match reader.schema() {
-            ..=108 => Projection::default(),
-            _ => Projection::from_index(reader.u8()? as usize).ok_or(FAULT_TAG)?,
-        };
+        let projection = Projection::from_index(reader.u8()? as usize).ok_or(FAULT_TAG)?;
         let window = Intensity::decode(reader)?;
         let tint = decode_tint(reader)?;
         let transfer = if reader.bool()? {
@@ -661,15 +645,7 @@ impl Decode for ChannelState {
         } else {
             None
         };
-        if reader.schema() <= 107 {
-            reader.u8()?;
-            reader.f32()?;
-        }
-        let (gamma, equalized) = if reader.schema() <= 110 {
-            (1.0, false)
-        } else {
-            (gamma(reader.f32()?)?, reader.bool()?)
-        };
+        let (gamma, equalized) = (gamma(reader.f32()?)?, reader.bool()?);
         Ok(Self::new(ChannelStateParts {
             enabled,
             opacity,
@@ -855,15 +831,13 @@ impl Decode for SetState {
         let curation = Arc::<Curation>::decode(reader)?;
         let document = grana_scene::Revision::from_raw(reader.u64()?);
         let visibility = Visibility::decode(reader)?;
-        let external = if reader.since(SOURCES_SCHEMA) {
+        let external = {
             let count = reader.count(1)?;
             let mut held = Vec::with_capacity(reserve(count));
             for _ in 0..count {
                 held.push(ExternalColumn::decode(reader)?);
             }
             held
-        } else {
-            Vec::new()
         };
         let state = Self::new(SetStateParts {
             id,
@@ -1244,21 +1218,19 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
             if file.trim().is_empty() {
                 return Err(FAULT_VALUE);
             }
-            let related = if reader.since(RELATED_SCHEMA) {
-                let count = reader.count(1)?;
-                let mut paths = Vec::with_capacity(reserve(count));
-                for _ in 0..count {
-                    let path = reader.string()?;
-                    if path.trim().is_empty() {
-                        return Err(FAULT_VALUE);
-                    }
-                    paths.push(path);
+            let count = reader.count(1)?;
+            let mut paths = Vec::with_capacity(reserve(count));
+            for _ in 0..count {
+                let path = reader.string()?;
+                if path.trim().is_empty() {
+                    return Err(FAULT_VALUE);
                 }
-                paths
-            } else {
-                Vec::new()
-            };
-            Ok(Provenance::Interop { file, related })
+                paths.push(path);
+            }
+            Ok(Provenance::Interop {
+                file,
+                related: paths,
+            })
         }
         9 => {
             let file = reader.string()?;
@@ -1354,8 +1326,8 @@ impl Decode for FilterRange {
         if key.trim().is_empty() {
             return Err(FAULT_VALUE);
         }
-        let minimum = precise(reader, 106)?;
-        let maximum = precise(reader, 106)?;
+        let minimum = precise(reader)?;
+        let maximum = precise(reader)?;
         if !(minimum.is_finite() && maximum.is_finite()) || minimum > maximum {
             return Err(FAULT_VALUE);
         }
@@ -1585,7 +1557,7 @@ impl Decode for ObjectParams {
                 let closing = non_negative(reader.f32()?)?;
                 let min_sphericity = unit(reader.f32()?)?;
                 let min_mean_intensity = unit(reader.f32()?)?;
-                let threshold = if reader.since(113) && reader.bool()? {
+                let threshold = if reader.bool()? {
                     if !raw.is_finite() {
                         return Err(FAULT_VALUE);
                     }
@@ -1609,28 +1581,19 @@ impl Decode for ObjectParams {
             ObjectKind::Filaments => {
                 let raw = reader.f32()?;
                 let min_length = positive(reader.f32()?)?;
-                let (threshold, min_diameter, max_diameter) = if reader.since(113) {
-                    let absolute = reader.bool()?;
-                    let min_diameter = non_negative(reader.f32()?)?;
-                    let max_diameter = reader.f32()?;
-                    if max_diameter.is_nan() || max_diameter < min_diameter {
+                let absolute = reader.bool()?;
+                let min_diameter = non_negative(reader.f32()?)?;
+                let max_diameter = reader.f32()?;
+                if max_diameter.is_nan() || max_diameter < min_diameter {
+                    return Err(FAULT_VALUE);
+                }
+                let threshold = if absolute {
+                    if !raw.is_finite() {
                         return Err(FAULT_VALUE);
                     }
-                    let threshold = if absolute {
-                        if !raw.is_finite() {
-                            return Err(FAULT_VALUE);
-                        }
-                        grana_object::Threshold::absolute(raw)
-                    } else {
-                        grana_object::Threshold::local(unit(raw)?)
-                    };
-                    (threshold, min_diameter, max_diameter)
+                    grana_object::Threshold::absolute(raw)
                 } else {
-                    (
-                        grana_object::Threshold::local(unit(raw)?),
-                        0.0,
-                        f32::INFINITY,
-                    )
+                    grana_object::Threshold::local(unit(raw)?)
                 };
                 Ok(Self::Filaments(grana_object::FilamentParams::new(
                     threshold,
@@ -1887,9 +1850,7 @@ impl Decode for ObjectColocValue {
             return Err(FAULT_VALUE);
         }
         let mut value = Self::new(voxels, sums);
-        if reader.since(112) {
-            value.set_ranks(decode_ranks(reader)?);
-        }
+        value.set_ranks(decode_ranks(reader)?);
         Ok(value)
     }
 }
@@ -1936,7 +1897,7 @@ impl Decode for Grouping {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         match reader.u8()? {
             0 => Ok(Self::Threshold(
-                Threshold::new(precise(reader, 106)?).ok_or(FAULT_VALUE)?,
+                Threshold::new(precise(reader)?).ok_or(FAULT_VALUE)?,
             )),
             1 => Ok(Self::Quantile(
                 Quantile::new(Measurement::decode(reader)?, reader.u32()?).ok_or(FAULT_VALUE)?,
@@ -2111,11 +2072,8 @@ impl Decode for SurfaceSet {
             }
             _ => return Err(FAULT_TAG),
         };
-        if !reader.since(SOURCES_SCHEMA) {
-            return Ok(set);
-        }
-        match reader.u8()? {
-            0 => Ok(set),
+        let set = match reader.u8()? {
+            0 => set,
             1 => {
                 let count = reader.count(size_of::<u32>())?;
                 if count != set.objects().len() {
@@ -2125,10 +2083,11 @@ impl Decode for SurfaceSet {
                 for _ in 0..count {
                     sources.push(reader.u32()?);
                 }
-                Ok(set.with_sources(sources))
+                set.with_sources(sources)
             }
-            _ => Err(FAULT_TAG),
-        }
+            _ => return Err(FAULT_TAG),
+        };
+        Ok(set)
     }
 }
 
@@ -2200,9 +2159,6 @@ impl Decode for FilamentSet {
             Ok(None) => return Err(FAULT_SHAPE),
             Err(_) => return Err(FAULT_SPILL),
         };
-        if !reader.since(RELATED_SCHEMA) {
-            return Ok(set);
-        }
         match reader.u8()? {
             0 => Ok(set),
             1 => {
@@ -2328,16 +2284,13 @@ impl Decode for IntensityTable {
 
 impl Decode for SampleStatistics {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let mean = stable(precise(reader, 106)?)?;
-        let minimum = stable(precise(reader, 106)?)?;
-        let maximum = stable(precise(reader, 106)?)?;
-        let deviation = stable(precise(reader, 106)?)?;
+        let mean = stable(reader.f64()?)?;
+        let minimum = stable(reader.f64()?)?;
+        let maximum = stable(reader.f64()?)?;
+        let deviation = stable(reader.f64()?)?;
         let sum = reader.f64()?;
         if minimum > mean || mean > maximum || deviation < 0.0 || !(sum.is_finite() && sum >= 0.0) {
             return Err(FAULT_VALUE);
-        }
-        if !reader.since(118) {
-            return Ok(Self::new(mean, minimum, maximum, deviation, sum));
         }
         let shape = |reader: &mut Reader<'_>| -> Result<Option<f64>, &'static str> {
             let value = reader.f64()?;
@@ -2420,27 +2373,23 @@ impl Decode for MeasureState {
             1 => Some([key(reader)?, key(reader)?]),
             _ => return Err(FAULT_SHAPE),
         };
-        let plugin = if reader.since(117) {
-            match reader.u8()? {
-                0 => None,
-                1 => {
-                    let name = reader.string()?;
-                    if name.trim().is_empty() {
-                        return Err(FAULT_VALUE);
-                    }
-                    let digest =
-                        grana_plugin_api::Digest::parse(&reader.string()?).ok_or(FAULT_VALUE)?;
-                    let count = reader.u32()?;
-                    let mut params = Vec::with_capacity(reserve(count as usize));
-                    for _ in 0..count {
-                        params.push(finite(reader.f32()?)?);
-                    }
-                    Some((grana_plugin_api::Pinned::new(name, digest), params))
+        let plugin = match reader.u8()? {
+            0 => None,
+            1 => {
+                let name = reader.string()?;
+                if name.trim().is_empty() {
+                    return Err(FAULT_VALUE);
                 }
-                _ => return Err(FAULT_SHAPE),
+                let digest =
+                    grana_plugin_api::Digest::parse(&reader.string()?).ok_or(FAULT_VALUE)?;
+                let count = reader.u32()?;
+                let mut params = Vec::with_capacity(reserve(count as usize));
+                for _ in 0..count {
+                    params.push(finite(reader.f32()?)?);
+                }
+                Some((grana_plugin_api::Pinned::new(name, digest), params))
             }
-        } else {
-            None
+            _ => return Err(FAULT_SHAPE),
         };
         Ok(Self {
             set,
@@ -2463,8 +2412,8 @@ impl Decode for MeasureState {
 impl Decode for Filter {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let column = reader.count(1)?;
-        let minimum = stable(precise(reader, 106)?)?;
-        let maximum = stable(precise(reader, 106)?)?;
+        let minimum = stable(reader.f64()?)?;
+        let maximum = stable(reader.f64()?)?;
         if minimum > maximum {
             return Err(FAULT_VALUE);
         }
@@ -2591,15 +2540,9 @@ impl Decode for Warp {
                     }
                     values.push(value);
                 }
-                let interpolation = if reader.since(INTERPOLATION_SCHEMA) {
-                    let code = reader.u8()?;
-                    if code == 3 && !reader.since(WINDOWED_SINC_SCHEMA) {
-                        return Err(FAULT_VALUE);
-                    }
-                    grana_warp::Interpolation::from_code(code).ok_or(FAULT_VALUE)?
-                } else {
-                    grana_warp::Interpolation::Linear
-                };
+                let code = reader.u8()?;
+                let interpolation =
+                    grana_warp::Interpolation::from_code(code).ok_or(FAULT_VALUE)?;
                 Ok(Self::field(
                     Grid::new(dims, origin, step, values).interpolated(interpolation),
                 ))
@@ -2722,10 +2665,7 @@ impl Decode for ColocSeries {
         {
             return Err(FAULT_SHAPE);
         }
-        let ranks = match reader.since(112) {
-            true => decode_ranks(reader)?,
-            false => ColocRanks::default(),
-        };
+        let ranks = decode_ranks(reader)?;
         Ok(Self::from_parts(ColocSeriesParts {
             pair,
             info,
@@ -2798,9 +2738,7 @@ impl Decode for ColocFrame {
             return Err(FAULT_SHAPE);
         }
         let mut frame = Self::from_parts(moments, raw, a_by_b, b_by_a);
-        if reader.since(112) {
-            frame.set_ranks(decode_ranks(reader)?);
-        }
+        frame.set_ranks(decode_ranks(reader)?);
         Ok(frame)
     }
 }
@@ -2887,8 +2825,8 @@ fn decode_mask_filter(reader: &mut Reader<'_>) -> Result<Option<MaskFilter>, &'s
     let target = reader.u64()?;
     let shift = reader.i32()?;
     let field = RelationField::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
-    let minimum = precise(reader, 106)?;
-    let maximum = precise(reader, 106)?;
+    let minimum = precise(reader)?;
+    let maximum = precise(reader)?;
     if !RelationField::CONTINUOUS.contains(&field)
         || !minimum.is_finite()
         || !maximum.is_finite()
@@ -2938,18 +2876,8 @@ fn decode_ranks(reader: &mut Reader<'_>) -> Result<ColocRanks, &'static str> {
     Ok(ColocRanks::new(spearman, icq))
 }
 
-fn precise(reader: &mut Reader<'_>, since: u32) -> Result<f64, &'static str> {
-    match reader.since(since) {
-        true => reader.f64(),
-        false => {
-            let value = reader.f32()?;
-            if value.is_finite() {
-                Ok(f64::from(value))
-            } else {
-                Err(FAULT_VALUE)
-            }
-        }
-    }
+fn precise(reader: &mut Reader<'_>) -> Result<f64, &'static str> {
+    stable(reader.f64()?)
 }
 
 fn reach(reader: &mut Reader<'_>) -> Result<grana_volume::Reach, &'static str> {
@@ -3035,24 +2963,18 @@ mod tests {
     use super::{Decode, Reader};
     use crate::codec::Encode;
 
-    fn decode_statistics(bytes: &[u8], schema: u32) -> grana_object::SampleStatistics {
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.to_vec());
-        let mut report = |_| {};
-        let mut reader = Reader::new(
-            &mut source,
-            bytes.len(),
-            store,
-            &cancel,
-            &mut report,
-            schema,
-        );
-        grana_object::SampleStatistics::decode(&mut reader).expect("the statistics decode")
+    fn reader<'a>(
+        source: &'a mut Cursor<Vec<u8>>,
+        length: usize,
+        store: &'a std::sync::Arc<SpillStore>,
+        cancel: &'a Cancel,
+        report: &'a mut dyn FnMut(usize),
+    ) -> Reader<'a> {
+        Reader::new(source, length, std::sync::Arc::clone(store), cancel, report)
     }
 
     #[test]
-    fn a_schema_118_statistics_record_round_trips_its_shape() {
+    fn statistics_round_trip_their_shape() {
         let held = grana_object::SampleStatistics::measured(
             12.5,
             0.0,
@@ -3072,34 +2994,25 @@ mod tests {
             let mut writer = Encoder::memory(&mut bytes);
             held.encode(&mut writer);
         }
-        let restored = decode_statistics(&bytes, 118);
-        assert_eq!(restored.median(), Some(11.0));
-        assert_eq!(restored.lower_quartile(), Some(6.0));
-        assert_eq!(restored.upper_quartile(), Some(18.0));
-        assert_eq!(restored.skewness(), Some(0.75));
-        assert_eq!(restored.kurtosis(), Some(-0.5));
-    }
-
-    fn decode_warp(bytes: &[u8], schema: u32) -> Result<grana_warp::Warp, &'static str> {
         let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
         let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.to_vec());
+        let mut source = Cursor::new(bytes.clone());
         let mut report = |_| {};
-        let mut reader = Reader::new(
-            &mut source,
-            bytes.len(),
-            store,
-            &cancel,
-            &mut report,
-            schema,
-        );
-        grana_warp::Warp::decode(&mut reader)
+        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+        let restored =
+            grana_object::SampleStatistics::decode(&mut reader).expect("the statistics decode");
+        assert_eq!(restored, held);
     }
 
     #[test]
-    fn a_schema_120_field_record_round_trips_its_interpolation() {
+    fn fields_round_trip_every_interpolation() {
         use grana_warp::{Grid, Interpolation, Warp};
-        for interpolation in [Interpolation::Nearest, Interpolation::CubicBspline] {
+        for interpolation in [
+            Interpolation::Nearest,
+            Interpolation::Linear,
+            Interpolation::CubicBspline,
+            Interpolation::WindowedSinc,
+        ] {
             let held = Warp::field(
                 Grid::new(
                     [2, 1, 1],
@@ -3114,197 +3027,68 @@ mod tests {
                 let mut writer = Encoder::memory(&mut bytes);
                 held.encode(&mut writer);
             }
-            assert_eq!(decode_warp(&bytes, 120).expect("the warp decodes"), held);
+            let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+            let cancel = Cancel::new();
+            let mut source = Cursor::new(bytes.clone());
+            let mut report = |_| {};
+            let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+            let restored = Warp::decode(&mut reader).expect("the warp decodes");
+            assert_eq!(restored, held);
         }
-        let held = Warp::field(
-            Grid::new(
-                [2, 1, 1],
-                [0.0; 3],
-                [1.0; 3],
-                vec![[0.0; 3], [10.0, 0.0, 0.0]],
-            )
-            .interpolated(Interpolation::WindowedSinc),
-        );
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        assert_eq!(decode_warp(&bytes, 121).expect("the warp decodes"), held);
-        assert!(decode_warp(&bytes, 120).is_err());
     }
 
     #[test]
-    fn a_schema_119_field_record_decodes_as_linear() {
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            writer.u8(1);
-            for value in [2u32, 1, 1] {
-                writer.u32(value);
-            }
-            for value in [0.0f32; 3] {
-                writer.f32(value);
-            }
-            for value in [1.0f32; 3] {
-                writer.f32(value);
-            }
-            writer.count(2);
-            for value in [[0.0f32; 3], [10.0, 0.0, 0.0]] {
-                for component in value {
-                    writer.f32(component);
-                }
-            }
-        }
-        let restored = decode_warp(&bytes, 119).expect("the warp decodes");
-        assert_eq!(restored.sample([0.5, 0.0, 0.0]), [5.0, 0.0, 0.0]);
-    }
-
-    fn decode_surface_set(
-        bytes: &[u8],
-        schema: u32,
-    ) -> Result<grana_object::SurfaceSet, &'static str> {
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.to_vec());
-        let mut report = |_| {};
-        let mut reader = Reader::new(
-            &mut source,
-            bytes.len(),
-            store,
-            &cancel,
-            &mut report,
-            schema,
-        );
-        grana_object::SurfaceSet::decode(&mut reader)
-    }
-
-    fn sourced_surface_set() -> grana_object::SurfaceSet {
+    fn surfaces_round_trip_their_sources() {
         use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
         use grana_object::{
             IntensityTable, ObjectIds, Occupancy, SurfaceMeasure, SurfaceSet, SurfaceStatistics,
             Truncation,
         };
-        let tetra = |offset: f32, group: u32| {
-            let corners = [
-                [offset, 0.0, 0.0],
-                [offset + 1.0, 0.0, 0.0],
-                [offset, 1.0, 0.0],
-                [offset, 0.0, 1.0],
-            ];
-            let vertices = corners
+        let corners = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let mesh = Mesh::new(
+            corners
                 .iter()
-                .map(|position| MeshVertex::new(*position, [0.0, 0.0, 1.0], group))
-                .collect::<Vec<_>>();
-            let indices = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
-                .iter()
-                .flat_map(|face| face.iter().map(move |slot| slot + group * 4))
-                .collect::<Vec<_>>();
-            (vertices, indices, corners)
-        };
-        let (mut vertices, mut indices, corners_a) = tetra(0.0, 0);
-        let (other, indices_b, corners_b) = tetra(3.0, 1);
-        vertices.extend(other);
-        indices.extend(indices_b);
-        let mesh = Mesh::new(vertices, indices);
-        let statistics = |corners: &[[f32; 3]]| {
-            let low = [0, 1, 2].map(|axis| {
-                corners
-                    .iter()
-                    .map(|point| point[axis])
-                    .fold(f32::INFINITY, f32::min)
-            });
-            let high = [0, 1, 2].map(|axis| {
-                corners
-                    .iter()
-                    .map(|point| point[axis])
-                    .fold(f32::NEG_INFINITY, f32::max)
-            });
-            SurfaceStatistics::new(
-                Occupancy::new(1, 1.0),
-                SurfaceMeasure::new(1.0, 1.0),
-                [low[0] + 0.25, low[1] + 0.25, low[2] + 0.25],
-                Bounds::new(low, high),
-                SurfaceShape::of(corners, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]),
-                Truncation::Complete,
-            )
-        };
-        SurfaceSet::new(
+                .map(|position| MeshVertex::new(*position, [0.0, 0.0, 1.0], 0))
+                .collect(),
+            vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        );
+        let statistics = SurfaceStatistics::new(
+            Occupancy::new(1, 1.0),
+            SurfaceMeasure::new(1.0, 1.0),
+            [0.25, 0.25, 0.25],
+            Bounds::new([0.0; 3], [1.0; 3]),
+            SurfaceShape::of(&corners, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]),
+            Truncation::Complete,
+        );
+        let held = SurfaceSet::new(
             0,
-            ObjectIds::placeholder(2),
+            ObjectIds::placeholder(1),
             mesh,
-            vec![statistics(&corners_a), statistics(&corners_b)],
-            IntensityTable::new(1, vec![None, None]),
+            vec![statistics],
+            IntensityTable::new(1, vec![None]),
         )
-        .with_sources(vec![10, 20])
-    }
-
-    #[test]
-    fn a_schema_122_surface_record_round_trips_its_sources() {
-        let held = sourced_surface_set();
+        .with_sources(vec![10]);
         let mut bytes = Vec::new();
         {
             let mut writer = Encoder::memory(&mut bytes);
             held.encode(&mut writer);
         }
-        let restored = decode_surface_set(&bytes, 122).expect("the sourced set decodes");
-        assert_eq!(restored, held);
-        assert_eq!(restored.sources(), [10, 20]);
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.clone());
+        let mut report = |_| {};
+        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+        let restored = SurfaceSet::decode(&mut reader).expect("the surface set decodes");
+        assert_eq!(restored.sources(), [10]);
     }
 
     #[test]
-    fn a_schema_121_surface_record_decodes_without_sources() {
-        let held = sourced_surface_set().with_sources(Vec::new());
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let legacy = &bytes[..bytes.len() - 1];
-        let restored = decode_surface_set(legacy, 121).expect("the legacy set decodes");
-        assert!(restored.sources().is_empty());
-        assert_eq!(restored.object_count(), 2);
-    }
-
-    fn decode_filament_set(
-        bytes: &[u8],
-        schema: u32,
-    ) -> Result<grana_object::FilamentSet, &'static str> {
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.to_vec());
-        let mut report = |_| {};
-        let mut reader = Reader::new(
-            &mut source,
-            bytes.len(),
-            store,
-            &cancel,
-            &mut report,
-            schema,
-        );
-        grana_object::FilamentSet::decode(&mut reader)
-    }
-
-    fn decode_provenance_record(
-        bytes: &[u8],
-        schema: u32,
-    ) -> Result<grana_scene::Provenance, &'static str> {
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.to_vec());
-        let mut report = |_| {};
-        let mut reader = Reader::new(
-            &mut source,
-            bytes.len(),
-            store,
-            &cancel,
-            &mut report,
-            schema,
-        );
-        super::decode_provenance(&mut reader, 0)
-    }
-
-    fn sourced_filament_set() -> grana_object::FilamentSet {
+    fn filaments_round_trip_their_sources() {
         use grana_geometry::{Bounds, Mesh, MeshVertex};
         use grana_object::{
             FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIds, Skeleton,
@@ -3318,7 +3102,7 @@ mod tests {
             ],
             vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
         );
-        FilamentSet::new(
+        let held = FilamentSet::new(
             0,
             ObjectIds::placeholder(1),
             mesh,
@@ -3333,33 +3117,23 @@ mod tests {
             vec![Skeleton::default()],
             IntensityTable::new(1, vec![None]),
         )
-        .with_sources(vec![42])
-    }
-
-    #[test]
-    fn a_schema_123_filament_record_round_trips_its_sources() {
-        let held = sourced_filament_set();
+        .with_sources(vec![42]);
         let mut bytes = Vec::new();
         {
             let mut writer = Encoder::memory(&mut bytes);
             held.encode(&mut writer);
         }
-        let restored = decode_filament_set(&bytes, 123).expect("the sourced set decodes");
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.clone());
+        let mut report = |_| {};
+        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+        let restored = FilamentSet::decode(&mut reader).expect("the filament set decodes");
         assert_eq!(restored.sources(), [42]);
-        assert_eq!(restored.object_count(), 1);
-        let plain = sourced_filament_set().with_sources(Vec::new());
-        let mut plain_bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut plain_bytes);
-            plain.encode(&mut writer);
-        }
-        let legacy = &plain_bytes[..plain_bytes.len() - 1];
-        let restored = decode_filament_set(legacy, 122).expect("the legacy set decodes");
-        assert!(restored.sources().is_empty());
     }
 
     #[test]
-    fn a_schema_123_interop_record_round_trips_its_related_paths() {
+    fn interop_provenance_round_trips_related_paths() {
         use grana_scene::Provenance;
         let held = Provenance::interop("tracks.geff", vec!["labels/nuclei".to_string()]);
         let mut bytes = Vec::new();
@@ -3367,32 +3141,13 @@ mod tests {
             let mut writer = Encoder::memory(&mut bytes);
             held.encode(&mut writer);
         }
-        let restored = decode_provenance_record(&bytes, 123).expect("the interop record decodes");
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.clone());
+        let mut report = |_| {};
+        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+        let restored =
+            super::decode_provenance(&mut reader, 0).expect("the interop record decodes");
         assert_eq!(restored, held);
-        let plain = Provenance::interop("tracks.geff", Vec::new());
-        let mut plain_bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut plain_bytes);
-            plain.encode(&mut writer);
-        }
-        let legacy = &plain_bytes[..plain_bytes.len() - 4];
-        let restored = decode_provenance_record(legacy, 122).expect("the legacy record decodes");
-        assert_eq!(restored, plain);
-        assert!(restored.related().is_empty());
-    }
-
-    #[test]
-    fn a_schema_117_statistics_record_decodes_without_shape() {
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            for value in [12.5f64, 0.0, 40.0, 3.25, 500.0] {
-                writer.f64(value);
-            }
-        }
-        let restored = decode_statistics(&bytes, 117);
-        assert_eq!(restored.mean(), 12.5);
-        assert_eq!(restored.median(), None);
-        assert_eq!(restored.skewness(), None);
     }
 }

@@ -28,8 +28,9 @@ pub(super) fn place(
             grid: spec.tiles(),
         });
     }
+    let series = spec.series();
     let channel = folder
-        .channel(dataset.scene(), spec.channel())
+        .channel(series, spec.channel())
         .map_err(|error| Fault::Read {
             path: dataset.path().display().to_string(),
             detail: error.to_string(),
@@ -42,7 +43,7 @@ pub(super) fn place(
         spec.rows(),
         spec.columns(),
         spec.channel(),
-        dataset.scene()
+        series
     ));
     if grana_stitch::current(
         &path,
@@ -50,7 +51,7 @@ pub(super) fn place(
         spec.rows(),
         spec.columns(),
         channel,
-        dataset.scene(),
+        series,
         cancel,
     ) {
         dataset.set_stitched(path);
@@ -73,7 +74,7 @@ pub(super) fn place(
         rows: spec.rows(),
         columns: spec.columns(),
         channel,
-        series: dataset.scene(),
+        series,
     };
     match grana_stitch::stitch(&request, cancel) {
         Ok(_) => {}

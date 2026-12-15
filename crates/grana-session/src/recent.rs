@@ -111,8 +111,10 @@ impl<'de> Deserialize<'de> for Entry {
             (Kind::Image | Kind::Project, ReadTarget::Bytes(bytes)) => {
                 Target::Path(decode(&bytes).map_err(de::Error::custom)?)
             }
-            (Kind::Image | Kind::Project, ReadTarget::Text(text)) => {
-                Target::Path(PathBuf::from(text))
+            (Kind::Image | Kind::Project, ReadTarget::Text(_)) => {
+                return Err(de::Error::custom(
+                    "a local recent entry stores its path as bytes",
+                ));
             }
         };
         if !target.present() {

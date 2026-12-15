@@ -492,6 +492,7 @@ impl Session {
         self.resume.clear();
         self.deferred = false;
         self.recut = None;
+        self.stitch_spec = None;
         self.inquiry = None;
         self.answer = None;
         self.discard_streamed();

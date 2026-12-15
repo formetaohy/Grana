@@ -375,11 +375,11 @@ impl Reader {
         )
     }
 
-    pub(crate) fn warp(&self) -> Warp {
+    pub(crate) fn warp(&self, time: u32) -> Warp {
         match self {
             Self::Zarr(image) => image.warp().clone(),
+            Self::Bdv(image) => image.warp(time).clone(),
             Self::Tiff(_)
-            | Self::Bdv(_)
             | Self::Czi(_)
             | Self::Nd2(_)
             | Self::Lif(_)

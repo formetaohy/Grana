@@ -25,7 +25,6 @@ pub(crate) trait Decode: Sized {
 pub(crate) struct Reader<'a> {
     decoder: Decoder<'a>,
     store: Arc<SpillStore>,
-    schema: u32,
 }
 
 impl<'a> Reader<'a> {
@@ -35,25 +34,15 @@ impl<'a> Reader<'a> {
         store: Arc<SpillStore>,
         cancel: &'a Cancel,
         report: &'a mut dyn FnMut(usize),
-        schema: u32,
     ) -> Self {
         Self {
             decoder: Decoder::stream(source, length, cancel, report),
             store,
-            schema,
         }
     }
 
     pub(crate) fn store(&self) -> &Arc<SpillStore> {
         &self.store
-    }
-
-    pub(crate) fn schema(&self) -> u32 {
-        self.schema
-    }
-
-    pub(crate) fn since(&self, schema: u32) -> bool {
-        self.schema >= schema
     }
 }
 
@@ -96,7 +85,6 @@ impl Encode for String {
     }
 }
 
-const PATH_SCHEMA: u32 = 115;
 const PATH_BYTES_LIMIT: usize = 1 << 20;
 
 impl Encode for PathBuf {
@@ -143,21 +131,17 @@ decode_primitive!(String, string);
 
 impl Decode for PathBuf {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, Fault> {
-        if reader.since(PATH_SCHEMA) {
-            let bytes = reader.blob()?;
-            if bytes.len() > PATH_BYTES_LIMIT || bytes.len() % 2 != 0 {
-                return Err("the project path exceeds its byte limit");
-            }
-            let units = bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| u16::from_le_bytes(*pair))
-                .collect::<Vec<_>>();
-            Ok(PathBuf::from(std::ffi::OsString::from_wide(&units)))
-        } else {
-            Ok(PathBuf::from(reader.string()?))
+        let bytes = reader.blob()?;
+        if bytes.len() > PATH_BYTES_LIMIT || bytes.len() % 2 != 0 {
+            return Err("the project path exceeds its byte limit");
         }
+        let units = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect::<Vec<_>>();
+        Ok(PathBuf::from(std::ffi::OsString::from_wide(&units)))
     }
 }
 

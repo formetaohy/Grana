@@ -304,10 +304,11 @@ fn relative(checkpoint: &Checkpoint, name: &str, device: &Device) -> Result<Tens
             }
         }
     }
-    checkpoint.account((TOKENS * TOKENS * HEAD_DIM * size_of::<f32>()) as u64);
+    let dtype = checkpoint.dtype();
+    checkpoint.account((TOKENS * TOKENS * HEAD_DIM) as u64 * checkpoint.element_bytes());
     Ok(Tensor::<3>::from_data(
         TensorData::new(gathered, vec![TOKENS, TOKENS, HEAD_DIM]),
-        device,
+        (device, dtype),
     ))
 }
 

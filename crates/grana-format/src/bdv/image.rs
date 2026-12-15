@@ -5,6 +5,7 @@ use grana_volume::{
     Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData, VoxelFormat,
     name_of, tint_of,
 };
+use grana_warp::Warp;
 use hdf5_pure::{Datatype, File as H5File};
 
 use crate::bdv::Error;
@@ -47,6 +48,7 @@ pub struct Image {
     levels: Vec<Vec<[u32; 3]>>,
     format: VoxelFormat,
     pyramid: Pyramid,
+    warps: Vec<Warp>,
     scenes: Vec<Scene>,
     name: String,
     stamp: u64,
@@ -157,6 +159,37 @@ impl Image {
         let held_file = &file;
         let setup_id = setup.id;
         let timepoints = &data.timepoints;
+        let reference = data.setups[0].voxel.unwrap_or([1.0, 1.0, 1.0]);
+        let warps = timepoints
+            .iter()
+            .map(|timepoint| {
+                if data.registrations.is_empty() {
+                    return Ok(Warp::IDENTITY);
+                }
+                let registration = data
+                    .registrations
+                    .iter()
+                    .find(|held| held.timepoint == *timepoint && held.setup == setup_id)
+                    .ok_or_else(|| {
+                        crate::error::Error::metadata(
+                            crate::error::Format::Bdv,
+                            path,
+                            format!(
+                                "the view at timepoint {timepoint} setup {setup_id} carries no registration"
+                            ),
+                        )
+                    })?;
+                registration.warp(voxel, reference).ok_or_else(|| {
+                    crate::error::Error::metadata(
+                        crate::error::Format::Bdv,
+                        path,
+                        format!(
+                            "the registration of the view at timepoint {timepoint} setup {setup_id} is not invertible"
+                        ),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let measured = census.measure(None, |time, ranges| {
             let name = dataset_name(timepoints[time as usize], setup_id, 0);
             let rows = rows(
@@ -210,6 +243,7 @@ impl Image {
             levels,
             format,
             pyramid,
+            warps,
             scenes,
             name: dataset_name_of(path),
             stamp,
@@ -230,6 +264,10 @@ impl Image {
 
     pub fn pyramid(&self) -> &Pyramid {
         &self.pyramid
+    }
+
+    pub fn warp(&self, time: u32) -> &Warp {
+        &self.warps[time as usize]
     }
 
     pub fn read_region(

@@ -1,10 +1,9 @@
 use std::path::Path;
 
-use grana_format::bdv::{Affine, SpimData};
+use grana_format::bdv::SpimData;
 use grana_image::Source;
 use grana_optics::Psf;
 use grana_volume::{Extent, Spacing};
-use grana_warp::Warp;
 
 use crate::{Dataset, Error, View};
 
@@ -65,15 +64,15 @@ pub fn load(
                     setup.id
                 ))
             })?;
-        let image = grana_image::Image::open_with_cache(
+        let image = grana_image::Image::open_stored_with_cache(
             &Source::file_series(path.to_path_buf(), ordinal),
             None,
         )
         .map_err(|error| Error::new(error.to_string()))?;
         let extent = image.pyramid().level(0).extent();
         let voxel = setup.voxel.unwrap_or([1.0, 1.0, 1.0]);
-        let physical = physical_of(&registration.composed(), voxel, reference);
-        let warp = warp_of(&physical).ok_or_else(|| {
+        let physical = registration.physical(voxel, reference);
+        let warp = registration.warp(voxel, reference).ok_or_else(|| {
             Error::new(format!(
                 "the registration of the view at timepoint {timepoint_id} setup {} is not invertible",
                 setup.id
@@ -123,35 +122,4 @@ pub fn load(
         ),
         origin.map(|value| value as f32),
     ))
-}
-
-fn physical_of(registration: &Affine, voxel: [f64; 3], reference: [f64; 3]) -> Affine {
-    let inward = Affine {
-        matrix: [
-            [1.0 / voxel[0], 0.0, 0.0],
-            [0.0, 1.0 / voxel[1], 0.0],
-            [0.0, 0.0, 1.0 / voxel[2]],
-        ],
-        offset: [-0.5, -0.5, -0.5],
-    };
-    let outward = Affine {
-        matrix: [
-            [reference[0], 0.0, 0.0],
-            [0.0, reference[1], 0.0],
-            [0.0, 0.0, reference[2]],
-        ],
-        offset: [0.5 * reference[0], 0.5 * reference[1], 0.5 * reference[2]],
-    };
-    outward.compose(&registration.compose(&inward))
-}
-
-fn warp_of(physical: &Affine) -> Option<Warp> {
-    let matrix = physical.matrix.map(|row| row.map(|value| value as f32));
-    let offset = physical.offset.map(|value| value as f32);
-    if matrix.iter().flatten().any(|value| !value.is_finite())
-        || offset.iter().any(|value| !value.is_finite())
-    {
-        return None;
-    }
-    Warp::affine(matrix, offset).inverted()
 }

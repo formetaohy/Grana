@@ -16,8 +16,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 123;
-const OLDEST: u32 = 104;
+const VERSION: u32 = 124;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -339,9 +338,9 @@ impl Project {
         let mut version = [0u8; VERSION_BYTES];
         version.copy_from_slice(&header[MAGIC.len()..MAGIC.len() + VERSION_BYTES]);
         let version = u32::from_le_bytes(version);
-        if !(OLDEST..=VERSION).contains(&version) {
+        if version != VERSION {
             return Err(format(&format!(
-                "the project was written by schema {version}, and this build reads schemas {OLDEST} to {VERSION}"
+                "the project was written by schema {version}, and this build reads schema {VERSION}"
             )));
         }
         let start = MAGIC.len() + VERSION_BYTES;
@@ -359,14 +358,7 @@ impl Project {
         let mut decoder = zstd::Decoder::new(file)
             .map_err(|error| format(&format!("the payload does not decompress: {error}")))?;
         let mut report = |done: usize| progress(done, total);
-        let mut reader = Reader::new(
-            &mut decoder,
-            raw_length,
-            store,
-            cancel,
-            &mut report,
-            version,
-        );
+        let mut reader = Reader::new(&mut decoder, raw_length, store, cancel, &mut report);
         let project = Project::decode(&mut reader).map_err(format)?;
         reader.done().map_err(format)?;
         Ok(project)

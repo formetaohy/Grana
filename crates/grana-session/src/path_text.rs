@@ -61,15 +61,7 @@ impl<'de> Deserialize<'de> for PathText {
     where
         D: Deserializer<'de>,
     {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Stored {
-            Bytes(Vec<u8>),
-            Text(String),
-        }
-        match Stored::deserialize(deserializer)? {
-            Stored::Bytes(bytes) => Ok(Self(decode(&bytes).map_err(de::Error::custom)?)),
-            Stored::Text(text) => Ok(Self(PathBuf::from(text))),
-        }
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        Ok(Self(decode(&bytes).map_err(de::Error::custom)?))
     }
 }

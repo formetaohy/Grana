@@ -18,29 +18,21 @@ const STALE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     File(PathBuf),
-    Remote(String),
-    Synthetic(String),
-    Legacy(String),
+    Text(String),
 }
 
 impl Target {
     fn present(&self) -> bool {
         match self {
             Self::File(path) => !path.as_os_str().is_empty(),
-            Self::Remote(text) | Self::Synthetic(text) | Self::Legacy(text) => {
-                !text.trim().is_empty()
-            }
+            Self::Text(text) => !text.trim().is_empty(),
         }
     }
 
     pub(crate) fn matches(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Legacy(text), Self::File(path)) => path.display().to_string() == *text,
-            (Self::Legacy(text), Self::Remote(url) | Self::Synthetic(url)) => text == url,
-            (Self::Legacy(left), Self::Legacy(right)) => left == right,
             (Self::File(left), Self::File(right)) => left == right,
-            (Self::Remote(left), Self::Remote(right)) => left == right,
-            (Self::Synthetic(left), Self::Synthetic(right)) => left == right,
+            (Self::Text(left), Self::Text(right)) => left == right,
             _ => false,
         }
     }
@@ -48,7 +40,7 @@ impl Target {
     pub(crate) fn path(&self) -> PathBuf {
         match self {
             Self::File(path) => path.clone(),
-            Self::Remote(text) | Self::Synthetic(text) | Self::Legacy(text) => PathBuf::from(text),
+            Self::Text(text) => PathBuf::from(text),
         }
     }
 }
@@ -105,9 +97,7 @@ impl Serialize for Entry {
     {
         let target = match &self.target {
             Target::File(path) => WrittenTarget::Path(PathText::new(path)),
-            Target::Remote(text) | Target::Synthetic(text) | Target::Legacy(text) => {
-                WrittenTarget::Text(text.clone())
-            }
+            Target::Text(text) => WrittenTarget::Text(text.clone()),
         };
         Written {
             name: &self.name,
@@ -129,7 +119,7 @@ impl<'de> Deserialize<'de> for Entry {
         let read = Read::deserialize(deserializer)?;
         let target = match read.target {
             ReadTarget::Bytes(bytes) => Target::File(decode(&bytes).map_err(de::Error::custom)?),
-            ReadTarget::Text(text) => Target::Legacy(text),
+            ReadTarget::Text(text) => Target::Text(text),
         };
         if !target.present() {
             return Err(de::Error::custom("a recovery names no target"));

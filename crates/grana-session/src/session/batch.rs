@@ -36,12 +36,12 @@ impl Session {
     }
 
     fn scan_batch_folder(&mut self, root: PathBuf) {
-        let tiles = self
+        let stitch = self
             .protocol
             .as_ref()
-            .is_some_and(|protocol| protocol.stitch().is_some());
+            .and_then(|protocol| protocol.stitch().cloned());
         let task = Progress::spawn(grana_exec::Role::Read, move |_, _| {
-            grana_pipeline::discover(&root, tiles).map(Scan::Discovered)
+            grana_pipeline::discover(&root, stitch.as_ref()).map(Scan::Discovered)
         });
         self.tasks.batch = Some(task);
         self.batch_message = None;

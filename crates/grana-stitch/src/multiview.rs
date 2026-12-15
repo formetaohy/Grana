@@ -352,8 +352,13 @@ fn prepare_all(dataset: &Dataset, time: u32, channel: usize) -> Result<Vec<Prepa
 
 fn prepare(view: &View, time: u32, channel: usize) -> Result<(Prepared, Meta), Error> {
     let source = crate::run::at_series(&view.source, view.series);
-    let image = Image::open_with_cache(&source, None)
-        .map_err(|error| Error::new(format!("failed to open {}: {error}", source.label())))?;
+    let stored = source.path().is_some_and(grana_format::bdv::is_bdv);
+    let image = if stored {
+        Image::open_stored_with_cache(&source, None)
+    } else {
+        Image::open_with_cache(&source, None)
+    }
+    .map_err(|error| Error::new(format!("failed to open {}: {error}", source.label())))?;
     if !image.warp().identity() {
         return Err(Error::new(format!(
             "{} carries a warp of its own, which multi-view deconvolution cannot compose",

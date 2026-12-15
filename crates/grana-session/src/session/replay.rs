@@ -58,7 +58,7 @@ impl Session {
             return Err(Fault::DatasetBeforeCapture);
         };
         let time = scene.time();
-        let view = self
+        let protocol = self
             .current_view
             .as_ref()
             .map(|view| ViewSpec::of(view, time));
@@ -67,15 +67,21 @@ impl Session {
             .iter()
             .map(|named| NamedViewSpec::of(named.name.clone(), ViewSpec::of(&named.view, time)))
             .collect();
-        Protocol::capture(
+        let protocol = Protocol::capture(
             scene,
             &self.measure,
-            view,
+            protocol,
             views,
             self.fingerprint,
             self.protocol.as_ref(),
         )
-        .map_err(|error| Fault::external(error.to_string()))
+        .map_err(|error| Fault::external(error.to_string()))?;
+        match self.stitch_spec.clone() {
+            Some(stitch) => protocol
+                .with_stitch(stitch)
+                .map_err(|error| Fault::external(error.to_string())),
+            None => Ok(protocol),
+        }
     }
 
     pub(super) fn apply_protocol(&mut self) {

@@ -237,6 +237,13 @@ fn a_bdv_dataset_deconvolves_through_its_registrations() {
     assert_eq!(dataset.spacing().axes(), [1.0, 1.0, 1.0]);
 
     let warp = dataset.views()[1].warp();
+    let viewer = Image::open(&Source::file_series(xml.clone(), 1))
+        .expect("the registered view opens for display");
+    assert_eq!(
+        viewer.warp(),
+        warp,
+        "the display chain keeps the view registration"
+    );
     for point in [[3.0, 5.0, 7.0], [11.5, 11.5, 11.5], [20.0, 4.0, 18.0]] {
         let model = [point[0] - 0.5, 23.0 - (point[2] - 0.5), point[1] - 0.5];
         let physical = model.map(|value| value + 0.5);

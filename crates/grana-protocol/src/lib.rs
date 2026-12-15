@@ -270,6 +270,11 @@ impl Protocol {
         self.checked()
     }
 
+    pub fn with_stitch(mut self, stitch: StitchSpec) -> Result<Self, ProtocolError> {
+        self.stitch = Some(stitch);
+        self.checked()
+    }
+
     pub fn to_toml(&self) -> Result<String, ProtocolError> {
         self.clone().checked()?;
         toml::to_string_pretty(self).map_err(|error| ProtocolError::Toml(error.to_string()))
@@ -552,9 +557,13 @@ impl Protocol {
             summary.push_str(&format!(" · captured from {}", origin.software()));
         }
         if let Some(stitch) = self.stitch.as_ref() {
+            let series = match stitch.series {
+                0 => String::new(),
+                series => format!(" series {series}"),
+            };
             summary.push_str(&format!(
-                " · stitches {}×{} tiles on {}",
-                stitch.rows, stitch.columns, stitch.channel
+                " · stitches {}×{} tiles{} on {}",
+                stitch.rows, stitch.columns, series, stitch.channel
             ));
         }
         if let Some(composition) = self.composition.as_ref() {

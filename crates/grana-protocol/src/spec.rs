@@ -538,9 +538,20 @@ pub struct StitchSpec {
     pub(crate) rows: usize,
     pub(crate) columns: usize,
     pub(crate) channel: String,
+    #[serde(default, skip_serializing_if = "is_usize_zero")]
+    pub(crate) series: usize,
 }
 
 impl StitchSpec {
+    pub fn new(rows: usize, columns: usize, channel: impl Into<String>, series: usize) -> Self {
+        Self {
+            rows,
+            columns,
+            channel: channel.into(),
+            series,
+        }
+    }
+
     pub fn rows(&self) -> usize {
         self.rows
     }
@@ -552,6 +563,10 @@ impl StitchSpec {
     pub fn channel(&self) -> &str {
         &self.channel
     }
+
+    pub fn series(&self) -> usize {
+        self.series
+    }
 }
 
 impl StitchSpec {
@@ -561,7 +576,11 @@ impl StitchSpec {
                 "a tile grid holds at least one row and one column".to_string(),
             ));
         }
-        if self.rows * self.columns < 2 {
+        if self
+            .rows
+            .checked_mul(self.columns)
+            .is_none_or(|tiles| tiles < 2)
+        {
             return Err(ProtocolError::Invalid(
                 "a tile grid spans at least two tiles".to_string(),
             ));
@@ -4781,6 +4800,10 @@ fn is_zero(value: &i32) -> bool {
 }
 
 fn is_u32_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+fn is_usize_zero(value: &usize) -> bool {
     *value == 0
 }
 

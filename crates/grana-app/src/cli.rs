@@ -177,7 +177,7 @@ pub fn batch(
             return ExitCode::FAILURE;
         }
     };
-    let datasets = match discover(datasets, protocol.stitch().is_some()) {
+    let datasets = match discover(datasets, protocol.stitch()) {
         Ok(found) if found.is_empty() => {
             grana_log::error!(target: "grana::batch", "the dataset folder is empty");
             grana_log::alert!(

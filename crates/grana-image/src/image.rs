@@ -23,7 +23,7 @@ pub struct Image {
     pyramid: Pyramid,
     series: Vec<Series>,
     selected: usize,
-    warp: Warp,
+    warps: Vec<Warp>,
     identity: Arc<crate::identity::IdentityCell>,
     vault: Vault,
 }
@@ -34,6 +34,18 @@ impl Image {
     }
 
     pub fn open_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
+        Self::open_inner(source, cache, true)
+    }
+
+    pub fn open_stored_with_cache(source: &Source, cache: Option<PathBuf>) -> Result<Self, Error> {
+        Self::open_inner(source, cache, false)
+    }
+
+    fn open_inner(
+        source: &Source,
+        cache: Option<PathBuf>,
+        registered: bool,
+    ) -> Result<Self, Error> {
         let (reader, series) = match source {
             Source::File {
                 path,
@@ -44,7 +56,12 @@ impl Image {
                 Reader::open_remote(url, *series, group.as_deref())?
             }
         };
-        let warp = reader.warp();
+        let frames = reader.pyramid().frame_count();
+        let warps = if registered {
+            (0..frames).map(|time| reader.warp(time)).collect()
+        } else {
+            vec![Warp::IDENTITY; frames as usize]
+        };
         let pyramid = extended(reader.pyramid());
         let weak = identity(
             source,
@@ -62,7 +79,7 @@ impl Image {
             pyramid,
             series,
             selected: source.series(),
-            warp,
+            warps,
             identity: Arc::clone(&cell),
             vault: Vault::new(reader, cell, store),
         })
@@ -89,7 +106,7 @@ impl Image {
     }
 
     pub fn warp(&self) -> &Warp {
-        &self.warp
+        &self.warps[0]
     }
 
     pub fn decode(&self) -> Option<grana_format::zarr::Decode> {
@@ -221,7 +238,10 @@ impl Image {
         coord: BrickCoord,
         warps: &Warps,
     ) -> Result<Option<NoData>, Error> {
-        if level >= self.pyramid.stored() || !warps.identity() || !self.warp.identity() {
+        if level >= self.pyramid.stored()
+            || !warps.identity()
+            || !self.warps.get(time as usize).is_some_and(Warp::identity)
+        {
             return Ok(None);
         }
         let Some(fill) = self.vault.reader().empty(time, level, coord)? else {
@@ -267,7 +287,14 @@ impl Image {
         warp: &Warp,
     ) -> Result<VoxelData, Error> {
         let fill = self.fill(channel)?;
-        let warp = warp.added(&self.warp);
+        let warp = match self.warps.get(time as usize) {
+            Some(base) => warp.added(base),
+            None => {
+                return Err(Error::Resolved {
+                    detail: "the requested frame does not exist".to_string(),
+                });
+            }
+        };
         if warp.identity() {
             return self
                 .vault

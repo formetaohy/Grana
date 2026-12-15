@@ -266,7 +266,7 @@ impl Segmenter {
             }
             let input = Tensor::<4>::from_data(
                 TensorData::new(values, vec![chunk.len(), 1, SIDE, SIDE]),
-                &device,
+                (&device, self.resident.model.dtype()),
             );
             let output = self.resident.model.forward(input)?;
             let read = readback(output.try_into_vec_as::<f32>())?;

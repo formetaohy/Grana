@@ -3,7 +3,8 @@ use std::path::Path;
 
 use burn::prelude::*;
 use burn::store::pytorch::PytorchReader;
-use burn::store::pytorch_reader::DType;
+use burn::store::pytorch_reader::DType as PytorchDType;
+use burn::tensor::DType;
 use burn::tensor::TensorData;
 
 use crate::Result;
@@ -12,10 +13,11 @@ use crate::error::Error;
 pub(crate) struct Checkpoint {
     reader: PytorchReader,
     uploaded: Cell<u64>,
+    dtype: DType,
 }
 
 impl Checkpoint {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path, dtype: DType) -> Result<Self> {
         let reader = PytorchReader::new(path).map_err(|error| {
             Error::model(format!(
                 "the weights `{}` cannot be read: {error}",
@@ -25,7 +27,22 @@ impl Checkpoint {
         Ok(Self {
             reader,
             uploaded: Cell::new(0),
+            dtype,
         })
+    }
+
+    pub(crate) fn dtype(&self) -> DType {
+        self.dtype
+    }
+
+    pub(crate) fn element_bytes(&self) -> u64 {
+        match self.dtype {
+            DType::F16 => 2,
+            DType::F32 => 4,
+            other => {
+                panic!("a segmentation checkpoint holds float32 or float16 tensors, not {other:?}")
+            }
+        }
     }
 
     pub(crate) fn uploaded(&self) -> u64 {
@@ -36,7 +53,7 @@ impl Checkpoint {
         self.uploaded.set(self.uploaded.get() + bytes);
     }
 
-    fn read(&self, name: &str) -> Result<(Vec<u8>, DType)> {
+    fn read(&self, name: &str) -> Result<(Vec<u8>, PytorchDType)> {
         let tensor = self.reader.get(name).ok_or_else(|| missing(name))?;
         let bytes = tensor.read().map_err(|error| {
             Error::model(format!("the weights `{name}` cannot be read: {error}"))
@@ -53,19 +70,37 @@ impl Checkpoint {
 
     fn data(&self, name: &str, shape: &[usize]) -> Result<TensorData> {
         self.expect(name, shape)?;
-        let (bytes, dtype) = self.read(name)?;
-        let data = match dtype {
-            DType::F32 => {
-                TensorData::from_bytes_vec(bytes, shape.to_vec(), burn::tensor::DType::F32)
+        let (bytes, source) = self.read(name)?;
+        let data = match (self.dtype, source) {
+            (DType::F32, PytorchDType::F32) => {
+                TensorData::from_bytes_vec(bytes, shape.to_vec(), DType::F32)
             }
-            DType::F16 | DType::BF16 => {
-                TensorData::new(decode(&bytes, dtype, name)?, shape.to_vec())
+            (DType::F16, PytorchDType::F32) => {
+                let values = float32(&bytes, name)?;
+                let bytes: Vec<u8> = values
+                    .iter()
+                    .flat_map(|value| half::f16::from_f32(*value).to_le_bytes())
+                    .collect();
+                TensorData::from_bytes_vec(bytes, shape.to_vec(), DType::F16)
             }
-            dtype => {
-                return Err(unsupported(name, dtype));
+            (_, PytorchDType::F16 | PytorchDType::BF16) => {
+                let values = decode(&bytes, source, name)?;
+                let data = TensorData::new(values, shape.to_vec());
+                if self.dtype == DType::F32 {
+                    data
+                } else {
+                    let bytes: Vec<u8> = data
+                        .iter::<f32>()
+                        .flat_map(|value| half::f16::from_f32(value).to_le_bytes())
+                        .collect();
+                    TensorData::from_bytes_vec(bytes, shape.to_vec(), DType::F16)
+                }
+            }
+            (_, source) => {
+                return Err(unsupported(name, source));
             }
         };
-        self.account(shape.iter().product::<usize>() as u64 * 4);
+        self.account(shape.iter().product::<usize>() as u64 * self.element_bytes());
         Ok(data)
     }
 
@@ -95,7 +130,10 @@ impl Checkpoint {
         shape: &[usize; D],
         device: &Device,
     ) -> Result<Tensor<D>> {
-        Ok(Tensor::<D>::from_data(self.data(name, shape)?, device))
+        Ok(Tensor::<D>::from_data(
+            self.data(name, shape)?,
+            (device, self.dtype),
+        ))
     }
 
     pub(crate) fn vector(&self, name: &str, length: usize, device: &Device) -> Result<Tensor<1>> {
@@ -158,12 +196,22 @@ impl Norm {
     }
 
     pub(crate) fn forward<const D: usize>(&self, input: Tensor<D>) -> Tensor<D> {
+        let dtype = input.dtype();
+        if dtype == DType::F32 {
+            return burn::tensor::module::layer_norm(
+                input,
+                self.weight.clone(),
+                Some(self.bias.clone()),
+                f64::from(self.epsilon),
+            );
+        }
         burn::tensor::module::layer_norm(
-            input,
-            self.weight.clone(),
-            Some(self.bias.clone()),
+            input.cast(DType::F32),
+            self.weight.clone().cast(DType::F32),
+            Some(self.bias.clone().cast(DType::F32)),
             f64::from(self.epsilon),
         )
+        .cast(dtype)
     }
 }
 
@@ -227,21 +275,31 @@ fn matrix_shape(checkpoint: &Checkpoint, name: &str) -> Result<[usize; 2]> {
     }
 }
 
-fn decode(bytes: &[u8], dtype: DType, name: &str) -> Result<Vec<f32>> {
+fn float32(bytes: &[u8], name: &str) -> Result<Vec<f32>> {
+    if !bytes.len().is_multiple_of(4) {
+        return Err(Error::model(format!(
+            "the weights `{name}` hold {} bytes, which is not a whole number of float32 values",
+            bytes.len()
+        )));
+    }
+    Ok(bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| f32::from_le_bytes(*word))
+        .collect())
+}
+
+fn decode(bytes: &[u8], dtype: PytorchDType, name: &str) -> Result<Vec<f32>> {
     match dtype {
-        DType::F32 => Ok(bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|word| f32::from_le_bytes(*word))
-            .collect()),
-        DType::F16 => Ok(bytes
+        PytorchDType::F32 => float32(bytes, name),
+        PytorchDType::F16 => Ok(bytes
             .as_chunks::<2>()
             .0
             .iter()
             .map(|word| half::f16::from_bits(u16::from_le_bytes(*word)).to_f32())
             .collect()),
-        DType::BF16 => Ok(bytes
+        PytorchDType::BF16 => Ok(bytes
             .as_chunks::<2>()
             .0
             .iter()
@@ -251,7 +309,7 @@ fn decode(bytes: &[u8], dtype: DType, name: &str) -> Result<Vec<f32>> {
     }
 }
 
-fn unsupported(name: &str, dtype: DType) -> Error {
+fn unsupported(name: &str, dtype: PytorchDType) -> Error {
     Error::model(format!(
         "the weights `{name}` hold {dtype:?} values, but a model reads float32, float16 or bfloat16 weights"
     ))

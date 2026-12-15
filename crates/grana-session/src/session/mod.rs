@@ -87,7 +87,7 @@ use grana_pipeline::run::DetectRequest;
 use grana_pipeline::{
     Batch, BatchEvent, BatchPoll, CaptureFactory, Event, Outcome, Plan as BatchPlan,
 };
-use grana_protocol::{NamedViewSpec, Protocol, Staged, Step, ViewSpec};
+use grana_protocol::{NamedViewSpec, Protocol, Staged, Step, StitchSpec, ViewSpec};
 pub use localization::Localizations;
 use mesh::{Meshes, Outcome as MeshOutcome};
 pub use recover::RecoveryWrite;
@@ -219,6 +219,7 @@ pub struct Session {
     recent: Recent,
     import: Vec<ImportNote>,
     stitch: Option<Stitch>,
+    stitch_spec: Option<StitchSpec>,
     localization: Localizations,
     traced: Surfaces,
     traced_cache: Option<Arc<grana_pipeline::surface::Cache>>,
@@ -332,6 +333,7 @@ impl Session {
             recent: Recent::default(),
             import: Vec::new(),
             stitch: None,
+            stitch_spec: None,
             localization: Localizations::default(),
             traced: Surfaces::default(),
             traced_cache: None,
