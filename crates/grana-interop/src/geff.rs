@@ -566,6 +566,25 @@ pub fn read(path: &Path, fallback: [f32; 3]) -> Result<Lineage, Error> {
 }
 
 pub fn kind(path: &Path) -> Result<Kind, Error> {
+    let metadata = graph_metadata(path)?;
+    graph_kind(&metadata)
+}
+
+pub fn related_paths(path: &Path) -> Result<Vec<String>, Error> {
+    let metadata = graph_metadata(path)?;
+    read_related(&metadata).map(|related| {
+        related
+            .into_iter()
+            .filter(|held| {
+                let kind = held.object_type().to_ascii_lowercase();
+                kind.contains("label") || kind.contains("seg") || kind == "mask"
+            })
+            .map(|held| held.path().to_string())
+            .collect()
+    })
+}
+
+fn graph_metadata(path: &Path) -> Result<Map<String, Value>, Error> {
     let store = Arc::new(FilesystemStore::new(path).map_err(|error| Error::Read {
         detail: format!("{}: {error}", path.display()),
     })?);
@@ -577,7 +596,7 @@ pub fn kind(path: &Path) -> Result<Kind, Error> {
         .ok_or_else(|| Error::Format {
             detail: "the group carries no geff metadata".to_string(),
         })?;
-    graph_kind(metadata)
+    Ok(metadata.clone())
 }
 
 pub fn read_objects(path: &Path, fallback: [f32; 3]) -> Result<(Lineage, Objects), Error> {

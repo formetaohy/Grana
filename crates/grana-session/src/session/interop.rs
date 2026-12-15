@@ -38,11 +38,22 @@ impl Session {
                 return false;
             }
         };
+        let related = match geff::related_paths(path) {
+            Ok(related) => related,
+            Err(error) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Importing,
+                    file,
+                    Notice::fault(Fault::external(error.to_string())),
+                )));
+                return false;
+            }
+        };
         let recording = self.begin_change(Edit::new(Action::AddObject));
         let Some(scene) = self.scene.as_mut() else {
             return false;
         };
-        let set = scene.import_graph(&file, kind);
+        let set = scene.import_graph(&file, related, kind);
         self.start_import(set);
         if let Some(recording) = recording {
             self.commit_edit(recording);

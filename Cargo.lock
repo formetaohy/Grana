@@ -4387,6 +4387,7 @@ name = "grana-restore"
 version = "0.2.3"
 dependencies = [
  "bytemuck",
+ "grana-exec",
  "grana-gpu",
  "grana-optics",
  "grana-sync",
@@ -4489,6 +4490,7 @@ dependencies = [
  "grana-format",
  "grana-image",
  "grana-optics",
+ "grana-restore",
  "grana-store",
  "grana-sync",
  "grana-synth",

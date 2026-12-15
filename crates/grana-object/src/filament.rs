@@ -338,6 +338,7 @@ pub struct FilamentSet {
     geometry: MeshGeometry,
     objects: Vec<FilamentStatistics>,
     skeletons: Vec<Skeleton>,
+    sources: Vec<u32>,
     intensities: IntensityTable,
 }
 
@@ -403,9 +404,33 @@ impl FilamentSet {
         skeletons: Vec<Skeleton>,
         intensities: IntensityTable,
     ) -> Self {
+        Self::from_parts_sourced(
+            level,
+            ids,
+            geometry,
+            objects,
+            skeletons,
+            Vec::new(),
+            intensities,
+        )
+    }
+
+    fn from_parts_sourced(
+        level: usize,
+        ids: ObjectIds,
+        geometry: MeshGeometry,
+        objects: Vec<FilamentStatistics>,
+        skeletons: Vec<Skeleton>,
+        sources: Vec<u32>,
+        intensities: IntensityTable,
+    ) -> Self {
         assert!(
             agrees(geometry.probe(), &ids, &objects, &skeletons, &intensities),
             "every packed filament names an object"
+        );
+        assert!(
+            sources.is_empty() || sources.len() == objects.len(),
+            "a sourced filament set names the source label of every filament or of none"
         );
         Self {
             level,
@@ -413,8 +438,26 @@ impl FilamentSet {
             geometry,
             objects,
             skeletons,
+            sources,
             intensities,
         }
+    }
+
+    pub fn sources(&self) -> &[u32] {
+        &self.sources
+    }
+
+    pub fn source(&self, object: usize) -> Option<u32> {
+        self.sources.get(object).copied()
+    }
+
+    pub fn with_sources(mut self, sources: Vec<u32>) -> Self {
+        assert!(
+            sources.is_empty() || sources.len() == self.objects.len(),
+            "a sourced filament set names the source label of every filament or of none"
+        );
+        self.sources = sources;
+        self
     }
 
     pub fn level(&self) -> usize {
@@ -447,12 +490,13 @@ impl FilamentSet {
             self.objects.len(),
             "a reidentified filament set names every filament"
         );
-        Self::from_parts(
+        Self::from_parts_sourced(
             self.level,
             ids,
             self.geometry.clone(),
             self.objects.clone(),
             self.skeletons.clone(),
+            self.sources.clone(),
             self.intensities.clone(),
         )
     }
@@ -478,12 +522,13 @@ impl FilamentSet {
             };
             objects.push(remeasured);
         }
-        Ok(Self::from_parts(
+        Ok(Self::from_parts_sourced(
             self.level,
             self.ids.clone(),
             geometry,
             objects,
             skeletons,
+            self.sources.clone(),
             self.intensities.clone(),
         ))
     }
@@ -504,12 +549,13 @@ impl FilamentSet {
             .iter()
             .map(|skeleton| skeleton.rebased(reframe))
             .collect();
-        Ok(Self::from_parts(
+        Ok(Self::from_parts_sourced(
             self.level,
             self.ids.clone(),
             geometry,
             objects,
             skeletons,
+            self.sources.clone(),
             self.intensities.clone(),
         ))
     }
@@ -552,14 +598,19 @@ impl FilamentSet {
         objects.remove(object);
         let mut skeletons = self.skeletons.clone();
         skeletons.remove(object);
-        Self::from_geometry(
+        let mut sources = self.sources.clone();
+        if !sources.is_empty() {
+            sources.remove(object);
+        }
+        Ok(Self::from_geometry(
             self.level,
             ids,
             geometry,
             objects,
             skeletons,
             self.intensities.without(object),
-        )
+        )?
+        .map(|held| held.with_sources(sources)))
     }
 
     pub fn retain(&self, keep: &[bool]) -> Result<Self, grana_geometry::Error> {
@@ -571,18 +622,23 @@ impl FilamentSet {
         let geometry = self.geometry.retain(keep)?;
         let mut objects = Vec::with_capacity(keep.iter().filter(|kept| **kept).count());
         let mut skeletons = Vec::with_capacity(objects.capacity());
+        let mut sources = Vec::with_capacity(objects.capacity());
         for (object, kept) in keep.iter().enumerate() {
             if *kept {
                 objects.push(self.objects[object]);
                 skeletons.push(self.skeletons[object].clone());
+                if !self.sources.is_empty() {
+                    sources.push(self.sources[object]);
+                }
             }
         }
-        Ok(Self::from_parts(
+        Ok(Self::from_parts_sourced(
             self.level,
             self.ids.retained(keep),
             geometry,
             objects,
             skeletons,
+            sources,
             self.intensities.retain(keep),
         ))
     }
@@ -602,12 +658,20 @@ impl FilamentSet {
         let mut skeletons = self.skeletons.clone();
         skeletons.extend_from_slice(&other.skeletons);
         let intensities = self.intensities.merge(&other.intensities);
-        Ok(Self::from_parts(
+        let sources = if !self.sources.is_empty() && !other.sources.is_empty() {
+            let mut held = self.sources.clone();
+            held.extend_from_slice(&other.sources);
+            held
+        } else {
+            Vec::new()
+        };
+        Ok(Self::from_parts_sourced(
             self.level,
             ids,
             geometry,
             objects,
             skeletons,
+            sources,
             intensities,
         ))
     }

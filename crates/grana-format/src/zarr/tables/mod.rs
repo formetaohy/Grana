@@ -204,6 +204,7 @@ impl Table {
 pub struct Tables {
     tables: Vec<Table>,
     missed: Vec<String>,
+    unsupported: Vec<String>,
 }
 
 impl Tables {
@@ -211,11 +212,16 @@ impl Tables {
         Self {
             tables: Vec::new(),
             missed: Vec::new(),
+            unsupported: Vec::new(),
         }
     }
 
     pub fn missed(&self) -> &[String] {
         &self.missed
+    }
+
+    pub fn unsupported(&self) -> &[String] {
+        &self.unsupported
     }
 
     pub fn tables(&self) -> &[Table] {
@@ -234,8 +240,13 @@ impl Tables {
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     let tables_group = hcs::join(group, "tables");
     recover(root, &tables_group)?;
+    let unsupported = unsupported_elements(root, group);
     if !decode::present(root, &tables_group)? {
-        return Ok(Tables::empty());
+        return Ok(Tables {
+            tables: Vec::new(),
+            missed: Vec::new(),
+            unsupported,
+        });
     }
     let origin = root.tag(&tables_group);
     let attributes = decode::attributes(root, &tables_group)?;
@@ -272,7 +283,26 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     for name in &names {
         tables.push(table(root, group, &tables_group, name, &mut missed)?);
     }
-    Ok(Tables { tables, missed })
+    Ok(Tables {
+        tables,
+        missed,
+        unsupported,
+    })
+}
+
+fn unsupported_elements(root: &Root, group: &str) -> Vec<String> {
+    if !group.trim_matches('/').is_empty() || root.path().is_none() {
+        return Vec::new();
+    }
+    let mut held = Vec::new();
+    for section in ["shapes", "points"] {
+        if let Ok(names) = root.children(&format!("/{section}")) {
+            for name in names {
+                held.push(format!("{section}/{name}"));
+            }
+        }
+    }
+    held
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {

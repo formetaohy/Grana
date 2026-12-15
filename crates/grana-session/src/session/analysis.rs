@@ -436,7 +436,13 @@ impl Session {
                             ObjectFrame::Surfaces(surfaces) => {
                                 Some((surfaces.sources().to_vec(), surfaces.ids().clone()))
                             }
-                            _ => None,
+                            ObjectFrame::Spots(spots) => {
+                                Some((spots.sources().to_vec(), spots.ids().clone()))
+                            }
+                            ObjectFrame::Filaments(filaments) => {
+                                Some((filaments.sources().to_vec(), filaments.ids().clone()))
+                            }
+                            ObjectFrame::Cells(_) => None,
                         });
                         let mut installed = false;
                         if !stale && let Some(scene) = self.scene.as_mut() {

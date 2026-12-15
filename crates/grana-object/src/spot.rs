@@ -106,6 +106,7 @@ pub struct SpotSet {
     level: usize,
     ids: ObjectIds,
     spots: Arc<[Spot]>,
+    sources: Vec<u32>,
     quality: Option<f32>,
     intensities: IntensityTable,
 }
@@ -129,6 +130,7 @@ impl SpotSet {
             level,
             ids,
             spots: spots.into(),
+            sources: Vec::new(),
             quality,
             intensities,
         }
@@ -145,6 +147,24 @@ impl SpotSet {
             self.spots.iter().map(|spot| spot.scaled(stretch)).collect(),
             self.intensities.clone(),
         )
+        .with_sources(self.sources.clone())
+    }
+
+    pub fn sources(&self) -> &[u32] {
+        &self.sources
+    }
+
+    pub fn source(&self, object: usize) -> Option<u32> {
+        self.sources.get(object).copied()
+    }
+
+    pub fn with_sources(mut self, sources: Vec<u32>) -> Self {
+        assert!(
+            sources.is_empty() || sources.len() == self.spots.len(),
+            "a sourced spot set names the source label of every spot or of none"
+        );
+        self.sources = sources;
+        self
     }
 
     pub fn ids(&self) -> &ObjectIds {
@@ -190,12 +210,19 @@ impl SpotSet {
         let mut spots = Vec::with_capacity(self.spots.len() - 1);
         spots.extend_from_slice(&self.spots[..object]);
         spots.extend_from_slice(&self.spots[object + 1..]);
-        Some(Self::new(
-            self.level,
-            self.ids.without(object)?,
-            spots,
-            self.intensities.without(object),
-        ))
+        let mut sources = self.sources.clone();
+        if !sources.is_empty() {
+            sources.remove(object);
+        }
+        Some(
+            Self::new(
+                self.level,
+                self.ids.without(object)?,
+                spots,
+                self.intensities.without(object),
+            )
+            .with_sources(sources),
+        )
     }
 
     pub fn retain(&self, keep: &[bool]) -> Self {
@@ -205,9 +232,13 @@ impl SpotSet {
             "the kept objects cover every spot"
         );
         let mut spots = Vec::with_capacity(keep.iter().filter(|kept| **kept).count());
+        let mut sources = Vec::with_capacity(spots.capacity());
         for (object, kept) in keep.iter().enumerate() {
             if *kept {
                 spots.push(self.spots[object]);
+                if !self.sources.is_empty() {
+                    sources.push(self.sources[object]);
+                }
             }
         }
         Self::new(
@@ -216,6 +247,7 @@ impl SpotSet {
             spots,
             self.intensities.retain(keep),
         )
+        .with_sources(sources)
     }
 
     pub fn merge(&self, other: &Self) -> Self {
@@ -230,12 +262,20 @@ impl SpotSet {
             .ids
             .appended(&other.ids)
             .unwrap_or_else(|| panic!("two merged spot sets name disjoint objects"));
+        let sources = if !self.sources.is_empty() && !other.sources.is_empty() {
+            let mut held = self.sources.clone();
+            held.extend_from_slice(&other.sources);
+            held
+        } else {
+            Vec::new()
+        };
         Self::new(
             self.level,
             ids,
             spots,
             self.intensities.merge(&other.intensities),
         )
+        .with_sources(sources)
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
@@ -268,5 +308,52 @@ impl SpotSet {
             spots,
             self.intensities.clone(),
         )
+        .with_sources(self.sources.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IntensityTable, ObjectId};
+
+    fn sourced() -> SpotSet {
+        SpotSet::new(
+            0,
+            ObjectIds::new([ObjectId::new(1), ObjectId::new(2), ObjectId::new(3)]),
+            vec![
+                Spot::new([0.0, 0.0, 0.0], 1.0, 0.0),
+                Spot::new([1.0, 0.0, 0.0], 1.0, 0.0),
+                Spot::new([2.0, 0.0, 0.0], 1.0, 0.0),
+            ],
+            IntensityTable::new(1, vec![None, None, None]),
+        )
+        .with_sources(vec![10, 20, 30])
+    }
+
+    #[test]
+    fn sources_follow_retain_without_and_merge() {
+        let set = sourced();
+        assert_eq!(set.retain(&[true, false, true]).sources(), [10, 30]);
+        assert_eq!(
+            set.without(1).expect("the middle spot leaves").sources(),
+            [10, 30]
+        );
+        let merged = set.merge(&sourced().reidentified(ObjectIds::new([
+            ObjectId::new(4),
+            ObjectId::new(5),
+            ObjectId::new(6),
+        ])));
+        assert_eq!(merged.sources(), [10, 20, 30, 10, 20, 30]);
+        let plain = SpotSet::new(
+            0,
+            ObjectIds::new([ObjectId::new(7)]),
+            vec![Spot::new([3.0, 0.0, 0.0], 1.0, 0.0)],
+            IntensityTable::new(1, vec![None]),
+        );
+        assert!(
+            set.merge(&plain).sources().is_empty(),
+            "a merge with an unsourced set drops the sources"
+        );
     }
 }

@@ -21,6 +21,7 @@ pub enum Frame {
         ids: ObjectIds,
         channels: usize,
         level: usize,
+        sourced: bool,
     },
 }
 
@@ -43,12 +44,13 @@ impl Frame {
             ids: spots.ids().clone(),
             channels: spots.intensities().channels(),
             level: spots.level(),
+            sourced: !spots.sources().is_empty(),
         })
     }
 
     pub fn paged_spilled(writer: SpilledWriter) -> Result<Self, grana_store::Error> {
         let mut source = writer.reader();
-        let (level, channels, ids) =
+        let (level, channels, ids, sourced) =
             SpotPage::probe_reader(&mut source).ok_or(grana_store::Error::Corrupt)?;
         let objects = ids.len();
         let store = writer.store();
@@ -59,6 +61,7 @@ impl Frame {
             ids,
             channels,
             level,
+            sourced,
         })
     }
 
@@ -172,6 +175,7 @@ impl Frame {
                 ids,
                 channels,
                 level,
+                sourced,
                 ..
             } => {
                 if keep.iter().all(|kept| *kept) {
@@ -181,7 +185,7 @@ impl Frame {
                     return Err(fault(grana_store::Error::Corrupt));
                 };
                 let kept = keep.iter().filter(|kept| **kept).count();
-                let Some(size) = SpotPage::encoded_len(kept, *channels) else {
+                let Some(size) = SpotPage::encoded_len(kept, *channels, *sourced) else {
                     return Err(fault(grana_store::Error::Corrupt));
                 };
                 let mut writer = page.store().spill_writer(size as u64).map_err(fault)?;
@@ -213,6 +217,7 @@ impl Frame {
                         ids: ids.retained(keep),
                         channels: *channels,
                         level: *level,
+                        sourced: *sourced,
                     },
                     anchors,
                 ))

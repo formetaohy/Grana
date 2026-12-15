@@ -209,13 +209,20 @@ impl Objects {
         id
     }
 
-    pub fn import_tracks(&mut self, file: &str, channel: usize, dataset: &Dataset) -> ObjectSetId {
-        self.import_graph(file, ObjectKind::Spots, channel, dataset)
+    pub fn import_tracks(
+        &mut self,
+        file: &str,
+        related: Vec<String>,
+        channel: usize,
+        dataset: &Dataset,
+    ) -> ObjectSetId {
+        self.import_graph(file, related, ObjectKind::Spots, channel, dataset)
     }
 
     pub fn import_graph(
         &mut self,
         file: &str,
+        related: Vec<String>,
         kind: ObjectKind,
         channel: usize,
         dataset: &Dataset,
@@ -240,7 +247,7 @@ impl Objects {
         let key = self.key_for(&name, None);
         let color = PALETTE[(id.raw() as usize - 1) % PALETTE.len()];
         let mut set = ObjectSet::new(id, key, kind, name, channel, color, dataset);
-        set.set_provenance(Provenance::interop(file));
+        set.set_provenance(Provenance::interop(file, related));
         self.sets.push(set);
         id
     }
@@ -271,7 +278,7 @@ impl Objects {
         let key = self.key_for(&name, None);
         let color = PALETTE[(id.raw() as usize - 1) % PALETTE.len()];
         let mut set = ObjectSet::new(id, key, ObjectKind::Spots, name, channel, color, dataset);
-        set.set_provenance(Provenance::interop(file));
+        set.set_provenance(Provenance::interop(file, Vec::new()));
         self.sets.push(set);
         id
     }

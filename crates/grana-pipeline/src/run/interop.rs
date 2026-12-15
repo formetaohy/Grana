@@ -85,7 +85,9 @@ pub fn interop(
                 let table = intensities(
                     reader, &request, *time, slots, detections, &objects, &samples,
                 )?;
-                ObjectFrame::Spots(Arc::new(SpotSet::new(0, ids, spots, table)))
+                ObjectFrame::Spots(Arc::new(
+                    SpotSet::new(0, ids, spots, table).with_sources(sources(slots, &objects)?),
+                ))
             }
             Kind::Surfaces => {
                 let (mesh, statistics) = surfaces(slots, detections, &objects)?;
@@ -94,7 +96,8 @@ pub fn interop(
                 )?;
                 ObjectFrame::Surfaces(
                     SurfaceSet::paged(0, ids, &request.store, mesh, statistics, table)
-                        .map_err(|error| Fault::external(error.to_string()))?,
+                        .map_err(|error| Fault::external(error.to_string()))?
+                        .with_sources(sources(slots, &objects)?),
                 )
             }
             Kind::Filaments => {
@@ -105,7 +108,8 @@ pub fn interop(
                 let skeletons = vec![Skeleton::default(); statistics.len()];
                 ObjectFrame::Filaments(
                     FilamentSet::paged(0, ids, &request.store, mesh, statistics, skeletons, table)
-                        .map_err(|error| Fault::external(error.to_string()))?,
+                        .map_err(|error| Fault::external(error.to_string()))?
+                        .with_sources(sources(slots, &objects)?),
                 )
             }
         };
@@ -122,6 +126,20 @@ pub fn interop(
     sink(Event::Tracks(tracks));
     sink(Event::Done);
     Ok(())
+}
+
+fn sources(slots: &[usize], objects: &Objects) -> Result<Vec<u32>, Fault> {
+    slots
+        .iter()
+        .map(|slot| {
+            let label = objects.labels()[*slot];
+            u32::try_from(label).map_err(|_| {
+                Fault::external(format!(
+                    "the segmentation label {label} exceeds the source label range"
+                ))
+            })
+        })
+        .collect()
 }
 
 fn spot(detection: &grana_interop::Detection) -> Spot {

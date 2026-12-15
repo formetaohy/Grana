@@ -5,13 +5,16 @@ use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
 use grana_optics::{Kernel, Psf};
+use grana_restore::{JointGrid, JointView, Restorer};
 use grana_volume::{Calibration, ChannelInfo, Extent, Intensity, Level, Spacing, VoxelData};
 use grana_warp::Warp;
 
 use crate::fusion::{self, Sampler};
 use crate::{Error, Summary};
 
+#[cfg(test)]
 const CANCELLED: &str = "the multi-view deconvolution was cancelled";
+#[cfg(test)]
 const FLOOR: f32 = 1.0e-6;
 const LEVEL_LIMIT: usize = 6;
 const LEVEL_FLOOR: u32 = 32;
@@ -468,6 +471,73 @@ fn restore(
         .collect::<Vec<_>>();
     let mut estimate = vec![0.0f32; count];
     fusion::blend(&grid, region, &fused_views, &mut estimate)?;
+    let joint_views = views
+        .iter()
+        .map(|view| {
+            let (forward, forward_offset) = affine_of(&view.warp);
+            let (inverse, inverse_offset) = affine_of(&view.inverse);
+            JointView {
+                dims: dims32(view.extent),
+                spacing: view.spacing.axes(),
+                measured: &view.values,
+                kernel_dims: view.kernel.dims(),
+                kernel: view.kernel.values(),
+                forward,
+                forward_offset,
+                inverse,
+                inverse_offset,
+            }
+        })
+        .collect::<Vec<_>>();
+    let shared_grid = JointGrid {
+        dims: dims32(extent),
+        spacing: spacing.axes(),
+        origin,
+    };
+    Restorer::shared()
+        .map_err(Error::new)?
+        .joint_restore(
+            &shared_grid,
+            &estimate,
+            &joint_views,
+            settings.iterations,
+            settings.tikhonov,
+            cancel,
+        )
+        .map_err(Error::new)
+}
+
+fn dims32(extent: Extent) -> [u32; 3] {
+    [extent.x(), extent.y(), extent.z()]
+}
+
+fn affine_of(warp: &Warp) -> ([[f32; 3]; 3], [f32; 3]) {
+    match warp {
+        Warp::Shift(offset) => ([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], *offset),
+        Warp::Affine(matrix, offset) => (*matrix, *offset),
+        Warp::Field(_) => panic!("a multi-view view carries an affine registration warp"),
+    }
+}
+
+#[cfg(test)]
+fn restore_cpu(
+    views: &[Prepared],
+    extent: Extent,
+    spacing: Spacing,
+    origin: [f32; 3],
+    settings: &Settings,
+    cancel: &Cancel,
+) -> Result<Vec<f32>, Error> {
+    let shared = dims_of(extent);
+    let count = shared[0] * shared[1] * shared[2];
+    let grid = fusion::Grid::new(origin, spacing);
+    let region = fusion::Region::new([0; 3], [extent.x(), extent.y(), extent.z()]);
+    let fused_views = views
+        .iter()
+        .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
+        .collect::<Vec<_>>();
+    let mut estimate = vec![0.0f32; count];
+    fusion::blend(&grid, region, &fused_views, &mut estimate)?;
     let origin = origin.map(f64::from);
     let step = spacing.axes().map(f64::from);
     for _ in 0..settings.iterations {
@@ -511,6 +581,7 @@ fn restore(
     Ok(estimate)
 }
 
+#[cfg(test)]
 fn to_view(
     shared_values: &[f32],
     view: &Prepared,
@@ -539,6 +610,7 @@ fn to_view(
     out
 }
 
+#[cfg(test)]
 fn to_shared(
     view_values: &[f32],
     view: &Prepared,
@@ -565,6 +637,7 @@ fn to_shared(
     out
 }
 
+#[cfg(test)]
 fn gather(values: &[f32], dims: [usize; 3], point: [f64; 3]) -> Option<f32> {
     if (0..3).any(|axis| point[axis] < 0.0 || point[axis] > (dims[axis] - 1) as f64) {
         return None;
@@ -596,6 +669,7 @@ fn gather(values: &[f32], dims: [usize; 3], point: [f64; 3]) -> Option<f32> {
     Some(total as f32)
 }
 
+#[cfg(test)]
 fn blur(values: &[f32], dims: [usize; 3], kernel: &Kernel, flipped: bool) -> Vec<f32> {
     let kernel_dims = kernel.dims();
     let taps = kernel.values();
@@ -632,6 +706,7 @@ fn blur(values: &[f32], dims: [usize; 3], kernel: &Kernel, flipped: bool) -> Vec
     out
 }
 
+#[cfg(test)]
 fn mirror(value: i64, limit: usize) -> usize {
     if limit <= 1 {
         return 0;
@@ -809,7 +884,7 @@ mod tests {
         let (plain, turned, truth) = scene();
         let both = fused(&[plain.clone(), turned.clone()]);
         let settings = Settings::new(25, 0.0);
-        let multi = restore(
+        let multi = restore_cpu(
             &[plain.clone(), turned.clone()],
             extent(),
             spacing(),
@@ -818,7 +893,7 @@ mod tests {
             &Cancel::default(),
         )
         .expect("the joint restoration runs");
-        let single = restore(
+        let single = restore_cpu(
             std::slice::from_ref(&plain),
             extent(),
             spacing(),
@@ -843,7 +918,7 @@ mod tests {
     #[test]
     fn tikhonov_damping_keeps_the_restoration_finite_and_tamer() {
         let (plain, turned, truth) = scene();
-        let plain_run = restore(
+        let plain_run = restore_cpu(
             &[plain.clone(), turned.clone()],
             extent(),
             spacing(),
@@ -852,7 +927,7 @@ mod tests {
             &Cancel::default(),
         )
         .expect("the plain restoration runs");
-        let damped = restore(
+        let damped = restore_cpu(
             &[plain.clone(), turned.clone()],
             extent(),
             spacing(),
@@ -883,7 +958,7 @@ mod tests {
     #[test]
     fn a_single_view_restoration_beats_its_blurred_measurement() {
         let (plain, _turned, truth) = scene();
-        let restored = restore(
+        let restored = restore_cpu(
             std::slice::from_ref(&plain),
             extent(),
             spacing(),
@@ -898,6 +973,46 @@ mod tests {
             error(&restored, &truth),
             error(&plain.values, &truth)
         );
+    }
+
+    #[test]
+    fn the_device_restoration_tracks_the_reference_restoration() {
+        if Restorer::shared().is_err() {
+            return;
+        }
+        let (plain, turned, truth) = scene();
+        let views = [plain.clone(), turned.clone()];
+        for tikhonov in [0.0f32, 0.1] {
+            let settings = Settings::new(25, tikhonov);
+            let reference = restore_cpu(
+                &views,
+                extent(),
+                spacing(),
+                [0.0; 3],
+                &settings,
+                &Cancel::default(),
+            )
+            .expect("the reference restoration runs");
+            let device = restore(
+                &views,
+                extent(),
+                spacing(),
+                [0.0; 3],
+                &settings,
+                &Cancel::default(),
+            )
+            .expect("the device restoration runs");
+            let delta = error(&device, &reference);
+            let scale = error(&reference, &truth);
+            assert!(
+                delta < scale * 0.25,
+                "the device restoration tracks the reference restoration at tikhonov {tikhonov}: {delta} against {scale}"
+            );
+            assert!(
+                error(&device, &truth) < error(&fused(&views), &truth) * 0.8,
+                "the device restoration still beats the fused input at tikhonov {tikhonov}"
+            );
+        }
     }
 
     #[test]

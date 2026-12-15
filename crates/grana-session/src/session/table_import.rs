@@ -99,14 +99,18 @@ impl Session {
         let Some(object) = scene.objects.get(set) else {
             return;
         };
-        let Some(label) = object.provenance().label().map(str::to_string) else {
+        let label = object.provenance().label().map(str::to_string);
+        let related = object.provenance().related().to_vec();
+        if label.is_none() && related.is_empty() {
             return;
-        };
+        }
         let mut merged = object.external_columns().to_vec();
         let mut touched = false;
         for table in self.tables.tables() {
-            let annotated = table.region_name.as_deref() == Some(label.as_str())
-                || table.region_path.as_deref() == Some(format!("labels/{label}").as_str());
+            let annotated = label.as_deref().is_some_and(|label| {
+                table.region_name.as_deref() == Some(label)
+                    || table.region_path.as_deref() == Some(format!("labels/{label}").as_str())
+            }) || related.iter().any(|path| binds_related(table, path));
             if !annotated {
                 continue;
             }
@@ -145,6 +149,44 @@ impl Session {
             scene.set_external_columns(set, merged);
         }
     }
+}
+
+fn binds_related(table: &Table, related: &str) -> bool {
+    let plain = related
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+        .collect::<Vec<_>>();
+    if plain.is_empty() {
+        return false;
+    }
+    let joined = plain.join("/");
+    let path_match = table.region_path.as_deref().is_some_and(|region| {
+        let region = region.trim_matches('/');
+        joined == region
+            || joined.ends_with(&format!("/{region}"))
+            || region.ends_with(&format!("/{joined}"))
+    });
+    let last = plain[plain.len() - 1];
+    let name_match = table
+        .region_name
+        .as_deref()
+        .is_some_and(|name| name == last || name == stem(last))
+        || table.region_path.as_deref().is_some_and(|region| {
+            let tail = region
+                .trim_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default();
+            tail == last || stem(tail) == stem(last)
+        });
+    path_match || name_match
+}
+
+fn stem(segment: &str) -> &str {
+    segment
+        .strip_suffix(".ome.zarr")
+        .or_else(|| segment.strip_suffix(".zarr"))
+        .unwrap_or(segment)
 }
 
 fn spots_of(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
@@ -467,6 +509,188 @@ mod tests {
         root
     }
 
+    fn tracking_fixture() -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir()
+            .join(format!("grana-session-tracks-{}", std::process::id()))
+            .join("image.ome.zarr");
+        let _ = std::fs::remove_dir_all(root.parent().expect("the fixture has a parent"));
+        std::fs::create_dir_all(&root).expect("the fixture directory is created");
+        let store: Store = Arc::new(FilesystemStore::new(&root).expect("the fixture store opens"));
+        group(
+            &store,
+            "/",
+            serde_json::json!({
+                "multiscales": [{
+                    "version": "0.4",
+                    "name": "fixture",
+                    "axes": [
+                        { "name": "t", "type": "time" },
+                        { "name": "c", "type": "channel" },
+                        { "name": "z", "type": "space", "unit": "micrometer" },
+                        { "name": "y", "type": "space", "unit": "micrometer" },
+                        { "name": "x", "type": "space", "unit": "micrometer" },
+                    ],
+                    "datasets": [{
+                        "path": "0",
+                        "coordinateTransformations": [
+                            { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0, 1.0] }
+                        ],
+                    }],
+                }],
+                "omero": { "channels": [{ "label": "signal" }] },
+            }),
+        );
+        fill::<u8>(
+            &store,
+            "/0",
+            &[2, 1, 4, 16, 16],
+            uint8(),
+            FillValue::from(0u8),
+            &[10u8; 2 * 4 * 16 * 16],
+        );
+        group(
+            &store,
+            "/labels",
+            serde_json::json!({ "labels": ["nuclei"] }),
+        );
+        group(
+            &store,
+            "/labels/nuclei",
+            serde_json::json!({
+                "image-label": { "version": "0.4" },
+                "multiscales": [{
+                    "axes": [
+                        { "name": "z", "type": "space", "unit": "micrometer" },
+                        { "name": "y", "type": "space", "unit": "micrometer" },
+                        { "name": "x", "type": "space", "unit": "micrometer" },
+                    ],
+                    "datasets": [{
+                        "path": "0",
+                        "coordinateTransformations": [
+                            { "type": "scale", "scale": [1.0, 1.0, 1.0] }
+                        ],
+                    }],
+                }],
+            }),
+        );
+        fill::<u8>(
+            &store,
+            "/labels/nuclei/0",
+            &[4, 16, 16],
+            uint8(),
+            FillValue::from(0u8),
+            &[0u8; 4 * 16 * 16],
+        );
+        group(
+            &store,
+            "/tables",
+            serde_json::json!({ "tables": ["nuclei_features"] }),
+        );
+        group(
+            &store,
+            "/tables/nuclei_features",
+            serde_json::json!({
+                "encoding-type": "anndata",
+                "encoding-version": "0.1.0",
+                "type": "feature_table",
+                "region": { "path": "../labels/nuclei" },
+                "instance_key": "label",
+            }),
+        );
+        group(
+            &store,
+            "/tables/nuclei_features/obs",
+            serde_json::json!({
+                "_index": "_index",
+                "column-order": ["label", "score"],
+                "encoding-type": "dataframe",
+                "encoding-version": "0.2.0",
+            }),
+        );
+        fill::<i64>(
+            &store,
+            "/tables/nuclei_features/obs/_index",
+            &[3],
+            int64(),
+            FillValue::from(0i64),
+            &[0, 1, 2],
+        );
+        fill::<i64>(
+            &store,
+            "/tables/nuclei_features/obs/label",
+            &[3],
+            int64(),
+            FillValue::from(0i64),
+            &[101, 102, 103],
+        );
+        fill::<f32>(
+            &store,
+            "/tables/nuclei_features/obs/score",
+            &[3],
+            float32(),
+            FillValue::from(0.0f32),
+            &[10.0, 99.0, 30.0],
+        );
+        group(
+            &store,
+            "/tables/nuclei_features/var",
+            serde_json::json!({
+                "_index": "_index",
+                "column-order": [],
+                "encoding-type": "dataframe",
+                "encoding-version": "0.2.0",
+            }),
+        );
+        fill::<String>(
+            &store,
+            "/tables/nuclei_features/var/_index",
+            &[1],
+            string(),
+            FillValue::from(String::new()),
+            &["unused".to_string()],
+        );
+        fill::<f32>(
+            &store,
+            "/tables/nuclei_features/X",
+            &[3, 1],
+            float32(),
+            FillValue::from(0.0f32),
+            &[0.0, 0.0, 0.0],
+        );
+        let geff_path = root
+            .parent()
+            .expect("the fixture has a parent")
+            .join("tracks.geff");
+        let lineage = grana_interop::Lineage::new(
+            vec![
+                grana_interop::Detection::new(0, 0, [2.0, 2.0, 2.0], [1.0; 3], 0.0),
+                grana_interop::Detection::new(1, 0, [8.0, 8.0, 8.0], [1.0; 3], 0.0),
+                grana_interop::Detection::new(2, 1, [3.0, 2.0, 2.0], [1.0; 3], 0.0),
+            ],
+            vec![grana_interop::Edge::new(0, 2)],
+        )
+        .expect("the lineage builds");
+        let objects = grana_interop::Objects::new(
+            grana_interop::Kind::Points,
+            vec![grana_interop::Shape::Point; 3],
+            vec![101, 102, 103],
+            None,
+            vec![grana_interop::Related::new(
+                "labels",
+                "../labels/nuclei",
+                Some("seg_id"),
+            )],
+        );
+        grana_interop::geff::write_objects(
+            &geff_path,
+            &lineage,
+            &grana_interop::geff::Axes::new([1.0, 1.0, 1.0], 1.0),
+            &objects,
+        )
+        .expect("the graph writes");
+        (root, geff_path)
+    }
+
     fn until(session: &mut Session, done: impl Fn(&Session) -> bool, what: &str) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !done(session) {
@@ -543,6 +767,102 @@ mod tests {
         );
         assert_eq!(values[0].present(), Some(10.0));
         assert_eq!(values[1].present(), Some(20.0));
+        let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
+    }
+
+    #[test]
+    fn a_feature_table_attaches_to_an_imported_track_set_through_its_segmentation() {
+        crate::test_ledger();
+        let (path, geff_path) = tracking_fixture();
+        let mut session = Session::new();
+        session.execute(Command::OpenPath(path.clone()));
+        until(
+            &mut session,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the tracking fixture dataset",
+        );
+        assert!(session.import_tracks(&geff_path), "the track graph imports");
+        let key = "ngff_nuclei_features_score";
+        let geff_label = geff_path
+            .to_str()
+            .expect("the fixture path is utf8")
+            .to_string();
+        until(
+            &mut session,
+            |session| {
+                session
+                    .scene()
+                    .and_then(|scene| {
+                        scene
+                            .objects
+                            .iter()
+                            .find(|held| held.provenance().file() == Some(geff_label.as_str()))
+                    })
+                    .is_some_and(|held| {
+                        held.external_columns()
+                            .iter()
+                            .any(|column| column.key() == key)
+                    })
+            },
+            "the feature column attaching to the track set",
+        );
+        let scene = session.scene().expect("the fixture opens");
+        let set = scene
+            .objects
+            .iter()
+            .find(|held| held.provenance().file() == Some(geff_label.as_str()))
+            .map(|held| held.id())
+            .expect("the track set imports");
+        let object = scene.objects.get(set).expect("the track set stays");
+        assert_eq!(
+            object.provenance().related(),
+            ["../labels/nuclei".to_string()].as_slice()
+        );
+        let column = object
+            .external_columns()
+            .iter()
+            .find(|held| held.key() == key)
+            .expect("the feature column attaches");
+        let frame = object
+            .frame_shared(0)
+            .expect("the track frame reads")
+            .expect("frame zero holds the first detections");
+        let grana_scene::ObjectFrame::Spots(spots) = frame.as_ref() else {
+            panic!("the track graph imports as spots");
+        };
+        assert_eq!(spots.sources(), [101, 102]);
+        assert_eq!(
+            column.value(spots.ids().get(0).expect("the first id")),
+            Some(10.0)
+        );
+        assert_eq!(
+            column.value(spots.ids().get(1).expect("the second id")),
+            Some(99.0)
+        );
+        session.execute(Command::SetMeasureSet(Some(set)));
+        session.execute(Command::SetMeasureGroup(grana_measure::Group::Track));
+        until(
+            &mut session,
+            |session| {
+                session
+                    .measure()
+                    .table()
+                    .is_some_and(|table| table.column(key).is_some())
+            },
+            "a track measure table holding the feature column",
+        );
+        let table = session.measure().table().expect("the measure table builds");
+        let values = table.materialize(table.column(key).expect("the feature column measures"));
+        let mut present = values
+            .iter()
+            .filter_map(|value| value.present())
+            .collect::<Vec<_>>();
+        present.sort_by(|left, right| left.partial_cmp(right).expect("features are ordered"));
+        assert_eq!(
+            present,
+            [20.0, 99.0],
+            "track features aggregate their detections"
+        );
         let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
     }
 }

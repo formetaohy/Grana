@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 bytemuck = { workspace = true }
+grana-exec = { workspace = true }
 grana-gpu = { workspace = true }
 grana-optics = { workspace = true }
 grana-sync = { workspace = true }

@@ -470,6 +470,40 @@ fn open_spatial(
     series: usize,
     group: Option<&str>,
 ) -> Result<(grana_format::zarr::Image, Vec<Series>), Error> {
+    if root.path().is_none()
+        && let Some(group) = group
+    {
+        let unsupported = |detail: String| Error::Unsupported {
+            path: location.to_path_buf(),
+            detail,
+        };
+        let name = group
+            .trim_matches('/')
+            .strip_prefix("images/")
+            .ok_or_else(|| {
+                unsupported(format!(
+                    "the group `{group}` is not an image of the SpatialData store"
+                ))
+            })?;
+        let image =
+            grana_format::zarr::Image::open_spatial(root.clone(), &format!("/images/{name}"))?;
+        let path = format!("/images/{name}");
+        let refs = [path.as_str()];
+        let outlines = grana_format::zarr::outlines(&root, &refs)?;
+        let outline = outlines
+            .into_iter()
+            .next()
+            .expect("the requested image was outlined");
+        return Ok((
+            image,
+            vec![Series::new(
+                outline.extent(),
+                outline.channels() as usize,
+                outline.frames(),
+                Some(name.to_string()),
+            )],
+        ));
+    }
     let names = grana_format::zarr::spatial_images(&root)?;
     let unsupported = |detail: String| Error::Unsupported {
         path: location.to_path_buf(),

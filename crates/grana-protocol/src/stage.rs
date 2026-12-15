@@ -845,7 +845,9 @@ impl Builder<'_> {
             grana_interop::Kind::Surfaces => ObjectKind::Surfaces,
             grana_interop::Kind::Filaments => ObjectKind::Filaments,
         };
-        let id = self.scene.import_graph(file, kind);
+        let related = grana_interop::geff::related_paths(Path::new(file))
+            .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+        let id = self.scene.import_graph(file, related, kind);
         self.rename(id, name, named)?;
         self.apply_track(id, track);
         self.steps.push(Step::Import { set: id });

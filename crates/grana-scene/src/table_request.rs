@@ -377,27 +377,38 @@ impl TableRequest {
                 table = table.with_column(column, values);
             }
         }
-        if group == Group::Object {
-            for column in &external {
-                if table.column(column.key()).is_some() {
-                    continue;
-                }
-                let mut values = vec![Measured::ABSENT; table.rows()];
-                source.visit_all(&mut |frame: Frame<'_>| {
-                    for object in 0..frame.objects().count() {
-                        let id = frame.objects().id(object);
-                        if let Some(value) = column.value(id)
-                            && let Some(row) = table.row_of_object(frame.time(), object)
-                        {
-                            values[row as usize] = Measured::new(value, 1);
-                        }
-                    }
-                });
-                table = table.with_column(
-                    Column::new(column.label(), column.key(), column.unit(), 3),
-                    values,
-                );
+        for column in &external {
+            if table.column(column.key()).is_some() {
+                continue;
             }
+            let values = match group {
+                Group::Object => {
+                    let mut values = vec![Measured::ABSENT; table.rows()];
+                    source.visit_all(&mut |frame: Frame<'_>| {
+                        for object in 0..frame.objects().count() {
+                            let id = frame.objects().id(object);
+                            if let Some(value) = column.value(id)
+                                && let Some(row) = table.row_of_object(frame.time(), object)
+                            {
+                                values[row as usize] = Measured::new(value, 1);
+                            }
+                        }
+                    });
+                    values
+                }
+                Group::Track | Group::Timepoint | Group::Molecule => aggregate_external(
+                    source.as_ref(),
+                    tracks.as_deref(),
+                    aggregate,
+                    group,
+                    &table,
+                    column,
+                ),
+            };
+            table = table.with_column(
+                Column::new(column.label(), column.key(), column.unit(), 3),
+                values,
+            );
         }
         let plugin_values = match &plugin {
             None => None,
@@ -512,6 +523,67 @@ fn plugin_values(
         .into_iter()
         .map(|value| Measured::new(f64::from(value), 1))
         .collect())
+}
+
+fn aggregate_external(
+    source: &dyn FrameSource,
+    tracks: Option<&TrackSet>,
+    aggregate: Aggregate,
+    group: Group,
+    table: &Table,
+    column: &crate::ExternalColumn,
+) -> Vec<Measured> {
+    match group {
+        Group::Object => Vec::new(),
+        Group::Track => {
+            let Some(tracks) = tracks else {
+                return Vec::new();
+            };
+            let mut collected = vec![Vec::<f64>::new(); tracks.len()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                for object in 0..frame.objects().count() {
+                    let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
+                    else {
+                        continue;
+                    };
+                    let Some(row) = table.row_of_track(track) else {
+                        continue;
+                    };
+                    if let Some(value) = column.value(frame.objects().id(object)) {
+                        collected[row as usize].push(value);
+                    }
+                }
+            });
+            collected
+                .iter()
+                .map(|values| aggregate.apply(values))
+                .collect()
+        }
+        Group::Timepoint => {
+            let rows = (0..table.rows())
+                .filter_map(|row| table.observation(row).time().map(|time| (time, row)))
+                .collect::<HashMap<_, _>>();
+            let mut collected = vec![Vec::<f64>::new(); table.rows()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                let Some(row) = rows.get(&frame.time()).copied() else {
+                    return;
+                };
+                let values = &mut collected[row];
+                for object in 0..frame.objects().count() {
+                    if let Some(value) = column.value(frame.objects().id(object)) {
+                        values.push(value);
+                    }
+                }
+            });
+            collected
+                .iter()
+                .map(|values| aggregate.apply(values))
+                .collect()
+        }
+        Group::Molecule => aggregate_members(source, aggregate, table, |_, objects, index| {
+            column.value(objects.id(index))
+        }),
+    }
 }
 
 fn aggregate_scores(

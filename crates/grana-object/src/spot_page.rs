@@ -29,7 +29,9 @@ impl SpotPage {
 impl Payload for SpotPage {
     fn encode(&self) -> Vec<u8> {
         let set = self.spots.as_ref();
-        let mut bytes = Vec::with_capacity(encoded_bytes(set.len(), set.intensities().channels()));
+        let mut bytes = Vec::with_capacity(
+            encoded_bytes(set.len(), set.intensities().channels()) + 4 + set.sources().len() * 4,
+        );
         self.encode_to(&mut bytes)
             .expect("a memory sink never fails");
         bytes
@@ -95,13 +97,21 @@ impl Payload for SpotPage {
             }
             sink.write_all(&cell)?;
         }
+        sink.write_all(&u32::from(!set.sources().is_empty()).to_le_bytes())?;
+        for source in set.sources() {
+            sink.write_all(&source.to_le_bytes())?;
+        }
         Ok(())
     }
 
     fn stored_bytes(&self) -> u64 {
         let set = self.spots.as_ref();
-        checked_encoded_bytes(set.len(), set.intensities().channels())
-            .expect("a resident spot page encodes its own size") as u64
+        checked_encoded_bytes_sourced(
+            set.len(),
+            set.intensities().channels(),
+            !set.sources().is_empty(),
+        )
+        .expect("a resident spot page encodes its own size") as u64
     }
 
     fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
@@ -140,12 +150,33 @@ impl Decode for SpotPage {
             source.read_exact(&mut cell[..size]).ok()?;
             table.push(statistics_cell(&cell[..size], sections.legacy)?);
         }
-        Some(Self::new(Arc::new(SpotSet::new(
-            sections.level,
-            ids,
-            spots,
-            IntensityTable::new(sections.channels, table),
-        ))))
+        let mut sources = Vec::new();
+        if sections.tailed {
+            let mut raw = [0u8; 4];
+            source.read_exact(&mut raw).ok()?;
+            let flag = u32::from_le_bytes(raw);
+            if sections.sourced && flag != 1 {
+                return None;
+            }
+            if flag == 1 {
+                for _ in 0..sections.count {
+                    let mut raw = [0u8; 4];
+                    source.read_exact(&mut raw).ok()?;
+                    sources.push(u32::from_le_bytes(raw));
+                }
+            } else if flag != 0 {
+                return None;
+            }
+        }
+        Some(Self::new(Arc::new(
+            SpotSet::new(
+                sections.level,
+                ids,
+                spots,
+                IntensityTable::new(sections.channels, table),
+            )
+            .with_sources(sources),
+        )))
     }
 
     fn validate<S: Read + Seek>(source: &mut S) -> bool {
@@ -177,13 +208,33 @@ impl Decode for SpotPage {
                 return false;
             }
         }
+        if sections.tailed {
+            let mut raw = [0u8; 4];
+            if source.read_exact(&mut raw).is_err() {
+                return false;
+            }
+            let flag = u32::from_le_bytes(raw);
+            if sections.sourced && flag != 1 {
+                return false;
+            }
+            if flag == 1 {
+                let mut tail = [0u8; ID_BYTES];
+                for _ in 0..sections.count {
+                    if source.read_exact(&mut tail).is_err() {
+                        return false;
+                    }
+                }
+            } else if flag != 0 {
+                return false;
+            }
+        }
         true
     }
 }
 
 impl SpotPage {
-    pub fn encoded_len(count: usize, channels: usize) -> Option<usize> {
-        checked_encoded_bytes(count, channels)
+    pub fn encoded_len(count: usize, channels: usize, sourced: bool) -> Option<usize> {
+        checked_encoded_bytes_sourced(count, channels, sourced)
     }
 
     pub fn retain_spilled<S: Read>(
@@ -200,12 +251,8 @@ impl SpotPage {
         let channels =
             u32::from_le_bytes(header[8..12].try_into().expect("a header word is aligned"))
                 as usize;
-        let legacy =
-            checked_encoded_bytes_with(count, channels, LEGACY_STATISTICS_BYTES) == Some(length);
-        if channels == 0
-            || (!legacy && checked_encoded_bytes(count, channels) != Some(length))
-            || count != keep.len()
-        {
+        let (legacy, sourced, tailed) = classify(count, channels, length)?;
+        if channels == 0 || count != keep.len() {
             return None;
         }
         let statistics_bytes = if legacy {
@@ -229,14 +276,39 @@ impl SpotPage {
         if !stream_runs(source, sink, keep, statistics_bytes * channels) {
             return None;
         }
+        let mut held = sourced;
+        if tailed {
+            let mut raw = [0u8; 4];
+            source.read_exact(&mut raw).ok()?;
+            held = u32::from_le_bytes(raw) == 1;
+        }
+        sink.write_all(&u32::from(held).to_le_bytes()).ok()?;
+        if held && !stream_runs(source, sink, keep, ID_BYTES) {
+            return None;
+        }
         Some(anchors)
     }
 
-    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<(usize, usize, ObjectIds)> {
+    pub fn probe_reader<S: Read + Seek>(source: &mut S) -> Option<(usize, usize, ObjectIds, bool)> {
         let sections = Sections::read(source)?;
         let ids = scan_ids_reader(source, sections.count)?;
         let ids = ObjectIds::checked(ids)?;
-        Some((sections.level, sections.channels, ids))
+        let sourced = if sections.tailed {
+            let statistics = if sections.legacy {
+                LEGACY_STATISTICS_BYTES
+            } else {
+                STATISTICS_BYTES
+            };
+            let stride = ID_BYTES + RECORD_BYTES + statistics * sections.channels;
+            let at = HEADER_BYTES + sections.count * stride;
+            source.seek(SeekFrom::Start(at as u64)).ok()?;
+            let mut raw = [0u8; 4];
+            source.read_exact(&mut raw).ok()?;
+            u32::from_le_bytes(raw) == 1
+        } else {
+            false
+        };
+        Some((sections.level, sections.channels, ids, sourced))
     }
 }
 
@@ -322,6 +394,25 @@ struct Sections {
     count: usize,
     channels: usize,
     legacy: bool,
+    sourced: bool,
+    tailed: bool,
+}
+
+fn classify(count: usize, channels: usize, length: usize) -> Option<(bool, bool, bool)> {
+    let plain = checked_encoded_bytes(count, channels)?;
+    if checked_encoded_bytes_with(count, channels, LEGACY_STATISTICS_BYTES) == Some(length) {
+        return Some((true, false, false));
+    }
+    if plain == length {
+        return Some((false, false, false));
+    }
+    if plain + 4 == length {
+        return Some((false, false, true));
+    }
+    if plain + 4 + count * ID_BYTES == length {
+        return Some((false, true, true));
+    }
+    None
 }
 
 impl Sections {
@@ -334,16 +425,14 @@ impl Sections {
         if channels == 0 {
             return None;
         }
-        let legacy =
-            checked_encoded_bytes_with(count, channels, LEGACY_STATISTICS_BYTES) == Some(length);
-        if !legacy && checked_encoded_bytes(count, channels)? != length {
-            return None;
-        }
+        let (legacy, sourced, tailed) = classify(count, channels, length)?;
         Some(Self {
             level,
             count,
             channels,
             legacy,
+            sourced,
+            tailed,
         })
     }
 
@@ -471,6 +560,16 @@ fn checked_encoded_bytes(count: usize, channels: usize) -> Option<usize> {
     checked_encoded_bytes_with(count, channels, STATISTICS_BYTES)
 }
 
+fn checked_encoded_bytes_sourced(count: usize, channels: usize, sourced: bool) -> Option<usize> {
+    let plain = checked_encoded_bytes(count, channels)?;
+    let tail = 4usize.checked_add(if sourced {
+        count.checked_mul(ID_BYTES)?
+    } else {
+        0
+    })?;
+    plain.checked_add(tail)
+}
+
 fn checked_encoded_bytes_with(
     count: usize,
     channels: usize,
@@ -528,6 +627,15 @@ mod tests {
         assert_eq!(held.skewness(), Some(0.75));
         assert_eq!(held.kurtosis(), Some(-0.5));
         assert_eq!(restored.spots().intensities().object(1, 0), None);
+    }
+
+    #[test]
+    fn a_sourced_spot_page_round_trips_its_sources() {
+        let page = SpotPage::new(Arc::new(spots().with_sources(vec![7, 9])));
+        let bytes = page.encode();
+        let restored = SpotPage::decode(&bytes).expect("the sourced page decodes");
+        assert_eq!(restored.spots().sources(), [7, 9]);
+        assert_eq!(restored.spots().source(1), Some(9));
     }
 
     #[test]

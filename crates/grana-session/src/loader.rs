@@ -359,12 +359,23 @@ fn open(
     let (tables, tables_error) = match reader.tables() {
         Ok(tables) => {
             let missed = tables.missed().to_vec();
-            let fault = (!missed.is_empty()).then(|| {
-                grana_i18n::Fault::external(format!(
+            let unsupported = tables.unsupported().to_vec();
+            let fault = match (missed.is_empty(), unsupported.is_empty()) {
+                (true, true) => None,
+                (false, true) => Some(grana_i18n::Fault::external(format!(
                     "the remote store cannot list {} table entries, which were left unread",
                     missed.join(", ")
-                ))
-            });
+                ))),
+                (true, false) => Some(grana_i18n::Fault::external(format!(
+                    "the store holds {} elements, which are not decoded",
+                    unsupported.join(", ")
+                ))),
+                (false, false) => Some(grana_i18n::Fault::external(format!(
+                    "the remote store cannot list {} table entries, which were left unread; the store holds {} elements, which are not decoded",
+                    missed.join(", "),
+                    unsupported.join(", ")
+                ))),
+            };
             (tables, fault)
         }
         Err(detail) => (

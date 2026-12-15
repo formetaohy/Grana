@@ -17,6 +17,7 @@ grana-image = { workspace = true }
 grana-volume = { workspace = true }
 grana-format = { workspace = true }
 grana-optics = { workspace = true }
+grana-restore = { workspace = true }
 grana-sync = { workspace = true }
 thiserror = { workspace = true }
 rustfft = { workspace = true }

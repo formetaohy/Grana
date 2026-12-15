@@ -283,6 +283,7 @@ pub enum Provenance {
     },
     Interop {
         file: String,
+        related: Vec<String>,
     },
     Attached {
         file: String,
@@ -360,9 +361,22 @@ impl Provenance {
         }
     }
 
-    pub fn interop(file: &str) -> Self {
+    pub fn interop(file: &str, related: Vec<String>) -> Self {
+        assert!(!file.trim().is_empty(), "an imported graph names its file");
+        assert!(
+            related.iter().all(|path| !path.trim().is_empty()),
+            "a related object names its path"
+        );
         Self::Interop {
             file: file.to_string(),
+            related,
+        }
+    }
+
+    pub fn related(&self) -> &[String] {
+        match self {
+            Self::Interop { related, .. } => related,
+            _ => &[],
         }
     }
 
@@ -404,7 +418,7 @@ impl Provenance {
 
     pub fn file(&self) -> Option<&str> {
         match self {
-            Self::Interop { file } | Self::Attached { file, .. } => Some(file),
+            Self::Interop { file, .. } | Self::Attached { file, .. } => Some(file),
             _ => None,
         }
     }

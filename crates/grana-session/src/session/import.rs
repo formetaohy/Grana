@@ -78,7 +78,7 @@ impl Session {
                     .with_fallback(fallback),
                 );
             }
-            Provenance::Interop { file } => {
+            Provenance::Interop { file, .. } => {
                 self.record_progress(Job::Import(set), 0, 0, 0);
                 if localization_table(&file) {
                     self.analysis.push(

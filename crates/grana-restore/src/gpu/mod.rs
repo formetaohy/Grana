@@ -1,3 +1,5 @@
+mod joint;
+pub(crate) use joint::PARAMS_BYTES;
 mod pipeline;
 mod workspace;
 
@@ -8,7 +10,7 @@ use grana_optics::KernelBank;
 use self::pipeline::Pipelines;
 use self::workspace::Workspace;
 
-use crate::Job;
+use crate::{Job, JointGrid, JointView};
 
 const WORKGROUP: [u32; 3] = [8, 8, 4];
 const BLOCK: u32 = 4;
@@ -172,6 +174,26 @@ impl Gpu {
             self.store(workspace);
         }
         Ok(results)
+    }
+
+    pub(crate) fn joint_restore(
+        &mut self,
+        shared: &JointGrid,
+        initial: &[f32],
+        views: &[JointView<'_>],
+        iterations: u32,
+        tikhonov: f32,
+        cancel: &grana_exec::Cancel,
+    ) -> Result<Vec<f32>, String> {
+        let workspace = joint::JointWorkspace::new(
+            &self.device,
+            &self.queue,
+            shared,
+            initial,
+            views,
+            tikhonov,
+        )?;
+        workspace.run(&self.device, &self.queue, iterations, cancel)
     }
 
     fn take(

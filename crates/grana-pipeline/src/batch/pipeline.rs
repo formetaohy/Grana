@@ -743,7 +743,7 @@ impl Run<'_, '_> {
             .ok_or(Fault::SetLeft)?;
         match provenance {
             grana_scene::Provenance::Imported { label } => self.import_labels(id, &label)?,
-            grana_scene::Provenance::Interop { file }
+            grana_scene::Provenance::Interop { file, .. }
                 if grana_format::readout::localization::has_extension(Path::new(&file)) =>
             {
                 self.import_localizations(id, &file)?;

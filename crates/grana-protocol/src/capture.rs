@@ -446,7 +446,7 @@ fn source(
         Provenance::Imported { label } => Ok(SourceSpec::Labels {
             label: label.clone(),
         }),
-        Provenance::Interop { file } => Ok(match set.localization() {
+        Provenance::Interop { file, .. } => Ok(match set.localization() {
             Some(localizations) => SourceSpec::Localizations {
                 channel: channels[set.channel()].clone(),
                 file: file.clone(),
@@ -562,7 +562,7 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
         Provenance::Imported { label } => SourceSpec::Labels {
             label: label.clone(),
         },
-        Provenance::Interop { file } => SourceSpec::External { file: file.clone() },
+        Provenance::Interop { file, .. } => SourceSpec::External { file: file.clone() },
         Provenance::Attached { .. } | Provenance::Traced { .. } => {
             return Err(ProtocolError::Invalid(format!(
                 "{} is derived from its dataset and does not belong to a protocol",

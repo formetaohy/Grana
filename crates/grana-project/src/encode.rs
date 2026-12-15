@@ -828,9 +828,13 @@ impl Encode for Provenance {
                 writer.u8(4);
                 writer.string(label);
             }
-            Self::Interop { file } => {
+            Self::Interop { file, related } => {
                 writer.u8(5);
                 writer.string(file);
+                writer.count(related.len());
+                for path in related {
+                    writer.string(path);
+                }
             }
             Self::Attached { file, intensities } => {
                 writer.u8(9);
@@ -1417,6 +1421,13 @@ impl Encode for FilamentSet {
         writer.step();
         self.write_geometry_blob(writer);
         self.intensities().encode(writer);
+        writer.u8(u8::from(!self.sources().is_empty()));
+        if !self.sources().is_empty() {
+            writer.count(self.sources().len());
+            for source in self.sources() {
+                writer.u32(*source);
+            }
+        }
     }
 }
 

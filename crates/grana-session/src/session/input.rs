@@ -57,7 +57,7 @@ impl Session {
             grana_scene::Provenance::Imported { label } => {
                 crate::input::ImportSource::Label(label.clone())
             }
-            grana_scene::Provenance::Interop { file } => {
+            grana_scene::Provenance::Interop { file, .. } => {
                 crate::input::ImportSource::File(file.clone())
             }
             grana_scene::Provenance::Detection

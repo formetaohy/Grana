@@ -126,6 +126,10 @@ fn write_fixture(root: &Path) {
         FillValue::from(0u16),
         &[1u16; 16],
     );
+    group(&store, "/shapes", json!({}));
+    group(&store, "/shapes/cells", json!({}));
+    group(&store, "/points", json!({}));
+    group(&store, "/points/centroids", json!({}));
     group(&store, "/tables", json!({}));
     group(
         &store,
@@ -213,6 +217,88 @@ fn a_spatialdata_root_opens_its_image_labels_and_tables() {
     assert_eq!(table.instance_key.as_deref(), Some("cell_ID"));
     assert_eq!(table.row_count(), 2);
     assert_eq!(table.x_column("gene1"), Some(vec![3.5, 4.5]));
+}
+
+fn serve(root: PathBuf) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").expect("the fixture server binds");
+    let port = listener.local_addr().expect("the fixture port").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else {
+                continue;
+            };
+            let root = root.clone();
+            std::thread::spawn(move || {
+                let mut received = Vec::new();
+                let mut byte = [0u8; 1];
+                while !received.ends_with(b"\r\n\r\n") && received.len() < 1 << 16 {
+                    match stream.read(&mut byte) {
+                        Ok(0) | Err(_) => return,
+                        Ok(_) => received.push(byte[0]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&received).into_owned();
+                let mut parts = head.split_whitespace();
+                let method = parts.next().unwrap_or_default();
+                let target = parts.next().unwrap_or_default();
+                let key = target.split('?').next().unwrap_or_default();
+                let relative = key.trim_start_matches('/');
+                let path = root.join(
+                    relative
+                        .split('/')
+                        .filter(|part| !part.is_empty() && *part != "..")
+                        .collect::<PathBuf>(),
+                );
+                let (status, body) = match std::fs::read(&path) {
+                    Ok(bytes) => ("200 OK", bytes),
+                    Err(_) => ("404 Not Found", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\ncontent-type: application/octet-stream\r\netag: \"fixture\"\r\nconnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                if method != "HEAD" {
+                    let _ = stream.write_all(&body);
+                }
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}/sample.zarr")
+}
+
+#[test]
+fn shapes_and_points_are_reported_and_a_remote_explicit_image_opens_alone() {
+    ledger();
+    let root = directory("elements");
+    write_fixture(&root);
+    let image = Image::open_with_cache(&Source::file(root.clone()), None).expect("the store opens");
+    let tables = image.tables().expect("the root tables read");
+    assert_eq!(
+        tables.unsupported(),
+        ["shapes/cells".to_string(), "points/centroids".to_string()].as_slice()
+    );
+    let served = root.parent().expect("the fixture parent").to_path_buf();
+    let url = serve(served);
+    let remote = Image::open(&Source::remote_group(
+        url.clone(),
+        0,
+        "images/raw_image".to_string(),
+    ))
+    .expect("the explicit remote image opens");
+    assert_eq!(remote.series().len(), 1);
+    assert_eq!(remote.series()[0].name(), Some("raw_image"));
+    assert_eq!(remote.pyramid().level(0).extent().x(), 4);
+    let refused = match Image::open(&Source::remote(url)) {
+        Ok(_) => panic!("the unlisted remote root refuses"),
+        Err(error) => error,
+    };
+    assert!(
+        refused.to_string().contains("cannot enumerate"),
+        "the refusal names the enumeration gap: {refused}"
+    );
 }
 
 #[test]

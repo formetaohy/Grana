@@ -885,14 +885,19 @@ impl Scene {
         self.objects.import(label, self.selected, &self.dataset)
     }
 
-    pub fn import_tracks(&mut self, file: &str) -> ObjectSetId {
+    pub fn import_tracks(&mut self, file: &str, related: Vec<String>) -> ObjectSetId {
         self.objects
-            .import_tracks(file, self.selected, &self.dataset)
+            .import_tracks(file, related, self.selected, &self.dataset)
     }
 
-    pub fn import_graph(&mut self, file: &str, kind: ObjectKind) -> ObjectSetId {
+    pub fn import_graph(
+        &mut self,
+        file: &str,
+        related: Vec<String>,
+        kind: ObjectKind,
+    ) -> ObjectSetId {
         self.objects
-            .import_graph(file, kind, self.selected, &self.dataset)
+            .import_graph(file, related, kind, self.selected, &self.dataset)
     }
 
     pub fn import_localizations(&mut self, file: &str) -> ObjectSetId {

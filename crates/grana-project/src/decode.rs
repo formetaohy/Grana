@@ -56,6 +56,7 @@ const MAX_PROVENANCE_DEPTH: usize = 32;
 const INTERPOLATION_SCHEMA: u32 = 120;
 const WINDOWED_SINC_SCHEMA: u32 = 121;
 const SOURCES_SCHEMA: u32 = 122;
+const RELATED_SCHEMA: u32 = 123;
 
 impl Decode for Project {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
@@ -1243,7 +1244,21 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
             if file.trim().is_empty() {
                 return Err(FAULT_VALUE);
             }
-            Ok(Provenance::Interop { file })
+            let related = if reader.since(RELATED_SCHEMA) {
+                let count = reader.count(1)?;
+                let mut paths = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let path = reader.string()?;
+                    if path.trim().is_empty() {
+                        return Err(FAULT_VALUE);
+                    }
+                    paths.push(path);
+                }
+                paths
+            } else {
+                Vec::new()
+            };
+            Ok(Provenance::Interop { file, related })
         }
         9 => {
             let file = reader.string()?;
@@ -2180,10 +2195,28 @@ impl Decode for FilamentSet {
         let skeletons = Vec::<Skeleton>::decode(reader)?;
         let geometry = decode_geometry(reader)?;
         let intensities = IntensityTable::decode(reader)?;
-        match Self::from_geometry(level, ids, geometry, objects, skeletons, intensities) {
-            Ok(Some(set)) => Ok(set),
-            Ok(None) => Err(FAULT_SHAPE),
-            Err(_) => Err(FAULT_SPILL),
+        let set = match Self::from_geometry(level, ids, geometry, objects, skeletons, intensities) {
+            Ok(Some(set)) => set,
+            Ok(None) => return Err(FAULT_SHAPE),
+            Err(_) => return Err(FAULT_SPILL),
+        };
+        if !reader.since(RELATED_SCHEMA) {
+            return Ok(set);
+        }
+        match reader.u8()? {
+            0 => Ok(set),
+            1 => {
+                let count = reader.count(size_of::<u32>())?;
+                if count != set.objects().len() {
+                    return Err(FAULT_SHAPE);
+                }
+                let mut sources = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    sources.push(reader.u32()?);
+                }
+                Ok(set.with_sources(sources))
+            }
+            _ => Err(FAULT_TAG),
         }
     }
 }
@@ -3231,6 +3264,121 @@ mod tests {
         let restored = decode_surface_set(legacy, 121).expect("the legacy set decodes");
         assert!(restored.sources().is_empty());
         assert_eq!(restored.object_count(), 2);
+    }
+
+    fn decode_filament_set(
+        bytes: &[u8],
+        schema: u32,
+    ) -> Result<grana_object::FilamentSet, &'static str> {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.to_vec());
+        let mut report = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            store,
+            &cancel,
+            &mut report,
+            schema,
+        );
+        grana_object::FilamentSet::decode(&mut reader)
+    }
+
+    fn decode_provenance_record(
+        bytes: &[u8],
+        schema: u32,
+    ) -> Result<grana_scene::Provenance, &'static str> {
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.to_vec());
+        let mut report = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            store,
+            &cancel,
+            &mut report,
+            schema,
+        );
+        super::decode_provenance(&mut reader, 0)
+    }
+
+    fn sourced_filament_set() -> grana_object::FilamentSet {
+        use grana_geometry::{Bounds, Mesh, MeshVertex};
+        use grana_object::{
+            FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIds, Skeleton,
+        };
+        let mesh = Mesh::new(
+            vec![
+                MeshVertex::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+                MeshVertex::new([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+                MeshVertex::new([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 0),
+                MeshVertex::new([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0),
+            ],
+            vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+        );
+        FilamentSet::new(
+            0,
+            ObjectIds::placeholder(1),
+            mesh,
+            vec![FilamentStatistics::new(
+                1.0,
+                0.5,
+                0.2,
+                FilamentTopology::new(1, 2, 0, 2),
+                [0.5, 0.0, 0.0],
+                Bounds::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            )],
+            vec![Skeleton::default()],
+            IntensityTable::new(1, vec![None]),
+        )
+        .with_sources(vec![42])
+    }
+
+    #[test]
+    fn a_schema_123_filament_record_round_trips_its_sources() {
+        let held = sourced_filament_set();
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let restored = decode_filament_set(&bytes, 123).expect("the sourced set decodes");
+        assert_eq!(restored.sources(), [42]);
+        assert_eq!(restored.object_count(), 1);
+        let plain = sourced_filament_set().with_sources(Vec::new());
+        let mut plain_bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut plain_bytes);
+            plain.encode(&mut writer);
+        }
+        let legacy = &plain_bytes[..plain_bytes.len() - 1];
+        let restored = decode_filament_set(legacy, 122).expect("the legacy set decodes");
+        assert!(restored.sources().is_empty());
+    }
+
+    #[test]
+    fn a_schema_123_interop_record_round_trips_its_related_paths() {
+        use grana_scene::Provenance;
+        let held = Provenance::interop("tracks.geff", vec!["labels/nuclei".to_string()]);
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let restored = decode_provenance_record(&bytes, 123).expect("the interop record decodes");
+        assert_eq!(restored, held);
+        let plain = Provenance::interop("tracks.geff", Vec::new());
+        let mut plain_bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut plain_bytes);
+            plain.encode(&mut writer);
+        }
+        let legacy = &plain_bytes[..plain_bytes.len() - 4];
+        let restored = decode_provenance_record(legacy, 122).expect("the legacy record decodes");
+        assert_eq!(restored, plain);
+        assert!(restored.related().is_empty());
     }
 
     #[test]

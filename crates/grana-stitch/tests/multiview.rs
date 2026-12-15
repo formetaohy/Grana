@@ -93,6 +93,9 @@ fn gradient_energy(values: &[f32], extent: Extent) -> f64 {
 
 #[test]
 fn two_views_deconvolve_to_a_readable_volume() {
+    if grana_restore::Restorer::shared().is_err() {
+        return;
+    }
     ledger();
     let scratch = Scratch::new("pair");
     let first = scratch.view("view_a");
