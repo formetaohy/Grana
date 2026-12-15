@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::Path;
 
 use burn::prelude::*;
@@ -10,6 +11,7 @@ use crate::error::Error;
 
 pub(crate) struct Checkpoint {
     reader: PytorchReader,
+    uploaded: Cell<u64>,
 }
 
 impl Checkpoint {
@@ -20,23 +22,21 @@ impl Checkpoint {
                 path.display()
             ))
         })?;
-        Ok(Self { reader })
+        Ok(Self {
+            reader,
+            uploaded: Cell::new(0),
+        })
     }
 
-    pub(crate) fn bytes(&self) -> u64 {
-        self.reader
-            .tensors()
-            .values()
-            .map(|tensor| tensor.byte_len() as u64)
-            .sum()
+    pub(crate) fn uploaded(&self) -> u64 {
+        self.uploaded.get()
     }
 
-    pub(crate) fn shape(&self, name: &str) -> Result<Vec<usize>> {
-        let tensor = self.reader.get(name).ok_or_else(|| missing(name))?;
-        Ok(tensor.shape().to_vec())
+    pub(crate) fn account(&self, bytes: u64) {
+        self.uploaded.set(self.uploaded.get() + bytes);
     }
 
-    pub(crate) fn values(&self, name: &str) -> Result<Vec<f32>> {
+    fn read(&self, name: &str) -> Result<(Vec<u8>, DType)> {
         let tensor = self.reader.get(name).ok_or_else(|| missing(name))?;
         let bytes = tensor.read().map_err(|error| {
             Error::model(format!("the weights `{name}` cannot be read: {error}"))
@@ -48,29 +48,35 @@ impl Checkpoint {
                 bytes.len()
             )));
         }
-        match tensor.dtype() {
-            DType::F32 => Ok(bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|word| f32::from_le_bytes(*word))
-                .collect()),
-            DType::F16 => Ok(bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|word| half::f16::from_bits(u16::from_le_bytes(*word)).to_f32())
-                .collect()),
-            DType::BF16 => Ok(bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|word| half::bf16::from_bits(u16::from_le_bytes(*word)).to_f32())
-                .collect()),
-            dtype => Err(Error::model(format!(
-                "the weights `{name}` hold {dtype:?} values, but a model reads float32, float16 or bfloat16 weights"
-            ))),
-        }
+        Ok((bytes, tensor.dtype()))
+    }
+
+    fn data(&self, name: &str, shape: &[usize]) -> Result<TensorData> {
+        self.expect(name, shape)?;
+        let (bytes, dtype) = self.read(name)?;
+        let data = match dtype {
+            DType::F32 => {
+                TensorData::from_bytes_vec(bytes, shape.to_vec(), burn::tensor::DType::F32)
+            }
+            DType::F16 | DType::BF16 => {
+                TensorData::new(decode(&bytes, dtype, name)?, shape.to_vec())
+            }
+            dtype => {
+                return Err(unsupported(name, dtype));
+            }
+        };
+        self.account(shape.iter().product::<usize>() as u64 * 4);
+        Ok(data)
+    }
+
+    pub(crate) fn shape(&self, name: &str) -> Result<Vec<usize>> {
+        let tensor = self.reader.get(name).ok_or_else(|| missing(name))?;
+        Ok(tensor.shape().to_vec())
+    }
+
+    pub(crate) fn values(&self, name: &str) -> Result<Vec<f32>> {
+        let (bytes, dtype) = self.read(name)?;
+        decode(&bytes, dtype, name)
     }
 
     pub(crate) fn expect(&self, name: &str, expected: &[usize]) -> Result<()> {
@@ -89,19 +95,11 @@ impl Checkpoint {
         shape: &[usize; D],
         device: &Device,
     ) -> Result<Tensor<D>> {
-        self.expect(name, shape)?;
-        Ok(Tensor::<D>::from_data(
-            TensorData::new(self.values(name)?, shape.to_vec()),
-            device,
-        ))
+        Ok(Tensor::<D>::from_data(self.data(name, shape)?, device))
     }
 
     pub(crate) fn vector(&self, name: &str, length: usize, device: &Device) -> Result<Tensor<1>> {
-        self.expect(name, &[length])?;
-        Ok(Tensor::<1>::from_data(
-            TensorData::new(self.values(name)?, vec![length]),
-            device,
-        ))
+        self.tensor(name, &[length], device)
     }
 }
 
@@ -119,7 +117,9 @@ impl Linear {
     ) -> Result<Self> {
         let [rows, columns] = matrix_shape(checkpoint, weight)?;
         Ok(Self {
-            weight: transposed(checkpoint, weight, rows, columns, device)?,
+            weight: checkpoint
+                .tensor(weight, &[rows, columns], device)?
+                .permute([1, 0]),
             bias: checkpoint.vector(bias, rows, device)?,
         })
     }
@@ -227,23 +227,33 @@ fn matrix_shape(checkpoint: &Checkpoint, name: &str) -> Result<[usize; 2]> {
     }
 }
 
-fn transposed(
-    checkpoint: &Checkpoint,
-    name: &str,
-    rows: usize,
-    columns: usize,
-    device: &Device,
-) -> Result<Tensor<2>> {
-    let values = checkpoint.values(name)?;
-    let mut transposed = vec![0f32; values.len()];
-    for row in 0..rows {
-        for column in 0..columns {
-            transposed[column * rows + row] = values[row * columns + column];
-        }
+fn decode(bytes: &[u8], dtype: DType, name: &str) -> Result<Vec<f32>> {
+    match dtype {
+        DType::F32 => Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| f32::from_le_bytes(*word))
+            .collect()),
+        DType::F16 => Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|word| half::f16::from_bits(u16::from_le_bytes(*word)).to_f32())
+            .collect()),
+        DType::BF16 => Ok(bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|word| half::bf16::from_bits(u16::from_le_bytes(*word)).to_f32())
+            .collect()),
+        dtype => Err(unsupported(name, dtype)),
     }
-    Ok(Tensor::from_data(
-        TensorData::new(transposed, vec![columns, rows]),
-        device,
+}
+
+fn unsupported(name: &str, dtype: DType) -> Error {
+    Error::model(format!(
+        "the weights `{name}` hold {dtype:?} values, but a model reads float32, float16 or bfloat16 weights"
     ))
 }
 

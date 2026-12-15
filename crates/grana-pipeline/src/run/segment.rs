@@ -56,6 +56,7 @@ pub(super) fn segmenter(
     params: &SegmentParams,
     cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
+    ledger: &Arc<Ledger>,
 ) -> Result<Option<Segmenter>, Fault> {
     let settings = Settings::new(
         params.foreground_threshold(),
@@ -74,8 +75,8 @@ pub(super) fn segmenter(
         Err(grana_weight::Error::Cancelled) => return Ok(None),
         Err(error) => return Err(Fault::external(error.to_string())),
     };
-    let segmenter =
-        Segmenter::open(&path, settings).map_err(|error| Fault::external(error.to_string()))?;
+    let segmenter = Segmenter::open(&path, settings, ledger)
+        .map_err(|error| Fault::external(error.to_string()))?;
     Ok(Some(segmenter))
 }
 
@@ -87,12 +88,12 @@ pub fn segment(
 ) -> Result<(), Fault> {
     let info = reader.pyramid().level(0);
     let bounds = request.region.voxel_range(info).ok_or(Fault::NoOverlap)?;
-    let Some(segmenter) = segmenter(&request.params, cancel, sink)? else {
-        return Ok(());
-    };
     let graphics =
         grana_gpu::Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
     let ledger = Arc::clone(graphics.graphics().ledger());
+    let Some(segmenter) = segmenter(&request.params, cancel, sink, &ledger)? else {
+        return Ok(());
+    };
     let slicer = Slicer {
         reader,
         request: &request,
@@ -194,7 +195,7 @@ impl Slicer<'_> {
         let ranges = expand(&core, margin, self.info);
         let plan = self
             .segmenter
-            .plan(ranges[2].end - ranges[2].start, self.ledger.spare())
+            .plan(self.ledger.spare())
             .map_err(|error| Fault::external(error.to_string()))?;
         let Some(_lease) = self.ledger.claim(Consumer::Inference, plan.bytes()) else {
             return Err(Fault::SegmentMemory {
@@ -203,7 +204,8 @@ impl Slicer<'_> {
         };
         grana_log::info!(
             target: "grana::segment",
-            peak = plan.bytes(),
+            resident = self.segmenter.resident_bytes(),
+            transient = plan.bytes(),
             measured = self
                 .ledger
                 .measured()

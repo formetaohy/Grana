@@ -20,11 +20,11 @@ impl Plan {
         BATCH
     }
 
-    pub(crate) fn of(weights: u64, _depth: usize, spare: u64) -> Result<Self> {
-        let peak = Self::estimate(weights);
+    pub(crate) fn of(spare: u64) -> Result<Self> {
+        let peak = Self::estimate();
         if peak > spare {
             return Err(Error::input(format!(
-                "the segmentation model needs {:.1} GiB of graphics memory, above the {:.1} GiB the renderer leaves free; segment a smaller region",
+                "the segmentation workspace needs {:.1} GiB of graphics memory, above the {:.1} GiB the renderer leaves free; segment a smaller region",
                 peak as f64 / (1u64 << 30) as f64,
                 spare as f64 / (1u64 << 30) as f64,
             )));
@@ -32,7 +32,19 @@ impl Plan {
         Ok(Self { peak })
     }
 
-    pub(crate) fn estimate(weights: u64) -> u64 {
-        weights + BATCH as u64 * WORKSPACE_PER_TILE + DRIVER_OVERHEAD
+    pub(crate) fn estimate() -> u64 {
+        BATCH as u64 * WORKSPACE_PER_TILE + DRIVER_OVERHEAD
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Plan;
+
+    #[test]
+    fn the_plan_covers_only_the_transient_workspace() {
+        assert_eq!(Plan::estimate(), (4 * 192 + 256) << 20);
+        assert!(Plan::of(Plan::estimate()).is_ok());
+        assert!(Plan::of(Plan::estimate() - 1).is_err());
     }
 }

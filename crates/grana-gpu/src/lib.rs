@@ -18,7 +18,8 @@ pub(crate) const REQUIRED_FEATURES: wgpu::Features = wgpu::Features::TEXTURE_BIN
 
 pub(crate) const OPTIONAL_FEATURES: wgpu::Features = wgpu::Features::PIPELINE_CACHE
     .union(wgpu::Features::TIMESTAMP_QUERY)
-    .union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+    .union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+    .union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES);
 
 pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};

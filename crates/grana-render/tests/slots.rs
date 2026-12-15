@@ -46,12 +46,12 @@ fn renderer(headless: &Headless) -> Renderer {
     .expect("the shared headless allowance grants the renderer a budget")
 }
 
-fn draw_texture(device: &Device) -> (Texture, wgpu::TextureView) {
+fn draw_texture(device: &Device, size: [u32; 2]) -> (Texture, wgpu::TextureView) {
     let texture = device.create_texture(&TextureDescriptor {
         label: Some("grana.slots.test.target"),
         size: Extent3d {
-            width: SIZE[0],
-            height: SIZE[1],
+            width: size[0],
+            height: size[1],
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -72,6 +72,48 @@ struct Bench<'a> {
     stage: &'a Stage,
     cache: &'a mut Cache,
     target: &'a wgpu::TextureView,
+    size: [u32; 2],
+}
+
+impl<'a> Bench<'a> {
+    fn new(
+        renderer: &'a mut Renderer,
+        device: &'a Device,
+        queue: &'a Queue,
+        stage: &'a Stage,
+        cache: &'a mut Cache,
+        target: &'a wgpu::TextureView,
+    ) -> Self {
+        Self {
+            renderer,
+            device,
+            queue,
+            stage,
+            cache,
+            target,
+            size: SIZE,
+        }
+    }
+
+    fn wide(
+        renderer: &'a mut Renderer,
+        device: &'a Device,
+        queue: &'a Queue,
+        stage: &'a Stage,
+        cache: &'a mut Cache,
+        target: &'a wgpu::TextureView,
+        size: [u32; 2],
+    ) -> Self {
+        Self {
+            renderer,
+            device,
+            queue,
+            stage,
+            cache,
+            target,
+            size,
+        }
+    }
 }
 
 impl Bench<'_> {
@@ -124,7 +166,7 @@ impl Bench<'_> {
             &self.stage.scene,
             Some(Lens {
                 camera,
-                height: SIZE[1],
+                height: self.size[1],
             }),
             self.cache,
         )
@@ -141,9 +183,9 @@ impl Bench<'_> {
                 Frame::new(FrameParts {
                     slot,
                     target: self.target,
-                    size: SIZE,
+                    size: self.size,
                     camera,
-                    viewport: [0, 0, SIZE[0], SIZE[1]],
+                    viewport: [0, 0, self.size[0], self.size[1]],
                     time,
                     region: self.stage.scene.region,
                     clip: self.stage.scene.clip,
@@ -230,7 +272,7 @@ fn two_slots_coexist_and_present_independently() {
     camera_a.fit(world, 1.0);
     let mut camera_b = camera_a.clone();
     camera_b.orbit(Vec2::new(0.9, 0.35));
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
 
     let solo = {
         let mut renderer = renderer(&headless);
@@ -239,14 +281,7 @@ fn two_slots_coexist_and_present_independently() {
             .expect("the solo renderer holds the fixture dataset");
         let mut cache = Cache::new();
         {
-            let mut bench = Bench {
-                renderer: &mut renderer,
-                device,
-                queue,
-                stage: &stage,
-                cache: &mut cache,
-                target: &view,
-            };
+            let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
             bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
         }
         picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene)
@@ -259,42 +294,21 @@ fn two_slots_coexist_and_present_independently() {
         .expect("the two-slot renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
     }
     let primary = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
     assert_eq!(primary, solo, "the primary slot matches its solo render");
 
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(second, &camera_b, stage.scene.time());
     }
     let other = picture(&mut renderer, device, queue, second, &stage.scene);
     assert_ne!(other, primary, "the second slot renders its own camera");
 
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
     }
     assert_eq!(
@@ -303,14 +317,7 @@ fn two_slots_coexist_and_present_independently() {
         "drawing the second slot leaves the primary target intact"
     );
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(second, &camera_b, stage.scene.time());
     }
     assert_eq!(
@@ -376,7 +383,7 @@ fn dropped_slot_releases_and_primary_survives() {
     camera_a.fit(world, 1.0);
     let mut camera_b = camera_a.clone();
     camera_b.orbit(Vec2::new(0.9, 0.35));
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
     let second = SlotId::new(1);
 
     let mut renderer = renderer(&headless);
@@ -385,14 +392,7 @@ fn dropped_slot_releases_and_primary_survives() {
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
         bench.settle(second, &camera_b, stage.scene.time());
     }
@@ -418,14 +418,7 @@ fn dropped_slot_releases_and_primary_survives() {
     );
 
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera_a, stage.scene.time());
     }
     assert_eq!(
@@ -435,14 +428,7 @@ fn dropped_slot_releases_and_primary_survives() {
     );
 
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         let info = bench.settle(second, &camera_b, stage.scene.time());
         assert!(
             info.drawn,
@@ -479,7 +465,7 @@ fn unknown_slot_has_no_present_or_pick_state() {
         !renderer.request_pick(device, queue, unknown, [0, 0]),
         "an undrawn slot refuses the pick"
     );
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
     assert!(
         !renderer
             .present_only(device, queue, unknown, &view, 1.0, false)
@@ -503,7 +489,7 @@ fn declared_slots_are_charged_in_fit() {
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
 
     let undeclared = {
         let mut renderer = renderer(&headless);
@@ -512,14 +498,7 @@ fn declared_slots_are_charged_in_fit() {
             .expect("the renderer holds the fixture dataset");
         let mut cache = Cache::new();
         {
-            let mut bench = Bench {
-                renderer: &mut renderer,
-                device,
-                queue,
-                stage: &stage,
-                cache: &mut cache,
-                target: &view,
-            };
+            let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
             bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
         }
         renderer.frames()
@@ -533,14 +512,7 @@ fn declared_slots_are_charged_in_fit() {
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
     }
     assert!(
@@ -570,7 +542,7 @@ fn residency_unions_slot_plans() {
     let mut wide = Camera::new(35.0);
     wide.fit(world, 1.0);
     wide.orbit(Vec2::new(0.9, 0.35));
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
     let second = SlotId::new(1);
 
     let mut renderer = renderer(&headless);
@@ -579,14 +551,7 @@ fn residency_unions_slot_plans() {
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &zoomed, stage.scene.time());
     }
     let solo = renderer
@@ -597,14 +562,7 @@ fn residency_unions_slot_plans() {
         .copied()
         .collect::<std::collections::HashSet<_>>();
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(second, &wide, stage.scene.time());
     }
     let union = renderer
@@ -649,7 +607,7 @@ fn slots_stream_independent_times() {
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
     let second = SlotId::new(1);
 
     let mut renderer = renderer(&headless);
@@ -658,27 +616,13 @@ fn slots_stream_independent_times() {
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     let first_info = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera, 0)
     };
     assert!(first_info.drawn, "the first time draws");
     let latest = pyramid.frame_count() - 1;
     let second_info = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(second, &camera, latest)
     };
     assert!(second_info.drawn, "the second time draws");
@@ -700,14 +644,7 @@ fn slots_stream_independent_times() {
     let mut packed = Vec::new();
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.pump(&mut packed);
         for (request, _) in &packed {
             frame_times.insert(request.time);
@@ -722,14 +659,7 @@ fn slots_stream_independent_times() {
         "the union streams bricks of both slot times: {frame_times:?}"
     );
     let primary_again = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.settle(SlotId::PRIMARY, &camera, 0)
     };
     assert!(
@@ -760,7 +690,7 @@ fn duplicate_scoped_keys_share_one_slot() {
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
 
     let mut renderer = renderer(&headless);
     renderer
@@ -768,14 +698,7 @@ fn duplicate_scoped_keys_share_one_slot() {
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.draw_once(SlotId::PRIMARY, &camera, 0);
     }
     let channels = pyramid.channel_count();
@@ -853,7 +776,7 @@ fn time_scrubbing_never_wedges_under_pressure() {
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
 
     let budget = pyramid.brick_bytes() * 96 + (64 << 20);
     let mut renderer = renderer(&headless);
@@ -866,14 +789,7 @@ fn time_scrubbing_never_wedges_under_pressure() {
     for turn in 0..frames * 5 {
         let time = turn % frames;
         let info = {
-            let mut bench = Bench {
-                renderer: &mut renderer,
-                device,
-                queue,
-                stage: &stage,
-                cache: &mut cache,
-                target: &view,
-            };
+            let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
             bench.settle(SlotId::PRIMARY, &camera, time)
         };
         assert!(
@@ -906,7 +822,7 @@ fn composite_restyle_restarts_accumulation() {
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
     let object = stage.scene.add_object(grana_scene::ObjectKind::Spots, 0);
     let mut renderer = renderer(&headless);
     renderer
@@ -914,14 +830,7 @@ fn composite_restyle_restarts_accumulation() {
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     let converged = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
     };
     assert!(
@@ -971,14 +880,7 @@ fn composite_restyle_restarts_accumulation() {
         "the selection change reaches the composite appearance digest"
     );
     let restyled = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.draw_with(
             SlotId::PRIMARY,
             &camera,
@@ -992,14 +894,7 @@ fn composite_restyle_restarts_accumulation() {
         converged.accumulated
     );
     let resumed = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
     };
     assert!(
@@ -1008,14 +903,7 @@ fn composite_restyle_restarts_accumulation() {
     );
     stage.scene.channels[0].enabled = false;
     let hidden = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.draw_with(
             SlotId::PRIMARY,
             &camera,
@@ -1044,21 +932,14 @@ fn frame_completes_and_recovers() {
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device);
+    let (_texture, view) = draw_texture(device, SIZE);
     let mut renderer = renderer(&headless);
     renderer
         .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     let settled = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.converge_with(
             SlotId::PRIMARY,
             &camera,
@@ -1080,14 +961,7 @@ fn frame_completes_and_recovers() {
     let mut shifted = camera.clone();
     shifted.orbit(Vec2::new(0.2, 0.0));
     let recovered = {
-        let mut bench = Bench {
-            renderer: &mut renderer,
-            device,
-            queue,
-            stage: &stage,
-            cache: &mut cache,
-            target: &view,
-        };
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
         bench.converge(SlotId::PRIMARY, &shifted, stage.scene.time())
     };
     assert!(
@@ -1103,4 +977,89 @@ fn frame_completes_and_recovers() {
         moved.iter().any(|code| *code != 0),
         "the recovered picture holds content"
     );
+}
+
+#[test]
+fn wide_march_bands_time_and_reproduce() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let wide = [1024u32, 512];
+    let (_texture, view) = draw_texture(device, wide);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, wide, grana_render::Demand::full())
+        .expect("the renderer holds the fixture dataset");
+    renderer.set_profiling(true);
+    let timed = renderer.profiling();
+    let mut cache = Cache::new();
+    let converged = {
+        let mut bench = Bench::wide(
+            &mut renderer,
+            device,
+            queue,
+            &stage,
+            &mut cache,
+            &view,
+            wide,
+        );
+        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+    };
+    assert!(
+        converged.complete(),
+        "the wide frame converges: {converged:?}"
+    );
+    let first = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert!(
+        first.iter().any(|code| *code != 0),
+        "the wide picture holds content"
+    );
+    let second = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert_eq!(second, first, "the banded march reproduces byte-exactly");
+    if !timed {
+        return;
+    }
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(profile) = renderer.profile() {
+            let march = profile
+                .sections()
+                .find(|(name, _)| *name == "march")
+                .map_or(0.0, |(_, span)| span);
+            assert!(
+                profile.worst_march() > 0.0,
+                "a timed band reports a positive worst dispatch: {profile:?}"
+            );
+            assert!(
+                profile.worst_march() <= march,
+                "the worst band never exceeds the whole march: {} <= {march}",
+                profile.worst_march()
+            );
+            return;
+        }
+        let mut bench = Bench::wide(
+            &mut renderer,
+            device,
+            queue,
+            &stage,
+            &mut cache,
+            &view,
+            wide,
+        );
+        bench.draw_once(SlotId::PRIMARY, &camera, stage.scene.time());
+        assert!(
+            Instant::now() < deadline,
+            "the wide frame never yields a timed profile"
+        );
+    }
 }

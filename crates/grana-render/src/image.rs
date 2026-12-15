@@ -40,6 +40,10 @@ impl<'a> Pixels<'a> {
         self.size
     }
 
+    pub fn blank(&self) -> bool {
+        (0..self.size[1]).all(|line| self.row(line).iter().all(|byte| *byte == 0))
+    }
+
     pub fn row(&self, line: u32) -> &'a [u8] {
         assert!(
             line < self.size[1],
@@ -161,4 +165,21 @@ pub(crate) fn stage(
             depth_or_array_layers: 1,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pixels;
+
+    #[test]
+    fn blank_ignores_row_padding() {
+        let stride = 32usize;
+        let mut bytes = vec![0u8; stride * 2];
+        bytes[20] = 9;
+        let blank = Pixels::new(&bytes, [1, 2], stride);
+        assert!(blank.blank(), "padding junk is not picture content");
+        let mut filled = vec![0u8; stride * 2];
+        filled[0] = 1;
+        assert!(!Pixels::new(&filled, [1, 2], stride).blank());
+    }
 }

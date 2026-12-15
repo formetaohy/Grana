@@ -1,12 +1,22 @@
+use std::cell::Cell;
+
 use grana_gpu::{Poll, Readback};
 use wgpu::{
-    Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device, Features, QuerySet,
-    QuerySetDescriptor, QueryType, Queue,
+    Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePass, Device, Features,
+    QuerySet, QuerySetDescriptor, QueryType, Queue,
 };
 
 const SLOTS: usize = 4;
 
-const BYTES: u64 = Phase::MARKS as u64 * 8;
+pub(crate) const BAND_LIMIT: usize = 2048;
+
+const BAND_MARKS: u32 = BAND_LIMIT as u32 + 1;
+
+const BYTES: u64 = BAND_OFFSET + BAND_MARKS as u64 * 8;
+
+const BAND_OFFSET: u64 = 256;
+
+const BAND_WORD: usize = (BAND_OFFSET / 8) as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -65,6 +75,24 @@ pub struct Profile {
 }
 
 impl Profile {
+    fn assemble(marks: &[u64], bands: u32, period: f32) -> Self {
+        let millis = |from: u64, to: u64| {
+            (to.saturating_sub(from) as f64 * f64::from(period) / 1.0e6) as f32
+        };
+        let mut profile = Profile::default();
+        for phase in Phase::ALL {
+            let index = phase.index();
+            profile.spans[index] = millis(marks[index], marks[index + 1]);
+        }
+        profile.total = millis(marks[0], marks[Phase::LIMIT]);
+        profile.worst_march = if bands >= 2 {
+            worst_band(&marks[BAND_WORD..], bands, period)
+        } else {
+            profile.spans[Phase::March.index()]
+        };
+        profile
+    }
+
     pub fn of(self, phase: Phase) -> f32 {
         self.spans[phase.index()]
     }
@@ -100,13 +128,54 @@ impl Profile {
     }
 }
 
+pub(crate) struct BandTimer<'a> {
+    queries: &'a QuerySet,
+    next: Cell<u32>,
+}
+
+impl<'a> BandTimer<'a> {
+    fn new(queries: &'a QuerySet) -> Self {
+        Self {
+            queries,
+            next: Cell::new(0),
+        }
+    }
+
+    pub(crate) fn begin(&self, pass: &mut ComputePass<'_>) {
+        self.next.set(1);
+        pass.write_timestamp(self.queries, 0);
+    }
+
+    pub(crate) fn mark(&self, pass: &mut ComputePass<'_>) {
+        let index = self.next.get();
+        pass.write_timestamp(self.queries, index);
+        self.next.set(index + 1);
+    }
+
+    pub(crate) fn marks(&self) -> u32 {
+        self.next.get()
+    }
+}
+
+fn worst_band(marks: &[u64], bands: u32, period: f32) -> f32 {
+    let count = bands as usize;
+    marks[..count]
+        .windows(2)
+        .map(|span| (span[1].saturating_sub(span[0]) as f64 * f64::from(period) / 1.0e6) as f32)
+        .fold(0.0f32, f32::max)
+}
+
 pub(super) struct Profiler {
     enabled: bool,
+    bands_supported: bool,
     queries: QuerySet,
+    band_queries: QuerySet,
+    band_counts: [u32; SLOTS],
     resolve: Buffer,
     readback: Readback,
     period: f32,
     marks: u32,
+    bands: u32,
     latest: Option<Profile>,
 }
 
@@ -120,6 +189,11 @@ impl Profiler {
             ty: QueryType::Timestamp,
             count: Phase::MARKS,
         });
+        let band_queries = device.create_query_set(&QuerySetDescriptor {
+            label: Some("grana.profile.bands"),
+            ty: QueryType::Timestamp,
+            count: BAND_MARKS,
+        });
         let resolve = device.create_buffer(&BufferDescriptor {
             label: Some("grana.profile.resolve"),
             size: BYTES,
@@ -128,11 +202,17 @@ impl Profiler {
         });
         Some(Self {
             enabled: false,
+            bands_supported: device
+                .features()
+                .contains(Features::TIMESTAMP_QUERY_INSIDE_PASSES),
             queries,
+            band_queries,
+            band_counts: [0; SLOTS],
             resolve,
             readback: Readback::new(device, "grana.profile.readback", BYTES, SLOTS),
             period: queue.get_timestamp_period(),
             marks: 0,
+            bands: 0,
             latest: None,
         })
     }
@@ -155,6 +235,19 @@ impl Profiler {
 
     pub(super) fn begin(&mut self) {
         self.marks = 0;
+        self.bands = 0;
+    }
+
+    pub(super) fn band_timer(&self) -> Option<BandTimer<'_>> {
+        (self.enabled && self.bands_supported).then(|| BandTimer::new(&self.band_queries))
+    }
+
+    pub(super) fn note_bands(&mut self, bands: u32) {
+        assert!(
+            bands <= BAND_MARKS,
+            "a march writes at most BAND_LIMIT band timestamps"
+        );
+        self.bands = bands;
     }
 
     pub(super) fn mark(&mut self, encoder: &mut CommandEncoder) {
@@ -176,6 +269,15 @@ impl Profiler {
             label: Some("grana.profile.resolve"),
         });
         encoder.resolve_query_set(&self.queries, 0..Phase::MARKS, &self.resolve, 0);
+        if self.bands > 0 {
+            encoder.resolve_query_set(
+                &self.band_queries,
+                0..self.bands,
+                &self.resolve,
+                BAND_OFFSET,
+            );
+        }
+        self.band_counts[slot] = self.bands;
         self.readback
             .stage(&mut encoder, slot, 0, &self.resolve, BYTES);
         let submitted = queue.submit([encoder.finish()]);
@@ -188,26 +290,18 @@ impl Profiler {
             return Ok(());
         }
         let period = self.period;
-        let read = |_: usize, bytes: &[u8]| {
+        let counts = self.band_counts;
+        let read = |slot: usize, bytes: &[u8]| {
             let marks = bytes
                 .as_chunks::<8>()
                 .0
                 .iter()
                 .map(|word| u64::from_le_bytes(*word))
                 .collect::<Vec<_>>();
-            let millis = |from: u64, to: u64| {
-                (to.saturating_sub(from) as f64 * f64::from(period) / 1.0e6) as f32
-            };
-            let mut profile = Profile::default();
-            for phase in Phase::ALL {
-                let index = phase.index();
-                profile.spans[index] = millis(marks[index], marks[index + 1]);
-            }
-            profile.total = millis(marks[0], marks[Phase::LIMIT]);
-            profile.worst_march = profile.spans[Phase::March.index()];
-            profile
+            Profile::assemble(&marks, counts[slot], period)
         };
-        if let Some(profile) = self.readback.take_with(device, Poll::Now, read)? {
+        let profile = self.readback.take_with(device, Poll::Now, read)?;
+        if let Some(profile) = profile {
             self.latest = Some(profile);
         }
         Ok(())
@@ -226,6 +320,18 @@ impl<'a> Marks<'a> {
     pub(super) fn at(&mut self, encoder: &mut CommandEncoder) {
         if let Some(profiler) = self.profiler.as_deref_mut() {
             profiler.mark(encoder);
+        }
+    }
+
+    pub(super) fn bands(&mut self) -> Option<BandTimer<'_>> {
+        self.profiler
+            .as_deref_mut()
+            .and_then(|profiler| profiler.band_timer())
+    }
+
+    pub(super) fn note_bands(&mut self, bands: u32) {
+        if let Some(profiler) = self.profiler.as_deref_mut() {
+            profiler.note_bands(bands);
         }
     }
 }
@@ -253,6 +359,23 @@ mod tests {
         profile.total = march;
         profile.worst_march = march;
         profile
+    }
+
+    #[test]
+    fn assembly_reports_the_worst_band_not_the_whole_march() {
+        use super::BAND_WORD;
+        let mut marks = vec![0u64; BAND_WORD];
+        marks[..10].copy_from_slice(&[0, 100, 200, 300, 390, 490, 590, 690, 790, 890]);
+        marks.extend_from_slice(&[300, 310, 345, 360]);
+        let profiled = Profile::assemble(&marks, 4, 1.0e6);
+        assert_eq!(profiled.of(Phase::March), 90.0);
+        assert_eq!(
+            profiled.worst_march(),
+            35.0,
+            "the worst band is the longest single dispatch, not the whole march"
+        );
+        let plain = Profile::assemble(&marks, 0, 1.0e6);
+        assert_eq!(plain.worst_march(), 90.0);
     }
 
     #[test]

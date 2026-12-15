@@ -62,19 +62,25 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
         && !features.slice
         && let Some(volume) = target.volume.as_ref()
     {
-        volume_pass.march(
-            device,
-            encoder,
-            MarchFrame {
-                scene: table.group(),
-                level,
-                atlas,
-                object: target.scene.depth_group(),
-                occupancy,
-                output: volume.output(),
-                region,
-            },
-        );
+        let written = {
+            let bands = marks.bands();
+            volume_pass.march(
+                device,
+                encoder,
+                MarchFrame {
+                    scene: table.group(),
+                    level,
+                    atlas,
+                    object: target.scene.depth_group(),
+                    occupancy,
+                    output: volume.output(),
+                    region,
+                },
+                bands.as_ref(),
+            );
+            bands.as_ref().map_or(0, |timer| timer.marks())
+        };
+        marks.note_bands(written);
     }
     marks.at(encoder);
     if surfacing && target.ao.is_some() && target.surface.is_some() {

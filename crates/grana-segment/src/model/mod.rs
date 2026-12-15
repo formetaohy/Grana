@@ -15,7 +15,7 @@ pub(crate) struct Model {
     encoder: encoder::Encoder,
     head: head::Head,
     device: Device,
-    weights: u64,
+    resident: u64,
 }
 
 impl Model {
@@ -29,16 +29,16 @@ impl Model {
                     let started = Instant::now();
                     let checkpoint = checkpoint::Checkpoint::open(&path)?;
                     let archive_ms = millis(started);
-                    let weights = checkpoint.bytes();
                     let started = Instant::now();
                     let encoder = encoder::Encoder::load(&checkpoint, &device)?;
                     let head = head::Head::load(&checkpoint, &device)?;
+                    let resident = checkpoint.uploaded();
                     let load_ms = millis(started);
-                    Ok((encoder, head, weights, archive_ms, load_ms))
+                    Ok((encoder, head, resident, archive_ms, load_ms))
                 },
             )
         }));
-        let (encoder, head, weights, archive_ms, load_ms) = match caught {
+        let (encoder, head, resident, archive_ms, load_ms) = match caught {
             Ok(loaded) => loaded?,
             Err(payload) => {
                 if crate::device::dead(&device) {
@@ -55,12 +55,12 @@ impl Model {
                 "the segmentation device was lost while the model was loading",
             ));
         }
-        grana_log::info!(target: "grana::segment", archive_ms, load_ms, weights, "the segmentation model loaded");
+        grana_log::info!(target: "grana::segment", archive_ms, load_ms, resident, "the segmentation model loaded");
         Ok(Self {
             encoder,
             head,
             device,
-            weights,
+            resident,
         })
     }
 
@@ -68,8 +68,8 @@ impl Model {
         &self.device
     }
 
-    pub(crate) fn weights(&self) -> u64 {
-        self.weights
+    pub(crate) fn resident_bytes(&self) -> u64 {
+        self.resident
     }
 
     pub(crate) fn forward(&self, input: Tensor<4>) -> Result<Tensor<4>> {

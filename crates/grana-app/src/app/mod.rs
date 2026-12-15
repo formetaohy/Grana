@@ -693,6 +693,14 @@ impl App {
                 return;
             }
         };
+        if pixels.iter().all(|byte| *byte == 0) {
+            self.abandon_capture(
+                path,
+                "the captured frame is entirely black: the graphics driver returned an empty frame"
+                    .to_string(),
+            );
+            return;
+        }
         let pixels = if format == wgpu::TextureFormat::Bgra8Unorm {
             let mut swapped = pixels;
             for pixel in swapped.chunks_mut(4) {

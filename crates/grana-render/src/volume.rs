@@ -13,6 +13,7 @@ use wgpu::{
 };
 
 use crate::layout::Layouts;
+use crate::profile::{BAND_LIMIT, BandTimer};
 use crate::shader::Part;
 use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
@@ -210,14 +211,14 @@ impl VolumePass {
         device: &Device,
         encoder: &mut CommandEncoder,
         frame: MarchFrame<'_>,
+        timer: Option<&BandTimer<'_>>,
     ) {
         let workgroups_x = frame.region[2].div_ceil(MARCH_TILE);
         let workgroups_y = frame.region[3].div_ceil(MARCH_TILE);
         if workgroups_x == 0 || workgroups_y == 0 {
             return;
         }
-        let band_height = (BAND_WORKGROUPS / workgroups_x).max(1);
-        let count = workgroups_y.div_ceil(band_height) as usize;
+        let (band_height, count) = band_plan(workgroups_x, workgroups_y);
         let (group, buffer, stride) = self.band_slot(device, count);
         for slot in 0..count {
             let origin_y = slot as u32 * band_height * MARCH_TILE;
@@ -239,11 +240,17 @@ impl VolumePass {
         pass.set_bind_group(3, frame.object, &[]);
         pass.set_bind_group(4, frame.occupancy, &[]);
         pass.set_bind_group(5, frame.output, &[]);
+        if let Some(timer) = timer {
+            timer.begin(&mut pass);
+        }
         for slot in 0..count {
             let first = slot as u32 * band_height;
             let height = band_height.min(workgroups_y - first);
             pass.set_bind_group(6, &group, &[slot as u32 * stride as u32]);
             pass.dispatch_workgroups(workgroups_x, height, 1);
+            if let Some(timer) = timer {
+                timer.mark(&mut pass);
+            }
         }
     }
 
@@ -322,6 +329,14 @@ impl VolumePass {
         pass.set_bind_group(2, frame.atlas, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+fn band_plan(workgroups_x: u32, workgroups_y: u32) -> (u32, usize) {
+    let band_height = (BAND_WORKGROUPS / workgroups_x)
+        .max(1)
+        .max(workgroups_y.div_ceil(BAND_LIMIT as u32));
+    let count = workgroups_y.div_ceil(band_height) as usize;
+    (band_height, count)
 }
 
 fn color_pass<'a>(
@@ -424,5 +439,38 @@ pub(crate) fn depth_state(write: bool, compare: CompareFunction) -> DepthStencil
         depth_compare: Some(compare),
         stencil: StencilState::default(),
         bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BAND_LIMIT, BAND_WORKGROUPS, band_plan};
+
+    #[test]
+    fn bands_tile_the_region_within_the_workgroup_budget() {
+        for workgroups_x in [1u32, 2, 7, 64, 512, 2048, 4096, 8192] {
+            for workgroups_y in [1u32, 2, 8, 64, 270, 2048, 4096] {
+                let (band_height, count) = band_plan(workgroups_x, workgroups_y);
+                assert!(band_height >= 1, "{workgroups_x}x{workgroups_y}");
+                assert!(
+                    count <= BAND_LIMIT,
+                    "{workgroups_x}x{workgroups_y} bands {count} exceed the timed limit"
+                );
+                assert!(
+                    count as u32 * band_height >= workgroups_y,
+                    "{workgroups_x}x{workgroups_y} bands stop short"
+                );
+                assert!(
+                    (count as u32 - 1) * band_height < workgroups_y,
+                    "{workgroups_x}x{workgroups_y} bands overshoot"
+                );
+                let budget = band_height.min(workgroups_y) * workgroups_x;
+                assert!(
+                    budget <= BAND_WORKGROUPS
+                        || band_height == workgroups_y.div_ceil(BAND_LIMIT as u32),
+                    "{workgroups_x}x{workgroups_y} band of {band_height} rows breaks the budget"
+                );
+            }
+        }
     }
 }

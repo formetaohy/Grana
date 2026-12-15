@@ -28,11 +28,15 @@ pub struct Segmenter {
 }
 
 impl Segmenter {
-    pub fn open(path: &Path, settings: Settings) -> Result<Self> {
+    pub fn open(path: &Path, settings: Settings, ledger: &Arc<grana_gpu::Ledger>) -> Result<Self> {
         Ok(Self {
-            model: cache::acquire(path)?,
+            model: cache::acquire(path, ledger)?,
             settings,
         })
+    }
+
+    pub fn resident_bytes(&self) -> u64 {
+        self.model.resident_bytes()
     }
 
     pub fn settings(&self) -> Settings {
@@ -47,8 +51,8 @@ impl Segmenter {
         PREDICTION_BUDGET / PREDICTION_BYTES_PER_VOXEL
     }
 
-    pub fn plan(&self, depth: u32, spare: u64) -> Result<Plan> {
-        Plan::of(self.model.weights(), depth as usize, spare)
+    pub fn plan(&self, spare: u64) -> Result<Plan> {
+        Plan::of(spare)
     }
 
     pub fn segment(

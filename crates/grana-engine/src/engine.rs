@@ -605,14 +605,22 @@ impl Engine {
         let padded = readback
             .take_with(device, grana_gpu::Poll::Await, |_, mapped| mapped.to_vec())?
             .ok_or_else(|| "the awaited readback did not resolve".to_string())?;
-        if stride == u64::from(size[0]) * 4 {
-            return Ok((padded, size));
-        }
-        let row = size[0] as usize * 4;
-        let mut pixels = Vec::with_capacity(row * size[1] as usize);
-        for y in 0..size[1] as usize {
-            let start = y * stride as usize;
-            pixels.extend_from_slice(&padded[start..start + row]);
+        let pixels = if stride == u64::from(size[0]) * 4 {
+            padded
+        } else {
+            let row = size[0] as usize * 4;
+            let mut stripped = Vec::with_capacity(row * size[1] as usize);
+            for y in 0..size[1] as usize {
+                let start = y * stride as usize;
+                stripped.extend_from_slice(&padded[start..start + row]);
+            }
+            stripped
+        };
+        if pixels.iter().all(|byte| *byte == 0) {
+            return Err(
+                "the captured frame is entirely black: the graphics driver returned an empty frame"
+                    .to_string(),
+            );
         }
         Ok((pixels, size))
     }

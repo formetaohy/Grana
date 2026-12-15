@@ -397,6 +397,7 @@ pub enum Fault {
         promised: usize,
     },
     ReadbackStalled,
+    BlackFrame,
     LevelAddress {
         level: usize,
         first: usize,
@@ -1713,6 +1714,13 @@ impl Fault {
             Self::ReadbackStalled => match english {
                 true => "the export readback ring stalled".to_string(),
                 false => "导出回读环停滞".to_string(),
+            },
+            Self::BlackFrame => match english {
+                true => {
+                    "the captured frame is entirely black: the graphics driver returned an empty frame"
+                        .to_string()
+                }
+                false => "抓取的帧全黑：图形驱动返回了空帧".to_string(),
             },
             Self::LevelAddress { level, first } => match english {
                 true => format!(

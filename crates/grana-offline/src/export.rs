@@ -393,6 +393,9 @@ impl Export {
         let started = std::time::Instant::now();
         let written = readback.take_ready(|_, bytes| {
             let picture = grana_render::Pixels::new(bytes, size, stride);
+            if picture.blank() {
+                return Err(Fault::BlackFrame);
+            }
             sink.push(pose.time, picture, scene, physical, transparent)
         });
         if std::env::var_os("GRANA_TRACE").is_some() {
@@ -534,7 +537,7 @@ impl Export {
         };
         let marks = figure::marks(ui, figure, &mut self.scratch);
         let transparent = self.transparent;
-        let image = drawn
+        let (blank, image) = drawn
             .renderer
             .picture(
                 drawn.device,
@@ -542,9 +545,12 @@ impl Export {
                 grana_render::SlotId::PRIMARY,
                 drawn.scene.exposure,
                 transparent,
-                |pixels| crate::quantize::rgba8(pixels, transparent),
+                |pixels| (pixels.blank(), crate::quantize::rgba8(pixels, transparent)),
             )
             .map_err(|error| Fault::external(error.to_string()))?;
+        if blank {
+            return Err(Fault::BlackFrame);
+        }
         let size = self.viewport.size;
         let sink = self.sink.take().expect("the export is alive");
         let Sink::Figure { path } = sink else {
