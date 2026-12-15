@@ -167,7 +167,13 @@ impl Segmenter {
             progress(index + 1);
         }
         if depth > 1 {
-            stitch(&mut labels, area, depth as usize);
+            crate::stitch::link(
+                &mut labels,
+                width as usize,
+                height as usize,
+                depth as usize,
+                spacing,
+            );
         }
         let mut volume = Volume::new(width, height, depth, labels);
         volume.renumber();
@@ -277,55 +283,6 @@ fn starts(length: u32) -> Vec<u32> {
     positions
 }
 
-fn stitch(labels: &mut [u32], area: usize, depth: usize) {
-    let maximum = labels.iter().copied().max().unwrap_or(0) as usize;
-    if maximum == 0 {
-        return;
-    }
-    let mut parent: Vec<u32> = (0..=maximum as u32).collect();
-    fn root(parent: &mut [u32], mut label: u32) -> u32 {
-        while parent[label as usize] != label {
-            let next = parent[label as usize];
-            parent[label as usize] = parent[next as usize];
-            label = next;
-        }
-        label
-    }
-    for slice in 0..depth - 1 {
-        let lower = &labels[slice * area..(slice + 1) * area];
-        let upper = &labels[(slice + 1) * area..(slice + 2) * area];
-        let mut areas: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
-        for value in lower.iter().chain(upper) {
-            if *value > 0 {
-                *areas.entry(*value).or_insert(0) += 1;
-            }
-        }
-        let mut overlaps: std::collections::HashMap<(u32, u32), usize> =
-            std::collections::HashMap::new();
-        for (first, second) in lower.iter().zip(upper) {
-            if *first > 0 && *second > 0 && first != second {
-                *overlaps.entry((*first, *second)).or_insert(0) += 1;
-            }
-        }
-        for ((first, second), overlap) in overlaps {
-            let first_area = areas[&first];
-            let second_area = areas[&second];
-            if overlap * 2 >= first_area.min(second_area) {
-                let (left, right) = (root(&mut parent, first), root(&mut parent, second));
-                if left != right {
-                    let (keep, drop) = (left.min(right), left.max(right));
-                    parent[drop as usize] = keep;
-                }
-            }
-        }
-    }
-    for value in labels.iter_mut() {
-        if *value > 0 {
-            *value = root(&mut parent, *value);
-        }
-    }
-}
-
 fn sigmoid(value: f32) -> f32 {
     if value >= 0.0 {
         1.0 / (1.0 + (-value).exp())
@@ -344,48 +301,5 @@ fn readback(values: std::result::Result<Vec<f32>, TensorReadError>) -> Result<Ve
         Err(error) => Err(Error::inference(format!(
             "the model output cannot be read: {error}"
         ))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::stitch;
-
-    fn plane(rows: &[&str], id: u32) -> Vec<u32> {
-        rows.iter()
-            .flat_map(|row| {
-                row.chars()
-                    .map(move |cell| if cell == '#' { id } else { 0 })
-            })
-            .collect()
-    }
-
-    #[test]
-    fn an_object_spanning_planes_keeps_one_label() {
-        let mut labels = plane(&["##..", "##..", "....", "...."], 1);
-        labels.extend(plane(&[".##.", ".##.", "....", "...."], 2));
-        labels.extend(plane(&["....", "....", "..##", "..##"], 3));
-        stitch(&mut labels, 16, 3);
-        let first = &labels[0..16];
-        let second = &labels[16..32];
-        let third = &labels[32..48];
-        assert_eq!(
-            first[0], second[5],
-            "the shifted cross-section stays one object"
-        );
-        assert_ne!(first[0], third[10], "the distant object stays separate");
-        assert_eq!(third[10], third[15]);
-    }
-
-    #[test]
-    fn a_minority_overlap_does_not_merge_stacked_objects() {
-        let mut labels = plane(&["####", "....", "....", "...."], 1);
-        labels.extend(plane(&["...#", "...#", "...#", "...#"], 2));
-        stitch(&mut labels, 16, 2);
-        assert_ne!(
-            labels[3],
-            labels[16 + 3],
-            "a corner touch is not the same object"
-        );
     }
 }

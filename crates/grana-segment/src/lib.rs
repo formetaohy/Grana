@@ -7,6 +7,7 @@ mod normalize;
 mod plan;
 mod postprocess;
 mod settings;
+mod stitch;
 mod volume;
 
 pub use error::Error;

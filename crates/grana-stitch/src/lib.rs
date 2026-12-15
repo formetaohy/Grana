@@ -1,11 +1,13 @@
 mod fusion;
 mod manifest;
 mod mosaic;
+mod multiview;
 mod run;
 mod tile;
 
 pub use manifest::current;
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
+pub use multiview::{Dataset, Reconstruction, Settings, View, deconvolve, deconvolve_to};
 pub use run::{Request, Summary, stitch};
 pub use tile::{Folder, folder};
 

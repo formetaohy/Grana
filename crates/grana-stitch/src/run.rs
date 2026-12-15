@@ -73,6 +73,32 @@ impl Summary {
     pub fn offsets(&self) -> &[[i64; 2]] {
         &self.offsets
     }
+
+    pub(crate) fn from_parts(parts: SummaryParts) -> Self {
+        Self {
+            width: parts.width,
+            height: parts.height,
+            depth: parts.depth,
+            channels: parts.channels,
+            frames: parts.frames,
+            series: parts.series,
+            levels: parts.levels,
+            bytes: parts.bytes,
+            offsets: parts.offsets,
+        }
+    }
+}
+
+pub(crate) struct SummaryParts {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) channels: usize,
+    pub(crate) frames: u32,
+    pub(crate) series: usize,
+    pub(crate) levels: usize,
+    pub(crate) bytes: u64,
+    pub(crate) offsets: Vec<[i64; 2]>,
 }
 
 pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
@@ -453,7 +479,7 @@ impl Mosaic {
     }
 }
 
-fn at_series(source: &Source, series: usize) -> Source {
+pub(crate) fn at_series(source: &Source, series: usize) -> Source {
     match source {
         Source::File {
             path, group: None, ..

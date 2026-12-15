@@ -37,6 +37,41 @@ impl Warp {
         Self::Affine(matrix, offset)
     }
 
+    pub fn rotated(axis: [f32; 3], degrees: f32, translation: [f32; 3]) -> Self {
+        let norm = axis.iter().map(|value| value * value).sum::<f32>().sqrt();
+        assert!(
+            norm.is_finite() && norm > 0.0 && degrees.is_finite(),
+            "a rotation names a finite axis and angle"
+        );
+        let axis = axis.map(|value| value / norm);
+        let radians = degrees.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        let skew = [
+            [0.0, -axis[2], axis[1]],
+            [axis[2], 0.0, -axis[0]],
+            [-axis[1], axis[0], 0.0],
+        ];
+        let matrix = [0, 1, 2].map(|row| {
+            [0, 1, 2].map(|column| {
+                let identity = if row == column { 1.0 } else { 0.0 };
+                identity * cos + (1.0 - cos) * axis[row] * axis[column] + sin * skew[row][column]
+            })
+        });
+        Self::rigid(matrix, translation)
+    }
+
+    pub fn inverted(&self) -> Option<Self> {
+        match self {
+            Self::Shift(offset) => Some(Self::Shift(offset.map(|value| -value))),
+            Self::Field(_) => None,
+            Self::Affine(matrix, offset) => {
+                let inverse = invert3(*matrix)?;
+                let mapped = apply_matrix(inverse, *offset);
+                Some(Self::affine(inverse, mapped.map(|value| -value)))
+            }
+        }
+    }
+
     pub fn rigid(rotation: [[f32; 3]; 3], translation: [f32; 3]) -> Self {
         assert!(
             rotation.iter().flatten().all(|value| value.is_finite()),
@@ -385,6 +420,32 @@ fn apply_matrix(matrix: [[f32; 3]; 3], point: [f32; 3]) -> [f32; 3] {
     matrix.map(|row| row[0] * point[0] + row[1] * point[1] + row[2] * point[2])
 }
 
+fn invert3(matrix: [[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
+    let determinant = det3(matrix);
+    if !determinant.is_finite() || determinant.abs() <= 1.0e-12 {
+        return None;
+    }
+    let cofactor = |row: usize, column: usize| {
+        let rows = [0, 1, 2]
+            .into_iter()
+            .filter(|value| *value != row)
+            .collect::<Vec<_>>();
+        let columns = [0, 1, 2]
+            .into_iter()
+            .filter(|value| *value != column)
+            .collect::<Vec<_>>();
+        let minor = matrix[rows[0]][columns[0]] * matrix[rows[1]][columns[1]]
+            - matrix[rows[0]][columns[1]] * matrix[rows[1]][columns[0]];
+        if (row + column).is_multiple_of(2) {
+            minor
+        } else {
+            -minor
+        }
+    };
+    let transposed = [0, 1, 2].map(|row| [0, 1, 2].map(|column| cofactor(column, row)));
+    Some(transposed.map(|row| row.map(|value| value / determinant)))
+}
+
 fn det3(matrix: [[f32; 3]; 3]) -> f32 {
     matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
         - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
@@ -663,6 +724,65 @@ mod tests {
         ];
         let target = source.map(|point| [point[0] + 5.0, point[1], point[2]]);
         assert!(Warp::rigid_fit(&source, &target).is_none());
+    }
+
+    #[test]
+    fn an_inverse_round_trips_every_placed_point() {
+        let warp = Warp::rotated([1.0, 2.0, 3.0], 37.0, [4.0, -5.0, 6.0]);
+        let inverse = warp.inverted().expect("a rigid warp inverts");
+        for point in [[0.0, 0.0, 0.0], [3.0, -4.0, 2.0], [10.5, 7.25, -1.5]] {
+            let placed = warp.placed(point);
+            let back = inverse.placed(placed);
+            for axis in 0..3 {
+                assert!(
+                    (back[axis] - point[axis]).abs() < 1.0e-4,
+                    "the inverse returns {point:?} from {placed:?}: got {back:?}"
+                );
+            }
+        }
+        let shifted = Warp::shift([1.0, 2.0, 3.0]);
+        assert_eq!(
+            shifted
+                .inverted()
+                .expect("a shift inverts")
+                .placed([10.0, 0.0, 0.0]),
+            [9.0, -2.0, -3.0]
+        );
+    }
+
+    #[test]
+    fn a_singular_affine_has_no_inverse() {
+        let warp = Warp::affine(
+            [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+            [0.0; 3],
+        );
+        assert!(warp.inverted().is_none(), "a flattened warp cannot invert");
+    }
+
+    #[test]
+    fn a_half_turn_about_an_axis_flips_the_other_two() {
+        let warp = Warp::rotated([2.0, 0.0, 0.0], 180.0, [0.0; 3]);
+        let flipped = warp.placed([1.0, 2.0, 3.0]);
+        assert!(
+            (flipped[0] - 1.0).abs() < 1.0e-6
+                && (flipped[1] + 2.0).abs() < 1.0e-6
+                && (flipped[2] + 3.0).abs() < 1.0e-6,
+            "a half turn about x flips y and z: {flipped:?}"
+        );
+        let quarter = Warp::rotated([0.0, 0.0, 5.0], 90.0, [0.0; 3]);
+        let placed = quarter.placed([1.0, 0.0, 0.0]);
+        assert!(
+            placed[0].abs() < 1.0e-6
+                && (placed[1] - 1.0).abs() < 1.0e-6
+                && placed[2].abs() < 1.0e-6,
+            "a quarter turn about z sends x to y: {placed:?}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "finite axis")]
+    fn a_rotation_without_an_axis_is_rejected() {
+        let _ = Warp::rotated([0.0, 0.0, 0.0], 45.0, [0.0; 3]);
     }
 
     #[test]

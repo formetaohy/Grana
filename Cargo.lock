@@ -4486,6 +4486,7 @@ dependencies = [
  "grana-file",
  "grana-format",
  "grana-image",
+ "grana-optics",
  "grana-store",
  "grana-sync",
  "grana-synth",
