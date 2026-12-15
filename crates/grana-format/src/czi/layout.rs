@@ -151,7 +151,8 @@ fn group(
     let mut scenes: BTreeMap<u32, BTreeMap<u32, Vec<Entry>>> = BTreeMap::new();
     for entry in entries {
         if entry.file_part != 0 {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Czi,
                 path,
                 "the CZI image is split over several files",
             ));
@@ -159,7 +160,8 @@ fn group(
         axes(&entry, path)?;
         let scale = minification(&entry, path)?;
         let scene = u32::try_from(entry.start(Dimension::Scene)).map_err(|_| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 "a CZI subblock starts before the image along the scene axis",
             )
@@ -172,11 +174,16 @@ fn group(
             .push(entry);
     }
     if scenes.is_empty() {
-        return Err(Error::metadata(path, "the CZI image holds no pixels"));
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            path,
+            "the CZI image holds no pixels",
+        ));
     }
     for (index, scene) in scenes.keys().enumerate() {
         if usize::try_from(*scene).ok() != Some(index) {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 "the CZI scenes are not numbered from zero",
             ));
@@ -202,9 +209,13 @@ fn assemble(
     metadata: &Metadata,
     path: &Path,
 ) -> Result<SceneLayout, Error> {
-    let base = groups
-        .remove(&1)
-        .ok_or_else(|| Error::metadata(path, "the CZI image holds no full resolution subblocks"))?;
+    let base = groups.remove(&1).ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            path,
+            "the CZI image holds no full resolution subblocks",
+        )
+    })?;
     let mut low = [i32::MAX; 2];
     let mut high = [i64::MIN; 2];
     let mut channels = 0;
@@ -217,46 +228,84 @@ fn assemble(
             low[axis] = low[axis].min(starts[axis]);
             high[axis] = high[axis].max(i64::from(starts[axis]) + i64::from(sizes[axis]));
         }
-        let channel_start = u32::try_from(entry.start(Dimension::C))
-            .map_err(|_| Error::metadata(path, "a CZI channel index is negative"))?;
-        channels = channels.max(
-            channel_start
-                .checked_add(1)
-                .ok_or_else(|| Error::metadata(path, "a CZI channel index is too large"))?,
-        );
-        let frame_start = u32::try_from(entry.start(Dimension::T))
-            .map_err(|_| Error::metadata(path, "a CZI frame index is negative"))?;
-        frames = frames.max(
-            frame_start
-                .checked_add(1)
-                .ok_or_else(|| Error::metadata(path, "a CZI frame index is too large"))?,
-        );
+        let channel_start = u32::try_from(entry.start(Dimension::C)).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a CZI channel index is negative",
+            )
+        })?;
+        channels = channels.max(channel_start.checked_add(1).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a CZI channel index is too large",
+            )
+        })?);
+        let frame_start = u32::try_from(entry.start(Dimension::T)).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a CZI frame index is negative",
+            )
+        })?;
+        frames = frames.max(frame_start.checked_add(1).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a CZI frame index is too large",
+            )
+        })?);
         let planes = entry
             .start(Dimension::Z)
             .cast_unsigned()
             .checked_add(entry.stored(Dimension::Z))
-            .ok_or_else(|| Error::metadata(path, "a CZI subblock axis length is too large"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Czi,
+                    path,
+                    "a CZI subblock axis length is too large",
+                )
+            })?;
         depth = depth.max(planes);
     }
     if channels as usize > base.len() || frames as usize > base.len() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             path,
             "the CZI subblocks claim more planes than they hold",
         ));
     }
     let extent = Extent::checked(
-        u32::try_from(high[0] - i64::from(low[0]))
-            .map_err(|_| Error::metadata(path, "the CZI subblock extent is too large"))?,
-        u32::try_from(high[1] - i64::from(low[1]))
-            .map_err(|_| Error::metadata(path, "the CZI subblock extent is too large"))?,
+        u32::try_from(high[0] - i64::from(low[0])).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "the CZI subblock extent is too large",
+            )
+        })?,
+        u32::try_from(high[1] - i64::from(low[1])).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "the CZI subblock extent is too large",
+            )
+        })?,
         depth,
     )
-    .ok_or_else(|| Error::metadata(path, "the CZI subblock extent is too large"))?;
+    .ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            path,
+            "the CZI subblock extent is too large",
+        )
+    })?;
     if let Some(image) = image {
         if image.size_x.is_some_and(|size| size != extent.x())
             || image.size_y.is_some_and(|size| size != extent.y())
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 "the CZI metadata disagrees with the subblock extent",
             ));
@@ -265,7 +314,8 @@ fn assemble(
             || image.size_t.is_some_and(|count| count != frames)
             || image.size_z.is_some_and(|count| count != depth)
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 "the CZI metadata disagrees with the subblock axis lengths",
             ));
@@ -273,12 +323,17 @@ fn assemble(
     }
     let mut pixels = vec![None; channels as usize];
     for entry in &base {
-        let channel = u32::try_from(entry.start(Dimension::C))
-            .map_err(|_| Error::metadata(path, "a CZI channel index is negative"))?
-            as usize;
+        let channel = u32::try_from(entry.start(Dimension::C)).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a CZI channel index is negative",
+            )
+        })? as usize;
         match &pixels[channel] {
             Some(known) if *known != entry.pixel => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Czi,
                     path,
                     "the CZI channels disagree on their pixel type",
                 ));
@@ -292,7 +347,8 @@ fn assemble(
         .enumerate()
         .map(|(channel, pixel)| {
             pixel.ok_or_else(|| {
-                Error::metadata(
+                crate::error::Error::metadata(
+                    crate::error::Format::Czi,
                     path,
                     format!("the CZI image has no subblock for channel {channel}"),
                 )
@@ -360,7 +416,8 @@ fn levels(
             || level.spacing.y() < previous.spacing.y()
             || level.spacing.z() < previous.spacing.z()
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 format!("the CZI resolution level {scale} does not coarsen the pyramid"),
             ));
@@ -389,13 +446,15 @@ fn assemble_level(
         let channel = entry.start(Dimension::C) as u32;
         let plane = entry.start(Dimension::Z) as u32;
         if time >= context.frames || channel >= context.channels {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 context.path,
                 "a resolution level exceeds the base plane layout",
             ));
         }
         if context.pixels[channel as usize] != entry.pixel {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Czi,
                 context.path,
                 "the resolution levels disagree on the pixel type",
             ));
@@ -406,17 +465,26 @@ fn assemble_level(
         ];
         let size = [entry.stored(Dimension::X), entry.stored(Dimension::Y)];
         for axis in 0..2 {
-            let end = position[axis]
-                .checked_add(size[axis])
-                .ok_or_else(|| Error::metadata(context.path, "a resolution level is too large"))?;
+            let end = position[axis].checked_add(size[axis]).ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Czi,
+                    context.path,
+                    "a resolution level is too large",
+                )
+            })?;
             high[axis] = high[axis].max(end);
         }
         let planes = entry.stored(Dimension::Z);
-        let limit = plane
-            .checked_add(planes)
-            .ok_or_else(|| Error::metadata(context.path, "a resolution level is too deep"))?;
+        let limit = plane.checked_add(planes).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                context.path,
+                "a resolution level is too deep",
+            )
+        })?;
         if limit > context.base_depth {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 context.path,
                 "a subblock reaches past the planes the image declares",
             ));
@@ -449,7 +517,8 @@ fn assemble_level(
         }
     }
     if high[0] == 0 || high[1] == 0 || depth == 0 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             context.path,
             "a resolution level holds no pixels",
         ));
@@ -457,8 +526,13 @@ fn assemble_level(
     for plan in plans.values_mut() {
         plan.tiles
             .sort_by_key(|tile| (tile.mosaic, tile.plane, tile.position));
-        let _count = u32::try_from(plan.tiles.len())
-            .map_err(|_| Error::metadata(context.path, "a resolution level is too large"))?;
+        let _count = u32::try_from(plan.tiles.len()).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                context.path,
+                "a resolution level is too large",
+            )
+        })?;
         let (by_y, top) = axis_index(&plan.tiles, |tile| tile.y, |tile| tile.height);
         let (by_x, right) = axis_index(&plan.tiles, |tile| tile.x, |tile| tile.width);
         plan.by_y = by_y;
@@ -474,7 +548,8 @@ fn assemble_level(
             for channel in 0..context.channels {
                 for plane in 0..depth {
                     if !plans.contains_key(&(time, channel, plane)) {
-                        return Err(Error::metadata(
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Czi,
                             context.path,
                             format!(
                                 "the CZI image has no subblock for channel {channel}, frame {time}, plane {plane}"
@@ -484,13 +559,19 @@ fn assemble_level(
                 }
             }
         }
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             context.path,
             "a resolution level declares more planes than the image holds",
         ));
     }
-    let extent = Extent::checked(high[0], high[1], depth)
-        .ok_or_else(|| Error::metadata(context.path, "a resolution level is too large"))?;
+    let extent = Extent::checked(high[0], high[1], depth).ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            context.path,
+            "a resolution level is too large",
+        )
+    })?;
     let spacing = Spacing::new(
         context.spacing.x() * context.logical_extent[0] as f32 / extent.x() as f32,
         context.spacing.y() * context.logical_extent[1] as f32 / extent.y() as f32,
@@ -506,19 +587,26 @@ fn assemble_level(
 fn position(context: &Context<'_>, start: i32, low: i32, scale: u32) -> Result<u32, Error> {
     let offset = i64::from(start) - i64::from(low);
     if offset < 0 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             context.path,
             "a resolution level lies before the base bounding box",
         ));
     }
     if offset % i64::from(scale) != 0 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             context.path,
             "a resolution level tile is not aligned to the level grid",
         ));
     }
-    u32::try_from(offset / i64::from(scale))
-        .map_err(|_| Error::metadata(context.path, "a resolution level is too large"))
+    u32::try_from(offset / i64::from(scale)).map_err(|_| {
+        crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            context.path,
+            "a resolution level is too large",
+        )
+    })
 }
 
 fn minification(entry: &Entry, path: &Path) -> Result<u32, Error> {
@@ -532,13 +620,15 @@ fn minification(entry: &Entry, path: &Path) -> Result<u32, Error> {
         .iter()
         .any(|scale| !(MINIFICATION_FLOOR..=MINIFICATION_CEILING).contains(scale))
     {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Czi,
             path,
             "a CZI subblock shrinks by a factor outside the resolution levels",
         ));
     }
     if scales[0] != scales[1] {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Czi,
             path,
             "a CZI resolution level minifies its axes by different factors",
         ));
@@ -546,7 +636,8 @@ fn minification(entry: &Entry, path: &Path) -> Result<u32, Error> {
     let scale = scales[0] as u32;
     for axis in 0..2 {
         if stored[axis] != size[axis].div_ceil(scale) && stored[axis] != size[axis] / scale {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Czi,
                 path,
                 "a CZI resolution level does not shrink its subblocks by its factor",
             ));
@@ -558,7 +649,8 @@ fn minification(entry: &Entry, path: &Path) -> Result<u32, Error> {
 fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
     for dimension in [Dimension::C, Dimension::T, Dimension::Scene] {
         if entry.size(dimension) != 1 {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Czi,
                 path,
                 format!(
                     "a CZI subblock holds {} planes along {}",
@@ -568,7 +660,8 @@ fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
             ));
         }
         if entry.start(dimension) < 0 {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 format!(
                     "a CZI subblock starts before the image along {}",
@@ -579,7 +672,8 @@ fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
     }
     for dimension in [Dimension::Z, Dimension::Block] {
         if entry.start(dimension) < 0 {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 format!(
                     "a CZI subblock starts before the image along {}",
@@ -592,7 +686,8 @@ fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
         if let Dimension::Block = axis.dimension
             && axis.start < 0
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Czi,
                 path,
                 "a CZI subblock starts before the image along B",
             ));
@@ -600,7 +695,8 @@ fn axes(entry: &Entry, path: &Path) -> Result<(), Error> {
         if let Dimension::Other(code) = axis.dimension
             && axis.size > 1
         {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Czi,
                 path,
                 format!("the CZI dimension `{}` is not supported", char::from(code)),
             ));

@@ -42,23 +42,23 @@ pub(super) struct LabelArtifact {
     pub(super) content: Fingerprint,
 }
 
+pub(super) fn read(folder: &Path) -> Option<Record> {
+    let text = std::fs::read_to_string(folder.join(RESULT)).ok()?;
+    toml::from_str::<Record>(&text).ok()
+}
+
 pub(super) fn completed(
     folder: &Path,
     digest: ProtocolDigest,
     build: &str,
     evidence: &Evidence,
-    artifacts: &[String],
     cancel: &Cancel,
 ) -> Option<Record> {
-    let text = std::fs::read_to_string(folder.join(RESULT)).ok()?;
-    let record = toml::from_str::<Record>(&text).ok()?;
+    let record = read(folder)?;
     (record.protocol == digest
         && record.build == build
         && record.content == evidence.content
         && record.bytes == evidence.bytes
-        && artifacts
-            .iter()
-            .all(|name| record.artifacts.iter().any(|entry| &entry.name == name))
         && record
             .artifacts
             .iter()

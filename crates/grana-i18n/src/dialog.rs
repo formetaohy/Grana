@@ -1,0 +1,43 @@
+use crate::labels;
+use crate::messages;
+
+labels! {
+    choose_datasets => "Choose a folder of datasets" / "选择数据集文件夹";
+    batch_output => "Choose a folder for the batch statistics" / "选择批次统计文件夹";
+    open_batch_run => "Open a batch run" / "打开批次运行";
+    export_provenance => "Export the provenance crate into a folder" / "将溯源包导出到文件夹";
+    export_coloc => "Export colocalization statistics" / "导出共定位统计";
+    export_points => "Export measurement points" / "导出测量点";
+    export_sholl => "Export the Sholl analysis" / "导出 Sholl 分析";
+    export_spatial => "Export the spatial statistics" / "导出空间统计";
+    open_geff => "Open a GEFF tracking graph" / "打开 GEFF 追踪图";
+    open_localizations => "Open a localization table" / "打开定位表";
+    export_geff => "Export a GEFF tracking graph" / "导出 GEFF 追踪图";
+    export_ctc => "Export a Cell Tracking Challenge lineage" / "导出 Cell Tracking Challenge 谱系";
+    export_picasso => "Export a Picasso localization table" / "导出 Picasso 定位表";
+    export_composed_superres => "Export the composed super-resolution image" / "导出合成超分辨率图像";
+    export_package => "Export the share package into a folder" / "将分享包导出到文件夹";
+    export_plate => "Export the plate montage" / "导出孔板拼图";
+    open_protocol => "Open an analysis protocol" / "打开分析协议";
+    save_protocol => "Save the analysis protocol" / "保存分析协议";
+    export_dataset => "Export the dataset as an OME-Zarr or OME-TIFF archive" / "将数据集导出为 OME-Zarr 或 OME-TIFF 归档";
+    export_every_mesh => "Export every surface mesh" / "导出全部表面网格";
+    export_every_mesh_folders => "Export every surface mesh into folders" / "将全部表面网格导出到多个文件夹";
+    export_every_mesh_folder => "Export every surface mesh into a folder" / "将全部表面网格导出到文件夹";
+    filter_csv => "CSV" / "CSV";
+    filter_png => "PNG" / "PNG";
+    filter_ome_tiff => "OME-TIFF" / "OME-TIFF";
+    filter_ome_zarr => "OME-Zarr" / "OME-Zarr";
+    filter_ome_tiff_pyramid => "OME-TIFF pyramid" / "OME-TIFF 金字塔";
+    filter_protocol => "grana protocol" / "Grana 协议";
+    filter_localizations => "Localization table" / "定位表";
+}
+
+messages! {
+    export_measure(name: &str) => "Export {name} statistics" / "导出 {name} 统计";
+    export_relation(name: &str) => "Export {name} pairs" / "导出 {name} 配对";
+    export_mesh(name: &str) => "Export {name} mesh" / "导出 {name} 网格";
+    export_mesh_folders(name: &str) => "Export {name} mesh into folders" / "将 {name} 网格导出到多个文件夹";
+    export_mesh_folder(name: &str) => "Export {name} mesh into a folder" / "将 {name} 网格导出到文件夹";
+    export_superres(name: &str) => "Export the {name} super-resolution image" / "导出 {name} 超分辨率图像";
+}

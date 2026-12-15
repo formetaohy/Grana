@@ -135,13 +135,20 @@ fn attrs_text(attrs: &std::collections::HashMap<String, AttrValue>) -> BTreeMap<
 
 fn group_attrs(store: &Store, path: &str) -> Result<BTreeMap<String, String>, Error> {
     let file_path = store.path();
-    let group = store
-        .h5()
-        .group(path)
-        .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
-    let attrs = group
-        .attrs()
-        .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+    let group = store.h5().group(path).map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Ims,
+            file_path,
+            format!("{path}: {error}"),
+        )
+    })?;
+    let attrs = group.attrs().map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Ims,
+            file_path,
+            format!("{path}: {error}"),
+        )
+    })?;
     Ok(attrs_text(&attrs))
 }
 
@@ -157,14 +164,16 @@ fn size_attr(
             .parse::<u64>()
             .map(Some)
             .map_err(|error| {
-                Error::metadata(
+                crate::error::Error::metadata(
+                    crate::error::Format::Ims,
                     path,
                     format!("the IMS attribute `{key}={text}` is not a size: {error}"),
                 )
             })
             .and_then(|value| {
                 if value == Some(0) {
-                    Err(Error::metadata(
+                    Err(crate::error::Error::metadata(
+                        crate::error::Format::Ims,
                         path,
                         format!("the IMS attribute `{key}` declares an empty size"),
                     ))
@@ -183,7 +192,8 @@ fn extent_number(
     match attrs.get(key) {
         None => Ok(None),
         Some(text) => text.trim().parse::<f64>().map(Some).map_err(|error| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 format!("the IMS attribute `{key}={text}` is not a number: {error}"),
             )
@@ -200,7 +210,8 @@ fn unit_micrometres(path: &Path, unit: Option<&str>) -> Result<f64, Error> {
         "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => 1e4,
         "m" | "meter" | "meters" | "metre" | "metres" => 1e6,
         other => {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 format!("the IMS length unit `{other}` is not supported"),
             ));
@@ -222,7 +233,8 @@ fn axis_step(
             if step.is_finite() && step > 0.0 {
                 Ok(Some(step as f32))
             } else {
-                Err(Error::metadata(
+                Err(crate::error::Error::metadata(
+                    crate::error::Format::Ims,
                     path,
                     format!(
                         "the IMS extent on axis {axis} declares a step outside its valid range"
@@ -231,7 +243,8 @@ fn axis_step(
             }
         }
         (None, None) => Ok(None),
-        _ => Err(Error::metadata(
+        _ => Err(crate::error::Error::metadata(
+            crate::error::Format::Ims,
             path,
             format!("the IMS extent declares only one bound on axis {axis}"),
         )),
@@ -262,14 +275,22 @@ fn color_table_of(
     declared: Option<&String>,
 ) -> Result<grana_volume::ColorTable, Error> {
     let dataset_path = format!("DataSetInfo/Channel {channel}/ColorTable");
-    let invalid = |detail: String| Error::metadata(path, detail);
-    let dataset = store
-        .h5()
-        .dataset(&dataset_path)
-        .map_err(|error| Error::read(path, format!("{dataset_path}: {error}")))?;
-    let raw = dataset
-        .read_raw()
-        .map_err(|error| Error::read(path, format!("{dataset_path}: {error}")))?;
+    let invalid =
+        |detail: String| crate::error::Error::metadata(crate::error::Format::Ims, path, detail);
+    let dataset = store.h5().dataset(&dataset_path).map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Ims,
+            path,
+            format!("{dataset_path}: {error}"),
+        )
+    })?;
+    let raw = dataset.read_raw().map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Ims,
+            path,
+            format!("{dataset_path}: {error}"),
+        )
+    })?;
     let text = std::str::from_utf8(&raw)
         .map_err(|_| invalid(format!("the color table of channel {channel} is not text")))?;
     parse_color_table(text, declared, path, channel)
@@ -281,7 +302,8 @@ fn parse_color_table(
     path: &Path,
     channel: u32,
 ) -> Result<grana_volume::ColorTable, Error> {
-    let invalid = |detail: String| Error::metadata(path, detail);
+    let invalid =
+        |detail: String| crate::error::Error::metadata(crate::error::Format::Ims, path, detail);
     let mut values = Vec::new();
     for token in text.split_whitespace() {
         let value: f32 = token.parse().map_err(|_| {
@@ -404,24 +426,39 @@ impl Document {
         let h5 = store.h5();
         if h5.group("DataSet").is_err() {
             if h5.group("Scene8").is_ok() || h5.group("Scene").is_ok() {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Ims,
                     path,
                     "an Imaris scene file without image data holds objects but no image; open the .ims image the objects were made on",
                 ));
             }
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "no DataSet group: not an Imaris 5 file, or the file is truncated",
             ));
         }
         let level_names = h5
             .group("DataSet")
-            .map_err(|error| Error::read(path, format!("DataSet: {error}")))?
+            .map_err(|error| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    path,
+                    format!("DataSet: {error}"),
+                )
+            })?
             .groups()
-            .map_err(|error| Error::read(path, format!("DataSet: {error}")))?;
+            .map_err(|error| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    path,
+                    format!("DataSet: {error}"),
+                )
+            })?;
         let level_ids = numbered(&level_names, "ResolutionLevel");
         if level_ids.is_empty() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "DataSet holds no `ResolutionLevel N` group",
             ));
@@ -431,10 +468,17 @@ impl Document {
         let time_names = h5
             .group(&level0)
             .and_then(|group| group.groups())
-            .map_err(|error| Error::read(path, format!("{level0}: {error}")))?;
+            .map_err(|error| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    path,
+                    format!("{level0}: {error}"),
+                )
+            })?;
         let times = numbered(&time_names, "TimePoint");
         if times.is_empty() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 format!("{level0} holds no `TimePoint N` group"),
             ));
@@ -443,10 +487,17 @@ impl Document {
         let channel_names = h5
             .group(&first_time)
             .and_then(|group| group.groups())
-            .map_err(|error| Error::read(path, format!("{first_time}: {error}")))?;
+            .map_err(|error| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    path,
+                    format!("{first_time}: {error}"),
+                )
+            })?;
         let channels = numbered(&channel_names, "Channel");
         if channels.is_empty() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 format!("{first_time} holds no `Channel N` group"),
             ));
@@ -460,7 +511,8 @@ impl Document {
                 .enumerate()
                 .any(|(index, held)| *held != index as u32)
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "TimePoint / Channel groups are not numbered 0..n without gaps",
             ));
@@ -507,7 +559,8 @@ impl Document {
             let size_y = pick("ImageSizeY", 1, stored[1])?;
             let size_z = pick("ImageSizeZ", 2, stored[0])?;
             if size_x > stored[2] || size_y > stored[1] || size_z > stored[0] {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Ims,
                     path,
                     format!(
                         "image size {size_x}x{size_y}x{size_z} exceeds the stored extent {stored:?}"
@@ -515,15 +568,34 @@ impl Document {
                 ));
             }
             let extent = Extent::checked(
-                u32::try_from(size_x)
-                    .map_err(|_| Error::metadata(path, "the image extent overflows"))?,
-                u32::try_from(size_y)
-                    .map_err(|_| Error::metadata(path, "the image extent overflows"))?,
-                u32::try_from(size_z)
-                    .map_err(|_| Error::metadata(path, "the image extent overflows"))?,
+                u32::try_from(size_x).map_err(|_| {
+                    crate::error::Error::metadata(
+                        crate::error::Format::Ims,
+                        path,
+                        "the image extent overflows",
+                    )
+                })?,
+                u32::try_from(size_y).map_err(|_| {
+                    crate::error::Error::metadata(
+                        crate::error::Format::Ims,
+                        path,
+                        "the image extent overflows",
+                    )
+                })?,
+                u32::try_from(size_z).map_err(|_| {
+                    crate::error::Error::metadata(
+                        crate::error::Format::Ims,
+                        path,
+                        "the image extent overflows",
+                    )
+                })?,
             )
             .ok_or_else(|| {
-                Error::metadata(path, "the image extent is outside the supported range")
+                crate::error::Error::metadata(
+                    crate::error::Format::Ims,
+                    path,
+                    "the image extent is outside the supported range",
+                )
             })?;
             levels.push(LevelInfo {
                 group: *level,
@@ -537,7 +609,8 @@ impl Document {
                     let plane =
                         PlaneDataset::open(&store, &data_path(level.group, *time, *channel))?;
                     if plane.format() != format {
-                        return Err(Error::metadata(
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Ims,
                             path,
                             format!(
                                 "{} stores a different sample type than level 0 channel 0",
@@ -550,7 +623,8 @@ impl Document {
                         || stored[1] < u64::from(level.extent.y())
                         || stored[0] < u64::from(level.extent.z())
                     {
-                        return Err(Error::metadata(
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Ims,
                             path,
                             format!(
                                 "{}: stored extent {stored:?} is smaller than the image size",
@@ -570,7 +644,8 @@ impl Document {
                     || extent_number(path, &image_info, "ExtMin2")?.is_some()
                     || extent_number(path, &image_info, "ExtMax2")?.is_some()
                 {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Ims,
                         path,
                         "the IMS extent declares bounds on some axes but not on x",
                     ));
@@ -603,7 +678,8 @@ impl Document {
                 match time_info.get(&format!("TimePoint{index}")) {
                     Some(text) => {
                         let stamp = parse_stamp(text).ok_or_else(|| {
-                            Error::metadata(
+                            crate::error::Error::metadata(
+                                crate::error::Format::Ims,
                                 path,
                                 format!("the IMS TimePoint{index} stamp `{text}` is invalid"),
                             )
@@ -695,19 +771,25 @@ impl Document {
     fn plane(&self, level: u32, time: u32, channel: u32) -> Result<Arc<PlaneDataset>, Error> {
         let key = data_path(level, time, channel);
         {
-            let planes = self
-                .planes
-                .lock()
-                .map_err(|_| Error::read(&self.path, "the plane cache lock was poisoned"))?;
+            let planes = self.planes.lock().map_err(|_| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    &self.path,
+                    "the plane cache lock was poisoned",
+                )
+            })?;
             if let Some(held) = planes.get(&key) {
                 return Ok(Arc::clone(held));
             }
         }
         let plane = Arc::new(PlaneDataset::open(&self.store, &key)?);
-        let mut planes = self
-            .planes
-            .lock()
-            .map_err(|_| Error::read(&self.path, "the plane cache lock was poisoned"))?;
+        let mut planes = self.planes.lock().map_err(|_| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                &self.path,
+                "the plane cache lock was poisoned",
+            )
+        })?;
         Ok(Arc::clone(planes.entry(key).or_insert(plane)))
     }
 
@@ -744,7 +826,8 @@ impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
         let document = Document::open(path)?;
         if series > 0 {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Ims,
                 path,
                 format!(
                     "the IMS image holds 1 scene and scene {} was requested",
@@ -831,19 +914,22 @@ impl Image {
         z: Range<u32>,
     ) -> Result<VoxelData, Error> {
         if level >= self.pyramid.level_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Ims,
                 &self.path,
                 "the requested resolution level does not exist",
             ));
         }
         if time >= self.document.frames {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Ims,
                 &self.path,
                 "the requested frame does not exist",
             ));
         }
         if channel >= self.document.channels as usize {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Ims,
                 &self.path,
                 "the requested channel does not exist",
             ));
@@ -856,7 +942,8 @@ impl Image {
             && z.start < z.end
             && z.end <= extent.z();
         if !inside {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Ims,
                 &self.path,
                 "the region lies outside the image extent",
             ));

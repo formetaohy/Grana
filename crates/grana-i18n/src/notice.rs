@@ -248,8 +248,8 @@ pub enum Notice {
     ProvenanceCrate(String),
     VoxelSize(f32, f32, f32),
     VoxelSizeRemeasured(f32, f32, f32, usize),
-    ShollExportFailed(String, String),
     StatisticsChanged(String, String),
+    WroteFile(String),
     WroteStatistics(String, String),
     StatisticsUnmeasured(String, String),
     WroteMesh(String, String),
@@ -284,7 +284,6 @@ pub enum Notice {
     PaintedStrokes(usize),
     EditedSurfaces(usize),
     NoFilamentForSholl(String),
-    SpatialStatisticsExportFailed(String, String),
     NoWellCacheAnalysis(usize),
     NoLabelImage(String),
     LabelEverySetFailed(String),
@@ -1333,13 +1332,13 @@ impl Notice {
                 ),
                 false => format!("体素 {x:.4} × {y:.4} × {z:.4} µm · {count} 项关系测量正在重算"),
             },
-            Self::ShollExportFailed(path, error) => match english {
-                true => format!("failed to export the Sholl analysis to {path}: {error}"),
-                false => format!("导出 Sholl 分析到 {path} 失败：{error}"),
-            },
             Self::StatisticsChanged(name, path) => match english {
                 true => format!("the statistics of {name} changed before they were measured, so {path} was not written"),
                 false => format!("{name} 的统计在测量前已变化，未写出 {path}"),
+            },
+            Self::WroteFile(path) => match english {
+                true => format!("wrote {path}"),
+                false => format!("已写入 {path}"),
             },
             Self::WroteStatistics(name, path) => match english {
                 true => format!("wrote {name} statistics to {path}"),
@@ -1488,10 +1487,6 @@ impl Notice {
             Self::NoFilamentForSholl(name) => match english {
                 true => format!("{name} holds no filament to analyse with Sholl"),
                 false => format!("{name} 没有可用 Sholl 分析的纤维"),
-            },
-            Self::SpatialStatisticsExportFailed(path, error) => match english {
-                true => format!("failed to export the spatial statistics to {path}: {error}"),
-                false => format!("导出空间统计到 {path} 失败：{error}"),
             },
             Self::NoWellCacheAnalysis(series) => match english {
                 true => format!("the well cache holds no analysis of series {series}"),

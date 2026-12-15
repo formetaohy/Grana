@@ -5,7 +5,8 @@ use grana_archive::{Block, Channel as WriteChannel, Fill, Format, ImageSpec};
 use grana_scene::ObjectSet;
 use grana_sync::Cancel;
 use grana_volume::{
-    Calibration, Extent, Illumination, Intensity, Level, Region, VoxelData, VoxelFormat,
+    Calibration, Extent, Illumination, Intensity, Level, NoData, Region, VoxelData, VoxelFormat,
+    VoxelSemantics,
 };
 use grana_warp::Warps;
 
@@ -56,6 +57,8 @@ pub struct ChannelLayer {
     pub color_table: Option<grana_volume::ColorTable>,
     pub illumination: Option<Illumination>,
     pub appearance: Option<grana_volume::Appearance>,
+    pub no_data: NoData,
+    pub semantics: VoxelSemantics,
 }
 
 impl ChannelLayer {
@@ -76,6 +79,8 @@ impl ChannelLayer {
                     color_table: info.color_table().cloned(),
                     illumination: info.illumination(),
                     appearance: Some(channel.appearance()),
+                    no_data: info.fill(),
+                    semantics: info.semantics(),
                 }
             })
             .collect()
@@ -306,6 +311,12 @@ pub fn write_dataset(
                 .filter(|_| sample == VoxelFormat::U8),
             illumination: layer.illumination,
             appearance: layer.appearance.as_ref(),
+            no_data: if layer.no_data.format() == sample {
+                layer.no_data
+            } else {
+                NoData::of(sample, layer.no_data.value())
+            },
+            semantics: layer.semantics,
         })
         .collect::<Vec<_>>();
     let fill = |block: Block| -> Result<VoxelData, String> {

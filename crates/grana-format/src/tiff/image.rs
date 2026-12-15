@@ -105,7 +105,8 @@ impl Image {
         let described = describe(&first, path)?;
         let imagej = described.imagej;
         if described.ome.binary_only {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "the OME-TIFF leaves its pixels in a companion file the metadata names",
             ));
@@ -115,7 +116,8 @@ impl Image {
             Some(ome) => Some(ome),
             None if series == 0 => None,
             None => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
                     path,
                     format!(
                         "the image holds {} series and series {} was requested",
@@ -126,7 +128,8 @@ impl Image {
             }
         };
         if ome.is_some_and(|ome| ome.binary_only) {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "the OME-TIFF leaves its pixels in a companion file the metadata names",
             ));
@@ -149,11 +152,14 @@ impl Image {
             (None, Some(_)) => Dialect::ImageJ,
             (None, None) => Dialect::Ome(DEFAULT_ORDER),
         };
-        let planes = Planes::new([sizes[2], sizes[1], sizes[0]], chunky, dialect)
-            .map_err(|detail| Error::metadata(path, detail))?;
+        let planes =
+            Planes::new([sizes[2], sizes[1], sizes[0]], chunky, dialect).map_err(|detail| {
+                crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+            })?;
         let placed = assign(&files, ome, &planes, format, path)?;
         if placed.len() != planes.count() as usize {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "the OME-TIFF series describes {} planes and its files hold {}",
@@ -165,7 +171,8 @@ impl Image {
         let mut pages: HashSet<(usize, usize)> = HashSet::with_capacity(placed.len());
         for slot in placed.values() {
             if !pages.insert((slot.file, slot.page)) {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     path,
                     "the OME-TIFF metadata maps two planes onto one TIFF page",
                 ));
@@ -182,7 +189,8 @@ impl Image {
             Vec::new()
         };
         if deepest > 0 && !chained.is_empty() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the TIFF image keeps resolution levels both after the base page and in its sub-IFDs",
             ));
@@ -201,7 +209,8 @@ impl Image {
                 || held.extent.y() >= previous.extent.y()
                 || held.extent.z() > previous.extent.z()
             {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     path,
                     format!(
                         "resolution level {level} does not hold fewer pixels than level {}",
@@ -220,7 +229,9 @@ impl Image {
         let extents = levels.iter().map(|level| level.extent).collect::<Vec<_>>();
         let lookup = |key: &str| ome.and_then(|ome| ome.annotation(key));
         let calibration = grana_archive::calibration_from(lookup)
-            .map_err(|detail| Error::metadata(path, detail))?
+            .map_err(|detail| {
+                crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+            })?
             .unwrap_or(derived);
         let mut fallback = Vec::with_capacity(extents.len());
         let mut held = spacing;
@@ -237,8 +248,9 @@ impl Image {
         }
         let (pyramid_levels, placement, calibration) = match ome {
             Some(ome) => {
-                let placed = grana_archive::levels_from(lookup, &extents)
-                    .map_err(|detail| Error::metadata(path, detail))?;
+                let placed = grana_archive::levels_from(lookup, &extents).map_err(|detail| {
+                    crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+                })?;
                 match placed {
                     Some(geometry) => (
                         geometry.levels().to_vec(),
@@ -247,9 +259,15 @@ impl Image {
                     ),
                     None => {
                         let levels = if calibration.measured() {
-                            match grana_archive::spacings_from(lookup, &extents)
-                                .map_err(|detail| Error::metadata(path, detail))?
-                            {
+                            match grana_archive::spacings_from(lookup, &extents).map_err(
+                                |detail| {
+                                    crate::error::Error::metadata(
+                                        crate::error::Format::Tiff,
+                                        path,
+                                        detail,
+                                    )
+                                },
+                            )? {
                                 Some(spacings) => extents
                                     .iter()
                                     .zip(spacings)
@@ -258,9 +276,15 @@ impl Image {
                                 None => fallback,
                             }
                         } else {
-                            match grana_archive::relatives_from(lookup, &extents)
-                                .map_err(|detail| Error::metadata(path, detail))?
-                            {
+                            match grana_archive::relatives_from(lookup, &extents).map_err(
+                                |detail| {
+                                    crate::error::Error::metadata(
+                                        crate::error::Format::Tiff,
+                                        path,
+                                        detail,
+                                    )
+                                },
+                            )? {
                                 Some(factors) => extents
                                     .iter()
                                     .zip(factors)
@@ -286,13 +310,15 @@ impl Image {
             None => (fallback, [0.0; 3], derived),
         };
         let declared_tables = match lookup(grana_archive::COLOR_TABLES) {
-            Some(text) => grana_archive::color_tables_from_text(text)
-                .map_err(|detail| Error::metadata(path, detail))?,
+            Some(text) => grana_archive::color_tables_from_text(text).map_err(|detail| {
+                crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+            })?,
             None => Vec::new(),
         };
         let declared_appearances = match lookup(grana_archive::APPEARANCE) {
-            Some(text) => grana_archive::appearance_from_text(text)
-                .map_err(|detail| Error::metadata(path, detail))?,
+            Some(text) => grana_archive::appearance_from_text(text).map_err(|detail| {
+                crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+            })?,
             None => Vec::new(),
         };
         let appearance = |channel: usize| {
@@ -305,7 +331,8 @@ impl Image {
             .iter()
             .find(|(channel, _)| *channel >= sizes[1] as usize)
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "the grana annotation colours the channel {channel} and the image holds {} channels",
@@ -372,7 +399,11 @@ impl Image {
             }
             let window = window(lookup, index as usize, path)?;
             let sampled = sampled.ok_or_else(|| {
-                Error::metadata(path, "a TIFF channel exposes no voxel to census")
+                crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
+                    path,
+                    "a TIFF channel exposes no voxel to census",
+                )
             })?;
             let info = match window {
                 Some(held) => {
@@ -509,7 +540,11 @@ impl Image {
                 time,
                 level,
                 channel: u32::try_from(channel).map_err(|_| {
-                    Error::unsupported(&self.path, "the requested channel is out of range")
+                    crate::error::Error::unsupported(
+                        crate::error::Format::Tiff,
+                        &self.path,
+                        "the requested channel is out of range",
+                    )
                 })?,
                 x,
                 y,
@@ -547,7 +582,11 @@ fn chained_levels(
     path: &Path,
 ) -> Result<Vec<usize>, Error> {
     if base >= volume.page_count() {
-        return Err(Error::metadata(path, "the TIFF series holds no page"));
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
+            path,
+            "the TIFF series holds no page",
+        ));
     }
     let first = volume.page(base, 0)?;
     if !first.tiled {
@@ -565,7 +604,8 @@ fn chained_levels(
             || page.planar != previous.planar
             || page.compression != previous.compression
         {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "the TIFF page {index} disagrees on its sample layout with the level before it"
@@ -573,7 +613,8 @@ fn chained_levels(
             ));
         }
         if page.width >= previous.width || page.height >= previous.height {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "the TIFF page {index} does not hold fewer pixels than the level before it"
@@ -595,7 +636,8 @@ fn level_page(
 ) -> Result<LevelPages, Error> {
     let held = volume.page(page, 0)?;
     if held.format() != format {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Tiff,
             path,
             "the resolution levels disagree on the voxel type",
         ));
@@ -607,7 +649,11 @@ fn level_page(
     ];
     Ok(LevelPages {
         extent: Extent::checked(held.width, held.height, planes.depth()).ok_or_else(|| {
-            Error::metadata(path, "the TIFF page extent is outside the supported range")
+            crate::error::Error::metadata(
+                crate::error::Format::Tiff,
+                path,
+                "the TIFF page extent is outside the supported range",
+            )
         })?,
         planes: planes.clone(),
         slots,
@@ -644,20 +690,23 @@ fn assign(
     for (file, index, page) in raster {
         let volume = files.file(file);
         if page >= volume.page_count() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the OME-TIFF metadata names a missing TIFF page",
             ));
         }
         let held = volume.page(page, 0)?;
         if held.format() != format {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "the TIFF pages of one series disagree on their voxel type",
             ));
         }
         if index >= planes.count() as usize {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the OME-TIFF metadata places a plane outside the declared pixels",
             ));
@@ -666,7 +715,8 @@ fn assign(
         match placed.entry(index) {
             Entry::Occupied(held) => {
                 if *held.get() != slot {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Tiff,
                         path,
                         "the OME-TIFF metadata places two TIFF pages on one plane",
                     ));
@@ -689,7 +739,8 @@ fn place(
     path: &Path,
 ) -> Result<(), Error> {
     if block.z >= planes.depth() || block.c >= planes.channels() || block.t >= planes.frames() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the OME-TIFF TiffData starts outside the declared pixels",
         ));
@@ -703,7 +754,8 @@ fn place(
         block.planes as usize
     };
     if count == 0 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the OME-TIFF TiffData names no plane",
         ));
@@ -711,7 +763,8 @@ fn place(
     for offset in 0..count as u32 {
         let index = start + offset as usize;
         if index >= planes.count() as usize {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the OME-TIFF TiffData runs past the declared pixels",
             ));
@@ -736,18 +789,24 @@ fn gather(
     for (_, slot) in ordered {
         let page = files.file(slot.file).page(slot.page, level)?;
         if page.format() != format {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "the resolution levels disagree on the voxel type",
             ));
         }
         extent = Some(match extent {
             None => Extent::checked(page.width, page.height, planes.depth()).ok_or_else(|| {
-                Error::metadata(path, "the TIFF page extent is outside the supported range")
+                crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF page extent is outside the supported range",
+                )
             })?,
             Some(held) if held.x() == page.width && held.y() == page.height => held,
             Some(_) => {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     path,
                     "the pages of one resolution level disagree on their size",
                 ));
@@ -756,7 +815,11 @@ fn gather(
         slots.push(*slot);
     }
     let Some(extent) = extent else {
-        return Err(Error::metadata(path, "the OME-TIFF series holds no planes"));
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
+            path,
+            "the OME-TIFF series holds no planes",
+        ));
     };
     Ok(LevelPages {
         extent,
@@ -780,7 +843,8 @@ fn counts(
             Some(sizes) => {
                 let channels = if chunky { samples } else { sizes[1] };
                 if chunky && sizes[1] > 1 && sizes[1] != samples {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Tiff,
                         path,
                         format!(
                             "the ImageJ metadata declares {} channels and the pages carry {samples} samples",
@@ -792,7 +856,8 @@ fn counts(
                     * u64::from(sizes[0])
                     * if chunky { 1 } else { u64::from(channels) };
                 if total != pages as u64 {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Tiff,
                         path,
                         format!(
                             "the ImageJ metadata describes {total} planes and the image holds {pages}"
@@ -803,7 +868,11 @@ fn counts(
             }
             None => {
                 let depth = u32::try_from(pages).map_err(|_| {
-                    Error::metadata(path, "the TIFF stacks more pages than a volume holds")
+                    crate::error::Error::metadata(
+                        crate::error::Format::Tiff,
+                        path,
+                        "the TIFF stacks more pages than a volume holds",
+                    )
                 })?;
                 Ok([1, if chunky { samples } else { 1 }, depth.max(1)])
             }
@@ -812,13 +881,15 @@ fn counts(
     let size_c = ome.size_c.unwrap_or(1);
     let size_t = ome.size_t.unwrap_or(1);
     if size_c == 0 || size_t == 0 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the OME metadata declares a zero length channel or time axis",
         ));
     }
     if chunky && samples != size_c {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             format!(
                 "the TIFF pages carry {samples} samples but the image describes {size_c} channels"
@@ -855,8 +926,9 @@ fn spacing(
             .directory()
             .ascii(&volume.store, TAG_IMAGE_DESCRIPTION, path)?
         {
-            Some(text) => crate::tiff::bounding::bounding_box(&text, extent)
-                .map_err(|detail| Error::metadata(path, detail))?,
+            Some(text) => crate::tiff::bounding::bounding_box(&text, extent).map_err(|detail| {
+                crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+            })?,
             None => None,
         };
         return Ok(match bounded {
@@ -927,7 +999,8 @@ fn placement(
         return Ok([0.0; 3]);
     };
     if plane.z >= depth {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the OME plane position lies outside the declared depth",
         ));
@@ -941,7 +1014,8 @@ fn placement(
         };
         let value = f64::from(position) + if axis == 2 { reach } else { 0.0 };
         if !value.is_finite() || value.abs() > f64::from(f32::MAX) {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the OME plane position is outside the supported range",
             ));
@@ -979,7 +1053,13 @@ fn mpp(volume: &File, path: &Path) -> Result<Option<f32>, Error> {
         .map(str::trim)
         .and_then(|value| value.parse::<f32>().ok())
         .filter(|value| value.is_finite() && *value > 0.0)
-        .ok_or_else(|| Error::metadata(path, "the TIFF image description carries no usable MPP"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Tiff,
+                path,
+                "the TIFF image description carries no usable MPP",
+            )
+        })?;
     Ok(Some(value))
 }
 
@@ -997,7 +1077,8 @@ fn resolution(
         return Ok(None);
     }
     if !(value.is_finite() && value > 0.0) {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the TIFF resolution declares a value outside the magnitudes it holds",
         ));
@@ -1013,7 +1094,8 @@ fn resolution(
         2 => 25_400.0,
         3 => 10_000.0,
         other => {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!("the TIFF resolution unit {other} is not supported"),
             ));
@@ -1021,7 +1103,8 @@ fn resolution(
     };
     let spacing = (micrometres / value) as f32;
     if !(spacing.is_finite() && spacing > 0.0) {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the TIFF resolution declares a spacing outside the magnitudes it holds",
         ));
@@ -1039,7 +1122,9 @@ fn describe(volume: &File, path: &Path) -> Result<Description, Error> {
         .directory()
         .ascii(&volume.store, TAG_IMAGE_DESCRIPTION, path)?;
     let imagej = match &text {
-        Some(text) => ImageJ::parse(text).map_err(|detail| Error::metadata(path, detail))?,
+        Some(text) => ImageJ::parse(text).map_err(|detail| {
+            crate::error::Error::metadata(crate::error::Format::Tiff, path, detail)
+        })?,
         None => None,
     };
     let ome = parse_metadata(text.as_deref(), path)?;
@@ -1061,7 +1146,8 @@ fn parse_metadata(description: Option<&str>, path: &Path) -> Result<grana_ome::M
             uuid: None,
         });
     }
-    grana_ome::parse(text).map_err(|detail| Error::metadata(path, detail))
+    grana_ome::parse(text)
+        .map_err(|detail| crate::error::Error::metadata(crate::error::Format::Tiff, path, detail))
 }
 
 pub fn series_count(path: &Path) -> Result<usize, Error> {
@@ -1086,8 +1172,13 @@ fn declared(
     path: &Path,
 ) -> Result<Vec<Series>, Error> {
     let extent = |x: u32, y: u32, z: u32| {
-        Extent::checked(x, y, z)
-            .ok_or_else(|| Error::metadata(path, "the image extent is outside the supported range"))
+        Extent::checked(x, y, z).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Tiff,
+                path,
+                "the image extent is outside the supported range",
+            )
+        })
     };
     if images.is_empty() {
         return Ok(vec![Series::new(
@@ -1135,6 +1226,7 @@ fn sample_tint(samples: u32, index: u32) -> [f32; 3] {
 fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<VoxelData, Error> {
     let Some(level) = levels.get(request.level) else {
         return Err(Error::Region {
+            format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the requested resolution level does not exist".to_string(),
         });
@@ -1142,12 +1234,14 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
     let extent = level.extent;
     if request.time >= level.planes.frames() {
         return Err(Error::Region {
+            format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the requested frame does not exist".to_string(),
         });
     }
     if request.channel >= level.planes.channels() {
         return Err(Error::Region {
+            format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the requested channel does not exist".to_string(),
         });
@@ -1160,6 +1254,7 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
         || request.z.end > extent.z()
     {
         return Err(Error::Region {
+            format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the region lies outside the image extent".to_string(),
         });
@@ -1172,6 +1267,7 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
     let height = dimensions[1];
     let count = grana_volume::voxel_count(dimensions, level.format.bytes()).ok_or_else(|| {
         Error::Region {
+            format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the region exceeds the voxel budget".to_string(),
         }
@@ -1181,6 +1277,7 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
     for z in request.z.clone() {
         let raster = level.planes.index(request.time, request.channel, z);
         let slot = *level.slots.get(raster).ok_or_else(|| Error::Region {
+            format: crate::error::Format::Tiff,
             path: PathBuf::new(),
             detail: "the series holds no such plane".to_string(),
         })?;
@@ -1255,13 +1352,15 @@ fn window<'a>(
             return Ok(None);
         };
         let value = text.parse::<f32>().map_err(|error| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!("the recorded channel {key} is invalid: {error}"),
             )
         })?;
         if !value.is_finite() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!("the recorded channel {key} is not finite"),
             ));
@@ -1271,12 +1370,14 @@ fn window<'a>(
     let range = |low: Option<f32>, high: Option<f32>| -> Result<Option<Intensity>, Error> {
         match (low, high) {
             (Some(low), Some(high)) if low < high => Ok(Some(Intensity::new(low, high))),
-            (Some(_), Some(_)) => Err(Error::metadata(
+            (Some(_), Some(_)) => Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the recorded channel range is inverted",
             )),
             (None, None) => Ok(None),
-            _ => Err(Error::metadata(
+            _ => Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the recorded channel range is partial",
             )),

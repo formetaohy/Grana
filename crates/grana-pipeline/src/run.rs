@@ -48,7 +48,9 @@ use self::frames::frames as pipeline;
 pub use self::grow::{GrowRequest, grow};
 pub use self::import::{ImportRequest, import};
 pub use self::interop::{InteropRequest, interop};
-pub use self::localization::{LocalizationRequest, localization};
+pub use self::localization::{
+    ClusterPlan, LocalizationRequest, RenderPlan, cluster_plan, localization, render_plan,
+};
 pub use self::localization_cluster::{LocalizationClusterRequest, localization_cluster};
 pub use self::localization_drift::{LocalizationDriftRequest, localization_drift};
 pub use self::localization_image::{

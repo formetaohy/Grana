@@ -56,11 +56,6 @@ impl Notices {
         }
     }
 
-    pub(crate) fn settle(&mut self, subject: &str) {
-        self.held
-            .retain(|held| held.subject.as_deref() != Some(subject));
-    }
-
     pub(crate) fn dismiss(&mut self) -> bool {
         let Some(top) = self.top_index() else {
             return false;

@@ -14,7 +14,7 @@ use super::{Plan, Row};
 
 pub(super) const RUN: &str = "run.toml";
 
-const CORRECTION: &str = "correction.toml";
+pub(super) const CORRECTION: &str = "correction.toml";
 
 const FORMAT: u32 = 8;
 

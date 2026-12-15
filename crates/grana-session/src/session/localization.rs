@@ -219,29 +219,14 @@ impl Session {
 
     fn prepare_localizations(&self, set: ObjectSetId) -> Result<Prepared, Fault> {
         let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
-        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
-        if object.kind() != grana_scene::ObjectKind::Spots {
-            return Err(Fault::SuperresSpotSet);
-        }
-        let source = object
-            .localization()
-            .ok_or(Fault::LocalizationTableRender)?;
-        let spec = source.spec().fitted(scene.frame_count());
-        let window = LocalizationWindow::of(object, spec.frames())?;
-        if window.is_empty() {
-            return Err(Fault::LocalizationNoFrames);
-        }
-        let pixel = source.pixel() * 0.001;
-        if !(pixel.is_finite() && pixel > 0.0) {
-            return Err(Fault::LocalizationCamera);
-        }
+        let plan = grana_pipeline::run::render_plan(scene, set)?;
         Ok((
-            object.revision(),
-            spec,
+            plan.revision,
+            plan.spec,
             scene.region_scope(),
-            window,
-            pixel,
-            !source.clustered(),
+            plan.window,
+            plan.pixel,
+            plan.grouped,
         ))
     }
 
@@ -274,23 +259,13 @@ impl Session {
 
     fn prepare_clusters(&self, set: ObjectSetId) -> Result<PreparedClusters, Fault> {
         let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
-        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
-        if object.kind() != grana_scene::ObjectKind::Spots {
-            return Err(Fault::MoleculeSpotSet);
-        }
-        let source = object
-            .localization()
-            .ok_or(Fault::LocalizationTableCluster)?;
-        let window = LocalizationWindow::of(object, [0, scene.frame_count() - 1])?;
-        if window.is_empty() {
-            return Err(Fault::LocalizationNoFrames);
-        }
+        let plan = grana_pipeline::run::cluster_plan(scene, set)?;
         Ok((
-            object.revision(),
-            source.clusters(),
-            source.spec().filter(),
-            window,
-            !source.clustered(),
+            plan.revision,
+            plan.clusters,
+            plan.filter,
+            plan.window,
+            plan.grouped,
         ))
     }
 
@@ -334,11 +309,14 @@ impl Session {
                 || "localizations".to_string(),
                 |object| object.name().to_string(),
             );
-        let title = format!("Export the {name} super-resolution image");
+        let title = grana_i18n::dialog::export_superres(self.language, &name);
         self.ask(
             Inquiry::save(title, format!("{}.ome.tif", crate::slug(&name)))
-                .filter("OME-TIFF", &["tif", "tiff"])
-                .filter("PNG", &["png"]),
+                .filter(
+                    grana_i18n::dialog::filter_ome_tiff(self.language),
+                    &["tif", "tiff"],
+                )
+                .filter(grana_i18n::dialog::filter_png(self.language), &["png"]),
             move |session, path| {
                 let Some(path) = path else {
                     return;
@@ -361,10 +339,13 @@ impl Session {
         }
         self.ask(
             Inquiry::save(
-                "Export the composed super-resolution image",
+                grana_i18n::dialog::export_composed_superres(self.language),
                 "superres.ome.tif",
             )
-            .filter("OME-TIFF", &["tif", "tiff"]),
+            .filter(
+                grana_i18n::dialog::filter_ome_tiff(self.language),
+                &["tif", "tiff"],
+            ),
             |session, path| {
                 let Some(path) = path else {
                     return;

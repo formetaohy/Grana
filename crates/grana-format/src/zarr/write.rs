@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use grana_archive::{Block, Fill, Filler, ImageSpec, Written};
-use grana_volume::{Level, NoData, Placement, VoxelData, VoxelFormat};
+use grana_volume::{Level, NoData, Placement, VoxelData, VoxelFormat, VoxelSemantics};
 use serde_json::{Value, json};
 use zarrs::array::codec::ZstdCodec;
 use zarrs::array::{Array, ArrayBuilder, ArrayBytes, ArraySubset, FillValue, data_type};
@@ -62,6 +62,17 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
     let channels = spec.channels.len();
     let fill = spec.fill;
     let cancel = spec.cancel;
+    let no_data = spec.channels[0].no_data;
+    let semantics = spec
+        .channels
+        .iter()
+        .map(|channel| channel.semantics)
+        .collect::<Vec<_>>();
+    let fills = spec
+        .channels
+        .iter()
+        .map(|channel| channel.no_data)
+        .collect::<Vec<_>>();
     let plans = spec
         .levels
         .iter()
@@ -80,7 +91,7 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
             shape(spec.levels[level], frames, channels),
             chunk_shape(plan).to_vec(),
             sample_type(sample),
-            blank(sample),
+            fill_value(no_data),
         )
         .subchunk_shape(subchunk_shape(plan).to_vec())
         .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(3, false))])
@@ -102,6 +113,7 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
                     plan,
                     filler,
                     sample,
+                    &fills,
                     &mut LevelProgress {
                         base,
                         total,
@@ -116,10 +128,14 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
                     .expect("a derived level follows its written child");
                 derive_level(
                     &array,
-                    plan,
+                    &LevelData {
+                        plan,
+                        sample,
+                        semantics: &semantics,
+                        no_data: &fills,
+                    },
                     child,
                     &plans[level - 1],
-                    sample,
                     &mut LevelProgress {
                         base,
                         total,
@@ -142,11 +158,19 @@ struct LevelProgress<'a> {
     progress: &'a mut dyn FnMut(usize, usize),
 }
 
+struct LevelData<'a> {
+    plan: &'a Plan,
+    sample: VoxelFormat,
+    semantics: &'a [VoxelSemantics],
+    no_data: &'a [NoData],
+}
+
 fn fill_level(
     array: &Array<FilesystemStore>,
     plan: &Plan,
     fill: &Filler<'_>,
     sample: VoxelFormat,
+    no_data: &[NoData],
     progress: &mut LevelProgress<'_>,
 ) -> Result<(), String> {
     let block = plan.block();
@@ -158,7 +182,14 @@ fn fill_level(
         &mut |done, _| (progress.progress)(report + done, total),
         |index| {
             let located = plan.locate(index);
-            let data = staged(block, &located, plan.level(), sample, fill)?;
+            let data = staged(
+                block,
+                &located,
+                plan.level(),
+                sample,
+                fill,
+                no_data[located.channel as usize],
+            )?;
             array
                 .store_chunk(
                     &plan.indices(&located),
@@ -173,12 +204,17 @@ fn fill_level(
 
 fn derive_level(
     array: &Array<FilesystemStore>,
-    plan: &Plan,
+    level: &LevelData<'_>,
     child: &Array<FilesystemStore>,
     source: &Plan,
-    sample: VoxelFormat,
     progress: &mut LevelProgress<'_>,
 ) -> Result<(), String> {
+    let LevelData {
+        plan,
+        sample,
+        semantics,
+        no_data,
+    } = level;
     let block = plan.block();
     let voxels = block.voxels();
     let report = progress.base;
@@ -199,7 +235,16 @@ fn derive_level(
                 return Err(CANCELLED.to_string());
             }
             let located = plan.locate(index);
-            let data = derived(block, &located, factor, sample, child, source)?;
+            let data = derived(Derive {
+                block,
+                located: &located,
+                factor,
+                sample: *sample,
+                child,
+                source,
+                semantics: semantics[located.channel as usize],
+                no_data: no_data[located.channel as usize],
+            })?;
             array
                 .store_chunk(
                     &plan.indices(&located),
@@ -228,6 +273,7 @@ fn staged(
     level: usize,
     sample: VoxelFormat,
     fill: &Filler<'_>,
+    no_data: NoData,
 ) -> Result<VoxelData, String> {
     let extent = block.shape();
     let held = request(level, located);
@@ -237,7 +283,7 @@ fn staged(
     if (0..3).all(|axis| located.length[axis] == extent[axis]) {
         return Ok(data);
     }
-    let mut staged = VoxelData::filled(NoData::zero(sample), block.voxels());
+    let mut staged = VoxelData::filled(no_data, block.voxels());
     staged_into(&mut staged, extent, located.length, &data);
     Ok(staged)
 }
@@ -254,19 +300,41 @@ fn staged_into(target: &mut VoxelData, extent: [u32; 3], length: [u32; 3], data:
     }
 }
 
-fn derived(
+struct Derive<'a> {
     block: Chunk,
-    located: &Located,
+    located: &'a Located,
     factor: [u32; 3],
     sample: VoxelFormat,
-    child: &Array<FilesystemStore>,
-    source: &Plan,
-) -> Result<VoxelData, String> {
+    child: &'a Array<FilesystemStore>,
+    source: &'a Plan,
+    semantics: VoxelSemantics,
+    no_data: NoData,
+}
+
+fn derived(derive: Derive<'_>) -> Result<VoxelData, String> {
+    let Derive {
+        block,
+        located,
+        factor,
+        sample,
+        child,
+        source,
+        semantics,
+        no_data,
+    } = derive;
     let extent = block.shape();
     let count =
         (located.length[0] as usize) * (located.length[1] as usize) * (located.length[2] as usize);
     let mut values = Vec::with_capacity(count);
-    reduce(child, source, located, factor, &mut values)?;
+    reduce(
+        child,
+        source,
+        located,
+        factor,
+        semantics,
+        no_data,
+        &mut values,
+    )?;
     let mut cursor = 0;
     let sampled = VoxelData::from_values(sample, count, || {
         let value = values[cursor];
@@ -276,7 +344,7 @@ fn derived(
     if (0..3).all(|axis| located.length[axis] == extent[axis]) {
         return Ok(sampled);
     }
-    let mut staged = VoxelData::filled(NoData::zero(sample), block.voxels());
+    let mut staged = VoxelData::filled(no_data, block.voxels());
     staged_into(&mut staged, extent, located.length, &sampled);
     Ok(staged)
 }
@@ -286,6 +354,8 @@ fn reduce(
     source: &Plan,
     located: &Located,
     factor: [u32; 3],
+    semantics: VoxelSemantics,
+    no_data: NoData,
     values: &mut Vec<f64>,
 ) -> Result<(), String> {
     let extent = source.extent();
@@ -303,6 +373,9 @@ fn reduce(
     let covered = [end[0] - origin[0], end[1] - origin[1], end[2] - origin[2]];
     let plane = covered[0] as usize * covered[1] as usize;
     let depth = slab(source.extent());
+    let reduction = semantics.reduction();
+    let fill = no_data.value();
+    let absent = no_data.declared();
     let mut z = 0u32;
     while z < located.length[2] {
         let held = depth.min(located.length[2] - z);
@@ -322,8 +395,8 @@ fn reduce(
                 let rows = (factor[1] * y)..(factor[1] * y + factor[1]).min(covered[1]);
                 for x in 0..located.length[0] {
                     let columns = (factor[0] * x)..(factor[0] * x + factor[0]).min(covered[0]);
-                    let mut sum = 0.0f64;
-                    let mut count = 0.0f64;
+                    let mut children = [0.0f64; 8];
+                    let mut present = 0usize;
                     for dz in
                         (factor[2] * slice)..((factor[2] * slice + factor[2]).min(depth_z as u32))
                     {
@@ -332,13 +405,20 @@ fn reduce(
                                 let at = column as usize
                                     + covered[0] as usize * (row as usize)
                                     + plane * dz as usize;
-                                sum += read.wide_value(at);
-                                count += 1.0;
+                                if absent.is_some_and(|no_data| no_data.holds(&read, at)) {
+                                    continue;
+                                }
+                                children[present] = read.wide_value(at);
+                                present += 1;
                             }
                         }
                     }
-                    debug_assert!(count > 0.0, "a derived voxel averages its children");
-                    values.push(sum / count);
+                    debug_assert!(present > 0 || children.iter().all(|value| *value == 0.0));
+                    values.push(if present == 0 {
+                        fill
+                    } else {
+                        reduction.combine(&children[..present], fill)
+                    });
                 }
             }
         }
@@ -446,18 +526,18 @@ fn sample_type(sample: VoxelFormat) -> zarrs::array::DataType {
     }
 }
 
-fn blank(sample: VoxelFormat) -> FillValue {
-    match sample {
-        VoxelFormat::U8 => FillValue::from(0u8),
-        VoxelFormat::U16 => FillValue::from(0u16),
-        VoxelFormat::U32 => FillValue::from(0u32),
-        VoxelFormat::U64 => FillValue::from(0u64),
-        VoxelFormat::I8 => FillValue::from(0i8),
-        VoxelFormat::I16 => FillValue::from(0i16),
-        VoxelFormat::I32 => FillValue::from(0i32),
-        VoxelFormat::I64 => FillValue::from(0i64),
-        VoxelFormat::F32 => FillValue::from(0.0f32),
-        VoxelFormat::F64 => FillValue::from(0.0f64),
+fn fill_value(no_data: NoData) -> FillValue {
+    match no_data {
+        NoData::U8(value) => FillValue::from(value),
+        NoData::U16(value) => FillValue::from(value),
+        NoData::U32(value) => FillValue::from(value),
+        NoData::U64(value) => FillValue::from(value),
+        NoData::I8(value) => FillValue::from(value),
+        NoData::I16(value) => FillValue::from(value),
+        NoData::I32(value) => FillValue::from(value),
+        NoData::I64(value) => FillValue::from(value),
+        NoData::F32(value) => FillValue::from(value),
+        NoData::F64(value) => FillValue::from(value),
     }
 }
 

@@ -1,8 +1,11 @@
 use std::f32::consts::TAU;
 use std::ops::Range;
+use std::sync::Arc;
 
 use grana_volume::{Extent, NoData, Pyramid, VoxelData};
 use grana_warp::{Grid, Warp};
+use rustfft::num_complex::Complex32 as Complex;
+use rustfft::{Fft, FftPlanner};
 
 const WINDOW: u32 = 64;
 
@@ -11,28 +14,6 @@ const TAPER: f32 = 0.5;
 const UPSAMPLE: usize = 6;
 const UPSAMPLED: usize = 9;
 const EPSILON: f32 = 1.0e-12;
-
-#[derive(Clone, Copy, Default)]
-struct Complex {
-    re: f32,
-    im: f32,
-}
-
-impl Complex {
-    fn multiply(self, other: Self) -> Self {
-        Self {
-            re: self.re * other.re - self.im * other.im,
-            im: self.re * other.im + self.im * other.re,
-        }
-    }
-
-    fn conjugate(self) -> Self {
-        Self {
-            re: self.re,
-            im: -self.im,
-        }
-    }
-}
 
 struct Cube {
     dims: [usize; 3],
@@ -52,84 +33,42 @@ impl Cube {
     }
 
     fn transform(&mut self, inverse: bool) {
-        let mut line = Vec::new();
+        let mut planner = FftPlanner::<f32>::new();
         for axis in 0..3 {
             let length = self.dims[axis];
-            let table = twiddles(length);
+            if length < 2 {
+                continue;
+            }
+            let plan: Arc<dyn Fft<f32>> = if inverse {
+                planner.plan_fft_inverse(length)
+            } else {
+                planner.plan_fft_forward(length)
+            };
             let inner = match axis {
                 0 => 1,
                 1 => self.dims[0],
                 _ => self.dims[0] * self.dims[1],
             };
             let outer = self.values.len() / (length * inner);
-            line.resize(length, Complex::default());
+            let mut line = vec![Complex::default(); length];
             for band in 0..outer {
                 for lane in 0..inner {
                     let base = band * length * inner + lane;
                     for (slot, value) in line.iter_mut().enumerate() {
                         *value = self.values[base + slot * inner];
                     }
-                    transform_line(&mut line, &table, inverse);
+                    plan.process(&mut line);
+                    if inverse {
+                        let scale = 1.0 / length as f32;
+                        for value in &mut line {
+                            *value *= scale;
+                        }
+                    }
                     for (slot, value) in line.iter().enumerate() {
                         self.values[base + slot * inner] = *value;
                     }
                 }
             }
-        }
-    }
-}
-
-fn twiddles(length: usize) -> Vec<Complex> {
-    (0..length / 2)
-        .map(|index| {
-            let angle = -TAU * index as f32 / length as f32;
-            Complex {
-                re: angle.cos(),
-                im: angle.sin(),
-            }
-        })
-        .collect()
-}
-
-fn transform_line(line: &mut [Complex], table: &[Complex], inverse: bool) {
-    let length = line.len();
-    if length < 2 {
-        return;
-    }
-    let bits = length.trailing_zeros();
-    for index in 0..length {
-        let reversed = index.reverse_bits() >> (usize::BITS - bits);
-        if index < reversed {
-            line.swap(index, reversed);
-        }
-    }
-    let mut span = 2;
-    while span <= length {
-        let half = span / 2;
-        let step = length / span;
-        for start in (0..length).step_by(span) {
-            for offset in 0..half {
-                let table = table[offset * step];
-                let twiddle = if inverse { table.conjugate() } else { table };
-                let first = line[start + offset];
-                let second = line[start + offset + half].multiply(twiddle);
-                line[start + offset] = Complex {
-                    re: first.re + second.re,
-                    im: first.im + second.im,
-                };
-                line[start + offset + half] = Complex {
-                    re: first.re - second.re,
-                    im: first.im - second.im,
-                };
-            }
-        }
-        span <<= 1;
-    }
-    if inverse {
-        let scale = 1.0 / length as f32;
-        for value in line.iter_mut() {
-            value.re *= scale;
-            value.im *= scale;
         }
     }
 }
@@ -302,13 +241,10 @@ fn finish(
     let dc = spectrum.index([0; 3]);
     spectrum.values[dc] = Complex::default();
     for index in 0..spectrum.values.len() {
-        let product = reference_spectrum.values[index].multiply(spectrum.values[index].conjugate());
-        let length = (product.re * product.re + product.im * product.im).sqrt();
+        let product = reference_spectrum.values[index] * spectrum.values[index].conj();
+        let length = product.norm();
         spectrum.values[index] = if length > EPSILON {
-            Complex {
-                re: product.re / length,
-                im: product.im / length,
-            }
+            product / length
         } else {
             Complex::default()
         };
@@ -402,10 +338,7 @@ fn kernel(size: usize, target: f32) -> Vec<Complex> {
                 bin as f32 - size as f32
             };
             let angle = TAU * frequency * position / size as f32;
-            weights[step * size + bin] = Complex {
-                re: angle.cos(),
-                im: angle.sin(),
-            };
+            weights[step * size + bin] = Complex::new(angle.cos(), angle.sin());
         }
     }
     weights
@@ -495,10 +428,7 @@ fn fill(cube: &mut Cube, source: &[f32], dims: [usize; 3], validity: Option<&[bo
                     false => (f64::from(sample) - mean) as f32,
                 };
                 let slot = cube.index([x, y, z]);
-                cube.values[slot] = Complex {
-                    re: value * taper[0] * taper[1] * taper[2],
-                    im: 0.0,
-                };
+                cube.values[slot] = Complex::new(value * taper[0] * taper[1] * taper[2], 0.0);
             }
         }
     }

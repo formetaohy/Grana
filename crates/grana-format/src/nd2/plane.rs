@@ -18,7 +18,8 @@ pub(crate) fn frame_chunk(
     let name = format!("ImageDataSeq|{frame}!");
     let found = container::header(store, chunk_offset)?;
     if found.name != name {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!(
                 "the chunk index says '{name}' but the chunk is '{}'",
@@ -27,7 +28,8 @@ pub(crate) fn frame_chunk(
         ));
     }
     if found.payload_offset.saturating_add(found.data_len) > store.length() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!("frame chunk {name} extends past the end of the file"),
         ));
@@ -46,15 +48,22 @@ pub(crate) fn raw(
 ) -> Result<Vec<u8>, Error> {
     let path = store.path();
     if chunk.data_len < 8 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!("frame {frame} holds no pixel block"),
         ));
     }
-    let available = usize::try_from(chunk.data_len - 8)
-        .map_err(|_| Error::metadata(path, format!("frame {frame} is too large")))?;
+    let available = usize::try_from(chunk.data_len - 8).map_err(|_| {
+        crate::error::Error::metadata(
+            crate::error::Format::Nd2,
+            path,
+            format!("frame {frame} is too large"),
+        )
+    })?;
     if available < frame_bytes {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!(
                 "frame {frame} holds {} bytes and its geometry needs {frame_bytes}",
@@ -76,7 +85,8 @@ pub(crate) struct DecodedPlane {
 
 pub(crate) fn codestream(data: &[u8], path: &std::path::Path) -> Result<DecodedPlane, Error> {
     let decoded = crate::jpeg2000::decode(data).map_err(|detail| {
-        Error::read(
+        crate::error::Error::read(
+            crate::error::Format::Nd2,
             path,
             format!("the JPEG 2000 codestream is invalid: {detail}"),
         )
@@ -99,13 +109,20 @@ pub(crate) fn decoded(
 ) -> Result<Vec<u8>, Error> {
     let path = store.path();
     if chunk.data_len < 8 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!("frame {frame} holds no pixel block"),
         ));
     }
-    let packed_len = usize::try_from(chunk.data_len - 8)
-        .map_err(|_| Error::metadata(path, format!("frame {frame} is too large")))?;
+    let packed_len = usize::try_from(chunk.data_len - 8).map_err(|_| {
+        crate::error::Error::metadata(
+            crate::error::Format::Nd2,
+            path,
+            format!("frame {frame} is too large"),
+        )
+    })?;
     let packed = store.read(chunk.payload_offset + 8, packed_len)?;
-    codec::inflate(&packed, frame_bytes).map_err(|detail| Error::read(path, detail))
+    codec::inflate(&packed, frame_bytes)
+        .map_err(|detail| crate::error::Error::read(crate::error::Format::Nd2, path, detail))
 }

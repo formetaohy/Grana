@@ -144,7 +144,7 @@ struct Document {
 
 impl Document {
     fn read(path: &Path) -> Result<Self, Error> {
-        let store = Store::open(path)?;
+        let store = Store::open(crate::error::Format::Czi, path)?;
         let header = header::read(&store, path)?;
         let metadata = xml(&store, &header, path)?;
         let entries = directory::read(&store, header.directory, path)?;
@@ -177,7 +177,7 @@ pub fn scenes(path: &Path) -> Result<Vec<Scene>, Error> {
 }
 
 pub fn scene_count(path: &Path) -> Result<usize, Error> {
-    let store = Store::open(path)?;
+    let store = Store::open(crate::error::Format::Czi, path)?;
     let header = header::read(&store, path)?;
     let entries = directory::read(&store, header.directory, path)?;
     crate::czi::layout::scene_count(entries, path)
@@ -187,7 +187,8 @@ impl Image {
     pub fn open(path: &Path, scene: usize) -> Result<Self, Error> {
         let document = Document::read(path)?;
         let selected = document.scenes.get(scene).ok_or_else(|| {
-            Error::region(
+            crate::error::Error::region(
+                crate::error::Format::Czi,
                 path,
                 format!(
                     "the CZI image holds {} scenes and scene {} was requested",
@@ -313,8 +314,13 @@ impl Image {
     ) -> Result<VoxelData, Error> {
         self.validate(time, level, channel, &x, &y, &z)?;
         let level = &self.levels()[level];
-        let channel = u32::try_from(channel)
-            .map_err(|_| Error::region(&self.path, "the requested channel is out of range"))?;
+        let channel = u32::try_from(channel).map_err(|_| {
+            crate::error::Error::region(
+                crate::error::Format::Czi,
+                &self.path,
+                "the requested channel is out of range",
+            )
+        })?;
         let format = self.pyramid.channels()[channel as usize].format();
         let view = self.views[channel as usize];
         let request = Request {
@@ -350,19 +356,22 @@ impl Image {
         z: &Range<u32>,
     ) -> Result<(), Error> {
         if level >= self.levels().len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Czi,
                 &self.path,
                 "the requested resolution level does not exist",
             ));
         }
         if time >= self.pyramid.frame_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Czi,
                 &self.path,
                 "the requested frame does not exist",
             ));
         }
         if channel >= self.pyramid.channel_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Czi,
                 &self.path,
                 "the requested channel does not exist",
             ));
@@ -375,7 +384,8 @@ impl Image {
             && z.start < z.end
             && z.end <= extent.z();
         if !inside {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Czi,
                 &self.path,
                 "the region lies outside the image extent",
             ));
@@ -409,20 +419,39 @@ fn region(
         request.y.end - request.y.start,
         request.z.end - request.z.start,
     ];
-    let voxels = grana_volume::voxel_count(dimensions, sample)
-        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
-    let total = voxels
-        .checked_mul(sample)
-        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
-    let row = width
-        .checked_mul(sample)
-        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+    let voxels = grana_volume::voxel_count(dimensions, sample).ok_or_else(|| {
+        crate::error::Error::region(
+            crate::error::Format::Czi,
+            path,
+            "the requested region exceeds the voxel budget",
+        )
+    })?;
+    let total = voxels.checked_mul(sample).ok_or_else(|| {
+        crate::error::Error::region(
+            crate::error::Format::Czi,
+            path,
+            "the requested region exceeds the voxel budget",
+        )
+    })?;
+    let row = width.checked_mul(sample).ok_or_else(|| {
+        crate::error::Error::region(
+            crate::error::Format::Czi,
+            path,
+            "the requested region exceeds the voxel budget",
+        )
+    })?;
     let mut bytes = vec![0u8; total];
     let mut zstd = crate::zstd::Decoder::new();
     for depth in request.z.clone() {
         let plan = plans
             .get(&(request.time, request.channel, depth))
-            .ok_or_else(|| Error::region(path, "the CZI image has no such plane"))?;
+            .ok_or_else(|| {
+                crate::error::Error::region(
+                    crate::error::Format::Czi,
+                    path,
+                    "the CZI image has no such plane",
+                )
+            })?;
         let target = (depth - request.z.start) as usize * row * height;
         blit(Blit {
             store,
@@ -525,7 +554,8 @@ fn xml(store: &Store, header: &Header, path: &Path) -> Result<Metadata, Error> {
     }
     let segment = segment::read(store, header.metadata, path)?;
     if !segment.is(b"ZISRAWMETADATA") {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             path,
             "the file header does not point at a metadata segment",
         ));
@@ -534,9 +564,16 @@ fn xml(store: &Store, header: &Header, path: &Path) -> Result<Metadata, Error> {
     let size = u32_at(&sizes, 0)
         .and_then(|size| usize::try_from(size).ok())
         .filter(|size| *size > 0)
-        .ok_or_else(|| Error::metadata(path, "the metadata segment holds no XML"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "the metadata segment holds no XML",
+            )
+        })?;
     let text = store.read(segment.data_offset() + METADATA_XML_OFFSET, size)?;
-    metadata::parse(&String::from_utf8_lossy(&text)).map_err(|detail| Error::metadata(path, detail))
+    metadata::parse(&String::from_utf8_lossy(&text))
+        .map_err(|detail| crate::error::Error::metadata(crate::error::Format::Czi, path, detail))
 }
 
 fn window(low: Option<f32>, high: Option<f32>, format: VoxelFormat) -> Option<Intensity> {

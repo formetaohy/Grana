@@ -61,6 +61,10 @@ pub(super) enum Completion {
         name: String,
         outcome: Result<PathBuf, Fault>,
     },
+    File {
+        subject: String,
+        outcome: Result<PathBuf, Fault>,
+    },
     Geff(Result<PathBuf, Fault>),
     Localizations(Result<PathBuf, Fault>),
     Provenance(Result<PathBuf, Fault>),
@@ -176,6 +180,7 @@ pub(super) struct Tasks {
     pub labels: Option<Labels>,
     pub meshes: Option<Meshes>,
     pub csv: Option<(Writer, String)>,
+    pub file: Option<(Writer, String)>,
     pub geff: Option<Writer>,
     pub localizations: Option<Writer>,
     pub provenance: Option<Provenance>,
@@ -365,6 +370,27 @@ impl Tasks {
                         name,
                         outcome: Err(Fault::InternalFault {
                             subject: "the statistics export".to_string(),
+                            detail: "the worker stopped before the file was written".to_string(),
+                        }),
+                    });
+                }
+            }
+        }
+        if let Some((slot, subject)) = self.file.as_mut() {
+            stepped |= slot.stepped();
+            let subject = subject.clone();
+            match slot.poll() {
+                Poll::Event(outcome) => {
+                    self.file = None;
+                    completions.push(Completion::File { subject, outcome });
+                }
+                Poll::Empty => {}
+                Poll::Closed => {
+                    self.file = None;
+                    completions.push(Completion::File {
+                        subject,
+                        outcome: Err(Fault::InternalFault {
+                            subject: "the file export".to_string(),
                             detail: "the worker stopped before the file was written".to_string(),
                         }),
                     });
@@ -563,6 +589,7 @@ impl Tasks {
         self.labels.is_some()
             || self.meshes.is_some()
             || self.csv.is_some()
+            || self.file.is_some()
             || self.geff.is_some()
             || self.localizations.is_some()
             || self.provenance.is_some()
@@ -667,6 +694,7 @@ impl Tasks {
             self.geff.as_ref(),
             self.localizations.as_ref(),
             self.csv.as_ref().map(|(writer, _)| writer),
+            self.file.as_ref().map(|(writer, _)| writer),
         ]
         .into_iter()
         .flatten()
@@ -733,6 +761,7 @@ impl Tasks {
         self.labels = None;
         self.meshes = None;
         self.csv = None;
+        self.file = None;
         self.geff = None;
         self.localizations = None;
         self.provenance = None;
@@ -772,6 +801,7 @@ impl Session {
             Completion::Labels { set, outcome } => self.finish_labels(set, outcome),
             Completion::Meshes { format, outcomes } => self.finish_meshes(format, outcomes),
             Completion::Csv { name, outcome } => self.finish_csv(name, outcome),
+            Completion::File { subject, outcome } => self.finish_file(subject, outcome),
             Completion::Geff(outcome) => self.finish_geff(outcome),
             Completion::Localizations(outcome) => self.finish_localizations(outcome),
             Completion::Provenance(outcome) => self.finish_provenance(outcome),

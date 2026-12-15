@@ -24,6 +24,7 @@ grana-object = { workspace = true }
 grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 rayon = { workspace = true }
+rustfft = { workspace = true }
 
 [lints]
 workspace = true

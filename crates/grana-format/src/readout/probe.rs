@@ -21,7 +21,11 @@ pub(crate) fn measure(
 ) -> Result<Vec<Measured>, Error> {
     let extent = Extent::checked(info.size_x.max(1), info.size_y.max(1), info.size_z.max(1))
         .ok_or_else(|| {
-            Error::unsupported(path, "the image extent is outside the supported range")
+            crate::error::Error::unsupported(
+                crate::error::Format::Readout,
+                path,
+                "the image extent is outside the supported range",
+            )
         })?;
     let mut ranges = Vec::with_capacity(views.len());
     for view in views {
@@ -46,7 +50,11 @@ pub(crate) fn measure(
                     .get(&(time, block[2].start, block[0].start, block[1].start))
                     .cloned()
                     .ok_or_else(|| {
-                        Error::read(path, "the census requests a region it has not read")
+                        crate::error::Error::read(
+                            crate::error::Format::Readout,
+                            path,
+                            "the census requests a region it has not read",
+                        )
                     })?;
                 let shifted = [
                     0..block[0].end - block[0].start,
@@ -76,7 +84,11 @@ pub(crate) fn measure(
                     .get(&(time, block[2].start))
                     .cloned()
                     .ok_or_else(|| {
-                        Error::read(path, "the census requests a plane it has not read")
+                        crate::error::Error::read(
+                            crate::error::Format::Readout,
+                            path,
+                            "the census requests a plane it has not read",
+                        )
                     })?;
                 Ok(samples(&plane, view.sample, &block))
             })?;
@@ -125,15 +137,19 @@ fn plane_at(
                     t: time,
                 },
             )
-            .map_err(|error| Error::read(path, error.to_string()))?;
+            .map_err(|error| {
+                crate::error::Error::read(crate::error::Format::Readout, path, error.to_string())
+            })?;
         if plane.data.len() != plane.expected_len() {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 path,
                 "a censused plane holds an unexpected size",
             ));
         }
         if usize::try_from(plane.samples_per_pixel).map_or(true, |samples| view.sample >= samples) {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 path,
                 "a censused plane lacks the declared samples",
             ));
@@ -173,21 +189,26 @@ fn region_at(
                 0,
                 Region::new(block[0].start, block[1].start, width, height),
             )
-            .map_err(|error| Error::read(path, error.to_string()))?;
+            .map_err(|error| {
+                crate::error::Error::read(crate::error::Format::Readout, path, error.to_string())
+            })?;
         if plane.width != width || plane.height != height {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 path,
                 "a censused region disagrees with the requested extent",
             ));
         }
         if plane.data.len() != plane.expected_len() {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 path,
                 "a censused region holds an unexpected size",
             ));
         }
         if usize::try_from(plane.samples_per_pixel).map_or(true, |samples| view.sample >= samples) {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 path,
                 "a censused region lacks the declared samples",
             ));

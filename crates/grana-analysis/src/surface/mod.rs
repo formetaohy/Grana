@@ -235,7 +235,9 @@ impl SurfaceBuilder {
                 (ANISOTROPY_LIMIT * METRIC_SCALE) as f32,
             ) as u32
         });
-        let kernels = grain.voxels().map(gaussian);
+        let kernels = grain
+            .voxels()
+            .map(|sigma| grana_volume::gaussian(sigma, (GRAIN_SUPPORT * sigma).ceil() as usize));
         let opening = crate::applied::radius(level.spacing(), params.opening())
             .map(|radius| Element::new(level, radius));
         let closing = crate::applied::radius(level.spacing(), params.closing())
@@ -843,24 +845,6 @@ pub(crate) fn find(nodes: &mut [Node], node: u32) -> u32 {
         current = next;
     }
     root
-}
-
-fn gaussian(sigma: f32) -> Vec<f32> {
-    let support = (GRAIN_SUPPORT * sigma).ceil() as usize;
-    if support == 0 {
-        return vec![1.0];
-    }
-    let mut kernel = (0..=2 * support)
-        .map(|index| {
-            let offset = index as f32 - support as f32;
-            (-0.5 * (offset / sigma) * (offset / sigma)).exp()
-        })
-        .collect::<Vec<_>>();
-    let total: f32 = kernel.iter().sum();
-    for weight in &mut kernel {
-        *weight /= total;
-    }
-    kernel
 }
 
 pub(super) fn band<'a>(

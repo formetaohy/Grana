@@ -4,6 +4,13 @@ use crate::messages;
 labels! {
     measure => "Measure" / "测量";
     text_label => "Text" / "文本";
+    point_tool => "Point" / "点";
+    distance_tool => "Distance" / "距离";
+    text_tool => "Text" / "文本";
+    region_tool => "Region" / "区域";
+    brush_tool => "Brush" / "画笔";
+    erase_tool => "Erase" / "橡皮擦";
+    wand_tool => "Wand" / "魔棒";
     annotation_text => "Annotation Text" / "注记文本";
     annotations => "Annotations" / "标注";
     nothing_measured => "No annotations" / "暂无标注";

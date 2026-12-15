@@ -364,7 +364,8 @@ impl SpotScan {
                 budget.read_voxels()
             );
         }
-        let kernels = [0, 1, 2].map(|axis| gaussian(sigma_index[axis], truncate[axis]));
+        let kernels =
+            [0, 1, 2].map(|axis| grana_volume::gaussian(sigma_index[axis], truncate[axis]));
         let weights = spacing.map(|step| 1.0 / (step * step));
         let scale = (sigma[0] * sigma[1] * sigma[2]).powf(2.0 / 3.0);
         Self {
@@ -822,18 +823,4 @@ fn strides_for(dims: &[usize; 3], axis: usize) -> usize {
         1 => dims[0],
         _ => dims[0] * dims[1],
     }
-}
-
-fn gaussian(sigma: f32, truncate: usize) -> Vec<f32> {
-    let mut kernel = (0..=2 * truncate)
-        .map(|index| {
-            let offset = index as f32 - truncate as f32;
-            (-0.5 * (offset / sigma) * (offset / sigma)).exp()
-        })
-        .collect::<Vec<_>>();
-    let total: f32 = kernel.iter().sum();
-    for weight in &mut kernel {
-        *weight /= total;
-    }
-    kernel
 }

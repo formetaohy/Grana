@@ -96,7 +96,11 @@ impl Group {
         let length = self.length / count;
         let spread = (self.square / count - length * length).sqrt();
         if !length.is_finite() || !spread.is_finite() {
-            return Err(Error::write(path, "a group carries no finite length"));
+            return Err(crate::error::Error::write(
+                crate::error::Format::Readout,
+                path,
+                "a group carries no finite length",
+            ));
         }
         Ok(Summary {
             group: id,
@@ -133,7 +137,9 @@ impl Table {
         } else {
             plane_datatype()
         }
-        .map_err(|error| Error::write(path, error.to_string()))?;
+        .map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, path, error.to_string())
+        })?;
         Ok(Self {
             path: path.to_path_buf(),
             metadata,
@@ -154,13 +160,15 @@ impl Table {
         group: Option<u32>,
     ) -> Result<(), Error> {
         if !center.iter().all(|value| value.is_finite()) {
-            return Err(Error::write(
+            return Err(crate::error::Error::write(
+                crate::error::Format::Readout,
                 &self.path,
                 "a localization lies at an infinite center",
             ));
         }
         if !sigma.iter().all(|value| value.is_finite() && *value > 0.0) {
-            return Err(Error::write(
+            return Err(crate::error::Error::write(
+                crate::error::Format::Readout,
                 &self.path,
                 "a localization carries a non-positive precision",
             ));
@@ -201,7 +209,8 @@ impl Table {
 
     pub fn write(mut self) -> Result<(), Error> {
         if self.rows == 0 {
-            return Err(Error::write(
+            return Err(crate::error::Error::write(
+                crate::error::Format::Readout,
                 &self.path,
                 "the localization table holds no localization",
             ));
@@ -225,13 +234,15 @@ impl Table {
             write_groups(&mut builder, &path, &groups)?;
         }
         write_metadata(&mut builder, &metadata, width, height)?;
-        let file = grana_file::Atomic::file(&path)
-            .map_err(|error| Error::write(&path, error.to_string()))?;
-        builder
-            .write(file.staging())
-            .map_err(|error| Error::write(&path, error.to_string()))?;
-        file.commit()
-            .map_err(|error| Error::write(&path, error.to_string()))
+        let file = grana_file::Atomic::file(&path).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, &path, error.to_string())
+        })?;
+        builder.write(file.staging()).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, &path, error.to_string())
+        })?;
+        file.commit().map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, &path, error.to_string())
+        })
     }
 
     fn summaries(&mut self) -> Result<Vec<Summary>, Error> {
@@ -253,7 +264,9 @@ fn write_groups(builder: &mut FileBuilder, path: &Path, groups: &[Summary]) -> R
         .f64_field("len_mean")
         .f64_field("len_std")
         .build()
-        .map_err(|error| Error::write(path, error.to_string()))?;
+        .map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Readout, path, error.to_string())
+        })?;
     let mut raw = Vec::with_capacity(groups.len() * 40);
     for group in groups {
         raw.extend_from_slice(&group.group.to_le_bytes());

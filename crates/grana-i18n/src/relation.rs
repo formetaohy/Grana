@@ -24,3 +24,10 @@ messages! {
     near_far(low: &str, high: &str) => "{low} – {high}" / "{low} – {high}";
     low_high(low: &str, high: &str) => "{low} – {high}" / "{low} – {high}";
 }
+
+labels! {
+    contact => "Contact" / "接触";
+    distance => "Distance" / "距离";
+    overlap => "Overlap" / "重叠";
+    centre => "Centre" / "中心";
+}

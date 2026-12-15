@@ -45,6 +45,8 @@ fn write_dataset(path: &Path, base: u16) {
         color_table: None,
         illumination: None,
         appearance: None,
+        no_data: grana_volume::NoData::zero(VoxelFormat::U16),
+        semantics: grana_volume::VoxelSemantics::Scalar,
     };
     let cancel = grana_sync::Cancel::new();
     let mut progress = |_: usize, _: usize| {};

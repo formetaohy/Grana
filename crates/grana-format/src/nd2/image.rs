@@ -115,7 +115,7 @@ pub fn dataset_name(path: &Path) -> String {
 
 impl Document {
     fn open(path: &Path) -> Result<Self, Error> {
-        let store = Store::open(path)?;
+        let store = Store::open(crate::error::Format::Nd2, path)?;
         if crate::nd2::legacy::is_legacy(&store) {
             return Self::open_legacy(store, path);
         }
@@ -125,11 +125,19 @@ impl Document {
             &store,
             &["ImageAttributesLV!", "ImageAttributes!"],
         )?
-        .ok_or_else(|| Error::metadata(path, "no readable ImageAttributes chunk"))?;
-        let attrs =
-            Attributes::from_value(&attributes).map_err(|detail| Error::metadata(path, detail))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "no readable ImageAttributes chunk",
+            )
+        })?;
+        let attrs = Attributes::from_value(&attributes).map_err(|detail| {
+            crate::error::Error::metadata(crate::error::Format::Nd2, path, detail)
+        })?;
         if !(0..=2).contains(&attrs.compression) {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "ImageAttributes declare the unknown compression {}",
@@ -138,7 +146,8 @@ impl Document {
             ));
         }
         if attrs.width == 0 || attrs.height == 0 || attrs.components == 0 {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 "ImageAttributes declare an empty image",
             ));
@@ -149,8 +158,13 @@ impl Document {
                 .iter()
                 .filter(|entry| entry.name.starts_with("ImageDataSeq|"))
                 .count();
-            u32::try_from(written)
-                .map_err(|_| Error::metadata(path, "the file holds too many frames"))?
+            u32::try_from(written).map_err(|_| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the file holds too many frames",
+                )
+            })?
         } else {
             attrs.frame_count
         };
@@ -159,8 +173,9 @@ impl Document {
             .as_ref()
             .map(meta::loops_from_value)
             .unwrap_or_default();
-        let layout = FrameLayout::from_loops(&loops, frame_count)
-            .map_err(|detail| Error::metadata(path, detail))?;
+        let layout = FrameLayout::from_loops(&loops, frame_count).map_err(|detail| {
+            crate::error::Error::metadata(crate::error::Format::Nd2, path, detail)
+        })?;
         let sequence = chunk_value(
             &container,
             &store,
@@ -177,7 +192,8 @@ impl Document {
             .unwrap_or_default();
         let calibration_um = meta::calibration_um(sequence.as_ref(), calibration_chunk.as_ref());
         let format = pixel_format(&attrs).ok_or_else(|| {
-            Error::unsupported(
+            crate::error::Error::unsupported(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "pixel kind {} with {} bits per sample",
@@ -191,14 +207,21 @@ impl Document {
         let row_pixels = u64::from(attrs.width)
             .checked_mul(u64::from(attrs.components))
             .and_then(|samples| samples.checked_mul(bytes_per_sample))
-            .ok_or_else(|| Error::metadata(path, "the image row is too large"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the image row is too large",
+                )
+            })?;
         let stride = if attrs.row_bytes == 0 {
             row_pixels
         } else {
             u64::from(attrs.row_bytes)
         };
         if stride < row_pixels {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the row stride {stride} is smaller than {} pixels of row data",
@@ -210,12 +233,27 @@ impl Document {
             .checked_mul(u64::from(attrs.height))
             .filter(|bytes| *bytes <= u64::from(u32::MAX))
             .and_then(|bytes| usize::try_from(bytes).ok())
-            .ok_or_else(|| Error::metadata(path, "a frame is too large"))?;
-        let stride = usize::try_from(stride)
-            .map_err(|_| Error::metadata(path, "the image row is too large"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "a frame is too large",
+                )
+            })?;
+        let stride = usize::try_from(stride).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "the image row is too large",
+            )
+        })?;
         let extent =
             Extent::checked(attrs.width, attrs.height, layout.depth_count).ok_or_else(|| {
-                Error::metadata(path, "the image extent is outside the supported range")
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the image extent is outside the supported range",
+                )
             })?;
         let (spacing, calibration) = spacing_of(calibration_um, &loops, layout.depth_count);
         let interval = meta::time_increment_ms(&loops)
@@ -261,19 +299,27 @@ impl Document {
     fn open_legacy(store: Store, path: &Path) -> Result<Self, Error> {
         let parts = crate::nd2::legacy::open(&store)?;
         if parts.width == 0 || parts.height == 0 || parts.components == 0 {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 "the legacy image header declares an empty image",
             ));
         }
         let decode_at = |index: usize| -> Result<plane::DecodedPlane, Error> {
-            let (offset, len) = parts
-                .codestreams
-                .get(index)
-                .copied()
-                .ok_or_else(|| Error::read(path, format!("codestream {index} is missing")))?;
-            let len = usize::try_from(len)
-                .map_err(|_| Error::metadata(path, "a codestream is too large"))?;
+            let (offset, len) = parts.codestreams.get(index).copied().ok_or_else(|| {
+                crate::error::Error::read(
+                    crate::error::Format::Nd2,
+                    path,
+                    format!("codestream {index} is missing"),
+                )
+            })?;
+            let len = usize::try_from(len).map_err(|_| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "a codestream is too large",
+                )
+            })?;
             let data = store.read(offset, len)?;
             plane::codestream(&data, path)
         };
@@ -282,7 +328,8 @@ impl Document {
             || first.height != parts.height
             || first.components != parts.components
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the first codestream measures {} by {} with {} components instead of the {} by {} with {} in the header",
@@ -296,7 +343,8 @@ impl Document {
             ));
         }
         if parts.bits != 0 && first.bit_depth != parts.bits {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the first codestream holds {} bit samples instead of the {} in the header",
@@ -313,14 +361,16 @@ impl Document {
             8 => VoxelFormat::U8,
             16 => VoxelFormat::U16,
             other => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Nd2,
                     path,
                     format!("legacy samples of {other} bits"),
                 ));
             }
         };
         if first.sample_bytes != format.bytes() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 "the first codestream sample width does not match its bit depth",
             ));
@@ -328,7 +378,11 @@ impl Document {
         let mut by_tag: HashMap<String, Vec<lv::Value>> = HashMap::new();
         for (tag, payload) in &parts.xml {
             let value = crate::nd2::variant::decode(payload).map_err(|detail| {
-                Error::metadata(path, format!("the '{tag}' metadata box: {detail}"))
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    format!("the '{tag}' metadata box: {detail}"),
+                )
             })?;
             by_tag.entry(tag.clone()).or_default().push(value);
         }
@@ -336,12 +390,19 @@ impl Document {
             .get("VCAL")
             .map(Vec::len)
             .filter(|count| *count > 0)
-            .ok_or_else(|| Error::metadata(path, "the legacy ND2 holds no CalibrationSeq boxes"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the legacy ND2 holds no CalibrationSeq boxes",
+                )
+            })?;
         let vimd = by_tag.get("VIMD").and_then(|values| values.first());
         let mut planes = vimd.map(meta::planes_from_value).unwrap_or_default();
         let planes_count = if planes.is_empty() {
             if parts.codestreams.len() % frames != 0 {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
                     path,
                     "the legacy codestreams do not divide into frames",
                 ));
@@ -358,7 +419,8 @@ impl Document {
             planes.len()
         };
         if parts.codestreams.len() != frames * planes_count {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 "the legacy codestreams do not match the frames times the planes",
             ));
@@ -374,7 +436,8 @@ impl Document {
                 || decoded.height != parts.height
                 || decoded.bit_depth != bit_depth
             {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
                     path,
                     format!(
                         "plane {plane} decodes to {} by {} with {} components at {} bits instead of the declared shape",
@@ -385,7 +448,8 @@ impl Document {
         }
         let components: u32 = plane_components.iter().sum();
         if components == 0 || components > MAX_COMPONENTS {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!("the legacy image declares {components} components per pixel"),
             ));
@@ -398,13 +462,23 @@ impl Document {
             .or_else(|| by_tag.get("AIM1").and_then(|values| values.first()))
             .map(meta::loops_from_value)
             .unwrap_or_default();
-        let frame_count = u32::try_from(frames)
-            .map_err(|_| Error::metadata(path, "the legacy ND2 holds too many frames"))?;
-        let layout = FrameLayout::from_loops(&loops, frame_count)
-            .map_err(|detail| Error::metadata(path, detail))?;
+        let frame_count = u32::try_from(frames).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "the legacy ND2 holds too many frames",
+            )
+        })?;
+        let layout = FrameLayout::from_loops(&loops, frame_count).map_err(|detail| {
+            crate::error::Error::metadata(crate::error::Format::Nd2, path, detail)
+        })?;
         let extent =
             Extent::checked(parts.width, parts.height, layout.depth_count).ok_or_else(|| {
-                Error::metadata(path, "the image extent is outside the supported range")
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the image extent is outside the supported range",
+                )
             })?;
         let calibration_um = by_tag
             .get("ACAL")
@@ -429,14 +503,31 @@ impl Document {
         let stride = u64::from(parts.width)
             .checked_mul(u64::from(components))
             .and_then(|samples| samples.checked_mul(sample))
-            .ok_or_else(|| Error::metadata(path, "the image row is too large"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the image row is too large",
+                )
+            })?;
         let frame_bytes = stride
             .checked_mul(u64::from(parts.height))
             .filter(|bytes| *bytes <= u64::from(u32::MAX))
             .and_then(|bytes| usize::try_from(bytes).ok())
-            .ok_or_else(|| Error::metadata(path, "a frame is too large"))?;
-        let stride = usize::try_from(stride)
-            .map_err(|_| Error::metadata(path, "the image row is too large"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "a frame is too large",
+                )
+            })?;
+        let stride = usize::try_from(stride).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "the image row is too large",
+            )
+        })?;
         Ok(Self {
             store,
             format,
@@ -481,13 +572,15 @@ impl Document {
             return self.legacy_region_bytes(position, time, component, ranges);
         }
         if self.compression == 1 {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Nd2,
                 path,
                 "lossy-compressed frames (eCompression 1) use an undocumented codec",
             ));
         }
         if !matches!(self.compression, 0 | 2) {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "frames declare the unknown compression {}",
@@ -503,20 +596,36 @@ impl Document {
             ranges[1].end - ranges[1].start,
             ranges[2].end - ranges[2].start,
         ];
-        let voxels = grana_volume::voxel_count(dimensions, sample)
-            .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
-        let total = voxels
-            .checked_mul(sample)
-            .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+        let voxels = grana_volume::voxel_count(dimensions, sample).ok_or_else(|| {
+            crate::error::Error::region(
+                crate::error::Format::Nd2,
+                path,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
+        let total = voxels.checked_mul(sample).ok_or_else(|| {
+            crate::error::Error::region(
+                crate::error::Format::Nd2,
+                path,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
         let mut bytes = vec![0u8; total];
         let pixel_in = self.components as usize * sample;
         let row_out = width * sample;
         let component_offset = component as usize * sample;
         for (index, depth) in ranges[2].clone().enumerate() {
-            let frame = u32::try_from(self.layout.frame_index(position, time, depth))
-                .map_err(|_| Error::region(path, "the requested frame lies outside the image"))?;
+            let frame =
+                u32::try_from(self.layout.frame_index(position, time, depth)).map_err(|_| {
+                    crate::error::Error::region(
+                        crate::error::Format::Nd2,
+                        path,
+                        "the requested frame lies outside the image",
+                    )
+                })?;
             let chunk_offset = self.frame_chunks.get(&frame).copied().ok_or_else(|| {
-                Error::read(
+                crate::error::Error::read(
+                    crate::error::Format::Nd2,
                     path,
                     format!("frame chunk ImageDataSeq|{frame}! is missing"),
                 )
@@ -540,7 +649,8 @@ impl Document {
             } else {
                 let need = 8u64.saturating_add(self.frame_bytes as u64);
                 if chunk.data_len < need {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Nd2,
                         path,
                         format!(
                             "frame {frame} holds {} bytes and its geometry needs {need}",
@@ -609,8 +719,13 @@ impl Document {
         {
             return Ok(Arc::clone(plane));
         }
-        let len = usize::try_from(len)
-            .map_err(|_| Error::metadata(self.store.path(), "a codestream is too large"))?;
+        let len = usize::try_from(len).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                self.store.path(),
+                "a codestream is too large",
+            )
+        })?;
         let data = self.store.read(offset, len)?;
         let decoded = Arc::new(plane::codestream(&data, self.store.path())?);
         *legacy
@@ -642,7 +757,8 @@ impl Document {
             sub -= *count;
         }
         if plane_index >= legacy.planes {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Nd2,
                 path,
                 "the requested component lies outside the image",
             ));
@@ -656,11 +772,20 @@ impl Document {
             ranges[1].end - ranges[1].start,
             ranges[2].end - ranges[2].start,
         ];
-        let voxels = grana_volume::voxel_count(dimensions, sample)
-            .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
-        let total = voxels
-            .checked_mul(sample)
-            .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+        let voxels = grana_volume::voxel_count(dimensions, sample).ok_or_else(|| {
+            crate::error::Error::region(
+                crate::error::Format::Nd2,
+                path,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
+        let total = voxels.checked_mul(sample).ok_or_else(|| {
+            crate::error::Error::region(
+                crate::error::Format::Nd2,
+                path,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
         let mut bytes = vec![0u8; total];
         let pixel_in = plane_components * sample;
         let row_out = width * sample;
@@ -669,17 +794,21 @@ impl Document {
         for (index, depth) in ranges[2].clone().enumerate() {
             let frame = self.layout.frame_index(position, time, depth) as usize;
             let codestream = frame * legacy.planes + plane_index;
-            let (offset, len) =
-                legacy.codestreams.get(codestream).copied().ok_or_else(|| {
-                    Error::read(path, format!("codestream {codestream} is missing"))
-                })?;
+            let (offset, len) = legacy.codestreams.get(codestream).copied().ok_or_else(|| {
+                crate::error::Error::read(
+                    crate::error::Format::Nd2,
+                    path,
+                    format!("codestream {codestream} is missing"),
+                )
+            })?;
             let decoded = self.legacy_plane(legacy, codestream, offset, len)?;
             if decoded.width != self.extent.x()
                 || decoded.height != self.extent.y()
                 || decoded.components as usize != plane_components
                 || decoded.sample_bytes != sample
             {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
                     path,
                     format!(
                         "codestream {codestream} decodes to {} by {} with {} components instead of the declared shape",
@@ -729,7 +858,11 @@ fn chunk_value(
             lv::decode(&payload)
         };
         return decoded.map(Some).map_err(|detail| {
-            Error::metadata(store.path(), format!("the '{name}' chunk: {detail}"))
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                store.path(),
+                format!("the '{name}' chunk: {detail}"),
+            )
         });
     }
     Ok(None)
@@ -793,7 +926,8 @@ fn channel_samples(
     path: &Path,
 ) -> Result<Vec<(u32, u32)>, Error> {
     if components > MAX_COMPONENTS {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!(
                 "image attributes declare {components} components per pixel (limit {MAX_COMPONENTS})"
@@ -901,7 +1035,8 @@ impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
         let document = Document::open(path)?;
         if series >= document.scenes.len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the ND2 image holds {} scenes and scene {} was requested",
@@ -983,19 +1118,22 @@ impl Image {
         z: &Range<u32>,
     ) -> Result<(), Error> {
         if level >= self.pyramid.level_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Nd2,
                 &self.path,
                 "the requested resolution level does not exist",
             ));
         }
         if time >= self.document.layout.time_count {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Nd2,
                 &self.path,
                 "the requested frame does not exist",
             ));
         }
         if channel >= self.document.views.len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Nd2,
                 &self.path,
                 "the requested channel does not exist",
             ));
@@ -1008,7 +1146,8 @@ impl Image {
             && z.start < z.end
             && z.end <= extent.z();
         if !inside {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Nd2,
                 &self.path,
                 "the region lies outside the image extent",
             ));

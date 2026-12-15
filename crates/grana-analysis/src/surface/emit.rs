@@ -7,8 +7,7 @@ use grana_i18n::Fault;
 use super::tile::Contact;
 use super::{EMPTY, Tile, find};
 use crate::local::admits;
-use grana_geometry::marching::{CORNER, EDGE_CORNER, EDGE_TABLE};
-use grana_geometry::mc33;
+use grana_geometry::mc33::{self, CORNER, EDGE_CORNER};
 
 const WORD: usize = 64;
 const SHIFT: usize = 1;
@@ -95,7 +94,7 @@ impl Tile<'_> {
                 index |= 1 << corner;
             }
         }
-        if EDGE_TABLE[index as usize] == 0 {
+        if index == 0 || index == 0xFF {
             return;
         }
         let mut object = EMPTY;

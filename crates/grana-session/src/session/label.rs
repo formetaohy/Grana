@@ -1,77 +1,24 @@
-use grana_i18n::task::Label;
-use grana_i18n::what::What;
-use std::path::{Path, PathBuf};
-
 use grana_format::zarr::Written;
-use grana_pipeline::label::Labeling;
+use grana_i18n::task::Label;
+use grana_pipeline::label::Job;
 use grana_scene::ObjectSetId;
-use grana_volume::Level;
+use std::path::PathBuf;
 
 use crate::task::{Poll, Progress};
 
 use grana_i18n::Fault;
 use grana_i18n::notice::Notice;
-const LABEL_LIMIT: usize = u32::MAX as usize;
+use grana_i18n::what::What;
+
 pub(super) struct Labels {
     task: Progress<Result<Written, Fault>>,
     set: ObjectSetId,
 }
 
-struct Request {
-    path: PathBuf,
-    group: String,
-    name: String,
-    frames: Vec<u32>,
-    labels: usize,
-    color: [f32; 3],
-    opacity: f32,
-    objects: grana_scene::ObjectSource,
-    levels: Vec<Level>,
-    title: String,
-}
-
 impl Labels {
-    fn start(request: Request, set: ObjectSetId) -> Self {
-        let Request {
-            path,
-            group,
-            name,
-            frames,
-            labels,
-            color,
-            opacity,
-            objects,
-            levels,
-            title,
-        } = request;
+    fn start(job: Job, set: ObjectSetId) -> Self {
         let task = Progress::spawn(grana_exec::Role::Write, move |cancel, progress| {
-            let labeling = Labeling::new(objects, labels, levels, title);
-            let properties = labeling.properties();
-            let fill =
-                |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
-                    if cancel.cancelled() {
-                        return Err(Fault::Cancelled.to_string());
-                    }
-                    labeling
-                        .fill(level, time, origin, extent, data)
-                        .map_err(|fault| fault.to_string())
-                };
-            grana_format::zarr::write_group_labels(
-                &path,
-                &group,
-                grana_format::zarr::LabelSpec {
-                    name: &name,
-                    frames: &frames,
-                    labels,
-                    color,
-                    opacity,
-                    properties: &properties,
-                    fill: &fill,
-                    cancel,
-                    progress,
-                },
-            )
-            .map_err(|error| Fault::external(error.to_string()))
+            job.write(cancel, progress)
         });
         Self { task, set }
     }
@@ -203,77 +150,18 @@ impl super::Session {
         let Some(scene) = self.scene.as_ref() else {
             return Err(Fault::DatasetNotOpen);
         };
-        let Some(object) = scene.objects.get(set) else {
-            return Err(Fault::SetLeft);
-        };
-        if scene.dataset.origin() != grana_scene::Origin::Zarr {
-            return Err(Fault::LabelLocal);
-        }
-        let Some(path) = self
+        let path = self
             .source
             .as_ref()
-            .and_then(|loader| loader.source().path().map(PathBuf::from))
-        else {
-            return Err(Fault::LabelNoZarr);
-        };
-        let frames = (0..scene.frame_count())
-            .filter(|time| object.frame_stamp(*time).is_some())
-            .collect::<Vec<_>>();
-        let labels = frames
-            .iter()
-            .map(|time| object.object_count(*time))
-            .max()
-            .unwrap_or(0);
-        if labels == 0 {
-            return Err(Fault::LabelObjects {
-                name: object.name().to_string(),
-            });
-        }
-        if labels > LABEL_LIMIT {
-            return Err(Fault::LabelAddress {
-                limit: LABEL_LIMIT as u32,
-            });
-        }
-        let mut visible = false;
-        for time in 0..scene.frame_count() {
-            for index in 0..object.object_count(time) {
-                if object.visible_object(time, index)? {
-                    visible = true;
-                    break;
-                }
-            }
-            if visible {
-                break;
-            }
-        }
-        if !visible {
-            return Err(Fault::LabelHidden {
-                name: object.name().to_string(),
-            });
-        }
-        let levels = scene.dataset.pyramid().levels()[..scene.dataset.stored_levels()].to_vec();
-        if levels.is_empty() {
-            return Err(Fault::NoStoredLevel);
-        }
+            .and_then(|loader| loader.source().path().map(PathBuf::from));
         let group = self
             .source
             .as_ref()
             .map(|loader| loader.source())
             .and_then(|source| source.group().map(str::to_string))
             .unwrap_or_else(|| "/".to_string());
-        let request = Request {
-            path,
-            group: grana_format::zarr::group_path(Path::new(&group)),
-            name: grana_scene::slug(object.name()),
-            frames,
-            labels,
-            color: object.color(),
-            opacity: object.opacity(),
-            objects: object.source(),
-            levels,
-            title: object.name().to_string(),
-        };
-        self.tasks.labels = Some(Labels::start(request, set));
+        let job = grana_pipeline::label::prepare(scene, set, path, &group)?;
+        self.tasks.labels = Some(Labels::start(job, set));
         Ok(())
     }
 

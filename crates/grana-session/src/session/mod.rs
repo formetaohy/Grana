@@ -222,6 +222,7 @@ pub struct Session {
     localization: Localizations,
     traced: Surfaces,
     traced_cache: Option<Arc<grana_pipeline::surface::Cache>>,
+    language: grana_i18n::Language,
 }
 
 impl Default for Session {
@@ -334,7 +335,12 @@ impl Session {
             localization: Localizations::default(),
             traced: Surfaces::default(),
             traced_cache: None,
+            language: grana_i18n::Language::from_environment()
+                .unwrap_or_else(grana_i18n::Language::system),
         }
+    }
+    pub fn set_language(&mut self, language: grana_i18n::Language) {
+        self.language = language;
     }
     pub fn insert_keyframe(&mut self, key: Keyframe) -> usize {
         let recording = self.begin_change(Edit::new(Action::Keyframe));

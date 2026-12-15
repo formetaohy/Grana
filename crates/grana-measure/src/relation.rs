@@ -1,6 +1,68 @@
-use grana_object::{ObjectId, RelationFrame};
+use grana_object::{ObjectId, RelationFrame, RelationPair};
 
 use crate::column::{Column, Unit, area_key, length_key};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RelationMetric {
+    Contact,
+    Distance,
+    Overlap,
+    Center,
+}
+
+impl RelationMetric {
+    pub const ALL: [Self; 4] = [Self::Contact, Self::Distance, Self::Overlap, Self::Center];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::Contact => grana_i18n::relation::contact(language),
+            Self::Distance => grana_i18n::relation::distance(language),
+            Self::Overlap => grana_i18n::relation::overlap(language),
+            Self::Center => grana_i18n::relation::centre(language),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Contact => 0,
+            Self::Distance => 1,
+            Self::Overlap => 2,
+            Self::Center => 3,
+        }
+    }
+
+    pub fn unit(self, space: grana_volume::Space) -> Unit {
+        match self {
+            Self::Contact => Unit::area(space),
+            Self::Distance | Self::Center => Unit::length(space),
+            Self::Overlap => Unit::Percent,
+        }
+    }
+
+    pub fn decimals(self) -> usize {
+        match self {
+            Self::Contact | Self::Distance | Self::Center => 3,
+            Self::Overlap => 1,
+        }
+    }
+
+    pub fn format(self, value: f32, space: grana_volume::Space) -> String {
+        crate::format::with_unit(f64::from(value), self.unit(space), self.decimals())
+    }
+
+    pub fn value(self, pair: RelationPair) -> f32 {
+        match self {
+            Self::Contact => pair.contact(),
+            Self::Distance => pair.distance(),
+            Self::Overlap => 100.0 * pair.inside(),
+            Self::Center => pair.center(),
+        }
+    }
+
+    pub fn near(self) -> bool {
+        self == Self::Distance
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelationField {

@@ -26,7 +26,8 @@ pub(crate) fn sample_format(channel: &ChannelDesc, path: &Path) -> Result<Sample
         (32, 1) => made(VoxelFormat::F32, 4, false),
         (64, 1) => made(VoxelFormat::F64, 8, false),
         (bits, data_type) => {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Lif,
                 path,
                 format!("channel resolution {bits} bits with data type {data_type}"),
             ));

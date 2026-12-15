@@ -1,3 +1,5 @@
+use grana_i18n::Language;
+use grana_i18n::report as copy;
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
 use grana_sync::Cancel;
@@ -51,6 +53,7 @@ pub(super) struct Request {
     pub capture: Option<Arc<dyn Capture>>,
     pub view: ViewState,
     pub series: (usize, usize),
+    pub language: Language,
 }
 
 pub(super) struct Set {
@@ -157,6 +160,7 @@ fn assemble(
         capture,
         view,
         series,
+        language,
     } = request;
     let bytes = measure(&source, cancel)?;
     copy(&source, &root.join(&data), bytes, cancel, progress)?;
@@ -176,7 +180,7 @@ fn assemble(
     progress(written, TOTAL);
     let mut record = Crate::new(
         &name,
-        "A share package that records an analysis",
+        &copy::crate_description(language),
         "Grana",
         env!("CARGO_PKG_VERSION"),
     );
@@ -185,7 +189,7 @@ fn assemble(
         PROJECT_FILE,
         PROJECT_FILE,
         "application/octet-stream",
-        "the recorded analysis",
+        &copy::crate_project(language),
     );
     let reproduced = match protocol.as_ref() {
         Some(protocol) => {
@@ -197,7 +201,7 @@ fn assemble(
                 PROTOCOL_FILE,
                 PROTOCOL_FILE,
                 grana_protocol::Protocol::MEDIA_TYPE,
-                "the protocol that reproduces the analysis",
+                &copy::crate_protocol(language),
             );
             Some(PROTOCOL_FILE.to_string())
         }
@@ -207,7 +211,7 @@ fn assemble(
     record.collection(
         &entry,
         &name,
-        "the dataset this analysis reads",
+        &copy::crate_dataset(language),
         None,
         Some(bytes),
     );
@@ -239,18 +243,18 @@ fn assemble(
             &file,
             &format!("{key}-objects.csv"),
             "text/csv",
-            &format!("the objects of {label} at every frame"),
+            &copy::crate_objects(language, &label),
         );
         let mut results = vec![file.clone()];
         results.extend(reproduced.clone());
         record.action(
             &format!("#create-{key}"),
-            &format!("{} of {label}", trace.algorithm().title()),
-            &format!(
-                "{} v{} over {} objects",
+            &copy::crate_action(language, trace.algorithm().title(), &label),
+            &copy::crate_action_description(
+                language,
                 trace.algorithm().title(),
                 trace.version(),
-                trace.objects()
+                trace.objects(),
             ),
             &results,
         );
@@ -273,15 +277,16 @@ fn assemble(
         _ => None,
     };
     progress(TOTAL - REPORT_SHARE, TOTAL);
-    let document = document(
-        &scene,
+    let document = document(ReportInput {
+        scene: &scene,
         fingerprint,
-        &measured,
-        protocol.as_ref(),
-        &entry,
+        measured: &measured,
+        protocol: protocol.as_ref(),
+        data: &entry,
         series,
-        thumbnail.is_some(),
-    );
+        thumbnail: thumbnail.is_some(),
+        language,
+    });
     let page = share::html(&share::Report {
         title: &document.title,
         facts: &document.facts,
@@ -291,6 +296,7 @@ fn assemble(
         files: &document.files,
         version: env!("CARGO_PKG_VERSION"),
         created: &document.created,
+        language,
     })
     .map_err(Fault::external)?;
     let path = root.join(REPORT_FILE);
@@ -303,14 +309,14 @@ fn assemble(
         REPORT_FILE,
         REPORT_FILE,
         "text/html",
-        "a self contained report that reads in a browser",
+        &copy::crate_report(language),
     );
     if thumbnail.is_some() {
         record.part(
             THUMBNAIL_FILE,
             THUMBNAIL_FILE,
             "image/png",
-            "the recorded view of this report",
+            &copy::crate_thumbnail(language),
         );
     }
     record
@@ -355,15 +361,28 @@ struct Document<'a> {
     created: String,
 }
 
-fn document<'a>(
-    scene: &Scene,
+struct ReportInput<'a> {
+    scene: &'a Scene,
     fingerprint: Fingerprint,
     measured: &'a [Measured],
-    protocol: Option<&Protocol>,
-    data: &str,
+    protocol: Option<&'a Protocol>,
+    data: &'a str,
     series: (usize, usize),
     thumbnail: bool,
-) -> Document<'a> {
+    language: Language,
+}
+
+fn document<'a>(input: ReportInput<'a>) -> Document<'a> {
+    let ReportInput {
+        scene,
+        fingerprint,
+        measured,
+        protocol,
+        data,
+        series,
+        thumbnail,
+        language,
+    } = input;
     let dataset = &scene.dataset;
     let sections = measured
         .iter()
@@ -388,30 +407,27 @@ fn document<'a>(
         })
         .unwrap_or_default();
     let mut files = vec![
-        format!("{data} — the dataset this analysis reads"),
-        format!("{PROJECT_FILE} — the recorded analysis, opens in Grana"),
-        format!("{REPORT_FILE} — this report"),
-        format!("{METADATA_FILE} — the manifest of this package"),
+        copy::file_dataset(language, data),
+        copy::file_project(language, PROJECT_FILE),
+        copy::file_report(language, REPORT_FILE),
+        copy::file_manifest(language, METADATA_FILE),
     ];
     if thumbnail {
-        files.push(format!(
-            "{THUMBNAIL_FILE} — the recorded view of this report"
-        ));
+        files.push(copy::file_thumbnail(language, THUMBNAIL_FILE));
     }
     if protocol.is_some() {
-        files.push(format!(
-            "{PROTOCOL_FILE} — the steps that reproduce the analysis"
-        ));
+        files.push(copy::file_protocol(language, PROTOCOL_FILE));
     }
     for measured in measured {
-        files.push(format!(
-            "{} — every object of {} at every frame",
-            measured.file, measured.label
+        files.push(copy::file_objects(
+            language,
+            &measured.file,
+            &measured.label,
         ));
     }
     Document {
         title: dataset.name().to_string(),
-        facts: facts(scene, fingerprint, measured, series),
+        facts: facts(scene, fingerprint, measured, series, language),
         sections,
         steps,
         files,
@@ -424,6 +440,7 @@ fn facts(
     fingerprint: Fingerprint,
     measured: &[Measured],
     series: (usize, usize),
+    language: Language,
 ) -> Vec<(String, String)> {
     let dataset = &scene.dataset;
     let extent = dataset.extent();
@@ -443,67 +460,82 @@ fn facts(
         .sum::<usize>();
     let mut facts = vec![
         (
-            "dimensions".to_string(),
-            format!("{} × {} × {} voxels", extent.x(), extent.y(), extent.z()),
-        ),
-        (
-            "voxel size".to_string(),
-            format!(
-                "{:.3} × {:.3} × {:.3} {length}",
-                spacing.x(),
-                spacing.y(),
-                spacing.z()
+            copy::dimensions(language).to_string(),
+            copy::dimensions_value(
+                language,
+                &extent.x().to_string(),
+                &extent.y().to_string(),
+                &extent.z().to_string(),
             ),
         ),
         (
-            "field of view".to_string(),
-            format!("{:.2} × {:.2} × {:.2} {length}", world.x, world.y, world.z),
+            copy::voxel_size(language).to_string(),
+            copy::spacing_value(
+                language,
+                &grana_measure::number(f64::from(spacing.x()), 3),
+                &grana_measure::number(f64::from(spacing.y()), 3),
+                &grana_measure::number(f64::from(spacing.z()), 3),
+                length,
+            ),
         ),
         (
-            "time".to_string(),
+            copy::field_of_view(language).to_string(),
+            copy::spacing_value(
+                language,
+                &grana_measure::number(f64::from(world.x), 2),
+                &grana_measure::number(f64::from(world.y), 2),
+                &grana_measure::number(f64::from(world.z), 2),
+                length,
+            ),
+        ),
+        (
+            copy::time(language).to_string(),
             if frames > 1 {
-                format!("{frames} frames · {:.3} s apart", dataset.frame_interval())
+                copy::frames_value(
+                    language,
+                    frames,
+                    &grana_measure::number(f64::from(dataset.frame_interval()), 3),
+                )
             } else {
-                "one frame".to_string()
+                copy::one_frame(language)
             },
         ),
-        ("channels".to_string(), channels),
+        (copy::channels(language).to_string(), channels),
         (
-            "object sets".to_string(),
-            format!("{} · {objects} objects", measured.len()),
+            copy::object_sets_label(language).to_string(),
+            copy::object_sets_value(language, measured.len(), &objects.to_string()),
         ),
         (
-            "stored levels".to_string(),
-            format!("{} of {}", dataset.stored_levels(), dataset.level_count()),
+            copy::stored_levels(language).to_string(),
+            copy::ratio_value(language, dataset.stored_levels(), dataset.level_count()),
         ),
     ];
     if series.1 > 1 {
         facts.push((
-            "series".to_string(),
-            format!("{} of {}", series.0 + 1, series.1),
+            copy::series(language).to_string(),
+            copy::ratio_value(language, series.0 + 1, series.1),
         ));
     }
     if scene.calibration_origin() == CalibrationOrigin::Project {
         facts.push((
-            "calibration".to_string(),
-            "the project overrides the voxel size the file records".to_string(),
+            copy::calibration(language).to_string(),
+            copy::calibration_project(language).to_string(),
         ));
     } else if !dataset.pyramid().calibration().recorded() {
         facts.push((
-            "calibration".to_string(),
+            copy::calibration(language).to_string(),
             match dataset.pyramid().calibration() {
-                Calibration::Inferred => "inferred from the plane positions".to_string(),
-                Calibration::Assumed => "assumed to equal the lateral spacing".to_string(),
-                Calibration::Declared => "declared for uncalibrated data".to_string(),
-                Calibration::Uncalibrated => {
-                    "not recorded; measurements stay in voxel units".to_string()
-                }
+                Calibration::Inferred => copy::calibration_inferred(language),
+                Calibration::Assumed => copy::calibration_assumed(language),
+                Calibration::Declared => copy::calibration_declared(language),
+                Calibration::Uncalibrated => copy::calibration_uncalibrated(language),
                 Calibration::Recorded => unreachable!(),
-            },
+            }
+            .to_string(),
         ));
     }
     facts.push((
-        "source fingerprint".to_string(),
+        copy::source_fingerprint(language).to_string(),
         format!(
             "{}…",
             fingerprint.hex().chars().take(16).collect::<String>()
@@ -673,7 +705,7 @@ fn relative(path: &Path) -> String {
 impl Session {
     pub(super) fn export_package(&mut self) {
         self.ask(
-            Inquiry::folder("Export the share package into a folder"),
+            Inquiry::folder(grana_i18n::dialog::export_package(self.language)),
             |session, path| {
                 if let Some(parent) = path {
                     session.package_into(parent);
@@ -783,6 +815,7 @@ impl Session {
             capture: self.capturer.as_ref().map(|factory| factory()),
             view,
             series: (self.series_index, self.series.len()),
+            language: self.language,
         }));
         true
     }

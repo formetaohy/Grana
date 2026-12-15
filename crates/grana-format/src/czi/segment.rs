@@ -56,7 +56,8 @@ pub(crate) fn read(store: &Store, offset: u64, path: &Path) -> Result<Segment, E
 }
 
 fn invalid(path: &Path, offset: u64, what: &str) -> Error {
-    Error::read(
+    crate::error::Error::read(
+        crate::error::Format::Czi,
         path,
         format!("the segment at {offset} declares an invalid {what}"),
     )

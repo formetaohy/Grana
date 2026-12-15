@@ -105,9 +105,10 @@ pub fn dataset_name(path: &Path) -> String {
 }
 
 fn opened(path: &Path) -> Result<(Store, Header), Error> {
-    let store = Store::open(path)?;
+    let store = Store::open(crate::error::Format::Mrc, path)?;
     if store.length() < HEADER_LEN as u64 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Mrc,
             path,
             format!(
                 "the file is {} bytes, shorter than the 1024-byte MRC header",
@@ -122,8 +123,13 @@ fn opened(path: &Path) -> Result<(Store, Header), Error> {
 
 fn scene_of(path: &Path, header: &Header) -> Result<Scene, Error> {
     let (size_z, size_t) = header.sizes();
-    let extent = Extent::checked(header.nx, header.ny, size_z)
-        .ok_or_else(|| Error::metadata(path, "the image extent is outside the supported range"))?;
+    let extent = Extent::checked(header.nx, header.ny, size_z).ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Mrc,
+            path,
+            "the image extent is outside the supported range",
+        )
+    })?;
     let channels = if header.mode == crate::mrc::header::Mode::Rgb8 {
         3
     } else {
@@ -136,14 +142,19 @@ impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
         let (store, header) = opened(path)?;
         if series > 0 {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Mrc,
                 path,
                 format!("the file holds 1 image but image {series} was requested"),
             ));
         }
         let spec = Spec::of(&header, path)?;
         let section = spec.section_bytes(&header).ok_or_else(|| {
-            Error::metadata(path, "the MRC section size overflows the supported range")
+            crate::error::Error::metadata(
+                crate::error::Format::Mrc,
+                path,
+                "the MRC section size overflows the supported range",
+            )
         })?;
         let needed = u64::from(header.nz)
             .checked_mul(section)
@@ -151,7 +162,8 @@ impl Image {
         match needed {
             Some(need) if need <= store.length() => {}
             Some(need) => {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Mrc,
                     path,
                     format!(
                         "the file holds {} bytes but the header describes {need}",
@@ -160,7 +172,8 @@ impl Image {
                 ));
             }
             None => {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Mrc,
                     path,
                     "the MRC data size overflows the supported range",
                 ));
@@ -168,7 +181,11 @@ impl Image {
         }
         let (size_z, size_t) = header.sizes();
         let extent = Extent::checked(header.nx, header.ny, size_z).ok_or_else(|| {
-            Error::metadata(path, "the image extent is outside the supported range")
+            crate::error::Error::metadata(
+                crate::error::Format::Mrc,
+                path,
+                "the image extent is outside the supported range",
+            )
         })?;
         let views: Vec<u32> = (0..spec.samples).collect();
         let size_t = size_t.max(1);
@@ -259,19 +276,22 @@ impl Image {
         z: &Range<u32>,
     ) -> Result<(), Error> {
         if level >= self.pyramid.level_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Mrc,
                 &self.path,
                 "the requested resolution level does not exist",
             ));
         }
         if time >= self.pyramid.frame_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Mrc,
                 &self.path,
                 "the requested frame does not exist",
             ));
         }
         if channel >= self.views.len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Mrc,
                 &self.path,
                 "the requested channel does not exist",
             ));
@@ -284,7 +304,8 @@ impl Image {
             && z.start < z.end
             && z.end <= extent.z();
         if !inside {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Mrc,
                 &self.path,
                 "the region lies outside the image extent",
             ));
@@ -308,18 +329,31 @@ fn pixels(
         ranges[2].end - ranges[2].start,
     ];
     let out_bps = spec.format.bytes();
-    let voxels = grana_volume::voxel_count(dimensions, out_bps)
-        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
-    let total = voxels
-        .checked_mul(out_bps)
-        .ok_or_else(|| Error::region(path, "the requested region exceeds the voxel budget"))?;
+    let voxels = grana_volume::voxel_count(dimensions, out_bps).ok_or_else(|| {
+        crate::error::Error::region(
+            crate::error::Format::Mrc,
+            path,
+            "the requested region exceeds the voxel budget",
+        )
+    })?;
+    let total = voxels.checked_mul(out_bps).ok_or_else(|| {
+        crate::error::Error::region(
+            crate::error::Format::Mrc,
+            path,
+            "the requested region exceeds the voxel budget",
+        )
+    })?;
     let mut out = vec![0u8; total];
     let width = dimensions[0] as usize;
     let height = dimensions[1] as usize;
     let row_bytes = spec.row_bytes(header.nx);
-    let section = spec
-        .section_bytes(header)
-        .ok_or_else(|| Error::read(path, "the MRC section size overflows the supported range"))?;
+    let section = spec.section_bytes(header).ok_or_else(|| {
+        crate::error::Error::read(
+            crate::error::Format::Mrc,
+            path,
+            "the MRC section size overflows the supported range",
+        )
+    })?;
     let (size_z, _) = header.sizes();
     let out_row = width * out_bps;
     let slice_bytes = out_row * height;
@@ -338,12 +372,20 @@ fn pixels(
         let section_index = u64::from(time) * u64::from(size_z) + u64::from(depth);
         let base = header
             .data_offset()
-            .checked_add(
-                section_index
-                    .checked_mul(section)
-                    .ok_or_else(|| Error::read(path, "the MRC section address overflows"))?,
-            )
-            .ok_or_else(|| Error::read(path, "the MRC section address overflows"))?;
+            .checked_add(section_index.checked_mul(section).ok_or_else(|| {
+                crate::error::Error::read(
+                    crate::error::Format::Mrc,
+                    path,
+                    "the MRC section address overflows",
+                )
+            })?)
+            .ok_or_else(|| {
+                crate::error::Error::read(
+                    crate::error::Format::Mrc,
+                    path,
+                    "the MRC section address overflows",
+                )
+            })?;
         for (row_index, line) in ranges[1].clone().enumerate() {
             let row_at = base + u64::from(line) * row_bytes + window_at;
             store.read_into(&mut scratch, row_at)?;

@@ -6,7 +6,6 @@ use grana_interop::utc_now;
 
 use super::Plan;
 use super::Row;
-use super::pipeline::artifacts;
 use super::resume::{self, Evidence};
 
 const ROOT_PARTS: [(&str, &str); 14] = [
@@ -112,31 +111,46 @@ pub(super) fn write(
             None,
         );
         let mut results = vec![output.clone()];
-        let mut files = artifacts(
-            &plan.protocol,
-            &dataset.title(),
-            plan.project,
-            plan.channels,
-        );
-        files.push(super::RESULT.to_string());
-        files.sort();
-        files.dedup();
-        for file in files {
-            let path = plan.output.join(&folder).join(&file);
-            if !path.exists() {
-                continue;
+        let folder_path = plan.output.join(&folder);
+        if let Some(result_record) = resume::read(&folder_path) {
+            for artifact in &result_record.artifacts {
+                let file = &artifact.name;
+                let path = folder_path.join(file);
+                if !path.exists() {
+                    continue;
+                }
+                let id = format!("{relative}/{file}");
+                record.hashed_part(
+                    &id,
+                    file,
+                    media_of(file),
+                    &format!(
+                        "the artifact {file} of {relative} ({})",
+                        coverage("the file")
+                    ),
+                    Some(artifact.bytes),
+                    Some(&artifact.content.hex()),
+                );
+                results.push(id);
             }
-            let digest = fingerprint(&path, &[])?;
-            let id = format!("{relative}/{file}");
-            record.hashed_part(
-                &id,
-                &file,
-                media_of(&file),
-                &format!("the artifact {file} of {relative} ({})", digest.coverage),
-                Some(digest.size),
-                Some(&digest.sha256),
-            );
-            results.push(id);
+            let result = folder_path.join(super::RESULT);
+            if result.exists() {
+                let digest = fingerprint(&result, &[])?;
+                let id = format!("{relative}/{}", super::RESULT);
+                record.hashed_part(
+                    &id,
+                    super::RESULT,
+                    media_of(super::RESULT),
+                    &format!(
+                        "the artifact {} of {relative} ({})",
+                        super::RESULT,
+                        digest.coverage
+                    ),
+                    Some(digest.size),
+                    Some(&digest.sha256),
+                );
+                results.push(id);
+            }
         }
         record.action_on(
             &format!("#analyse-{}", index + 1),

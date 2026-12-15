@@ -140,7 +140,8 @@ pub(crate) fn has_map_id(bytes: &[u8]) -> bool {
 
 impl Header {
     pub(crate) fn parse(bytes: &[u8], path: &Path) -> Result<Self, crate::mrc::Error> {
-        let fault = |detail: String| crate::mrc::Error::metadata(path, detail);
+        let fault =
+            |detail: String| crate::error::Error::metadata(crate::error::Format::Mrc, path, detail);
         if bytes.len() < HEADER_LEN {
             return Err(fault(format!(
                 "the file is {} bytes, shorter than the 1024-byte MRC header",
@@ -151,7 +152,8 @@ impl Header {
         let i = |at: usize| endian.i32(bytes, at);
         let mode_code = i(12);
         let Some(mode) = Mode::from_code(mode_code) else {
-            return Err(crate::mrc::Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Mrc,
                 path,
                 format!("MODE {mode_code} is not an MRC2014 mode"),
             ));

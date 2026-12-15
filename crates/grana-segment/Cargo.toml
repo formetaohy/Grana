@@ -11,6 +11,7 @@ burn = { workspace = true }
 grana-file = { workspace = true }
 grana-gpu = { workspace = true }
 grana-log = { workspace = true }
+grana-volume = { workspace = true }
 grana-sync = { workspace = true }
 burn-cubecl = { workspace = true }
 cubek = { workspace = true }

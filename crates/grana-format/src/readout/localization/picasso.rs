@@ -22,30 +22,44 @@ pub(super) fn has_extension(path: &Path) -> bool {
 }
 
 pub(super) fn open(path: &Path, level: Level, frames: u32) -> Result<(Blocks, Header), Error> {
-    let file = File::open_streaming(path).map_err(|error| Error::table(path, error.to_string()))?;
+    let file = File::open_streaming(path).map_err(|error| {
+        crate::error::Error::table(crate::error::Format::Readout, path, error.to_string())
+    })?;
     let dataset = TABLE
         .iter()
         .find_map(|name| file.dataset(name).ok())
-        .ok_or_else(|| Error::table(path, "the file holds no localization table"))?;
-    let shape = dataset
-        .shape()
-        .map_err(|error| Error::table(path, error.to_string()))?;
+        .ok_or_else(|| {
+            crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                "the file holds no localization table",
+            )
+        })?;
+    let shape = dataset.shape().map_err(|error| {
+        crate::error::Error::table(crate::error::Format::Readout, path, error.to_string())
+    })?;
     let rows = shape.first().copied().unwrap_or(0);
     if rows == 0 {
-        return Err(Error::table(path, "the table holds no localization"));
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            "the table holds no localization",
+        ));
     }
-    let datatype = dataset
-        .datatype()
-        .map_err(|error| Error::table(path, error.to_string()))?;
+    let datatype = dataset.datatype().map_err(|error| {
+        crate::error::Error::table(crate::error::Format::Readout, path, error.to_string())
+    })?;
     let Datatype::Compound { size, members } = datatype else {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             "the localization table carries no named columns",
         ));
     };
     let record = size as usize;
     if record == 0 {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             "the localization table carries empty records",
         ));
@@ -106,9 +120,16 @@ impl Blocks {
         let raw = self
             .dataset
             .read_raw_rows(self.next, count as u64)
-            .map_err(|error| Error::table(&self.path, error.to_string()))?;
+            .map_err(|error| {
+                crate::error::Error::table(
+                    crate::error::Format::Readout,
+                    &self.path,
+                    error.to_string(),
+                )
+            })?;
         if raw.len() < count * self.decoder.record {
-            return Err(Error::table(
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
                 &self.path,
                 "the localization table holds fewer rows than it declares",
             ));
@@ -117,7 +138,8 @@ impl Blocks {
             let at = self.next + index as u64;
             let value = |column: usize| {
                 self.decoder.value(&raw, index, column).ok_or_else(|| {
-                    Error::table(
+                    crate::error::Error::table(
+                        crate::error::Format::Readout,
                         &self.path,
                         format!(
                             "the row {at} carries no readable {}",
@@ -196,15 +218,24 @@ struct Columns {
 
 impl Columns {
     fn new(decoder: &Decoder, path: &Path, frames: u32) -> Result<Self, Error> {
-        let x = decoder
-            .find(&["x"])
-            .ok_or_else(|| Error::table(path, "the table carries no x column"))?;
-        let y = decoder
-            .find(&["y"])
-            .ok_or_else(|| Error::table(path, "the table carries no y column"))?;
+        let x = decoder.find(&["x"]).ok_or_else(|| {
+            crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                "the table carries no x column",
+            )
+        })?;
+        let y = decoder.find(&["y"]).ok_or_else(|| {
+            crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                "the table carries no y column",
+            )
+        })?;
         let frame = decoder.find(&["frame"]);
         if frame.is_none() && frames > 1 {
-            return Err(Error::table(
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
                 path,
                 format!("the table carries no frame column for {frames} frames"),
             ));

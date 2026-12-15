@@ -73,15 +73,11 @@ impl AnnotationTool {
     pub const ALL: [Self; 4] = [Self::Point, Self::Distance, Self::Text, Self::Roi];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
-        let (english, chinese) = match self {
-            Self::Point => ("Point", "点"),
-            Self::Distance => ("Distance", "距离"),
-            Self::Text => ("Text", "文本"),
-            Self::Roi => ("Region", "区域"),
-        };
-        match language {
-            grana_i18n::Language::English => english,
-            grana_i18n::Language::Chinese => chinese,
+        match self {
+            Self::Point => grana_i18n::annotation::point_tool(language),
+            Self::Distance => grana_i18n::annotation::distance_tool(language),
+            Self::Text => grana_i18n::annotation::text_tool(language),
+            Self::Roi => grana_i18n::annotation::region_tool(language),
         }
     }
 
@@ -106,14 +102,10 @@ impl MaskBrushTool {
     pub const ALL: [Self; 3] = [Self::Brush, Self::Erase, Self::Wand];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
-        let (english, chinese) = match self {
-            Self::Brush => ("Brush", "画笔"),
-            Self::Erase => ("Erase", "橡皮擦"),
-            Self::Wand => ("Wand", "魔棒"),
-        };
-        match language {
-            grana_i18n::Language::English => english,
-            grana_i18n::Language::Chinese => chinese,
+        match self {
+            Self::Brush => grana_i18n::annotation::brush_tool(language),
+            Self::Erase => grana_i18n::annotation::erase_tool(language),
+            Self::Wand => grana_i18n::annotation::wand_tool(language),
         }
     }
 
@@ -142,75 +134,11 @@ pub struct MaskBrush {
     pub tolerance: f32,
 }
 
+pub use grana_measure::RelationMetric;
+
 pub(crate) use grana_chart::DistributionStyle;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum RelationMetric {
-    Contact,
-    Distance,
-    Overlap,
-    Center,
-}
-
 pub(crate) use grana_report::Axis as ComparisonAxis;
-
-impl RelationMetric {
-    pub const ALL: [Self; 4] = [Self::Contact, Self::Distance, Self::Overlap, Self::Center];
-
-    pub fn name(self, language: grana_i18n::Language) -> &'static str {
-        let (english, chinese) = match self {
-            Self::Contact => ("Contact", "接触"),
-            Self::Distance => ("Distance", "距离"),
-            Self::Overlap => ("Overlap", "重叠"),
-            Self::Center => ("Centre", "中心"),
-        };
-        match language {
-            grana_i18n::Language::English => english,
-            grana_i18n::Language::Chinese => chinese,
-        }
-    }
-
-    pub fn index(self) -> usize {
-        match self {
-            Self::Contact => 0,
-            Self::Distance => 1,
-            Self::Overlap => 2,
-            Self::Center => 3,
-        }
-    }
-
-    pub fn unit(self, space: grana_volume::Space) -> grana_measure::Unit {
-        match self {
-            Self::Contact => grana_measure::Unit::area(space),
-            Self::Distance | Self::Center => grana_measure::Unit::length(space),
-            Self::Overlap => grana_measure::Unit::Percent,
-        }
-    }
-
-    pub fn decimals(self) -> usize {
-        match self {
-            Self::Contact | Self::Distance | Self::Center => 3,
-            Self::Overlap => 1,
-        }
-    }
-
-    pub fn format(self, value: f32, space: grana_volume::Space) -> String {
-        grana_figure::value(value, self.unit(space), self.decimals() as u8)
-    }
-
-    pub fn value(self, pair: grana_object::RelationPair) -> f32 {
-        match self {
-            Self::Contact => pair.contact(),
-            Self::Distance => pair.distance(),
-            Self::Overlap => 100.0 * pair.inside(),
-            Self::Center => pair.center(),
-        }
-    }
-
-    pub fn near(self) -> bool {
-        self == Self::Distance
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsTab {

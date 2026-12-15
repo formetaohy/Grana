@@ -4,12 +4,78 @@ use std::path::Path;
 use std::sync::Arc;
 
 use grana_format::readout::localization::{self, Localization};
-use grana_object::{IntensityTable, ObjectIdSource, SampleAccumulator, Spot, SpotSet};
-use grana_scene::{Alignment, ObjectFrame};
+use grana_object::{
+    IntensityTable, LocalizationSpec, ObjectIdSource, SampleAccumulator, Spot, SpotSet,
+};
+use grana_scene::{Alignment, ObjectFrame, ObjectSetId, Revision, Scene};
 
+use super::localization_window::LocalizationWindow;
 use crate::channels::Channels;
 use crate::event::Event;
 use grana_i18n::Fault;
+
+pub struct RenderPlan {
+    pub revision: Revision,
+    pub spec: LocalizationSpec,
+    pub window: LocalizationWindow,
+    pub pixel: f32,
+    pub grouped: bool,
+}
+
+pub fn render_plan(scene: &Scene, set: ObjectSetId) -> Result<RenderPlan, Fault> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    if object.kind() != grana_scene::ObjectKind::Spots {
+        return Err(Fault::SuperresSpotSet);
+    }
+    let source = object
+        .localization()
+        .ok_or(Fault::LocalizationTableRender)?;
+    let spec = source.spec().fitted(scene.frame_count());
+    let window = LocalizationWindow::of(object, spec.frames())?;
+    if window.is_empty() {
+        return Err(Fault::LocalizationNoFrames);
+    }
+    let pixel = source.pixel() * 0.001;
+    if !(pixel.is_finite() && pixel > 0.0) {
+        return Err(Fault::LocalizationCamera);
+    }
+    Ok(RenderPlan {
+        revision: object.revision(),
+        spec,
+        window,
+        pixel,
+        grouped: !source.clustered(),
+    })
+}
+
+pub struct ClusterPlan {
+    pub revision: Revision,
+    pub clusters: grana_object::ClusterSpec,
+    pub filter: grana_object::LocalizationFilter,
+    pub window: LocalizationWindow,
+    pub grouped: bool,
+}
+
+pub fn cluster_plan(scene: &Scene, set: ObjectSetId) -> Result<ClusterPlan, Fault> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    if object.kind() != grana_scene::ObjectKind::Spots {
+        return Err(Fault::MoleculeSpotSet);
+    }
+    let source = object
+        .localization()
+        .ok_or(Fault::LocalizationTableCluster)?;
+    let window = LocalizationWindow::of(object, [0, scene.frame_count() - 1])?;
+    if window.is_empty() {
+        return Err(Fault::LocalizationNoFrames);
+    }
+    Ok(ClusterPlan {
+        revision: object.revision(),
+        clusters: source.clusters(),
+        filter: source.spec().filter(),
+        window,
+        grouped: !source.clustered(),
+    })
+}
 
 const TILE: u32 = 64;
 const SAMPLE_LEVEL: usize = 0;

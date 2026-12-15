@@ -188,12 +188,15 @@ impl super::Session {
         let name = scene.dataset.name().to_string();
         let suggested = format!("{}.ome.zarr", crate::slug(&name));
         self.ask(
-            Inquiry::save(
-                "Export the dataset as an OME-Zarr or OME-TIFF archive",
-                suggested,
-            )
-            .filter("OME-Zarr", &["zarr"])
-            .filter("OME-TIFF pyramid", &["tif", "tiff"]),
+            Inquiry::save(grana_i18n::dialog::export_dataset(self.language), suggested)
+                .filter(
+                    grana_i18n::dialog::filter_ome_zarr(self.language),
+                    &["zarr"],
+                )
+                .filter(
+                    grana_i18n::dialog::filter_ome_tiff_pyramid(self.language),
+                    &["tif", "tiff"],
+                ),
             move |session, path| {
                 let Some(path) = path else {
                     return;

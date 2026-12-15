@@ -5,7 +5,7 @@ use grana_measure::{
 };
 
 use crate::comparison::{Comparison, pairs};
-use crate::format::{formatted, scientific};
+
 use crate::quality::Metric;
 
 impl std::hash::Hash for Significance {
@@ -103,19 +103,19 @@ impl Significance {
     }
 
     pub fn p_text(&self) -> String {
-        scientific(self.p())
+        grana_measure::scientific(self.p())
     }
 
     pub fn q_text(&self) -> String {
-        scientific(self.adjusted)
+        grana_measure::scientific(self.adjusted)
     }
 
     pub fn rank_p_text(&self) -> String {
-        scientific(self.rank_p())
+        grana_measure::scientific(self.rank_p())
     }
 
     pub fn rank_q_text(&self) -> String {
-        scientific(self.rank_adjusted)
+        grana_measure::scientific(self.rank_adjusted)
     }
 
     pub fn interval_text(&self) -> Option<String> {
@@ -259,12 +259,12 @@ pub fn table(tests: &[Significance]) -> String {
             &test.test.clusters_a().to_string(),
             &test.test.clusters_b().to_string(),
             &format!("{:.*}", decimals, test.test.mean_a()),
-            &formatted(test.test.deviation_a(), decimals),
+            &grana_measure::optional(test.test.deviation_a(), decimals),
             &format!("{:.*}", decimals, test.test.mean_b()),
-            &formatted(test.test.deviation_b(), decimals),
+            &grana_measure::optional(test.test.deviation_b(), decimals),
             &format!("{:.*}", decimals, test.test.difference()),
-            &formatted(interval.map(|interval| interval.0), decimals),
-            &formatted(interval.map(|interval| interval.1), decimals),
+            &grana_measure::optional(interval.map(|interval| interval.0), decimals),
+            &grana_measure::optional(interval.map(|interval| interval.1), decimals),
             &format!("{:.3}", test.test.t()),
             &format!("{:.2}", test.test.df()),
             &test.p_text(),

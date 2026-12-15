@@ -215,28 +215,59 @@ impl Entry {
     }
 
     fn parse(data: &[u8], offset: usize, path: &Path) -> Result<(Self, usize), Error> {
-        let schema = data
-            .get(offset..offset + 2)
-            .ok_or_else(|| Error::metadata(path, "a directory entry is truncated"))?;
+        let schema = data.get(offset..offset + 2).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a directory entry is truncated",
+            )
+        })?;
         if schema != SCHEMA {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Czi,
                 path,
                 "the CZI directory entry schema is not DV",
             ));
         }
-        let pixel = i32_at(data, offset + 2)
-            .ok_or_else(|| Error::metadata(path, "a directory entry is truncated"))?;
+        let pixel = i32_at(data, offset + 2).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a directory entry is truncated",
+            )
+        })?;
         let position = i64_at(data, offset + 6)
             .filter(|position| *position > 0)
-            .ok_or_else(|| Error::metadata(path, "a directory entry has no file position"))?;
-        let file_part = i32_at(data, offset + 14)
-            .ok_or_else(|| Error::metadata(path, "a directory entry is truncated"))?;
-        let compression = i32_at(data, offset + 18)
-            .ok_or_else(|| Error::metadata(path, "a directory entry is truncated"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Czi,
+                    path,
+                    "a directory entry has no file position",
+                )
+            })?;
+        let file_part = i32_at(data, offset + 14).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a directory entry is truncated",
+            )
+        })?;
+        let compression = i32_at(data, offset + 18).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a directory entry is truncated",
+            )
+        })?;
         let count = i32_at(data, offset + 28)
             .filter(|count| *count > 0 && *count as usize <= AXIS_LIMIT)
-            .ok_or_else(|| Error::metadata(path, "a directory entry has an invalid axis count"))?
-            as usize;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Czi,
+                    path,
+                    "a directory entry has an invalid axis count",
+                )
+            })? as usize;
         let length = ENTRY_HEADER + count * AXIS_LENGTH;
         let mut axes = Vec::with_capacity(count);
         for index in 0..count {
@@ -248,15 +279,19 @@ impl Entry {
         }
         for dimension in [Dimension::X, Dimension::Y] {
             if !axes.iter().any(|axis| axis.dimension == dimension) {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Czi,
                     path,
                     format!("a CZI subblock carries no {} dimension", dimension.label()),
                 ));
             }
         }
-        let pixel = PixelType::parse(pixel).map_err(|detail| Error::unsupported(path, detail))?;
-        let compression =
-            Compression::parse(compression).map_err(|detail| Error::unsupported(path, detail))?;
+        let pixel = PixelType::parse(pixel).map_err(|detail| {
+            crate::error::Error::unsupported(crate::error::Format::Czi, path, detail)
+        })?;
+        let compression = Compression::parse(compression).map_err(|detail| {
+            crate::error::Error::unsupported(crate::error::Format::Czi, path, detail)
+        })?;
         Ok((
             Self {
                 position: position as u64,
@@ -271,19 +306,37 @@ impl Entry {
 }
 
 fn axis(data: &[u8], offset: usize, path: &Path) -> Result<Axis, Error> {
-    let code = data
-        .get(offset)
-        .copied()
-        .ok_or_else(|| Error::metadata(path, "a directory entry axis is truncated"))?;
-    let start = i32_at(data, offset + 4)
-        .ok_or_else(|| Error::metadata(path, "a directory entry axis is truncated"))?;
+    let code = data.get(offset).copied().ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            path,
+            "a directory entry axis is truncated",
+        )
+    })?;
+    let start = i32_at(data, offset + 4).ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            path,
+            "a directory entry axis is truncated",
+        )
+    })?;
     let size = i32_at(data, offset + 8)
         .filter(|size| *size > 0)
-        .ok_or_else(|| Error::metadata(path, "a directory entry axis has an invalid size"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a directory entry axis has an invalid size",
+            )
+        })?;
     let stored = i32_at(data, offset + 16)
         .filter(|stored| *stored >= 0)
         .ok_or_else(|| {
-            Error::metadata(path, "a directory entry axis has an invalid stored size")
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "a directory entry axis has an invalid stored size",
+            )
         })?;
     Ok(Axis {
         dimension: Dimension::parse(code),
@@ -296,7 +349,8 @@ fn axis(data: &[u8], offset: usize, path: &Path) -> Result<Axis, Error> {
 pub(crate) fn read(store: &Store, position: u64, path: &Path) -> Result<Vec<Entry>, Error> {
     let segment = segment::read(store, position, path)?;
     if !segment.is(DIRECTORY_ID) {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             path,
             "the file header does not point at a subblock directory",
         ));
@@ -304,15 +358,27 @@ pub(crate) fn read(store: &Store, position: u64, path: &Path) -> Result<Vec<Entr
     let body = usize::try_from(segment.body())
         .ok()
         .filter(|body| *body >= DIRECTORY_HEADER)
-        .ok_or_else(|| Error::metadata(path, "the subblock directory is truncated"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "the subblock directory is truncated",
+            )
+        })?;
     let data = store.read(segment.data_offset(), body)?;
     let count = i32_at(&data, 0)
         .filter(|count| *count >= 0)
-        .ok_or_else(|| Error::metadata(path, "the subblock directory has an invalid entry count"))?
-        as usize;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Czi,
+                path,
+                "the subblock directory has an invalid entry count",
+            )
+        })? as usize;
     let capacity = (data.len() - DIRECTORY_HEADER) / ENTRY_HEADER;
     if count > capacity {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             path,
             format!(
                 "the subblock directory declares {count} entries but its segment holds {capacity}"
@@ -327,13 +393,18 @@ pub(crate) fn read(store: &Store, position: u64, path: &Path) -> Result<Vec<Entr
         offset += length;
     }
     if offset > data.len() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
             path,
             "the subblock directory runs past its segment",
         ));
     }
     if entries.is_empty() {
-        return Err(Error::metadata(path, "the subblock directory is empty"));
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Czi,
+            path,
+            "the subblock directory is empty",
+        ));
     }
     Ok(entries)
 }

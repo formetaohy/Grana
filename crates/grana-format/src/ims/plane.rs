@@ -133,35 +133,54 @@ fn voxel_format(datatype: &Datatype) -> Option<(VoxelFormat, bool)> {
 impl PlaneDataset {
     pub(crate) fn open(store: &Store, path: &str) -> Result<Self, Error> {
         let file_path = store.path();
-        let dataset = store
-            .h5()
-            .dataset(path)
-            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
-        let shape = dataset
-            .shape()
-            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+        let dataset = store.h5().dataset(path).map_err(|error| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                file_path,
+                format!("{path}: {error}"),
+            )
+        })?;
+        let shape = dataset.shape().map_err(|error| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                file_path,
+                format!("{path}: {error}"),
+            )
+        })?;
         let rank = shape.len();
         let shape: [u64; 3] = match shape.as_slice() {
             [z, y, x] => [*z, *y, *x],
             [y, x] => [1, *y, *x],
             other => {
-                return Err(Error::read(
+                return Err(crate::error::Error::read(
+                    crate::error::Format::Ims,
                     file_path,
                     format!("{path}: shape {other:?}, expected (z, y, x)"),
                 ));
             }
         };
-        let datatype = dataset
-            .datatype()
-            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+        let datatype = dataset.datatype().map_err(|error| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                file_path,
+                format!("{path}: {error}"),
+            )
+        })?;
         let (format, big_endian) = voxel_format(&datatype).ok_or_else(|| {
-            Error::unsupported(file_path, format!("{path}: sample type {datatype}"))
+            crate::error::Error::unsupported(
+                crate::error::Format::Ims,
+                file_path,
+                format!("{path}: sample type {datatype}"),
+            )
         })?;
         let fill = fill_bytes(store, path, &dataset, format, big_endian)?;
-        let storage = match dataset
-            .layout()
-            .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?
-        {
+        let storage = match dataset.layout().map_err(|error| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                file_path,
+                format!("{path}: {error}"),
+            )
+        })? {
             Layout::Contiguous {
                 address: Some(address),
                 ..
@@ -201,7 +220,8 @@ impl PlaneDataset {
         let (width, height) = full;
         let [sz, sy, sx] = self.shape;
         if z >= sz || width > sx || height > sy {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!(
                     "{}: plane z={z} {width}x{height} outside the stored extent {sz}x{sy}x{sx}",
@@ -214,17 +234,27 @@ impl PlaneDataset {
             && rw > 0
             && rh > 0;
         if !inside {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Ims,
                 path,
                 format!("region {rx},{ry},{rw},{rh} is outside the {width} x {height} plane"),
             ));
         }
         let bps = self.format.bytes() as u64;
-        let row = usize::try_from(
-            rw.checked_mul(bps)
-                .ok_or_else(|| Error::read(path, "the requested row overflows"))?,
-        )
-        .map_err(|_| Error::read(path, "the requested row overflows"))?;
+        let row = usize::try_from(rw.checked_mul(bps).ok_or_else(|| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                "the requested row overflows",
+            )
+        })?)
+        .map_err(|_| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                "the requested row overflows",
+            )
+        })?;
         let mut out = vec![0u8; row * rh as usize];
         match &self.storage {
             Storage::Contiguous { address } => {
@@ -255,7 +285,13 @@ impl PlaneDataset {
         let path = store.path();
         let [_, sy, sx] = self.shape;
         let bps = self.format.bytes() as u64;
-        let overflow = || Error::read(path, format!("{}: plane address overflows", self.path));
+        let overflow = || {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("{}: plane address overflows", self.path),
+            )
+        };
         let plane = sy
             .checked_mul(sx)
             .and_then(|cells| cells.checked_mul(bps))
@@ -305,7 +341,8 @@ impl PlaneDataset {
             fill,
         } = &self.storage
         else {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("{}: chunked storage vanished", self.path),
             ));
@@ -313,12 +350,27 @@ impl PlaneDataset {
         fill_region(out, fill);
         let bps = self.format.bytes() as u64;
         let [cz, cy, cx] = *chunk;
-        let chunk_bytes =
-            usize::try_from(chunk_span_bytes(*chunk, bps).ok_or_else(|| {
-                Error::read(path, format!("{}: chunk size overflows", self.path))
-            })?)
-            .map_err(|_| Error::read(path, format!("{}: chunk size overflows", self.path)))?;
-        let overflow = || Error::read(path, format!("{}: chunk address overflows", self.path));
+        let chunk_bytes = usize::try_from(chunk_span_bytes(*chunk, bps).ok_or_else(|| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("{}: chunk size overflows", self.path),
+            )
+        })?)
+        .map_err(|_| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("{}: chunk size overflows", self.path),
+            )
+        })?;
+        let overflow = || {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("{}: chunk address overflows", self.path),
+            )
+        };
         let ry_end = ry.checked_add(rh).ok_or_else(&overflow)?;
         let rx_end = rx.checked_add(rw).ok_or_else(&overflow)?;
         let zi_first = z / cz;
@@ -347,7 +399,8 @@ impl PlaneDataset {
                             let raw = store
                                 .read(chunk_ref.address, chunk_ref.size as usize)
                                 .map_err(|_| {
-                                    Error::read(
+                                    crate::error::Error::read(
+                                        crate::error::Format::Ims,
                                         path,
                                         format!(
                                             "{}: chunk {off:?} lies past the end of the file",
@@ -364,10 +417,15 @@ impl PlaneDataset {
                                 decoder,
                             )
                             .map_err(|detail| {
-                                Error::read(path, format!("{}: chunk {off:?}: {detail}", self.path))
+                                crate::error::Error::read(
+                                    crate::error::Format::Ims,
+                                    path,
+                                    format!("{}: chunk {off:?}: {detail}", self.path),
+                                )
                             })?;
                             if decoded.len() != chunk_bytes {
-                                return Err(Error::read(
+                                return Err(crate::error::Error::read(
+                                    crate::error::Format::Ims,
                                     path,
                                     format!(
                                         "{}: chunk {off:?} decoded to {} bytes, expected {chunk_bytes}",
@@ -418,17 +476,25 @@ impl PlaneDataset {
         let path = store.path();
         let [_, _, sx] = self.shape;
         let bps = self.format.bytes() as u64;
-        let dataset = store
-            .h5()
-            .dataset(&self.path)
-            .map_err(|error| Error::read(path, format!("{}: {error}", self.path)))?;
-        let raw = dataset
-            .read_raw_rows(z, 1)
-            .map_err(|error| Error::read(path, format!("{}: {error}", self.path)))?;
+        let dataset = store.h5().dataset(&self.path).map_err(|error| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("{}: {error}", self.path),
+            )
+        })?;
+        let raw = dataset.read_raw_rows(z, 1).map_err(|error| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("{}: {error}", self.path),
+            )
+        })?;
         let srow = (sx * bps) as usize;
         let row = (rw * bps) as usize;
         if raw.len() < srow * (ry + rh) as usize {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("{}: plane z={z} is short", self.path),
             ));
@@ -497,9 +563,13 @@ fn fill_bytes(
     let size = format.bytes();
     macro_rules! typed {
         ($type:ty) => {{
-            let value: Option<$type> = dataset
-                .fill_value()
-                .map_err(|error| Error::read(file_path, format!("{path}: {error}")))?;
+            let value: Option<$type> = dataset.fill_value().map_err(|error| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    file_path,
+                    format!("{path}: {error}"),
+                )
+            })?;
             match value {
                 Some(value) if big_endian => value.to_be_bytes().to_vec(),
                 Some(value) => value.to_le_bytes().to_vec(),
@@ -553,13 +623,15 @@ fn chunked_storage(
         _ => None,
     };
     let Some(chunk_bytes) = chunk_bytes else {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Ims,
             file_path,
             format!("{path}: chunk size overflows"),
         ));
     };
     if chunk_bytes > MAX_CHUNK_BYTES {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Ims,
             file_path,
             format!("{path}: chunks of {chunk_bytes} bytes exceed the supported size"),
         ));
@@ -590,7 +662,8 @@ fn chunked_storage(
             .zip(chunk)
             .any(|(start, size)| size == 0 || start % size != 0)
         {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 file_path,
                 format!("{path}: chunk offset {offset:?} breaks the chunk grid"),
             ));
@@ -605,7 +678,8 @@ fn chunked_storage(
             .insert((offset[0], offset[1], offset[2]), reference)
             .is_some()
         {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 file_path,
                 format!("{path}: chunk offset {offset:?} is recorded twice"),
             ));
@@ -614,7 +688,8 @@ fn chunked_storage(
     let mut filters = Vec::new();
     for filter in dataset.filter_pipeline() {
         if !codec::supported(filter.id) {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Ims,
                 file_path,
                 format!(
                     "{path}: chunks use the unsupported HDF5 filter {}",

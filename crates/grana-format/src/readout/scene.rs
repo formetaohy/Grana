@@ -88,7 +88,11 @@ pub fn dataset_name(path: &Path) -> String {
 
 pub(crate) fn describe(path: &Path, info: &FileInfo) -> Result<Vec<Scene>, Error> {
     if info.images.is_empty() {
-        return Err(Error::unsupported(path, "the file holds no image"));
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Readout,
+            path,
+            "the file holds no image",
+        ));
     }
     info.images
         .iter()
@@ -99,7 +103,11 @@ pub(crate) fn describe(path: &Path, info: &FileInfo) -> Result<Vec<Scene>, Error
                 positive(path, image.size_z, "depth")?,
             )
             .ok_or_else(|| {
-                Error::unsupported(path, "the image extent is outside the supported range")
+                crate::error::Error::unsupported(
+                    crate::error::Format::Readout,
+                    path,
+                    "the image extent is outside the supported range",
+                )
             })?;
             Ok(Scene::new(
                 extent,
@@ -112,12 +120,18 @@ pub(crate) fn describe(path: &Path, info: &FileInfo) -> Result<Vec<Scene>, Error
 }
 
 pub(crate) fn channel_count(path: &Path, channels: u32, samples: u32) -> Result<usize, Error> {
-    let channels = usize::try_from(channels.max(1))
-        .map_err(|_| Error::unsupported(path, "the image declares too many channels"))?;
+    let channels = usize::try_from(channels.max(1)).map_err(|_| {
+        crate::error::Error::unsupported(
+            crate::error::Format::Readout,
+            path,
+            "the image declares too many channels",
+        )
+    })?;
     match samples {
         1 => Ok(channels),
         RGB_SAMPLES => Ok(channels * RGB_SAMPLES as usize),
-        other => Err(Error::unsupported(
+        other => Err(crate::error::Error::unsupported(
+            crate::error::Format::Readout,
             path,
             format!("the image stores {other} samples per pixel"),
         )),
@@ -126,7 +140,8 @@ pub(crate) fn channel_count(path: &Path, channels: u32, samples: u32) -> Result<
 
 fn positive(path: &Path, value: u32, axis: &str) -> Result<u32, Error> {
     if value == 0 {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Readout,
             path,
             format!("the image declares an empty {axis}"),
         ));

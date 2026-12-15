@@ -55,7 +55,8 @@ fn walk_boxes(store: &Store) -> Result<Vec<BoxRef>, Error> {
             other => (u64::from(other), 8u64),
         };
         if len < header || offset + len > file_len {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!("the JPEG 2000 box at {offset} extends past the end of the file"),
             ));
@@ -69,7 +70,8 @@ fn walk_boxes(store: &Store) -> Result<Vec<BoxRef>, Error> {
         offset += len;
     }
     if offset != file_len {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!(
                 "{bytes} trailing bytes follow the last JPEG 2000 box",
@@ -134,7 +136,13 @@ pub(crate) fn open(store: &Store) -> Result<LegacyParts, Error> {
     let jp2h = boxes
         .iter()
         .find(|held| &held.box_type == b"jp2h")
-        .ok_or_else(|| Error::metadata(path, "the legacy ND2 holds no jp2h box"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "the legacy ND2 holds no jp2h box",
+            )
+        })?;
     let (width, height, components, bits) = image_header(store, jp2h, path)?;
     let mut codestreams = Vec::new();
     let mut xml = Vec::new();
@@ -142,13 +150,15 @@ pub(crate) fn open(store: &Store) -> Result<LegacyParts, Error> {
         Some(entries) => {
             for (box_type, tag, offset) in &entries {
                 let Some(found) = boxes.iter().find(|held| held.offset == *offset) else {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Nd2,
                         path,
                         format!("the box map points to offset {offset} where no box begins"),
                     ));
                 };
                 if &found.box_type != box_type {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Nd2,
                         path,
                         format!(
                             "the box map names '{}' at {offset} but the box is '{}'",
@@ -163,7 +173,11 @@ pub(crate) fn open(store: &Store) -> Result<LegacyParts, Error> {
                         let payload = store.read(
                             found.payload_offset,
                             usize::try_from(found.payload_len).map_err(|_| {
-                                Error::metadata(path, "a metadata box is too large")
+                                crate::error::Error::metadata(
+                                    crate::error::Format::Nd2,
+                                    path,
+                                    "a metadata box is too large",
+                                )
                             })?,
                         )?;
                         xml.push((String::from_utf8_lossy(tag).trim().to_string(), payload));
@@ -180,7 +194,11 @@ pub(crate) fn open(store: &Store) -> Result<LegacyParts, Error> {
                         let payload = store.read(
                             found.payload_offset,
                             usize::try_from(found.payload_len).map_err(|_| {
-                                Error::metadata(path, "a metadata box is too large")
+                                crate::error::Error::metadata(
+                                    crate::error::Format::Nd2,
+                                    path,
+                                    "a metadata box is too large",
+                                )
                             })?,
                         )?;
                         let tag = variant::root_name(&payload)
@@ -194,7 +212,8 @@ pub(crate) fn open(store: &Store) -> Result<LegacyParts, Error> {
         }
     }
     if codestreams.is_empty() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             "the legacy ND2 holds no jp2c codestreams",
         ));
@@ -214,15 +233,17 @@ fn image_header(
     jp2h: &BoxRef,
     path: &std::path::Path,
 ) -> Result<(u32, u32, u32, u8), Error> {
-    let payload_len = usize::try_from(jp2h.payload_len)
-        .map_err(|_| Error::metadata(path, "the jp2h box is too large"))?;
+    let payload_len = usize::try_from(jp2h.payload_len).map_err(|_| {
+        crate::error::Error::metadata(crate::error::Format::Nd2, path, "the jp2h box is too large")
+    })?;
     let payload = store.read(jp2h.payload_offset, payload_len)?;
     let mut offset = 0usize;
     while offset + 8 <= payload.len() {
         let len = be_u32(&payload, offset) as usize;
         let box_type = &payload[offset + 4..offset + 8];
         if len < 8 || offset + len > payload.len() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 "the jp2h box holds a truncated sub-box",
             ));
@@ -230,7 +251,11 @@ fn image_header(
         if box_type == b"ihdr" {
             let body = &payload[offset + 8..offset + len];
             if body.len() < 11 {
-                return Err(Error::metadata(path, "the ihdr box is truncated"));
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
+                    path,
+                    "the ihdr box is truncated",
+                ));
             }
             let height = be_u32(body, 0);
             let width = be_u32(body, 4);
@@ -241,5 +266,9 @@ fn image_header(
         }
         offset += len;
     }
-    Err(Error::metadata(path, "the jp2h box holds no ihdr"))
+    Err(crate::error::Error::metadata(
+        crate::error::Format::Nd2,
+        path,
+        "the jp2h box holds no ihdr",
+    ))
 }

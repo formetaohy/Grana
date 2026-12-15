@@ -28,7 +28,8 @@ pub(crate) fn layout(
     steps_m: Option<(f64, f64)>,
     scan: Option<&TileScan>,
 ) -> Result<Layout, Error> {
-    let fault = |detail: String| Error::metadata(path, detail);
+    let fault =
+        |detail: String| crate::error::Error::metadata(crate::error::Format::Lif, path, detail);
     let Some(scan) = scan else {
         return Err(fault(format!(
             "image '{name}' declares {tile_count} mosaic tiles but carries no tile scan"

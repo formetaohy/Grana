@@ -45,14 +45,19 @@ struct Entry {
 
 pub(crate) fn header(store: &Store, path: &Path) -> Result<Header, Error> {
     if store.length() < 8 {
-        return Err(Error::open(path, "the file is shorter than a TIFF header"));
+        return Err(crate::error::Error::open(
+            crate::error::Format::Tiff,
+            path,
+            "the file is shorter than a TIFF header",
+        ));
     }
     let start = store.read(0, 8)?;
     let big_endian = match &start[..2] {
         b"II" => false,
         b"MM" => true,
         _ => {
-            return Err(Error::open(
+            return Err(crate::error::Error::open(
+                crate::error::Format::Tiff,
                 path,
                 "the file does not carry a TIFF byte order mark",
             ));
@@ -68,7 +73,8 @@ pub(crate) fn header(store: &Store, path: &Path) -> Result<Header, Error> {
         43 => {
             let sizes = store.read(4, 4)?;
             if u16_at(&sizes[0..2], big_endian) != 8 || u16_at(&sizes[2..4], big_endian) != 0 {
-                return Err(Error::open(
+                return Err(crate::error::Error::open(
+                    crate::error::Format::Tiff,
                     path,
                     "the BigTIFF header declares an unsupported offset size",
                 ));
@@ -80,7 +86,8 @@ pub(crate) fn header(store: &Store, path: &Path) -> Result<Header, Error> {
                 first: u64_at(&first, big_endian),
             })
         }
-        _ => Err(Error::open(
+        _ => Err(crate::error::Error::open(
+            crate::error::Format::Tiff,
             path,
             "the file does not carry a TIFF version number",
         )),
@@ -94,19 +101,33 @@ impl Directory {
         let mut offset = header.first;
         while offset != 0 {
             if !seen.insert(offset) {
-                return Err(Error::open(path, "the TIFF directories form a cycle"));
+                return Err(crate::error::Error::open(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF directories form a cycle",
+                ));
             }
             let count = entry_count(store, header, offset, path)?;
             let next = offset
                 .checked_add(header.count_size() as u64)
                 .and_then(|start| start.checked_add(count * header.entry_size() as u64))
-                .ok_or_else(|| Error::open(path, "the TIFF directory offset overflows"))?;
+                .ok_or_else(|| {
+                    crate::error::Error::open(
+                        crate::error::Format::Tiff,
+                        path,
+                        "the TIFF directory offset overflows",
+                    )
+                })?;
             let raw = store.read(next, header.next_size())?;
             offsets.push(offset);
             offset = header.offset_at(&raw);
         }
         if offsets.is_empty() {
-            return Err(Error::unsupported(path, "the file holds no TIFF page"));
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
+                path,
+                "the file holds no TIFF page",
+            ));
         }
         Ok(offsets)
     }
@@ -120,7 +141,13 @@ impl Directory {
         let count = entry_count(store, header, offset, path)?;
         let body_offset = offset
             .checked_add(header.count_size() as u64)
-            .ok_or_else(|| Error::open(path, "the TIFF directory offset overflows"))?;
+            .ok_or_else(|| {
+                crate::error::Error::open(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF directory offset overflows",
+                )
+            })?;
         let entry_size = header.entry_size();
         let body = store.read(body_offset, count as usize * entry_size)?;
         let mut entries = Vec::with_capacity(count as usize);
@@ -164,7 +191,8 @@ impl Directory {
 
     fn scalar(&self, tag: u16, path: &Path) -> Result<(), Error> {
         match self.entry(tag) {
-            Some(entry) if entry.count != 1 => Err(Error::metadata(
+            Some(entry) if entry.count != 1 => Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "the TIFF tag {tag} holds {} values instead of one",
@@ -181,7 +209,11 @@ impl Directory {
         };
         let data = self.data(store, entry, path)?;
         let size = width(entry.kind).ok_or_else(|| {
-            Error::unsupported(path, format!("the TIFF tag {tag} carries an unknown type"))
+            crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
+                path,
+                format!("the TIFF tag {tag} carries an unknown type"),
+            )
         })?;
         let mut values = Vec::with_capacity(entry.count as usize);
         for index in 0..entry.count as usize {
@@ -196,7 +228,8 @@ impl Directory {
                 KIND_LONG8 | KIND_IFD8 => u64_at(raw, self.big_endian),
                 KIND_SLONG8 => i64_at(raw, self.big_endian) as u64,
                 _ => {
-                    return Err(Error::unsupported(
+                    return Err(crate::error::Error::unsupported(
+                        crate::error::Format::Tiff,
                         path,
                         format!("the TIFF tag {tag} does not hold integers"),
                     ));
@@ -217,7 +250,8 @@ impl Directory {
             return Ok(None);
         };
         if entry.kind != KIND_ASCII && entry.kind != KIND_BYTE && entry.kind != KIND_UNDEFINED {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 format!("the TIFF tag {tag} is not an ASCII string"),
             ));
@@ -254,7 +288,8 @@ impl Directory {
             return Ok(Vec::new());
         };
         if entry.kind != KIND_RATIONAL && entry.kind != KIND_SRATIONAL {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 format!("the TIFF tag {tag} is not a rational number"),
             ));
@@ -272,7 +307,8 @@ impl Directory {
                 (f64::from(numerator), f64::from(denominator))
             };
             if denominator == 0.0 {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     path,
                     format!("the TIFF tag {tag} divides by zero"),
                 ));
@@ -302,13 +338,15 @@ impl Directory {
         let size = width(entry.kind)
             .and_then(|width| width.checked_mul(entry.count as usize))
             .ok_or_else(|| {
-                Error::unsupported(
+                crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
                     path,
                     format!("the TIFF tag {} carries an unknown type", entry.tag),
                 )
             })?;
         if size as u64 > DATA_LIMIT {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 format!("the TIFF tag {} is too large", entry.tag),
             ));
@@ -356,7 +394,8 @@ fn entry_count(store: &Store, header: &Header, offset: u64, path: &Path) -> Resu
         u64::from(u16_at(&raw, header.big_endian))
     };
     if count == 0 || count > ENTRY_LIMIT {
-        return Err(Error::open(
+        return Err(crate::error::Error::open(
+            crate::error::Format::Tiff,
             path,
             format!("the TIFF directory holds {count} entries"),
         ));

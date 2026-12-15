@@ -228,16 +228,7 @@ fn inside(position: &[f32; 3], upper: [f32; 3]) -> bool {
 
 fn gaussian(values: &[f32], shape: [usize; 3]) -> Vec<f32> {
     let radius = ((3.0 * SIGMA).ceil() as usize).max(1);
-    let mut kernel = vec![0f64; radius + 1];
-    for (offset, value) in kernel.iter_mut().enumerate() {
-        let position = offset as f64;
-        *value = (-position * position / (2.0 * SIGMA * SIGMA)).exp();
-    }
-    let sum = kernel[0] + 2.0 * kernel[1..].iter().sum::<f64>();
-    let kernel = kernel
-        .iter()
-        .map(|value| (*value / sum) as f32)
-        .collect::<Vec<_>>();
+    let kernel = grana_volume::gaussian_half(SIGMA as f32, radius);
     let mut current = values.to_vec();
     if shape[2] > 1 {
         current = convolve_axis(&current, shape, 2, &kernel);

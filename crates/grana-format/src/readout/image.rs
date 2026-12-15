@@ -41,7 +41,8 @@ impl Image {
         let document = open::open(path)?;
         let scenes = scene::describe(path, &document.info)?;
         let image = document.info.images.get(series).ok_or_else(|| {
-            Error::unsupported(
+            crate::error::Error::unsupported(
+                crate::error::Format::Readout,
                 path,
                 format!(
                     "the file holds {} images but image {series} was requested",
@@ -52,7 +53,11 @@ impl Image {
         let scene = &scenes[series];
         let samples = image.samples_per_pixel.max(1);
         let format = format_of(image.pixel_type).ok_or_else(|| {
-            Error::unsupported(path, "the image stores a sample type grana cannot read")
+            crate::error::Error::unsupported(
+                crate::error::Format::Readout,
+                path,
+                "the image stores a sample type grana cannot read",
+            )
         })?;
         let views = views(image, format);
         let (unit, calibration) = spacing(path, image)?;
@@ -121,20 +126,29 @@ impl Image {
     ) -> Result<VoxelData, Error> {
         let extent = self.extent(level)?;
         if time >= self.frames {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Readout,
                 &self.path,
                 "the requested frame lies outside the image",
             ));
         }
         let view = *self.views.get(channel).ok_or_else(|| {
-            Error::region(&self.path, "the requested channel lies outside the image")
+            crate::error::Error::region(
+                crate::error::Format::Readout,
+                &self.path,
+                "the requested channel lies outside the image",
+            )
         })?;
         let ranges = [x, y, z];
         self.clamp(&ranges, extent)?;
         let dimensions = std::array::from_fn(|axis| ranges[axis].end - ranges[axis].start);
         let count =
             grana_volume::voxel_count(dimensions, view.format.bytes()).ok_or_else(|| {
-                Error::region(&self.path, "the requested region exceeds the voxel budget")
+                crate::error::Error::region(
+                    crate::error::Format::Readout,
+                    &self.path,
+                    "the requested region exceeds the voxel budget",
+                )
             })?;
         let mut data = VoxelData::filled(NoData::zero(view.format), count);
         match &mut data {
@@ -200,7 +214,7 @@ impl Image {
             .get(level)
             .map(|level| level.extent())
             .ok_or_else(|| {
-                Error::unsupported(
+                crate::error::Error::unsupported(crate::error::Format::Readout,
                     &self.path,
                     format!(
                         "the microscope image stores {} resolution levels but level {level} was requested",
@@ -213,10 +227,15 @@ impl Image {
     fn clamp(&self, ranges: &[Range<u32>; 3], extent: Extent) -> Result<(), Error> {
         let [x, y, z] = ranges;
         if x.end <= x.start || y.end <= y.start || z.end <= z.start {
-            return Err(Error::region(&self.path, "a requested region is empty"));
+            return Err(crate::error::Error::region(
+                crate::error::Format::Readout,
+                &self.path,
+                "a requested region is empty",
+            ));
         }
         if x.end > extent.x() || y.end > extent.y() || z.end > extent.z() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Readout,
                 &self.path,
                 "the requested region leaves the image",
             ));
@@ -257,22 +276,34 @@ impl Image {
                     key.level,
                     window,
                 )
-                .map_err(|error| Error::read(&self.path, error.to_string()))
+                .map_err(|error| {
+                    crate::error::Error::read(
+                        crate::error::Format::Readout,
+                        &self.path,
+                        error.to_string(),
+                    )
+                })
         })?;
         if plane.pixel_type != self.pixel || plane.samples_per_pixel != self.samples {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 &self.path,
                 "a region disagrees with the declared sample type",
             ));
         }
         if plane.width != window.width || plane.height != window.height {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 &self.path,
                 "a region disagrees with the requested extent",
             ));
         }
         if plane.data.len() != plane.expected_len() {
-            return Err(Error::read(&self.path, "a region holds an unexpected size"));
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
+                &self.path,
+                "a region holds an unexpected size",
+            ));
         }
         Ok(plane)
     }
@@ -304,22 +335,34 @@ impl Image {
                     },
                     key.level,
                 )
-                .map_err(|error| Error::read(&self.path, error.to_string()))
+                .map_err(|error| {
+                    crate::error::Error::read(
+                        crate::error::Format::Readout,
+                        &self.path,
+                        error.to_string(),
+                    )
+                })
         })?;
         if plane.pixel_type != self.pixel || plane.samples_per_pixel != self.samples {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 &self.path,
                 "a plane disagrees with the declared sample type",
             ));
         }
         if plane.width != extent.x() || plane.height != extent.y() {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
                 &self.path,
                 "a plane disagrees with the declared extent",
             ));
         }
         if plane.data.len() != plane.expected_len() {
-            return Err(Error::read(&self.path, "a plane holds an unexpected size"));
+            return Err(crate::error::Error::read(
+                crate::error::Format::Readout,
+                &self.path,
+                "a plane holds an unexpected size",
+            ));
         }
         Ok(plane)
     }
@@ -327,7 +370,11 @@ impl Image {
 
 fn levels(path: &Path, image: &ImageInfo, unit: Spacing) -> Result<Vec<Level>, Error> {
     let base = Extent::checked(image.size_x, image.size_y, image.size_z).ok_or_else(|| {
-        Error::unsupported(path, "the image extent is outside the supported range")
+        crate::error::Error::unsupported(
+            crate::error::Format::Readout,
+            path,
+            "the image extent is outside the supported range",
+        )
     })?;
     region::levels_of(image)
         .iter()
@@ -349,13 +396,15 @@ fn levels(path: &Path, image: &ImageInfo, unit: Spacing) -> Result<Vec<Level>, E
 fn level_extent(path: &Path, level: &ResolutionLevel, base: Extent) -> Result<Extent, Error> {
     let size = [level.size_x, level.size_y, level.size_z.unwrap_or(base.z())];
     if size.contains(&0) {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Readout,
             path,
             format!("resolution level {} declares an empty extent", level.level),
         ));
     }
     Extent::checked(size[0], size[1], size[2]).ok_or_else(|| {
-        Error::unsupported(
+        crate::error::Error::unsupported(
+            crate::error::Format::Readout,
             path,
             format!(
                 "resolution level {} declares an extent outside the supported range",
@@ -433,7 +482,8 @@ fn spacing(path: &Path, image: &ImageInfo) -> Result<(Spacing, Calibration), Err
                 if value.is_finite() && value > 0.0 && scaled.is_finite() && scaled > 0.0 {
                     Ok(Some(scaled))
                 } else {
-                    Err(Error::unsupported(
+                    Err(crate::error::Error::unsupported(
+                        crate::error::Format::Readout,
                         path,
                         format!("the image declares an invalid physical size on its {name} axis"),
                     ))
@@ -443,7 +493,8 @@ fn spacing(path: &Path, image: &ImageInfo) -> Result<(Spacing, Calibration), Err
     };
     let Some(x) = axis(image.physical_size.x, "x")? else {
         if image.physical_size.y.is_some() || image.physical_size.z.is_some() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Readout,
                 path,
                 "the image declares physical sizes on some axes but not on x",
             ));
@@ -470,7 +521,8 @@ fn interval(path: &Path, image: &ImageInfo) -> Result<f32, Error> {
             if value.is_finite() && value > 0.0 && scaled.is_finite() && scaled > 0.0 {
                 Ok(scaled)
             } else {
-                Err(Error::unsupported(
+                Err(crate::error::Error::unsupported(
+                    crate::error::Format::Readout,
                     path,
                     "the image declares an invalid time increment",
                 ))
@@ -480,7 +532,9 @@ fn interval(path: &Path, image: &ImageInfo) -> Result<f32, Error> {
 }
 
 fn source_identity(path: &Path, index: u32) -> Result<u64, Error> {
-    let metadata = std::fs::metadata(path).map_err(|error| Error::read(path, error.to_string()))?;
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        crate::error::Error::read(crate::error::Format::Readout, path, error.to_string())
+    })?;
     let hash = grana_file::identity(path, &metadata);
     Ok(grana_file::mix(hash, u64::from(index)))
 }

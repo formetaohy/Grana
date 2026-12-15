@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use grana_sync::Mutex;
 
-use crate::tiff::Error;
+use crate::error::{Error, Format};
 
 const HANDLE_LIMIT: usize = 64;
 
@@ -35,8 +35,9 @@ impl Handles {
                 return Ok(file);
             }
         }
-        let file =
-            Arc::new(File::open(path).map_err(|error| Error::open(path, error.to_string()))?);
+        let file = Arc::new(
+            File::open(path).map_err(|error| Error::open(Format::Tiff, path, error.to_string()))?,
+        );
         let mut open = self.open.lock_or_reset(|held| held.clear());
         open.push((path.to_path_buf(), Arc::clone(&file)));
         while open.len() > self.limit {
@@ -59,8 +60,8 @@ impl Store {
     }
 
     pub(crate) fn open_with(path: &Path, handles: Arc<Handles>) -> Result<Self, Error> {
-        let metadata =
-            std::fs::metadata(path).map_err(|error| Error::open(path, error.to_string()))?;
+        let metadata = std::fs::metadata(path)
+            .map_err(|error| Error::open(Format::Tiff, path, error.to_string()))?;
         Ok(Self {
             path: path.to_path_buf(),
             length: metadata.len(),
@@ -89,46 +90,12 @@ impl Store {
     }
 
     fn range(&self, offset: u64, length: u64) -> Result<(), Error> {
-        let inside = offset
-            .checked_add(length)
-            .is_some_and(|end| end <= self.length);
-        if inside {
-            return Ok(());
-        }
-        Err(Error::read(
-            &self.path,
-            "the requested range lies outside the file",
-        ))
+        crate::file::range(Format::Tiff, &self.path, self.length, offset, length)
     }
 
     pub(crate) fn read_into(&self, buffer: &mut [u8], offset: u64) -> Result<(), Error> {
         self.range(offset, buffer.len() as u64)?;
         let file = self.handles.acquire(&self.path)?;
-        let mut read = 0;
-        while read < buffer.len() {
-            let offset = offset + read as u64;
-            let count = read_at(&file, &mut buffer[read..], offset)
-                .map_err(|error| Error::read(&self.path, error.to_string()))?;
-            if count == 0 {
-                return Err(Error::read(
-                    &self.path,
-                    "the file ended before the requested range",
-                ));
-            }
-            read += count;
-        }
-        Ok(())
+        crate::file::read_into(Format::Tiff, &self.path, &file, buffer, offset)
     }
-}
-
-#[cfg(windows)]
-fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
-    use std::os::windows::fs::FileExt;
-    file.seek_read(buffer, offset)
-}
-
-#[cfg(unix)]
-fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
-    use std::os::unix::fs::FileExt;
-    file.read_at(buffer, offset)
 }

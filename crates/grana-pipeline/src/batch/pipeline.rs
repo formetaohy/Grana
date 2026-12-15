@@ -21,7 +21,6 @@ use grana_i18n::stage::Stage;
 use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
 use crate::channels::Channels;
 use crate::event::Event as RunEvent;
-use crate::label::Labeling;
 use crate::mesh::{self, Export as MeshExport};
 use crate::run;
 use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, Step, ViewSpec};
@@ -86,7 +85,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
     let name = dataset.title();
-    let mut artifacts = artifacts(task.protocol, &name, task.project, task.channels);
     let mut scene = Scene::new(dataset_of(reader.format(), &name, reader.pyramid()));
     let infos = task
         .protocol
@@ -289,7 +287,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 export.push(time, frame);
             }
             write(&folder.join(&file), &export.text())?;
-            artifacts.push(file);
         }
     }
     let mut pages = Vec::new();
@@ -305,7 +302,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         let table = crate::points::table(&scene, &channels)?;
         let rows = (0..table.rows() as u32).collect::<Vec<_>>();
         stream(&folder.join("points-objects.csv"), &table, &rows)?;
-        artifacts.push("points-objects.csv".to_string());
     }
     if scene
         .annotations
@@ -327,7 +323,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             index: task.index,
             label: Stage::Sholl(reader.name().to_string()),
         });
-        pages.extend(sholl::write(&scene, folder, language(), &mut artifacts)?);
+        pages.extend(sholl::write(&scene, folder, language())?);
     }
     if task.protocol.coloc().is_some() {
         let channels = scene
@@ -353,7 +349,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 &folder.join(format!("{stem}.csv")),
                 &result.series().csv(result.thresholds()),
             )?;
-            artifacts.push(format!("{stem}.csv"));
             let page = colocalization(
                 result,
                 &channels[pair.a()],
@@ -363,7 +358,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 language(),
             );
             grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
-            artifacts.push(format!("{stem}.svg"));
             pages.push(page);
         }
     }
@@ -387,8 +381,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     };
                     let path = folder.join(&file);
                     match mesh::write(&scene, sets[index], time, *format, &path)? {
-                        MeshExport::Written => artifacts.push(file),
-                        MeshExport::Empty => {}
+                        MeshExport::Written | MeshExport::Empty => {}
                     }
                 }
             }
@@ -529,11 +522,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 detail: error.to_string(),
             })?;
     }
-    let mut entries = Vec::with_capacity(artifacts.len() + 1);
-    for name in &artifacts {
-        entries.push(artifact_of(folder, name, task.cancel)?);
-    }
-    entries.push(artifact_of(folder, super::PAGES, task.cancel)?);
+    let entries = dataset_artifacts(folder, task.cancel)?;
     let record = toml::to_string(&Record {
         protocol: task.digest,
         build: build(),
@@ -906,32 +895,18 @@ impl Run<'_, '_> {
         self.scene
             .set_localization_projected(id, molecules.projected());
         if molecules.clustered() {
-            self.cluster(id, molecules.clusters())?;
+            self.cluster(id)?;
         }
-        self.superres(id, molecules)
+        self.superres(id)
     }
 
-    fn superres(
-        &mut self,
-        id: ObjectSetId,
-        molecules: &grana_protocol::MoleculesSpec,
-    ) -> Result<(), Fault> {
-        let spec = molecules.localization().fitted(self.scene.frame_count());
+    fn superres(&mut self, id: ObjectSetId) -> Result<(), Fault> {
+        let plan = run::render_plan(&self.scene, id)?;
         let Some(object) = self.scene.objects.get(id) else {
             return Err(Fault::SetLeft);
         };
-        let Some(source) = object.localization() else {
-            return Err(Fault::NoLocalizationTable {
-                name: object.name().to_string(),
-            });
-        };
         let name = object.name().to_string();
         let key = object.key().as_str().to_string();
-        let window = run::LocalizationWindow::of(object, spec.frames())?;
-        if window.is_empty() {
-            return Err(Fault::LocalizationNoFrames);
-        }
-        let pixel = source.pixel() * 0.001;
         let tint = object.color();
         let opacity = object.opacity();
         let path = self.folder.join(format!("{key}-superres.ome.tif"));
@@ -940,9 +915,9 @@ impl Run<'_, '_> {
             label: Stage::SuperResolutionRender(name.to_string()),
         });
         let request = run::LocalizationImageRequest::new(
-            window.clone(),
-            spec,
-            pixel,
+            plan.window,
+            plan.spec,
+            plan.pixel,
             self.scene.dataset.pyramid().calibration(),
             &name,
             0,
@@ -1021,27 +996,10 @@ impl Run<'_, '_> {
         })
     }
 
-    fn cluster(&mut self, id: ObjectSetId, spec: grana_object::ClusterSpec) -> Result<(), Fault> {
+    fn cluster(&mut self, id: ObjectSetId) -> Result<(), Fault> {
         let task = self.task;
         let name = self.name(id);
-        let Some(object) = self.scene.objects.get(id) else {
-            return Err(Fault::LeftScene {
-                name: name.to_string(),
-            });
-        };
-        let grouped = object
-            .localization()
-            .is_none_or(|source| !source.clustered());
-        let filter = object
-            .localization()
-            .map_or(grana_object::LocalizationFilter::NONE, |source| {
-                source.spec().filter()
-            });
-        let revision = object.revision();
-        let window = run::LocalizationWindow::of(object, [0, self.scene.frame_count() - 1])?;
-        if window.is_empty() {
-            return Err(Fault::LocalizationNoFrames);
-        }
+        let plan = run::cluster_plan(&self.scene, id)?;
         let _ = task.events.send(Event::Step {
             index: task.index,
             label: Stage::Clustering(name.to_string()),
@@ -1063,7 +1021,12 @@ impl Run<'_, '_> {
         };
         crate::run::localization_cluster(
             crate::run::LocalizationClusterRequest::new(
-                id, revision, window, spec, filter, grouped,
+                id,
+                plan.revision,
+                plan.window,
+                plan.clusters,
+                plan.filter,
+                plan.grouped,
             ),
             task.cancel,
             &mut sink,
@@ -1350,63 +1313,21 @@ impl Run<'_, '_> {
             index: task.index,
             label: Stage::LabelImage(name.to_string()),
         });
-        if self.scene.dataset.origin() != grana_scene::Origin::Zarr {
-            return Err(Fault::LabelLocal);
-        }
-        let frames = (0..self.scene.frame_count())
-            .filter(|time| object.frame_stamp(*time).is_some())
-            .collect::<Vec<_>>();
-        let labels = frames
-            .iter()
-            .map(|time| object.object_count(*time))
-            .max()
-            .unwrap_or(0);
-        if labels == 0 {
-            return Err(Fault::LabelObjects { name });
-        }
-        if labels > u32::MAX as usize {
-            return Err(Fault::LabelAddress { limit: u32::MAX });
-        }
-        let shapes = object.source();
-        let levels =
-            self.scene.dataset.pyramid().levels()[..self.scene.dataset.stored_levels()].to_vec();
-        if levels.is_empty() {
-            return Err(Fault::NoStoredLevel);
-        }
-        let labeling = Labeling::new(shapes, labels, levels, name.clone());
-        let properties = labeling.properties();
-        let cancel = task.cancel;
-        let fill =
-            |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
-                if cancel.cancelled() {
-                    return Err(Fault::Cancelled.to_string());
-                }
-                labeling
-                    .fill(level, time, origin, extent, data)
-                    .map_err(|fault| fault.to_string())
-            };
+        let job = crate::label::prepare(
+            &self.scene,
+            set,
+            Some(dataset.path().to_path_buf()),
+            dataset.group(),
+        )?;
         let events = task.events;
         let index = task.index;
         let mut progress = move |done: usize, total: usize| {
             let _ = events.send(Event::Progress { index, done, total });
         };
-        let group = grana_format::zarr::group_path(Path::new(dataset.group()));
-        let written = grana_format::zarr::write_group_labels(
-            dataset.path(),
-            &group,
-            grana_format::zarr::LabelSpec {
-                name: &slug(&name),
-                frames: &frames,
-                labels,
-                color: object.color(),
-                opacity: object.opacity(),
-                properties: &properties,
-                fill: &fill,
-                cancel,
-                progress: &mut progress,
-            },
-        )
-        .map_err(|error| Fault::external(error.to_string()))?;
+        let written = job.write(task.cancel, &mut progress)?;
+        if task.cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
         self.scene.set_label_export(
             set,
             Some(grana_scene::LabelExport::new(
@@ -1710,49 +1631,31 @@ pub(super) fn capture_files(
         .collect()
 }
 
-pub(super) fn artifacts(
-    protocol: &Protocol,
-    name: &str,
-    project: bool,
-    channels: bool,
-) -> Vec<String> {
-    let mut artifacts = protocol
-        .sets()
+fn dataset_artifacts(
+    folder: &Path,
+    cancel: &grana_exec::Cancel,
+) -> Result<Vec<super::resume::Artifact>, Fault> {
+    let read = std::fs::read_dir(folder).map_err(|error| Fault::Read {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    let mut names = Vec::new();
+    for entry in read {
+        let entry = entry.map_err(|error| Fault::Read {
+            path: folder.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == super::RESULT || name == super::manifest::CORRECTION {
+            continue;
+        }
+        names.push(name);
+    }
+    names.sort();
+    names
         .iter()
-        .flat_map(|set| vec![format!("{}-{}.csv", set.key(), set.group().key())])
-        .collect::<Vec<_>>();
-    for set in protocol.sets() {
-        if set.source().molecules().is_some() {
-            artifacts.push(format!("{}-superres.ome.tif", set.key()));
-        }
-    }
-    if protocol.composition().is_some() {
-        artifacts.push(grana_protocol::CompositionSpec::FILE.to_string());
-    }
-    for (index, annotation) in protocol.annotations().iter().enumerate() {
-        if annotation.profile().is_some() {
-            let stem = format!("profile-{index:02}-{}", slug(annotation.name()));
-            artifacts.push(format!("{stem}.csv"));
-            artifacts.push(format!("{stem}.svg"));
-        }
-    }
-    if channels {
-        artifacts.push(format!("{}.ome.zarr", slug(name)));
-    }
-    if let Some(snapshot) = protocol.snapshot() {
-        artifacts.extend(capture_files(protocol, "snapshot", Some("png")));
-        if snapshot.movies() {
-            let format = grana_video::Format::of(snapshot.transparent());
-            artifacts.extend(capture_files(protocol, "movie", Some(format.extension())));
-        }
-        if snapshot.sequences() {
-            artifacts.extend(capture_files(protocol, "sequence", None));
-        }
-    }
-    if project {
-        artifacts.push(format!("{}.grana", slug(name)));
-    }
-    artifacts
+        .map(|name| artifact_of(folder, name, cancel))
+        .collect()
 }
 
 fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset {

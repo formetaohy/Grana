@@ -542,8 +542,10 @@ impl Session {
 
     pub(super) fn load_protocol(&mut self) {
         self.ask(
-            Inquiry::choose("Open an analysis protocol")
-                .filter("grana protocol", &[grana_protocol::Protocol::EXTENSION]),
+            Inquiry::choose(grana_i18n::dialog::open_protocol(self.language)).filter(
+                grana_i18n::dialog::filter_protocol(self.language),
+                &[grana_protocol::Protocol::EXTENSION],
+            ),
             |session, path| {
                 if let Some(path) = path {
                     session.read_protocol(path);
@@ -575,8 +577,10 @@ impl Session {
             grana_protocol::Protocol::EXTENSION
         );
         self.ask(
-            Inquiry::save("Save the analysis protocol", suggested)
-                .filter("grana protocol", &[grana_protocol::Protocol::EXTENSION]),
+            Inquiry::save(grana_i18n::dialog::save_protocol(self.language), suggested).filter(
+                grana_i18n::dialog::filter_protocol(self.language),
+                &[grana_protocol::Protocol::EXTENSION],
+            ),
             |session, path| {
                 if let Some(path) = path {
                     session.write_protocol(path);

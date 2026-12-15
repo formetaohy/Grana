@@ -12,6 +12,7 @@ grana-i18n = { workspace = true }
 grana-measure = { workspace = true }
 grana-profile = { workspace = true }
 grana-ui = { workspace = true }
+grana-volume = { workspace = true }
 
 [lints]
 workspace = true

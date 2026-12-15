@@ -52,7 +52,8 @@ impl Layout {
             let per_plane = (width.div_ceil(tile_width) as usize)
                 .checked_mul(height.div_ceil(tile_length) as usize)
                 .ok_or_else(|| {
-                    Error::metadata(
+                    crate::error::Error::metadata(
+                        crate::error::Format::Tiff,
                         path,
                         "the TIFF tile grid exceeds the addressable tile count",
                     )
@@ -220,12 +221,22 @@ impl Layout {
 }
 
 fn block_dimension(value: Option<u64>, path: &Path, tag: u16) -> Result<u32, Error> {
-    u32::try_from(
-        value.ok_or_else(|| Error::unsupported(path, format!("the TIFF tag {tag} is missing")))?,
-    )
+    u32::try_from(value.ok_or_else(|| {
+        crate::error::Error::unsupported(
+            crate::error::Format::Tiff,
+            path,
+            format!("the TIFF tag {tag} is missing"),
+        )
+    })?)
     .ok()
     .filter(|value| *value > 0)
-    .ok_or_else(|| Error::unsupported(path, format!("the TIFF tag {tag} is out of range")))
+    .ok_or_else(|| {
+        crate::error::Error::unsupported(
+            crate::error::Format::Tiff,
+            path,
+            format!("the TIFF tag {tag} is out of range"),
+        )
+    })
 }
 
 struct Table<'a> {
@@ -253,7 +264,8 @@ fn check(
         per_plane
     };
     if offsets.len() != expected || counts.len() != expected {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Tiff,
             path,
             format!(
                 "the TIFF page declares {expected} {noun} blocks but lists {} offsets and {} byte counts",
@@ -264,14 +276,16 @@ fn check(
     }
     for (index, (offset, count)) in offsets.iter().zip(counts).enumerate() {
         if *offset == 0 && *count != 0 {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
                 path,
                 format!("the TIFF page leaves {noun} {index} without pixel data"),
             ));
         }
         let inside = offset.checked_add(*count).is_some_and(|end| end <= length);
         if !inside {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
                 path,
                 format!("the TIFF {noun} {index} runs past the end of the file"),
             ));

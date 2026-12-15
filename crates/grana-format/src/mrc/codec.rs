@@ -65,7 +65,8 @@ impl Spec {
             Mode::Rgb8 => made(VoxelFormat::U8, 3, 1, Kind::Direct),
             Mode::Packed4Bit => made(VoxelFormat::U8, 1, 0, Kind::Packed),
             Mode::ComplexInt16 | Mode::ComplexFloat32 => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Mrc,
                     path,
                     format!(
                         "MODE {} stores complex Fourier data, which grana cannot display",

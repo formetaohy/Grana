@@ -56,11 +56,15 @@ impl Budget {
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, usize>, Error> {
-        self.state.lock().map_err(|_| Error::Poisoned)
+        self.state
+            .lock()
+            .map_err(|_| crate::error::Error::poisoned(crate::error::Format::Readout))
     }
 
     fn wait<'a>(&self, state: MutexGuard<'a, usize>) -> Result<MutexGuard<'a, usize>, Error> {
-        self.ready.wait(state).map_err(|_| Error::Poisoned)
+        self.ready
+            .wait(state)
+            .map_err(|_| crate::error::Error::poisoned(crate::error::Format::Readout))
     }
 }
 
@@ -146,11 +150,15 @@ impl Readers {
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, Pool>, Error> {
-        self.pool.lock().map_err(|_| Error::Poisoned)
+        self.pool
+            .lock()
+            .map_err(|_| crate::error::Error::poisoned(crate::error::Format::Readout))
     }
 
     fn wait<'a>(&self, pool: MutexGuard<'a, Pool>) -> Result<MutexGuard<'a, Pool>, Error> {
-        self.ready.wait(pool).map_err(|_| Error::Poisoned)
+        self.ready
+            .wait(pool)
+            .map_err(|_| crate::error::Error::poisoned(crate::error::Format::Readout))
     }
 }
 

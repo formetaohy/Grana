@@ -35,25 +35,54 @@ pub(crate) fn samples(
 ) -> Result<Vec<u8>, Error> {
     let header = store.read(tile.position, HEADER)?;
     if !header.starts_with(SUBBLOCK_ID) {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Czi,
             path,
             format!("the subblock at {} is not a ZISRAWSUBBLOCK", tile.position),
         ));
     }
-    let metadata =
-        u32_at(&header, 32).ok_or_else(|| Error::read(path, "the subblock header is truncated"))?;
+    let metadata = u32_at(&header, 32).ok_or_else(|| {
+        crate::error::Error::read(
+            crate::error::Format::Czi,
+            path,
+            "the subblock header is truncated",
+        )
+    })?;
     let data_size = u64_at(&header, 40)
         .filter(|size| *size > 0)
-        .ok_or_else(|| Error::read(path, "the subblock header holds no pixel data"))?;
+        .ok_or_else(|| {
+            crate::error::Error::read(
+                crate::error::Format::Czi,
+                path,
+                "the subblock header holds no pixel data",
+            )
+        })?;
     let axes = i32_at(&header, 76)
         .filter(|count| *count > 0)
-        .ok_or_else(|| Error::read(path, "the subblock header has no axis count"))?;
-    let pixel = i32_at(&header, ENTRY + 2)
-        .ok_or_else(|| Error::read(path, "the subblock header is truncated"))?;
-    let compression = i32_at(&header, ENTRY + 18)
-        .ok_or_else(|| Error::read(path, "the subblock header is truncated"))?;
+        .ok_or_else(|| {
+            crate::error::Error::read(
+                crate::error::Format::Czi,
+                path,
+                "the subblock header has no axis count",
+            )
+        })?;
+    let pixel = i32_at(&header, ENTRY + 2).ok_or_else(|| {
+        crate::error::Error::read(
+            crate::error::Format::Czi,
+            path,
+            "the subblock header is truncated",
+        )
+    })?;
+    let compression = i32_at(&header, ENTRY + 18).ok_or_else(|| {
+        crate::error::Error::read(
+            crate::error::Format::Czi,
+            path,
+            "the subblock header is truncated",
+        )
+    })?;
     if pixel != pixel_value(tile.pixel) || compression != compression_value(tile.compression) {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Czi,
             path,
             format!(
                 "the subblock at {} disagrees with its directory entry",
@@ -65,9 +94,16 @@ pub(crate) fn samples(
     let body = u64_at(&header, 24)
         .filter(|size| *size > 0)
         .or_else(|| u64_at(&header, 16))
-        .ok_or_else(|| Error::read(path, "the subblock segment has no body"))?;
+        .ok_or_else(|| {
+            crate::error::Error::read(
+                crate::error::Format::Czi,
+                path,
+                "the subblock segment has no body",
+            )
+        })?;
     let overrun = || {
-        Error::read(
+        crate::error::Error::read(
+            crate::error::Format::Czi,
             path,
             format!("the subblock at {} overruns its segment", tile.position),
         )
@@ -93,7 +129,7 @@ pub(crate) fn samples(
         tile.depth,
         zstd,
     )
-    .map_err(|detail| Error::read(path, detail))
+    .map_err(|detail| crate::error::Error::read(crate::error::Format::Czi, path, detail))
 }
 
 fn pixel_value(pixel: PixelType) -> i32 {

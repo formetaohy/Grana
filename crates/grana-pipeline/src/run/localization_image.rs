@@ -232,6 +232,8 @@ fn write_stack(
         color_table: None,
         illumination: None,
         appearance: None,
+        no_data: grana_volume::NoData::zero(grana_volume::VoxelFormat::U8),
+        semantics: grana_volume::VoxelSemantics::Scalar,
     });
     let fill = |block: Block| -> Result<VoxelData, String> {
         let width = size[0] as usize;

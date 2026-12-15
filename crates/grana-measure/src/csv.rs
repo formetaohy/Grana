@@ -24,14 +24,7 @@ pub fn line(fields: &[&str]) -> String {
 }
 
 pub fn scientific(value: f64) -> String {
-    let text = format!("{value:.3e}");
-    let Some((mantissa, exponent)) = text.split_once('e') else {
-        return text;
-    };
-    let exponent = exponent
-        .parse::<i32>()
-        .expect("a formatted exponent is an integer");
-    format!("{mantissa}e{exponent:+03}")
+    crate::format::scientific(value)
 }
 
 pub(crate) fn write(

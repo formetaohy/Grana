@@ -190,7 +190,7 @@ impl Document {
     }
 
     fn open_container(path: &Path) -> Result<Self, Error> {
-        let store = Store::open(path)?;
+        let store = Store::open(crate::error::Format::Lif, path)?;
         let container = Container::open(&store)?;
         let nodes = parse(&container.xml, path)?;
         let mut stores = vec![store];
@@ -198,7 +198,7 @@ impl Document {
         match container.kind {
             Kind::Lif => {
                 if let Some(sidecar_path) = sibling_of(path, "lifext") {
-                    let sidecar_store = Store::open(&sidecar_path)?;
+                    let sidecar_store = Store::open(crate::error::Format::Lif, &sidecar_path)?;
                     let opened = Container::open(&sidecar_store)?;
                     stores.push(sidecar_store);
                     extras.push(opened);
@@ -206,7 +206,8 @@ impl Document {
             }
             Kind::Lifext => {
                 let parent = sibling_of(path, "lif").ok_or_else(|| {
-                    Error::open(
+                    crate::error::Error::open(
+                        crate::error::Format::Lif,
                         path,
                         format!(
                             "the parent LIF file `{}` is missing",
@@ -214,7 +215,7 @@ impl Document {
                         ),
                     )
                 })?;
-                let parent_store = Store::open(&parent)?;
+                let parent_store = Store::open(crate::error::Format::Lif, &parent)?;
                 let opened = Container::open(&parent_store)?;
                 stores.push(parent_store);
                 extras.push(opened);
@@ -279,7 +280,11 @@ impl Document {
             if let Some(flim) = &node.flim {
                 let extent = Extent::checked(flim.size("X"), flim.size("Y"), flim.size("Z"))
                     .ok_or_else(|| {
-                        Error::metadata(&path, "the image extent is outside the supported range")
+                        crate::error::Error::metadata(
+                            crate::error::Format::Lif,
+                            &path,
+                            "the image extent is outside the supported range",
+                        )
                     })?;
                 exposed.push(Exposed { entry, split: 0 });
                 scenes.push(Scene::new(
@@ -297,7 +302,11 @@ impl Document {
                 exposed.push(Exposed { entry, split });
                 scenes.push(Scene::new(
                     extent_of(made, layouts[entry].as_ref()).ok_or_else(|| {
-                        Error::metadata(&path, "the image extent is outside the supported range")
+                        crate::error::Error::metadata(
+                            crate::error::Format::Lif,
+                            &path,
+                            "the image extent is outside the supported range",
+                        )
                     })?,
                     made.size_c as usize,
                     made.size_t,
@@ -321,7 +330,8 @@ impl Document {
         match extension_lower(path).as_str() {
             "xlif" => Self::open_xlif(path),
             "xlef" | "xlcf" | "xllf" => Self::open_collection(path),
-            _ => Err(Error::unsupported(
+            _ => Err(crate::error::Error::unsupported(
+                crate::error::Format::Lif,
                 path,
                 "the XML file is not a Leica LMS image or collection document",
             )),
@@ -349,7 +359,8 @@ impl Document {
                     &mut stores,
                 )?),
                 (Some(_), None) => {
-                    return Err(Error::unsupported(
+                    return Err(crate::error::Error::unsupported(
+                        crate::error::Format::Lif,
                         path,
                         format!(
                             "the FLIM image '{}' holds external frame references",
@@ -387,7 +398,8 @@ impl Document {
         visited: &mut std::collections::HashSet<PathBuf>,
     ) -> Result<(), Error> {
         if depth > 16 {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 from,
                 "the LMS reference nesting exceeds 16 levels",
             ));
@@ -405,13 +417,15 @@ impl Document {
         for reference in &references {
             let resolved = resolve_reference(dir, reference, from)?;
             if !resolved.is_file() {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Lif,
                     from,
                     format!("referenced file `{}` does not exist", resolved.display()),
                 ));
             }
             if !visited.insert(normalize_path(&resolved)) {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Lif,
                     from,
                     format!("reference cycle through `{}`", resolved.display()),
                 ));
@@ -425,7 +439,8 @@ impl Document {
                     self.merge(sub, &own_prefix);
                 }
                 _ => {
-                    return Err(Error::unsupported(
+                    return Err(crate::error::Error::unsupported(
+                        crate::error::Format::Lif,
                         from,
                         format!(
                             "referenced file `{}` is not a supported LMS document",
@@ -494,7 +509,8 @@ impl Document {
             .as_ref()
             .expect("a readable image holds its geometry");
         let source = self.sources[exposed.entry].as_ref().ok_or_else(|| {
-            Error::read(
+            crate::error::Error::read(
+                crate::error::Format::Lif,
                 &self.path,
                 format!(
                     "memory block {} referenced by the XML not found",
@@ -526,10 +542,18 @@ impl Document {
         ];
         let out_bps = geometry.fmt.format.bytes();
         let voxels = grana_volume::voxel_count(dimensions, out_bps).ok_or_else(|| {
-            Error::region(&self.path, "the requested region exceeds the voxel budget")
+            crate::error::Error::region(
+                crate::error::Format::Lif,
+                &self.path,
+                "the requested region exceeds the voxel budget",
+            )
         })?;
         let total = voxels.checked_mul(out_bps).ok_or_else(|| {
-            Error::region(&self.path, "the requested region exceeds the voxel budget")
+            crate::error::Error::region(
+                crate::error::Format::Lif,
+                &self.path,
+                "the requested region exceeds the voxel budget",
+            )
         })?;
         let mut out = vec![0u8; total];
         let width = dimensions[0] as usize;
@@ -613,10 +637,13 @@ impl Document {
         let bps = geometry.fmt.stored_bytes;
         let x_inc = node.inc(Axis::X).max(bps);
         let sx = u64::from(geometry.sx);
-        let y_inc = node.inc(Axis::Y).max(
-            sx.checked_mul(x_inc)
-                .ok_or_else(|| Error::read(&self.path, "plane address overflows"))?,
-        );
+        let y_inc = node.inc(Axis::Y).max(sx.checked_mul(x_inc).ok_or_else(|| {
+            crate::error::Error::read(
+                crate::error::Format::Lif,
+                &self.path,
+                "plane address overflows",
+            )
+        })?);
         let width = (local[0].end - local[0].start) as usize;
         let out_bps = geometry.fmt.format.bytes();
         let first_x = u64::from(local[0].start);
@@ -633,15 +660,32 @@ impl Document {
         let envelope_bytes = if x_inc == bps {
             0
         } else {
-            usize::try_from((last_x - first_x) * x_inc + bps)
-                .map_err(|_| Error::read(&self.path, "plane address overflows"))?
+            usize::try_from((last_x - first_x) * x_inc + bps).map_err(|_| {
+                crate::error::Error::read(
+                    crate::error::Format::Lif,
+                    &self.path,
+                    "plane address overflows",
+                )
+            })?
         };
         let mut envelope = vec![0u8; envelope_bytes];
         for (depth_index, depth) in z.enumerate() {
             let base = geometry
                 .plane_offset(node, channel, depth, time, split, tile)
-                .ok_or_else(|| Error::read(&self.path, "plane address overflows"))?;
-            let overflow = || Error::read(&self.path, "plane address overflows");
+                .ok_or_else(|| {
+                    crate::error::Error::read(
+                        crate::error::Format::Lif,
+                        &self.path,
+                        "plane address overflows",
+                    )
+                })?;
+            let overflow = || {
+                crate::error::Error::read(
+                    crate::error::Format::Lif,
+                    &self.path,
+                    "plane address overflows",
+                )
+            };
             let span_y = last_y.checked_mul(y_inc).ok_or_else(&overflow)?;
             let span_x = last_x.checked_mul(x_inc).ok_or_else(&overflow)?;
             let end = base
@@ -650,7 +694,8 @@ impl Document {
                 .and_then(|at| at.checked_add(bps))
                 .ok_or_else(&overflow)?;
             if end > block_len {
-                return Err(Error::read(
+                return Err(crate::error::Error::read(
+                    crate::error::Format::Lif,
                     &self.path,
                     format!(
                         "plane c={channel} z={depth} t={time} extends past the end of its memory block"
@@ -674,11 +719,20 @@ impl Document {
                 read(envelope_start, &mut envelope)?;
                 for (column, x) in local[0].clone().enumerate() {
                     let at = u64::from(x - local[0].start) * x_inc;
-                    let at = usize::try_from(at)
-                        .map_err(|_| Error::read(&self.path, "plane address overflows"))?;
-                    let sample = envelope
-                        .get(at..at + bps as usize)
-                        .ok_or_else(|| Error::read(&self.path, "plane address overflows"))?;
+                    let at = usize::try_from(at).map_err(|_| {
+                        crate::error::Error::read(
+                            crate::error::Format::Lif,
+                            &self.path,
+                            "plane address overflows",
+                        )
+                    })?;
+                    let sample = envelope.get(at..at + bps as usize).ok_or_else(|| {
+                        crate::error::Error::read(
+                            crate::error::Format::Lif,
+                            &self.path,
+                            "plane address overflows",
+                        )
+                    })?;
                     crate::lif::codec::sample_bytes(
                         sample,
                         geometry.fmt.half,
@@ -735,12 +789,23 @@ fn geometries_of(path: &Path, nodes: &[ImageNode]) -> Result<GeometrySet, Error>
 }
 
 fn read_plain_xml(path: &Path) -> Result<String, Error> {
-    let bytes = std::fs::read(path).map_err(|error| Error::open(path, error.to_string()))?;
+    let bytes = std::fs::read(path).map_err(|error| {
+        crate::error::Error::open(crate::error::Format::Lif, path, error.to_string())
+    })?;
     if bytes.len() > (64 << 20) {
-        return Err(Error::metadata(path, "the XML document exceeds 64 MiB"));
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
+            path,
+            "the XML document exceeds 64 MiB",
+        ));
     }
-    crate::lif::container::plain_xml(&bytes)
-        .ok_or_else(|| Error::metadata(path, "the XML document is not valid UTF-8 or UTF-16 text"))
+    crate::lif::container::plain_xml(&bytes).ok_or_else(|| {
+        crate::error::Error::metadata(
+            crate::error::Format::Lif,
+            path,
+            "the XML document is not valid UTF-8 or UTF-16 text",
+        )
+    })
 }
 
 fn extension_lower(path: &Path) -> String {
@@ -781,7 +846,8 @@ fn component(bytes: &[u8], reference: &str, path: &Path) -> Result<std::ffi::OsS
 fn component(bytes: &[u8], reference: &str, path: &Path) -> Result<std::ffi::OsString, Error> {
     match std::str::from_utf8(bytes) {
         Ok(text) => Ok(std::ffi::OsString::from(text)),
-        Err(_) => Err(Error::metadata(
+        Err(_) => Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "the reference `{reference}` percent-decodes to bytes that are not valid UTF-8"
@@ -858,7 +924,8 @@ fn blocks_source(
     let mut cursor = 0u64;
     for reference in refs {
         if !reference.file.to_ascii_lowercase().ends_with(".lof") {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "external Block reference `{}` is not a LOF file",
@@ -868,7 +935,8 @@ fn blocks_source(
         }
         let resolved = resolve_reference(dir, &reference.file, path)?;
         if !resolved.is_file() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "referenced LOF file `{}` does not exist",
@@ -876,10 +944,11 @@ fn blocks_source(
                 ),
             ));
         }
-        let store = Store::open(&resolved)?;
+        let store = Store::open(crate::error::Format::Lif, &resolved)?;
         let container = Container::open(&store)?;
         if container.kind != Kind::Lof {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "referenced Block file `{}` is not a LOF object file",
@@ -888,7 +957,8 @@ fn blocks_source(
             ));
         }
         let block = container.blocks.first().ok_or_else(|| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "referenced LOF file `{}` holds no payload block",
@@ -898,7 +968,8 @@ fn blocks_source(
         })?;
         let len = reference.size.unwrap_or(block.data_len);
         if len > block.data_len {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "the segment of `{}` declares {len} bytes but its payload holds {}",
@@ -908,9 +979,13 @@ fn blocks_source(
             ));
         }
         let start = reference.offset.unwrap_or(cursor);
-        cursor = start
-            .checked_add(len)
-            .ok_or_else(|| Error::metadata(path, "the external segment offsets overflow"))?;
+        cursor = start.checked_add(len).ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                "the external segment offsets overflow",
+            )
+        })?;
         segments.push(Segment {
             store: stores.len(),
             offset: block.data_offset,
@@ -923,7 +998,8 @@ fn blocks_source(
     let mut expect = 0u64;
     for segment in &segments {
         if segment.start != expect {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "the external segments of image '{}' leave a gap at logical offset {} (the next segment starts at {})",
@@ -935,7 +1011,8 @@ fn blocks_source(
     }
     let needed = bytes_needed(node, geometry.fmt.stored_bytes);
     if expect < needed {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "image '{}' needs {needed} bytes but its external segments hold {expect}",
@@ -974,7 +1051,8 @@ fn frames_source(
     let first = &refs[0];
     let first_resolved = resolve_reference(dir, &first.file, path)?;
     if !first_resolved.is_file() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "referenced frame file `{}` does not exist",
@@ -986,7 +1064,8 @@ fn frames_source(
     let is_tiff = lower.ends_with(".tif") || lower.ends_with(".tiff");
     let still_kind = (!is_tiff).then(|| kind_of(&first.file)).flatten();
     if !is_tiff && still_kind.is_none() {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Lif,
             path,
             format!(
                 "external Frame reference `{}` is not a TIFF, PNG, JPEG or BMP file",
@@ -998,13 +1077,26 @@ fn frames_source(
     let plane_bytes = u64::from(geometry.sx)
         .checked_mul(u64::from(geometry.sy))
         .and_then(|value| value.checked_mul(stored_bps))
-        .ok_or_else(|| Error::metadata(path, "the external frame size overflows"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                "the external frame size overflows",
+            )
+        })?;
     let tiles = u64::from(geometry.mosaic.max(1));
-    let overflow = || Error::metadata(path, "the external frame count overflows");
+    let overflow = || {
+        crate::error::Error::metadata(
+            crate::error::Format::Lif,
+            path,
+            "the external frame count overflows",
+        )
+    };
 
     let (mut first_image, first_components, first_sample_bytes) = if is_tiff {
         let image = crate::tiff::Image::open(&first_resolved, 0).map_err(|error| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("referenced frame `{}`: {error}", first_resolved.display()),
             )
@@ -1016,7 +1108,8 @@ fn frames_source(
         let (width, height, components, sample) =
             crate::lif::still::probe(&first_resolved, still_kind.expect("classified"), path)?;
         if width != geometry.sx || height != geometry.sy {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "referenced frame `{}` measures {width} by {height} instead of {} by {}",
@@ -1033,7 +1126,8 @@ fn frames_source(
         && node.channels.len() == 3
         && geometry.lambda == 1;
     if rgb && geometry.fmt.half {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Lif,
             path,
             format!(
                 "image '{}' holds half samples in external RGB frames",
@@ -1087,7 +1181,8 @@ fn frames_source(
         })
         .ok_or_else(overflow)?;
     if refs.len() as u64 != segments_total {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "image '{}' declares {segments_total} external frames but holds {} references",
@@ -1099,7 +1194,8 @@ fn frames_source(
     let all_offsets = refs.iter().all(|reference| reference.offset.is_some());
     let any_offset = refs.iter().any(|reference| reference.offset.is_some());
     if any_offset && !all_offsets {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "image '{}' mixes external frames with and without offsets",
@@ -1108,7 +1204,8 @@ fn frames_source(
         ));
     }
     if geometry.split_count > 1 && !all_offsets {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "image '{}' holds split axes over external frames without offsets",
@@ -1134,7 +1231,8 @@ fn frames_source(
             starts.sort_unstable();
             for pair in starts.windows(2) {
                 if pair[0] + plane_bytes != pair[1] {
-                    return Err(Error::unsupported(
+                    return Err(crate::error::Error::unsupported(
+                        crate::error::Format::Lif,
                         path,
                         format!(
                             "image '{}' holds RGB external frames whose channel planes are not contiguous",
@@ -1156,7 +1254,8 @@ fn frames_source(
         if let Some(size) = reference.size
             && size != segment_len
         {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "external frame `{}` declares {size} bytes but its segment holds {segment_len}",
@@ -1181,7 +1280,8 @@ fn frames_source(
         .all(|(index, start)| *start == index as u64 * segment_len)
         && total_len == segments_total * segment_len;
     if !contiguous {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!(
                 "the external frames of image '{}' do not tile its pixel storage",
@@ -1193,7 +1293,8 @@ fn frames_source(
     for (index, reference) in refs.iter().enumerate() {
         let resolved = resolve_reference(dir, &reference.file, path)?;
         if !resolved.is_file() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "referenced frame file `{}` does not exist",
@@ -1205,7 +1306,8 @@ fn frames_source(
             let image = match (index == 0).then(|| first_image.take()).flatten() {
                 Some(image) => image,
                 None => crate::tiff::Image::open(&resolved, 0).map_err(|error| {
-                    Error::metadata(
+                    crate::error::Error::metadata(
+                        crate::error::Format::Lif,
                         path,
                         format!("referenced frame `{}`: {error}", resolved.display()),
                     )
@@ -1226,7 +1328,8 @@ fn frames_source(
                             && pyramid.channels()[0].format() == grana_volume::VoxelFormat::U16))
             };
             if extent.x() != geometry.sx || extent.y() != geometry.sy || !channels_ok {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Lif,
                     path,
                     format!(
                         "referenced frame `{}` does not match the {} by {} image '{}'",
@@ -1252,7 +1355,8 @@ fn frames_source(
                 || !components_ok
                 || sample as u64 != stored_bps
             {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Lif,
                     path,
                     format!(
                         "referenced frame `{}` does not match the {} by {} image '{}'",
@@ -1295,7 +1399,8 @@ fn read_segments(
             .iter()
             .find(|segment| offset >= segment.start && offset < segment.start + segment.len)
         else {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Lif,
                 path,
                 format!("the external segment assembly has a gap at logical offset {offset}"),
             ));
@@ -1341,7 +1446,13 @@ fn frame_bytes(frame: &FrameFile, path: &Path) -> Result<std::sync::Arc<Vec<u8>>
             for plane in &frame.planes {
                 let data = image
                     .read_region(0, 0, *plane, 0..extent.x(), 0..extent.y(), 0..1)
-                    .map_err(|error| Error::read(path, error.to_string()))?;
+                    .map_err(|error| {
+                        crate::error::Error::read(
+                            crate::error::Format::Lif,
+                            path,
+                            error.to_string(),
+                        )
+                    })?;
                 bytes.extend(voxel_bytes(&data));
             }
             bytes
@@ -1365,7 +1476,8 @@ fn frame_bytes(frame: &FrameFile, path: &Path) -> Result<std::sync::Arc<Vec<u8>>
         }
     };
     if decoded.len() as u64 != frame.len {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Lif,
             path,
             format!(
                 "the external frame decodes to {} bytes instead of its segment size {}",
@@ -1394,7 +1506,8 @@ fn read_frames(
             .iter()
             .find(|frame| offset >= frame.start && offset < frame.start + frame.len)
         else {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Lif,
                 path,
                 format!("the external frame assembly has a gap at logical offset {offset}"),
             ));
@@ -1446,7 +1559,8 @@ impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
         let document = Document::open(path)?;
         if series >= document.exposed.len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "the LIF image holds {} scenes and scene {} was requested",
@@ -1458,7 +1572,8 @@ impl Image {
         let exposed = document.exposed[series];
         let node = &document.nodes[exposed.entry];
         if node.flim.is_some() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "the FALCON FLIM/TCSPC raw photon data of image '{}' is not decoded",
@@ -1474,7 +1589,8 @@ impl Image {
             .as_ref()
             .map(Source::len)
             .ok_or_else(|| {
-                Error::read(
+                crate::error::Error::read(
+                    crate::error::Format::Lif,
                     path,
                     format!(
                         "memory block {} referenced by the XML not found",
@@ -1484,7 +1600,8 @@ impl Image {
             })?;
         let needed = bytes_needed(node, shape.fmt.stored_bytes);
         if held < needed {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "image '{}' needs {needed} bytes but its pixel storage holds {held}",
@@ -1580,19 +1697,22 @@ impl Image {
         z: &Range<u32>,
     ) -> Result<(), Error> {
         if level >= self.pyramid.level_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Lif,
                 &self.path,
                 "the requested resolution level does not exist",
             ));
         }
         if time >= self.pyramid.frame_count() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Lif,
                 &self.path,
                 "the requested frame does not exist",
             ));
         }
         if channel >= self.views.len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Lif,
                 &self.path,
                 "the requested channel does not exist",
             ));
@@ -1605,7 +1725,8 @@ impl Image {
             && z.start < z.end
             && z.end <= extent.z();
         if !inside {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Lif,
                 &self.path,
                 "the region lies outside the image extent",
             ));

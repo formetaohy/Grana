@@ -3692,6 +3692,7 @@ dependencies = [
  "grana-volume",
  "grana-warp",
  "rayon",
+ "rustfft",
 ]
 
 [[package]]
@@ -3803,6 +3804,7 @@ dependencies = [
  "grana-measure",
  "grana-profile",
  "grana-ui",
+ "grana-volume",
 ]
 
 [[package]]
@@ -4429,6 +4431,7 @@ dependencies = [
  "grana-gpu",
  "grana-log",
  "grana-sync",
+ "grana-volume",
  "half",
  "rayon",
  "thiserror 2.0.21",

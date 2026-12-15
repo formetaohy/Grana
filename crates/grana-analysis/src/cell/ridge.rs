@@ -37,17 +37,7 @@ impl Smoothing {
                 return vec![1.0];
             }
             let radius = ((3.0 * sigma).ceil() as usize).min(KERNEL_LIMIT);
-            let mut kernel = Vec::with_capacity(2 * radius + 1);
-            let mut sum = 0.0f32;
-            for step in -(radius as i64)..=radius as i64 {
-                let weight = (-0.5 * (step as f32 / sigma).powi(2)).exp();
-                kernel.push(weight);
-                sum += weight;
-            }
-            for weight in &mut kernel {
-                *weight /= sum;
-            }
-            kernel
+            grana_volume::gaussian(sigma, radius)
         });
         let radii = kernels.each_ref().map(|kernel| (kernel.len() - 1) / 2);
         let weights = scaled.voxels().map(|value| value * value);

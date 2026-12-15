@@ -100,6 +100,20 @@ impl Writer {
     }
 }
 
+fn write_file(
+    path: &Path,
+    text: impl AsRef<[u8]>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(), Fault> {
+    progress(0, 1);
+    grana_file::write(path, text.as_ref()).map_err(|error| Fault::Write {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    progress(1, 1);
+    Ok(())
+}
+
 impl Session {
     pub(super) fn export_provenance(&mut self) {
         if self.tasks.writing() {
@@ -112,7 +126,7 @@ impl Session {
             return;
         }
         self.ask(
-            Inquiry::folder("Export the provenance crate into a folder"),
+            Inquiry::folder(grana_i18n::dialog::export_provenance(self.language)),
             |session, path| {
                 if let Some(root) = path {
                     session.write_provenance(root);
@@ -197,7 +211,8 @@ impl Session {
             crate::slug(scene.dataset.channels()[pair.b()].name())
         );
         self.ask(
-            Inquiry::save("Export colocalization statistics", file_name).filter("CSV", &["csv"]),
+            Inquiry::save(grana_i18n::dialog::export_coloc(self.language), file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
             |session, path| {
                 if let Some(path) = path {
                     session.write_coloc(path);
@@ -207,6 +222,10 @@ impl Session {
     }
 
     fn write_coloc(&mut self, path: PathBuf) {
+        if self.tasks.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
@@ -214,20 +233,17 @@ impl Session {
             return;
         };
         let csv = result.series().csv(result.thresholds());
+        self.start_file_export(Label::Colocalization, path, csv);
+    }
+
+    fn start_file_export(&mut self, label: Label, path: PathBuf, text: String) {
         let subject = path.display().to_string();
-        match grana_file::write(&path, csv.as_bytes()) {
-            Ok(()) => self.notices.settle(&subject),
-            Err(error) => {
-                self.notices.say(Message::error(Notice::context(
-                    What::Exporting,
-                    subject.clone(),
-                    Notice::fault(Fault::Write {
-                        path: subject,
-                        detail: error.to_string(),
-                    }),
-                )));
-            }
-        }
+        self.tasks.file = Some((
+            Writer::start(label, path, move |_, progress, path| {
+                write_file(path, text.as_bytes(), progress)
+            }),
+            subject,
+        ));
     }
 
     pub(super) fn export_measure(&mut self) {
@@ -265,9 +281,10 @@ impl Session {
                 .say(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
             return;
         }
-        let title = format!("Export {name} statistics");
+        let title = grana_i18n::dialog::export_measure(self.language, name);
         self.ask(
-            Inquiry::save(title, file_name).filter("CSV", &["csv"]),
+            Inquiry::save(title, file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
             |session, path| session.write_measure(path),
         );
     }
@@ -330,7 +347,8 @@ impl Session {
         }
         let file_name = format!("{}-points.csv", crate::slug(scene.dataset.name()));
         self.ask(
-            Inquiry::save("Export measurement points", file_name).filter("CSV", &["csv"]),
+            Inquiry::save(grana_i18n::dialog::export_points(self.language), file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
             |session, path| {
                 if let Some(path) = path {
                     session.write_points(path);
@@ -393,7 +411,8 @@ impl Session {
             crate::slug(object.key().as_str())
         );
         self.ask(
-            Inquiry::save("Export the Sholl analysis", file_name).filter("CSV", &["csv"]),
+            Inquiry::save(grana_i18n::dialog::export_sholl(self.language), file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
             move |session, path| {
                 if let Some(path) = path {
                     session.write_sholl(set, path);
@@ -403,6 +422,10 @@ impl Session {
     }
 
     fn write_sholl(&mut self, set: ObjectSetId, path: PathBuf) {
+        if self.tasks.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
@@ -423,19 +446,8 @@ impl Session {
             }
         };
         let text = sweep.text();
-        let label = Label::Sholl(name.clone());
-        self.tasks.csv = Some((
-            Writer::start(label, path, move |_, progress, path| {
-                progress(0, 1);
-                grana_file::write(path, text.as_bytes()).map_err(|error| Fault::Write {
-                    path: path.display().to_string(),
-                    detail: error.to_string(),
-                })?;
-                progress(1, 1);
-                Ok(())
-            }),
-            name,
-        ));
+        let label = Label::Sholl(name);
+        self.start_file_export(label, path, text);
     }
 
     fn export_spatial(&mut self) {
@@ -467,7 +479,8 @@ impl Session {
             crate::slug(object.key().as_str())
         );
         self.ask(
-            Inquiry::save("Export the spatial statistics", file_name).filter("CSV", &["csv"]),
+            Inquiry::save(grana_i18n::dialog::export_spatial(self.language), file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
             |session, path| {
                 if let Some(path) = path {
                     session.write_spatial(path);
@@ -477,20 +490,17 @@ impl Session {
     }
 
     fn write_spatial(&mut self, path: PathBuf) {
+        if self.tasks.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
         let text = match self.measure.plot() {
             Some(grana_measure::Plot::Ripley(ripley)) => ripley.table(),
             Some(grana_measure::Plot::NearestNeighbour(nearest)) => nearest.table(),
             Some(grana_measure::Plot::Enrichment(enrichment)) => enrichment.table(),
             _ => return,
         };
-        self.notices
-            .offer(match grana_file::write(&path, text.as_bytes()) {
-                Ok(()) => None,
-                Err(error) => Some(Message::error(Notice::SpatialStatisticsExportFailed(
-                    path.display().to_string(),
-                    error.to_string(),
-                ))),
-            });
+        self.start_file_export(Label::SpatialStatistics, path, text);
     }
 
     pub(super) fn finish_plot(
@@ -526,6 +536,17 @@ impl Session {
             Err(fault) => {
                 Message::error(Notice::context(What::Exporting, name, Notice::fault(fault)))
             }
+        });
+    }
+
+    pub(super) fn finish_file(&mut self, subject: String, outcome: Result<PathBuf, Fault>) {
+        self.notices.say(match outcome {
+            Ok(path) => Message::info(Notice::WroteFile(path.display().to_string())),
+            Err(fault) => Message::error(Notice::context(
+                What::Exporting,
+                subject,
+                Notice::fault(fault),
+            )),
         });
     }
 
@@ -570,9 +591,10 @@ impl Session {
         }
         let file_name =
             grana_measure::PairExport::file_name(set.key().as_str(), related.key().as_str(), shift);
-        let title = format!("Export {} pairs", set.name());
+        let title = grana_i18n::dialog::export_relation(self.language, set.name());
         self.ask(
-            Inquiry::save(title, file_name).filter("CSV", &["csv"]),
+            Inquiry::save(title, file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
             move |session, path| {
                 if let Some(path) = path {
                     session.write_relation(source, target, shift, path);
@@ -588,6 +610,10 @@ impl Session {
         shift: i32,
         path: PathBuf,
     ) {
+        if self.tasks.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
         let Some(scene) = self.scene.as_ref() else {
             return;
         };
@@ -613,20 +639,8 @@ impl Session {
         for (time, frame) in relation.frames() {
             export.push(time, frame);
         }
-        let subject = path.display().to_string();
-        match grana_file::write(&path, export.text().as_bytes()) {
-            Ok(()) => self.notices.settle(&subject),
-            Err(error) => {
-                self.notices.say(Message::error(Notice::context(
-                    What::Exporting,
-                    subject.clone(),
-                    Notice::fault(Fault::Write {
-                        path: subject,
-                        detail: error.to_string(),
-                    }),
-                )));
-            }
-        }
+        let text = export.text();
+        self.start_file_export(Label::Relations, path, text);
     }
 
     pub(super) fn export_meshes(&mut self, scope: MeshScope, format: MeshFormat) {
@@ -652,21 +666,24 @@ impl Session {
             return;
         }
         let every = sets.len() > 1;
-        let title = match every {
-            true => "Export every surface mesh".to_string(),
-            false => {
-                let name = scene
-                    .objects
-                    .get(sets[0])
-                    .map_or("mesh", grana_scene::ObjectSet::name);
-                format!("Export {name} mesh")
-            }
-        };
+        let target = scene.objects.get(sets[0]).map(grana_scene::ObjectSet::name);
         let folder = every || format == MeshFormat::Stl;
         if folder {
-            let title = match format {
-                MeshFormat::Stl => format!("{title} into folders"),
-                _ => format!("{title} into a folder"),
+            let folders = format == MeshFormat::Stl;
+            let title = match (every, target) {
+                (true, _) if folders => {
+                    grana_i18n::dialog::export_every_mesh_folders(self.language).to_string()
+                }
+                (true, _) => {
+                    grana_i18n::dialog::export_every_mesh_folder(self.language).to_string()
+                }
+                (false, Some(name)) if folders => {
+                    grana_i18n::dialog::export_mesh_folders(self.language, name)
+                }
+                (false, Some(name)) => grana_i18n::dialog::export_mesh_folder(self.language, name),
+                (false, None) => {
+                    grana_i18n::dialog::export_every_mesh_folder(self.language).to_string()
+                }
             };
             self.ask(Inquiry::folder(title), move |session, path| {
                 if let Some(folder) = path {
@@ -677,6 +694,10 @@ impl Session {
         }
         let Some(name) = mesh_name(scene, sets[0], format) else {
             return;
+        };
+        let title = match target {
+            Some(target) => grana_i18n::dialog::export_mesh(self.language, target),
+            None => grana_i18n::dialog::export_every_mesh(self.language).to_string(),
         };
         self.ask(
             Inquiry::save(title, name).filter(format.label(), &[format.extension()]),

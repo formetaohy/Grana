@@ -493,7 +493,8 @@ pub(crate) fn tables(bytes: &[u8], path: &Path) -> Result<Vec<u8>, Error> {
         }
     }
     if found == 0 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Tiff,
             path,
             "the TIFF JPEG tables hold no quantization or Huffman table",
         ));
@@ -507,7 +508,8 @@ fn segments<'a>(bytes: &'a [u8], path: &Path) -> Result<Vec<(u8, &'a [u8])>, Err
     let mut index = 0;
     while index + 1 < body.len() {
         if body[index] != 0xff {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the TIFF JPEG tables are not a marker stream",
             ));
@@ -518,14 +520,16 @@ fn segments<'a>(bytes: &'a [u8], path: &Path) -> Result<Vec<(u8, &'a [u8])>, Err
             continue;
         }
         if index + 4 > body.len() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the TIFF JPEG tables end inside a marker",
             ));
         }
         let length = u16::from_be_bytes([body[index + 2], body[index + 3]]) as usize;
         if length < 2 || index + 2 + length > body.len() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 path,
                 "the TIFF JPEG tables carry a truncated marker",
             ));

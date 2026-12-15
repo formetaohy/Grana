@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_chart::{
-    Axis, Brush, BrushKind, Decor, Gates, Heading, Highlight, Style, View as ChartView,
+    Axis, Brush, BrushKind, Decor, Gates, Heading, Highlight, Style, View as ChartView, describe,
 };
 use grana_i18n::Language;
 use grana_measure::{
@@ -183,20 +183,20 @@ pub(crate) fn view<'a>(
         | Plot::NearestNeighbour(_)
         | Plot::Enrichment(_) => Readout::None,
     };
-    let (title_y, title_x) = titles(plot, table, language);
     let target = measure
         .target()
         .and_then(|id| state.scene.objects.get(id))
         .map(|set| set.name().to_string());
-    let heading = Heading::new("", title_y, title_x)
+    let description = describe::plot(language, plot, table, target.as_deref());
+    let heading = Heading::new("", description.y, description.x)
         .with_summary(summary_text(
             plot,
             table,
             readout,
             language,
-            target.as_deref(),
+            &description.summary,
         ))
-        .with_empty(empty_text(language, plot));
+        .with_empty(description.empty);
     let selection = state.scene.selection().map(|selection| {
         let item = match selection.item {
             Item::Object(id) => u64::from(id.raw()) * 2,
@@ -299,75 +299,13 @@ fn range(filters: &[Filter], column: usize) -> Option<(f32, f32)> {
         .map(|filter| (filter.minimum() as f32, filter.maximum() as f32))
 }
 
-fn empty_text(language: Language, plot: &Plot) -> &'static str {
-    match plot {
-        Plot::Histogram(_) | Plot::Scatter(_) | Plot::Distribution(_) => {
-            grana_i18n::measure::no_objects(language)
-        }
-        Plot::Trend(_) => grana_i18n::measure::no_frames_trend(language),
-        Plot::Ripley(_) | Plot::NearestNeighbour(_) => grana_i18n::measure::no_spatial(language),
-        Plot::Enrichment(_) => grana_i18n::measure::no_classes(language),
-    }
-}
-
-fn titles(plot: &Plot, table: &Table, language: Language) -> (String, String) {
-    let columns = table.columns();
-    let unit = grana_measure::Unit::length(table.space()).suffix();
-    match plot {
-        Plot::Histogram(histogram) => (
-            grana_i18n::measure::y_objects(language).to_string(),
-            format!(
-                "X: {}",
-                crate::view::column_label(language, &columns[histogram.column()])
-            ),
-        ),
-        Plot::Scatter(scatter) => (
-            format!(
-                "Y: {}",
-                crate::view::column_label(language, &columns[scatter.y()])
-            ),
-            format!(
-                "X: {}",
-                crate::view::column_label(language, &columns[scatter.x()])
-            ),
-        ),
-        Plot::Distribution(distribution) => (
-            format!(
-                "Y: {}",
-                crate::view::column_label(language, &columns[distribution.column()])
-            ),
-            grana_i18n::measure::x_groups(language).to_string(),
-        ),
-        Plot::Trend(trend) => (
-            format!(
-                "Y: {}",
-                crate::view::column_label(language, &columns[trend.column()])
-            ),
-            grana_i18n::measure::x_frame(language).to_string(),
-        ),
-        Plot::Ripley(_) => (
-            grana_i18n::measure::y_ripley(language, unit),
-            grana_i18n::measure::x_radius(language, unit),
-        ),
-        Plot::NearestNeighbour(_) => (
-            grana_i18n::measure::y_nearest(language).to_string(),
-            grana_i18n::measure::x_radius(language, unit),
-        ),
-        Plot::Enrichment(_) => (
-            grana_i18n::measure::y_index_class(language).to_string(),
-            grana_i18n::measure::x_neighbour_class(language).to_string(),
-        ),
-    }
-}
-
 fn summary_text(
     plot: &Plot,
     table: &Table,
     readout: Readout,
     language: Language,
-    target: Option<&str>,
+    fallback: &str,
 ) -> String {
-    let total = table.rows() as u64;
     let unit = grana_measure::Unit::length(table.space()).suffix();
     match (plot, readout) {
         (
@@ -384,8 +322,8 @@ fn summary_text(
             let unit = column.unit().suffix();
             grana_i18n::measure::bin_readout(
                 language,
-                &format!("{low:.places$}"),
-                &format!("{high:.places$}"),
+                &grana_measure::number(f64::from(low), places),
+                &grana_measure::number(f64::from(high), places),
                 unit,
                 gated,
                 bin_total,
@@ -397,10 +335,12 @@ fn summary_text(
             let x_places = first.decimals() as usize;
             let y_places = second.decimals() as usize;
             let mut text = format!(
-                "{} {x:.x_places$} {} · {} {y:.y_places$} {}",
+                "{} {} {} · {} {} {}",
                 crate::text::column(language, first.label()),
+                grana_measure::number(f64::from(x), x_places),
                 first.unit().suffix(),
                 crate::text::column(language, second.label()),
+                grana_measure::number(f64::from(y), y_places),
                 second.unit().suffix()
             );
             if let Some(observation) = observation {
@@ -428,11 +368,11 @@ fn summary_text(
                     grana_i18n::measure::no_gated_samples(language)
                 );
             };
-            let median = format!("{:.places$}", series.median());
-            let low = format!("{:.places$}", series.lower_quartile());
-            let high = format!("{:.places$}", series.upper_quartile());
-            let mean = format!("{:.places$}", series.mean());
-            let deviation = format!("{:.places$}", series.deviation());
+            let median = grana_measure::number(series.median(), places);
+            let low = grana_measure::number(series.lower_quartile(), places);
+            let high = grana_measure::number(series.upper_quartile(), places);
+            let mean = grana_measure::number(series.mean(), places);
+            let deviation = grana_measure::number(series.deviation(), places);
             let mut text = format!(
                 "{group_label} · n={} · {} · IQR {low}–{high} · {} · σ {deviation}",
                 series.count(),
@@ -451,37 +391,15 @@ fn summary_text(
             }
             text
         }
-        (Plot::Distribution(distribution), _) => {
-            let groups = distribution.groups().len();
-            if distribution.total() == 0 {
-                grana_i18n::measure::no_objects(language).to_string()
-            } else if distribution.gated() < distribution.total() {
-                format!(
-                    "{} · {}",
-                    grana_i18n::measure::gated_count(
-                        language,
-                        distribution.gated(),
-                        distribution.total()
-                    ),
-                    grana_i18n::measure::groups(language, groups)
-                )
-            } else {
-                format!(
-                    "{} · {}",
-                    grana_i18n::measure::objects(language, distribution.total()),
-                    grana_i18n::measure::groups(language, groups)
-                )
-            }
-        }
         (Plot::Trend(trend), Readout::Frame { time, point }) => {
             let column = &table.columns()[trend.column()];
             let places = column.decimals() as usize;
             let unit = column.unit().suffix();
             match point.and_then(|index| trend.points().get(index)) {
                 Some(point) => {
-                    let mean = format!("{:.places$}", point.value());
-                    let low = format!("{:.places$}", point.lower());
-                    let high = format!("{:.places$}", point.upper());
+                    let mean = grana_measure::number(f64::from(point.value()), places);
+                    let low = grana_measure::number(f64::from(point.lower()), places);
+                    let high = grana_measure::number(f64::from(point.upper()), places);
                     format!(
                         "{} · {} · 95% CI {low}–{high} · n={}",
                         grana_i18n::measure::frame(language, time + 1),
@@ -542,11 +460,9 @@ fn summary_text(
                 None => grana_i18n::measure::no_spatial(language).to_string(),
             }
         }
-        (Plot::NearestNeighbour(nearest), _) => nearest_caption(language, nearest, target),
-        (Plot::Ripley(ripley), _) => ripley_caption(language, ripley, target),
         (Plot::Enrichment(enrichment), Readout::Enrichment(pair)) => {
             let Some(pair) = enrichment.pairs().get(pair) else {
-                return enrichment_caption(language, enrichment, table.space());
+                return fallback.to_string();
             };
             let left = enrichment.classes()[pair.index()].code();
             let right = enrichment.classes()[pair.neighbour()].code();
@@ -560,69 +476,9 @@ fn summary_text(
                 &format!("{:.2}", pair.ccr()),
             )
         }
-        (Plot::Enrichment(enrichment), _) => {
-            enrichment_caption(language, enrichment, table.space())
-        }
-        (Plot::Trend(trend), _) => {
-            if trend.points().is_empty() {
-                grana_i18n::measure::no_frames_trend(language).to_string()
-            } else if trend.gated() < trend.total() {
-                grana_i18n::measure::gated_values_over_frames(
-                    language,
-                    trend.gated(),
-                    trend.total(),
-                    trend.frames(),
-                )
-            } else {
-                grana_i18n::measure::values_over_frames(language, trend.total(), trend.frames())
-            }
-        }
-        (Plot::Histogram(histogram), _) => {
-            let statistics = histogram.summary();
-            let column = &table.columns()[histogram.column()];
-            let places = column.decimals() as usize;
-            let unit = column.unit().suffix();
-            if statistics.count() == 0 {
-                format!(
-                    "{} · {}",
-                    grana_i18n::measure::objects(language, total),
-                    grana_i18n::measure::ungated(language)
-                )
-            } else {
-                let median = format!("{:.places$}", statistics.median());
-                let mad = format!("{:.places$}", statistics.mad());
-                let low = format!("{:.places$}", statistics.lower_quartile());
-                let high = format!("{:.places$}", statistics.upper_quartile());
-                let mean = format!("{:.places$}", statistics.mean());
-                let deviation = format!("{:.places$}", statistics.deviation());
-                format!(
-                    "{} · {} · MAD {mad} · IQR {low}–{high} · {} · σ {deviation}",
-                    grana_i18n::measure::gated_count(language, statistics.count(), total),
-                    grana_i18n::measure::median(language, &median, unit),
-                    grana_i18n::measure::mean(language, &mean, unit)
-                )
-            }
-        }
-        (Plot::Scatter(scatter), _) => {
-            let correlation = scatter
-                .correlation()
-                .map_or_else(|| "r —".to_string(), |value| format!("r = {value:.2}"));
-            if scatter.x_summary().count() == 0 {
-                format!(
-                    "{} · {}",
-                    grana_i18n::measure::objects(language, total),
-                    grana_i18n::measure::ungated(language)
-                )
-            } else {
-                format!(
-                    "{} · {correlation}",
-                    grana_i18n::measure::gated_count(language, scatter.x_summary().count(), total)
-                )
-            }
-        }
+        _ => fallback.to_string(),
     }
 }
-
 fn located(observation: Observation, language: Language) -> String {
     match (
         observation.time(),
@@ -1434,92 +1290,5 @@ pub(crate) fn clear_gates(measure: &Measure, commands: &mut Vec<Command>) {
     }
     if measure.lasso().is_some() {
         commands.push(Command::SetLasso(None));
-    }
-}
-
-pub(crate) fn ripley_caption(language: Language, ripley: &Ripley, target: Option<&str>) -> String {
-    let census = ripley.census();
-    let mut summary = spatial_summary(language, census, target);
-    if census.single() > 0 {
-        summary = format!(
-            "{summary} · {}",
-            grana_i18n::measure::ripley_single(language, census.single())
-        );
-    }
-    match ripley.test() {
-        Some(test) => format!(
-            "{summary} · {}",
-            grana_i18n::measure::ripley_test(
-                language,
-                &format!("= {:.3}", test.p()),
-                test.beyond()
-            )
-        ),
-        None => summary,
-    }
-}
-
-pub(crate) fn nearest_caption(
-    language: Language,
-    nearest: &NearestNeighbour,
-    target: Option<&str>,
-) -> String {
-    let census = nearest.census();
-    let summary = spatial_summary(language, census, target);
-    let outside = nearest
-        .points()
-        .iter()
-        .filter(|point| point.beyond())
-        .count();
-    if outside > 0 {
-        format!(
-            "{summary} · {outside} {}",
-            grana_i18n::measure::ripley_outside(language)
-        )
-    } else {
-        summary
-    }
-}
-
-pub(crate) fn enrichment_caption(
-    language: Language,
-    enrichment: &Enrichment,
-    space: grana_volume::Space,
-) -> String {
-    let summary = grana_i18n::measure::enrichment_summary(
-        language,
-        enrichment.classes().len(),
-        &format!(
-            "{:.2} {}",
-            enrichment.radius(),
-            grana_measure::Unit::length(space).suffix()
-        ),
-        enrichment.permutations(),
-    );
-    let significant = enrichment.significant();
-    if significant == 0 {
-        summary
-    } else {
-        format!(
-            "{summary} · {}",
-            grana_i18n::measure::enrichment_significant(language, significant)
-        )
-    }
-}
-
-fn spatial_summary(
-    language: Language,
-    census: grana_measure::Census,
-    target: Option<&str>,
-) -> String {
-    match target {
-        Some(name) if census.partners() > 0 => grana_i18n::measure::paired_summary(
-            language,
-            census.valid(),
-            census.objects(),
-            census.partners(),
-            name,
-        ),
-        _ => grana_i18n::measure::ripley_summary(language, census.valid(), census.objects()),
     }
 }

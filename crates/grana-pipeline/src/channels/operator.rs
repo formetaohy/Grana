@@ -290,26 +290,7 @@ fn gaussian(sigma: f32) -> Vec<f32> {
         return vec![1.0];
     }
     let radius = (GAUSSIAN_REACH * sigma).ceil().max(1.0) as usize;
-    let scale = -0.5 / (f64::from(sigma) * f64::from(sigma));
-    let mut kernel = (0..=radius)
-        .map(|offset| {
-            let offset = offset as f64;
-            (scale * offset * offset).exp() as f32
-        })
-        .collect::<Vec<f32>>();
-    let mut total = f64::from(kernel[0]);
-    for value in kernel.iter().skip(1).take(radius) {
-        total += 2.0 * f64::from(*value);
-    }
-    for value in &mut kernel {
-        *value /= total as f32;
-    }
-    let mut symmetric = Vec::with_capacity(2 * radius + 1);
-    for index in (1..=radius).rev() {
-        symmetric.push(kernel[index]);
-    }
-    symmetric.extend_from_slice(&kernel);
-    symmetric
+    grana_volume::gaussian(sigma, radius)
 }
 
 fn gaussian_axis(

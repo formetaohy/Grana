@@ -165,11 +165,7 @@ impl Metric {
     }
 
     pub fn format(&self, value: f64) -> String {
-        let number = format!("{value:.*}", self.decimals());
-        match self.unit.suffix() {
-            "" => number,
-            unit => format!("{number} {unit}"),
-        }
+        grana_measure::with_unit(value, self.unit, self.decimals())
     }
 }
 

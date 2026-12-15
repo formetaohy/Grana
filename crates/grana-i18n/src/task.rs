@@ -14,6 +14,9 @@ pub enum Label {
     Provenance,
     MeasurementPoints(usize),
     Sholl(String),
+    Colocalization,
+    Relations,
+    SpatialStatistics,
     Statistics(String),
     Graph(String),
     Localizations,
@@ -65,6 +68,18 @@ impl Label {
             Self::Sholl(name) => match english {
                 true => format!("Exporting the Sholl analysis of {name}"),
                 false => format!("正在导出 {name} 的 Sholl 分析"),
+            },
+            Self::Colocalization => match english {
+                true => "Exporting colocalization statistics".to_string(),
+                false => "正在导出共定位统计".to_string(),
+            },
+            Self::Relations => match english {
+                true => "Exporting relation pairs".to_string(),
+                false => "正在导出关系配对".to_string(),
+            },
+            Self::SpatialStatistics => match english {
+                true => "Exporting spatial statistics".to_string(),
+                false => "正在导出空间统计".to_string(),
             },
             Self::Statistics(name) => match english {
                 true => format!("Exporting {name} statistics"),

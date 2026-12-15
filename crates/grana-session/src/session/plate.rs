@@ -46,7 +46,8 @@ impl Session {
         };
         let name = format!("{}-plate.png", crate::slug(plate.name()));
         self.ask(
-            Inquiry::save("Export the plate montage", name).filter("PNG", &["png"]),
+            Inquiry::save(grana_i18n::dialog::export_plate(self.language), name)
+                .filter(grana_i18n::dialog::filter_png(self.language), &["png"]),
             |session, path| {
                 if let Some(path) = path {
                     session.export_plate_montage(path);

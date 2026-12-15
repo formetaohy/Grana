@@ -74,6 +74,8 @@ impl Sink {
                         color_table: None,
                         illumination: None,
                         appearance: None,
+                        no_data: grana_volume::NoData::zero(grana_volume::VoxelFormat::U16),
+                        semantics: grana_volume::VoxelSemantics::Scalar,
                     })
                     .collect::<Vec<_>>();
                 let levels = [Level::new(

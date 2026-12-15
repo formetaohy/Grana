@@ -166,6 +166,7 @@ pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
         Pyramid::Analytic => Fill::EveryLevel(&filler),
     };
     let ceiling = spec.format.ceiling();
+    let sample = spec.format.format();
     let channel = Channel {
         name: "Synthetic",
         tint: spec.tint.unwrap_or([0.8, 0.8, 0.8]),
@@ -175,6 +176,8 @@ pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
         color_table: None,
         illumination: None,
         appearance: None,
+        no_data: grana_volume::NoData::zero(sample),
+        semantics: grana_volume::VoxelSemantics::Scalar,
     };
     let cancel = grana_sync::Cancel::new();
     let mut progress = |_: usize, _: usize| {};
@@ -185,7 +188,7 @@ pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
         placement: [0.0; 3],
         frames: 1,
         interval: Some(1.0),
-        sample: spec.format.format(),
+        sample,
         calibration: Calibration::Declared,
         fill,
         cancel: &cancel,

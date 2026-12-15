@@ -339,24 +339,6 @@ pub(crate) fn empty_state<'a>(
     ctx.empty_state(symbol, title)
 }
 
-pub(crate) fn column_label(
-    language: grana_i18n::Language,
-    column: &grana_measure::Column,
-) -> String {
-    let raw = crate::text::column(language, column.label());
-    let mut chars = raw.chars();
-    let label = match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    };
-    let unit = column.unit().suffix();
-    if unit.is_empty() {
-        label
-    } else {
-        format!("{label} ({unit})")
-    }
-}
-
 pub(crate) fn progress(
     analysis: &[grana_scene::Progress],
     job: grana_scene::Job,

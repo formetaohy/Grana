@@ -111,13 +111,15 @@ pub(super) struct Row {
 impl Place {
     fn row(&self, path: &Path, at: u64, row: Row) -> Result<Localization, Error> {
         if !row.center.iter().all(|value| value.is_finite()) {
-            return Err(Error::table(
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
                 path,
                 format!("the row {at} lies at an infinite center"),
             ));
         }
         if !row.quality.is_finite() {
-            return Err(Error::table(
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
                 path,
                 format!("the row {at} carries an infinite quality"),
             ));
@@ -127,13 +129,15 @@ impl Place {
             .iter()
             .all(|value| value.is_finite() && *value > 0.0)
         {
-            return Err(Error::table(
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
                 path,
                 format!("the row {at} carries a localization without a finite sigma"),
             ));
         }
         let Some(time) = row.time.checked_sub(self.shift) else {
-            return Err(Error::table(
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
                 path,
                 format!("the row {at} carries the frame {}", row.time),
             ));
@@ -172,7 +176,11 @@ pub fn open(
         return Ok(None);
     };
     if header.rows == 0 {
-        return Err(Error::table(path, "the table holds no localization"));
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            "the table holds no localization",
+        ));
     }
     let mut raw: Vec<Row> = Vec::with_capacity(
         usize::try_from(header.rows)
@@ -275,7 +283,8 @@ fn shift_of(
     declared: Option<u32>,
 ) -> Result<u32, Error> {
     let range = || {
-        Error::table(
+        crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!(
                 "the table carries the frames {first} to {last} and the dataset holds {frames}"
@@ -288,7 +297,8 @@ fn shift_of(
         Some(_) => Err(range()),
         None if first == 0 && last < frames => Ok(0),
         None if first >= 1 && last == frames => Ok(1),
-        None if first >= 1 && last < frames => Err(Error::table(
+        None if first >= 1 && last < frames => Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!(
                 "the table carries the frames {first} to {last} and the dataset holds {frames}, which fits a frame numbering that starts at either zero or one"
@@ -309,7 +319,8 @@ pub(super) fn frame(path: &Path, value: f64, at: u64) -> Result<u32, Error> {
     if !(0.0..=f64::from(u32::MAX)).contains(&value)
         || (value - value.round()).abs() > FRAME_TOLERANCE
     {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!("the row {at} carries the frame {value}"),
         ));
@@ -324,7 +335,8 @@ pub(super) fn group(path: &Path, value: f64, at: u64) -> Result<Option<u32>, Err
     if !(0.0..=f64::from(u32::MAX)).contains(&value)
         || (value - value.round()).abs() > FRAME_TOLERANCE
     {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!("the row {at} carries the group {value}"),
         ));
@@ -335,7 +347,8 @@ pub(super) fn group(path: &Path, value: f64, at: u64) -> Result<Option<u32>, Err
 pub(super) fn narrow(path: &Path, value: f64, at: u64) -> Result<f32, Error> {
     let narrowed = value as f32;
     if !narrowed.is_finite() {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!("the row {at} carries the value {value}"),
         ));

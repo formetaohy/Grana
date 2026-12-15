@@ -52,7 +52,13 @@ impl File {
             .first()
             .map(|offset| Directory::read(&store, &header, *offset, path))
             .transpose()?
-            .ok_or_else(|| Error::metadata(path, "the file holds no TIFF directory"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the file holds no TIFF directory",
+                )
+            })?;
         let identity = store.identity();
         Ok(Self {
             path: path.to_path_buf(),
@@ -79,15 +85,18 @@ impl File {
 
     fn offset(&self, page: usize, level: usize) -> Result<u64, Error> {
         if level == 0 {
-            return self
-                .ifds
-                .get(page)
-                .copied()
-                .ok_or_else(|| Error::read(&self.path, "the TIFF page is missing"));
+            return self.ifds.get(page).copied().ok_or_else(|| {
+                crate::error::Error::read(
+                    crate::error::Format::Tiff,
+                    &self.path,
+                    "the TIFF page is missing",
+                )
+            });
         }
         let base = self.page(page, 0)?;
         base.sub_ifds.get(level - 1).copied().ok_or_else(|| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 &self.path,
                 "a TIFF page carries no reduced resolution image",
             )
@@ -144,7 +153,8 @@ impl Fileset {
                 let sibling = directory.join(name);
                 if !sibling.is_file() {
                     if block.uuid.is_none() {
-                        return Err(Error::metadata(
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Tiff,
                             &path,
                             format!("the OME-TIFF series names the missing file `{name}`"),
                         ));
@@ -155,7 +165,8 @@ impl Fileset {
                             .is_ok_and(|held| held.starts_with(held_root))
                     });
                     if !contained {
-                        return Err(Error::metadata(
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Tiff,
                             &path,
                             format!(
                                 "the OME-TIFF series names the file `{name}` outside its directory"
@@ -165,7 +176,7 @@ impl Fileset {
                     let index = members.len();
                     let file = File::open_with(&sibling, Some(Arc::clone(&handles)))?;
                     let signature = identify(&file).map_err(|detail| {
-                        Error::metadata(
+                        crate::error::Error::metadata(crate::error::Format::Tiff,
                             &path,
                             format!(
                                 "the OME-TIFF file `{name}` carries no readable OME metadata: {detail}"
@@ -175,7 +186,8 @@ impl Fileset {
                     if let Some(signature) = &signature
                         && let Some(held) = signatures.insert(signature.clone(), index)
                     {
-                        return Err(Error::metadata(
+                        return Err(crate::error::Error::metadata(
+                            crate::error::Format::Tiff,
                             &path,
                             format!(
                                 "the OME-TIFF files `{}` and `{name}` declare one UUID",
@@ -205,7 +217,8 @@ impl Fileset {
                 &mut unresolved,
             )?;
             if let Some(missing) = unresolved.first() {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     &path,
                     format!("the OME-TIFF series references the missing UUID `{missing}`"),
                 ));
@@ -246,7 +259,8 @@ impl Fileset {
     pub(crate) fn resolve(&self, block: &TiffData) -> Result<usize, Error> {
         if let Some(signature) = block.uuid.as_deref() {
             return self.signatures.get(signature).copied().ok_or_else(|| {
-                Error::metadata(
+                crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     &self.path,
                     format!("the OME-TIFF series references the missing UUID `{signature}`"),
                 )
@@ -264,7 +278,8 @@ impl Fileset {
             {
                 return Ok(*index);
             }
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 &self.path,
                 format!("the OME-TIFF series names the missing file `{name}`"),
             ));
@@ -281,15 +296,18 @@ fn scan(
     signatures: &mut HashMap<String, usize>,
     unresolved: &mut Vec<String>,
 ) -> Result<(), Error> {
-    let entries =
-        fs::read_dir(directory).map_err(|error| Error::read(directory, error.to_string()))?;
+    let entries = fs::read_dir(directory).map_err(|error| {
+        crate::error::Error::read(crate::error::Format::Tiff, directory, error.to_string())
+    })?;
     let held = members
         .iter()
         .map(|member| member.path.clone())
         .collect::<std::collections::HashSet<_>>();
     let mut candidates = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|error| Error::read(directory, error.to_string()))?;
+        let entry = entry.map_err(|error| {
+            crate::error::Error::read(crate::error::Format::Tiff, directory, error.to_string())
+        })?;
         let path = entry.path();
         if !path.is_file() || held.contains(&path) {
             continue;
@@ -317,7 +335,8 @@ fn scan(
             continue;
         }
         if let Some(held) = signatures.get(&signature) {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 &members[*held].path,
                 format!(
                     "the OME-TIFF files `{}` and `{}` declare one UUID",
@@ -338,17 +357,25 @@ fn scan(
 
 fn looks_like_tiff(path: &Path) -> Result<bool, Error> {
     use std::io::Read;
-    let mut file = fs::File::open(path).map_err(|error| Error::open(path, error.to_string()))?;
+    let mut file = fs::File::open(path).map_err(|error| {
+        crate::error::Error::open(crate::error::Format::Tiff, path, error.to_string())
+    })?;
     let mut head = [0u8; 2];
     match file.read_exact(&mut head) {
         Ok(()) => Ok(&head == b"II" || &head == b"MM"),
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(error) => Err(Error::read(path, error.to_string())),
+        Err(error) => Err(crate::error::Error::read(
+            crate::error::Format::Tiff,
+            path,
+            error.to_string(),
+        )),
     }
 }
 
 fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Error> {
-    let metadata = fs::metadata(path).map_err(|error| Error::open(path, error.to_string()))?;
+    let metadata = fs::metadata(path).map_err(|error| {
+        crate::error::Error::open(crate::error::Format::Tiff, path, error.to_string())
+    })?;
     let key = (
         fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
         grana_file::identity(path, &metadata),
@@ -362,7 +389,7 @@ fn signature(path: &Path, handles: &Arc<Handles>) -> Result<Option<String>, Erro
     let directory = Directory::read(&store, &header, header.first, path)?;
     let description = directory.ascii(&store, TAG_IMAGE_DESCRIPTION, path)?;
     let signature = grana_ome::parse(description.as_deref().unwrap_or_default())
-        .map_err(|detail| Error::metadata(path, detail))?
+        .map_err(|detail| crate::error::Error::metadata(crate::error::Format::Tiff, path, detail))?
         .uuid;
     let mut memo = memo.lock_or_reset(|held| held.clear());
     if memo.len() >= MEMO_LIMIT {

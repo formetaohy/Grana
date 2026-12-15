@@ -1,13 +1,140 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-use grana_sync::Mutex;
 
 use grana_i18n::Fault;
 use grana_object::{LabelRaster, Shape};
-use grana_scene::ObjectSource;
+use grana_scene::{ObjectSetId, ObjectSource, Scene};
+use grana_sync::{Cancel, Mutex};
 use grana_volume::Level;
 
 const CACHED_FRAMES: usize = 4;
+
+const LABEL_LIMIT: usize = u32::MAX as usize;
+
+pub struct Job {
+    path: PathBuf,
+    group: String,
+    name: String,
+    frames: Vec<u32>,
+    labels: usize,
+    color: [f32; 3],
+    opacity: f32,
+    objects: ObjectSource,
+    levels: Vec<Level>,
+    title: String,
+}
+
+pub fn prepare(
+    scene: &Scene,
+    set: ObjectSetId,
+    path: Option<PathBuf>,
+    group: &str,
+) -> Result<Job, Fault> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    if scene.dataset.origin() != grana_scene::Origin::Zarr {
+        return Err(Fault::LabelLocal);
+    }
+    let path = path.ok_or(Fault::LabelNoZarr)?;
+    let frames = (0..scene.frame_count())
+        .filter(|time| object.frame_stamp(*time).is_some())
+        .collect::<Vec<_>>();
+    let labels = frames
+        .iter()
+        .map(|time| object.object_count(*time))
+        .max()
+        .unwrap_or(0);
+    if labels == 0 {
+        return Err(Fault::LabelObjects {
+            name: object.name().to_string(),
+        });
+    }
+    if labels > LABEL_LIMIT {
+        return Err(Fault::LabelAddress {
+            limit: LABEL_LIMIT as u32,
+        });
+    }
+    let mut visible = false;
+    for time in 0..scene.frame_count() {
+        for index in 0..object.object_count(time) {
+            if object.visible_object(time, index)? {
+                visible = true;
+                break;
+            }
+        }
+        if visible {
+            break;
+        }
+    }
+    if !visible {
+        return Err(Fault::LabelHidden {
+            name: object.name().to_string(),
+        });
+    }
+    let levels = scene.dataset.pyramid().levels()[..scene.dataset.stored_levels()].to_vec();
+    if levels.is_empty() {
+        return Err(Fault::NoStoredLevel);
+    }
+    Ok(Job {
+        path,
+        group: grana_format::zarr::group_path(Path::new(group)),
+        name: grana_scene::slug(object.name()),
+        frames,
+        labels,
+        color: object.color(),
+        opacity: object.opacity(),
+        objects: object.source(),
+        levels,
+        title: object.name().to_string(),
+    })
+}
+
+impl Job {
+    pub fn write(
+        self,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> Result<grana_format::zarr::Written, Fault> {
+        let Job {
+            path,
+            group,
+            name,
+            frames,
+            labels,
+            color,
+            opacity,
+            objects,
+            levels,
+            title,
+        } = self;
+        let labeling = Labeling::new(objects, labels, levels, title);
+        let properties = labeling.properties();
+        let fill =
+            |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
+                if cancel.cancelled() {
+                    return Err(Fault::Cancelled.to_string());
+                }
+                labeling
+                    .fill(level, time, origin, extent, data)
+                    .map_err(|fault| fault.to_string())
+            };
+        grana_format::zarr::write_group_labels(
+            &path,
+            &group,
+            grana_format::zarr::LabelSpec {
+                name: &name,
+                frames: &frames,
+                labels,
+                color,
+                opacity,
+                properties: &properties,
+                fill: &fill,
+                cancel,
+                progress,
+            },
+        )
+        .map_err(|error| Fault::external(error.to_string()))
+    }
+}
 
 struct FrameShape {
     shape: Shape,

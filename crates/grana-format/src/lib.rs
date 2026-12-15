@@ -1,5 +1,7 @@
 pub mod bdv;
 pub mod czi;
+mod error;
+mod file;
 pub mod ims;
 mod jpeg;
 mod jpeg2000;
@@ -12,3 +14,5 @@ mod szip;
 pub mod tiff;
 pub mod zarr;
 mod zstd;
+
+pub use error::{Error, Format};

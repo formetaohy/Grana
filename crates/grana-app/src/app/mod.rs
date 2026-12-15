@@ -174,6 +174,7 @@ impl App {
         session.set_capture_factory(Arc::new(|| Arc::new(crate::capture::OfflineCapture::new())));
         let preference = Preference::load();
         let language = Language::from_environment().unwrap_or(preference.language);
+        session.set_language(language);
         let mut workspace = Workspace::default();
         workspace.language = language;
         workspace.settings.autosave = preference.autosave;
@@ -380,6 +381,7 @@ impl App {
         if self.fatal.is_some() {
             return;
         }
+        self.session.set_language(self.workspace.language);
         let Some(size) = self.surface.as_mut().map(Surface::synchronize) else {
             return;
         };

@@ -268,7 +268,9 @@ impl Imported {
 }
 
 pub fn imported(path: &Path) -> Result<Imported, Error> {
-    let file = File::open(path).map_err(|error| Error::open(path, error.to_string()))?;
+    let file = File::open(path).map_err(|error| {
+        crate::error::Error::open(crate::error::Format::Ims, path, error.to_string())
+    })?;
     let center = center(&file, path)?;
     let (statistics, mut diagnostics) = statistics(&file, path);
     let candidates = content(&file, path)?;
@@ -516,14 +518,16 @@ fn center(file: &File, path: &Path) -> Result<[f32; 3], Error> {
             return Ok([0.0; 3]);
         }
         Err(error) => {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("the Imaris image info cannot be opened: {error}"),
             ));
         }
     };
     let attrs = group.attrs().map_err(|error| {
-        Error::read(
+        crate::error::Error::read(
+            crate::error::Format::Ims,
             path,
             format!("the Imaris image info cannot be read: {error}"),
         )
@@ -535,11 +539,16 @@ fn center(file: &File, path: &Path) -> Result<[f32; 3], Error> {
                 None => Ok(None),
                 Some(attribute) => value(attribute)
                     .map_err(|detail| {
-                        Error::metadata(path, format!("the Imaris extent bound: {detail}"))
+                        crate::error::Error::metadata(
+                            crate::error::Format::Ims,
+                            path,
+                            format!("the Imaris extent bound: {detail}"),
+                        )
                     })?
                     .map(Some)
                     .ok_or_else(|| {
-                        Error::metadata(
+                        crate::error::Error::metadata(
+                            crate::error::Format::Ims,
                             path,
                             format!("the Imaris attribute `{key}` holds no number"),
                         )
@@ -551,7 +560,8 @@ fn center(file: &File, path: &Path) -> Result<[f32; 3], Error> {
         match (low, high) {
             (Some(minimum), Some(maximum)) => {
                 if !minimum.is_finite() || !maximum.is_finite() {
-                    return Err(Error::metadata(
+                    return Err(crate::error::Error::metadata(
+                        crate::error::Format::Ims,
                         path,
                         format!("the Imaris extent on axis {axis} is not finite"),
                     ));
@@ -560,7 +570,8 @@ fn center(file: &File, path: &Path) -> Result<[f32; 3], Error> {
             }
             (None, None) => {}
             _ => {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Ims,
                     path,
                     format!("the Imaris extent declares only one bound on axis {axis}"),
                 ));
@@ -685,9 +696,9 @@ fn content(file: &File, path: &Path) -> Result<Vec<Group>, Error> {
         let Ok(group) = file.group(root) else {
             continue;
         };
-        let mut names = group
-            .groups()
-            .map_err(|error| Error::read(path, error.to_string()))?;
+        let mut names = group.groups().map_err(|error| {
+            crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+        })?;
         names.sort();
         for folder in names {
             let full = format!("{root}/{folder}");
@@ -712,14 +723,16 @@ fn identity(file: &File, path: &Path, group: &str) -> Result<Option<i64>, Error>
             return Ok(None);
         }
         Err(error) => {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("the Imaris group `{group}` cannot be opened: {error}"),
             ));
         }
     };
     let attrs = held.attrs().map_err(|error| {
-        Error::read(
+        crate::error::Error::read(
+            crate::error::Format::Ims,
             path,
             format!("the Imaris group `{group}` cannot be read: {error}"),
         )
@@ -727,11 +740,17 @@ fn identity(file: &File, path: &Path, group: &str) -> Result<Option<i64>, Error>
     let Some(attribute) = attrs.get("Id") else {
         return Ok(None);
     };
-    let parsed = value(attribute)
-        .map_err(|detail| Error::metadata(path, format!("the Imaris object id: {detail}")))?;
+    let parsed = value(attribute).map_err(|detail| {
+        crate::error::Error::metadata(
+            crate::error::Format::Ims,
+            path,
+            format!("the Imaris object id: {detail}"),
+        )
+    })?;
     match parsed.and_then(id_of) {
         Some(id) => Ok(Some(id)),
-        None => Err(Error::metadata(
+        None => Err(crate::error::Error::metadata(
+            crate::error::Format::Ims,
             path,
             "the Imaris object id is not an integer",
         )),
@@ -740,9 +759,13 @@ fn identity(file: &File, path: &Path, group: &str) -> Result<Option<i64>, Error>
 
 fn datasets(file: &File, path: &Path, group: &str) -> Result<Vec<String>, Error> {
     file.group(group)
-        .map_err(|error| Error::read(path, error.to_string()))?
+        .map_err(|error| {
+            crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+        })?
         .datasets()
-        .map_err(|error| Error::read(path, error.to_string()))
+        .map_err(|error| {
+            crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+        })
 }
 
 fn holds(file: &File, path: &Path, group: &str, dataset: &str) -> bool {
@@ -928,30 +951,44 @@ fn surfaces(
     let mut triangle_start = 0usize;
     for row in 0..counts.rows {
         let values = counts.row(row);
-        let held_vertices = count_of(values[1])
-            .map_err(|detail| Error::read(path, format!("the surface counts: {detail}")))?;
-        let held_triangles = count_of(values[2])
-            .map_err(|detail| Error::read(path, format!("the surface counts: {detail}")))?;
+        let held_vertices = count_of(values[1]).map_err(|detail| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("the surface counts: {detail}"),
+            )
+        })?;
+        let held_triangles = count_of(values[2]).map_err(|detail| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("the surface counts: {detail}"),
+            )
+        })?;
         let Some(vertex_end) = vertex_start.checked_add(held_vertices) else {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "the surface counts name more vertices than the vertex table holds",
             ));
         };
         let Some(triangle_end) = triangle_start.checked_add(held_triangles) else {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "the surface counts name more triangles than the triangle table holds",
             ));
         };
         if vertex_end > vertices.rows {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "the surface counts name more vertices than the vertex table holds",
             ));
         }
         if triangle_end > triangles.rows {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Ims,
                 path,
                 "the surface counts name more triangles than the triangle table holds",
             ));
@@ -987,8 +1024,13 @@ fn surfaces(
                 .flatten()
                 .all(|value| value.is_finite())
         {
-            let time = time_of(values[0])
-                .map_err(|detail| Error::read(path, format!("the surface counts: {detail}")))?;
+            let time = time_of(values[0]).map_err(|detail| {
+                crate::error::Error::read(
+                    crate::error::Format::Ims,
+                    path,
+                    format!("the surface counts: {detail}"),
+                )
+            })?;
             frames.entry(time).or_default().push(surface);
         } else {
             loss.rows += 1;
@@ -1096,17 +1138,19 @@ fn spots(
     let coords = read_table(file, path, &format!("{geometry}/CoordsXYZR"), 4)?;
     let times = read_table(file, path, &format!("{geometry}/Time"), 1)?;
     if times.rows != coords.rows {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Ims,
             path,
             "the Imaris spot table holds a different number of times than coordinates",
         ));
     }
     let radii = table_if_present(file, path, &format!("{geometry}/RadiusYZ"), 2)
-        .map_err(|detail| Error::read(path, detail))?;
+        .map_err(|detail| crate::error::Error::read(crate::error::Format::Ims, path, detail))?;
     if let Some(table) = &radii
         && table.rows != coords.rows
     {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Ims,
             path,
             "the Imaris spot table holds a different number of radii than coordinates",
         ));
@@ -1126,8 +1170,13 @@ fn spots(
             loss.rows += 1;
             continue;
         }
-        let time = time_of(times.row(row)[0])
-            .map_err(|detail| Error::read(path, format!("the spot times: {detail}")))?;
+        let time = time_of(times.row(row)[0]).map_err(|detail| {
+            crate::error::Error::read(
+                crate::error::Format::Ims,
+                path,
+                format!("the spot times: {detail}"),
+            )
+        })?;
         frames.entry(time).or_default().push(Spot {
             center: [
                 values[0] as f32 - center[0],
@@ -1530,16 +1579,17 @@ impl Table {
 }
 
 fn read_table(file: &File, path: &Path, dataset: &str, columns: usize) -> Result<Table, Error> {
-    let held = file
-        .dataset(dataset)
-        .map_err(|error| Error::read(path, error.to_string()))?;
-    let shape = held
-        .shape()
-        .map_err(|error| Error::read(path, error.to_string()))?;
+    let held = file.dataset(dataset).map_err(|error| {
+        crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+    })?;
+    let shape = held.shape().map_err(|error| {
+        crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+    })?;
     let rows = shape.first().copied().unwrap_or(0) as usize;
     let stored = shape.get(1).copied().unwrap_or(1) as usize;
     if rows == 0 || (shape.len() > 1 && stored != columns) {
-        return Err(Error::read(
+        return Err(crate::error::Error::read(
+            crate::error::Format::Ims,
             path,
             format!("the Imaris dataset `{dataset}` does not hold {columns} columns"),
         ));
@@ -1559,27 +1609,30 @@ fn read_columns(
     path: &Path,
     name: &str,
 ) -> Result<Vec<f64>, Error> {
-    let datatype = dataset
-        .datatype()
-        .map_err(|error| Error::read(path, error.to_string()))?;
-    let raw = dataset
-        .read_raw()
-        .map_err(|error| Error::read(path, error.to_string()))?;
+    let datatype = dataset.datatype().map_err(|error| {
+        crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+    })?;
+    let raw = dataset.read_raw().map_err(|error| {
+        crate::error::Error::read(crate::error::Format::Ims, path, error.to_string())
+    })?;
     let count = rows.checked_mul(columns).ok_or_else(|| {
-        Error::read(
+        crate::error::Error::read(
+            crate::error::Format::Ims,
             path,
             format!("the Imaris dataset `{name}` does not hold its declared rows"),
         )
     })?;
     if let Some(width) = number_size(&datatype) {
         let needed = count.checked_mul(width).ok_or_else(|| {
-            Error::read(
+            crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("the Imaris dataset `{name}` does not hold its declared rows"),
             )
         })?;
         if raw.len() < needed {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("the Imaris dataset `{name}` does not hold its declared rows"),
             ));
@@ -1589,7 +1642,8 @@ fn read_columns(
             .take(count)
             .map(|element| {
                 number_decode(&datatype, element).ok_or_else(|| {
-                    Error::read(
+                    crate::error::Error::read(
+                        crate::error::Format::Ims,
                         path,
                         format!("the Imaris dataset `{name}` holds an unreadable number"),
                     )
@@ -1603,7 +1657,8 @@ fn read_columns(
             .filter(|member| number_size(&member.datatype).is_some())
             .collect::<Vec<_>>();
         if fields.len() != columns {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("the Imaris dataset `{name}` does not hold {columns} numeric fields"),
             ));
@@ -1611,7 +1666,8 @@ fn read_columns(
         let record = size as usize;
         let declared = rows.checked_mul(record);
         if record == 0 || declared.is_none_or(|needed| raw.len() < needed) {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Ims,
                 path,
                 format!("the Imaris dataset `{name}` does not hold its declared rows"),
             ));
@@ -1624,14 +1680,16 @@ fn read_columns(
                 let offset = start + field.byte_offset as usize;
                 let reader = |slice: &[u8]| {
                     number_decode(&field.datatype, slice).ok_or_else(|| {
-                        Error::read(
+                        crate::error::Error::read(
+                            crate::error::Format::Ims,
                             path,
                             format!("the Imaris dataset `{name}` holds an unreadable number"),
                         )
                     })
                 };
                 let slice = raw.get(offset..offset + width).ok_or_else(|| {
-                    Error::read(
+                    crate::error::Error::read(
+                        crate::error::Format::Ims,
                         path,
                         format!("the Imaris dataset `{name}` cuts a numeric record"),
                     )
@@ -1641,7 +1699,8 @@ fn read_columns(
         }
         return Ok(values);
     }
-    Err(Error::read(
+    Err(crate::error::Error::read(
+        crate::error::Format::Ims,
         path,
         format!("the Imaris dataset `{name}` is not numeric"),
     ))

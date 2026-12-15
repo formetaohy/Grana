@@ -33,19 +33,25 @@ pub(crate) fn registry() -> Registry {
 
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {
     if path.is_dir() {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Readout,
             path,
             "the path is a directory and not a microscope file",
         ));
     }
-    let (detection, dataset) = registry()
-        .open(path)
-        .map_err(|error| Error::open(path, error.to_string()))?;
-    let family = Family::of(detection.format_id)
-        .ok_or_else(|| Error::unsupported(path, "the file holds no supported microscope format"))?;
-    let info = dataset
-        .info()
-        .map_err(|error| Error::open(path, error.to_string()))?;
+    let (detection, dataset) = registry().open(path).map_err(|error| {
+        crate::error::Error::open(crate::error::Format::Readout, path, error.to_string())
+    })?;
+    let family = Family::of(detection.format_id).ok_or_else(|| {
+        crate::error::Error::unsupported(
+            crate::error::Format::Readout,
+            path,
+            "the file holds no supported microscope format",
+        )
+    })?;
+    let info = dataset.info().map_err(|error| {
+        crate::error::Error::open(crate::error::Format::Readout, path, error.to_string())
+    })?;
     Ok(Document {
         family,
         info,

@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
-use grana_volume::{Calibration, Extent, Intensity, Level, Spacing, VoxelData};
+use grana_volume::{
+    Calibration, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat, VoxelSemantics,
+};
 
 use crate::Error;
 use crate::fusion::{self, Sampler, View};
@@ -424,6 +426,8 @@ impl Mosaic {
                     color_table: base[channel].color_table(),
                     illumination: base[channel].illumination(),
                     appearance: base[channel].appearance(),
+                    no_data: NoData::zero(VoxelFormat::F32),
+                    semantics: VoxelSemantics::Scalar,
                 }
             })
             .collect()

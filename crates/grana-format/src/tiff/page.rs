@@ -101,43 +101,68 @@ impl Page {
         let samples = u32::try_from(samples)
             .ok()
             .filter(|samples| *samples > 0)
-            .ok_or_else(|| Error::unsupported(path, "the TIFF sample count is out of range"))?;
+            .ok_or_else(|| {
+                crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF sample count is out of range",
+                )
+            })?;
         let bits = uniform(directory, store, TAG_BITS_PER_SAMPLE, 1, path)?;
         let format = uniform(directory, store, TAG_SAMPLE_FORMAT, 1, path)?;
         let sample_type = SampleType::of(
-            u16::try_from(bits)
-                .map_err(|_| Error::unsupported(path, "the TIFF sample width is out of range"))?,
+            u16::try_from(bits).map_err(|_| {
+                crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF sample width is out of range",
+                )
+            })?,
             u16::try_from(format).map_err(|_| {
-                Error::unsupported(path, "the TIFF sample format code is out of range")
+                crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF sample format code is out of range",
+                )
             })?,
         )
-        .map_err(|detail| Error::unsupported(path, detail))?;
-        let container = sample_type
-            .container()
-            .map_err(|detail| Error::unsupported(path, detail))?;
-        sample_type
-            .check_storage(container)
-            .map_err(|detail| Error::unsupported(path, detail))?;
+        .map_err(|detail| {
+            crate::error::Error::unsupported(crate::error::Format::Tiff, path, detail)
+        })?;
+        let container = sample_type.container().map_err(|detail| {
+            crate::error::Error::unsupported(crate::error::Format::Tiff, path, detail)
+        })?;
+        sample_type.check_storage(container).map_err(|detail| {
+            crate::error::Error::unsupported(crate::error::Format::Tiff, path, detail)
+        })?;
         let compression = directory
             .integer(store, TAG_COMPRESSION, path)?
             .unwrap_or(1);
-        let compression = u16::try_from(compression)
-            .map_err(|_| Error::unsupported(path, "the TIFF compression code is out of range"))?;
+        let compression = u16::try_from(compression).map_err(|_| {
+            crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
+                path,
+                "the TIFF compression code is out of range",
+            )
+        })?;
         let compression = Compression::of(compression);
         if compression.stores_rgb_samples() && sample_type.bits != 8 {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a JPEG compressed TIFF page stores eight bits per sample",
             ));
         }
         if compression == Compression::Jpeg2000 && sample_type.packed() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a JPEG 2000 compressed TIFF page stores whole samples",
             ));
         }
         if compression == Compression::Lerc && sample_type.packed() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a LERC compressed TIFF page stores whole samples",
             ));
@@ -150,14 +175,16 @@ impl Page {
             PREDICTOR_HORIZONTAL => Predictor::Horizontal,
             PREDICTOR_FLOATING => Predictor::Floating,
             other => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
                     path,
                     format!("the TIFF predictor {other} is not supported"),
                 ));
             }
         };
         if predictor != Predictor::None && sample_type.packed() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a TIFF predictor meets packed samples",
             ));
@@ -166,7 +193,8 @@ impl Page {
             1 => FillOrder::Msb,
             2 => FillOrder::Lsb,
             other => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
                     path,
                     format!("the TIFF fill order {other} is not supported"),
                 ));
@@ -179,7 +207,8 @@ impl Page {
             1 => false,
             2 => true,
             other => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
                     path,
                     format!("the TIFF planar configuration {other} is not supported"),
                 ));
@@ -211,9 +240,12 @@ impl Page {
             &values,
             compression.stores_rgb_samples(),
         )
-        .map_err(|detail| Error::unsupported(path, detail))?;
+        .map_err(|detail| {
+            crate::error::Error::unsupported(crate::error::Format::Tiff, path, detail)
+        })?;
         if compression == Compression::Lerc && color.converts() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a LERC compressed TIFF page cannot carry a converted color space",
             ));
@@ -223,7 +255,8 @@ impl Page {
             && !compression.decodes_native()
             && predictor != Predictor::None
         {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a subsampled YCbCr page cannot carry a predictor",
             ));
@@ -234,13 +267,15 @@ impl Page {
                 || samples != 1
                 || color.channels() != 1)
         {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "complex TIFF samples are read for single-sample grayscale pages only",
             ));
         }
         if planar && color.converts() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a TIFF page with separate planes cannot carry a converted color space",
             ));
@@ -254,7 +289,8 @@ impl Page {
                     | SampleFormat::ComplexFloat
             )
         {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a TIFF page with white-is-zero photometry cannot carry signed or floating-point samples",
             ));
@@ -325,7 +361,8 @@ impl Page {
         );
         let sample = if self.planar { plane.channel } else { 0 };
         if self.planar && sample as usize >= self.layout.planes() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Tiff,
                 plane.source.path,
                 format!(
                     "the TIFF page holds {} planes while the series reads plane {}",
@@ -356,7 +393,8 @@ impl Page {
                 plane.channel
             };
             if index >= channels {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Tiff,
                     plane.source.path,
                     format!(
                         "the TIFF page holds {channels} channels while the series reads channel {index}"
@@ -432,7 +470,13 @@ impl Page {
         let path = source.path;
         let pixels = (block.width as usize)
             .checked_mul(block.rows as usize)
-            .ok_or_else(|| Error::read(path, "the TIFF block geometry overflows this platform"))?;
+            .ok_or_else(|| {
+                crate::error::Error::read(
+                    crate::error::Format::Tiff,
+                    path,
+                    "the TIFF block geometry overflows this platform",
+                )
+            })?;
         let samples = if self.planar {
             1
         } else {
@@ -443,7 +487,11 @@ impl Page {
         }
         let end = block.offset.checked_add(block.count);
         if end.is_none_or(|end| end > source.store.length()) {
-            return Err(Error::read(path, "the TIFF block lies outside the file"));
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
+                path,
+                "the TIFF block lies outside the file",
+            ));
         }
         raw.clear();
         raw.resize(block.count as usize, 0);
@@ -467,7 +515,8 @@ impl Page {
                 .and_then(|value| value.checked_mul(self.format.bytes()))
         };
         let Some(expected) = expected else {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
                 path,
                 "the TIFF block geometry overflows this platform",
             ));
@@ -486,22 +535,27 @@ impl Page {
                 },
                 scratch,
             )
-            .map_err(|detail| Error::read(path, detail))?;
+            .map_err(|detail| {
+                crate::error::Error::read(crate::error::Format::Tiff, path, detail)
+            })?;
         if matches!(self.compression, Compression::Fax { .. }) && self.sample_type.bits != 1 {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
                 path,
                 "a TIFF fax stream carries one bit per pixel",
             ));
         }
         if self.compression.decodes_native() {
             if decoded.len() < expected {
-                return Err(Error::read(
+                return Err(crate::error::Error::read(
+                    crate::error::Format::Tiff,
                     path,
                     shortage(block, self.sample_type.bits, decoded.len(), expected),
                 ));
             }
             if decoded.len() > expected {
-                return Err(Error::read(
+                return Err(crate::error::Error::read(
+                    crate::error::Format::Tiff,
                     path,
                     "the decoded TIFF block is longer than its geometry declares",
                 ));
@@ -509,12 +563,14 @@ impl Page {
             return Ok(VoxelData::from_native_bytes(self.format, decoded));
         }
         let data = if decoded.len() < expected {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
                 path,
                 shortage(block, self.sample_type.bits, decoded.len(), expected),
             ));
         } else if decoded.len() > expected {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
                 path,
                 "the decoded TIFF block is longer than its geometry declares",
             ));
@@ -525,7 +581,8 @@ impl Page {
             self.color
                 .expand_subsampled(&data, block.width as usize, block.rows as usize)
                 .ok_or_else(|| {
-                    Error::read(
+                    crate::error::Error::read(
+                        crate::error::Format::Tiff,
                         path,
                         "the decoded YCbCr block does not cover its subsampled groups",
                     )
@@ -545,7 +602,9 @@ impl Page {
                 samples,
                 true,
             )
-            .map_err(|detail| Error::unsupported(path, detail))?;
+            .map_err(|detail| {
+                crate::error::Error::unsupported(crate::error::Format::Tiff, path, detail)
+            })?;
         } else {
             if self.big_endian {
                 swap(self.format, &mut data);
@@ -559,7 +618,9 @@ impl Page {
                     samples,
                     false,
                 )
-                .map_err(|detail| Error::unsupported(path, detail))?;
+                .map_err(|detail| {
+                    crate::error::Error::unsupported(crate::error::Format::Tiff, path, detail)
+                })?;
             }
         }
         let reinterpreted = VoxelData::from_native_bytes(self.format, data);
@@ -588,7 +649,8 @@ impl Page {
         let slots = width * samples;
         let row_bytes = (slots * bits as usize).div_ceil(8);
         if data.len() < row_bytes * rows {
-            return Err(Error::read(
+            return Err(crate::error::Error::read(
+                crate::error::Format::Tiff,
                 path,
                 shortage(block, bits, data.len(), row_bytes * rows),
             ));
@@ -631,7 +693,8 @@ impl Page {
                     .collect(),
             ),
             _ => {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Tiff,
                     path,
                     format!(
                         "a TIFF packing {bits} bits per sample finds no eight or sixteen bit container"
@@ -764,13 +827,23 @@ fn shortage(block: &Block, bits: u16, decoded: usize, expected: usize) -> String
 }
 
 fn required(directory: &Directory, store: &Store, tag: u16, path: &Path) -> Result<u32, Error> {
-    let value = directory
-        .integer(store, tag, path)?
-        .ok_or_else(|| Error::unsupported(path, "the TIFF tag is missing"))?;
+    let value = directory.integer(store, tag, path)?.ok_or_else(|| {
+        crate::error::Error::unsupported(
+            crate::error::Format::Tiff,
+            path,
+            "the TIFF tag is missing",
+        )
+    })?;
     u32::try_from(value)
         .ok()
         .filter(|value| *value > 0)
-        .ok_or_else(|| Error::unsupported(path, format!("the TIFF tag {tag} is out of range")))
+        .ok_or_else(|| {
+            crate::error::Error::unsupported(
+                crate::error::Format::Tiff,
+                path,
+                format!("the TIFF tag {tag} is out of range"),
+            )
+        })
 }
 
 fn uniform(
@@ -783,7 +856,8 @@ fn uniform(
     let values = directory.integers(store, tag, path)?;
     let first = values.first().copied().unwrap_or(fallback);
     if values.iter().any(|value| *value != first) {
-        return Err(Error::unsupported(
+        return Err(crate::error::Error::unsupported(
+            crate::error::Format::Tiff,
             path,
             format!("the TIFF tag {tag} differs between samples"),
         ));

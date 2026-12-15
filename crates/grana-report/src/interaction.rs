@@ -1,7 +1,7 @@
 use grana_measure::{Level, MannWhitney, WelchTest, benjamini_hochberg, hedges_g, stars};
 
 use crate::comparison::{Comparison, ComparisonSample, pairs};
-use crate::format::{formatted, scientific};
+
 use crate::quality::Metric;
 
 impl std::hash::Hash for Interaction {
@@ -87,19 +87,19 @@ impl Interaction {
     }
 
     pub fn p_text(&self) -> String {
-        scientific(self.p())
+        grana_measure::scientific(self.p())
     }
 
     pub fn q_text(&self) -> String {
-        scientific(self.adjusted)
+        grana_measure::scientific(self.adjusted)
     }
 
     pub fn rank_p_text(&self) -> String {
-        scientific(self.rank_p())
+        grana_measure::scientific(self.rank_p())
     }
 
     pub fn rank_q_text(&self) -> String {
-        scientific(self.rank_adjusted)
+        grana_measure::scientific(self.rank_adjusted)
     }
 
     pub fn interval_text(&self) -> Option<String> {
@@ -192,8 +192,8 @@ pub fn table(tests: &[Interaction]) -> String {
             &format!("{:.*}", decimals, test.slope_a()),
             &format!("{:.*}", decimals, test.slope_b()),
             &format!("{:.*}", decimals, test.difference()),
-            &formatted(interval.map(|interval| interval.0), decimals),
-            &formatted(interval.map(|interval| interval.1), decimals),
+            &grana_measure::optional(interval.map(|interval| interval.0), decimals),
+            &grana_measure::optional(interval.map(|interval| interval.1), decimals),
             &format!("{:.3}", test.test.t()),
             &format!("{:.2}", test.test.df()),
             &test.p_text(),

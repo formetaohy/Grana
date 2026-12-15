@@ -149,16 +149,24 @@ fn parse_version(xml: &str, path: &Path) -> Result<u32, Error> {
     let text = head
         .find("Version=\"")
         .and_then(|at| head[at + 9..].split('"').next())
-        .ok_or_else(|| Error::metadata(path, "the LIF container header holds no version"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                "the LIF container header holds no version",
+            )
+        })?;
     let version: u32 = text.parse().map_err(|error| {
-        Error::metadata(
+        crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!("the LIF container version `{text}` is invalid: {error}"),
         )
     })?;
     match version {
         1 | 2 => Ok(version),
-        other => Err(Error::metadata(
+        other => Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!("the LIF container version {other} is not supported"),
         )),
@@ -207,10 +215,15 @@ impl Container {
         let vo = 13 + 2 * LOF_TEXT.len() as u64;
         let vb = store.read(vo, 19)?;
         if vb[0] != TEXT_MARKER || vb[5] != TEXT_MARKER {
-            return Err(Error::metadata(path, "the LOF version markers are missing"));
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                "the LOF version markers are missing",
+            ));
         }
         if vb[10] != TEXT_MARKER {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 "the LOF payload length marker is missing",
             ));
@@ -221,7 +234,11 @@ impl Container {
             .checked_add(data_len)
             .filter(|end| *end <= file_len)
             .ok_or_else(|| {
-                Error::metadata(path, "the LOF payload runs past the end of the file")
+                crate::error::Error::metadata(
+                    crate::error::Format::Lif,
+                    path,
+                    "the LOF payload runs past the end of the file",
+                )
             })?;
         let (xml_len, mut xml) = read_text_block(store, xml_block, "the LOF XML")?;
         if xml.trim_start().starts_with("<Data>") {
@@ -236,7 +253,8 @@ impl Container {
         }
         let end = xml_block + 13 + 2 * u64::from(xml_len);
         if end != file_len {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("{} bytes follow the LOF XML", file_len - end),
             ));
@@ -264,19 +282,22 @@ impl Container {
 fn read_text_block(store: &Store, offset: u64, what: &str) -> Result<(u32, String), Error> {
     let path = store.path();
     let head = store.read(offset, 13).map_err(|_| {
-        Error::metadata(
+        crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!("the file ends inside the {what} block header"),
         )
     })?;
     if le_u32(&head, 0) != Some(MARKER) {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!("the 0x70 block marker is missing before {what}"),
         ));
     }
     if head[8] != TEXT_MARKER {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!("the 0x2A text marker is missing before {what}"),
         ));
@@ -284,7 +305,8 @@ fn read_text_block(store: &Store, offset: u64, what: &str) -> Result<(u32, Strin
     let block_len = le_u32(&head, 4).expect("thirteen bytes hold the block length");
     let text_len = le_u32(&head, 9).expect("thirteen bytes hold the text length");
     if u64::from(block_len) != 2 * u64::from(text_len) + 5 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Lif,
             path,
             format!("{what} block length {block_len} disagrees with text length {text_len}"),
         ));
@@ -293,7 +315,13 @@ fn read_text_block(store: &Store, offset: u64, what: &str) -> Result<(u32, Strin
         .checked_add(13)
         .and_then(|at| at.checked_add(2 * u64::from(text_len)))
         .filter(|end| *end <= store.length())
-        .ok_or_else(|| Error::metadata(path, format!("{what} extends past the end of the file")))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                format!("{what} extends past the end of the file"),
+            )
+        })?;
     let _ = end;
     let bytes = store.read(offset + 13, (2 * u64::from(text_len)) as usize)?;
     Ok((text_len, utf16le(&bytes)))
@@ -310,11 +338,16 @@ fn walk_blocks(
     let mut blocks = Vec::new();
     let mut offset = start;
     while offset < file_len {
-        let head = store
-            .read(offset, fixed)
-            .map_err(|_| Error::metadata(path, "the file ends inside a memory block header"))?;
+        let head = store.read(offset, fixed).map_err(|_| {
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                "the file ends inside a memory block header",
+            )
+        })?;
         if le_u32(&head, 0) != Some(MARKER) || head[8] != TEXT_MARKER {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("the memory block header at {offset} is invalid"),
             ));
@@ -333,7 +366,8 @@ fn walk_blocks(
         };
         let marker_at = id_at - 1;
         if head[marker_at] != TEXT_MARKER {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("the memory block header at {offset} lacks the block id marker"),
             ));
@@ -341,7 +375,8 @@ fn walk_blocks(
         let id_len = u64::from(le_u32(&head, id_at).expect("the header holds the id length"));
         let expect = 2 * id_len + if wide { 14 } else { 10 };
         if block_len != expect {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!(
                     "the memory block at {offset} declares length {block_len} instead of {expect}"
@@ -349,7 +384,8 @@ fn walk_blocks(
             ));
         }
         if id_len > MAX_BLOCK_ID_UNITS {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("the memory block at {offset} declares an implausible id length"),
             ));
@@ -361,7 +397,8 @@ fn walk_blocks(
             .checked_add(data_len)
             .filter(|end| *end <= file_len);
         let Some(next) = next else {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("the memory block at {offset} runs past the end of the file"),
             ));

@@ -19,7 +19,8 @@ pub(crate) struct StillImage {
 }
 
 fn fault(document: &Path, path: &Path, detail: String) -> Error {
-    Error::read(
+    crate::error::Error::read(
+        crate::error::Format::Lif,
         document,
         format!("the external frame `{}`: {detail}", path.display()),
     )

@@ -109,55 +109,28 @@ fn measure(distance: &mut [u32], dims: [usize; 3], mask: &[bool], target: bool, 
 
 fn sweep(distance: &mut [u32], dims: [usize; 3], element: &Element, reverse: bool) {
     let strides = [1usize, dims[0], dims[0] * dims[1]];
-    for step_z in 0..dims[2] {
-        let z = if reverse {
-            dims[2] - 1 - step_z
-        } else {
-            step_z
-        };
-        for step_y in 0..dims[1] {
-            let y = if reverse {
-                dims[1] - 1 - step_y
-            } else {
-                step_y
-            };
-            for step_x in 0..dims[0] {
-                let x = if reverse {
-                    dims[0] - 1 - step_x
-                } else {
-                    step_x
-                };
-                let slot = x + strides[1] * y + strides[2] * z;
-                if distance[slot] == 0 {
-                    continue;
-                }
-                let mut best = distance[slot];
-                for (offset, weight) in &element.offsets {
-                    let sign = if reverse { -1 } else { 1 };
-                    let reached = [
-                        x as i64 + sign * offset[0] as i64,
-                        y as i64 + sign * offset[1] as i64,
-                        z as i64 + sign * offset[2] as i64,
-                    ];
-                    if reached[0] < 0
-                        || reached[1] < 0
-                        || reached[2] < 0
-                        || reached[0] >= dims[0] as i64
-                        || reached[1] >= dims[1] as i64
-                        || reached[2] >= dims[2] as i64
-                    {
-                        continue;
-                    }
-                    let neighbour = reached[0] as usize
-                        + strides[1] * reached[1] as usize
-                        + strides[2] * reached[2] as usize;
-                    let candidate = distance[neighbour].saturating_add(*weight);
-                    if candidate < best {
-                        best = candidate;
-                    }
-                }
-                distance[slot] = best;
-            }
-        }
-    }
+    let reversed;
+    let offsets = if reverse {
+        reversed = element
+            .offsets
+            .iter()
+            .map(|(offset, weight)| (offset.map(|value| -value), *weight))
+            .collect::<Vec<_>>();
+        &reversed
+    } else {
+        &element.offsets
+    };
+    super::chamfer::sweep(
+        super::chamfer::Sweep {
+            dims,
+            strides,
+            base: 0,
+            margin: 0,
+            offsets,
+            reverse,
+            distance,
+        },
+        |_| true,
+        |value, weight| value.saturating_add(weight),
+    );
 }

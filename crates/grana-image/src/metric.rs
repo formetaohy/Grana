@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glam::Vec3;
-use grana_volume::{Basis, Extent, Level, Pyramid, VoxelData};
+use grana_volume::{Basis, Extent, Filter, Level, Pyramid, VoxelData};
 use grana_warp::Warp;
 
 use crate::Error;
@@ -72,10 +72,13 @@ impl Metric {
         ranges: &[Range<u32>; 3],
         warp: &Warp,
     ) -> Result<VoxelData, Error> {
-        let Ok(fill) = image.fill(channel) else {
-            return Err(Error::Resolved {
-                detail: "the requested channel does not exist".to_string(),
-            });
+        let fill = image.fill(channel)?;
+        let semantics = image.pyramid().channels()[channel].semantics();
+        let no_data = image.pyramid().channels()[channel].no_data();
+        let filter = if semantics.reduction().averages() {
+            Filter::Linear
+        } else {
+            Filter::Nearest
         };
         let source = image.pyramid().level(level);
         let target = self.pyramid.level(level);
@@ -88,136 +91,55 @@ impl Metric {
             return Ok(align::filled(fill, ranges));
         };
         let data = image.read_region(time, level, channel, &gather, &Warp::IDENTITY)?;
-        let view = View {
-            source,
-            target,
-            warp,
-            limits,
-            gather,
-        };
-        macro_rules! resample {
-            ($($variant:ident),*) => {
-                match data {
-                    $(
-                        VoxelData::$variant(values) => {
-                            VoxelData::$variant(resample(&values, ranges, &view))
-                        }
-                    )*
+        let dims = [
+            (gather[0].end - gather[0].start) as usize,
+            (gather[1].end - gather[1].start) as usize,
+            (gather[2].end - gather[2].start) as usize,
+        ];
+        assert_eq!(
+            data.voxel_count(),
+            dims[0] * dims[1] * dims[2],
+            "the gathered region holds every source voxel"
+        );
+        let width = (ranges[0].end - ranges[0].start) as usize;
+        let height = (ranges[1].end - ranges[1].start) as usize;
+        let depth = (ranges[2].end - ranges[2].start) as usize;
+        let matrix = target.basis().matrix();
+        let inverse = source.basis().inverse();
+        let origin = Vec3::from(target.origin()) - Vec3::from(source.origin());
+        let start = Vec3::new(
+            ranges[0].start as f32,
+            ranges[1].start as f32,
+            ranges[2].start as f32,
+        );
+        let first = Vec3::new(
+            gather[0].start as f32,
+            gather[1].start as f32,
+            gather[2].start as f32,
+        );
+        let mut samples = Vec::with_capacity(width * height * depth);
+        for z in 0..depth {
+            for y in 0..height {
+                for x in 0..width {
+                    let at = start + Vec3::new(x as f32, y as f32, z as f32);
+                    let world = target.corner((at + Vec3::splat(0.5)).to_array());
+                    let delta = source.basis().untransform(warp.sample(world));
+                    let point = inverse * (origin + matrix * at) + Vec3::from(delta);
+                    let position = (point - first).to_array().map(f64::from);
+                    samples.push(
+                        data.sample(dims, position, filter, no_data)
+                            .map_or(fill.sample(), |value| value as f32),
+                    );
                 }
-            };
-        }
-        Ok(resample!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64))
-    }
-}
-
-struct View<'a> {
-    source: Level,
-    target: Level,
-    warp: &'a Warp,
-    limits: [u32; 3],
-    gather: [Range<u32>; 3],
-}
-
-fn resample<T: Value>(data: &[T], ranges: &[Range<u32>; 3], view: &View<'_>) -> Vec<T> {
-    let View {
-        source,
-        target,
-        warp,
-        limits,
-        gather,
-    } = view;
-    let gathered = Extent::new(
-        gather[0].end - gather[0].start,
-        gather[1].end - gather[1].start,
-        gather[2].end - gather[2].start,
-    );
-    assert_eq!(
-        data.len() as u64,
-        gathered.voxel_count(),
-        "the gathered region holds every source voxel"
-    );
-    let width = (ranges[0].end - ranges[0].start) as usize;
-    let height = (ranges[1].end - ranges[1].start) as usize;
-    let depth = (ranges[2].end - ranges[2].start) as usize;
-    let matrix = target.basis().matrix();
-    let inverse = source.basis().inverse();
-    let origin = Vec3::from(target.origin()) - Vec3::from(source.origin());
-    let start = Vec3::new(
-        ranges[0].start as f32,
-        ranges[1].start as f32,
-        ranges[2].start as f32,
-    );
-    let reach = Vec3::new(
-        limits[0] as f32 - 1.0,
-        limits[1] as f32 - 1.0,
-        limits[2] as f32 - 1.0,
-    );
-    let base = [
-        gather[0].start as i64,
-        gather[1].start as i64,
-        gather[2].start as i64,
-    ];
-    let mut values = Vec::with_capacity(width * height * depth);
-    for z in 0..depth {
-        for y in 0..height {
-            for x in 0..width {
-                let at = start + Vec3::new(x as f32, y as f32, z as f32);
-                let world = target.corner((at + Vec3::splat(0.5)).to_array());
-                let delta = source.basis().untransform(warp.sample(world));
-                let point = inverse * (origin + matrix * at) + Vec3::from(delta);
-                values.push(T::encode(sample(data, &gathered, &base, point, reach)));
             }
         }
+        let mut iter = samples.into_iter();
+        Ok(VoxelData::from_values(
+            data.format(),
+            width * height * depth,
+            || f64::from(iter.next().expect("a resampled voxel names its sample")),
+        ))
     }
-    values
-}
-
-fn sample<T: Value>(
-    data: &[T],
-    gathered: &Extent,
-    base: &[i64; 3],
-    point: Vec3,
-    reach: Vec3,
-) -> f32 {
-    let out = (0..3).any(|axis| point[axis] < 0.0 || point[axis] > reach[axis]);
-    if out {
-        return 0.0;
-    }
-    let index = [
-        point.x.floor() as i64,
-        point.y.floor() as i64,
-        point.z.floor() as i64,
-    ];
-    let weight = [
-        point.x - index[0] as f32,
-        point.y - index[1] as f32,
-        point.z - index[2] as f32,
-    ];
-    let last = [
-        base[0] + i64::from(gathered.x()) - 1,
-        base[1] + i64::from(gathered.y()) - 1,
-        base[2] + i64::from(gathered.z()) - 1,
-    ];
-    let mut value = 0.0;
-    for corner in 0..8usize {
-        let shift = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
-        let mut factor = 1.0;
-        let mut tap = [0u32; 3];
-        for axis in 0..3 {
-            let at = (index[axis] + shift[axis] as i64).clamp(base[axis], last[axis]) - base[axis];
-            tap[axis] = at as u32;
-            factor *= if shift[axis] == 0 {
-                1.0 - weight[axis]
-            } else {
-                weight[axis]
-            };
-        }
-        if factor == 0.0 {
-            continue;
-        }
-        value += data[gathered.index(tap[0], tap[1], tap[2]) as usize].decode() * factor;
-    }
-    value
 }
 
 fn gather(
@@ -310,52 +232,4 @@ fn reach_extent(reach: Vec3) -> Extent {
         reach.y.max(1.0) as u32,
         reach.z.max(1.0) as u32,
     )
-}
-
-trait Value: Copy {
-    fn decode(self) -> f32;
-    fn encode(value: f32) -> Self;
-}
-
-macro_rules! value {
-    ($type:ty, $minimum:expr, $maximum:expr) => {
-        impl Value for $type {
-            fn decode(self) -> f32 {
-                self as f32
-            }
-
-            fn encode(value: f32) -> Self {
-                value.round().clamp($minimum as f32, $maximum as f32) as Self
-            }
-        }
-    };
-}
-
-value!(u8, u8::MIN, u8::MAX);
-value!(u16, u16::MIN, u16::MAX);
-value!(u32, u32::MIN, u32::MAX);
-value!(u64, u64::MIN, u64::MAX);
-value!(i8, i8::MIN, i8::MAX);
-value!(i16, i16::MIN, i16::MAX);
-value!(i32, i32::MIN, i32::MAX);
-value!(i64, i64::MIN, i64::MAX);
-
-impl Value for f32 {
-    fn decode(self) -> f32 {
-        self
-    }
-
-    fn encode(value: f32) -> Self {
-        value
-    }
-}
-
-impl Value for f64 {
-    fn decode(self) -> f32 {
-        self as f32
-    }
-
-    fn encode(value: f32) -> Self {
-        f64::from(value)
-    }
 }

@@ -191,7 +191,7 @@ impl Session {
 
     pub(super) fn choose_import_tracks(&mut self) {
         self.ask(
-            Inquiry::folder("Open a GEFF tracking graph"),
+            Inquiry::folder(grana_i18n::dialog::open_geff(self.language)),
             |session, path| {
                 if let Some(path) = path {
                     session.import_tracks(&path);
@@ -202,8 +202,8 @@ impl Session {
 
     pub(super) fn choose_import_localizations(&mut self) {
         self.ask(
-            Inquiry::choose("Open a localization table").filter(
-                "Localization table",
+            Inquiry::choose(grana_i18n::dialog::open_localizations(self.language)).filter(
+                grana_i18n::dialog::filter_localizations(self.language),
                 &["csv", "tsv", "txt", "dat", "hdf5", "h5"],
             ),
             |session, path| {
@@ -215,8 +215,11 @@ impl Session {
     }
 
     pub(super) fn choose_export_geff(&mut self, set: ObjectSetId) {
-        let Some(inquiry) = self.track_inquiry(set, "tracks.geff", "Export a GEFF tracking graph")
-        else {
+        let Some(inquiry) = self.track_inquiry(
+            set,
+            "tracks.geff",
+            grana_i18n::dialog::export_geff(self.language),
+        ) else {
             return;
         };
         self.ask(inquiry, move |session, path| {
@@ -238,7 +241,7 @@ impl Session {
         let Some(inquiry) = self.track_inquiry(
             set,
             grana_interop::ctc::NAME,
-            "Export a Cell Tracking Challenge lineage",
+            grana_i18n::dialog::export_ctc(self.language),
         ) else {
             return;
         };
@@ -261,7 +264,7 @@ impl Session {
         let Some(inquiry) = self.track_inquiry(
             set,
             "localizations.hdf5",
-            "Export a Picasso localization table",
+            grana_i18n::dialog::export_picasso(self.language),
         ) else {
             return;
         };

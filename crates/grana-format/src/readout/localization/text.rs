@@ -112,7 +112,8 @@ pub(super) fn open(
     let mut lines = Lines::open(path)?;
     let columns = lines.header()?;
     if columns.frame.is_none() && frames > 1 {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!("the table carries no frame column for {frames} frames"),
         ));
@@ -152,7 +153,9 @@ struct Lines {
 
 impl Lines {
     fn open(path: &Path) -> Result<Self, Error> {
-        let file = File::open(path).map_err(|error| Error::open(path, error.to_string()))?;
+        let file = File::open(path).map_err(|error| {
+            crate::error::Error::open(crate::error::Format::Readout, path, error.to_string())
+        })?;
         Ok(Self {
             path: path.to_path_buf(),
             reader: BufReader::new(file),
@@ -163,7 +166,11 @@ impl Lines {
 
     fn header(&mut self) -> Result<Columns, Error> {
         if self.next()?.is_none() {
-            return Err(Error::table(self.path(), "the table carries no header"));
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
+                self.path(),
+                "the table carries no header",
+            ));
         }
         parse(self.path(), self.text())
     }
@@ -179,10 +186,13 @@ impl Lines {
     fn next(&mut self) -> Result<Option<usize>, Error> {
         loop {
             self.text.clear();
-            let bytes = self
-                .reader
-                .read_line(&mut self.text)
-                .map_err(|error| Error::table(&self.path, error.to_string()))?;
+            let bytes = self.reader.read_line(&mut self.text).map_err(|error| {
+                crate::error::Error::table(
+                    crate::error::Format::Readout,
+                    &self.path,
+                    error.to_string(),
+                )
+            })?;
             if bytes == 0 {
                 return Ok(None);
             }
@@ -256,7 +266,11 @@ fn survey(
         }
     }
     if survey.rows == 0 {
-        return Err(Error::table(path, "the table holds no localization"));
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            "the table holds no localization",
+        ));
     }
     Ok(Some(survey))
 }
@@ -266,7 +280,8 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
     let delimiter = delimiter(text);
     let fields = split(text, delimiter);
     if fields.len() < 2 {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             "the header names fewer than two columns",
         ));
@@ -275,7 +290,11 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
     for field in fields {
         let (name, unit) = split_unit(field);
         if name.is_empty() {
-            return Err(Error::table(path, "the header carries an unnamed column"));
+            return Err(crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                "the header carries an unnamed column",
+            ));
         }
         cells.push(Column { name, unit });
     }
@@ -284,12 +303,28 @@ fn parse(path: &Path, text: &str) -> Result<Columns, Error> {
             .iter()
             .position(|column| wanted.contains(&column.name.as_str()))
     };
-    let x = find(&["x", "posx", "positionx", "xpos", "xcoord", "xcoordinate"])
-        .ok_or_else(|| Error::table(path, "the table carries no x column"))?;
-    let y = find(&["y", "posy", "positiony", "ypos", "ycoord", "ycoordinate"])
-        .ok_or_else(|| Error::table(path, "the table carries no y column"))?;
+    let x =
+        find(&["x", "posx", "positionx", "xpos", "xcoord", "xcoordinate"]).ok_or_else(|| {
+            crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                "the table carries no x column",
+            )
+        })?;
+    let y =
+        find(&["y", "posy", "positiony", "ypos", "ycoord", "ycoordinate"]).ok_or_else(|| {
+            crate::error::Error::table(
+                crate::error::Format::Readout,
+                path,
+                "the table carries no y column",
+            )
+        })?;
     if x == y {
-        return Err(Error::table(path, "the table names x and y once"));
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            "the table names x and y once",
+        ));
     }
     let z = find(&["z", "posz", "positionz", "zpos", "zcoord", "zcoordinate"]);
     let frame = find(&["frame", "t", "time", "frameindex", "frameid", "image"]);
@@ -405,7 +440,7 @@ fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error>
         space[axis] = match columns.space(space_axis) {
             Some(column) => {
                 let unit = columns.unit(Some(column)).ok_or_else(|| {
-                    Error::table(
+                    crate::error::Error::table(crate::error::Format::Readout,
                         path,
                         format!(
                             "the {} coordinate column declares no unit; name it with a unit such as [nm], [um] or [px]",
@@ -424,7 +459,7 @@ fn scales(path: &Path, columns: &Columns, level: Level) -> Result<Scales, Error>
         sigma[axis] = match columns.sigma(space_axis) {
             Some(column) => {
                 let unit = columns.unit(Some(column)).ok_or_else(|| {
-                    Error::table(
+                    crate::error::Error::table(crate::error::Format::Readout,
                         path,
                         format!(
                             "the {} column declares no unit; name it with a unit such as [nm], [um] or [px]",
@@ -503,16 +538,22 @@ fn row(
 
 fn number(path: &Path, fields: &[&str], column: usize, line: usize) -> Result<f64, Error> {
     let field = fields.get(column).ok_or_else(|| {
-        Error::table(
+        crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!("line {line} carries fewer values than the header names"),
         )
     })?;
-    let value = unquote(field)
-        .parse::<f64>()
-        .map_err(|_| Error::table(path, format!("line {line} carries the value {field}")))?;
+    let value = unquote(field).parse::<f64>().map_err(|_| {
+        crate::error::Error::table(
+            crate::error::Format::Readout,
+            path,
+            format!("line {line} carries the value {field}"),
+        )
+    })?;
     if !value.is_finite() {
-        return Err(Error::table(
+        return Err(crate::error::Error::table(
+            crate::error::Format::Readout,
             path,
             format!("line {line} carries the value {field}"),
         ));

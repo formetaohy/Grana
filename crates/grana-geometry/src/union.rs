@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use glam::Vec3;
 
-use crate::marching::{CORNER, EDGE_CORNER};
 use crate::mc33;
+use crate::mc33::{CORNER, EDGE_CORNER};
 use crate::mesh::MeshVertex;
 
 const CELL_LIMIT: usize = 1 << 21;

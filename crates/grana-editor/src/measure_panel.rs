@@ -433,12 +433,16 @@ fn columns_menu<'a>(
     for (index, column) in table.columns().iter().enumerate() {
         let shown = visible.get(index).copied().unwrap_or(false);
         rows.push(
-            grana_ui::widget::menu_row(&theme, &view::column_label(language, column), shown)
-                .key(Key::index("measure.column", index))
-                .press(Message::Command(Command::SetColumnVisible {
-                    index,
-                    visible: !shown,
-                })),
+            grana_ui::widget::menu_row(
+                &theme,
+                &grana_chart::describe::column(language, column),
+                shown,
+            )
+            .key(Key::index("measure.column", index))
+            .press(Message::Command(Command::SetColumnVisible {
+                index,
+                visible: !shown,
+            })),
         );
     }
     grana_ui::popover::popup(Key::new("measure.columns"), 240.0, rows)
@@ -459,7 +463,7 @@ fn plot_bar<'a>(
         .columns()
         .iter()
         .enumerate()
-        .map(|(index, column)| (index, view::column_label(language, column)))
+        .map(|(index, column)| (index, grana_chart::describe::column(language, column)))
         .collect::<Vec<_>>();
     let labels = options
         .iter()
@@ -802,7 +806,7 @@ fn filters<'a>(
         .columns()
         .iter()
         .enumerate()
-        .map(|(index, column)| (index, view::column_label(language, column)))
+        .map(|(index, column)| (index, grana_chart::describe::column(language, column)))
         .collect::<Vec<_>>();
     let labels = options
         .iter()
@@ -996,7 +1000,7 @@ fn table<'a>(
         let sorted = sort
             .filter(|(current, _)| *current == *index)
             .map(|(_, descending)| descending);
-        let label = view::column_label(language, column);
+        let label = grana_chart::describe::column(language, column);
         let style = TextStyle::new(
             theme.font(Level::Caption).semibold(),
             if sorted.is_some() {
@@ -1321,7 +1325,11 @@ fn column_widths(state: &View<'_>, columns: &[(usize, Column)], available: f32) 
     let initial = columns
         .iter()
         .map(|(_, column)| {
-            let header = view::column_label(language, column).chars().count() as f32 * 5.9 + 22.0;
+            let header = grana_chart::describe::column(language, column)
+                .chars()
+                .count() as f32
+                * 5.9
+                + 22.0;
             let value = (f32::from(column.decimals()) + 6.0) * 7.0 + 18.0;
             header.max(value).max(MIN_COLUMN_WIDTH)
         })

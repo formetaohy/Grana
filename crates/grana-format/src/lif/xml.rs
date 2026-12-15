@@ -283,7 +283,7 @@ pub(crate) fn parse(xml: &str, path: &Path) -> Result<Vec<ImageNode>, Error> {
 
 impl Parser<'_> {
     fn fault(&self, detail: impl Into<String>) -> Error {
-        Error::metadata(self.path, detail.into())
+        crate::error::Error::metadata(crate::error::Format::Lif, self.path, detail.into())
     }
 
     fn next(&mut self) -> Result<Ev, Error> {
@@ -709,11 +709,15 @@ fn local_name(start: &BytesStart) -> String {
 fn attributes(start: &BytesStart, path: &Path) -> Result<Attrs, Error> {
     let mut out = Vec::new();
     for attribute in start.attributes() {
-        let attribute = attribute.map_err(|error| Error::metadata(path, error.to_string()))?;
+        let attribute = attribute.map_err(|error| {
+            crate::error::Error::metadata(crate::error::Format::Lif, path, error.to_string())
+        })?;
         let key = String::from_utf8_lossy(attribute.key.local_name().as_ref()).into_owned();
         let value = attribute
             .normalized_value(Default::default())
-            .map_err(|error| Error::metadata(path, error.to_string()))?
+            .map_err(|error| {
+                crate::error::Error::metadata(crate::error::Format::Lif, path, error.to_string())
+            })?
             .into_owned();
         out.push((key, value));
     }

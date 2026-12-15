@@ -56,7 +56,8 @@ impl Image {
     pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
         let data = crate::bdv::xml::parse(path)?;
         if series >= data.setups.len() {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Bdv,
                 path,
                 format!(
                     "the dataset holds {} views and view {series} was requested",
@@ -65,8 +66,9 @@ impl Image {
             ));
         }
         let hdf5_path = resolve(path, &data);
-        let file =
-            H5File::open(&hdf5_path).map_err(|error| Error::open(&hdf5_path, error.to_string()))?;
+        let file = H5File::open(&hdf5_path).map_err(|error| {
+            crate::error::Error::open(crate::error::Format::Bdv, &hdf5_path, error.to_string())
+        })?;
         let mut levels: Vec<Vec<[u32; 3]>> = Vec::with_capacity(data.setups.len());
         let mut format: Option<VoxelFormat> = None;
         for setup in &data.setups {
@@ -79,7 +81,8 @@ impl Image {
                     match probed {
                         Some((dims, datatype)) => {
                             let found = voxel_format(&datatype).ok_or_else(|| {
-                                Error::metadata(
+                                crate::error::Error::metadata(
+                                    crate::error::Format::Bdv,
                                     &hdf5_path,
                                     format!(
                                         "the dataset `{name}` holds a voxel type grana cannot read"
@@ -89,7 +92,8 @@ impl Image {
                             match format {
                                 None => format = Some(found),
                                 Some(known) if known != found => {
-                                    return Err(Error::metadata(
+                                    return Err(crate::error::Error::metadata(
+                                        crate::error::Format::Bdv,
                                         &hdf5_path,
                                         format!(
                                             "the dataset `{name}` disagrees with the other views on the voxel type"
@@ -101,7 +105,8 @@ impl Image {
                             if index == 0 {
                                 held.push(dims);
                             } else if held.get(level) != Some(&dims) {
-                                return Err(Error::metadata(
+                                return Err(crate::error::Error::metadata(
+                                    crate::error::Format::Bdv,
                                     &hdf5_path,
                                     format!(
                                         "the dataset `{name}` disagrees with the other timepoints on its size"
@@ -110,7 +115,8 @@ impl Image {
                             }
                         }
                         None if level == 0 => {
-                            return Err(Error::metadata(
+                            return Err(crate::error::Error::metadata(
+                                crate::error::Format::Bdv,
                                 &hdf5_path,
                                 format!(
                                     "the view at timepoint {time} setup {} names no image data",
@@ -120,7 +126,8 @@ impl Image {
                         }
                         None if index == 0 => break,
                         None => {
-                            return Err(Error::metadata(
+                            return Err(crate::error::Error::metadata(
+                                crate::error::Format::Bdv,
                                 &hdf5_path,
                                 format!(
                                     "the view at timepoint {time} setup {} stops at level {} where the other timepoints continue",
@@ -235,24 +242,31 @@ impl Image {
         z: Range<u32>,
     ) -> Result<VoxelData, Error> {
         if channel != 0 {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Bdv,
                 &self.path,
                 "the requested channel does not exist",
             ));
         }
         if time as usize >= self.timepoints.len() {
-            return Err(Error::region(
+            return Err(crate::error::Error::region(
+                crate::error::Format::Bdv,
                 &self.path,
                 "the requested frame does not exist",
             ));
         }
         let dims = self.levels[self.selected].get(level).ok_or_else(|| {
-            Error::region(&self.path, "the requested resolution level does not exist")
+            crate::error::Error::region(
+                crate::error::Format::Bdv,
+                &self.path,
+                "the requested resolution level does not exist",
+            )
         })?;
         let ranges = [&x, &y, &z];
         for (axis, range) in ranges.iter().enumerate() {
             if range.start >= range.end || range.end > dims[axis] {
-                return Err(Error::region(
+                return Err(crate::error::Error::region(
+                    crate::error::Format::Bdv,
                     &self.path,
                     "the requested region lies outside the image",
                 ));
@@ -297,11 +311,16 @@ fn probe(
         Ok(held) => held,
         Err(_) => return Ok(None),
     };
-    let shape = dataset
-        .shape()
-        .map_err(|error| Error::read(hdf5_path, format!("{name}: {error}")))?;
+    let shape = dataset.shape().map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Bdv,
+            hdf5_path,
+            format!("{name}: {error}"),
+        )
+    })?;
     if shape.len() != 3 {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Bdv,
             hdf5_path,
             format!(
                 "the dataset `{name}` holds {} dimensions, not three",
@@ -312,21 +331,27 @@ fn probe(
     let mut dims = [0u32; 3];
     for (axis, extent) in shape.iter().enumerate() {
         dims[axis] = u32::try_from(*extent).map_err(|_| {
-            Error::metadata(
+            crate::error::Error::metadata(
+                crate::error::Format::Bdv,
                 hdf5_path,
                 format!("the dataset `{name}` is too large to address"),
             )
         })?;
         if dims[axis] == 0 {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Bdv,
                 hdf5_path,
                 format!("the dataset `{name}` is empty along an axis"),
             ));
         }
     }
-    let datatype = dataset
-        .datatype()
-        .map_err(|error| Error::read(hdf5_path, format!("{name}: {error}")))?;
+    let datatype = dataset.datatype().map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Bdv,
+            hdf5_path,
+            format!("{name}: {error}"),
+        )
+    })?;
     Ok(Some(([dims[2], dims[1], dims[0]], datatype)))
 }
 
@@ -374,10 +399,20 @@ fn rows(
     start: u32,
     count: u64,
 ) -> Result<VoxelData, Error> {
-    let dataset = file
-        .dataset(name)
-        .map_err(|error| Error::read(hdf5_path, format!("{name}: {error}")))?;
-    let read = |error: hdf5_pure::Error| Error::read(hdf5_path, format!("{name}: {error}"));
+    let dataset = file.dataset(name).map_err(|error| {
+        crate::error::Error::read(
+            crate::error::Format::Bdv,
+            hdf5_path,
+            format!("{name}: {error}"),
+        )
+    })?;
+    let read = |error: hdf5_pure::Error| {
+        crate::error::Error::read(
+            crate::error::Format::Bdv,
+            hdf5_path,
+            format!("{name}: {error}"),
+        )
+    };
     let held = match format {
         VoxelFormat::U8 => VoxelData::U8(
             dataset

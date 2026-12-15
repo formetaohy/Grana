@@ -44,7 +44,6 @@ use std::collections::BTreeMap;
 
 use grana_measure::{Sample, Unit};
 
-use crate::format::formatted;
 use crate::interaction::{self, Interaction};
 use crate::quality::{FrameValue, Metric, Quality, Summary};
 use crate::significance::{self, Significance};
@@ -417,7 +416,7 @@ pub fn samples(metrics: &[Metric], comparison: &[Comparison]) -> String {
                 .iter()
                 .enumerate()
                 .map(|(index, metric)| {
-                    formatted(
+                    grana_measure::optional(
                         sample
                             .values
                             .get(index)
@@ -462,12 +461,14 @@ fn line(metrics: &[Metric], comparison: &Comparison) -> String {
     let means = metrics
         .iter()
         .enumerate()
-        .map(|(index, metric)| formatted(comparison.value(index), metric.decimals()))
+        .map(|(index, metric)| grana_measure::optional(comparison.value(index), metric.decimals()))
         .collect::<Vec<_>>();
     let deviations = metrics
         .iter()
         .enumerate()
-        .map(|(index, metric)| formatted(comparison.deviation(index), metric.decimals()))
+        .map(|(index, metric)| {
+            grana_measure::optional(comparison.deviation(index), metric.decimals())
+        })
         .collect::<Vec<_>>();
     fields.extend(means);
     fields.extend(deviations);

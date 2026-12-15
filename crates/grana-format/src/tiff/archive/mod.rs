@@ -27,14 +27,16 @@ pub fn write_archive(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, c
         spec.sample,
         grana_volume::VoxelFormat::U64 | grana_volume::VoxelFormat::I64
     ) {
-        return Err(Error::write(
+        return Err(crate::error::Error::write(
+            crate::error::Format::Tiff,
             path,
             "an OME-TIFF cannot carry 64-bit integer samples".to_string(),
         ));
     }
     validate(path, spec)?;
     let Fill::EveryLevel(fill) = spec.fill else {
-        return Err(Error::write(
+        return Err(crate::error::Error::write(
+            crate::error::Format::Tiff,
             path,
             "an OME-TIFF archive stores every resolution level".to_string(),
         ));
@@ -51,12 +53,16 @@ pub fn write_archive(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, c
     let total = usize::try_from(planes * per_plane)
         .expect("an archive writes at most this platform's tiles");
     let expected = planned(planes, per_plane, levels.len(), spec.sample);
-    grana_file::require(path, expected).map_err(|error| Error::write(path, error.to_string()))?;
+    grana_file::require(path, expected).map_err(|error| {
+        crate::error::Error::write(crate::error::Format::Tiff, path, error.to_string())
+    })?;
     let description = layout::description(spec);
-    let atomic =
-        grana_file::Atomic::file(path).map_err(|error| Error::write(path, error.to_string()))?;
-    let file =
-        File::create(atomic.staging()).map_err(|error| Error::write(path, error.to_string()))?;
+    let atomic = grana_file::Atomic::file(path).map_err(|error| {
+        crate::error::Error::write(crate::error::Format::Tiff, path, error.to_string())
+    })?;
+    let file = File::create(atomic.staging()).map_err(|error| {
+        crate::error::Error::write(crate::error::Format::Tiff, path, error.to_string())
+    })?;
     let mut sink = Sink {
         file: BufWriter::new(file),
         path: path.to_path_buf(),
@@ -70,7 +76,11 @@ pub fn write_archive(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, c
         for channel in 0..spec.channels.len() {
             for z in 0..base.depth() {
                 if spec.cancelled() {
-                    return Err(Error::write(path, CANCELLED.to_string()));
+                    return Err(crate::error::Error::write(
+                        crate::error::Format::Tiff,
+                        path,
+                        CANCELLED.to_string(),
+                    ));
                 }
                 let at = align(sink.cursor);
                 sink.pad(at)?;
@@ -139,11 +149,15 @@ pub fn write_archive(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, c
     }
     let bytes = sink.finish()?;
     if spec.cancelled() {
-        return Err(Error::write(path, CANCELLED.to_string()));
+        return Err(crate::error::Error::write(
+            crate::error::Format::Tiff,
+            path,
+            CANCELLED.to_string(),
+        ));
     }
-    atomic
-        .commit()
-        .map_err(|error| Error::write(path, error.to_string()))?;
+    atomic.commit().map_err(|error| {
+        crate::error::Error::write(crate::error::Format::Tiff, path, error.to_string())
+    })?;
     Ok(Written::new(
         path.to_path_buf(),
         spec.name.to_string(),
@@ -160,14 +174,16 @@ fn validate(path: &Path, spec: &ImageSpec<'_>) -> Result<(), Error> {
         for axis in 0..3 {
             let column = basis.column(axis);
             if !column.iter().all(|value| value.is_finite()) {
-                return Err(Error::write(
+                return Err(crate::error::Error::write(
+                    crate::error::Format::Tiff,
                     path,
                     format!("resolution level {index} carries a basis that is not finite"),
                 ));
             }
         }
         if !level.origin().iter().all(|value| value.is_finite()) {
-            return Err(Error::write(
+            return Err(crate::error::Error::write(
+                crate::error::Format::Tiff,
                 path,
                 format!("resolution level {index} carries an origin that is not finite"),
             ));
@@ -177,7 +193,8 @@ fn validate(path: &Path, spec: &ImageSpec<'_>) -> Result<(), Error> {
         let fine = pair[0].extent();
         let coarse = pair[1].extent();
         if coarse.z() != fine.z() {
-            return Err(Error::write(
+            return Err(crate::error::Error::write(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "resolution level {} stores {} planes where level {index} stores {}, and an OME-TIFF keeps one depth for every level",
@@ -188,7 +205,8 @@ fn validate(path: &Path, spec: &ImageSpec<'_>) -> Result<(), Error> {
             ));
         }
         if coarse.x() > fine.x() || coarse.y() > fine.y() || coarse == fine {
-            return Err(Error::write(
+            return Err(crate::error::Error::write(
+                crate::error::Format::Tiff,
                 path,
                 format!(
                     "resolution level {} does not store fewer voxels than level {index}",
@@ -233,9 +251,9 @@ struct Sink {
 
 impl Sink {
     fn write(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.file
-            .write_all(bytes)
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
+        self.file.write_all(bytes).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
         self.cursor += bytes.len() as u64;
         Ok(())
     }
@@ -252,15 +270,15 @@ impl Sink {
 
     fn patch(&mut self, at: u64, bytes: &[u8]) -> Result<(), Error> {
         let end = self.cursor;
-        self.file
-            .seek(SeekFrom::Start(at))
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
-        self.file
-            .write_all(bytes)
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
-        self.file
-            .seek(SeekFrom::Start(end))
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
+        self.file.seek(SeekFrom::Start(at)).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
+        self.file.write_all(bytes).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
+        self.file.seek(SeekFrom::Start(end)).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
         Ok(())
     }
 
@@ -290,7 +308,9 @@ impl Sink {
                     },
                 )
                 .collect::<Result<Vec<_>, String>>()
-                .map_err(|detail| Error::write(&self.path, detail))?;
+                .map_err(|detail| {
+                    crate::error::Error::write(crate::error::Format::Tiff, &self.path, detail)
+                })?;
             for bytes in blocks {
                 match bytes {
                     Some(bytes) => {
@@ -312,20 +332,19 @@ impl Sink {
     }
 
     fn finish(mut self) -> Result<u64, Error> {
-        let end = self
-            .file
-            .seek(SeekFrom::End(0))
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
+        let end = self.file.seek(SeekFrom::End(0)).map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
         assert_eq!(
             end, self.cursor,
             "the archive length matches the written layout"
         );
-        let file = self
-            .file
-            .into_inner()
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
-        file.sync_all()
-            .map_err(|error| Error::write(&self.path, error.to_string()))?;
+        let file = self.file.into_inner().map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
+        file.sync_all().map_err(|error| {
+            crate::error::Error::write(crate::error::Format::Tiff, &self.path, error.to_string())
+        })?;
         Ok(end)
     }
 }

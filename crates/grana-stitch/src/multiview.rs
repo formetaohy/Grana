@@ -6,7 +6,10 @@ use grana_exec::Cancel;
 use grana_image::{Image, Source};
 use grana_optics::{Kernel, Psf};
 use grana_restore::{JointGrid, JointView, Restorer};
-use grana_volume::{Calibration, ChannelInfo, Extent, Intensity, Level, Spacing, VoxelData};
+use grana_volume::{
+    Calibration, ChannelInfo, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
+    VoxelSemantics,
+};
 use grana_warp::Warp;
 
 use crate::fusion::{self, Sampler};
@@ -280,6 +283,8 @@ pub fn deconvolve_to(
         color_table: meta.info.color_table(),
         illumination: meta.info.illumination(),
         appearance: meta.info.appearance(),
+        no_data: NoData::zero(VoxelFormat::F32),
+        semantics: VoxelSemantics::Scalar,
     }];
     let levels = levels_of(extent, dataset.spacing);
     let dims = dims_of(extent);

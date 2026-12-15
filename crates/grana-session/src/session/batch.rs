@@ -25,7 +25,7 @@ pub(super) struct RunRead {
 impl Session {
     pub(super) fn add_batch_datasets(&mut self) {
         self.ask(
-            Inquiry::folder("Choose a folder of datasets"),
+            Inquiry::folder(grana_i18n::dialog::choose_datasets(self.language)),
             |session, path| {
                 let Some(root) = path else {
                     return;
@@ -73,7 +73,7 @@ impl Session {
 
     pub(super) fn choose_batch_output(&mut self) {
         self.ask(
-            Inquiry::folder("Choose a folder for the batch statistics"),
+            Inquiry::folder(grana_i18n::dialog::batch_output(self.language)),
             |session, path| {
                 let Some(path) = path else {
                     return;
@@ -88,12 +88,15 @@ impl Session {
         if self.batch_running {
             return;
         }
-        self.ask(Inquiry::folder("Open a batch run"), |session, path| {
-            let Some(folder) = path else {
-                return;
-            };
-            session.read_batch_run(folder);
-        });
+        self.ask(
+            Inquiry::folder(grana_i18n::dialog::open_batch_run(self.language)),
+            |session, path| {
+                let Some(folder) = path else {
+                    return;
+                };
+                session.read_batch_run(folder);
+            },
+        );
     }
 
     fn read_batch_run(&mut self, folder: PathBuf) {

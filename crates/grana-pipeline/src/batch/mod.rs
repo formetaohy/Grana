@@ -24,7 +24,7 @@ use grana_protocol::{Protocol, ProtocolDigest};
 use crate::capture::Capture;
 use discover::dataset_workers;
 use gate::Gate;
-use pipeline::{analyse, artifacts};
+use pipeline::analyse;
 use resume::{Evidence, build, completed, digested, written_labels};
 
 pub use discover::{DatasetEntry, dataset_name, default_jobs, discover};
@@ -857,15 +857,7 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
     let index = task.index;
     let dataset = &plan.datasets[index];
     let folder = plan.output.join(dataset.folder());
-    let artifacts = artifacts(task.protocol, &dataset.title(), task.project, task.channels);
-    let record = completed(
-        &folder,
-        task.digest,
-        &build(),
-        &task.evidence,
-        &artifacts,
-        task.cancel,
-    );
+    let record = completed(&folder, task.digest, &build(), &task.evidence, task.cancel);
     if let Some(record) = record {
         let detail = marked(record.detail.clone(), task.corrected);
         let _ = task.events.send(Event::Dataset {

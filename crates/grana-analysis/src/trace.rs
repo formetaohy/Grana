@@ -6,8 +6,7 @@ use foldhash::fast::RandomState;
 type FastMap<K, V> = StdHashMap<K, V, RandomState>;
 
 use glam::{DVec3, Vec3};
-use grana_geometry::marching::{CORNER, EDGE_CORNER};
-use grana_geometry::mc33;
+use grana_geometry::mc33::{self, CORNER, EDGE_CORNER};
 use grana_geometry::{Mesh, MeshVertex, SurfaceShape};
 use grana_volume::{Level, VoxelValue};
 use rayon::prelude::*;

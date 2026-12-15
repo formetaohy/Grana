@@ -35,18 +35,24 @@ impl Container {
         let path = store.path();
         let file_len = store.length();
         if file_len < 64 {
-            return Err(Error::metadata(path, "the file is too small to be an ND2"));
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "the file is too small to be an ND2",
+            ));
         }
         let head = store.read(0, 12)?;
         if head == LEGACY_SIGNATURE {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Nd2,
                 path,
                 "legacy JPEG 2000-based ND2 files are not supported",
             ));
         }
         let first = header(store, 0)?;
         if first.name != FILE_SIGNATURE {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!("the first chunk is '{}' not the file signature", first.name),
             ));
@@ -57,7 +63,8 @@ impl Container {
             .trim_end_matches('\0')
             .to_string();
         if !version.starts_with("Ver2") && !version.starts_with("Ver3") {
-            return Err(Error::unsupported(
+            return Err(crate::error::Error::unsupported(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "ND2 version '{version}' is not supported; only Ver2 and Ver3 files are read"
@@ -91,7 +98,8 @@ impl Container {
             if has_attributes(&scanned) {
                 entries = scanned;
             } else {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Nd2,
                     path,
                     "no chunk map and no recoverable ImageAttributes chunk",
                 ));
@@ -108,7 +116,8 @@ impl Container {
         let path = store.path();
         let found = header(store, entry.chunk_offset)?;
         if found.name != entry.name {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the chunk map says '{}' but the chunk is '{}'",
@@ -117,7 +126,8 @@ impl Container {
             ));
         }
         if found.data_len > METADATA_LIMIT {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the chunk '{}' is too large for a metadata chunk",
@@ -126,7 +136,8 @@ impl Container {
             ));
         }
         if found.payload_offset.saturating_add(found.data_len) > store.length() {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Nd2,
                 path,
                 format!(
                     "the chunk '{}' extends past the end of the file",
@@ -135,7 +146,11 @@ impl Container {
             ));
         }
         let length = usize::try_from(found.data_len).map_err(|_| {
-            Error::metadata(path, format!("the chunk '{}' is too large", entry.name))
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                format!("the chunk '{}' is too large", entry.name),
+            )
         })?;
         store.read(found.payload_offset, length)
     }
@@ -145,7 +160,8 @@ pub(crate) fn header(store: &Store, offset: u64) -> Result<Header, Error> {
     let path = store.path();
     let bytes = store.read(offset, 16)?;
     if u32_at(&bytes, 0) != Some(CHUNK_MAGIC) {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!("no chunk header at offset {offset}"),
         ));
@@ -155,9 +171,16 @@ pub(crate) fn header(store: &Store, offset: u64) -> Result<Header, Error> {
     let payload_offset = offset
         .checked_add(16)
         .and_then(|start| start.checked_add(u64::from(name_len)))
-        .ok_or_else(|| Error::metadata(path, "the chunk header overruns the file"))?;
+        .ok_or_else(|| {
+            crate::error::Error::metadata(
+                crate::error::Format::Nd2,
+                path,
+                "the chunk header overruns the file",
+            )
+        })?;
     if name_len > NAME_LIMIT || payload_offset > store.length() {
-        return Err(Error::metadata(
+        return Err(crate::error::Error::metadata(
+            crate::error::Format::Nd2,
             path,
             format!("implausible chunk name length {name_len} at offset {offset}"),
         ));

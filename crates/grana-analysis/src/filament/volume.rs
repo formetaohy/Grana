@@ -181,43 +181,22 @@ fn fill<T: Sample>(
 }
 
 fn sweep(mask: &[u8], grid: &Grid, distance: &mut [u16], offsets: &[Chamfer; 13], reverse: bool) {
-    let dims = grid.dims;
-    let stride = grid.stride;
-    for step_z in 0..dims[2] {
-        let z = if reverse {
-            dims[2] - 1 - step_z
-        } else {
-            step_z
-        };
-        for step_y in 0..dims[1] {
-            let y = if reverse {
-                dims[1] - 1 - step_y
-            } else {
-                step_y
-            };
-            for step_x in 0..dims[0] {
-                let x = if reverse {
-                    dims[0] - 1 - step_x
-                } else {
-                    step_x
-                };
-                let index =
-                    stride[2] * (z as usize + 1) + stride[1] * (y as usize + 1) + x as usize + 1;
-                if mask[index] == 0 {
-                    continue;
-                }
-                let mut best = distance[index];
-                for (offset, weight) in offsets {
-                    let target = (index as isize
-                        + offset[0] * stride[0] as isize
-                        + offset[1] * stride[1] as isize
-                        + offset[2] * stride[2] as isize) as usize;
-                    best = best.min(distance[target].saturating_add(*weight));
-                }
-                distance[index] = best;
-            }
-        }
-    }
+    let dims = grid.dims.map(|value| value as usize);
+    let base = grid.stride[1] + grid.stride[2] + 1;
+    let signed = offsets.map(|(offset, weight)| (offset, u32::from(weight)));
+    crate::chamfer::sweep(
+        crate::chamfer::Sweep {
+            dims,
+            strides: grid.stride,
+            base,
+            margin: 1,
+            offsets: &signed,
+            reverse,
+            distance,
+        },
+        |index| mask[index] != 0,
+        |value: u16, weight| value.saturating_add(weight as u16),
+    );
 }
 
 trait Sample: Copy {

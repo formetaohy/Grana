@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
-use grana_chart::{Chart, DistributionStyle, Gates, Heading, Page};
+use grana_chart::{Chart, DistributionStyle, Gates, Heading, Page, describe};
+use grana_i18n::{Language, measure, object, report};
 use grana_measure::{Aggregate, Column, Mask, MeasureView, Table, Window};
 use grana_ui::{Color, Theme};
 
@@ -19,6 +20,7 @@ pub struct Report<'a> {
     pub files: &'a [String],
     pub version: &'a str,
     pub created: &'a str,
+    pub language: Language,
 }
 
 pub struct Section<'a> {
@@ -33,38 +35,44 @@ pub struct Section<'a> {
 
 pub fn html(report: &Report<'_>) -> Result<String, String> {
     let palette = Theme::dark().palette;
+    let language = report.language;
     let mut page = String::with_capacity(64 << 10);
     let _ = write!(
         page,
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{}</style>\n</head>\n<body>\n",
+        "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{}</style>\n</head>\n<body>\n",
+        language.tag(),
         escape(report.title),
         style(palette)
     );
     let _ = write!(
         page,
-        "<header class=\"masthead\"><span class=\"mark\"></span><span class=\"wordmark\">Grana</span><span class=\"tag\">share report</span></header>\n<main>\n"
+        "<header class=\"masthead\"><span class=\"mark\"></span><span class=\"wordmark\">Grana</span><span class=\"tag\">{}</span></header>\n<main>\n",
+        escape(report::share_tag(language))
     );
     hero(&mut page, report);
     for (index, held) in report.sections.iter().enumerate() {
-        section(&mut page, held, index)?;
+        section(&mut page, held, index, language)?;
     }
     if !report.steps.is_empty() {
         let _ = writeln!(
             page,
-            "<section class=\"card\"><h2>How the analysis reproduces</h2><ol class=\"steps\">"
+            "<section class=\"card\"><h2>{}</h2><ol class=\"steps\">",
+            escape(report::reproduce_title(language))
         );
         for step in report.steps {
             let _ = writeln!(page, "<li>{}</li>", escape(step));
         }
         let _ = writeln!(
             page,
-            "</ol><p class=\"note\">protocol.toml replays these steps over the dataset in this package.</p></section>"
+            "</ol><p class=\"note\">{}</p></section>",
+            escape(report::reproduce_note(language))
         );
     }
     if !report.files.is_empty() {
         let _ = writeln!(
             page,
-            "<section class=\"card\"><h2>What this package holds</h2><ul class=\"files\">"
+            "<section class=\"card\"><h2>{}</h2><ul class=\"files\">",
+            escape(report::holds_title(language))
         );
         for file in report.files {
             let _ = writeln!(page, "<li>{}</li>", escape(file));
@@ -73,24 +81,31 @@ pub fn html(report: &Report<'_>) -> Result<String, String> {
     }
     let _ = write!(
         page,
-        "</main>\n<footer>Grana {} wrote this report on {}. The recorded analysis opens in Grana from analysis.grana; every table is a plain CSV file beside it.</footer>\n</body>\n</html>\n",
-        escape(report.version),
-        escape(report.created)
+        "</main>\n<footer>{}</footer>\n</body>\n</html>\n",
+        escape(&report::footer(language, report.version, report.created))
     );
     Ok(page)
 }
 
 fn hero(page: &mut String, report: &Report<'_>) {
+    let language = report.language;
     page.push_str("<section class=\"hero\">\n");
     match report.thumbnail {
         Some(png) => {
             let _ = writeln!(
                 page,
-                "<figure class=\"preview\"><img alt=\"the recorded view\" src=\"data:image/png;base64,{}\"></figure>",
+                "<figure class=\"preview\"><img alt=\"{}\" src=\"data:image/png;base64,{}\"></figure>",
+                escape(report::recorded_view_alt(language)),
                 grana_vector::encode_base64(png)
             );
         }
-        None => page.push_str("<figure class=\"preview empty\">no recorded view</figure>\n"),
+        None => {
+            let _ = writeln!(
+                page,
+                "<figure class=\"preview empty\">{}</figure>",
+                escape(report::no_view(language))
+            );
+        }
     }
     let _ = write!(
         page,
@@ -108,78 +123,84 @@ fn hero(page: &mut String, report: &Report<'_>) {
     page.push_str("</dl>\n</div>\n</section>\n");
 }
 
-fn section(page: &mut String, section: &Section<'_>, index: usize) -> Result<(), String> {
+fn section(
+    page: &mut String,
+    section: &Section<'_>,
+    index: usize,
+    language: Language,
+) -> Result<(), String> {
+    let objects = format!(
+        "{} {}",
+        count(section.objects),
+        plural(language, section.objects)
+    );
+    let tracks = match section.tracks {
+        Some(tracks) => format!(" · {} {}", count(tracks), plural_track(language, tracks)),
+        None => String::new(),
+    };
     let _ = write!(
         page,
-        "<section class=\"card\"><div class=\"head\"><h2>{}</h2><span class=\"chip\">{}</span><span class=\"chip\">{}</span></div>\n<p class=\"meta\">{} {}{}</p>\n",
+        "<section class=\"card\"><div class=\"head\"><h2>{}</h2><span class=\"chip\">{}</span><span class=\"chip\">{}</span></div>\n<p class=\"meta\">{}{}</p>\n",
         escape(section.name),
-        escape(section.kind),
+        escape(&kind(language, section.kind)),
         escape(section.origin),
-        count(section.objects),
-        plural(section.objects, "object", "objects"),
-        match section.tracks {
-            Some(tracks) => format!(" · {} {}", count(tracks), plural(tracks, "track", "tracks")),
-            None => String::new(),
-        }
+        objects,
+        tracks
     );
-    let primitive = primary(section.table);
-    if let Some(column) = primitive {
-        let name = label(&section.table.columns()[column]);
-        let objects = plural(section.table.rows(), "object", "objects");
-        let histogram_title = format!("{} in {}", name, section.name);
-        let histogram_y = format!("Y: {objects}");
-        let histogram_x = format!("X: {name}");
-        let histogram_summary = format!("{} · {}", name, count(section.table.rows()));
-        let trend_title = format!("{} over time", name);
-        let trend_y = format!("Y: {name}");
-        let trend_summary = format!("{} frames", frames(section.table));
+    if let Some(column) = primary(section.table) {
         page.push_str("<div class=\"charts\">\n");
-        page.push_str(&plot(Panel {
-            table: section.table,
-            column,
-            view: MeasureView::Histogram,
-            title: &histogram_title,
-            y: &histogram_y,
-            x: &histogram_x,
-            summary: histogram_summary,
-            namespace: index,
-        })?);
-        if frames(section.table) >= TREND_FRAMES {
-            page.push_str(&plot(Panel {
+        page.push_str(&plot(
+            Panel {
                 table: section.table,
                 column,
-                view: MeasureView::Trend,
-                title: &trend_title,
-                y: &trend_y,
-                x: "X: frame",
-                summary: trend_summary,
-                namespace: index + 1000,
-            })?);
+                view: MeasureView::Histogram,
+                namespace: index,
+            },
+            language,
+        )?);
+        if frames(section.table) >= TREND_FRAMES {
+            page.push_str(&plot(
+                Panel {
+                    table: section.table,
+                    column,
+                    view: MeasureView::Trend,
+                    namespace: index + 1000,
+                },
+                language,
+            )?);
         }
         page.push_str("</div>\n");
     }
-    statistics(page, section.table, section.name);
+    statistics(page, section.table, section.name, language);
+    let file = escape(section.file);
+    let link = format!("<a href=\"{file}\">{file}</a>");
     let _ = writeln!(
         page,
-        "<p class=\"note\">every object, frame by frame: <a href=\"{}\">{}</a></p></section>",
-        escape(section.file),
-        escape(section.file)
+        "<p class=\"note\">{}</p></section>",
+        report::every_object(language, &link)
     );
     Ok(())
+}
+
+fn kind(language: Language, name: &str) -> String {
+    match name {
+        "Spots" => object::spots(language),
+        "Surfaces" => object::surfaces(language),
+        "Filaments" => object::filaments(language),
+        "Cells" => object::cells(language),
+        other => other,
+    }
+    .to_string()
 }
 
 struct Panel<'a> {
     table: &'a Table,
     column: usize,
     view: MeasureView,
-    title: &'a str,
-    y: &'a str,
-    x: &'a str,
-    summary: String,
     namespace: usize,
 }
 
-fn plot(panel: Panel<'_>) -> Result<String, String> {
+fn plot(panel: Panel<'_>, language: Language) -> Result<String, String> {
     let gated = Mask::all(panel.table.rows());
     let Some(plot) = panel.table.plot(
         panel.view,
@@ -190,10 +211,12 @@ fn plot(panel: Panel<'_>) -> Result<String, String> {
     ) else {
         return Ok(String::new());
     };
+    let description = describe::plot(language, &plot, panel.table, None);
     let built = Chart {
-        heading: Heading::new(panel.title, panel.y, panel.x)
-            .with_summary(panel.summary)
-            .with_empty("no observation to plot"),
+        heading: Heading::new(description.title, description.y, description.x)
+            .with_summary(description.summary)
+            .with_empty(description.empty)
+            .with_language(language),
         plot,
         gate: Gates::default(),
         highlight: None,
@@ -208,8 +231,8 @@ fn plot(panel: Panel<'_>) -> Result<String, String> {
     ))
 }
 
-fn statistics(page: &mut String, table: &Table, name: &str) {
-    let aggregates = aggregates();
+fn statistics(page: &mut String, table: &Table, name: &str, language: Language) {
+    let aggregates = aggregates(language);
     table.materialize_many(&(0..table.columns().len()).collect::<Vec<_>>());
     let columns = table
         .columns()
@@ -231,17 +254,26 @@ fn statistics(page: &mut String, table: &Table, name: &str) {
     }
     let _ = write!(
         page,
-        "<details class=\"statistics\"><summary>Statistics of {}</summary>\n<table>\n<thead><tr><th>measurement</th>",
-        escape(name)
+        "<details class=\"statistics\"><summary>{}</summary>\n<table>\n<thead><tr><th>{}</th>",
+        escape(&report::statistics_of(language, name)),
+        escape(report::measurement(language))
     );
-    let _ = write!(page, "<th>unit</th>");
+    let _ = write!(page, "<th>{}</th>", escape(report::unit(language)));
     for (label, _) in &aggregates {
         let _ = write!(page, "<th>{label}</th>");
     }
-    page.push_str("<th>n</th></tr></thead>\n<tbody>\n");
+    let _ = write!(
+        page,
+        "<th>{}</th></tr></thead>\n<tbody>\n",
+        escape(report::support_label(language))
+    );
     for (column, values, rows) in columns {
         let decimals = column.decimals();
-        let _ = write!(page, "<tr><td>{}</td>", escape(column.label()));
+        let _ = write!(
+            page,
+            "<tr><td>{}</td>",
+            escape(&measure::column(language, column.label()))
+        );
         let _ = write!(
             page,
             "<td class=\"unit\">{}</td>",
@@ -255,33 +287,37 @@ fn statistics(page: &mut String, table: &Table, name: &str) {
                 number(measured.present().unwrap_or(f64::NAN), decimals)
             );
         }
-        let _ = writeln!(page, "<td>{}</td></tr>", support(values.len(), rows));
+        let _ = writeln!(
+            page,
+            "<td>{}</td></tr>",
+            support(values.len(), rows, language)
+        );
     }
     let _ = write!(
         page,
-        "</tbody>\n</table>\n</details>\n<p class=\"note\">statistics over every frame of {}</p>\n",
-        escape(name)
+        "</tbody>\n</table>\n</details>\n<p class=\"note\">{}</p>\n",
+        escape(&report::statistics_note(language, name))
     );
 }
 
-fn support(present: usize, rows: usize) -> String {
+fn support(present: usize, rows: usize, language: Language) -> String {
     if present == rows {
         rows.to_string()
     } else {
-        format!("{present} of {rows}")
+        report::support(language, present, rows)
     }
 }
 
-fn aggregates() -> [(&'static str, Aggregate); STATISTICS] {
+fn aggregates(language: Language) -> [(&'static str, Aggregate); STATISTICS] {
     [
-        ("mean", Aggregate::MEAN),
-        ("SD", Aggregate::DEVIATION),
+        (measure::aggregate_mean(language), Aggregate::MEAN),
+        (measure::aggregate_deviation(language), Aggregate::DEVIATION),
         (
-            "median",
+            measure::aggregate_median(language),
             Aggregate::quantile(50).expect("the median is a catalog quantile"),
         ),
-        ("min", Aggregate::MINIMUM),
-        ("max", Aggregate::MAXIMUM),
+        (measure::aggregate_minimum(language), Aggregate::MINIMUM),
+        (measure::aggregate_maximum(language), Aggregate::MAXIMUM),
     ]
 }
 
@@ -359,31 +395,25 @@ fn frames(table: &Table) -> usize {
     times.len()
 }
 
-fn label(column: &Column) -> String {
-    match column.unit().suffix() {
-        "" => column.label().to_string(),
-        suffix => format!("{} ({suffix})", column.label()),
-    }
-}
-
 fn count(value: usize) -> String {
-    let digits = value.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
+    grana_measure::count(value)
 }
 
-fn plural(value: usize, one: &str, many: &str) -> String {
+fn plural(language: Language, value: usize) -> &'static str {
     if value == 1 {
-        one.to_string()
+        report::object_one(language)
     } else {
-        many.to_string()
+        report::object_many(language)
     }
+}
+
+fn plural_track(language: Language, value: usize) -> String {
+    if value == 1 {
+        report::track_one(language)
+    } else {
+        report::track_many(language)
+    }
+    .to_string()
 }
 
 fn number(value: f64, decimals: u8) -> String {
@@ -392,9 +422,9 @@ fn number(value: f64, decimals: u8) -> String {
     }
     let magnitude = value.abs();
     if magnitude != 0.0 && !(0.001..100_000.0).contains(&magnitude) {
-        return format!("{value:.3e}");
+        return grana_measure::scientific(value);
     }
-    format!("{value:.*}", usize::from(decimals))
+    grana_measure::number(value, usize::from(decimals))
 }
 
 fn escape(text: &str) -> String {

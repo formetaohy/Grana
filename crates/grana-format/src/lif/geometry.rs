@@ -38,7 +38,8 @@ impl Geometry {
                 && !dim.unit.is_empty()
                 && !dim.unit.eq_ignore_ascii_case("m")
             {
-                return Err(Error::metadata(
+                return Err(crate::error::Error::metadata(
+                    crate::error::Format::Lif,
                     path,
                     format!(
                         "image '{}' declares its {} axis in `{}` instead of metres",
@@ -50,12 +51,17 @@ impl Geometry {
             }
         }
         let first = node.channels.first().ok_or_else(|| {
-            Error::metadata(path, format!("image '{}' has no channels", node.path))
+            crate::error::Error::metadata(
+                crate::error::Format::Lif,
+                path,
+                format!("image '{}' has no channels", node.path),
+            )
         })?;
         let fmt = sample_format(first, path)?;
         for channel in &node.channels[1..] {
             if sample_format(channel, path)? != fmt {
-                return Err(Error::unsupported(
+                return Err(crate::error::Error::unsupported(
+                    crate::error::Format::Lif,
                     path,
                     format!(
                         "image '{}' stores its channels in different sample formats",
@@ -68,7 +74,13 @@ impl Geometry {
         let size_c = u32::try_from(node.channels.len())
             .ok()
             .and_then(|count| count.checked_mul(lambda))
-            .ok_or_else(|| Error::metadata(path, "the channel count overflows"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Lif,
+                    path,
+                    "the channel count overflows",
+                )
+            })?;
         let mut folded = vec![(Axis::T, node.inc(Axis::T), node.count(Axis::T).max(1))];
         let mut split = Vec::new();
         for dim in &node.dimensions {
@@ -90,14 +102,27 @@ impl Geometry {
         let size_t = folded
             .iter()
             .try_fold(1u32, |acc, (_, _, count)| acc.checked_mul(*count))
-            .ok_or_else(|| Error::metadata(path, "the time count overflows"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Lif,
+                    path,
+                    "the time count overflows",
+                )
+            })?;
         let split_count = split
             .iter()
             .try_fold(1u32, |acc, (_, _, count)| acc.checked_mul(*count))
-            .ok_or_else(|| Error::metadata(path, "the split-axis count overflows"))?;
+            .ok_or_else(|| {
+                crate::error::Error::metadata(
+                    crate::error::Format::Lif,
+                    path,
+                    "the split-axis count overflows",
+                )
+            })?;
         let mosaic = node.count(Axis::Mosaic);
         if mosaic > MAX_TILES {
-            return Err(Error::metadata(
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Lif,
                 path,
                 format!("image '{}' declares {mosaic} mosaic tiles", node.path),
             ));

@@ -2,6 +2,7 @@ mod axis;
 mod chart;
 mod comparison;
 mod decor;
+pub mod describe;
 mod distribution;
 mod enrichment;
 mod grid;

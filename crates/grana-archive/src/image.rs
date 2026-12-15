@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use grana_sync::Cancel;
 use grana_volume::{
-    Appearance, Calibration, ColorTable, Illumination, Intensity, Level, VoxelData, VoxelFormat,
+    Appearance, Calibration, ColorTable, Illumination, Intensity, Level, NoData, VoxelData,
+    VoxelFormat, VoxelSemantics,
 };
 
 pub struct Channel<'a> {
@@ -14,6 +15,8 @@ pub struct Channel<'a> {
     pub color_table: Option<&'a ColorTable>,
     pub illumination: Option<Illumination>,
     pub appearance: Option<&'a Appearance>,
+    pub no_data: NoData,
+    pub semantics: VoxelSemantics,
 }
 
 #[derive(Clone, Copy)]
@@ -120,12 +123,17 @@ impl ImageSpec<'_> {
             "an indexed channel stores byte indices"
         );
         assert!(
-            !self.fill.derived()
-                || self
-                    .channels
-                    .iter()
-                    .all(|channel| channel.color_table.is_none()),
-            "a derived resolution level averages its voxels while a label channel carries indices"
+            self.channels
+                .iter()
+                .all(|channel| channel.no_data.format() == self.sample),
+            "an exported channel no-data value holds the format of its dataset"
+        );
+        let first = self.channels[0].no_data;
+        assert!(
+            self.channels
+                .iter()
+                .all(|channel| channel.no_data.same(first)),
+            "every exported channel shares the fill value of its array"
         );
         assert!(
             !self.levels.is_empty(),
