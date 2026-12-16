@@ -110,8 +110,10 @@ impl Plan {
         footprint: Footprint,
         labels: usize,
         max_dimension: u32,
+        max_allocation: u64,
     ) -> Result<Self, String> {
         let slot_bytes = slot_bytes(pyramid);
+        let slot_limit = slot_limit(pyramid, max_allocation);
         match allocation {
             Allocation::Display {
                 budget,
@@ -121,11 +123,11 @@ impl Plan {
                 let (slots, record_limit) = display(
                     pyramid,
                     budget,
-                    slot_bytes,
                     labels,
                     max_dimension,
                     slots,
                     surface,
+                    slot_limit,
                 )?;
                 let charges = dataset(pyramid, slots, record_limit, labels);
                 Ok(Self::assemble(
@@ -162,12 +164,13 @@ impl Plan {
                     ));
                 }
                 let held = footprint.frames + footprint.splats + footprint.support;
-                let mut slots = slots
+                let mut wanted = slots
                     .max(MINIMUM_SLOTS as usize)
-                    .min(Slots::limit(max_dimension).pow(3))
-                    .min(brick_count(pyramid));
+                    .min(brick_count(pyramid))
+                    .max(1);
                 loop {
-                    let grid = Slots::covering(slots, max_dimension)?;
+                    let grid = cover(wanted, max_dimension, slot_limit)?;
+                    let capacity = grid.capacity();
                     let charges = dataset(pyramid, grid, record_limit, labels);
                     let total = charges.total() + surface + held;
                     if total <= ceiling {
@@ -184,7 +187,7 @@ impl Plan {
                             footprint,
                         ));
                     }
-                    if slots <= MINIMUM_SLOTS as usize {
+                    if wanted <= MINIMUM_SLOTS as usize || capacity <= MINIMUM_SLOTS as usize {
                         return Err(format!(
                             "an export at this size holds {:.1} MiB of frame targets, {:.1} MiB for the smallest brick residency and {:.1} MiB of surfaces, and the export ceiling holds {:.1} MiB; lower the export width",
                             held as f64 / (1u64 << 20) as f64,
@@ -193,9 +196,10 @@ impl Plan {
                             ceiling as f64 / (1u64 << 20) as f64
                         ));
                     }
-                    slots = ((slots as u64).saturating_mul(ceiling) / total)
-                        .clamp(MINIMUM_SLOTS, slots as u64 - 1)
-                        as usize;
+                    let next = ((capacity as u128 * ceiling as u128) / total.max(1) as u128)
+                        .min((wanted - 1) as u128)
+                        .max(MINIMUM_SLOTS as u128);
+                    wanted = next as usize;
                 }
             }
         }
@@ -250,12 +254,13 @@ impl Plan {
 fn display(
     pyramid: &Pyramid,
     budget: u64,
-    slot_bytes: u64,
     labels: usize,
     max_dimension: u32,
     wanted: usize,
     surface: u64,
+    slot_limit: usize,
 ) -> Result<(Slots, usize), String> {
+    let slot_bytes = slot_bytes(pyramid);
     let limit = (budget / RECORD_SHARE / brick::RECORD_BYTES) as usize;
     let record_limit = limit.max(coarsest_count(pyramid));
     let (_, records) = BrickArena::plan(pyramid, record_limit).ok_or_else(|| {
@@ -268,13 +273,14 @@ fn display(
         .saturating_sub(brick::charge(records))
         .saturating_sub(surface)
         .saturating_sub(floor(pyramid, labels));
-    let affordable = (held / per_slot(pyramid, slot_bytes)).max(1);
+    let affordable = (held / per_slot(pyramid, slot_bytes))
+        .max(1)
+        .min(slot_limit as u64);
     let affordable = usize::try_from(affordable).unwrap_or(usize::MAX);
     let slots = match wanted {
         0 => Slots::fitting(MINIMUM_SLOTS as usize, max_dimension),
-        _ => Slots::covering(wanted, max_dimension)
+        _ => cover(wanted, max_dimension, affordable)
             .ok()
-            .filter(|slots| slots.capacity() <= affordable)
             .unwrap_or_else(|| Slots::fitting(affordable, max_dimension)),
     };
     Ok((slots, record_limit))
@@ -334,4 +340,55 @@ pub(crate) fn brick_count(pyramid: &Pyramid) -> usize {
         .iter()
         .map(|level| BrickGrid::new(level.extent()).count())
         .sum()
+}
+
+fn slot_limit(pyramid: &Pyramid, max_allocation: u64) -> usize {
+    let texels = (grana_volume::PADDED_SIDE as u64).pow(3);
+    let texel = grana_volume::PackLayout::of(pyramid.channels())
+        .packs()
+        .iter()
+        .map(|spec| spec.texel_bytes() as u64)
+        .max()
+        .unwrap_or(1);
+    let per_slot = texels.saturating_mul(texel).max(1);
+    let usable = max_allocation.saturating_sub(max_allocation / 16);
+    usize::try_from((usable / per_slot).max(MINIMUM_SLOTS)).unwrap_or(usize::MAX)
+}
+
+fn cover(wanted: usize, max_dimension: u32, limit: usize) -> Result<Slots, String> {
+    let mut wanted = wanted.min(limit).max(1);
+    loop {
+        let slots = Slots::covering(wanted, max_dimension)?;
+        if slots.capacity() <= limit {
+            return Ok(slots);
+        }
+        if wanted <= 1 {
+            return Err(format!(
+                "the renderer's device allocates at most {limit} brick slots for one atlas texture"
+            ));
+        }
+        let next = (wanted as u128 * limit as u128) / slots.capacity() as u128;
+        wanted = (next as usize).clamp(1, wanted - 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover;
+
+    #[test]
+    fn an_allocation_limit_bounds_the_atlas_grid() {
+        for (dimension, limits) in [(256u32, &[8usize, 64][..]), (2048, &[8, 64, 1000])] {
+            for &limit in limits {
+                let slots = cover(usize::MAX / 4, dimension, limit)
+                    .expect("a reachable slot limit covers the demand");
+                assert!(
+                    slots.capacity() <= limit,
+                    "{} slots exceed the limit {limit}",
+                    slots.capacity()
+                );
+            }
+        }
+        assert!(cover(1, 2048, 1).is_err());
+    }
 }

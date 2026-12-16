@@ -1,42 +1,21 @@
 use super::*;
 use grana_i18n::what::What;
 
-use super::localization::still_current;
 use grana_calibration::Settings;
-use grana_pipeline::run::{GrowRequest, SegmentRequest};
+use grana_pipeline::replay::{Applied, Env as ReplayEnv, ReplayError, Work};
 
 use grana_i18n::notice::Notice;
 const CALIBRATION_ITERATIONS: u32 = 10;
 
-enum DetectPlan {
-    Grow {
-        channels: Arc<grana_pipeline::Channels>,
-        request: GrowRequest,
-    },
-    Segment {
-        channels: Arc<grana_pipeline::Channels>,
-        request: SegmentRequest,
-    },
-    Detect {
-        channels: Arc<grana_pipeline::Channels>,
-        request: DetectRequest,
-    },
-}
-
-impl DetectPlan {
-    fn into_analysis(self, set: ObjectSetId) -> Analysis {
-        let job = Job::Detect(set);
-        match self {
-            Self::Grow { channels, request } => crate::grow(job, channels, request),
-            Self::Segment { channels, request } => crate::segment(job, channels, request),
-            Self::Detect { channels, request } => crate::detect(job, channels, request),
-        }
-    }
+enum EventFate {
+    Current,
+    Skip,
+    Discard,
 }
 
 impl Session {
-    fn job_failure(&self, job: Job, fault: grana_i18n::Fault) -> Message {
-        let (what, subject) = match job {
+    pub(super) fn job_context(&self, job: Job) -> (What, String) {
+        match job {
             Job::Detect(set) | Job::Recut(set) => (What::Detecting, self.object_name(set)),
             Job::Import(set) => (What::Importing, self.object_name(set)),
             Job::Track(set) => (What::Tracing, self.object_name(set)),
@@ -49,10 +28,187 @@ impl Session {
             Job::Drift | Job::Register => (What::Registering, self.dataset_name()),
             Job::Calibrate => (What::Calibrating, self.dataset_name()),
             Job::Edit(set) | Job::Label(set) => (What::Replaying, self.object_name(set)),
-        };
-        Message::error(Notice::context(what, subject, Notice::fault(fault)))
+        }
     }
 
+    pub(super) fn say_plan_error(&mut self, job: Job, error: ReplayError) {
+        let notice = match error {
+            ReplayError::Notice(notice) => notice,
+            ReplayError::Fault(fault) => {
+                let (what, subject) = self.job_context(job);
+                Notice::context(what, subject, Notice::fault(fault))
+            }
+        };
+        self.notices.say(Message::error(notice));
+    }
+
+    pub(super) fn fail_work(
+        &mut self,
+        job: Job,
+        fault: grana_i18n::Fault,
+        fallback: Option<grana_scene::SetState>,
+    ) {
+        grana_log::error!(target: "grana::analysis", job = ?job, %fault, "an analysis job failed");
+        self.progress.retain(|progress| progress.job != job);
+        match job {
+            Job::Detect(set) => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.end_replace(set);
+                }
+            }
+            Job::Import(set) => self.remove_object(set),
+            _ => {}
+        }
+        if matches!(job, Job::Detect(_) | Job::Recut(_))
+            && let Some(state) = fallback
+        {
+            self.rollback(state);
+            self.notices
+                .say(Message::error(Notice::AnalysisStoppedKept(fault)));
+            return;
+        }
+        let (what, subject) = self.job_context(job);
+        self.notices.say(Message::error(Notice::context(
+            what,
+            subject,
+            Notice::fault(fault),
+        )));
+    }
+
+    pub(super) fn note_applied(&mut self, job: Job, applied: Applied) -> bool {
+        match applied {
+            Applied::None => false,
+            Applied::Progress { time, done, total } => {
+                self.record_progress(job, time, done, total);
+                true
+            }
+            Applied::Stale => {
+                self.notices
+                    .say(Message::info(Notice::SuperResolutionImageFinishedAfter));
+                true
+            }
+            Applied::Report {
+                set,
+                revision,
+                report,
+            } => {
+                self.localization.install(set, revision, *report);
+                true
+            }
+            Applied::Clusters {
+                localizations,
+                molecules,
+                ..
+            } => {
+                self.notices
+                    .say(Message::info(Notice::ClusteredLocalizations(
+                        localizations,
+                        molecules,
+                    )));
+                true
+            }
+            Applied::Label {
+                path,
+                name,
+                frames,
+                labels,
+                ..
+            } => {
+                if !self.label_images.contains(&name) {
+                    self.label_images.push(name);
+                    self.label_images.sort();
+                }
+                self.notices
+                    .say(Message::info(Notice::WroteLabels(labels, frames, path)));
+                self.touch();
+                true
+            }
+        }
+    }
+
+    fn work_event_fate(
+        &mut self,
+        job: Job,
+        input: &Option<Input>,
+        event: &Event,
+        retracked: &mut Vec<ObjectSetId>,
+    ) -> EventFate {
+        match (job, event) {
+            (Job::Detect(set), Event::Frame { .. }) => {
+                if self.detect_input(set).as_ref() != input.as_ref() {
+                    EventFate::Skip
+                } else {
+                    EventFate::Current
+                }
+            }
+            (
+                Job::Import(set),
+                Event::Frame { .. } | Event::Localization { .. } | Event::Tracks(_),
+            ) => {
+                if self.import_input(set).as_ref() != input.as_ref() {
+                    EventFate::Skip
+                } else {
+                    EventFate::Current
+                }
+            }
+            (
+                Job::Relation {
+                    source,
+                    target,
+                    shift,
+                },
+                Event::Relation { .. },
+            ) => {
+                if self.relation_input(source, target, shift).as_ref() != input.as_ref() {
+                    EventFate::Skip
+                } else {
+                    EventFate::Current
+                }
+            }
+            (Job::Track(set), Event::Tracks(_)) => {
+                if self.track_input(set).as_ref() != input.as_ref() {
+                    retracked.push(set);
+                    EventFate::Discard
+                } else {
+                    EventFate::Current
+                }
+            }
+            (Job::Coloc, Event::Coloc { .. }) => {
+                if self.coloc_input().as_ref() != input.as_ref() {
+                    self.notices.say(Message::info(
+                        Notice::ColocalizationFinishedAfterChannelsDrift,
+                    ));
+                    EventFate::Discard
+                } else {
+                    EventFate::Current
+                }
+            }
+            (Job::ObjectColoc(set), Event::ObjectColoc { .. }) => {
+                if self.object_coloc_input(set).as_ref() != input.as_ref() {
+                    self.notices.say(Message::info(
+                        Notice::ObjectColocalizationFinishedAfterObjects,
+                    ));
+                    EventFate::Discard
+                } else {
+                    EventFate::Current
+                }
+            }
+            _ => EventFate::Current,
+        }
+    }
+
+    fn frame_tables(frame: &ObjectFrame) -> Option<(Vec<u32>, grana_object::ObjectIds)> {
+        match frame {
+            ObjectFrame::Surfaces(surfaces) => {
+                Some((surfaces.sources().to_vec(), surfaces.ids().clone()))
+            }
+            ObjectFrame::Spots(spots) => Some((spots.sources().to_vec(), spots.ids().clone())),
+            ObjectFrame::Filaments(filaments) => {
+                Some((filaments.sources().to_vec(), filaments.ids().clone()))
+            }
+            ObjectFrame::Cells(_) => None,
+        }
+    }
     pub(super) fn sample_profile(&mut self, id: AnnotationId) {
         let prepared = self.document.scene.as_ref().and_then(|scene| {
             let annotation = scene.annotations.get(id)?;
@@ -212,183 +368,25 @@ impl Session {
     }
 
     pub(super) fn poll_analysis(&mut self) -> bool {
-        enum Update {
-            Progress(u32, usize, usize),
-            Frame(u32, ObjectFrame),
-            Localization {
-                pixel: f32,
-                width: u32,
-                height: u32,
-                volume: bool,
-                photons: bool,
-                alignment: grana_scene::Alignment,
-            },
-            Tracks(TrackSet),
-            Relation(u32, grana_object::RelationFrame),
-            Coloc(Box<grana_measure::ColocSeries>),
-            ObjectColoc(Box<grana_measure::ObjectColoc>),
-            LocalizationReport {
-                set: ObjectSetId,
-                revision: Revision,
-                report: Box<grana_analysis::localization::LocalizationReport>,
-            },
-            LocalizationClusters {
-                set: ObjectSetId,
-                revision: Revision,
-                clusters: Box<grana_analysis::localization::Clusters>,
-            },
-            Drift(grana_scene::Drift),
-            DriftSummary {
-                segments: usize,
-                fallback: usize,
-            },
-            Registration(grana_scene::Registration),
-            Fiducial {
-                channels: usize,
-                pairs: usize,
-                residual: f32,
-            },
-            Calibration {
-                source: usize,
-                psf: Box<grana_optics::MeasuredPsf>,
-                beads: usize,
-                iterations: u32,
-            },
-            Done,
-            Failed(grana_i18n::Fault),
-        }
-        let mut repaint = false;
-        let mut updates: Vec<(usize, Job, Update)> = Vec::new();
+        let mut updates: Vec<(usize, Job, Event)> = Vec::new();
         let deadline = Instant::now() + DRAIN;
         for (index, analysis) in self.analysis.iter().enumerate() {
             let job = analysis.job();
             while Instant::now() < deadline {
                 match analysis.poll() {
-                    Poll::Event(Event::Progress { time, done, total }) => {
-                        updates.push((index, job, Update::Progress(time, done, total)));
-                    }
-                    Poll::Event(Event::Frame { time, frame }) => {
-                        updates.push((index, job, Update::Frame(time, frame)));
-                    }
-                    Poll::Event(Event::Localization {
-                        pixel,
-                        width,
-                        height,
-                        volume,
-                        photons,
-                        alignment,
-                    }) => {
-                        updates.push((
-                            index,
-                            job,
-                            Update::Localization {
-                                pixel,
-                                width,
-                                height,
-                                volume,
-                                photons,
-                                alignment,
-                            },
-                        ));
-                    }
-                    Poll::Event(Event::Tracks(set)) => {
-                        updates.push((index, job, Update::Tracks(set)));
-                    }
-                    Poll::Event(Event::Relation { time, frame }) => {
-                        updates.push((index, job, Update::Relation(time, frame)));
-                    }
-                    Poll::Event(Event::Coloc { series, .. }) => {
-                        updates.push((index, job, Update::Coloc(series)));
-                    }
-                    Poll::Event(Event::ObjectColoc { coloc }) => {
-                        updates.push((index, job, Update::ObjectColoc(coloc)));
-                    }
-                    Poll::Event(Event::LocalizationReport {
-                        set,
-                        revision,
-                        report,
-                    }) => {
-                        updates.push((
-                            index,
-                            job,
-                            Update::LocalizationReport {
-                                set,
-                                revision,
-                                report,
-                            },
-                        ));
-                    }
-                    Poll::Event(Event::LocalizationClusters {
-                        set,
-                        revision,
-                        clusters,
-                    }) => {
-                        updates.push((
-                            index,
-                            job,
-                            Update::LocalizationClusters {
-                                set,
-                                revision,
-                                clusters,
-                            },
-                        ));
-                    }
-                    Poll::Event(Event::Drift(drift)) => {
-                        updates.push((index, job, Update::Drift(drift)));
-                    }
-                    Poll::Event(Event::DriftSummary { segments, fallback }) => {
-                        updates.push((index, job, Update::DriftSummary { segments, fallback }));
-                    }
-                    Poll::Event(Event::Registration(registration)) => {
-                        updates.push((index, job, Update::Registration(registration)));
-                    }
-                    Poll::Event(Event::Fiducial {
-                        channels,
-                        pairs,
-                        residual,
-                    }) => {
-                        updates.push((
-                            index,
-                            job,
-                            Update::Fiducial {
-                                channels,
-                                pairs,
-                                residual,
-                            },
-                        ));
-                    }
-                    Poll::Event(Event::Calibration {
-                        source,
-                        psf,
-                        beads,
-                        iterations,
-                    }) => {
-                        updates.push((
-                            index,
-                            job,
-                            Update::Calibration {
-                                source,
-                                psf,
-                                beads,
-                                iterations,
-                            },
-                        ));
-                    }
-                    Poll::Event(Event::Done) => {
-                        updates.push((index, job, Update::Done));
-                        break;
-                    }
-                    Poll::Event(Event::Cleared { .. }) => {}
-                    Poll::Event(Event::Failed(detail)) => {
-                        updates.push((index, job, Update::Failed(detail)));
-                        break;
+                    Poll::Event(event) => {
+                        let terminal = matches!(event, Event::Done | Event::Failed(_));
+                        updates.push((index, job, event));
+                        if terminal {
+                            break;
+                        }
                     }
                     Poll::Empty => break,
                     Poll::Closed => {
                         updates.push((
                             index,
                             job,
-                            Update::Failed(grana_i18n::Fault::InternalFault {
+                            Event::Failed(grana_i18n::Fault::InternalFault {
                                 subject: "the analysis".to_string(),
                                 detail: "the worker stopped".to_string(),
                             }),
@@ -401,9 +399,16 @@ impl Session {
                 break;
             }
         }
+        let inputs: Vec<Option<Input>> = self
+            .analysis
+            .iter()
+            .map(|analysis| analysis.input().cloned())
+            .collect();
+        let works: Vec<Option<Arc<Work>>> = self.analysis.iter().map(Analysis::work).collect();
+        let mut repaint = false;
         let mut removed = Vec::new();
-        let mut failed = Vec::new();
-        let mut rolled_back = Vec::new();
+        let mut finished = vec![false; self.analysis.len()];
+        let mut discard = vec![false; self.analysis.len()];
         let mut detected = Vec::new();
         let mut imported = Vec::new();
         let mut recutted = Vec::new();
@@ -411,41 +416,127 @@ impl Session {
         let mut restarted_imports = Vec::new();
         let mut restarted_relations = Vec::new();
         let mut retracked = Vec::new();
-        let inputs = self
-            .analysis
-            .iter()
-            .map(|analysis| analysis.input().cloned())
-            .collect::<Vec<_>>();
-        for (index, job, update) in updates {
+
+        for (index, job, event) in updates {
+            if index >= self.analysis.len() || finished[index] {
+                continue;
+            }
             repaint = true;
-            match update {
-                Update::Progress(time, done, total) => {
+            if let Some(work) = works.get(index).cloned().flatten() {
+                match event {
+                    Event::Progress { time, done, total } => {
+                        self.record_progress(job, time, done, total);
+                    }
+                    Event::Done => {
+                        self.progress.retain(|progress| progress.job != job);
+                        finished[index] = true;
+                        removed.push(index);
+                        if discard[index] {
+                            continue;
+                        }
+                        if let Job::Import(set) = job
+                            && self.analysis[index].input() != inputs[index].as_ref()
+                        {
+                            let fallback = self.analysis[index].take_fallback();
+                            restarted_imports.push((set, fallback));
+                            continue;
+                        }
+                        let settled = match self.document.scene.as_mut() {
+                            Some(scene) => work.settle(scene),
+                            None => Err(grana_i18n::Fault::DatasetNotOpen),
+                        };
+                        match settled {
+                            Ok(applied) => {
+                                repaint |= self.note_applied(job, applied);
+                                match job {
+                                    Job::Detect(set) => {
+                                        if self.detect_input(set).as_ref() != inputs[index].as_ref()
+                                        {
+                                            restarted.push(set);
+                                        } else {
+                                            detected.push(set);
+                                        }
+                                    }
+                                    Job::Import(set) => imported.push(set),
+                                    Job::Relation {
+                                        source,
+                                        target,
+                                        shift,
+                                    } if self.relation_input(source, target, shift).as_ref()
+                                        != inputs[index].as_ref()
+                                        && self.relation_present(source, target, shift) =>
+                                    {
+                                        restarted_relations.push((source, target, shift));
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            Err(fault) => {
+                                let fallback = self.analysis[index].take_fallback();
+                                self.fail_work(job, fault, fallback);
+                            }
+                        }
+                    }
+                    Event::Failed(fault) => {
+                        finished[index] = true;
+                        removed.push(index);
+                        let fallback = self.analysis[index].take_fallback();
+                        self.fail_work(job, fault, fallback);
+                    }
+                    event => {
+                        if discard[index] {
+                            continue;
+                        }
+                        match self.work_event_fate(job, &inputs[index], &event, &mut retracked) {
+                            EventFate::Current => {}
+                            EventFate::Skip => continue,
+                            EventFate::Discard => {
+                                discard[index] = true;
+                                continue;
+                            }
+                        }
+                        let held = match (&job, &event) {
+                            (Job::Import(_), Event::Frame { frame, .. }) => {
+                                Some(Self::frame_tables(frame))
+                            }
+                            _ => None,
+                        };
+                        let outcome = match self.document.scene.as_mut() {
+                            Some(scene) => work.apply(scene, event),
+                            None => Err(grana_i18n::Fault::DatasetNotOpen),
+                        };
+                        match outcome {
+                            Ok(applied) => {
+                                if matches!(applied, Applied::Stale) {
+                                    discard[index] = true;
+                                }
+                                if let (Some(Some((sources, ids))), Job::Import(set)) = (held, job)
+                                {
+                                    self.attach_feature_tables(set, &sources, &ids);
+                                }
+                                repaint |= self.note_applied(job, applied);
+                            }
+                            Err(fault) => {
+                                finished[index] = true;
+                                removed.push(index);
+                                let fallback = self
+                                    .analysis
+                                    .get_mut(index)
+                                    .and_then(Analysis::take_fallback);
+                                self.fail_work(job, fault, fallback);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            match event {
+                Event::Progress { time, done, total } => {
                     self.record_progress(job, time, done, total);
                 }
-                Update::Frame(time, frame) => {
-                    if let Job::Detect(set) | Job::Import(set) | Job::Recut(set) = job {
-                        let stale = match job {
-                            Job::Detect(_) => {
-                                self.detect_input(set).as_ref() != inputs[index].as_ref()
-                            }
-                            Job::Import(_) => {
-                                self.import_input(set).as_ref() != inputs[index].as_ref()
-                            }
-                            Job::Recut(_) => !self.recut_current(index, set),
-                            _ => false,
-                        };
-                        let held = matches!(job, Job::Import(_)).then(|| match &frame {
-                            ObjectFrame::Surfaces(surfaces) => {
-                                Some((surfaces.sources().to_vec(), surfaces.ids().clone()))
-                            }
-                            ObjectFrame::Spots(spots) => {
-                                Some((spots.sources().to_vec(), spots.ids().clone()))
-                            }
-                            ObjectFrame::Filaments(filaments) => {
-                                Some((filaments.sources().to_vec(), filaments.ids().clone()))
-                            }
-                            ObjectFrame::Cells(_) => None,
-                        });
+                Event::Frame { time, frame } => {
+                    if let Job::Recut(set) = job {
+                        let stale = !self.recut_current(index, set);
                         let mut installed = false;
                         if !stale && let Some(scene) = self.document.scene.as_mut() {
                             match scene.install(set, time, frame) {
@@ -455,140 +546,14 @@ impl Session {
                                 }
                             }
                         }
-                        if installed && let Some(Some((sources, ids))) = held {
-                            self.attach_feature_tables(set, &sources, &ids);
-                        }
-                        if matches!(job, Job::Recut(_)) {
-                            let input = if stale { None } else { self.recut_input(set) };
-                            if let Some(analysis) = self.analysis.get_mut(index) {
-                                analysis.update_input(input);
-                            }
+                        let _ = installed;
+                        let input = if stale { None } else { self.recut_input(set) };
+                        if let Some(analysis) = self.analysis.get_mut(index) {
+                            analysis.update_input(input);
                         }
                     }
                 }
-                Update::Localization {
-                    pixel,
-                    width,
-                    height,
-                    volume,
-                    photons,
-                    alignment,
-                } => {
-                    if let Job::Import(set) = job {
-                        if self.import_input(set).as_ref() != inputs[index].as_ref() {
-                            continue;
-                        }
-                        if let Some(scene) = self.document.scene.as_mut() {
-                            let spec = grana_object::LocalizationSpec::cover(scene.frame_count());
-                            scene.set_localization(
-                                set,
-                                grana_scene::LocalizationSource::new(
-                                    pixel, width, height, volume, photons, spec,
-                                ),
-                            );
-                            scene.objects.align(set, alignment);
-                        }
-                    }
-                }
-                Update::Tracks(tracks) => {
-                    let set = match job {
-                        Job::Track(set) | Job::Import(set) => set,
-                        _ => continue,
-                    };
-                    if matches!(job, Job::Track(_))
-                        && self.track_input(set).as_ref() != inputs[index].as_ref()
-                    {
-                        retracked.push(set);
-                        continue;
-                    }
-                    if matches!(job, Job::Import(_))
-                        && self.import_input(set).as_ref() != inputs[index].as_ref()
-                    {
-                        continue;
-                    }
-                    if let Some(scene) = self.document.scene.as_mut()
-                        && let Err(detail) = scene.install_tracks(set, tracks)
-                    {
-                        self.notices.say(Message::error(Notice::fault(detail)));
-                    }
-                }
-                Update::Relation(time, frame) => {
-                    if let Job::Relation {
-                        source,
-                        target,
-                        shift,
-                    } = job
-                        && self.relation_input(source, target, shift).as_ref()
-                            == inputs[index].as_ref()
-                        && let Some(scene) = self.document.scene.as_mut()
-                    {
-                        scene.install_relation(source, target, shift, time, frame);
-                    }
-                }
-                Update::Coloc(series) => {
-                    let pair = series.pair();
-                    if self.coloc_input().as_ref() != inputs[index].as_ref() {
-                        self.notices.say(Message::info(
-                            Notice::ColocalizationFinishedAfterChannelsDrift,
-                        ));
-                    } else if let Some(scene) = self.document.scene.as_mut() {
-                        scene.coloc.install(*series);
-                        if let Some((current, thresholds)) = self.document.coloc_thresholds
-                            && current == pair
-                        {
-                            scene.coloc.set_thresholds(thresholds);
-                        }
-                    }
-                }
-                Update::ObjectColoc(coloc) => {
-                    let Job::ObjectColoc(set) = job else {
-                        continue;
-                    };
-                    if self.object_coloc_input(set).as_ref() != inputs[index].as_ref() {
-                        self.notices.say(Message::info(
-                            Notice::ObjectColocalizationFinishedAfterObjects,
-                        ));
-                    } else if let Some(scene) = self.document.scene.as_mut() {
-                        scene.install_object_coloc(set, *coloc);
-                    }
-                }
-                Update::LocalizationReport {
-                    set,
-                    revision,
-                    report,
-                } => {
-                    let placed = match (job, self.document.scene.as_ref()) {
-                        (Job::Localizations(held), Some(scene)) if held == set => {
-                            still_current(scene, set, revision, &report)
-                        }
-                        _ => false,
-                    };
-                    if !placed {
-                        self.notices
-                            .say(Message::info(Notice::SuperResolutionImageFinishedAfter));
-                    } else {
-                        self.localization.install(set, revision, *report);
-                    }
-                }
-                Update::LocalizationClusters {
-                    set,
-                    revision,
-                    clusters,
-                } => {
-                    let current = self
-                        .document
-                        .scene
-                        .as_ref()
-                        .and_then(|scene| scene.objects.get(set))
-                        .map(|object| object.revision());
-                    if let (Job::Clusters(held), Some(current)) = (job, current)
-                        && held == set
-                        && revision == current
-                    {
-                        self.install_clusters(set, &clusters);
-                    }
-                }
-                Update::Drift(drift) => {
+                Event::Drift(drift) => {
                     let current = match inputs[index].as_ref() {
                         Some(Input::Drift(held)) => self.drift_current(held),
                         _ => false,
@@ -601,11 +566,11 @@ impl Session {
                         ));
                     }
                 }
-                Update::DriftSummary { segments, fallback } => {
+                Event::DriftSummary { segments, fallback } => {
                     self.notices
                         .say(Message::info(Notice::DriftAligned(segments, fallback)));
                 }
-                Update::Registration(registration) => {
+                Event::Registration(registration) => {
                     let current = match inputs[index].as_ref() {
                         Some(Input::Register(held)) => self.register_current(held),
                         _ => false,
@@ -618,7 +583,7 @@ impl Session {
                         ));
                     }
                 }
-                Update::Fiducial {
+                Event::Fiducial {
                     channels,
                     pairs,
                     residual,
@@ -629,7 +594,7 @@ impl Session {
                         residual * 1000.0,
                     )));
                 }
-                Update::Calibration {
+                Event::Calibration {
                     source,
                     psf,
                     beads,
@@ -642,137 +607,62 @@ impl Session {
                             .say(Message::info(Notice::CalibratedBeads(beads)));
                     }
                 }
-                Update::Done => {
+                Event::Done => {
                     grana_log::info!(target: "grana::analysis", job = ?job, "an analysis job finished");
                     self.progress.retain(|progress| progress.job != job);
+                    finished[index] = true;
                     removed.push(index);
-                    match job {
-                        Job::Detect(set) => {
-                            if let Some(scene) = self.document.scene.as_mut() {
-                                scene.end_replace(set);
-                                scene.align(set);
-                            }
-                            if self.replay.is_none()
-                                && self.detect_input(set).as_ref() != inputs[index].as_ref()
-                            {
-                                restarted.push(set);
-                            } else {
-                                detected.push(set);
-                            }
-                        }
-                        Job::Import(set) => {
-                            if self.import_input(set).as_ref() != inputs[index].as_ref() {
-                                restarted_imports.push((set, self.analysis[index].take_fallback()));
-                            } else {
-                                let mut molecule = Ok(false);
-                                if let Some(scene) = self.document.scene.as_mut() {
-                                    scene.align(set);
-                                    if scene
-                                        .objects
-                                        .get(set)
-                                        .is_some_and(|object| object.localization().is_some())
-                                    {
-                                        molecule = scene.rebuild_molecule_tracks(set);
-                                    }
+                    if let Job::Recut(set) = job {
+                        if !self.recut_current(index, set) {
+                            let restart = self
+                                .document
+                                .scene
+                                .as_ref()
+                                .and_then(|scene| scene.objects.get(set))
+                                .filter(|object| object.detected() > 0)
+                                .and_then(|object| match object.params() {
+                                    ObjectParams::Surfaces(params) => Some(params.cut()),
+                                    ObjectParams::Spots(_)
+                                    | ObjectParams::Filaments(_)
+                                    | ObjectParams::Cells(_) => None,
+                                });
+                            match restart {
+                                Some(cut) => {
+                                    self.recut = Some((set, cut));
+                                    self.notices
+                                        .say(Message::info(Notice::CutFinishedAfterGeometryOr));
                                 }
-                                if let Err(detail) = molecule {
-                                    self.notices.say(Message::error(Notice::context(
-                                        What::Tracing,
-                                        self.object_name(set),
-                                        Notice::fault(detail),
-                                    )));
+                                None => {
+                                    self.notices.say(Message::info(
+                                        Notice::CutFinishedAfterGeometryMeasured,
+                                    ));
                                 }
-                                imported.push(set);
                             }
+                        } else {
+                            recutted.push(set);
                         }
-                        Job::Relation {
-                            source,
-                            target,
-                            shift,
-                        } => {
-                            if self.relation_input(source, target, shift).as_ref()
-                                != inputs[index].as_ref()
-                                && self.relation_present(source, target, shift)
-                            {
-                                restarted_relations.push((source, target, shift));
-                            }
-                        }
-                        Job::Recut(set) => {
-                            if !self.recut_current(index, set) {
-                                let restart = self
-                                    .document
-                                    .scene
-                                    .as_ref()
-                                    .and_then(|scene| scene.objects.get(set))
-                                    .filter(|object| object.detected() > 0)
-                                    .and_then(|object| match object.params() {
-                                        ObjectParams::Surfaces(params) => Some(params.cut()),
-                                        ObjectParams::Spots(_)
-                                        | ObjectParams::Filaments(_)
-                                        | ObjectParams::Cells(_) => None,
-                                    });
-                                match restart {
-                                    Some(cut) => {
-                                        self.recut = Some((set, cut));
-                                        self.notices
-                                            .say(Message::info(Notice::CutFinishedAfterGeometryOr));
-                                    }
-                                    None => {
-                                        self.notices.say(Message::info(
-                                            Notice::CutFinishedAfterGeometryMeasured,
-                                        ));
-                                    }
-                                }
-                            } else {
-                                recutted.push(set);
-                            }
-                        }
-                        Job::Track(_)
-                        | Job::Coloc
-                        | Job::ObjectColoc(_)
-                        | Job::Localizations(_)
-                        | Job::Clusters(_)
-                        | Job::Drift
-                        | Job::Register
-                        | Job::Calibrate
-                        | Job::Edit(_)
-                        | Job::Label(_) => {}
                     }
                 }
-                Update::Failed(detail) => {
-                    grana_log::error!(target: "grana::analysis", job = ?job, %detail, "an analysis job failed");
-                    self.progress.retain(|progress| progress.job != job);
+                Event::Failed(fault) => {
+                    finished[index] = true;
                     removed.push(index);
-                    if let Job::Detect(set) = job
-                        && let Some(scene) = self.document.scene.as_mut()
-                    {
-                        scene.end_replace(set);
-                    }
-                    if let Job::Import(set) = job {
-                        failed.push(set);
-                    }
-                    if matches!(job, Job::Detect(_) | Job::Recut(_))
-                        && let Some(state) = self.analysis[index].take_fallback()
-                    {
-                        rolled_back.push(state);
-                        self.notices
-                            .say(Message::error(Notice::AnalysisStoppedKept(detail)));
-                    } else {
-                        self.notices.say(self.job_failure(job, detail));
-                    }
+                    let fallback = self.analysis[index].take_fallback();
+                    self.fail_work(job, fault, fallback);
                 }
+                Event::Cleared { .. }
+                | Event::Localization { .. }
+                | Event::LocalizationReport { .. }
+                | Event::LocalizationClusters { .. }
+                | Event::Tracks(_)
+                | Event::Relation { .. }
+                | Event::Coloc { .. }
+                | Event::ObjectColoc { .. } => {}
             }
         }
         removed.sort_unstable();
         removed.dedup();
         for index in removed.into_iter().rev() {
             self.analysis.remove(index);
-        }
-        for set in failed {
-            self.remove_object(set);
-        }
-        for state in rolled_back {
-            self.rollback(state);
         }
         for (set, fallback) in restarted_imports {
             if let Some(state) = fallback {
@@ -862,7 +752,6 @@ impl Session {
         }
         repaint
     }
-
     pub(super) fn train_classifier(
         &mut self,
         set: ObjectSetId,
@@ -981,7 +870,6 @@ impl Session {
                 }
             }
             self.replay = None;
-            self.document.coloc_thresholds = None;
             if let Job::Detect(set) = job
                 && let Some(scene) = self.document.scene.as_mut()
             {
@@ -1223,34 +1111,42 @@ impl Session {
         if self.loading.is_some() {
             return false;
         }
-        let same = source == target;
-        let prepared = {
+        let Some(channels) = self.analysis_channels() else {
+            self.notices.say(Message::error(Notice::DatasetOpening));
+            return false;
+        };
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
+        };
+        let planned = {
             let Some(scene) = self.document.scene.as_ref() else {
                 return false;
             };
-            let (Some(from), Some(to)) = (scene.objects.get(source), scene.objects.get(target))
-            else {
-                return false;
-            };
-            if to.detected() == 0 {
-                self.notices
-                    .say(Message::error(Notice::TargetObjectSetHoldsObjects));
+            (
+                grana_pipeline::replay::plan::relation(scene, &env, source, target, shift),
+                scene.frame_count() as usize,
+            )
+        };
+        let work = match planned.0 {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(job, error);
                 return false;
             }
-            let gate = scene.relation_gate(source, target);
-            let total = scene.frame_count() as usize;
-            (from.source(), to.source(), gate, total)
         };
         let Some(input) = self.relation_input(source, target, shift) else {
             return false;
         };
-        let (from, to, gate, total) = prepared;
-        self.record_progress(job, 0, 0, total);
+        self.record_progress(job, 0, 0, planned.1);
         self.analysis
-            .push(crate::relation(job, from, to, shift, same, gate, 0).keyed(input));
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
         true
     }
-
     fn relation_present(&self, source: ObjectSetId, target: ObjectSetId, shift: i32) -> bool {
         self.document
             .scene
@@ -1368,8 +1264,30 @@ impl Session {
         {
             return;
         }
-        let Some(plan) = self.detect_plan(set) else {
+        let Some(channels) = self.analysis_channels() else {
+            self.notices.say(Message::error(Notice::DatasetOpening));
             return;
+        };
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
+        };
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::detect(scene, &env, set)
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Detect(set), error);
+                return;
+            }
         };
         if let Some(state) = self.halt(Job::Recut(set))
             && let Some(scene) = self.document.scene.as_mut()
@@ -1390,181 +1308,24 @@ impl Session {
             self.defer_relations(set);
             self.clear_relations(set);
         }
-        if let Some(scene) = self.document.scene.as_mut() {
-            scene.clear_tracks(set);
-        }
         self.record_progress(Job::Detect(set), 0, 0, 0);
         if let Some(scene) = self.document.scene.as_mut()
-            && let Err(detail) = scene.begin_replace(set)
+            && let Err(detail) = grana_pipeline::replay::plan::begin_detect(scene, set)
         {
+            self.progress
+                .retain(|progress| progress.job != Job::Detect(set));
             self.notices.say(Message::error(Notice::fault(detail)));
+            return;
         }
         let Some(input) = self.detect_input(set) else {
             return;
         };
-        self.analysis
-            .push(plan.into_analysis(set).keyed(input).with_fallback(fallback));
+        self.analysis.push(
+            Analysis::from_work(Arc::new(work))
+                .keyed(input)
+                .with_fallback(fallback),
+        );
     }
-
-    fn detect_plan(&mut self, set: ObjectSetId) -> Option<DetectPlan> {
-        let Some(channels) = self.analysis_channels() else {
-            self.notices.say(Message::error(Notice::DatasetOpening));
-            return None;
-        };
-        let scene = self.document.scene.as_ref()?;
-        let object = scene.objects.get(set)?;
-        let channel = object.channel();
-        let ids = object.id_source();
-        if channel >= scene.base_channels() {
-            let spec = scene.derived()[channel - scene.base_channels()].spec();
-            if let Some(set) = spec.mask() {
-                let ready = scene.objects.get(set).is_some_and(|set| set.detected() > 0);
-                if !ready {
-                    self.notices
-                        .say(Message::error(Notice::MaskChannelNeedsObjectSet));
-                    return None;
-                }
-            }
-        }
-        let params = object.params();
-        let segment = object.provenance().segment().cloned();
-        let region = scene.region;
-        let drifts = scene.drifts().clone();
-        let seed_source = scene.seed_source(set);
-        let seeds = match scene.seed_frames(set) {
-            Ok(seeds) => seeds,
-            Err(fault) => {
-                self.notices.say(Message::error(Notice::fault(fault)));
-                return None;
-            }
-        };
-        if let Some(source) = seed_source
-            && !matches!(params, ObjectParams::Cells(_))
-            && seeds.iter().all(|frame| frame.is_empty())
-        {
-            let name = scene
-                .objects
-                .get(source)
-                .map_or("the seed source", |set| set.name());
-            self.notices
-                .say(Message::error(Notice::SeedDetectedNone(name.to_string())));
-            return None;
-        }
-        let filter_target = scene
-            .mask_filter
-            .is_some_and(|filter| filter.target() == set);
-        let roi = if filter_target {
-            None
-        } else {
-            match scene.mask {
-                None => None,
-                Some(source) => {
-                    if source == set {
-                        self.notices
-                            .say(Message::error(Notice::ObjectSetBeLimitedOwn));
-                        return None;
-                    }
-                    let detected = scene
-                        .objects
-                        .get(source)
-                        .is_some_and(|set| set.detected() > 0);
-                    if !detected {
-                        self.notices.say(Message::error(Notice::NoDetectedObjects));
-                        return None;
-                    }
-                    match scene.mask_frames() {
-                        Ok(Some(frames)) => Some(frames),
-                        Ok(None) => {
-                            self.notices.say(Message::error(Notice::NoDetectedObjects));
-                            return None;
-                        }
-                        Err(detail) => {
-                            self.notices.say(Message::error(Notice::context(
-                                What::Detecting,
-                                self.object_name(source),
-                                Notice::fault(detail),
-                            )));
-                            return None;
-                        }
-                    }
-                }
-            }
-        };
-        if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-            self.notices
-                .say(Message::error(Notice::SelectedChannelIntensityRangeDetect));
-            return None;
-        }
-        if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.notices.say(Message::error(Notice::RegionOutside));
-            return None;
-        }
-        Some(match (params, segment) {
-            (ObjectParams::Cells(params), _) => {
-                let Some(source) = seed_source else {
-                    self.notices
-                        .say(Message::error(Notice::CellsGrowNucleusObjectSet));
-                    return None;
-                };
-                let nuclei = scene.objects.get(source)?;
-                if nuclei.detected() == 0 {
-                    self.notices
-                        .say(Message::error(Notice::NucleusObjectSetHoldsDetected));
-                    return None;
-                }
-                DetectPlan::Grow {
-                    channels,
-                    request: GrowRequest::new(
-                        channel,
-                        ids.clone(),
-                        params,
-                        region,
-                        drifts,
-                        roi,
-                        nuclei.source(),
-                    ),
-                }
-            }
-            (_, Some(segment)) => {
-                let request =
-                    SegmentRequest::new(channel, ids.clone(), segment, region, drifts, roi);
-                DetectPlan::Segment {
-                    channels,
-                    request: if seeds.iter().any(|frame| !frame.is_empty()) {
-                        request.with_seeds(seeds)
-                    } else {
-                        request
-                    },
-                }
-            }
-            (params, None) => {
-                let policy = match seed_source {
-                    Some(_) => grana_pipeline::SeedPolicy::Sourced,
-                    None if seeds.iter().any(|frame| !frame.is_empty()) => {
-                        grana_pipeline::SeedPolicy::Strict
-                    }
-                    None => grana_pipeline::SeedPolicy::Unseeded,
-                };
-                DetectPlan::Detect {
-                    channels,
-                    request: DetectRequest::new(
-                        channel,
-                        params,
-                        region,
-                        grana_pipeline::DetectSources {
-                            roi,
-                            drifts,
-                            budget: grana_analysis::Budget::new(0),
-                            store: self.store(),
-                            ids: ids.clone(),
-                        },
-                    )
-                    .with_seeds(seeds, policy),
-                }
-            }
-        })
-    }
-
     pub(super) fn recut(&mut self, set: ObjectSetId, previous: ObjectParams, params: ObjectParams) {
         if previous == params {
             return;
@@ -1704,43 +1465,32 @@ impl Session {
         {
             return;
         }
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
-        };
-        if scene.frame_count() < 2 {
-            return;
-        }
-        let Some(object) = scene.objects.get(set) else {
-            return;
-        };
-        if !object.kind().trackable() {
-            return;
-        }
-        if object.detected() == 0 {
-            return;
-        }
-        let mut detections = vec![Vec::new(); scene.frame_count() as usize];
-        for item in object.frames() {
-            let Ok((time, frame)) = item else {
-                continue;
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
             };
-            detections[time as usize] = frame.detections();
-        }
-        let params = object
-            .track_style()
-            .expect("a trackable object carries track parameters")
-            .params();
-        let frame_interval = scene.dataset.frame_interval();
-        let spacing = scene.dataset.spacing();
-        self.record_progress(Job::Track(set), 0, 0, detections.len());
+            grana_pipeline::replay::plan::track(scene, set)
+        };
+        let work = match planned {
+            Ok(Some(work)) => work,
+            Ok(None) => return,
+            Err(error) => {
+                self.say_plan_error(Job::Track(set), error);
+                return;
+            }
+        };
         let Some(input) = self.track_input(set) else {
             return;
         };
-        self.analysis.push(
-            crate::track(Job::Track(set), detections, params, spacing, frame_interval).keyed(input),
-        );
+        let total = self
+            .document
+            .scene
+            .as_ref()
+            .map_or(0, |scene| scene.frame_count() as usize);
+        self.record_progress(Job::Track(set), 0, 0, total);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
-
     pub(super) fn start_coloc(&mut self) {
         if !self.analysable() {
             return;
@@ -1757,81 +1507,35 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
         };
-        let Some(pair) = scene.coloc.pair() else {
-            self.notices
-                .say(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
-            return;
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            let thresholds = scene.coloc.thresholds();
+            grana_pipeline::replay::plan::coloc(scene, &env, thresholds)
         };
-        if [pair.a(), pair.b()]
-            .iter()
-            .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
-        {
-            self.notices.say(Message::error(
-                Notice::SelectedChannelsIntensityRangeColocalize,
-            ));
-            return;
-        }
-        let region = scene.region;
-        if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.notices.say(Message::error(Notice::RegionOutside));
-            return;
-        }
-        let settings = scene.coloc.settings();
-        let drifts = scene.drifts().clone();
-        let mask = scene.mask;
-        let roi = match mask {
-            None => None,
-            Some(mask) => {
-                let detected = scene
-                    .objects
-                    .get(mask)
-                    .is_some_and(|set| set.detected() > 0);
-                if !detected {
-                    self.notices.say(Message::error(Notice::NoDetectedObjects));
-                    return;
-                }
-                match scene.mask_frames() {
-                    Ok(Some(frames)) => Some(frames),
-                    Ok(None) => {
-                        self.notices.say(Message::error(Notice::NoDetectedObjects));
-                        return;
-                    }
-                    Err(detail) => {
-                        self.notices.say(Message::error(Notice::context(
-                            What::Measuring,
-                            self.object_name(mask),
-                            Notice::fault(detail),
-                        )));
-                        return;
-                    }
-                }
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Coloc, error);
+                return;
             }
         };
-        self.record_progress(Job::Coloc, 0, 0, 0);
         let Some(input) = self.coloc_input() else {
             return;
         };
-        self.analysis.push(
-            crate::coloc(
-                Job::Coloc,
-                channels,
-                grana_pipeline::ColocRequest::new(
-                    pair,
-                    region,
-                    roi,
-                    mask.map(|set| set.raw()),
-                    settings,
-                    drifts,
-                    0,
-                ),
-            )
-            .keyed(input),
-        );
+        self.record_progress(Job::Coloc, 0, 0, 0);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
-
     pub(super) fn start_object_coloc(&mut self, set: ObjectSetId) {
         if !self.analysable() {
             return;
@@ -1847,62 +1551,34 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
         };
-        let Some(object) = scene.objects.get(set) else {
-            return;
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::object_coloc(scene, &env, set)
         };
-        if object.detected() == 0 {
-            self.notices
-                .say(Message::error(Notice::NoObjectsToColocalize(
-                    object.name().to_string(),
-                )));
-            return;
-        }
-        let Some(pair) = scene.coloc.pair() else {
-            self.notices
-                .say(Message::error(Notice::DatasetNeedsTwoChannelsColocalize));
-            return;
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::ObjectColoc(set), error);
+                return;
+            }
         };
-        let measured = object.measured_channels();
-        if pair.a() >= measured || pair.b() >= measured {
-            self.notices.say(Message::error(Notice::PairChannelsBeyond(
-                object.name().to_string(),
-                measured,
-            )));
-            return;
-        }
-        if [pair.a(), pair.b()]
-            .iter()
-            .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
-        {
-            self.notices.say(Message::error(
-                Notice::SelectedChannelsIntensityRangeColocalize,
-            ));
-            return;
-        }
-        let region = scene.region;
-        if region.enabled() && region.voxel_range(channels.pyramid().level(0)).is_none() {
-            self.notices.say(Message::error(Notice::RegionOutside));
-            return;
-        }
-        let source = object.source();
-        let drifts = scene.drifts().clone();
-        self.record_progress(Job::ObjectColoc(set), 0, 0, 0);
         let Some(input) = self.object_coloc_input(set) else {
             return;
         };
-        self.analysis.push(
-            crate::object_coloc(
-                Job::ObjectColoc(set),
-                channels,
-                grana_pipeline::run::ObjectColocRequest::new(pair, region, source, drifts, 0),
-            )
-            .keyed(input),
-        );
+        self.record_progress(Job::ObjectColoc(set), 0, 0, 0);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
-
     pub(super) fn start_drift(&mut self) {
         if !self.analysable() {
             return;

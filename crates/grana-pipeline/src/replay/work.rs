@@ -130,7 +130,7 @@ impl Work {
         }
     }
 
-    pub(super) fn settle(&self, scene: &mut Scene) -> Result<Applied, Fault> {
+    pub fn settle(&self, scene: &mut Scene) -> Result<Applied, Fault> {
         match self {
             Self::Detect(work) => work.settle(scene),
             Self::ImportLabels(work) => work.settle(scene),
@@ -502,7 +502,7 @@ impl LocalizeWork {
     }
 }
 
-fn report_current(
+pub fn report_current(
     scene: &Scene,
     set: ObjectSetId,
     revision: Revision,
@@ -760,7 +760,7 @@ impl RelationWork {
 
 pub struct ColocWork {
     pair: ColocPair,
-    thresholds: ColocThresholds,
+    thresholds: Option<ColocThresholds>,
     first: String,
     second: String,
     stage: Stage,
@@ -770,7 +770,7 @@ pub struct ColocWork {
 
 pub(super) struct ColocFields {
     pub(super) pair: ColocPair,
-    pub(super) thresholds: ColocThresholds,
+    pub(super) thresholds: Option<ColocThresholds>,
     pub(super) first: String,
     pub(super) second: String,
     pub(super) channels: Arc<Channels>,
@@ -813,7 +813,9 @@ impl ColocWork {
     fn apply(&self, scene: &mut Scene, event: Event) -> Result<Applied, Fault> {
         if let Event::Coloc { series, .. } = event {
             scene.coloc.install(*series);
-            scene.coloc.set_thresholds(self.thresholds);
+            if let Some(thresholds) = self.thresholds {
+                scene.coloc.set_thresholds(thresholds);
+            }
         }
         Ok(Applied::None)
     }

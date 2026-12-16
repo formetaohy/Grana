@@ -617,8 +617,7 @@ impl Renderer {
     }
 
     pub fn splat_budget(&self) -> u64 {
-        let live = self.claim.ledger().total();
-        budget::splat_reservation(self.total.min(live), self.demand)
+        budget::splat_reservation(self.total, self.demand)
     }
 
     pub fn frames(&self) -> u64 {
@@ -667,6 +666,7 @@ impl Renderer {
         pyramid: &Pyramid,
         placement: Placement,
     ) -> Result<usize, String> {
+        self.claim.ledger().refresh();
         let Placement {
             total,
             detail,
@@ -695,6 +695,7 @@ impl Renderer {
             },
             self.labels_capacity(pyramid),
             device.limits().max_texture_dimension_3d,
+            device.limits().max_buffer_size,
         )?;
         Ok(plan.slots().capacity())
     }
@@ -772,6 +773,7 @@ impl Renderer {
         pyramid: &Pyramid,
         placement: Placement,
     ) -> Result<(), String> {
+        self.claim.ledger().refresh();
         let Placement {
             total,
             detail,
@@ -803,6 +805,7 @@ impl Renderer {
             },
             labels,
             device.limits().max_texture_dimension_3d,
+            device.limits().max_buffer_size,
         )?;
         let room = least.slots().capacity();
         let streaming = detail.bricks() + 1 > room;
@@ -926,7 +929,9 @@ impl Renderer {
         allocation: reserve::Allocation,
         reset: Reset,
     ) -> Result<usize, String> {
+        self.claim.ledger().refresh();
         let max_dimension = device.limits().max_texture_dimension_3d;
+        let max_allocation = device.limits().max_buffer_size;
         let labels = self.labels_capacity(pyramid);
         let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
         let previous_claim = self.claim.bytes();
@@ -962,6 +967,7 @@ impl Renderer {
                 self.footprint(),
                 labels,
                 max_dimension,
+                max_allocation,
             ) {
                 Ok(plan) => plan,
                 Err(detail) => break Err(detail),
@@ -1137,6 +1143,8 @@ impl Renderer {
         self.demand = demand;
         let live = self.claim.ledger().total();
         let total = self.total.min(live);
+        self.total = total;
+        self.ceiling = self.ceiling.min(total);
         let mut held = 0u64;
         for slot in &self.declared {
             if *slot == self.current {
@@ -1305,6 +1313,7 @@ impl Renderer {
         wanted: usize,
     ) -> Result<(), String> {
         assert!(budget > 0, "a renderer needs a texture budget");
+        self.claim.ledger().refresh();
         let budget = budget.min(
             self.claim
                 .bytes()
@@ -1589,6 +1598,14 @@ impl Renderer {
 
     pub fn profiling(&self) -> bool {
         self.profiler.as_ref().is_some_and(Profiler::enabled)
+    }
+
+    pub fn worst_band(&self) -> Option<f32> {
+        self.profiler.as_ref().and_then(Profiler::worst_march)
+    }
+
+    pub fn band_timing(&self) -> bool {
+        self.profiler.as_ref().is_some_and(Profiler::banded)
     }
 
     pub fn profile(&mut self) -> Option<crate::Profile> {

@@ -5,37 +5,15 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_analysis::localization::{
-    Clusters, LocalizationFilter, LocalizationReport, LocalizationSource, LocalizationSpec,
-};
-use grana_object::ClusterSpec;
-use grana_pipeline::Event;
-use grana_pipeline::run::{
-    CompositionSource, LocalizationClusterRequest, LocalizationCompositionRequest,
-    LocalizationImageRequest, LocalizationReportRequest, LocalizationWindow,
-};
-use grana_scene::{Job, ObjectSetId, Revision, Scene};
-use grana_volume::Region;
-
 use super::export::Writer;
 use super::*;
-
-type Prepared = (
-    Revision,
-    LocalizationSpec,
-    Option<Region>,
-    LocalizationWindow,
-    f32,
-    bool,
-);
-
-type PreparedClusters = (
-    Revision,
-    ClusterSpec,
-    LocalizationFilter,
-    LocalizationWindow,
-    bool,
-);
+use grana_analysis::localization::LocalizationReport;
+use grana_pipeline::Event;
+use grana_pipeline::replay::ReplayError;
+use grana_pipeline::replay::report_current;
+use grana_pipeline::run::{
+    CompositionSource, LocalizationCompositionRequest, LocalizationImageRequest, LocalizationWindow,
+};
 
 #[derive(Default)]
 pub struct Localizations {
@@ -56,7 +34,7 @@ impl Localizations {
 
     pub fn current(&self, scene: &Scene, set: ObjectSetId) -> Option<&LocalizationReport> {
         let entry = self.entries.get(&set)?;
-        still_current(scene, set, entry.revision, entry.report.as_ref())
+        report_current(scene, set, entry.revision, entry.report.as_ref())
             .then_some(entry.report.as_ref())
     }
 
@@ -138,8 +116,9 @@ impl Localizations {
 
     pub(super) fn sync(&mut self, scene: &mut Scene) -> bool {
         let held = self.entries.len();
-        self.entries
-            .retain(|set, entry| still_current(scene, *set, entry.revision, entry.report.as_ref()));
+        self.entries.retain(|set, entry| {
+            report_current(scene, *set, entry.revision, entry.report.as_ref())
+        });
         let mut repaint = held != self.entries.len();
         repaint |= scene.overlays.retain(|set| self.entries.contains_key(&set));
         for (set, entry) in self.entries.iter() {
@@ -164,23 +143,6 @@ impl Entry {
     }
 }
 
-pub(super) fn still_current(
-    scene: &Scene,
-    set: ObjectSetId,
-    revision: Revision,
-    report: &LocalizationReport,
-) -> bool {
-    let Some(object) = scene.objects.get(set) else {
-        return false;
-    };
-    let Some(source) = object.localization() else {
-        return false;
-    };
-    object.revision() == revision
-        && report.spec() == source.spec().fitted(scene.frame_count())
-        && report.region() == scene.region_scope()
-}
-
 impl Session {
     pub fn localizations(&self) -> &Localizations {
         &self.localization
@@ -198,97 +160,64 @@ impl Session {
         if !self.analysable() {
             return;
         }
-        let prepared = self.prepare_localizations(set);
-        let (revision, spec, region, window, pixel, grouped) = match prepared {
-            Ok(prepared) => prepared,
-            Err(detail) => {
-                self.notices.say(Message::error(Notice::context(
-                    What::Detecting,
-                    self.object_name(set),
-                    Notice::fault(detail),
-                )));
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::localize(scene, set)
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Localizations(set), error);
                 return;
             }
         };
         self.record_progress(Job::Localizations(set), 0, 0, 0);
-        self.analysis.push(crate::localization_report(
-            Job::Localizations(set),
-            LocalizationReportRequest::new(set, revision, window, spec, region, pixel, grouped),
-        ));
+        self.analysis.push(Analysis::from_work(Arc::new(work)));
     }
-
-    fn prepare_localizations(&self, set: ObjectSetId) -> Result<Prepared, Fault> {
-        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
-        let plan = grana_pipeline::run::render_plan(scene, set)?;
-        Ok((
-            plan.revision,
-            plan.spec,
-            scene.region_scope(),
-            plan.window,
-            plan.pixel,
-            plan.grouped,
-        ))
-    }
-
     pub(super) fn cancel_localizations(&mut self, set: ObjectSetId) {
         self.cancel(Job::Localizations(set));
     }
 
-    pub(super) fn start_clusters(&mut self, set: ObjectSetId) -> Result<(), Fault> {
+    pub(super) fn start_clusters(&mut self, set: ObjectSetId) {
         if self
             .analysis
             .iter()
             .any(|analysis| analysis.job() == Job::Clusters(set))
         {
-            return Ok(());
+            return;
         }
         if self.loading.is_some() {
-            return Err(Fault::DatasetStillOpening);
+            self.say_plan_error(
+                Job::Clusters(set),
+                ReplayError::Fault(Fault::DatasetStillOpening),
+            );
+            return;
         }
         if self.document.scene.is_none() {
-            return Err(Fault::DatasetBeforeAnalysis);
-        }
-        let (revision, clusters, filter, window, grouped) = self.prepare_clusters(set)?;
-        self.record_progress(Job::Clusters(set), 0, 0, window.len());
-        self.analysis.push(crate::localization_cluster(
-            Job::Clusters(set),
-            LocalizationClusterRequest::new(set, revision, window, clusters, filter, grouped),
-        ));
-        Ok(())
-    }
-
-    fn prepare_clusters(&self, set: ObjectSetId) -> Result<PreparedClusters, Fault> {
-        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
-        let plan = grana_pipeline::run::cluster_plan(scene, set)?;
-        Ok((
-            plan.revision,
-            plan.clusters,
-            plan.filter,
-            plan.window,
-            plan.grouped,
-        ))
-    }
-
-    pub(super) fn install_clusters(&mut self, set: ObjectSetId, clusters: &Clusters) {
-        let Some(scene) = self.document.scene.as_mut() else {
+            self.say_plan_error(
+                Job::Clusters(set),
+                ReplayError::Fault(Fault::DatasetBeforeAnalysis),
+            );
             return;
-        };
-        match scene.install_molecules(set, clusters.groups(), clusters.times()) {
-            Ok(_) => {
-                self.notices
-                    .say(Message::info(Notice::ClusteredLocalizations(
-                        clusters.localizations(),
-                        clusters.molecules(),
-                    )));
-            }
-            Err(detail) => self.notices.say(Message::error(Notice::context(
-                What::Detecting,
-                self.object_name(set),
-                Notice::fault(detail),
-            ))),
         }
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::clusters(scene, set)
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Clusters(set), error);
+                return;
+            }
+        };
+        self.record_progress(Job::Clusters(set), 0, 0, 0);
+        self.analysis.push(Analysis::from_work(Arc::new(work)));
     }
-
     pub(super) fn clear_localizations(&mut self, set: ObjectSetId) {
         if self.localization.remove(set) {
             self.notices

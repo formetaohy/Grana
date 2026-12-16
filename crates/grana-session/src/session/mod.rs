@@ -44,9 +44,8 @@ use grana_animation::{Keyframe, Timeline};
 use grana_display::Shading;
 use grana_image::Format;
 use grana_image::Plate;
-use grana_measure::{ColocPair, ColocThresholds, Group, Scope};
+use grana_measure::{Group, Scope};
 use grana_object::SurfaceCut;
-use grana_object::TrackSet;
 use grana_optics::Psf;
 use grana_project::{Mismatch, NamedView, Pane, Project, Source as ProjectSource, ViewState};
 use grana_scene::{
@@ -84,7 +83,6 @@ use edit::Edits;
 use feed::{Admission, Class, Failure, Feed};
 use field::{Fields, Recovered};
 use grana_pipeline::replay::Replay;
-use grana_pipeline::run::DetectRequest;
 use grana_pipeline::{
     Batch, BatchEvent, BatchPoll, CaptureFactory, Event, Outcome, Plan as BatchPlan,
 };

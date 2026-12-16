@@ -1073,6 +1073,78 @@ fn wide_march_bands_time_and_reproduce() {
 }
 
 #[test]
+fn interactive_wide_march_meters_bands_without_profiling() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let wide = [1024u32, 512];
+    let (_texture, view) = draw_texture(device, wide);
+    let mut renderer = renderer(&headless);
+    if !renderer.band_timing() {
+        return;
+    }
+    renderer
+        .set_dataset(device, &pyramid, budget, full(wide), BrickMask::default())
+        .expect("the renderer holds the fixture dataset");
+    assert!(
+        !renderer.profiling(),
+        "an interactive renderer stays unprofiled"
+    );
+    let mut cache = Cache::new();
+    let converged = {
+        let mut bench = Bench::wide(
+            &mut renderer,
+            device,
+            queue,
+            &stage,
+            &mut cache,
+            &view,
+            wide,
+        );
+        bench.converge(SlotId::PRIMARY, &camera, stage.scene.time())
+    };
+    assert!(converged.complete(), "the interactive frame converges");
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        if let Some(worst) = renderer.worst_band() {
+            assert!(
+                worst > 0.0,
+                "band metering feeds the worst single dispatch: {worst}"
+            );
+            assert!(
+                renderer.profile().is_none(),
+                "band metering stays active without collecting a full profile"
+            );
+            return;
+        }
+        let mut bench = Bench::wide(
+            &mut renderer,
+            device,
+            queue,
+            &stage,
+            &mut cache,
+            &view,
+            wide,
+        );
+        bench.draw_once(SlotId::PRIMARY, &camera, stage.scene.time());
+        assert!(
+            Instant::now() < deadline,
+            "interactive band metering never reported a worst dispatch"
+        );
+    }
+}
+
+#[test]
 fn rejected_negotiations_leave_the_renderer_intact() {
     let Some(headless) = Headless::shared().ok() else {
         return;

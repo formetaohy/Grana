@@ -3,14 +3,14 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use super::*;
 
-use crate::task::Progress;
+use crate::task::{Poll, Task};
 use grana_object::{MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId};
+use grana_pipeline::Event as PipelineEvent;
+use grana_pipeline::replay::{Env as ReplayEnv, ReplayError, Work};
 use grana_scene::{ObjectKind, ObjectSet, Provenance, SurfaceEdit, SurfaceEditKind};
 
 use grana_i18n::notice::Notice;
 type Deletions = (ObjectSetId, Vec<(u32, Vec<ObjectId>)>);
-type Edited = Vec<grana_pipeline::run::EditedFrame>;
-type EditTask = Progress<Result<Edited, Fault>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refresh {
@@ -35,7 +35,10 @@ struct Queued {
 
 struct Running {
     queued: Queued,
-    task: EditTask,
+    work: Arc<Work>,
+    task: Task<PipelineEvent>,
+    events: Vec<PipelineEvent>,
+    terminal: Option<Result<(), Fault>>,
 }
 
 pub(super) enum Rollback {
@@ -716,14 +719,43 @@ impl Session {
     pub(super) fn poll_edits(&mut self) -> bool {
         let mut repaint = false;
         loop {
-            if let Some(running) = self.edits.running.as_mut() {
-                let outcome = match crate::task::folded(running.task.poll(), "the edit worker") {
-                    Poll::Event(outcome) => outcome,
-                    Poll::Empty => break,
-                    Poll::Closed => Err(Fault::InternalFault {
-                        subject: "the edit worker".to_string(),
-                        detail: "the worker stopped".to_string(),
-                    }),
+            if self.edits.running.is_some() {
+                let outcome = {
+                    let running = self
+                        .edits
+                        .running
+                        .as_mut()
+                        .expect("a running edit holds its request");
+                    loop {
+                        if running.terminal.is_some() {
+                            break;
+                        }
+                        match running.task.poll() {
+                            Poll::Event(Ok(PipelineEvent::Progress { .. })) => {}
+                            Poll::Event(Ok(PipelineEvent::Done)) => {
+                                running.terminal = Some(Ok(()));
+                            }
+                            Poll::Event(Ok(PipelineEvent::Failed(fault))) => {
+                                running.terminal = Some(Err(fault));
+                            }
+                            Poll::Event(Ok(event)) => running.events.push(event),
+                            Poll::Event(Err(fault)) => {
+                                running.terminal = Some(Err(fault.describe("the edit worker")));
+                            }
+                            Poll::Empty => break,
+                            Poll::Closed => {
+                                running.terminal = Some(Err(Fault::InternalFault {
+                                    subject: "the edit worker".to_string(),
+                                    detail: "the worker stopped".to_string(),
+                                }));
+                                break;
+                            }
+                        }
+                    }
+                    running.terminal.take()
+                };
+                let Some(outcome) = outcome else {
+                    break;
                 };
                 let running = self
                     .edits
@@ -731,7 +763,7 @@ impl Session {
                     .take()
                     .expect("the finished edit holds its request");
                 let set = running.queued.set;
-                self.finish_edit(running.queued, outcome);
+                self.finish_edit(running.queued, running.work, running.events, outcome);
                 self.edits.release(set);
                 repaint = true;
                 continue;
@@ -740,16 +772,27 @@ impl Session {
                 break;
             };
             match self.start_edit(&queued) {
-                Ok(task) => {
-                    self.edits.running = Some(Running { queued, task });
+                Ok(work) => {
+                    let task = crate::job::work_task(Arc::clone(&work));
+                    self.edits.running = Some(Running {
+                        queued,
+                        work,
+                        task,
+                        events: Vec::new(),
+                        terminal: None,
+                    });
                     repaint = true;
                 }
-                Err(detail) => {
-                    self.notices.say(Message::error(Notice::context(
-                        What::Applying,
-                        self.object_name(queued.set),
-                        Notice::fault(detail),
-                    )));
+                Err(error) => {
+                    let notice = match error {
+                        ReplayError::Notice(notice) => notice,
+                        ReplayError::Fault(fault) => Notice::context(
+                            What::Applying,
+                            self.object_name(queued.set),
+                            Notice::fault(fault),
+                        ),
+                    };
+                    self.notices.say(Message::error(notice));
                     repaint = true;
                 }
             }
@@ -757,90 +800,55 @@ impl Session {
         repaint
     }
 
-    fn start_edit(&self, queued: &Queued) -> Result<EditTask, Fault> {
+    fn start_edit(&self, queued: &Queued) -> Result<Arc<Work>, ReplayError> {
         let Some(scene) = self.document.scene.as_ref() else {
-            return Err(Fault::EditSceneLeft);
+            return Err(ReplayError::Fault(Fault::EditSceneLeft));
         };
-        let Some(object) = scene.objects.get(queued.set) else {
-            return Err(Fault::SetLeft);
+        let channels = self.analysis_channels().ok_or(Fault::DatasetBeforePaint)?;
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
         };
-        let provenance = object.provenance().clone();
-        let voxel = object.voxel();
-        let channel = object.channel();
-        let source = provenance.source().ok_or(Fault::ObjectSetEditsMissing)?;
-        let ids = object.id_source();
-        let objects = scene
-            .objects
-            .get(source)
-            .map(|object| object.source())
-            .ok_or(Fault::EditSetLeft)?;
-        let task = match provenance {
-            Provenance::Edited { edits, .. } => {
-                let store = Some(self.store.clone());
-                Progress::spawn(grana_exec::Role::Compute, move |cancel, progress| {
-                    if cancel.cancelled() {
-                        return Ok(Vec::new());
-                    }
-                    progress(0, 1);
-                    let edited =
-                        grana_pipeline::run::edit(&objects, &edits, voxel, store.as_ref(), &ids)?;
-                    progress(1, 1);
-                    Ok(edited)
-                })
-            }
-            Provenance::Masked { strokes, .. } => {
-                let channels = self.analysis_channels().ok_or(Fault::DatasetBeforePaint)?;
-                let drifts = scene.drifts().clone();
-                Progress::spawn(grana_exec::Role::Compute, move |cancel, progress| {
-                    if cancel.cancelled() {
-                        return Ok(Vec::new());
-                    }
-                    progress(0, 1);
-                    let request = grana_pipeline::run::MaskRequest {
-                        channel,
-                        strokes: &strokes,
-                        drifts: &drifts,
-                    };
-                    let edited =
-                        grana_pipeline::run::mask(channels.as_ref(), &objects, voxel, &request)?;
-                    progress(1, 1);
-                    Ok(edited)
-                })
-            }
-            _ => return Err(Fault::ObjectSetEditsMissing),
-        };
-        Ok(task)
+        Ok(Arc::new(grana_pipeline::replay::plan::edit(
+            scene, &env, queued.set,
+        )?))
     }
 
-    fn finish_edit(&mut self, queued: Queued, outcome: Result<Edited, Fault>) {
-        let frames = match outcome {
-            Ok(frames) => frames,
-            Err(detail) => {
-                self.rollback_edit(&queued);
-                self.notices.say(Message::error(Notice::context(
-                    What::Applying,
-                    self.object_name(queued.set),
-                    Notice::fault(detail),
-                )));
-                return;
-            }
-        };
+    fn finish_edit(
+        &mut self,
+        queued: Queued,
+        work: Arc<Work>,
+        events: Vec<PipelineEvent>,
+        outcome: Result<(), Fault>,
+    ) {
+        if let Err(detail) = outcome {
+            self.rollback_edit(&queued);
+            self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.object_name(queued.set),
+                Notice::fault(detail),
+            )));
+            return;
+        }
         let mut install_failure = None;
         let installed = self.document.scene.as_mut().is_some_and(|scene| {
             if scene.objects.get(queued.set).is_none() {
                 return false;
             }
-            for (time, frame) in frames {
-                let outcome = match frame {
-                    Some(frame) => scene.install_shared(queued.set, time, frame),
-                    None => scene.install_optional(queued.set, time, None),
-                };
-                if let Err(detail) = outcome {
+            for event in events {
+                if let Err(detail) = work.apply(scene, event) {
                     install_failure = Some(detail);
                     return false;
                 }
             }
-            scene.clear_tracks(queued.set);
+            if let Err(detail) = work.settle(scene) {
+                install_failure = Some(detail);
+                return false;
+            }
             true
         });
         if !installed {

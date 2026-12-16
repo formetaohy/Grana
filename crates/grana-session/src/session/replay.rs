@@ -4,7 +4,7 @@ use grana_i18n::what::What;
 use crate::task::Task;
 use grana_i18n::notice::Notice;
 use grana_pipeline::replay::{
-    Applied, Env as ReplayEnv, Next as ReplayNext, Replay, ReplayError, Work as ReplayWork,
+    Env as ReplayEnv, Next as ReplayNext, Replay, ReplayError, Work as ReplayWork,
 };
 
 pub(super) struct CapturedProtocol {
@@ -253,24 +253,7 @@ impl Session {
             None
         };
         self.record_progress(job, 0, 0, 0);
-        let running = Arc::clone(&work);
-        let task = Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
-            let mut finished = false;
-            let mut forward = |event: grana_pipeline::Event| {
-                if matches!(event, grana_pipeline::Event::Done) {
-                    finished = true;
-                }
-                sink(event);
-            };
-            match running.run(cancel, &mut forward) {
-                Ok(()) => {
-                    if !finished && !cancel.cancelled() {
-                        sink(grana_pipeline::Event::Done);
-                    }
-                }
-                Err(fault) => sink(grana_pipeline::Event::Failed(fault)),
-            }
-        });
+        let task = crate::job::work_task(Arc::clone(&work));
         self.replay_task = Some(ReplayTask {
             work,
             job,
@@ -312,33 +295,9 @@ impl Session {
                         active.work.apply(scene, event)
                     };
                     match applied {
-                        Ok(Applied::None) => {}
-                        Ok(Applied::Progress { time, done, total }) => {
-                            self.record_progress(active.job, time, done, total);
+                        Ok(applied) => {
+                            let _ = self.note_applied(active.job, applied);
                         }
-                        Ok(Applied::Stale) => {
-                            self.notices
-                                .say(Message::info(Notice::SuperResolutionImageFinishedAfter));
-                        }
-                        Ok(Applied::Report {
-                            set,
-                            revision,
-                            report,
-                        }) => {
-                            self.localization.install(set, revision, *report);
-                        }
-                        Ok(Applied::Clusters {
-                            localizations,
-                            molecules,
-                            ..
-                        }) => {
-                            self.notices
-                                .say(Message::info(Notice::ClusteredLocalizations(
-                                    localizations,
-                                    molecules,
-                                )));
-                        }
-                        Ok(Applied::Label { .. }) => {}
                         Err(fault) => {
                             failure = Some(fault);
                             finished = true;
@@ -374,7 +333,6 @@ impl Session {
         let completed = {
             let Some(scene) = self.document.scene.as_mut() else {
                 self.replay = None;
-                self.document.coloc_thresholds = None;
                 self.progress.retain(|progress| progress.job != active.job);
                 return true;
             };
@@ -386,22 +344,7 @@ impl Session {
         match completed {
             Ok(applied) => {
                 self.progress.retain(|progress| progress.job != active.job);
-                if let Applied::Label {
-                    path,
-                    name,
-                    frames,
-                    labels,
-                    ..
-                } = applied
-                {
-                    if !self.label_images.contains(&name) {
-                        self.label_images.push(name);
-                        self.label_images.sort();
-                    }
-                    self.notices
-                        .say(Message::info(Notice::WroteLabels(labels, frames, path)));
-                    self.touch();
-                }
+                let _ = self.note_applied(active.job, applied);
                 self.drive_replay();
             }
             Err(error) => {
@@ -414,55 +357,12 @@ impl Session {
     fn fail_replay(&mut self, active: ReplayTask, error: ReplayError) {
         let job = active.job;
         self.replay = None;
-        self.document.coloc_thresholds = None;
         self.progress.retain(|progress| progress.job != job);
-        let fault = match error {
+        match error {
             ReplayError::Notice(notice) => {
                 self.notices.say(Message::error(notice));
-                return;
             }
-            ReplayError::Fault(fault) => fault,
-        };
-        if let Some(set) = job_set(job)
-            && matches!(job, Job::Detect(_))
-        {
-            if let Some(scene) = self.document.scene.as_mut() {
-                scene.end_replace(set);
-            }
-            if let Some(fallback) = active.fallback {
-                self.rollback(fallback);
-                self.notices
-                    .say(Message::error(Notice::AnalysisStoppedKept(fault)));
-                return;
-            }
-        }
-        if let Some(set) = job_set(job)
-            && matches!(job, Job::Import(_))
-        {
-            self.remove_object(set);
-        }
-        let (what, subject) = self.replay_job_context(job);
-        self.notices.say(Message::error(Notice::context(
-            what,
-            subject,
-            Notice::fault(fault),
-        )));
-    }
-
-    fn replay_job_context(&self, job: Job) -> (What, String) {
-        match job {
-            Job::Detect(set) | Job::Recut(set) => (What::Detecting, self.object_name(set)),
-            Job::Import(set) => (What::Importing, self.object_name(set)),
-            Job::Track(set) => (What::Tracing, self.object_name(set)),
-            Job::ObjectColoc(set) => (What::Measuring, self.object_name(set)),
-            Job::Localizations(set) | Job::Clusters(set) => {
-                (What::Detecting, self.object_name(set))
-            }
-            Job::Edit(set) | Job::Label(set) => (What::Replaying, self.object_name(set)),
-            Job::Relation { source, .. } => (What::Analysis, self.object_name(source)),
-            Job::Coloc => (What::Analysis, self.dataset_name()),
-            Job::Drift | Job::Register => (What::Registering, self.dataset_name()),
-            Job::Calibrate => (What::Calibrating, self.dataset_name()),
+            ReplayError::Fault(fault) => self.fail_work(job, fault, active.fallback),
         }
     }
 
@@ -470,7 +370,6 @@ impl Session {
         let Some(replay) = self.replay.take() else {
             return;
         };
-        self.document.coloc_thresholds = None;
         let Some(protocol) = self.protocol.clone() else {
             return;
         };
@@ -538,7 +437,6 @@ impl Session {
             self.progress.retain(|progress| progress.job != active.job);
         }
         self.replay = None;
-        self.document.coloc_thresholds = None;
     }
 
     pub(super) fn load_protocol(&mut self) {

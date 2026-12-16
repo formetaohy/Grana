@@ -1,9 +1,6 @@
 use super::*;
 
-use std::path::Path;
-
-use grana_pipeline::run::{ImportRequest, InteropRequest, LocalizationRequest};
-use grana_scene::Provenance;
+use grana_pipeline::replay::Env as ReplayEnv;
 
 use grana_i18n::notice::Notice;
 impl Session {
@@ -37,90 +34,44 @@ impl Session {
         {
             return;
         }
-        let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
+        let Some(channels) = self.analysis_channels() else {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
         };
-        let Some(object) = scene.objects.get(set) else {
-            return;
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            (
+                grana_pipeline::replay::plan::import(scene, &env, set),
+                scene.object_state(set),
+            )
         };
-        let provenance = object.provenance().clone();
-        let channel = object.channel();
-        let ids = object.id_source();
-        let drifts = scene.drifts().clone();
-        let alignment = grana_scene::Alignment::new(
-            channel,
-            scene.drift(channel).cloned().unwrap_or_default(),
-            scene.registration().clone(),
-        );
+        let work = match planned.0 {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Import(set), error);
+                return;
+            }
+        };
         let Some(input) = self.import_input(set) else {
             self.notices
                 .say(Message::error(Notice::OnlyImportedObjectSetReads));
             return;
         };
-        let fallback = self
-            .document
-            .scene
-            .as_ref()
-            .and_then(|scene| scene.object_state(set));
-        match provenance {
-            Provenance::Imported { label } => {
-                self.record_progress(Job::Import(set), 0, 0, 0);
-                self.analysis.push(
-                    crate::import(
-                        Job::Import(set),
-                        channels,
-                        ImportRequest::new(channel, &label, drifts, ids.clone()),
-                    )
-                    .keyed(input)
-                    .with_fallback(fallback),
-                );
-            }
-            Provenance::Interop { file, .. } => {
-                self.record_progress(Job::Import(set), 0, 0, 0);
-                if localization_table(&file) {
-                    self.analysis.push(
-                        crate::localize(
-                            Job::Import(set),
-                            channels,
-                            LocalizationRequest::new(&file, alignment, ids.clone()),
-                        )
-                        .keyed(input)
-                        .with_fallback(fallback),
-                    );
-                } else {
-                    self.analysis.push(
-                        crate::interop(
-                            Job::Import(set),
-                            channels,
-                            InteropRequest::new(&file, drifts, Arc::clone(&self.store)),
-                        )
-                        .keyed(input)
-                        .with_fallback(fallback),
-                    );
-                }
-            }
-            Provenance::Detection
-            | Provenance::Traced { .. }
-            | Provenance::Segmented { .. }
-            | Provenance::Attached { .. }
-            | Provenance::Filtered { .. }
-            | Provenance::Copied { .. }
-            | Provenance::Edited { .. }
-            | Provenance::Masked { .. }
-            | Provenance::Transformed { .. }
-            | Provenance::Merged { .. } => {
-                self.notices
-                    .say(Message::error(Notice::OnlyImportedObjectSetReads));
-            }
-        }
+        self.record_progress(Job::Import(set), 0, 0, 0);
+        self.analysis.push(
+            Analysis::from_work(Arc::new(work))
+                .keyed(input)
+                .with_fallback(planned.1),
+        );
     }
-}
-
-pub(super) fn localization_table(file: &str) -> bool {
-    let path = Path::new(file);
-    path.is_file() && grana_format::readout::localization::has_extension(path)
 }

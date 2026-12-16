@@ -426,6 +426,7 @@ impl Offline {
     }
 
     fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<(Claim, u64), Fault> {
+        self.ledger.refresh();
         let total = self.ledger.total();
         let export = footprint.bytes();
         let others = self.ledger.claimed(Consumer::Inference);

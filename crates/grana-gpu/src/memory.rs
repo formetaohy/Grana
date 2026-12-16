@@ -64,6 +64,23 @@ impl Memory {
         usage(self.vendor, self.device)
     }
 
+    pub fn refresh(self) {
+        invalidate(self.vendor, self.device);
+    }
+
+    pub(crate) fn headroom(self) -> Option<u64> {
+        if self.vendor == 0 {
+            return None;
+        }
+        let [budget, usage] = video(self.vendor, self.device)?;
+        let local = budget.local.saturating_sub(usage.local);
+        if self.integrated {
+            Some(local.saturating_add(budget.non_local.saturating_sub(usage.non_local)))
+        } else {
+            Some(local)
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn synthetic(local: u64, shared: u64, integrated: bool) -> Self {
         Self {
@@ -158,8 +175,27 @@ struct VideoReading {
 }
 
 #[cfg(windows)]
+static CACHE: Mutex<Option<VideoReading>> = Mutex::new(None);
+
+#[cfg(windows)]
+fn invalidate(vendor: u32, device: u32) {
+    if vendor == 0 {
+        return;
+    }
+    let mut cached = CACHE.lock_or_reset(|cached| *cached = None);
+    if cached
+        .as_ref()
+        .is_some_and(|reading| reading.key == (vendor, device))
+    {
+        *cached = None;
+    }
+}
+
+#[cfg(not(windows))]
+fn invalidate(_: u32, _: u32) {}
+
+#[cfg(windows)]
 fn video(vendor: u32, device: u32) -> Option<[Pool; 2]> {
-    static CACHE: Mutex<Option<VideoReading>> = Mutex::new(None);
     let key = (vendor, device);
     {
         let cached = CACHE.lock_or_reset(|cached| *cached = None);

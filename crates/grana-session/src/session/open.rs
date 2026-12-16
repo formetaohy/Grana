@@ -501,7 +501,6 @@ impl Session {
         self.document.mask_stamps.clear();
         self.mask_extents.clear();
         self.channels = None;
-        self.document.coloc_thresholds = None;
         self.document.export = Export::NATIVE;
         self.transfer.reset();
     }

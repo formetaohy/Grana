@@ -465,8 +465,28 @@ fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Gr
         compatible_surface: surface,
         apply_limit_buckets: false,
     };
-    let adapter = pollster::block_on(instance.request_adapter(&options))
-        .map_err(|_| "no graphics adapter is available".to_string())?;
+    let requested = std::env::var("GRANA_GPU_ADAPTER")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let adapter = if let Some(wanted) = requested {
+        let needle = wanted.to_ascii_lowercase();
+        let adapters = pollster::block_on(instance.enumerate_adapters(BACKEND_ORDER[0]));
+        adapters
+            .into_iter()
+            .find(|adapter| {
+                let info = adapter.get_info();
+                let name = info.name.to_ascii_lowercase();
+                let short = format!("{:x}:{:x}", info.vendor, info.device);
+                let padded = format!("{:04x}:{:04x}", info.vendor, info.device);
+                (name.contains(&needle) || short == needle || padded == needle)
+                    && surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+            })
+            .ok_or_else(|| format!("no graphics adapter matches \"{wanted}\""))?
+    } else {
+        pollster::block_on(instance.request_adapter(&options))
+            .map_err(|_| "no graphics adapter is available".to_string())?
+    };
     let offered = adapter.features();
     if !offered.contains(REQUIRED_FEATURES) {
         return Err("the graphics adapter cannot stream packed volume bricks".to_string());

@@ -165,38 +165,54 @@ fn worst_band(marks: &[u64], bands: u32, period: f32) -> f32 {
         .fold(0.0f32, f32::max)
 }
 
+fn capabilities(features: Features) -> (bool, bool) {
+    let timestamps = features.contains(Features::TIMESTAMP_QUERY);
+    (
+        timestamps && features.contains(Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
+        timestamps && features.contains(Features::TIMESTAMP_QUERY_INSIDE_PASSES),
+    )
+}
+
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    phases: bool,
+    bands: u32,
+}
+
+enum Reading {
+    Profile(Profile),
+    Band(f32),
+}
+
 pub(super) struct Profiler {
-    enabled: bool,
-    bands_supported: bool,
-    queries: QuerySet,
-    band_queries: QuerySet,
-    band_counts: [u32; SLOTS],
+    profiling: bool,
+    phases: Option<QuerySet>,
+    bands: Option<QuerySet>,
+    slots: [Slot; SLOTS],
     resolve: Buffer,
     readback: Readback,
     period: f32,
     marks: u32,
-    bands: u32,
+    band_marks: u32,
     latest: Option<Profile>,
     worst_march: Option<f32>,
 }
 
 impl Profiler {
     pub(super) fn new(device: &Device, queue: &Queue) -> Option<Self> {
-        let features = device.features();
-        if !features.contains(Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
-        {
+        let (phase_supported, band_supported) = capabilities(device.features());
+        if !phase_supported && !band_supported {
             return None;
         }
-        let queries = device.create_query_set(&QuerySetDescriptor {
-            label: Some("grana.profile"),
-            ty: QueryType::Timestamp,
-            count: Phase::MARKS,
-        });
-        let band_queries = device.create_query_set(&QuerySetDescriptor {
-            label: Some("grana.profile.bands"),
-            ty: QueryType::Timestamp,
-            count: BAND_MARKS,
-        });
+        let query_set = |label: &'static str, count: u32| {
+            device.create_query_set(&QuerySetDescriptor {
+                label: Some(label),
+                ty: QueryType::Timestamp,
+                count,
+            })
+        };
+        let phases = phase_supported.then(|| query_set("grana.profile", Phase::MARKS));
+        let bands = band_supported.then(|| query_set("grana.profile.bands", BAND_MARKS));
         let resolve = device.create_buffer(&BufferDescriptor {
             label: Some("grana.profile.resolve"),
             size: BYTES,
@@ -204,32 +220,30 @@ impl Profiler {
             mapped_at_creation: false,
         });
         Some(Self {
-            enabled: false,
-            bands_supported: device
-                .features()
-                .contains(Features::TIMESTAMP_QUERY_INSIDE_PASSES),
-            queries,
-            band_queries,
-            band_counts: [0; SLOTS],
+            profiling: false,
+            phases,
+            bands,
+            slots: [Slot::default(); SLOTS],
             resolve,
             readback: Readback::new(device, "grana.profile.readback", BYTES, SLOTS),
             period: queue.get_timestamp_period(),
             marks: 0,
-            bands: 0,
+            band_marks: 0,
             latest: None,
             worst_march: None,
         })
     }
 
     pub(super) fn enabled(&self) -> bool {
-        self.enabled
+        self.profiling && self.phases.is_some()
     }
 
     pub(super) fn set_enabled(&mut self, enabled: bool) {
-        if self.enabled == enabled {
+        let enabled = enabled && self.phases.is_some();
+        if self.profiling == enabled {
             return;
         }
-        self.enabled = enabled;
+        self.profiling = enabled;
         self.latest = None;
     }
 
@@ -245,13 +259,17 @@ impl Profiler {
         self.worst_march
     }
 
+    pub(super) fn banded(&self) -> bool {
+        self.bands.is_some()
+    }
+
     pub(super) fn begin(&mut self) {
         self.marks = 0;
-        self.bands = 0;
+        self.band_marks = 0;
     }
 
     pub(super) fn band_timer(&self) -> Option<BandTimer<'_>> {
-        (self.enabled && self.bands_supported).then(|| BandTimer::new(&self.band_queries))
+        self.bands.as_ref().map(BandTimer::new)
     }
 
     pub(super) fn note_bands(&mut self, bands: u32) {
@@ -259,19 +277,29 @@ impl Profiler {
             bands <= BAND_MARKS,
             "a march writes at most BAND_LIMIT band timestamps"
         );
-        self.bands = bands;
+        assert!(
+            bands == 0 || self.bands.is_some(),
+            "a march only reports bands when band timing is supported"
+        );
+        self.band_marks = bands;
     }
 
     pub(super) fn mark(&mut self, encoder: &mut CommandEncoder) {
-        if !self.enabled || self.marks >= Phase::MARKS {
+        if !self.enabled() || self.marks >= Phase::MARKS {
             return;
         }
-        encoder.write_timestamp(&self.queries, self.marks);
+        let queries = self
+            .phases
+            .as_ref()
+            .expect("profiling requires phase timestamp queries");
+        encoder.write_timestamp(queries, self.marks);
         self.marks += 1;
     }
 
     pub(super) fn resolve(&mut self, device: &Device, queue: &Queue) {
-        if !self.enabled || self.marks < Phase::MARKS {
+        let phases = self.enabled() && self.marks >= Phase::MARKS;
+        let bands = self.bands.is_some() && self.band_marks > 0;
+        if !phases && !bands {
             return;
         }
         let Some(slot) = self.readback.reserve() else {
@@ -280,45 +308,93 @@ impl Profiler {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.profile.resolve"),
         });
-        encoder.resolve_query_set(&self.queries, 0..Phase::MARKS, &self.resolve, 0);
-        if self.bands > 0 {
-            encoder.resolve_query_set(
-                &self.band_queries,
-                0..self.bands,
-                &self.resolve,
-                BAND_OFFSET,
-            );
+        if phases {
+            let queries = self
+                .phases
+                .as_ref()
+                .expect("profiling requires phase timestamp queries");
+            encoder.resolve_query_set(queries, 0..Phase::MARKS, &self.resolve, 0);
         }
-        self.band_counts[slot] = self.bands;
+        if bands {
+            let queries = self
+                .bands
+                .as_ref()
+                .expect("band timestamps require a band query set");
+            encoder.resolve_query_set(queries, 0..self.band_marks, &self.resolve, BAND_OFFSET);
+        }
+        self.slots[slot] = Slot {
+            phases,
+            bands: if bands { self.band_marks } else { 0 },
+        };
+        let copy = if phases {
+            BYTES
+        } else {
+            (BAND_OFFSET + u64::from(self.band_marks) * 8)
+                .next_multiple_of(4)
+                .min(BYTES)
+        };
         self.readback
-            .stage(&mut encoder, slot, 0, &self.resolve, BYTES);
+            .stage(&mut encoder, slot, 0, &self.resolve, copy);
         let submitted = queue.submit([encoder.finish()]);
         self.readback.submitted(submitted);
         self.readback.register();
     }
 
     pub(super) fn poll(&mut self, device: &Device) -> Result<(), String> {
-        if !self.enabled {
+        if self.phases.is_none() && self.bands.is_none() {
             return Ok(());
         }
         let period = self.period;
-        let counts = self.band_counts;
-        let read = |slot: usize, bytes: &[u8]| {
-            let marks = bytes
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|word| u64::from_le_bytes(*word))
-                .collect::<Vec<_>>();
-            Profile::assemble(&marks, counts[slot], period)
+        let slots = self.slots;
+        let read = |slot: usize, bytes: &[u8]| -> Reading {
+            let held = slots[slot];
+            if held.phases {
+                let marks = bytes
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|word| u64::from_le_bytes(*word))
+                    .collect::<Vec<_>>();
+                Reading::Profile(Profile::assemble(&marks, held.bands, period))
+            } else {
+                Reading::Band(worst_band_bytes(bytes, held.bands, period))
+            }
         };
-        let profile = self.readback.take_with(device, Poll::Now, read)?;
-        if let Some(profile) = profile {
-            self.worst_march = Some(profile.worst_march());
-            self.latest = Some(profile);
+        let reading = self.readback.take_with(device, Poll::Now, read)?;
+        if let Some(reading) = reading {
+            match reading {
+                Reading::Profile(profile) => {
+                    self.worst_march = Some(profile.worst_march());
+                    if self.enabled() {
+                        self.latest = Some(profile);
+                    }
+                }
+                Reading::Band(worst) => {
+                    self.worst_march = Some(worst);
+                }
+            }
         }
         Ok(())
     }
+}
+
+fn worst_band_bytes(bytes: &[u8], count: u32, period: f32) -> f32 {
+    if count < 2 {
+        return 0.0;
+    }
+    let start = BAND_OFFSET as usize;
+    let end = (start + count as usize * 8).min(bytes.len());
+    let mut worst = 0.0f32;
+    let mut previous = None;
+    for chunk in bytes[start..end].as_chunks::<8>().0 {
+        let now = u64::from_le_bytes(*chunk);
+        if let Some(previous) = previous {
+            let span = (now.saturating_sub(previous) as f64 * f64::from(period) / 1.0e6) as f32;
+            worst = worst.max(span);
+        }
+        previous = Some(now);
+    }
+    worst
 }
 
 pub(super) struct Marks<'a> {
@@ -364,7 +440,42 @@ pub(super) fn resolve(profiler: Option<&mut Profiler>, device: &Device, queue: &
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, Profile};
+    use super::{Phase, Profile, capabilities, worst_band_bytes};
+    use wgpu::Features;
+
+    #[test]
+    fn timestamp_capabilities_keep_band_and_phase_modes_separate() {
+        assert_eq!(capabilities(Features::empty()), (false, false));
+        assert_eq!(
+            capabilities(Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_PASSES),
+            (false, true)
+        );
+        assert_eq!(
+            capabilities(Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
+            (true, false)
+        );
+        assert_eq!(
+            capabilities(
+                Features::TIMESTAMP_QUERY
+                    | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+                    | Features::TIMESTAMP_QUERY_INSIDE_PASSES
+            ),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn band_only_readback_reports_the_worst_single_dispatch() {
+        let mut bytes = vec![0u8; super::BYTES as usize];
+        let marks = [100u64, 110, 145, 150];
+        for (index, mark) in marks.iter().enumerate() {
+            let at = super::BAND_OFFSET as usize + index * 8;
+            bytes[at..at + 8].copy_from_slice(&mark.to_le_bytes());
+        }
+        assert_eq!(worst_band_bytes(&bytes, 4, 1.0e6), 35.0);
+        assert_eq!(worst_band_bytes(&bytes, 2, 1.0e6), 10.0);
+        assert_eq!(worst_band_bytes(&bytes, 0, 1.0e6), 0.0);
+    }
 
     fn profiled(march: f32) -> Profile {
         let mut profile = Profile::default();

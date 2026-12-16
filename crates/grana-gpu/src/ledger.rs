@@ -8,6 +8,8 @@ const DISCRETE_SHARE: u64 = 4;
 
 const INTEGRATED_SHARE: u64 = 2;
 
+const INTEGRATED_HOST_SHARE: u64 = 4;
+
 const FLOOR: u64 = 256 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +89,20 @@ impl Ledger {
     }
 
     pub fn total(&self) -> u64 {
-        allowance(&self.memory)
+        let claims = self.claims();
+        self.total_of(&claims)
+    }
+
+    pub fn refresh(&self) {
+        self.memory.refresh();
+    }
+
+    fn total_of(&self, claims: &Claims) -> u64 {
+        bounded(
+            allowance(&self.memory),
+            self.memory.headroom(),
+            claims.held(),
+        )
     }
 
     pub fn measured(&self) -> Option<Pool> {
@@ -99,7 +114,7 @@ impl Ledger {
     }
 
     pub fn report(&self) {
-        let claims = self.claims();
+        let claims = *self.claims();
         let held = claims.held();
         let pool = self.pool();
         let (measured_local, measured_shared, divergence) = match self.measured() {
@@ -112,13 +127,14 @@ impl Ledger {
         };
         grana_log::info!(
             target: "grana::gpu",
-            total = self.total(),
+            total = self.total_of(&claims),
             claimed = held,
             render = claims.of(Consumer::Render),
             inference = claims.of(Consumer::Inference),
             export = claims.of(Consumer::Export),
             restore = claims.of(Consumer::Restore),
-            spare = self.total().saturating_sub(held),
+            spare = self.total_of(&claims).saturating_sub(held),
+            headroom = self.memory.headroom().map_or(-1, |bytes| bytes as i64),
             budget_local = pool.local(),
             budget_shared = pool.non_local(),
             measured_local,
@@ -133,12 +149,13 @@ impl Ledger {
     }
 
     pub fn spare(&self) -> u64 {
-        self.total().saturating_sub(self.claims().held())
+        let claims = self.claims();
+        self.total_of(&claims).saturating_sub(claims.held())
     }
 
     pub fn claim(self: &Arc<Self>, consumer: Consumer, bytes: u64) -> Option<Claim> {
-        let total = self.total();
         let mut claims = self.claims();
+        let total = self.total_of(&claims);
         if claims.held().saturating_add(bytes) > total {
             return None;
         }
@@ -151,8 +168,8 @@ impl Ledger {
     }
 
     pub fn claim_up_to(self: &Arc<Self>, consumer: Consumer, bytes: u64) -> Option<Claim> {
-        let total = self.total();
         let mut claims = self.claims();
+        let total = self.total_of(&claims);
         let granted = bytes.min(total.saturating_sub(claims.held()));
         if granted == 0 {
             return None;
@@ -183,8 +200,8 @@ impl Claim {
         if bytes == self.bytes {
             return true;
         }
-        let total = self.ledger.total();
         let mut claims = self.ledger.claims();
+        let total = self.ledger.total_of(&claims);
         let others = claims.held().saturating_sub(self.bytes);
         if others.saturating_add(bytes) > total {
             return false;
@@ -232,6 +249,13 @@ impl Drop for Claim {
     }
 }
 
+fn bounded(base: u64, headroom: Option<u64>, held: u64) -> u64 {
+    match headroom {
+        Some(free) => base.min(free.saturating_add(held)),
+        None => base,
+    }
+}
+
 fn allowance(memory: &Memory) -> u64 {
     let pool = memory.pool();
     let (pool, share) = if memory.integrated() {
@@ -242,10 +266,15 @@ fn allowance(memory: &Memory) -> u64 {
     } else {
         (pool.local(), DISCRETE_SHARE)
     };
-    (pool / share * (share - 1))
-        .max(FLOOR)
-        .min(pool)
-        .min(crate::cap().unwrap_or(u64::MAX))
+    let dxgi = (pool / share * (share - 1)).max(FLOOR).min(pool);
+    let host = if memory.integrated() {
+        crate::system::available_memory()
+            .map(|available| available / INTEGRATED_HOST_SHARE)
+            .unwrap_or(u64::MAX)
+    } else {
+        u64::MAX
+    };
+    dxgi.min(host).min(crate::cap().unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
@@ -254,6 +283,18 @@ mod tests {
 
     fn ledger() -> Arc<Ledger> {
         Ledger::of(&Memory::synthetic(1 << 30, 0, false))
+    }
+
+    #[test]
+    fn headroom_caps_the_total_and_reclaims_the_current_claim() {
+        assert_eq!(bounded(1 << 30, None, 0), 1 << 30);
+        assert_eq!(bounded(1 << 30, Some(1 << 29), 0), 1 << 29);
+        assert_eq!(
+            bounded(1 << 30, Some(1 << 29), 1 << 28),
+            (1 << 29) + (1 << 28)
+        );
+        assert_eq!(bounded(1 << 30, Some(1 << 29), 1 << 29), 1 << 30);
+        assert_eq!(bounded(1 << 30, Some(0), 0), 0);
     }
 
     #[test]
