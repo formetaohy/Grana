@@ -83,7 +83,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
     let name = dataset.title();
-    let mut scene = Scene::new(dataset_of(reader.format(), &name, reader.pyramid()));
+    let scene_name = reader.resolved_name().to_string();
+    let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
     let mut replay = Replay::stage(task.protocol, &mut scene)?;
     let sets = replay.sets().to_vec();
     let localizations = replay.localizations();
@@ -107,7 +108,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Ok(Next::Drift) => {
                 let _ = task.events.send(Event::Step {
                     index: task.index,
-                    label: Stage::Aligning(reader.name().to_string()),
+                    label: Stage::Aligning(reader.resolved_name().to_string()),
                 });
             }
             Ok(Next::Register) => {
@@ -479,11 +480,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .image()
             .fingerprint()
             .map_err(|error| Fault::external(error.to_string()))?;
+        let project_name = scene.dataset.name().to_string();
         let project = Project::capture(
             &scene,
             &measure,
             ProjectSource::File {
-                name: name.clone(),
+                name: project_name.clone(),
                 path: dataset.path().to_path_buf(),
                 series: dataset.scene(),
             },
@@ -501,7 +503,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Vec::new(),
             fingerprint,
         );
-        let file = format!("{}.grana", slug(&name));
+        let file = format!("{}.grana", slug(&project_name));
         let mut progress = |done: usize, total: usize| {
             let _ = task.events.send(Event::Progress {
                 index: task.index,

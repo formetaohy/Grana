@@ -360,6 +360,7 @@ struct Transaction {
     budget: u64,
     residency_target: u64,
     total: u64,
+    limit: u64,
     ceiling: u64,
     frames: u64,
     mesh_budget: u64,
@@ -398,6 +399,7 @@ pub struct Renderer {
     budget: u64,
     residency_target: u64,
     total: u64,
+    limit: u64,
     ceiling: u64,
     frames: u64,
     mesh_budget: u64,
@@ -507,6 +509,7 @@ impl Renderer {
             budget: total,
             residency_target: total,
             total,
+            limit: total,
             ceiling: total,
             frames: 0,
             mesh_budget: 0,
@@ -647,6 +650,7 @@ impl Renderer {
             return Err(unaffordable(claim));
         }
         self.total = budget;
+        self.limit = budget;
         self.ceiling = self.ceiling.min(budget);
         self.export_ceiling = budget;
         Ok(())
@@ -706,6 +710,7 @@ impl Renderer {
             budget: self.budget,
             residency_target: self.residency_target,
             total: self.total,
+            limit: self.limit,
             ceiling: self.ceiling,
             frames: self.frames,
             mesh_budget: self.mesh_budget,
@@ -729,6 +734,7 @@ impl Renderer {
         self.budget = held.budget;
         self.residency_target = held.residency_target;
         self.total = held.total;
+        self.limit = held.limit;
         self.ceiling = held.ceiling;
         self.frames = held.frames;
         self.mesh_budget = held.mesh_budget;
@@ -788,6 +794,7 @@ impl Renderer {
         );
         self.exporting = false;
         self.demand = frame.demand;
+        self.claim.ledger().refresh();
         let labels = self.labels_capacity(pyramid);
         let frames =
             budget::Manifest::of(frame.size, frame.demand, false, crate::fragment::LAYER_MIN)
@@ -1182,10 +1189,13 @@ impl Renderer {
         }
         let enabled = demand.volume && !self.demand.volume;
         self.demand = demand;
-        let live = self.claim.ledger().total();
-        let total = self.total.min(live);
+        self.claim.ledger().refresh();
+        let live = self
+            .claim
+            .bytes()
+            .saturating_add(self.claim.ledger().spare());
+        let total = self.limit.min(live);
         self.total = total;
-        self.ceiling = self.ceiling.min(total);
         let mut held = 0u64;
         for slot in &self.declared {
             if *slot == self.current {
@@ -1209,8 +1219,13 @@ impl Renderer {
         })?;
         self.frames = split.frames;
         self.layers = split.layers;
-        self.settle(claim)?;
-        if split
+        let wanted = self
+            .budget
+            .saturating_add(self.frames)
+            .saturating_add(self.splat_budget())
+            .saturating_add(self.support());
+        let squeezed = total < self.limit && wanted > total;
+        let install = split
             .residency
             .abs_diff(self.residency_target)
             .saturating_mul(4)
@@ -1218,7 +1233,11 @@ impl Renderer {
             || enabled
             || self.residency_target == 0
             || self.surface_outdated(split.surface)
-        {
+            || squeezed;
+        if !squeezed {
+            self.settle(claim)?;
+        }
+        if install {
             let pyramid = self.resources.as_ref().map(|held| held.pyramid.clone());
             if let Some(pyramid) = pyramid {
                 self.install(
@@ -1368,6 +1387,7 @@ impl Renderer {
             self.ceiling.min(budget)
         };
         self.total = budget;
+        self.limit = budget;
         self.wanted = wanted;
         self.deficit = 0;
         self.reclaim = false;

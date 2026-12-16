@@ -1180,6 +1180,68 @@ mod tests {
             |session| !session.running() && session.localizations().report(set).is_some(),
             "the builder renders its localization report",
         );
+        let locs2 = root.join("locs2.h5");
+        let mut table = grana_format::readout::localization::Table::new(
+            &locs2,
+            grana_format::readout::localization::Metadata::new(
+                2,
+                64,
+                64,
+                1000.0,
+                true,
+                [-16.0, -16.0, -4.0],
+            ),
+        )
+        .expect("the second localization table opens");
+        for frame in 0..2u32 {
+            for (group, position) in [(-2.0f32, 2.0f32), (2.0, -2.0)].into_iter().enumerate() {
+                table
+                    .push(
+                        frame,
+                        [position.0 + frame as f32 * 0.1, position.1, 0.0],
+                        [0.15, 0.15, 0.2],
+                        0.8,
+                        Some(group as u32),
+                    )
+                    .expect("the second localization row fits");
+            }
+        }
+        table.write().expect("the second localization table writes");
+        assert!(
+            builder.import_localizations(&locs2),
+            "the second table imports"
+        );
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .iter()
+                            .filter(|object| {
+                                object.localization().is_some() && object.detected() > 0
+                            })
+                            .count()
+                            == 2
+                    })
+            },
+            "the builder imports its second localization set",
+        );
+        let second = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| object.localization().is_some() && object.id() != set)
+            .expect("the second localized set exists")
+            .id();
+        builder.execute(Command::AnalyzeLocalizations(second));
+        until(
+            &mut builder,
+            |session| !session.running() && session.localizations().report(second).is_some(),
+            "the builder renders its second localization report",
+        );
         builder.execute(Command::CaptureProtocol);
         let captured = builder
             .protocol()
@@ -1189,10 +1251,23 @@ mod tests {
             .to_toml()
             .expect("the captured protocol serializes");
         let mut value: toml::Value = toml::from_str(&text).expect("the captured protocol parses");
-        value
-            .as_table_mut()
-            .expect("a protocol is a toml table")
-            .remove("snapshot");
+        let table = value.as_table_mut().expect("a protocol is a toml table");
+        table.remove("snapshot");
+        let localized = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .filter(|object| object.localization().is_some())
+            .map(|object| object.key().as_str().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(localized.len(), 2, "two localized sets compose");
+        let mut composition = toml::Table::new();
+        composition.insert(
+            "sets".to_string(),
+            toml::Value::Array(localized.iter().cloned().map(toml::Value::String).collect()),
+        );
+        table.insert("composition".to_string(), toml::Value::Table(composition));
         let protocol = Protocol::from_toml(
             &toml::to_string(&value).expect("the snapshot-free protocol serializes"),
         )
@@ -1261,6 +1336,23 @@ mod tests {
             session.localizations().report(replayed.id()).is_some(),
             "the interactive replay renders its localization report"
         );
+        let replayed_ids = scene
+            .objects
+            .iter()
+            .filter(|object| object.localization().is_some())
+            .map(|object| (object.key().as_str().to_string(), object.id()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            replayed_ids.len(),
+            2,
+            "the replay renders both localized sets"
+        );
+        for (_, replayed) in &replayed_ids {
+            assert!(
+                session.localizations().report(*replayed).is_some(),
+                "the interactive replay renders every localization report"
+            );
+        }
         let spec = protocol
             .sets()
             .iter()
@@ -1276,6 +1368,652 @@ mod tests {
             session_table_csv(scene, spec),
             batch_csv,
             "the interactive replay measures the localizations like the batch"
+        );
+        for (index, (key, replayed)) in replayed_ids.iter().enumerate() {
+            let path = root.join(format!("interactive-superres-{index}.ome.tif"));
+            session
+                .export_localization_image_to(*replayed, &path)
+                .expect("the interactive super-resolution export starts");
+            until(
+                &mut session,
+                |session| !session.writing() && path.is_file(),
+                "the interactive super-resolution export",
+            );
+            let expected = std::fs::read(folder.join(format!("{key}-superres.ome.tif")))
+                .expect("the batch super-resolution image reads");
+            let actual =
+                std::fs::read(&path).expect("the interactive super-resolution image reads");
+            assert_eq!(
+                actual, expected,
+                "the interactive super-resolution image matches the batch byte for byte"
+            );
+        }
+        let composite = root.join("interactive-composite.ome.tif");
+        session
+            .export_localization_composite_to(&composite)
+            .expect("the interactive super-resolution composition starts");
+        until(
+            &mut session,
+            |session| !session.writing() && composite.is_file(),
+            "the interactive super-resolution composition",
+        );
+        assert_eq!(
+            std::fs::read(&composite).expect("the interactive composition image reads"),
+            std::fs::read(folder.join("composite-superres.ome.tif"))
+                .expect("the batch composition image reads"),
+            "the interactive super-resolution composition matches the batch byte for byte"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn run_batch_protocol(
+        protocol: &Protocol,
+        image: &Path,
+        output: &Path,
+        capture: Option<Arc<dyn grana_pipeline::Capture>>,
+    ) -> PathBuf {
+        let _ = std::fs::remove_dir_all(output);
+        let datasets = discover(image, protocol.stitch()).expect("the dataset is discovered");
+        assert_eq!(datasets.len(), 1, "the fixture holds one dataset");
+        let folder = output.join(datasets[0].folder());
+        let batch = Batch::start(Plan {
+            protocol: protocol.clone(),
+            datasets,
+            output: output.to_path_buf(),
+            jobs: 1,
+            project: false,
+            channels: false,
+            capture,
+        });
+        let mut outcome = None;
+        let mut failure = None;
+        while let Some(event) = batch.wait() {
+            match event {
+                BatchEvent::Failed(fault) => failure = Some(fault.to_string()),
+                BatchEvent::Dataset { outcome: held, .. } => outcome = Some(held),
+                BatchEvent::Done { .. } => break,
+                _ => {}
+            }
+        }
+        assert!(failure.is_none(), "the batch failed: {failure:?}");
+        match outcome {
+            Some(Outcome::Complete { objects, .. }) => {
+                assert!(objects > 0, "the batch measured no object");
+                folder
+            }
+            Some(Outcome::Failed { detail }) => panic!("the batch dataset failed: {detail}"),
+            None => panic!("the batch reported no dataset"),
+        }
+    }
+
+    fn replay_session(image: &Path, protocol: &Protocol) -> Session {
+        let mut session = open(image);
+        session.set_protocol(protocol.clone());
+        session.execute(Command::ApplyProtocol);
+        until(
+            &mut session,
+            |session| !session.replaying() && !session.running(),
+            "the interactive replay",
+        );
+        session
+    }
+
+    fn snapshot_free(protocol: &Protocol) -> Protocol {
+        let text = protocol
+            .to_toml()
+            .expect("the captured protocol serializes");
+        let mut value: toml::Value = toml::from_str(&text).expect("the captured protocol parses");
+        value
+            .as_table_mut()
+            .expect("a protocol is a toml table")
+            .remove("snapshot");
+        Protocol::from_toml(
+            &toml::to_string(&value).expect("the snapshot-free protocol serializes"),
+        )
+        .expect("the snapshot-free protocol validates")
+    }
+
+    fn write_geff(path: &Path) {
+        let lineage = grana_interop::Lineage::new(
+            vec![
+                grana_interop::Detection::new(0, 0, [2.0, 2.0, 2.0], [1.0; 3], 0.0),
+                grana_interop::Detection::new(1, 0, [8.0, 8.0, 8.0], [1.0; 3], 0.0),
+                grana_interop::Detection::new(2, 1, [3.0, 2.0, 2.0], [1.0; 3], 0.0),
+            ],
+            vec![grana_interop::Edge::new(0, 2)],
+        )
+        .expect("the lineage builds");
+        let objects = grana_interop::Objects::new(
+            grana_interop::Kind::Points,
+            vec![grana_interop::Shape::Point; 3],
+            Vec::new(),
+            None,
+            Vec::new(),
+        );
+        grana_interop::geff::write_objects(
+            path,
+            &lineage,
+            &grana_interop::geff::Axes::new([1.0, 1.0, 1.0], 1.0),
+            &objects,
+        )
+        .expect("the graph writes");
+    }
+
+    #[test]
+    fn real_corpus_replay_matches_batch_bytes() {
+        crate::test_ledger();
+        let image =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/leica_timelapse.lif");
+        if !image.exists() {
+            eprintln!("the corpus fixture is absent, skipping");
+            return;
+        }
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the corpus spots",
+        );
+        builder.execute(Command::AddRelation {
+            source: spots,
+            target: spots,
+            shift: 1,
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spots)
+                            .and_then(|object| object.relation(spots, 1))
+                            .is_some_and(|relation| relation.computed() > 0)
+                    })
+            },
+            "the corpus relation",
+        );
+        builder.execute(Command::SetColocPair(grana_measure::ColocPair::new(0, 1)));
+        builder.execute(Command::ComputeColoc);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .is_some_and(|scene| !scene.coloc.results().is_empty())
+            },
+            "the corpus colocalization",
+        );
+        builder.execute(Command::SetMeasureSet(Some(spots)));
+        until(
+            &mut builder,
+            |session| session.measure().table().is_some(),
+            "the corpus measurement",
+        );
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        let workspace = std::env::temp_dir().join(format!(
+            "grana-session-corpus-replay-{}",
+            std::process::id()
+        ));
+        let output = workspace.join("batch-output");
+        let folder = run_batch_protocol(&protocol, &image, &output, None);
+        let session = replay_session(&image, &protocol);
+        let scene = session.scene().expect("the replayed session holds a scene");
+        for spec in protocol.sets() {
+            let file = folder.join(format!("{}-{}.csv", spec.key(), spec.group().key()));
+            let batch = std::fs::read(&file).unwrap_or_else(|error| {
+                panic!("the corpus table {} reads: {error}", file.display())
+            });
+            assert_eq!(
+                session_table_csv(scene, spec).as_bytes(),
+                batch.as_slice(),
+                "the interactive replay measures {} like the batch byte for byte",
+                spec.name()
+            );
+        }
+        let object = scene
+            .objects
+            .iter()
+            .find(|object| object.key().as_str() == spots_key(&builder))
+            .expect("the replayed corpus spot set exists");
+        let held = object
+            .relation(object.id(), 1)
+            .expect("the replayed corpus relation exists");
+        let mut export = grana_measure::PairExport::new(
+            scene.dataset.frame_interval(),
+            object.key().as_str(),
+            object.key().as_str(),
+        );
+        for (time, frame) in held.frames() {
+            export.push(time, frame);
+        }
+        let file =
+            grana_measure::PairExport::file_name(object.key().as_str(), object.key().as_str(), 1);
+        assert_eq!(
+            export.text().as_bytes(),
+            std::fs::read(folder.join(&file)).expect("the corpus relation reads"),
+            "the interactive replay relates the corpus spots like the batch byte for byte"
+        );
+        for result in scene.coloc.results() {
+            let pair = result.pair();
+            let file = format!(
+                "coloc-{}-{}.csv",
+                grana_scene::slug(scene.dataset.channels()[pair.a()].name()),
+                grana_scene::slug(scene.dataset.channels()[pair.b()].name())
+            );
+            assert_eq!(
+                result.series().csv(result.thresholds()).as_bytes(),
+                std::fs::read(folder.join(&file)).expect("the corpus colocalization reads"),
+                "the interactive replay colocalizes the corpus like the batch byte for byte"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    fn spots_key(session: &Session) -> String {
+        session
+            .scene()
+            .expect("the session holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the session holds a spot set")
+            .key()
+            .as_str()
+            .to_string()
+    }
+
+    type CaptureCall = ([u32; 2], bool, grana_project::ViewState, u8);
+
+    struct RecordingCapture {
+        calls: Arc<std::sync::Mutex<Vec<CaptureCall>>>,
+    }
+
+    impl grana_pipeline::Capture for RecordingCapture {
+        fn open(&self) -> Result<(), Fault> {
+            Ok(())
+        }
+
+        fn capture(
+            &self,
+            _channels: &grana_pipeline::Channels,
+            _scene: &Scene,
+            request: &grana_pipeline::CaptureRequest,
+            _cancel: &grana_sync::Cancel,
+            path: &Path,
+        ) -> Result<(), Fault> {
+            let kind = match request.kind {
+                grana_pipeline::CaptureKind::Still { .. } => 0,
+                grana_pipeline::CaptureKind::Movie => 1,
+                grana_pipeline::CaptureKind::Sequence => 2,
+            };
+            self.calls.lock().expect("the capture calls lock").push((
+                request.size,
+                request.transparent,
+                request.view.clone(),
+                kind,
+            ));
+            let raster =
+                grana_raster::Raster::solid(request.size[0], request.size[1], [96, 160, 200, 255]);
+            grana_raster::write(path, &raster).map_err(|error| Fault::external(error.to_string()))
+        }
+    }
+
+    #[test]
+    fn multi_view_snapshot_replays_named_views() {
+        crate::test_ledger();
+        let image = write_fixture("views");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        let first = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::new(64, 64, false),
+        };
+        builder.observe_view(first);
+        builder.execute(Command::SaveView);
+        camera.orbit(glam::Vec2::new(0.4, -0.2));
+        let second = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(30, 2.0),
+            export: grana_project::Export::new(128, 64, true),
+        };
+        builder.observe_view(second);
+        builder.execute(Command::SaveView);
+        assert_eq!(builder.views().len(), 2, "the builder saved two views");
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .unwrap_or_else(|| {
+                panic!(
+                    "the builder captures its protocol: {:?}",
+                    builder
+                        .batch_message
+                        .as_ref()
+                        .map(|notice| notice.text(grana_i18n::Language::English))
+                )
+            })
+            .clone();
+        let snapshot = protocol
+            .snapshot()
+            .expect("the protocol carries a snapshot");
+        assert_eq!(snapshot.views(), ["View 1", "View 2"]);
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let capture: Arc<dyn grana_pipeline::Capture> = Arc::new(RecordingCapture {
+            calls: Arc::clone(&calls),
+        });
+        let output = root.join("batch-output");
+        let folder = run_batch_protocol(&protocol, &image, &output, Some(capture));
+        assert!(
+            folder.join("snapshot-01-view-1.png").is_file(),
+            "the batch captures the first named view"
+        );
+        assert!(
+            folder.join("snapshot-02-view-2.png").is_file(),
+            "the batch captures the second named view"
+        );
+        let calls = calls.lock().expect("the capture calls lock").clone();
+        assert_eq!(calls.len(), 2, "the batch captures every named view once");
+        for (call, spec) in calls.iter().zip(protocol.views()) {
+            let view = spec.view();
+            assert_eq!(call.0, snapshot.size_for(view.export()));
+            assert_eq!(call.1, snapshot.transparent());
+            assert_eq!(call.2.camera, view.camera());
+            assert_eq!(call.2.export, view.export().expect("a view exports"));
+            assert_eq!(
+                call.2.timeline,
+                view.timeline().expect("a view keeps a timeline")
+            );
+            assert_eq!(call.3, 0, "a named view captures a still image");
+        }
+        let mut session = replay_session(&image, &protocol);
+        let views = session.views();
+        assert_eq!(views.len(), protocol.views().len());
+        for (named, spec) in views.iter().zip(protocol.views()) {
+            assert_eq!(named.name, spec.name());
+            assert_eq!(named.view.camera, spec.view().camera());
+            assert_eq!(
+                named.view.export,
+                spec.view().export().expect("a view exports")
+            );
+            assert_eq!(
+                named.view.timeline,
+                spec.view().timeline().expect("a view keeps a timeline")
+            );
+        }
+        let current = session
+            .take_view()
+            .expect("the replay restores the current view");
+        let expected = protocol.view().expect("the protocol carries a view");
+        assert_eq!(current.camera, expected.camera());
+        assert_eq!(current.export, expected.export().expect("a view exports"));
+        assert_eq!(
+            current.timeline,
+            expected.timeline().expect("a view keeps a timeline")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn surface_mask_and_external_import_replay_like_batch() {
+        crate::test_ledger();
+        let image = write_fixture("surface-edits");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let graph = root.join("tracks.geff");
+        write_geff(&graph);
+        let graph_text = graph.display().to_string();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Surfaces));
+        let surfaces = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| object.kind() == grana_scene::ObjectKind::Surfaces)
+            .expect("the builder adds a surface set")
+            .id();
+        builder.execute(Command::Detect(surfaces));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(surfaces))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its surfaces",
+        );
+        let produced = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(surfaces)
+            .expect("the surface set stays")
+            .frame_shared(0)
+            .expect("the surface frame reads")
+            .expect("the first surface frame exists");
+        assert!(
+            produced.object_count() >= 2,
+            "the fixture holds two separate surfaces to merge"
+        );
+        let ids = produced.ids();
+        let first = ids.get(0).expect("the first surface exists");
+        let second = ids.get(1).expect("the second surface exists");
+        let anchor = produced.anchors()[0];
+        drop(produced);
+        builder.execute(Command::MergeSurfaces {
+            set: surfaces,
+            time: 0,
+            objects: vec![first, second],
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            matches!(object.provenance(), grana_scene::Provenance::Edited { .. })
+                                && object.detected() > 0
+                        })
+                    })
+            },
+            "the builder edits its surfaces",
+        );
+        builder.execute(Command::PaintMask {
+            set: surfaces,
+            frame: 0,
+            anchor,
+            tool: grana_object::MaskTool::Brush,
+            mode: grana_object::MaskMode::Add,
+            radius: 0.5,
+            tolerance: 0.5,
+            points: vec![anchor.position()],
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            matches!(object.provenance(), grana_scene::Provenance::Masked { .. })
+                                && object.detected() > 0
+                        })
+                    })
+            },
+            "the builder paints its mask",
+        );
+        assert!(builder.import_tracks(&graph), "the graph imports");
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            object.provenance().file() == Some(graph_text.as_str())
+                                && object.detected() > 0
+                        })
+                    })
+            },
+            "the builder imports its graph",
+        );
+        let masked = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| matches!(object.provenance(), grana_scene::Provenance::Masked { .. }))
+            .expect("the masked set exists")
+            .id();
+        let edited = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| matches!(object.provenance(), grana_scene::Provenance::Edited { .. }))
+            .expect("the edited set exists")
+            .id();
+        let external = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| object.provenance().file() == Some(graph_text.as_str()))
+            .expect("the external set exists")
+            .id();
+        for set in [edited, masked, external] {
+            builder.execute(Command::SetMeasureSet(Some(set)));
+            until(
+                &mut builder,
+                |session| session.measure().table().is_some(),
+                "the builder measures its replayed set",
+            );
+        }
+        builder.execute(Command::SetMeasureSet(Some(masked)));
+        builder.export_labels(masked);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(masked)
+                            .is_some_and(|object| object.label_export().is_some())
+                    })
+            },
+            "the builder exports its mask labels",
+        );
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        let output = root.join("batch-output");
+        let folder = run_batch_protocol(&protocol, &image, &output, None);
+        let label_path = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(masked)
+            .and_then(|object| object.label_export())
+            .map(|export| PathBuf::from(export.path()))
+            .expect("the mask label export names its file");
+        let batch_labels =
+            grana_file::digested(&label_path, &grana_sync::Cancel::new(), &|_| false)
+                .expect("the batch labels digest")
+                .expect("the batch labels finish digesting");
+        let session = replay_session(&image, &protocol);
+        let scene = session.scene().expect("the replayed session holds a scene");
+        for spec in protocol.sets() {
+            let batch_csv = std::fs::read_to_string(folder.join(format!(
+                "{}-{}.csv",
+                spec.key(),
+                spec.group().key()
+            )))
+            .unwrap_or_else(|error| panic!("the batch table of {} reads: {error}", spec.key()));
+            assert_eq!(
+                session_table_csv(scene, spec),
+                batch_csv,
+                "the interactive replay measures {} like the batch",
+                spec.name()
+            );
+        }
+        let replayed = scene
+            .objects
+            .iter()
+            .find(|object| matches!(object.provenance(), grana_scene::Provenance::Masked { .. }))
+            .expect("the replayed masked set exists");
+        let export = replayed
+            .label_export()
+            .expect("the replay exports the mask labels");
+        let interactive = grana_file::digested(
+            Path::new(export.path()),
+            &grana_sync::Cancel::new(),
+            &|_| false,
+        )
+        .expect("the interactive labels digest")
+        .expect("the interactive labels finish digesting");
+        assert_eq!(
+            interactive, batch_labels,
+            "the interactive label export matches the batch byte for byte"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

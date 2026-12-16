@@ -50,6 +50,8 @@ pub struct Offline {
     retries: usize,
     #[cfg(test)]
     retry_limit: Option<usize>,
+    #[cfg(test)]
+    released_claim: Option<u64>,
 }
 
 impl Offline {
@@ -84,6 +86,8 @@ impl Offline {
             retries: 0,
             #[cfg(test)]
             retry_limit: None,
+            #[cfg(test)]
+            released_claim: None,
         })
     }
 
@@ -264,6 +268,7 @@ impl Offline {
                 {
                     self.retries += 1;
                     self.retry_limit = limit;
+                    self.released_claim = Some(self.renderer.claimed());
                 }
                 continue 'attempt;
             }
@@ -416,6 +421,7 @@ impl Offline {
                     {
                         self.retries += 1;
                         self.retry_limit = limit;
+                        self.released_claim = Some(self.renderer.claimed());
                     }
                     continue 'attempt;
                 }
@@ -510,8 +516,16 @@ impl Offline {
         self.ledger.refresh();
         let total = self.ledger.total();
         let export = footprint.bytes();
-        let others = self.ledger.claimed(Consumer::Inference);
-        if export.saturating_add(others) >= total {
+        let owned = self.renderer.claimed();
+        let others = self
+            .ledger
+            .claimed(Consumer::Render)
+            .saturating_sub(owned)
+            .saturating_add(self.ledger.claimed(Consumer::Inference))
+            .saturating_add(self.ledger.claimed(Consumer::Restore))
+            .saturating_add(self.ledger.claimed(Consumer::Export));
+        let available = total.saturating_sub(others);
+        if export >= available {
             return Err(Fault::TextureBudget {
                 width: size[0],
                 height: size[1],
@@ -520,14 +534,20 @@ impl Offline {
                 allowance: total as f64 / (1u64 << 20) as f64,
             });
         }
-        let allowance = total - export - others;
+        let allowance = available - export;
         self.renderer
             .rebudget(allowance)
             .map_err(|error| Fault::external(error.to_string()))?;
-        let claim = self
-            .ledger
-            .claim(Consumer::Export, export)
-            .expect("an export claims the allowance the split leaves");
+        let claim =
+            self.ledger
+                .claim(Consumer::Export, export)
+                .ok_or_else(|| Fault::TextureBudget {
+                    width: size[0],
+                    height: size[1],
+                    own: export as f64 / (1u64 << 20) as f64,
+                    consumers: others as f64 / (1u64 << 20) as f64,
+                    allowance: total as f64 / (1u64 << 20) as f64,
+                })?;
         Ok((claim, allowance))
     }
 
@@ -658,6 +678,14 @@ mod tests {
     use crate::plan::Pose;
     use crate::task::{Bricks, NoSurfaces, Task};
 
+    static GRAPHICS_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn graphics_tests() -> std::sync::MutexGuard<'static, ()> {
+        GRAPHICS_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     struct Synthetic;
 
     impl Bricks for Synthetic {
@@ -732,6 +760,7 @@ mod tests {
 
     #[test]
     fn failed_residency_replans_and_matches_a_direct_export() {
+        let _guard = graphics_tests();
         let size = [256, 256];
         let Ok(mut failing) = Offline::headless() else {
             return;
@@ -753,5 +782,103 @@ mod tests {
             pixels, expected,
             "a retried export renders the detail the available memory fits"
         );
+    }
+
+    #[test]
+    fn a_reused_renderer_releases_its_residency_under_other_consumer_pressure() {
+        let _guard = graphics_tests();
+        let size = [256, 256];
+        let Ok(headless) = Headless::shared() else {
+            return;
+        };
+        let ledger = Arc::clone(headless.ledger());
+        let Ok(mut offline) = Offline::headless() else {
+            return;
+        };
+        let _ = picture(&mut offline, size);
+        let previous = offline.renderer.claimed();
+        assert!(previous > 1, "the first export holds a brick residency");
+        assert_eq!(
+            ledger.claimed(Consumer::Render),
+            previous,
+            "the ledger records the residency of the first export"
+        );
+        let spare = ledger.spare();
+        let leave = (spare / 4).clamp(16 << 20, 96 << 20);
+        if spare <= leave {
+            return;
+        }
+        let _pressure = ledger
+            .claim(Consumer::Render, spare - leave)
+            .expect("another renderer claims the spare allowance");
+        let available = ledger
+            .total()
+            .saturating_sub(ledger.claimed(Consumer::Render) - previous);
+        offline.fail_reservation = true;
+        offline.initial_limit = None;
+        let pixels = picture(&mut offline, size);
+        assert_eq!(offline.retries, 1, "the failed residency retried once");
+        let released = offline
+            .released_claim
+            .expect("the failed reservation released its claim");
+        assert!(
+            released < previous,
+            "the failed reservation released the old residency: {released} < {previous}"
+        );
+        let retired = offline.renderer.claimed();
+        assert!(
+            retired <= available,
+            "the retried renderer converged inside the available allowance"
+        );
+        let limit = offline
+            .retry_limit
+            .expect("the retry chose a smaller capacity");
+        drop(offline);
+        let Ok(mut direct) = Offline::headless() else {
+            return;
+        };
+        direct.initial_limit = Some(limit);
+        let expected = picture(&mut direct, size);
+        assert_eq!(direct.retries, 0, "the direct export never retried");
+        assert_eq!(
+            pixels, expected,
+            "the reused renderer matches a direct export at the same capacity byte for byte"
+        );
+        drop(direct);
+        drop(_pressure);
+    }
+
+    #[test]
+    fn a_crowded_ledger_reports_a_texture_budget_instead_of_panicking() {
+        let _guard = graphics_tests();
+        let size = [512, 512];
+        let Ok(headless) = Headless::shared() else {
+            return;
+        };
+        let ledger = Arc::clone(headless.ledger());
+        let Ok(mut offline) = Offline::headless() else {
+            return;
+        };
+        let spare = ledger.spare();
+        if spare <= (1 << 20) {
+            return;
+        }
+        let _pressure = ledger
+            .claim(Consumer::Restore, spare - (1 << 10))
+            .expect("the restore claim consumes the spare allowance");
+        let cancel = Cancel::new();
+        let outcome = offline.run(task(size), &cancel, &mut |_, _| {});
+        match outcome {
+            Outcome::Failed {
+                detail: grana_i18n::Fault::TextureBudget { .. },
+            } => {}
+            Outcome::Complete { .. } => panic!("a crowded ledger cannot complete an export"),
+            Outcome::Picture { .. } => panic!("a crowded ledger cannot render a picture"),
+            Outcome::Failed { detail } => {
+                panic!("a crowded ledger reports its texture budget, not {detail}")
+            }
+            Outcome::Cancelled => panic!("an uncancelled export was cancelled"),
+        }
+        drop(_pressure);
     }
 }

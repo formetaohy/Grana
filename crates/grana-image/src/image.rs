@@ -99,6 +99,13 @@ impl Image {
         self.vault.reader().name()
     }
 
+    pub fn resolved_name(&self) -> &str {
+        self.series
+            .get(self.selected)
+            .and_then(Series::name)
+            .unwrap_or_else(|| self.name())
+    }
+
     pub fn transfer(&self) -> Option<Arc<grana_format::zarr::Transfer>> {
         self.vault.reader().transfer()
     }

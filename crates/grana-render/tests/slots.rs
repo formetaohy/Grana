@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use grana_display::{Camera, Slice};
 use grana_engine::{Cache, Lens};
-use grana_gpu::Headless;
+use grana_gpu::{Consumer, Headless};
 use grana_image::{Image, Source};
 use grana_object::{IntensityTable, ObjectId, ObjectIds, Polygon, Spot, SpotSet};
 use grana_render::{
@@ -1203,6 +1203,63 @@ fn rejected_negotiations_leave_the_renderer_intact() {
         picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene),
         settled,
         "a rejected negotiation leaves the settled picture untouched"
+    );
+}
+
+#[test]
+fn interactive_fit_respects_other_consumer_claims_and_recovers() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let ledger = headless.ledger();
+    let pyramid = stage.image.pyramid().clone();
+    let budget = ledger.total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device, SIZE);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
+    }
+    let spare = ledger.spare();
+    if spare <= (2 << 20) {
+        return;
+    }
+    let _pressure = ledger
+        .claim(Consumer::Inference, spare - (1 << 20))
+        .expect("an inference claim consumes the spare allowance");
+    let second = SlotId::new(1);
+    renderer.declare_slot(second);
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(second, &camera, stage.scene.time());
+    }
+    let constrained = renderer.claimed();
+    assert!(
+        constrained <= ledger.total().saturating_sub(_pressure.bytes()),
+        "the interactive renderer stays inside the allowance left by the other consumer"
+    );
+    drop(_pressure);
+    let third = SlotId::new(2);
+    renderer.declare_slot(third);
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(third, &camera, stage.scene.time());
+    }
+    assert!(
+        renderer.claimed() > constrained,
+        "the interactive renderer grows back after the other consumer releases its claim"
     );
 }
 

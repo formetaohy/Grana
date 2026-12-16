@@ -387,11 +387,7 @@ fn open(
     };
     let series = reader.series().to_vec();
     let selected = reader.selected();
-    let name = series
-        .get(selected)
-        .and_then(Series::name)
-        .unwrap_or_else(|| reader.name())
-        .to_string();
+    let name = reader.resolved_name().to_string();
     let opened = Event::Opened(Box::new(Opened {
         name,
         pyramid: reader.pyramid().clone(),
