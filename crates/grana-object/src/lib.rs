@@ -12,6 +12,7 @@ mod localization;
 mod mask;
 mod mask_edit;
 mod params;
+mod polygon;
 mod relation;
 mod shape;
 mod skeleton;
@@ -38,6 +39,7 @@ pub use params::{
     CellParams, FilamentParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams, Threshold,
     TrackEvents, TrackParams,
 };
+pub use polygon::Polygon;
 pub use relation::{RelationFrame, RelationPair, RelationReading};
 pub use shape::Shape;
 pub use skeleton::{Branching, Sholl};

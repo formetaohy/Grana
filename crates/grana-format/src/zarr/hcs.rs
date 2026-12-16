@@ -163,6 +163,9 @@ impl Kind {
 
 pub fn kind(root: &Root) -> Result<Kind, Error> {
     let attributes = attributes(root, "/")?;
+    if attributes.contains_key("spatialdata_attrs") {
+        let _ = crate::zarr::spatial::Container::of_root(root)?;
+    }
     Ok(Kind::of(fields(&attributes)))
 }
 

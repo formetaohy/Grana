@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use grana_volume::Level;
 use serde_json::{Map, Value};
-use zarrs::array::data_type::{int8, int16, int32, int64, uint8, uint16, uint32, uint64};
+use zarrs::array::data_type::{
+    bool as bool_type, int8, int16, int32, int64, uint8, uint16, uint32, uint64,
+};
 use zarrs::array::{Array, ArraySubset, DataType};
 use zarrs::group::Group;
 use zarrs::storage::{ReadableStorageTraits, StoreKey};
@@ -52,6 +54,7 @@ enum Kind {
     I16,
     I32,
     I64,
+    Bool,
 }
 
 struct LevelArray {
@@ -199,6 +202,7 @@ impl Label {
 }
 
 pub(crate) fn read_at(root: &Root, group: &str, frame: &Frame) -> Result<Labels, Error> {
+    crate::zarr::spatial::validate_namespace(root, group)?;
     let labels_group = crate::zarr::hcs::join(group, "labels");
     recover(root, &labels_group)?;
     let readable = root.readable();
@@ -421,6 +425,8 @@ fn kind(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Kind, 
         Ok(Kind::I32)
     } else if data_type == int64() {
         Ok(Kind::I64)
+    } else if data_type == bool_type() {
+        Ok(Kind::Bool)
     } else {
         Err(Error::Unsupported {
             path: origin.to_string(),
@@ -436,7 +442,7 @@ fn background(
 ) -> Result<u32, Error> {
     let bytes = array.fill_value().as_ne_bytes();
     let width = match kind {
-        Kind::U8 | Kind::I8 => 1,
+        Kind::U8 | Kind::I8 | Kind::Bool => 1,
         Kind::U16 | Kind::I16 => 2,
         Kind::U32 | Kind::I32 => 4,
         Kind::U64 | Kind::I64 => 8,
@@ -457,6 +463,7 @@ fn background(
         Kind::I16 => i128::from(i16::from_ne_bytes(bytes.try_into().expect("two bytes"))),
         Kind::I32 => i128::from(i32::from_ne_bytes(bytes.try_into().expect("four bytes"))),
         Kind::I64 => i128::from(i64::from_ne_bytes(bytes.try_into().expect("eight bytes"))),
+        Kind::Bool => i128::from(u8::from(bytes[0] != 0)),
     };
     u32::try_from(value).map_err(|_| Error::Unsupported {
         path: path.to_string(),
@@ -520,6 +527,12 @@ fn retrieve(
             .into_iter()
             .map(|value| widen(path, i128::from(value)))
             .collect(),
+        Kind::Bool => Ok(array
+            .retrieve_array_subset::<Vec<bool>>(subset)
+            .map_err(&mut read)?
+            .into_iter()
+            .map(u32::from)
+            .collect()),
     }
 }
 

@@ -22,6 +22,7 @@ pub enum Frame {
         channels: usize,
         level: usize,
         sourced: bool,
+        polygons: bool,
     },
 }
 
@@ -45,12 +46,13 @@ impl Frame {
             channels: spots.intensities().channels(),
             level: spots.level(),
             sourced: !spots.sources().is_empty(),
+            polygons: !spots.polygons().is_empty(),
         })
     }
 
     pub fn paged_spilled(writer: SpilledWriter) -> Result<Self, grana_store::Error> {
         let mut source = writer.reader();
-        let (level, channels, ids, sourced) =
+        let (level, channels, ids, sourced, polygons) =
             SpotPage::probe_reader(&mut source).ok_or(grana_store::Error::Corrupt)?;
         let objects = ids.len();
         let store = writer.store();
@@ -62,6 +64,7 @@ impl Frame {
             channels,
             level,
             sourced,
+            polygons,
         })
     }
 
@@ -176,10 +179,31 @@ impl Frame {
                 channels,
                 level,
                 sourced,
+                polygons,
                 ..
             } => {
                 if keep.iter().all(|kept| *kept) {
                     return Ok((self.clone(), Vec::new()));
+                }
+                if *polygons {
+                    let spots = self.load(page)?.spots();
+                    let kept = Arc::new(spots.retain(keep));
+                    let anchors = (0..kept.len())
+                        .map(|index| {
+                            let spot = kept.spots()[index];
+                            let center = spot.center();
+                            let reach = spot.radii();
+                            ObjectAnchor::new(
+                                center,
+                                Bounds::new(
+                                    [0, 1, 2].map(|axis| center[axis] - reach[axis]),
+                                    [0, 1, 2].map(|axis| center[axis] + reach[axis]),
+                                ),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let frame = Self::paged(&page.store(), kept)?;
+                    return Ok((frame, anchors));
                 }
                 let Some((length, mut source)) = page.source().map_err(fault)? else {
                     return Err(fault(grana_store::Error::Corrupt));
@@ -218,6 +242,7 @@ impl Frame {
                         channels: *channels,
                         level: *level,
                         sourced: *sourced,
+                        polygons: *polygons,
                     },
                     anchors,
                 ))

@@ -185,43 +185,61 @@ pub(crate) fn parse(
         }
         None => ("0.4".to_string(), attributes),
     };
-    let minor = minor_version(path, &version)?;
-    if minor > 6 {
-        return Err(Error::Unsupported {
-            path: path.to_string(),
-            detail: format!("OME-Zarr 0.{minor} is not supported"),
-        });
-    }
-    let multiscales = fields
-        .get("multiscales")
-        .and_then(Value::as_array)
-        .and_then(|multiscales| multiscales.first())
-        .ok_or_else(|| absent(path, attributes, fields))?;
-    let schema = Schema::of(minor);
-    let systems = coordinate_systems(path, multiscales)?;
-    let (frame, intrinsic) = match schema {
-        Schema::Named => {
-            let (frame, system) = named(path, multiscales, schema, &systems, &matrices)?;
-            (frame, Some(system))
-        }
-        Schema::Direct => (direct(path, multiscales, schema, &matrices)?, None),
-    };
-    let datasets = placed(path, multiscales, &frame, &matrices)?;
-    let source = match &intrinsic {
-        Some(system) => Intrinsic {
-            name: Some(system.name.clone()),
-            datasets: placed(
-                path,
-                multiscales,
-                &intrinsic_frame(schema, system),
-                &matrices,
-            )?,
-        },
-        None => Intrinsic {
-            name: None,
-            datasets: datasets.clone(),
-        },
-    };
+    let (minor, multiscales, systems, frame, datasets, source, label_image) =
+        if version == DRAFT_VERSION {
+            let (frame, datasets, source, label_image) =
+                spatial_draft_layout(path, attributes, fields)?;
+            (5, None, Vec::new(), frame, datasets, source, label_image)
+        } else {
+            let minor = minor_version(path, &version)?;
+            if minor > 6 {
+                return Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: format!("OME-Zarr 0.{minor} is not supported"),
+                });
+            }
+            let multiscales = fields
+                .get("multiscales")
+                .and_then(Value::as_array)
+                .and_then(|multiscales| multiscales.first())
+                .cloned()
+                .ok_or_else(|| absent(path, attributes, fields))?;
+            let schema = Schema::of(minor);
+            let systems = coordinate_systems(path, &multiscales)?;
+            let (frame, intrinsic) = match schema {
+                Schema::Named => {
+                    let (frame, system) = named(path, &multiscales, schema, &systems, &matrices)?;
+                    (frame, Some(system))
+                }
+                Schema::Direct => (direct(path, &multiscales, schema, &matrices)?, None),
+            };
+            let datasets = placed(path, &multiscales, &frame, &matrices)?;
+            let source = match &intrinsic {
+                Some(system) => Intrinsic {
+                    name: Some(system.name.clone()),
+                    datasets: placed(
+                        path,
+                        &multiscales,
+                        &intrinsic_frame(schema, system),
+                        &matrices,
+                    )?,
+                },
+                None => Intrinsic {
+                    name: None,
+                    datasets: datasets.clone(),
+                },
+            };
+            (
+                minor,
+                Some(multiscales),
+                systems,
+                frame,
+                datasets,
+                source,
+                fields.contains_key("image-label"),
+            )
+        };
+    let axes = frame.source.clone();
     let mut channels = channels(path, fields.get("omero"))?;
     for (channel, color_table) in color_tables(path, attributes)? {
         let Some(held) = channels.get_mut(channel) else {
@@ -262,21 +280,185 @@ pub(crate) fn parse(
     }
     Ok(Metadata {
         name: multiscales
-            .get("name")
+            .as_ref()
+            .and_then(|multiscales| multiscales.get("name"))
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty())
             .map(str::to_owned),
         version,
         minor,
-        axes: frame.source,
+        axes,
         datasets,
         source,
         systems,
         channels,
-        label_image: fields.contains_key("image-label"),
+        label_image,
         calibration: calibration(path, attributes)?,
         field: frame.field.clone(),
     })
+}
+
+const DRAFT_VERSION: &str = "0.5-dev-spatialdata";
+
+fn spatial_element_version(
+    path: &str,
+    attributes: &Map<String, Value>,
+    expected: &str,
+) -> Result<(), Error> {
+    let attrs = attributes
+        .get("spatialdata_attrs")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            metadata_error(
+                path,
+                "the spatial element carries no spatialdata_attrs metadata",
+            )
+        })?;
+    let version = attrs
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| metadata_error(path, "the spatialdata_attrs object names no version"))?;
+    if version != expected {
+        return Err(Error::Unsupported {
+            path: path.to_string(),
+            detail: format!("the spatial element version `{version}` is not supported"),
+        });
+    }
+    Ok(())
+}
+
+fn spatial_draft_layout(
+    path: &str,
+    attributes: &Map<String, Value>,
+    fields: &Map<String, Value>,
+) -> Result<(Frame, Vec<Dataset>, Intrinsic, bool), Error> {
+    spatial_element_version(path, attributes, "0.3")?;
+    let multiscales = fields
+        .get("multiscales")
+        .and_then(Value::as_array)
+        .ok_or_else(|| metadata_error(path, "the spatial raster lists no multiscales metadata"))?;
+    if multiscales.len() != 1 {
+        return Err(metadata_error(
+            path,
+            format!(
+                "the spatial raster lists {} multiscales entries, not one",
+                multiscales.len()
+            ),
+        ));
+    }
+    let multiscale = &multiscales[0];
+    let label_image = fields.contains_key("image-label");
+    if label_image {
+        let label = fields
+            .get("image-label")
+            .and_then(Value::as_object)
+            .ok_or_else(|| metadata_error(path, "the spatial label metadata is not an object"))?;
+        if label.get("version").and_then(Value::as_str) != Some("0.5") {
+            return Err(metadata_error(
+                path,
+                "the spatial label metadata is not raster version 0.5",
+            ));
+        }
+        if fields.contains_key("omero") {
+            return Err(metadata_error(
+                path,
+                "a spatial label element carries omero metadata",
+            ));
+        }
+    }
+    let specs = crate::zarr::draft::element_axes(path, multiscale.get("axes"), label_image)?;
+    let axes = specs
+        .iter()
+        .map(|spec| Axis {
+            name: spec.name.clone(),
+            kind: if spec.channel {
+                AxisKind::Channel
+            } else {
+                AxisKind::Space
+            },
+            unit: None,
+            declared: Some(if spec.channel { "channel" } else { "space" }.to_string()),
+            discrete: None,
+        })
+        .collect::<Vec<_>>();
+    let transforms =
+        crate::zarr::draft::transforms(path, multiscale.get("coordinateTransformations"), &specs)?;
+    let source_spatial = specs
+        .iter()
+        .filter(|axis| !axis.channel)
+        .map(|axis| axis.name.clone())
+        .collect::<Vec<_>>();
+    let suitable = |entry: &crate::zarr::draft::NamedTransform| {
+        entry.spatial_output()
+            && source_spatial.iter().all(|name| {
+                entry
+                    .output
+                    .iter()
+                    .any(|axis| !axis.channel && axis.name == *name)
+            })
+    };
+    let chosen = transforms
+        .iter()
+        .find(|entry| entry.output_name == "global" && suitable(entry))
+        .or_else(|| transforms.iter().find(|entry| suitable(entry)))
+        .ok_or_else(|| Error::Unsupported {
+            path: path.to_string(),
+            detail: "the spatial raster maps into no spatial coordinate system".to_string(),
+        })?;
+    let target_axes = chosen
+        .output
+        .iter()
+        .map(|spec| Axis {
+            name: spec.name.clone(),
+            kind: if spec.channel {
+                AxisKind::Channel
+            } else {
+                AxisKind::Space
+            },
+            unit: None,
+            declared: Some(if spec.channel { "channel" } else { "space" }.to_string()),
+            discrete: None,
+        })
+        .collect::<Vec<_>>();
+    let frame = Frame {
+        schema: Schema::Direct,
+        source: axes,
+        target: target_axes,
+        display: true,
+        placed: true,
+        global: chosen.affine.clone(),
+        field: None,
+    };
+    let entries = multiscale
+        .get("datasets")
+        .and_then(Value::as_array)
+        .filter(|entries| !entries.is_empty())
+        .ok_or_else(|| metadata_error(path, "the spatial raster lists no dataset"))?;
+    let mut datasets = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let name = path_of(path, entry)?;
+        let scale = crate::zarr::draft::dataset_scale(path, entry, frame.source.len())?;
+        let local = Affine::scale(&scale);
+        let total = frame
+            .global
+            .composite(&local)
+            .map_err(|detail| metadata_error(path, detail))?;
+        datasets.push(compose(Placement {
+            path,
+            name,
+            total: &total,
+            source: &frame.source,
+            target: &frame.target,
+            display: true,
+            entry: None,
+            placed: true,
+        })?);
+    }
+    let source = Intrinsic {
+        name: None,
+        datasets: datasets.clone(),
+    };
+    Ok((frame, datasets, source, label_image))
 }
 
 fn calibration(path: &str, attributes: &Map<String, Value>) -> Result<Option<Calibration>, Error> {

@@ -386,7 +386,7 @@ fn a_spatialdata_root_opens_its_image_labels_and_tables() {
     assert_eq!(labels.names().collect::<Vec<_>>(), ["mask"]);
     let tables = image.tables().expect("the root tables read");
     let table = tables.get("table").expect("the root table is listed");
-    assert_eq!(table.region_name.as_deref(), Some("nucleus_boundaries"));
+    assert_eq!(table.region_names, ["nucleus_boundaries"]);
     assert_eq!(table.region_key.as_deref(), Some("fov_labels"));
     assert_eq!(table.instance_key.as_deref(), Some("cell_ID"));
     assert_eq!(table.row_count(), 2);
@@ -422,7 +422,7 @@ fn a_spatialdata_root_opens_its_image_labels_and_tables() {
     assert_eq!(score.1[1].number(), Some(20.0));
     let regions = &shapes[1];
     assert_eq!(regions.len(), 1);
-    let ShapeRef::Polygon { centroid, area } = regions.shape(0) else {
+    let ShapeRef::Polygon { centroid, area, .. } = regions.shape(0) else {
         panic!("a polygon shape stays a polygon");
     };
     assert!((centroid[0] - 1.0).abs() < 1e-6);

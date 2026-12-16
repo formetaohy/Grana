@@ -135,6 +135,16 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
     })
 }
 
+pub(super) fn encoding_of(root: &Root, group: &str, name: &str) -> Result<String, Error> {
+    let path = hcs::join(group, name);
+    let origin = root.tag(&path);
+    if open_array(root, &path).is_ok() {
+        return Ok("array".to_string());
+    }
+    let attributes = attributes(root, &path)?;
+    encoding(&origin, &attributes)
+}
+
 pub(super) fn column(root: &Root, group: &str, name: &str) -> Result<Vec<Cell>, Error> {
     let path = hcs::join(group, name);
     let origin = root.tag(&path);
@@ -145,6 +155,9 @@ pub(super) fn column(root: &Root, group: &str, name: &str) -> Result<Vec<Cell>, 
             let encoding = encoding(&origin, &attributes)?;
             match encoding.as_str() {
                 "categorical" => categorical(root, &path, &origin),
+                "nullable-string-array" | "nullable-integer" | "nullable-boolean" => {
+                    nullable(root, &path, &origin, &encoding)
+                }
                 other => Err(unsupported(
                     &origin,
                     format!("the column `{name}` is encoded as `{other}`"),
@@ -152,6 +165,29 @@ pub(super) fn column(root: &Root, group: &str, name: &str) -> Result<Vec<Cell>, 
             }
         }
     }
+}
+
+fn nullable(root: &Root, group: &str, origin: &str, encoding: &str) -> Result<Vec<Cell>, Error> {
+    let values = column(root, group, "values")?;
+    let mask = column(root, group, "mask")?;
+    if values.len() != mask.len() {
+        return Err(metadata_error(
+            origin,
+            format!("the `{encoding}` column values and mask hold different lengths"),
+        ));
+    }
+    values
+        .into_iter()
+        .zip(mask)
+        .map(|(value, flag)| match flag {
+            Cell::Number(0.0) => Ok(value),
+            Cell::Number(1.0) => Ok(Cell::Missing),
+            _ => Err(metadata_error(
+                origin,
+                format!("the `{encoding}` column carries a mask that is not boolean"),
+            )),
+        })
+        .collect()
 }
 
 fn categorical(root: &Root, group: &str, origin: &str) -> Result<Vec<Cell>, Error> {
@@ -257,6 +293,57 @@ pub(super) fn text_attributes(
     }
     held.sort();
     Ok(held)
+}
+
+pub(super) fn copy_attributes(
+    root: &Root,
+    group: &str,
+    slot: &str,
+) -> Result<Option<Map<String, Value>>, Error> {
+    let path = hcs::join(group, slot);
+    if !present(root, &path)? {
+        return Ok(None);
+    }
+    let attributes = attributes(root, &path)?;
+    let mut held = Map::new();
+    for key in ["region", "region_key", "instance_key"] {
+        if let Some(value) = attributes.get(key) {
+            held.insert(key.to_string(), value.clone());
+            continue;
+        }
+        let child = hcs::join(&path, key);
+        if !present(root, &child)? {
+            continue;
+        }
+        let values = column(root, &path, key)?;
+        let value = match key {
+            "region" => {
+                let texts = values
+                    .iter()
+                    .map(|cell| match cell {
+                        Cell::Text(text) => Ok(Value::String(text.clone())),
+                        _ => Err(metadata_error(
+                            &root.tag(&child),
+                            "the spatialdata_attrs region copy is not text",
+                        )),
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?;
+                Value::Array(texts)
+            }
+            _ => match values.first() {
+                Some(Cell::Text(text)) => Value::String(text.clone()),
+                Some(Cell::Missing) | None => Value::Null,
+                Some(Cell::Number(_)) => {
+                    return Err(metadata_error(
+                        &root.tag(&child),
+                        format!("the spatialdata_attrs `{key}` copy is not text"),
+                    ));
+                }
+            },
+        };
+        held.insert(key.to_string(), value);
+    }
+    Ok(Some(held))
 }
 
 fn encoding(origin: &str, attributes: &Map<String, Value>) -> Result<String, Error> {

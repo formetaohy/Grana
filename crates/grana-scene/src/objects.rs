@@ -580,6 +580,7 @@ impl Objects {
             };
             let mut keep = Vec::with_capacity(spots.len());
             let mut transformed = Vec::with_capacity(spots.len());
+            let mut polygons = Vec::with_capacity(spots.len());
             for (index, spot) in spots.spots().iter().enumerate() {
                 let id = spots.id(index).expect("every spot carries an object id");
                 match moved.get(&(u64::from(id.raw()), time)) {
@@ -593,6 +594,17 @@ impl Objects {
                             spot.quality(),
                             spot.group(),
                         ));
+                        if !spots.polygons().is_empty() {
+                            polygons.push(spots.polygon(index).map(|polygon| {
+                                let old = spot.center();
+                                polygon.mapped(|point| {
+                                    [
+                                        entry.position[0] + (point[0] - old[0]) * scale,
+                                        entry.position[1] + (point[1] - old[1]) * scale,
+                                    ]
+                                })
+                            }));
+                        }
                     }
                     None => keep.push(false),
                 }
@@ -602,7 +614,8 @@ impl Objects {
                 spots.ids().retained(&keep),
                 transformed,
                 spots.intensities().retain(&keep),
-            );
+            )
+            .with_polygons(polygons);
             self.install_shared(set, time, Arc::new(ObjectFrame::Spots(Arc::new(rebuilt))))?;
         }
         Ok(true)

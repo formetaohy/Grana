@@ -1,9 +1,12 @@
 pub(crate) mod decode;
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::zarr::Error;
 use crate::zarr::hcs;
+use crate::zarr::naming;
 use crate::zarr::root::Root;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +46,14 @@ impl DataFrame {
             .iter()
             .find(|(held, _)| held == name)
             .map(|(_, values)| values.as_slice())
+    }
+
+    pub fn column_or_index(&self, name: &str) -> Option<&[Cell]> {
+        if name == self.index_name {
+            Some(&self.index)
+        } else {
+            self.column(name)
+        }
     }
 
     pub fn names(&self) -> Vec<&str> {
@@ -162,8 +173,8 @@ impl Embed {
 pub struct Table {
     pub name: String,
     pub kind: Option<String>,
-    pub region_name: Option<String>,
-    pub region_path: Option<String>,
+    pub region_names: Vec<String>,
+    pub region_paths: Vec<String>,
     pub region_key: Option<String>,
     pub instance_key: Option<String>,
     pub obs: DataFrame,
@@ -181,6 +192,10 @@ impl Table {
         self.obs.rows()
     }
 
+    pub fn annotates(&self) -> bool {
+        !self.region_names.is_empty() || !self.region_paths.is_empty()
+    }
+
     pub fn x_column(&self, name: &str) -> Option<Vec<f64>> {
         let matrix = self.x.as_ref()?;
         let slot = self
@@ -191,12 +206,18 @@ impl Table {
         Some(matrix.column(slot))
     }
 
-    pub fn instance_values(&self) -> Option<Vec<Cell>> {
+    pub fn region_values(&self) -> Option<&[Cell]> {
+        let key = self.region_key.as_deref()?;
+        self.obs.column(key)
+    }
+
+    pub fn instance_column(&self) -> Option<&[Cell]> {
         let key = self.instance_key.as_deref()?;
-        if key == self.obs.index_name {
-            return Some(self.obs.index.clone());
-        }
-        self.obs.column(key).map(<[Cell]>::to_vec)
+        self.obs.column_or_index(key)
+    }
+
+    pub fn instance_values(&self) -> Option<Vec<Cell>> {
+        self.instance_column().map(<[Cell]>::to_vec)
     }
 }
 
@@ -224,6 +245,7 @@ impl Tables {
 }
 
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
+    crate::zarr::spatial::validate_namespace(root, group)?;
     let tables_group = hcs::join(group, "tables");
     recover(root, &tables_group)?;
     if !decode::present(root, &tables_group)? {
@@ -278,10 +300,10 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {
-    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+    if !naming::valid(name) {
         return Err(decode::metadata_error(
             origin,
-            format!("the table `{name}` is not a group name"),
+            format!("the table `{name}` is not a valid SpatialData name"),
         ));
     }
     Ok(())
@@ -303,6 +325,7 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     let group = hcs::join(tables_group, name);
     let origin = root.tag(&group);
     let attributes = decode::attributes(root, &group)?;
+    let storage04 = crate::zarr::spatial::storage04(root)?;
     let encoding = attributes
         .get("encoding-type")
         .and_then(Value::as_str)
@@ -322,32 +345,87 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         .get("type")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let (mut region_name, region_path) = region_of(&attributes, image_group, tables_group);
-    let mut region_key = attributes
-        .get("region_key")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let mut instance_key = attributes
-        .get("instance_key")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    if region_name.is_none() && region_path.is_none()
-        || region_key.is_none()
-        || instance_key.is_none()
-    {
-        for (key, value) in decode::text_attributes(root, &group, "uns/spatialdata_attrs")? {
-            match key.as_str() {
-                "region" if region_name.is_none() && region_path.is_none() => {
-                    region_name = Some(value)
+    let regions = if storage04 {
+        if attributes
+            .get("spatialdata-encoding-type")
+            .and_then(Value::as_str)
+            != Some("ngff:regions_table")
+        {
+            return Err(decode::metadata_error(
+                &origin,
+                "the table carries no ngff:regions_table marker",
+            ));
+        }
+        if attributes.get("version").and_then(Value::as_str) != Some("0.2") {
+            return Err(decode::metadata_error(
+                &origin,
+                "the spatial table is not version 0.2",
+            ));
+        }
+        if attributes.contains_key("coordinateTransformations") {
+            return Err(decode::metadata_error(
+                &origin,
+                "a table carries coordinate transformations",
+            ));
+        }
+        spatial_regions(&attributes, &origin)?
+    } else {
+        let (mut region_name, region_path) = region_of(&attributes, image_group, tables_group);
+        let mut region_key = attributes
+            .get("region_key")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let mut instance_key = attributes
+            .get("instance_key")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if region_name.is_none() && region_path.is_none()
+            || region_key.is_none()
+            || instance_key.is_none()
+        {
+            for (key, value) in decode::text_attributes(root, &group, "uns/spatialdata_attrs")? {
+                match key.as_str() {
+                    "region" if region_name.is_none() && region_path.is_none() => {
+                        region_name = Some(value)
+                    }
+                    "region_key" if region_key.is_none() => region_key = Some(value),
+                    "instance_key" if instance_key.is_none() => instance_key = Some(value),
+                    _ => {}
                 }
-                "region_key" if region_key.is_none() => region_key = Some(value),
-                "instance_key" if instance_key.is_none() => instance_key = Some(value),
-                _ => {}
             }
         }
-    }
+        TableRegions {
+            names: region_name.into_iter().collect::<Vec<_>>(),
+            paths: region_path.into_iter().collect::<Vec<_>>(),
+            region_key,
+            instance_key,
+        }
+    };
+    let region_names = regions.names;
+    let region_paths = regions.paths;
+    let region_key = regions.region_key;
+    let instance_key = regions.instance_key;
     let obs = decode::frame(root, &group, "obs")?;
     let var = decode::frame(root, &group, "var")?;
+    if storage04 {
+        validate_frame_names(&origin, "obs", &obs)?;
+        validate_frame_names(&origin, "var", &var)?;
+        let uns = hcs::join(&group, "uns");
+        if decode::present(root, &uns)? {
+            for key in root.children(&uns)? {
+                validate_mapping_key(&origin, "uns", &key)?;
+            }
+        }
+        validate_bindings(
+            root,
+            &group,
+            &origin,
+            &obs,
+            &region_names,
+            region_key.as_deref(),
+            instance_key.as_deref(),
+        )?;
+    }
     let rows = obs.rows();
     let vars = var.rows();
     let x = if decode::present(root, &hcs::join(&group, "X"))? {
@@ -360,6 +438,9 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     };
     let mut layers = Vec::new();
     for entry in decode::mapping_entries(root, &group, "layers")? {
+        if storage04 {
+            validate_mapping_key(&origin, "layers", &entry)?;
+        }
         let matrix = decode::matrix(root, &group, &format!("layers/{entry}"))?;
         agree(&origin, &format!("layers/{entry}"), matrix.rows(), rows)?;
         agree(&origin, &format!("layers/{entry}"), matrix.cols(), vars)?;
@@ -367,6 +448,9 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     }
     let mut obsm = Vec::new();
     for entry in decode::mapping_entries(root, &group, "obsm")? {
+        if storage04 {
+            validate_mapping_key(&origin, "obsm", &entry)?;
+        }
         let embed = decode::embed(root, &group, &format!("obsm/{entry}"))?;
         if embed.rows() != rows {
             return Err(decode::metadata_error(
@@ -381,6 +465,9 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     }
     let mut varm = Vec::new();
     for entry in decode::mapping_entries(root, &group, "varm")? {
+        if storage04 {
+            validate_mapping_key(&origin, "varm", &entry)?;
+        }
         let embed = decode::embed(root, &group, &format!("varm/{entry}"))?;
         if embed.rows() != vars {
             return Err(decode::metadata_error(
@@ -395,6 +482,9 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     }
     let mut varp = Vec::new();
     for entry in decode::mapping_entries(root, &group, "varp")? {
+        if storage04 {
+            validate_mapping_key(&origin, "varp", &entry)?;
+        }
         let matrix = decode::matrix(root, &group, &format!("varp/{entry}"))?;
         agree(&origin, &format!("varp/{entry}"), matrix.rows(), vars)?;
         agree(&origin, &format!("varp/{entry}"), matrix.cols(), vars)?;
@@ -402,6 +492,9 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     }
     let mut obsp = Vec::new();
     for entry in decode::mapping_entries(root, &group, "obsp")? {
+        if storage04 {
+            validate_mapping_key(&origin, "obsp", &entry)?;
+        }
         let matrix = decode::matrix(root, &group, &format!("obsp/{entry}"))?;
         agree(&origin, &format!("obsp/{entry}"), matrix.rows(), rows)?;
         agree(&origin, &format!("obsp/{entry}"), matrix.cols(), rows)?;
@@ -410,8 +503,8 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     Ok(Table {
         name: name.to_string(),
         kind,
-        region_name,
-        region_path,
+        region_names,
+        region_paths,
         region_key,
         instance_key,
         obs,
@@ -423,6 +516,274 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         varp,
         obsp,
     })
+}
+
+struct TableRegions {
+    names: Vec<String>,
+    paths: Vec<String>,
+    region_key: Option<String>,
+    instance_key: Option<String>,
+}
+
+fn spatial_regions(
+    attributes: &serde_json::Map<String, Value>,
+    origin: &str,
+) -> Result<TableRegions, Error> {
+    for key in ["region", "region_key", "instance_key"] {
+        if !attributes.contains_key(key) {
+            return Err(decode::metadata_error(
+                origin,
+                format!("the spatial table names no `{key}` attribute"),
+            ));
+        }
+    }
+    let region = attributes.get("region").expect("the key was checked");
+    let (names, annotates) = match region {
+        Value::Null => (Vec::new(), false),
+        Value::String(name) => (vec![checked_region(origin, name)?], true),
+        Value::Array(entries) => {
+            let mut names = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let name = entry.as_str().ok_or_else(|| {
+                    decode::metadata_error(origin, "a spatial table region name is not a string")
+                })?;
+                let name = checked_region(origin, name)?;
+                if names.contains(&name) {
+                    return Err(decode::metadata_error(
+                        origin,
+                        format!("the spatial table names the region `{name}` twice"),
+                    ));
+                }
+                names.push(name);
+            }
+            (names, true)
+        }
+        _ => {
+            return Err(decode::metadata_error(
+                origin,
+                "the spatial table region is neither a name, a list of names nor null",
+            ));
+        }
+    };
+    let region_key = optional_key(attributes.get("region_key"), origin, "region_key")?;
+    let instance_key = optional_key(attributes.get("instance_key"), origin, "instance_key")?;
+    if annotates != region_key.is_some() || annotates != instance_key.is_some() {
+        return Err(decode::metadata_error(
+            origin,
+            "the region, region_key and instance_key attributes are not all null or all set",
+        ));
+    }
+    Ok(TableRegions {
+        names,
+        paths: Vec::new(),
+        region_key,
+        instance_key,
+    })
+}
+
+fn checked_region(origin: &str, name: &str) -> Result<String, Error> {
+    if !naming::valid(name) {
+        return Err(decode::metadata_error(
+            origin,
+            format!("the region `{name}` is not a valid SpatialData name"),
+        ));
+    }
+    Ok(name.to_string())
+}
+
+fn optional_key(value: Option<&Value>, origin: &str, key: &str) -> Result<Option<String>, Error> {
+    match value {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(name)) if !name.is_empty() => Ok(Some(name.clone())),
+        Some(Value::String(_)) => Err(decode::metadata_error(
+            origin,
+            format!("the spatial table `{key}` is empty"),
+        )),
+        Some(_) => Err(decode::metadata_error(
+            origin,
+            format!("the spatial table `{key}` is not a string or null"),
+        )),
+        None => Ok(None),
+    }
+}
+
+fn validate_frame_names(origin: &str, slot: &str, frame: &DataFrame) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    for (name, _) in &frame.columns {
+        if name == "_index" || !naming::valid(name) {
+            return Err(decode::metadata_error(
+                origin,
+                format!("the `{slot}` column `{name}` is not a valid SpatialData name"),
+            ));
+        }
+        if !seen.insert(naming::fold(name)) {
+            return Err(decode::metadata_error(
+                origin,
+                format!("the `{slot}` frame names the column `{name}` twice"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_mapping_key(origin: &str, slot: &str, key: &str) -> Result<(), Error> {
+    if !naming::valid(key) {
+        return Err(decode::metadata_error(
+            origin,
+            format!("the `{slot}` key `{key}` is not a valid SpatialData name"),
+        ));
+    }
+    Ok(())
+}
+
+fn cell_key(cell: &Cell) -> Option<String> {
+    match cell {
+        Cell::Missing => None,
+        Cell::Text(text) => Some(format!("t:{text}")),
+        Cell::Number(value) if value.is_finite() && value.fract() == 0.0 => {
+            Some(format!("n:{}", *value as i128))
+        }
+        Cell::Number(value) if value.is_finite() => Some(format!("n:{value}")),
+        Cell::Number(_) => None,
+    }
+}
+
+fn validate_bindings(
+    root: &Root,
+    group: &str,
+    origin: &str,
+    obs: &DataFrame,
+    region_names: &[String],
+    region_key: Option<&str>,
+    instance_key: Option<&str>,
+) -> Result<(), Error> {
+    let region_key = match region_key {
+        Some(key) => key,
+        None => {
+            if let Some(copy) = decode::copy_attributes(root, group, "uns/spatialdata_attrs")? {
+                let copy_region = copy.get("region").and_then(Value::as_str);
+                if copy_region.is_some()
+                    || copy.get("region_key").is_some_and(|value| !value.is_null())
+                    || copy
+                        .get("instance_key")
+                        .is_some_and(|value| !value.is_null())
+                {
+                    return Err(decode::metadata_error(
+                        origin,
+                        "the spatialdata_attrs copy is set on an unannotated table",
+                    ));
+                }
+            }
+            return Ok(());
+        }
+    };
+    let instance_key = instance_key.expect("the spatial table sets both keys");
+    let encoding = decode::encoding_of(root, &hcs::join(group, "obs"), region_key)?;
+    if encoding != "categorical" {
+        return Err(decode::metadata_error(
+            origin,
+            format!("the `region_key` column `{region_key}` is not categorical"),
+        ));
+    }
+    let regions = obs.column(region_key).ok_or_else(|| {
+        decode::metadata_error(
+            origin,
+            format!("the `obs` frame carries no `{region_key}` column"),
+        )
+    })?;
+    let instances = obs.column_or_index(instance_key).ok_or_else(|| {
+        decode::metadata_error(
+            origin,
+            format!("the `obs` frame carries no `{instance_key}` column"),
+        )
+    })?;
+    let expected = region_names.iter().cloned().collect::<HashSet<_>>();
+    let mut observed = HashSet::new();
+    let mut pairs = HashSet::new();
+    for row in 0..obs.rows() {
+        let region = match &regions[row] {
+            Cell::Text(text) if !text.is_empty() => text.clone(),
+            Cell::Missing => {
+                return Err(decode::metadata_error(
+                    origin,
+                    format!("the `region_key` column `{region_key}` misses row {row}"),
+                ));
+            }
+            _ => {
+                return Err(decode::metadata_error(
+                    origin,
+                    format!("the `region_key` column `{region_key}` is not text at row {row}"),
+                ));
+            }
+        };
+        let instance = cell_key(&instances[row]).ok_or_else(|| {
+            decode::metadata_error(
+                origin,
+                format!("the `instance_key` column `{instance_key}` misses or misstates row {row}"),
+            )
+        })?;
+        if !pairs.insert((region.clone(), instance)) {
+            return Err(decode::metadata_error(
+                origin,
+                format!("the observation at row {row} repeats a region and instance pair"),
+            ));
+        }
+        observed.insert(region);
+    }
+    if observed != expected {
+        return Err(decode::metadata_error(
+            origin,
+            "the region_key values do not match the declared regions",
+        ));
+    }
+    let copy = decode::copy_attributes(root, group, "uns/spatialdata_attrs")?.ok_or_else(|| {
+        decode::metadata_error(
+            origin,
+            "an annotating spatial table carries no uns/spatialdata_attrs copy",
+        )
+    })?;
+    let copy_names = match copy.get("region") {
+        Some(Value::String(name)) => vec![name.clone()],
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .map(|entry| entry.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                decode::metadata_error(origin, "the spatialdata_attrs region copy is not text")
+            })?,
+        Some(Value::Null) | None => {
+            return Err(decode::metadata_error(
+                origin,
+                "the spatialdata_attrs copy names no region",
+            ));
+        }
+        Some(_) => {
+            return Err(decode::metadata_error(
+                origin,
+                "the spatialdata_attrs region copy is not a name or list",
+            ));
+        }
+    };
+    let copy_set = copy_names.iter().cloned().collect::<HashSet<_>>();
+    if copy_set != expected {
+        return Err(decode::metadata_error(
+            origin,
+            "the spatialdata_attrs region copy disagrees with the table attributes",
+        ));
+    }
+    if copy.get("region_key").and_then(Value::as_str) != Some(region_key) {
+        return Err(decode::metadata_error(
+            origin,
+            "the spatialdata_attrs region_key copy disagrees with the table attributes",
+        ));
+    }
+    if copy.get("instance_key").and_then(Value::as_str) != Some(instance_key) {
+        return Err(decode::metadata_error(
+            origin,
+            "the spatialdata_attrs instance_key copy disagrees with the table attributes",
+        ));
+    }
+    Ok(())
 }
 
 fn agree(origin: &str, what: &str, held: usize, expected: usize) -> Result<(), Error> {

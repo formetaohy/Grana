@@ -1,6 +1,6 @@
-use grana_image::{Cell, Embed, Matrix, ShapeRef, Table};
+use grana_image::{Cell, Embed, Matrix, PolygonShape, ShapeRef, Table, Tables};
 use grana_measure::Unit;
-use grana_object::{IntensityTable, ObjectId, ObjectIds, RADIUS_PER_SIGMA, Spot, SpotSet};
+use grana_object::{IntensityTable, ObjectId, ObjectIds, Polygon, RADIUS_PER_SIGMA, Spot, SpotSet};
 use grana_scene::{ExternalColumn, IntensitySource, ObjectKind};
 
 use super::intensity::Sampler;
@@ -9,7 +9,9 @@ use super::*;
 impl Session {
     pub(super) fn import_elements(&mut self, file: &str) {
         let channels = self.channels.clone();
+        let tables = std::mem::take(&mut self.tables);
         let Some(scene) = self.document.scene.as_mut() else {
+            self.tables = tables;
             return;
         };
         assert!(
@@ -22,40 +24,26 @@ impl Session {
             .map(|channels| Sampler::new(channels, scene.drifts().clone(), 0));
         let elements = std::mem::take(&mut self.elements);
         for shapes in elements.shapes() {
-            let mut spots = Vec::with_capacity(shapes.len());
-            for index in 0..shapes.len() {
-                let spot = match shapes.shape(index) {
-                    ShapeRef::Circle { center, radii } => {
-                        let sigma = [
-                            (radii[0] / f64::from(RADIUS_PER_SIGMA)) as f32,
-                            (radii[1] / f64::from(RADIUS_PER_SIGMA)) as f32,
-                            (((radii[0] + radii[1]) * 0.5) / f64::from(RADIUS_PER_SIGMA)) as f32,
-                        ];
-                        Spot::gaussian([center[0] as f32, center[1] as f32, 0.0], sigma, 0.0)
-                    }
-                    ShapeRef::Polygon { centroid, area } => {
-                        let radius = (area / std::f64::consts::PI).sqrt();
-                        Spot::new(
-                            [centroid[0] as f32, centroid[1] as f32, 0.0],
-                            radius as f32,
-                            0.0,
+            match shapes_to_spots(shapes) {
+                Ok((spots, polygons)) => {
+                    if !spots.is_empty()
+                        && let Err(fault) = install_element_spots(
+                            scene,
+                            &mut sampler,
+                            count,
+                            shapes.name(),
+                            file,
+                            spots,
+                            polygons,
+                            shapes.row_ids(),
+                            shapes.columns(),
+                            &tables,
                         )
+                    {
+                        self.notices.say(Message::error(Notice::fault(fault)));
                     }
-                };
-                spots.push(spot);
-            }
-            if !spots.is_empty()
-                && let Err(fault) = install_element_spots(
-                    scene,
-                    &mut sampler,
-                    count,
-                    shapes.name(),
-                    file,
-                    spots,
-                    shapes.columns(),
-                )
-            {
-                self.notices.say(Message::error(Notice::fault(fault)));
+                }
+                Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
             }
         }
         for points in elements.points() {
@@ -78,15 +66,99 @@ impl Session {
                     points.name(),
                     file,
                     spots,
+                    Vec::new(),
+                    points.row_ids(),
                     points.columns(),
+                    &tables,
                 )
             {
                 self.notices.say(Message::error(Notice::fault(fault)));
             }
         }
         self.elements = elements;
+        self.tables = tables;
         self.touch();
     }
+}
+
+fn convert_polygon(polygon: &PolygonShape) -> Result<Polygon, Fault> {
+    let mut parts = Vec::with_capacity(polygon.parts().len());
+    for rings in polygon.parts() {
+        let mut held_rings = Vec::with_capacity(rings.len());
+        for ring in rings {
+            let mut held_ring = Vec::with_capacity(ring.len());
+            for point in ring {
+                let x = point[0] as f32;
+                let y = point[1] as f32;
+                if !x.is_finite() || !y.is_finite() {
+                    return Err(Fault::external(
+                        "a polygon coordinate lies outside the float range".to_string(),
+                    ));
+                }
+                held_ring.push([x, y]);
+            }
+            held_rings.push(held_ring);
+        }
+        parts.push(held_rings);
+    }
+    Ok(Polygon::new(parts))
+}
+
+fn polygon_radius(polygon: &Polygon) -> f64 {
+    let centroid = polygon.centroid();
+    polygon
+        .parts()
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|point| {
+            let dx = f64::from(point[0]) - centroid[0];
+            let dy = f64::from(point[1]) - centroid[1];
+            (dx * dx + dy * dy).sqrt()
+        })
+        .fold(0.0f64, f64::max)
+}
+
+fn shapes_to_spots(
+    shapes: &grana_image::Shapes,
+) -> Result<(Vec<Spot>, Vec<Option<Polygon>>), Fault> {
+    let mut spots = Vec::with_capacity(shapes.len());
+    let mut polygons = Vec::with_capacity(shapes.len());
+    for index in 0..shapes.len() {
+        match shapes.shape(index) {
+            ShapeRef::Circle { center, radii } => {
+                let sigma = [
+                    (radii[0] / f64::from(RADIUS_PER_SIGMA)) as f32,
+                    (radii[1] / f64::from(RADIUS_PER_SIGMA)) as f32,
+                    (((radii[0] + radii[1]) * 0.5) / f64::from(RADIUS_PER_SIGMA)) as f32,
+                ];
+                spots.push(Spot::gaussian(
+                    [center[0] as f32, center[1] as f32, 0.0],
+                    sigma,
+                    0.0,
+                ));
+                polygons.push(None);
+            }
+            ShapeRef::Polygon {
+                polygon, centroid, ..
+            } => {
+                let converted = convert_polygon(polygon)?;
+                let radius = polygon_radius(&converted);
+                if !radius.is_finite() || radius <= 0.0 {
+                    return Err(Fault::external(
+                        "a polygon does not enclose a positive radius".to_string(),
+                    ));
+                }
+                spots.push(Spot::new(
+                    [centroid[0] as f32, centroid[1] as f32, 0.0],
+                    radius as f32,
+                    0.0,
+                ));
+                polygons.push(Some(converted));
+            }
+        }
+    }
+    Ok((spots, polygons))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,7 +169,10 @@ fn install_element_spots(
     name: &str,
     file: &str,
     spots: Vec<Spot>,
+    polygons: Vec<Option<Polygon>>,
+    row_ids: &[Cell],
     columns: &[(String, Vec<Cell>)],
+    tables: &Tables,
 ) -> Result<(), Fault> {
     let set = scene.objects.attached(
         ObjectKind::Spots,
@@ -122,17 +197,20 @@ fn install_element_spots(
             _ => intensities.extend(std::iter::repeat_n(None, channels)),
         }
     }
-    let frame = ObjectFrame::Spots(Arc::new(SpotSet::new(
-        0,
-        committed.clone(),
-        spots,
-        IntensityTable::new(channels, intensities),
-    )));
+    let frame = ObjectFrame::Spots(Arc::new(
+        SpotSet::new(
+            0,
+            committed.clone(),
+            spots,
+            IntensityTable::new(channels, intensities),
+        )
+        .with_polygons(polygons),
+    ));
     if let Err(fault) = scene.objects.install(set, 0, frame) {
         scene.objects.remove(set);
         return Err(fault);
     }
-    let row_ids: Vec<Option<ObjectId>> =
+    let object_ids: Vec<Option<ObjectId>> =
         (0..committed.len()).map(|row| committed.get(row)).collect();
     let mut held = Vec::new();
     for (column, values) in columns {
@@ -140,10 +218,107 @@ fn install_element_spots(
             .iter()
             .map(|cell| cell.number().unwrap_or(f64::NAN))
             .collect::<Vec<_>>();
-        push_element_column(&mut held, name, column, numbers, &row_ids);
+        push_element_column(&mut held, name, column, numbers, &object_ids);
     }
+    bind_tables_to_element(&mut held, tables, name, row_ids, &object_ids)?;
     if !held.is_empty() {
         scene.set_external_columns(set, held);
+    }
+    Ok(())
+}
+
+fn instance_key(cell: &Cell) -> Option<String> {
+    match cell {
+        Cell::Missing => None,
+        Cell::Text(text) => Some(format!("t:{text}")),
+        Cell::Number(value) if value.is_finite() && value.fract() == 0.0 => {
+            Some(format!("n:{}", *value as i128))
+        }
+        Cell::Number(value) if value.is_finite() => Some(format!("n:{value}")),
+        Cell::Number(_) => None,
+    }
+}
+
+fn path_name(path: &str) -> &str {
+    let tail = path.trim_matches('/').rsplit('/').next().unwrap_or(path);
+    tail.strip_suffix(".ome.zarr")
+        .or_else(|| tail.strip_suffix(".zarr"))
+        .unwrap_or(tail)
+}
+
+fn table_names_element(table: &Table, name: &str) -> bool {
+    table.region_names.iter().any(|held| held == name)
+        || table
+            .region_paths
+            .iter()
+            .any(|path| path_name(path) == name)
+}
+
+fn region_cell_matches(cell: &Cell, name: &str) -> bool {
+    match cell {
+        Cell::Text(text) => text == name || path_name(text) == name,
+        _ => false,
+    }
+}
+
+fn bind_tables_to_element(
+    held: &mut Vec<ExternalColumn>,
+    tables: &Tables,
+    element: &str,
+    row_ids: &[Cell],
+    object_ids: &[Option<ObjectId>],
+) -> Result<(), Fault> {
+    assert_eq!(
+        row_ids.len(),
+        object_ids.len(),
+        "every element row carries one object id"
+    );
+    let mut index: HashMap<String, Option<usize>> = HashMap::new();
+    for (row, cell) in row_ids.iter().enumerate() {
+        let Some(key) = instance_key(cell) else {
+            continue;
+        };
+        index
+            .entry(key)
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(row));
+    }
+    for table in tables.tables() {
+        if !table_names_element(table, element) {
+            continue;
+        }
+        let Some(instances) = table.instance_column() else {
+            continue;
+        };
+        let regions = table.region_values();
+        if table.region_key.is_some() && regions.is_none() {
+            continue;
+        }
+        let mut table_rows = vec![None; instances.len()];
+        let mut repeated = false;
+        for (row, instance) in instances.iter().enumerate() {
+            if let Some(regions) = regions
+                && !region_cell_matches(&regions[row], element)
+            {
+                continue;
+            }
+            let Some(key) = instance_key(instance) else {
+                continue;
+            };
+            if let Some(slot) = index.get(&key) {
+                match slot {
+                    Some(element_row) => table_rows[row] = object_ids[*element_row],
+                    None => repeated = true,
+                }
+            }
+        }
+        if repeated {
+            return Err(Fault::external(format!(
+                "the table `{}` annotates `{element}` through repeated row identifiers",
+                table.name
+            )));
+        }
+        push_table_columns(held, table, &table_rows, &[]);
     }
     Ok(())
 }
@@ -279,20 +454,37 @@ impl Session {
         }
         let mut merged = object.external_columns().to_vec();
         let mut touched = false;
+        let candidates = label
+            .iter()
+            .cloned()
+            .chain(related.iter().flat_map(|path| related_names(path)))
+            .collect::<Vec<_>>();
         for table in self.tables.tables() {
-            let annotated = label.as_deref().is_some_and(|label| {
-                table.region_name.as_deref() == Some(label)
-                    || table.region_path.as_deref() == Some(format!("labels/{label}").as_str())
-            }) || related.iter().any(|path| binds_related(table, path));
+            let annotated = label
+                .as_deref()
+                .is_some_and(|label| table_names_element(table, label))
+                || related.iter().any(|path| binds_related(table, path));
             if !annotated {
                 continue;
             }
-            let Some(instances) = table.instance_values() else {
+            let Some(instances) = table.instance_column() else {
                 continue;
             };
+            let regions = table.region_values();
+            if table.region_key.is_some() && regions.is_none() {
+                continue;
+            }
             let row_ids: Vec<Option<ObjectId>> = instances
                 .iter()
-                .map(|cell| {
+                .enumerate()
+                .map(|(row, cell)| {
+                    if let Some(regions) = regions
+                        && !candidates
+                            .iter()
+                            .any(|name| region_cell_matches(&regions[row], name))
+                    {
+                        return None;
+                    }
                     instance_of(cell).and_then(|value| {
                         sources
                             .iter()
@@ -324,6 +516,23 @@ impl Session {
     }
 }
 
+fn related_names(related: &str) -> Vec<String> {
+    let plain = related
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+        .collect::<Vec<_>>();
+    if plain.is_empty() {
+        return Vec::new();
+    }
+    let last = plain[plain.len() - 1];
+    let mut names = vec![last.to_string()];
+    let stemmed = stem(last);
+    if stemmed != last {
+        names.push(stemmed.to_string());
+    }
+    names
+}
+
 fn binds_related(table: &Table, related: &str) -> bool {
     let plain = related
         .split('/')
@@ -333,7 +542,7 @@ fn binds_related(table: &Table, related: &str) -> bool {
         return false;
     }
     let joined = plain.join("/");
-    let path_match = table.region_path.as_deref().is_some_and(|region| {
+    let path_match = table.region_paths.iter().any(|region| {
         let region = region.trim_matches('/');
         joined == region
             || joined.ends_with(&format!("/{region}"))
@@ -341,10 +550,10 @@ fn binds_related(table: &Table, related: &str) -> bool {
     });
     let last = plain[plain.len() - 1];
     let name_match = table
-        .region_name
-        .as_deref()
-        .is_some_and(|name| name == last || name == stem(last))
-        || table.region_path.as_deref().is_some_and(|region| {
+        .region_names
+        .iter()
+        .any(|name| name == last || name == stem(last))
+        || table.region_paths.iter().any(|region| {
             let tail = region
                 .trim_matches('/')
                 .rsplit('/')
@@ -366,7 +575,7 @@ fn spots_of(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
     if let Some(held) = roi_spots(table) {
         return Some(held);
     }
-    if table.region_name.is_none() && table.region_path.is_none() {
+    if !table.annotates() {
         return spatial_spots(table);
     }
     None
@@ -434,6 +643,16 @@ fn table_columns(
     exclude_x: &[&str],
 ) -> Vec<ExternalColumn> {
     let mut held = Vec::new();
+    push_table_columns(&mut held, table, row_ids, exclude_x);
+    held
+}
+
+fn push_table_columns(
+    held: &mut Vec<ExternalColumn>,
+    table: &Table,
+    row_ids: &[Option<ObjectId>],
+    exclude_x: &[&str],
+) {
     if let Some(x) = &table.x {
         for (slot, cell) in table.var.index.iter().enumerate() {
             let Cell::Text(name) = cell else {
@@ -442,7 +661,7 @@ fn table_columns(
             if exclude_x.contains(&name.as_str()) {
                 continue;
             }
-            push_column(&mut held, table, name, x.column(slot), row_ids);
+            push_column(held, table, name, x.column(slot), row_ids);
         }
     }
     for (name, values) in &table.obs.columns {
@@ -455,9 +674,8 @@ fn table_columns(
             .iter()
             .map(|cell| cell.number().unwrap_or(f64::NAN))
             .collect::<Vec<_>>();
-        push_column(&mut held, table, name, numbers, row_ids);
+        push_column(held, table, name, numbers, row_ids);
     }
-    held
 }
 
 fn push_column(
@@ -536,7 +754,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use arrow_array::{ArrayRef, BinaryArray, Float32Array, Float64Array, RecordBatch};
+    use arrow_array::{ArrayRef, BinaryArray, Float32Array, Float64Array, Int64Array, RecordBatch};
     use arrow_schema::{Field, Schema};
     use parquet::arrow::ArrowWriter;
     use parquet::file::metadata::KeyValue;
@@ -620,7 +838,89 @@ mod tests {
             FillValue::from(0u8),
             &[10u8; 4 * 16 * 16],
         );
-        group(&store, "/tables", serde_json::json!({ "tables": ["rois"] }));
+        group(
+            &store,
+            "/tables",
+            serde_json::json!({ "tables": ["rois", "first", "second"] }),
+        );
+        for (name, region, instances, scores) in [
+            ("first", "circles", [10i64, 11], [100.0f32, 200.0f32]),
+            ("second", "transcripts", [0i64, 1], [300.0f32, 400.0f32]),
+        ] {
+            let table = format!("/tables/{name}");
+            group(
+                &store,
+                &table,
+                serde_json::json!({
+                    "encoding-type": "anndata",
+                    "encoding-version": "0.1.0",
+                    "type": "feature_table",
+                    "region": region,
+                    "region_key": "region",
+                    "instance_key": "instance_id",
+                }),
+            );
+            group(
+                &store,
+                &format!("{table}/obs"),
+                serde_json::json!({
+                    "_index": "obs_id",
+                    "column-order": ["region", "instance_id", "score"],
+                    "encoding-type": "dataframe",
+                    "encoding-version": "0.2.0",
+                }),
+            );
+            fill::<String>(
+                &store,
+                &format!("{table}/obs/obs_id"),
+                &[2],
+                string(),
+                FillValue::from(String::new()),
+                &["r0".to_string(), "r1".to_string()],
+            );
+            fill::<String>(
+                &store,
+                &format!("{table}/obs/region"),
+                &[2],
+                string(),
+                FillValue::from(String::new()),
+                &[region.to_string(), region.to_string()],
+            );
+            fill::<i64>(
+                &store,
+                &format!("{table}/obs/instance_id"),
+                &[2],
+                int64(),
+                FillValue::from(0i64),
+                &instances,
+            );
+            fill::<f32>(
+                &store,
+                &format!("{table}/obs/score"),
+                &[2],
+                float32(),
+                FillValue::from(0.0f32),
+                &scores,
+            );
+            group(
+                &store,
+                &format!("{table}/var"),
+                serde_json::json!({
+                    "_index": "_index",
+                    "column-order": [],
+                    "encoding-type": "dataframe",
+                    "encoding-version": "0.2.0",
+                }),
+            );
+            fill::<String>(
+                &store,
+                &format!("{table}/var/_index"),
+                &[1],
+                string(),
+                FillValue::from(String::new()),
+                &["unused".to_string()],
+            );
+        }
         group(
             &store,
             "/tables/rois",
@@ -774,16 +1074,30 @@ mod tests {
                     "score",
                     Arc::new(Float32Array::from(vec![10.0, 20.0])) as ArrayRef,
                 ),
+                (
+                    "__index_level_0__",
+                    Arc::new(Int64Array::from(vec![10i64, 11])) as ArrayRef,
+                ),
             ],
-            vec![(
-                "geo".to_string(),
-                serde_json::json!({
-                    "version": "1.0.0",
-                    "primary_column": "geometry",
-                    "columns": { "geometry": { "encoding": "WKB" } },
-                })
-                .to_string(),
-            )],
+            vec![
+                (
+                    "geo".to_string(),
+                    serde_json::json!({
+                        "version": "1.0.0",
+                        "primary_column": "geometry",
+                        "columns": { "geometry": { "encoding": "WKB" } },
+                    })
+                    .to_string(),
+                ),
+                (
+                    "pandas".to_string(),
+                    serde_json::json!({
+                        "index_columns": ["__index_level_0__"],
+                        "columns": [],
+                    })
+                    .to_string(),
+                ),
+            ],
         );
         group(
             &store,
@@ -883,8 +1197,15 @@ mod tests {
         assert!((centroid[0] - 2.0).abs() < 1.0e-5);
         assert!((centroid[1] - 2.0).abs() < 1.0e-5);
         assert!(
-            (outlines.spots()[0].radii()[0] - (4.0f32 / std::f32::consts::PI).sqrt()).abs()
-                < 1.0e-4
+            (outlines.spots()[0].radii()[0] - 2.0f32.sqrt()).abs() < 1.0e-4,
+            "the spot proxy encloses the real polygon contour"
+        );
+        let polygon = outlines
+            .polygon(0)
+            .expect("the polygon keeps its real contour");
+        assert_eq!(
+            polygon.parts(),
+            [vec![vec![[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0],]]]
         );
         let transcripts = frame("transcripts");
         assert_eq!(transcripts.len(), 2);
@@ -907,6 +1228,37 @@ mod tests {
         assert_eq!(
             column.value(circles.ids().get(1).expect("the second id")),
             Some(20.0)
+        );
+        let bound = set
+            .external_columns()
+            .iter()
+            .find(|held| held.key() == "ngff_first_score")
+            .expect("the region table binds to the shapes through their row identifiers");
+        assert_eq!(
+            bound.value(circles.ids().get(0).expect("the first id")),
+            Some(100.0)
+        );
+        assert_eq!(
+            bound.value(circles.ids().get(1).expect("the second id")),
+            Some(200.0)
+        );
+        let points = scene
+            .objects
+            .iter()
+            .find(|held| held.name() == "transcripts")
+            .expect("the transcripts set stays");
+        let bound = points
+            .external_columns()
+            .iter()
+            .find(|held| held.key() == "ngff_second_score")
+            .expect("the region table binds to the points");
+        assert_eq!(
+            bound.value(transcripts.ids().get(0).expect("the first id")),
+            Some(300.0)
+        );
+        assert_eq!(
+            bound.value(transcripts.ids().get(1).expect("the second id")),
+            Some(400.0)
         );
         let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
     }

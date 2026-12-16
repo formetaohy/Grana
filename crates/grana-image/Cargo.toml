@@ -22,6 +22,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 arrow-array = { workspace = true }
+arrow-buffer = { workspace = true }
 arrow-schema = { workspace = true }
 bytes = { workspace = true }
 parquet = { workspace = true }

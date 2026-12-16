@@ -2886,15 +2886,33 @@ impl ObjectSet {
                 continue;
             };
             let rebased = match frame.as_ref() {
-                ObjectFrame::Spots(set) => ObjectFrame::Spots(Arc::new(SpotSet::new(
-                    set.level(),
-                    set.ids().clone(),
-                    set.spots()
+                ObjectFrame::Spots(set) => {
+                    let polygons = set
+                        .polygons()
                         .iter()
-                        .map(|spot| spot.moved(rebase(spot.center())))
-                        .collect(),
-                    set.intensities().clone(),
-                ))),
+                        .map(|entry| {
+                            entry.as_ref().map(|polygon| {
+                                polygon.mapped(|point| {
+                                    let moved = rebase([point[0], point[1], 0.0]);
+                                    [moved[0], moved[1]]
+                                })
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    ObjectFrame::Spots(Arc::new(
+                        SpotSet::new(
+                            set.level(),
+                            set.ids().clone(),
+                            set.spots()
+                                .iter()
+                                .map(|spot| spot.moved(rebase(spot.center())))
+                                .collect(),
+                            set.intensities().clone(),
+                        )
+                        .with_sources(set.sources().to_vec())
+                        .with_polygons(polygons),
+                    ))
+                }
                 ObjectFrame::Surfaces(set) => ObjectFrame::Surfaces(
                     set.rebased(&reframe)
                         .expect("a realigned surface set rebases its geometry"),

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use grana_geometry::Ellipsoid;
 use grana_volume::Stretch;
 
-use crate::{IntensityTable, ObjectId, ObjectIds};
+use crate::{IntensityTable, ObjectId, ObjectIds, Polygon};
 
 pub const RADIUS_PER_SIGMA: f32 = 1.177_410_1;
 
@@ -106,6 +106,7 @@ pub struct SpotSet {
     level: usize,
     ids: ObjectIds,
     spots: Arc<[Spot]>,
+    polygons: Arc<[Option<Polygon>]>,
     sources: Vec<u32>,
     quality: Option<f32>,
     intensities: IntensityTable,
@@ -130,10 +131,28 @@ impl SpotSet {
             level,
             ids,
             spots: spots.into(),
+            polygons: Arc::from([]),
             sources: Vec::new(),
             quality,
             intensities,
         }
+    }
+
+    pub fn with_polygons(mut self, polygons: Vec<Option<Polygon>>) -> Self {
+        assert!(
+            polygons.is_empty() || polygons.len() == self.spots.len(),
+            "a polygon set names the contour of every spot or of none"
+        );
+        self.polygons = polygons.into();
+        self
+    }
+
+    pub fn polygons(&self) -> &[Option<Polygon>] {
+        &self.polygons
+    }
+
+    pub fn polygon(&self, object: usize) -> Option<&Polygon> {
+        self.polygons.get(object).and_then(Option::as_ref)
     }
 
     pub fn level(&self) -> usize {
@@ -141,6 +160,15 @@ impl SpotSet {
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Self {
+        let polygons = self
+            .polygons
+            .iter()
+            .map(|entry| {
+                entry.as_ref().map(|polygon| {
+                    polygon.mapped(|point| [point[0] * stretch.x(), point[1] * stretch.y()])
+                })
+            })
+            .collect::<Vec<_>>();
         Self::new(
             self.level,
             self.ids.clone(),
@@ -148,6 +176,7 @@ impl SpotSet {
             self.intensities.clone(),
         )
         .with_sources(self.sources.clone())
+        .with_polygons(polygons)
     }
 
     pub fn sources(&self) -> &[u32] {
@@ -214,6 +243,10 @@ impl SpotSet {
         if !sources.is_empty() {
             sources.remove(object);
         }
+        let mut polygons = self.polygons.to_vec();
+        if !polygons.is_empty() {
+            polygons.remove(object);
+        }
         Some(
             Self::new(
                 self.level,
@@ -221,7 +254,8 @@ impl SpotSet {
                 spots,
                 self.intensities.without(object),
             )
-            .with_sources(sources),
+            .with_sources(sources)
+            .with_polygons(polygons),
         )
     }
 
@@ -233,11 +267,15 @@ impl SpotSet {
         );
         let mut spots = Vec::with_capacity(keep.iter().filter(|kept| **kept).count());
         let mut sources = Vec::with_capacity(spots.capacity());
+        let mut polygons = Vec::with_capacity(spots.capacity());
         for (object, kept) in keep.iter().enumerate() {
             if *kept {
                 spots.push(self.spots[object]);
                 if !self.sources.is_empty() {
                     sources.push(self.sources[object]);
+                }
+                if !self.polygons.is_empty() {
+                    polygons.push(self.polygons[object].clone());
                 }
             }
         }
@@ -248,6 +286,7 @@ impl SpotSet {
             self.intensities.retain(keep),
         )
         .with_sources(sources)
+        .with_polygons(polygons)
     }
 
     pub fn merge(&self, other: &Self) -> Self {
@@ -269,6 +308,16 @@ impl SpotSet {
         } else {
             Vec::new()
         };
+        let polygons = if self.polygons.is_empty() && other.polygons.is_empty() {
+            Vec::new()
+        } else {
+            let mut held = Vec::with_capacity(self.spots.len() + other.spots.len());
+            held.extend(self.polygons.iter().cloned());
+            held.resize(self.spots.len(), None);
+            held.extend(other.polygons.iter().cloned());
+            held.resize(self.spots.len() + other.spots.len(), None);
+            held
+        };
         Self::new(
             self.level,
             ids,
@@ -276,6 +325,7 @@ impl SpotSet {
             self.intensities.merge(&other.intensities),
         )
         .with_sources(sources)
+        .with_polygons(polygons)
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {
@@ -309,6 +359,7 @@ impl SpotSet {
             self.intensities.clone(),
         )
         .with_sources(self.sources.clone())
+        .with_polygons(self.polygons.to_vec())
     }
 }
 

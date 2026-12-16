@@ -306,7 +306,7 @@ fn an_anndata_table_reads_with_its_columns_and_regions() {
     assert_eq!(tables.tables().len(), 1);
     let table = tables.get("cells").expect("the cells table is listed");
     assert_eq!(table.kind.as_deref(), Some("feature_table"));
-    assert_eq!(table.region_path.as_deref(), Some("labels/cells"));
+    assert_eq!(table.region_paths, ["labels/cells"]);
     assert_eq!(table.instance_key.as_deref(), Some("label"));
     assert_eq!(table.row_count(), 2);
     assert_eq!(table.var.index_name, "_index");
@@ -409,7 +409,7 @@ fn the_plate_sample_tables_match_their_deposited_values() {
     );
     let nuclei = tables.get("nuclei").expect("the nuclei feature table");
     assert_eq!(nuclei.kind.as_deref(), Some("feature_table"));
-    assert_eq!(nuclei.region_path.as_deref(), Some("labels/nuclei"));
+    assert_eq!(nuclei.region_paths, ["labels/nuclei"]);
     assert_eq!(nuclei.instance_key.as_deref(), Some("label"));
     assert_eq!(nuclei.row_count(), 1497);
     assert_eq!(

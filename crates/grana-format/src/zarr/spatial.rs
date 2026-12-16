@@ -1,9 +1,13 @@
+use std::collections::{HashMap, HashSet};
+
 use arrow_array::cast::AsArray;
 use arrow_array::types::{
     Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type, UInt16Type,
     UInt32Type, UInt64Type,
 };
-use arrow_array::{Array, DictionaryArray, RecordBatch};
+use arrow_array::{
+    Array, DictionaryArray, FixedSizeListArray, LargeListArray, ListArray, RecordBatch, StructArray,
+};
 use arrow_buffer::ArrowNativeType;
 use arrow_schema::DataType;
 use bytes::Bytes;
@@ -12,21 +16,128 @@ use serde_json::{Map, Value};
 use zarrs::storage::StoreKey;
 
 use crate::zarr::Error;
+use crate::zarr::draft::{self, NamedTransform};
 use crate::zarr::hcs;
+use crate::zarr::naming;
 use crate::zarr::root::Root;
 use crate::zarr::tables::{Cell, decode};
 use crate::zarr::transform::{self, Affine};
 
 const ELEMENT_LIMIT: u64 = 1 << 24;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Container {
+    Legacy,
+    Storage04,
+}
+
+impl Container {
+    pub(crate) fn of_root(root: &Root) -> Result<Option<Self>, Error> {
+        let attributes = hcs::attributes(root, "/")?;
+        let Some(value) = attributes.get("spatialdata_attrs") else {
+            return Ok(None);
+        };
+        let attrs = value.as_object().ok_or_else(|| Error::Metadata {
+            path: root.tag("/"),
+            detail: "the spatialdata_attrs metadata is not an object".to_string(),
+        })?;
+        let version = attrs
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Metadata {
+                path: root.tag("/"),
+                detail: "the spatialdata_attrs metadata names no version".to_string(),
+            })?;
+        match version {
+            "0.1" => Ok(Some(Self::Legacy)),
+            "0.2" => Ok(Some(Self::Storage04)),
+            other => Err(Error::Unsupported {
+                path: root.tag("/"),
+                detail: format!("the SpatialData container version `{other}` is not supported"),
+            }),
+        }
+    }
+}
+
+pub(crate) fn storage04(root: &Root) -> Result<bool, Error> {
+    Ok(Container::of_root(root)? == Some(Container::Storage04))
+}
+
+fn require_version(
+    root: &Root,
+    group: &str,
+    attributes: &Map<String, Value>,
+    expected: &str,
+) -> Result<(), Error> {
+    if !storage04(root)? {
+        return Ok(());
+    }
+    let attrs = attributes
+        .get("spatialdata_attrs")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::Metadata {
+            path: root.tag(group),
+            detail: "the spatial element carries no spatialdata_attrs metadata".to_string(),
+        })?;
+    let version = attrs
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Metadata {
+            path: root.tag(group),
+            detail: "the spatialdata_attrs metadata names no version".to_string(),
+        })?;
+    if version != expected {
+        return Err(Error::Unsupported {
+            path: root.tag(group),
+            detail: format!("the spatial element version `{version}` is not supported"),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_namespace(root: &Root, base: &str) -> Result<(), Error> {
+    if !storage04(root)? {
+        return Ok(());
+    }
+    let mut seen: HashMap<String, (String, String)> = HashMap::new();
+    for kind in ["images", "labels", "shapes", "points", "tables"] {
+        let group = hcs::join(base, kind);
+        if !decode::present(root, &group)? {
+            continue;
+        }
+        let origin = root.tag(&group);
+        for name in root.children(&group)? {
+            if !naming::valid(&name) {
+                return Err(Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("the element `{name}` is not a valid SpatialData name"),
+                });
+            }
+            let key = naming::fold(&name);
+            if let Some((other_kind, other_name)) = seen.get(&key) {
+                return Err(Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!(
+                        "the element `{name}` of `{kind}` collides with `{other_name}` of `{other_kind}`"
+                    ),
+                });
+            }
+            seen.insert(key, (kind.to_string(), name));
+        }
+    }
+    Ok(())
+}
+
 pub fn images(root: &Root) -> Result<Vec<String>, Error> {
-    root.children("/images").map_err(|error| match error {
+    let names = root.children("/images").map_err(|error| match error {
         Error::Open { path, detail } if root.path().is_none() => Error::Unsupported {
             path,
             detail: format!("a remote SpatialData store cannot enumerate its images: {detail}"),
         },
         other => other,
-    })
+    })?;
+    validate_namespace(root, "/")?;
+    Ok(names)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,6 +171,7 @@ impl Elements {
 pub struct Shapes {
     name: String,
     geometry: ShapeGeometry,
+    row_ids: Vec<Cell>,
     columns: Vec<(String, Vec<Cell>)>,
 }
 
@@ -76,8 +188,12 @@ impl Shapes {
         self.geometry.is_empty()
     }
 
-    pub fn shape(&self, index: usize) -> ShapeRef {
+    pub fn shape(&self, index: usize) -> ShapeRef<'_> {
         self.geometry.shape(index)
+    }
+
+    pub fn row_ids(&self) -> &[Cell] {
+        &self.row_ids
     }
 
     pub fn columns(&self) -> &[(String, Vec<Cell>)] {
@@ -88,7 +204,7 @@ impl Shapes {
 #[derive(Clone, Debug, PartialEq)]
 enum ShapeGeometry {
     Circles(Vec<Circle>),
-    Polygons(Vec<Polygons>),
+    Polygons(Vec<PolygonShape>),
 }
 
 impl ShapeGeometry {
@@ -103,7 +219,7 @@ impl ShapeGeometry {
         self.len() == 0
     }
 
-    fn shape(&self, index: usize) -> ShapeRef {
+    fn shape(&self, index: usize) -> ShapeRef<'_> {
         match self {
             Self::Circles(circles) => {
                 let circle = circles[index];
@@ -113,8 +229,12 @@ impl ShapeGeometry {
                 }
             }
             Self::Polygons(polygons) => {
-                let (centroid, area) = polygons[index].centroid_area();
-                ShapeRef::Polygon { centroid, area }
+                let polygon = &polygons[index];
+                ShapeRef::Polygon {
+                    centroid: polygon.centroid(),
+                    area: polygon.area(),
+                    polygon,
+                }
             }
         }
     }
@@ -127,43 +247,65 @@ struct Circle {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Polygons {
-    Single(Vec<Vec<[f64; 2]>>),
-    Multi(Vec<Vec<Vec<[f64; 2]>>>),
+pub struct PolygonShape {
+    parts: Vec<Vec<Vec<[f64; 2]>>>,
 }
 
-impl Polygons {
+impl PolygonShape {
+    fn single(rings: Vec<Vec<[f64; 2]>>) -> Self {
+        Self { parts: vec![rings] }
+    }
+
+    fn multi(parts: Vec<Vec<Vec<[f64; 2]>>>) -> Self {
+        Self { parts }
+    }
+
+    pub fn parts(&self) -> &[Vec<Vec<[f64; 2]>>] {
+        &self.parts
+    }
+
+    pub fn centroid(&self) -> [f64; 2] {
+        self.centroid_area().0
+    }
+
+    pub fn area(&self) -> f64 {
+        self.centroid_area().1
+    }
+
     fn centroid_area(&self) -> ([f64; 2], f64) {
-        match self {
-            Self::Single(rings) => polygon_centroid_area(rings),
-            Self::Multi(polygons) => {
-                let mut centroid = [0.0f64; 2];
-                let mut area = 0.0f64;
-                for rings in polygons {
-                    let (part_centroid, part_area) = polygon_centroid_area(rings);
-                    centroid[0] += part_centroid[0] * part_area;
-                    centroid[1] += part_centroid[1] * part_area;
-                    area += part_area;
-                }
-                if area > 0.0 {
-                    centroid = [centroid[0] / area, centroid[1] / area];
-                }
-                (centroid, area)
-            }
+        let mut centroid = [0.0f64; 2];
+        let mut area = 0.0f64;
+        for rings in &self.parts {
+            let (part_centroid, part_area) = polygon_centroid_area(rings);
+            centroid[0] += part_centroid[0] * part_area;
+            centroid[1] += part_centroid[1] * part_area;
+            area += part_area;
         }
+        if area > 0.0 {
+            centroid = [centroid[0] / area, centroid[1] / area];
+        }
+        (centroid, area)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ShapeRef {
-    Circle { center: [f64; 2], radii: [f64; 2] },
-    Polygon { centroid: [f64; 2], area: f64 },
+pub enum ShapeRef<'a> {
+    Circle {
+        center: [f64; 2],
+        radii: [f64; 2],
+    },
+    Polygon {
+        centroid: [f64; 2],
+        area: f64,
+        polygon: &'a PolygonShape,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Points {
     name: String,
     positions: Vec<[f64; 3]>,
+    row_ids: Vec<Cell>,
     columns: Vec<(String, Vec<Cell>)>,
 }
 
@@ -184,12 +326,17 @@ impl Points {
         &self.positions
     }
 
+    pub fn row_ids(&self) -> &[Cell] {
+        &self.row_ids
+    }
+
     pub fn columns(&self) -> &[(String, Vec<Cell>)] {
         &self.columns
     }
 }
 
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Elements, Error> {
+    validate_namespace(root, group)?;
     let mut shapes = Vec::new();
     let shapes_group = hcs::join(group, "shapes");
     if decode::present(root, &shapes_group)? {
@@ -210,10 +357,10 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Elements, Error> {
 }
 
 fn validate_name(root: &Root, group: &str, name: &str) -> Result<(), Error> {
-    if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+    if !naming::valid(name) {
         return Err(Error::Metadata {
             path: root.tag(group),
-            detail: format!("the element `{name}` is not a group name"),
+            detail: format!("the element `{name}` is not a valid SpatialData name"),
         });
     }
     Ok(())
@@ -264,46 +411,162 @@ fn axes(root: &Root, group: &str, attributes: &Map<String, Value>) -> Result<Vec
         .collect()
 }
 
-fn affine(
-    root: &Root,
-    group: &str,
-    attributes: &Map<String, Value>,
-    dims: usize,
-) -> Result<Affine, Error> {
-    let origin = root.tag(group);
-    let list = attributes
-        .get("coordinateTransformations")
-        .and_then(Value::as_array)
-        .filter(|list| !list.is_empty())
-        .ok_or_else(|| Error::Metadata {
-            path: origin.clone(),
-            detail: "the element lists no coordinate transformations".to_string(),
-        })?;
-    let global = list.iter().find(|entry| {
-        entry
-            .get("output")
-            .and_then(Value::as_object)
-            .and_then(|output| output.get("name"))
-            .and_then(Value::as_str)
-            == Some("global")
-    });
-    let chosen = global.unwrap_or(&list[0]);
-    let matrices = crate::zarr::matrix::Source::new(root, group);
-    transform::parse(&origin, chosen, dims, dims, &matrices)
+#[derive(Clone, Debug)]
+struct GeometryMap {
+    input: Vec<String>,
+    output: Vec<String>,
+    affine: Affine,
 }
 
-fn map_point(affine: &Affine, point: [f64; 2]) -> [f64; 2] {
-    let map = |row: usize| {
-        affine.linear(row, 0) * point[0] + affine.linear(row, 1) * point[1] + affine.offset(row)
-    };
-    [map(0), map(1)]
-}
+impl GeometryMap {
+    fn legacy(
+        root: &Root,
+        group: &str,
+        attributes: &Map<String, Value>,
+        axes: &[String],
+    ) -> Result<Self, Error> {
+        let origin = root.tag(group);
+        let list = attributes
+            .get("coordinateTransformations")
+            .and_then(Value::as_array)
+            .filter(|list| !list.is_empty())
+            .ok_or_else(|| Error::Metadata {
+                path: origin.clone(),
+                detail: "the element lists no coordinate transformations".to_string(),
+            })?;
+        let global = list.iter().find(|entry| {
+            entry
+                .get("output")
+                .and_then(Value::as_object)
+                .and_then(|output| output.get("name"))
+                .and_then(Value::as_str)
+                == Some("global")
+        });
+        let chosen = global.unwrap_or(&list[0]);
+        let matrices = crate::zarr::matrix::Source::new(root, group);
+        let affine = transform::parse(&origin, chosen, axes.len(), axes.len(), &matrices)?;
+        Ok(Self {
+            input: axes.to_vec(),
+            output: axes.to_vec(),
+            affine,
+        })
+    }
 
-fn scaled_radii(affine: &Affine, radius: f64) -> [f64; 2] {
-    let norm = |column: usize| {
-        (affine.linear(0, column).powi(2) + affine.linear(1, column).powi(2)).sqrt()
-    };
-    [radius * norm(0), radius * norm(1)]
+    fn draft(
+        root: &Root,
+        group: &str,
+        attributes: &Map<String, Value>,
+        axes: &[String],
+    ) -> Result<Self, Error> {
+        let origin = root.tag(group);
+        let specs = draft::specs_from_attributes(&origin, attributes.get("axes"))?;
+        if specs
+            .iter()
+            .map(|axis| axis.name.clone())
+            .collect::<Vec<_>>()
+            != axes
+        {
+            return Err(Error::Metadata {
+                path: origin,
+                detail: "the element axes disagree with its coordinate transformations".to_string(),
+            });
+        }
+        let transforms = draft::attributes_transforms(&origin, attributes, &specs)?;
+        let names = axes
+            .iter()
+            .filter(|name| matches!(name.as_str(), "x" | "y" | "z"))
+            .cloned()
+            .collect::<Vec<_>>();
+        let suitable = |entry: &NamedTransform| {
+            entry.spatial_output()
+                && names.iter().all(|name| {
+                    entry
+                        .output
+                        .iter()
+                        .any(|axis| !axis.channel && axis.name == *name)
+                })
+        };
+        let chosen = transforms
+            .iter()
+            .find(|entry| entry.output_name == "global" && suitable(entry))
+            .or_else(|| transforms.iter().find(|entry| suitable(entry)))
+            .ok_or_else(|| Error::Unsupported {
+                path: origin,
+                detail: "the spatial element maps into no spatial coordinate system".to_string(),
+            })?;
+        Ok(Self {
+            input: chosen.input.iter().map(|axis| axis.name.clone()).collect(),
+            output: chosen.output.iter().map(|axis| axis.name.clone()).collect(),
+            affine: chosen.affine.clone(),
+        })
+    }
+
+    fn input_column(&self, name: &str) -> Result<usize, String> {
+        self.input
+            .iter()
+            .position(|held| held == name)
+            .ok_or_else(|| format!("the coordinate transformation names no input axis `{name}`"))
+    }
+
+    fn output_row(&self, name: &str) -> Result<usize, String> {
+        self.output
+            .iter()
+            .position(|held| held == name)
+            .ok_or_else(|| format!("the coordinate transformation names no output axis `{name}`"))
+    }
+
+    fn apply(&self, coordinates: &[f64]) -> Vec<f64> {
+        assert_eq!(coordinates.len(), self.affine.columns());
+        (0..self.affine.rows())
+            .map(|row| {
+                (0..self.affine.columns())
+                    .map(|column| self.affine.linear(row, column) * coordinates[column])
+                    .sum::<f64>()
+                    + self.affine.offset(row)
+            })
+            .collect()
+    }
+
+    fn plane(&self, x: f64, y: f64) -> Result<[f64; 2], String> {
+        let mut input = vec![0.0f64; self.affine.columns()];
+        input[self.input_column("x")?] = x;
+        input[self.input_column("y")?] = y;
+        let output = self.apply(&input);
+        Ok([output[self.output_row("x")?], output[self.output_row("y")?]])
+    }
+
+    fn point(&self, point: [f64; 3], dimensions: usize) -> Result<[f64; 3], String> {
+        let mut input = vec![0.0f64; self.affine.columns()];
+        input[self.input_column("x")?] = point[0];
+        input[self.input_column("y")?] = point[1];
+        if dimensions == 3 {
+            input[self.input_column("z")?] = point[2];
+        }
+        let output = self.apply(&input);
+        let x = output[self.output_row("x")?];
+        let y = output[self.output_row("y")?];
+        let z = if dimensions == 3 {
+            output[self.output_row("z")?]
+        } else {
+            match self.output.iter().position(|held| held == "z") {
+                Some(row) => output[row],
+                None => 0.0,
+            }
+        };
+        Ok([x, y, z])
+    }
+
+    fn radii(&self, radius: f64) -> Result<[f64; 2], String> {
+        let x = self.input_column("x")?;
+        let y = self.input_column("y")?;
+        let norm = |row: usize| {
+            (self.affine.linear(row, x).powi(2) + self.affine.linear(row, y).powi(2)).sqrt()
+        };
+        Ok([
+            radius * norm(self.output_row("x")?),
+            radius * norm(self.output_row("y")?),
+        ])
+    }
 }
 
 fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
@@ -316,6 +579,7 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             detail: format!("the shapes element `{name}` is encoded as `{encoding}`"),
         });
     }
+    require_version(root, group, &attributes, "0.3")?;
     let axes = axes(root, group, &attributes)?;
     if axes != ["x", "y"] {
         return Err(Error::Metadata {
@@ -323,19 +587,42 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             detail: format!("the shapes element axes are {axes:?}, not x and y"),
         });
     }
-    let affine = affine(root, group, &attributes, 2)?;
+    let map = if storage04(root)? {
+        GeometryMap::draft(root, group, &attributes, &axes)?
+    } else {
+        GeometryMap::legacy(root, group, &attributes, &axes)?
+    };
     let payload = hcs::join(group, "shapes.parquet");
     let bytes = read_payload(root, &payload)?.ok_or_else(|| Error::Unsupported {
         path: origin.clone(),
         detail: format!("the shapes element `{name}` stores no shapes.parquet"),
     })?;
     let parquet = ParquetFile::open(&origin, bytes)?;
+    if parquet.column("z").is_some() {
+        return Err(Error::Metadata {
+            path: origin.clone(),
+            detail: "the shapes parquet carries a reserved `z` column".to_string(),
+        });
+    }
     let geo = parquet
         .metadata_value(&origin, "geo")?
         .ok_or_else(|| Error::Metadata {
             path: origin.clone(),
             detail: "the shapes parquet carries no geo metadata".to_string(),
         })?;
+    let version = geo
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Metadata {
+            path: origin.clone(),
+            detail: "the geo metadata names no version".to_string(),
+        })?;
+    if version != "1.0.0" && version != "1.1.0" {
+        return Err(Error::Unsupported {
+            path: origin.clone(),
+            detail: format!("the GeoParquet version `{version}` is not supported"),
+        });
+    }
     let primary = geo
         .get("primary_column")
         .and_then(Value::as_str)
@@ -343,11 +630,16 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
         .ok_or_else(|| Error::Metadata {
             path: origin.clone(),
             detail: "the geo metadata names no primary column".to_string(),
-        })?
-        .to_string();
+        })?;
+    if primary != "geometry" {
+        return Err(Error::Metadata {
+            path: origin.clone(),
+            detail: format!("the shapes primary column is `{primary}`, not `geometry`"),
+        });
+    }
     let column_meta = geo
         .get("columns")
-        .and_then(|value| value.get(&primary))
+        .and_then(|value| value.get(primary))
         .ok_or_else(|| Error::Metadata {
             path: origin.clone(),
             detail: format!("the geo metadata describes no column `{primary}`"),
@@ -359,12 +651,6 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             path: origin.clone(),
             detail: format!("the geo column `{primary}` names no encoding"),
         })?;
-    if encoding != "WKB" {
-        return Err(Error::Unsupported {
-            path: origin.clone(),
-            detail: format!("the geo column `{primary}` uses the `{encoding}` encoding, not WKB"),
-        });
-    }
     let rows = parquet.rows();
     if rows == 0 {
         return Err(Error::Metadata {
@@ -372,97 +658,219 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             detail: "the shapes parquet holds no row".to_string(),
         });
     }
-    let geometry = parquet.binary_column(&origin, &primary)?;
-    let radius = match parquet.column("radius") {
-        Some(_) => Some(parquet.number_column(&origin, "radius")?),
-        None => None,
-    };
+    let (row_ids, excluded) = parquet.row_ids(&origin)?;
     let mut circles = Vec::new();
     let mut polygons = Vec::new();
     let mut kind: Option<bool> = None;
-    for (row, value) in geometry.iter().enumerate() {
-        let bytes = value.as_deref().ok_or_else(|| Error::Metadata {
-            path: origin.clone(),
-            detail: format!("the geometry of row {row} is missing"),
-        })?;
-        let parsed = parse_wkb(bytes).map_err(|detail| Error::Metadata {
-            path: origin.clone(),
-            detail: format!("row {row} holds invalid WKB geometry: {detail}"),
-        })?;
-        let is_circle = matches!(parsed, Wkb::Point(_));
-        if let Some(expected) = kind {
-            if expected != is_circle {
+    let mut push_polygons = |polygon: PolygonShape, row: usize| -> Result<(), Error> {
+        let area = polygon.area();
+        if !area.is_finite() || area <= 0.0 {
+            return Err(Error::Metadata {
+                path: origin.clone(),
+                detail: format!("the polygon of row {row} has no positive finite area"),
+            });
+        }
+        polygons.push(polygon);
+        Ok(())
+    };
+    match encoding {
+        "WKB" => {
+            let geometry = parquet.binary_column(&origin, primary)?;
+            let radius = match parquet.column("radius") {
+                Some(_) => Some(parquet.number_column(&origin, "radius")?),
+                None => None,
+            };
+            for (row, value) in geometry.iter().enumerate() {
+                let bytes = value.as_deref().ok_or_else(|| Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("the geometry of row {row} is missing"),
+                })?;
+                let parsed = parse_wkb(bytes).map_err(|detail| Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("row {row} holds invalid WKB geometry: {detail}"),
+                })?;
+                let is_circle = matches!(parsed, Wkb::Point(_));
+                if let Some(expected) = kind {
+                    if expected != is_circle {
+                        return Err(Error::Metadata {
+                            path: origin.clone(),
+                            detail: "the shapes element mixes circles and polygons".to_string(),
+                        });
+                    }
+                } else {
+                    kind = Some(is_circle);
+                }
+                match parsed {
+                    Wkb::Point(point) => {
+                        let values = radius.as_ref().ok_or_else(|| Error::Metadata {
+                            path: origin.clone(),
+                            detail: "a shapes element of circles carries no radius column"
+                                .to_string(),
+                        })?;
+                        let radius = values[row];
+                        if !radius.is_finite() || radius <= 0.0 {
+                            return Err(Error::Metadata {
+                                path: origin.clone(),
+                                detail: format!(
+                                    "the circle radius of row {row} is not a positive length"
+                                ),
+                            });
+                        }
+                        let center =
+                            map.plane(point[0], point[1])
+                                .map_err(|detail| Error::Metadata {
+                                    path: origin.clone(),
+                                    detail: format!(
+                                        "the circle of row {row} does not map: {detail}"
+                                    ),
+                                })?;
+                        let radii = map.radii(radius).map_err(|detail| Error::Metadata {
+                            path: origin.clone(),
+                            detail: format!("the circle of row {row} does not map: {detail}"),
+                        })?;
+                        if !center.iter().all(|value| value.is_finite())
+                            || !radii.iter().all(|value| value.is_finite() && *value > 0.0)
+                        {
+                            return Err(Error::Metadata {
+                                path: origin.clone(),
+                                detail: format!(
+                                    "the circle of row {row} does not map to a finite shape"
+                                ),
+                            });
+                        }
+                        circles.push(Circle { center, radii });
+                    }
+                    Wkb::Polygon(rings) => {
+                        let transformed = transform_rings(&map, rings, &origin, row)?;
+                        push_polygons(PolygonShape::single(transformed), row)?;
+                    }
+                    Wkb::MultiPolygon(parts) => {
+                        let transformed = parts
+                            .into_iter()
+                            .map(|rings| transform_rings(&map, rings, &origin, row))
+                            .collect::<Result<Vec<_>, Error>>()?;
+                        push_polygons(PolygonShape::multi(transformed), row)?;
+                    }
+                }
+            }
+        }
+        "point" => {
+            let geometry = parquet.geometry_arrays(&origin, primary)?;
+            if parquet.column("radius").is_none() {
                 return Err(Error::Metadata {
                     path: origin.clone(),
-                    detail: "the shapes element mixes circles and polygons".to_string(),
+                    detail: "a shapes element of circles carries no radius column".to_string(),
                 });
             }
-        } else {
-            kind = Some(is_circle);
+            let radius = parquet.number_column(&origin, "radius")?;
+            kind = Some(true);
+            let mut row = 0usize;
+            for array in &geometry {
+                for index in 0..array.len() {
+                    let point =
+                        decode_point(array.as_ref(), index).map_err(|detail| Error::Metadata {
+                            path: origin.clone(),
+                            detail: format!("the point geometry of row {row} is invalid: {detail}"),
+                        })?;
+                    let radius = radius[row];
+                    if !radius.is_finite() || radius <= 0.0 {
+                        return Err(Error::Metadata {
+                            path: origin.clone(),
+                            detail: format!(
+                                "the circle radius of row {row} is not a positive length"
+                            ),
+                        });
+                    }
+                    let center =
+                        map.plane(point[0], point[1])
+                            .map_err(|detail| Error::Metadata {
+                                path: origin.clone(),
+                                detail: format!("the circle of row {row} does not map: {detail}"),
+                            })?;
+                    let radii = map.radii(radius).map_err(|detail| Error::Metadata {
+                        path: origin.clone(),
+                        detail: format!("the circle of row {row} does not map: {detail}"),
+                    })?;
+                    if !center.iter().all(|value| value.is_finite())
+                        || !radii.iter().all(|value| value.is_finite() && *value > 0.0)
+                    {
+                        return Err(Error::Metadata {
+                            path: origin.clone(),
+                            detail: format!(
+                                "the circle of row {row} does not map to a finite shape"
+                            ),
+                        });
+                    }
+                    circles.push(Circle { center, radii });
+                    row += 1;
+                }
+            }
         }
-        match parsed {
-            Wkb::Point(point) => {
-                let values = radius.as_ref().ok_or_else(|| Error::Metadata {
-                    path: origin.clone(),
-                    detail: "a shapes element of circles carries no radius column".to_string(),
-                })?;
-                let radius = values[row];
-                if !radius.is_finite() || radius <= 0.0 {
-                    return Err(Error::Metadata {
-                        path: origin.clone(),
-                        detail: format!("the circle radius of row {row} is not a positive length"),
-                    });
+        "polygon" | "multipolygon" => {
+            let geometry = parquet.geometry_arrays(&origin, primary)?;
+            kind = Some(false);
+            let mut row = 0usize;
+            for array in &geometry {
+                for index in 0..array.len() {
+                    let parts = if encoding == "polygon" {
+                        vec![decode_polygon(array.as_ref(), index).map_err(|detail| {
+                            Error::Metadata {
+                                path: origin.clone(),
+                                detail: format!(
+                                    "the polygon geometry of row {row} is invalid: {detail}"
+                                ),
+                            }
+                        })?]
+                    } else {
+                        decode_multipolygon(array.as_ref(), index).map_err(|detail| {
+                            Error::Metadata {
+                                path: origin.clone(),
+                                detail: format!(
+                                    "the multipolygon geometry of row {row} is invalid: {detail}"
+                                ),
+                            }
+                        })?
+                    };
+                    let transformed = parts
+                        .into_iter()
+                        .map(|rings| transform_rings(&map, rings, &origin, row))
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    if encoding == "polygon" {
+                        let rings = transformed
+                            .into_iter()
+                            .next()
+                            .expect("a polygon holds its rings");
+                        push_polygons(PolygonShape::single(rings), row)?;
+                    } else {
+                        push_polygons(PolygonShape::multi(transformed), row)?;
+                    }
+                    row += 1;
                 }
-                let center = map_point(&affine, point);
-                let radii = scaled_radii(&affine, radius);
-                if !center.iter().all(|value| value.is_finite())
-                    || !radii.iter().all(|value| value.is_finite() && *value > 0.0)
-                {
-                    return Err(Error::Metadata {
-                        path: origin.clone(),
-                        detail: format!("the circle of row {row} does not map to a finite shape"),
-                    });
-                }
-                circles.push(Circle { center, radii });
             }
-            Wkb::Polygon(rings) => {
-                let transformed = transform_rings(&affine, rings);
-                let (_, area) = Polygons::Single(transformed.clone()).centroid_area();
-                if !area.is_finite() || area <= 0.0 {
-                    return Err(Error::Metadata {
-                        path: origin.clone(),
-                        detail: format!("the polygon of row {row} has no positive finite area"),
-                    });
-                }
-                polygons.push(Polygons::Single(transformed));
-            }
-            Wkb::MultiPolygon(polygons_raw) => {
-                let transformed = polygons_raw
-                    .into_iter()
-                    .map(|rings| transform_rings(&affine, rings))
-                    .collect::<Vec<_>>();
-                let (_, area) = Polygons::Multi(transformed.clone()).centroid_area();
-                if !area.is_finite() || area <= 0.0 {
-                    return Err(Error::Metadata {
-                        path: origin.clone(),
-                        detail: format!(
-                            "the multipolygon of row {row} has no positive finite area"
-                        ),
-                    });
-                }
-                polygons.push(Polygons::Multi(transformed));
-            }
+        }
+        other => {
+            return Err(Error::Unsupported {
+                path: origin.clone(),
+                detail: format!("the geo column `{primary}` uses the `{other}` encoding"),
+            });
         }
     }
-    let is_circles = kind != Some(false);
+    if kind.is_none() {
+        return Err(Error::Metadata {
+            path: origin.clone(),
+            detail: "the shapes element records no geometry".to_string(),
+        });
+    }
+    let is_circles = kind == Some(true);
     let geometry = match is_circles {
         true => ShapeGeometry::Circles(circles),
         false => ShapeGeometry::Polygons(polygons),
     };
+    check_row_ids(&origin, &row_ids, true)?;
     let names = parquet.column_names();
     let mut columns = Vec::new();
     for name in names {
-        if name == primary || (is_circles && name == "radius") {
+        if name == primary || (is_circles && name == "radius") || excluded.contains(&name) {
             continue;
         }
         let values = parquet.cells(&origin, &name)?;
@@ -471,16 +879,67 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
     Ok(Shapes {
         name: name.to_string(),
         geometry,
+        row_ids,
         columns,
     })
 }
 
-fn transform_rings(affine: &Affine, rings: Vec<Vec<[f64; 2]>>) -> Vec<Vec<[f64; 2]>> {
+fn check_row_ids(origin: &str, row_ids: &[Cell], unique: bool) -> Result<(), Error> {
+    let mut keys = HashSet::new();
+    for (row, id) in row_ids.iter().enumerate() {
+        let key = cell_key(id).ok_or_else(|| Error::Metadata {
+            path: origin.to_string(),
+            detail: format!("the row identifier of row {row} is missing or not finite"),
+        })?;
+        if unique && !keys.insert(key) {
+            return Err(Error::Metadata {
+                path: origin.to_string(),
+                detail: format!("the row identifier of row {row} repeats"),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn cell_key(cell: &Cell) -> Option<String> {
+    match cell {
+        Cell::Missing => None,
+        Cell::Text(text) => Some(format!("t:{text}")),
+        Cell::Number(value) if value.is_finite() && value.fract() == 0.0 => {
+            Some(format!("n:{}", *value as i128))
+        }
+        Cell::Number(value) if value.is_finite() => Some(format!("n:{value}")),
+        Cell::Number(_) => None,
+    }
+}
+
+fn transform_rings(
+    map: &GeometryMap,
+    rings: Vec<Vec<[f64; 2]>>,
+    origin: &str,
+    row: usize,
+) -> Result<Vec<Vec<[f64; 2]>>, Error> {
     rings
         .into_iter()
         .map(|ring| {
             ring.into_iter()
-                .map(|point| map_point(affine, point))
+                .map(|point| {
+                    let mapped =
+                        map.plane(point[0], point[1])
+                            .map_err(|detail| Error::Metadata {
+                                path: origin.to_string(),
+                                detail: format!("the polygon of row {row} does not map: {detail}"),
+                            })?;
+                    if !mapped.iter().all(|value| value.is_finite()) {
+                        return Err(Error::Metadata {
+                            path: origin.to_string(),
+                            detail: format!(
+                                "the polygon of row {row} does not map to finite points"
+                            ),
+                        });
+                    }
+                    Ok(mapped)
+                })
                 .collect()
         })
         .collect()
@@ -495,6 +954,23 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             path: origin,
             detail: format!("the points element `{name}` is encoded as `{encoding}`"),
         });
+    }
+    require_version(root, group, &attributes, "0.2")?;
+    if storage04(root)?
+        && let Some(attrs) = attributes
+            .get("spatialdata_attrs")
+            .and_then(Value::as_object)
+    {
+        for key in ["feature_key", "instance_key"] {
+            if let Some(value) = attrs.get(key)
+                && value.as_str().is_none_or(str::is_empty)
+            {
+                return Err(Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("the points `{key}` is not a column name"),
+                });
+            }
+        }
     }
     let axes = axes(root, group, &attributes)?;
     let dims = match axes
@@ -512,7 +988,11 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             });
         }
     };
-    let affine = affine(root, group, &attributes, dims)?;
+    let map = if storage04(root)? {
+        GeometryMap::draft(root, group, &attributes, &axes)?
+    } else {
+        GeometryMap::legacy(root, group, &attributes, &axes)?
+    };
     let payload = hcs::join(group, "points.parquet");
     if root.path().is_none() {
         return Err(Error::Unsupported {
@@ -530,7 +1010,9 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
     }
     parts.sort_by_key(|entry| part_number(entry).expect("a retained point part is numbered"));
     let mut positions = Vec::new();
+    let mut row_ids: Vec<Cell> = Vec::new();
     let mut columns: Option<Vec<(String, Vec<Cell>)>> = None;
+    let mut schema: Option<Vec<(String, DataType)>> = None;
     for part in parts {
         let path = hcs::join(&payload, &part);
         let bytes = read_payload(root, &path)?.ok_or_else(|| Error::Metadata {
@@ -538,6 +1020,23 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             detail: "a points parquet part listed by the group is missing".to_string(),
         })?;
         let parquet = ParquetFile::open(&root.tag(&path), bytes)?;
+        if dims == 2 && parquet.column("z").is_some() {
+            return Err(Error::Metadata {
+                path: origin.clone(),
+                detail: "a two-dimensional points element carries a `z` column".to_string(),
+            });
+        }
+        let part_schema = parquet.schema_fields();
+        if let Some(expected) = &schema {
+            if expected != &part_schema {
+                return Err(Error::Metadata {
+                    path: origin.clone(),
+                    detail: "the points parquet parts do not share one schema".to_string(),
+                });
+            }
+        } else {
+            schema = Some(part_schema);
+        }
         let rows = parquet.rows();
         if (positions.len() as u64).saturating_add(rows as u64) > ELEMENT_LIMIT {
             return Err(Error::Unsupported {
@@ -545,10 +1044,10 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
                 detail: format!("the points element `{name}` holds more values than can be held"),
             });
         }
-        let x = parquet.number_column(&origin, "x")?;
-        let y = parquet.number_column(&origin, "y")?;
+        let x = parquet.coordinate_column(&origin, "x")?;
+        let y = parquet.coordinate_column(&origin, "y")?;
         let z = if dims == 3 {
-            Some(parquet.number_column(&origin, "z")?)
+            Some(parquet.coordinate_column(&origin, "z")?)
         } else {
             None
         };
@@ -560,24 +1059,26 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
                     detail: "a point coordinate is missing or not finite".to_string(),
                 });
             }
-            let mapped = |row_axis: usize| {
-                (0..dims)
-                    .map(|column| affine.linear(row_axis, column) * raw[column])
-                    .sum::<f64>()
-                    + affine.offset(row_axis)
-            };
-            let px = mapped(0);
-            let py = mapped(1);
-            let pz = if dims == 3 { mapped(2) } else { 0.0 };
-            if ![px, py, pz].iter().all(|value| value.is_finite()) {
+            let mapped = map.point(raw, dims).map_err(|detail| Error::Metadata {
+                path: origin.clone(),
+                detail: format!("a point coordinate does not map: {detail}"),
+            })?;
+            if ![mapped[0], mapped[1], mapped[2]]
+                .iter()
+                .all(|value| value.is_finite())
+            {
                 return Err(Error::Metadata {
                     path: origin.clone(),
                     detail: "a point coordinate does not map to a finite position".to_string(),
                 });
             }
-            positions.push([px, py, pz]);
+            positions.push(mapped);
         }
-        let reserved = |name: &str| name == "x" || name == "y" || (dims == 3 && name == "z");
+        let (part_ids, excluded) = parquet.row_ids(&origin)?;
+        row_ids.extend(part_ids);
+        let reserved = |name: &str| {
+            name == "x" || name == "y" || (dims == 3 && name == "z") || excluded.contains(name)
+        };
         let names = parquet.column_names();
         if let Some(existing) = columns.as_mut() {
             let expected = existing.len();
@@ -614,9 +1115,11 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             columns = Some(held);
         }
     }
+    check_row_ids(&origin, &row_ids, false)?;
     Ok(Points {
         name: name.to_string(),
         positions,
+        row_ids,
         columns: columns.unwrap_or_default(),
     })
 }
@@ -691,6 +1194,14 @@ impl ParquetFile {
         self.batches.iter().map(RecordBatch::num_rows).sum()
     }
 
+    fn schema_fields(&self) -> Vec<(String, DataType)> {
+        self.schema
+            .fields()
+            .iter()
+            .map(|field| (field.name().clone(), field.data_type().clone()))
+            .collect()
+    }
+
     fn metadata_value(&self, origin: &str, key: &str) -> Result<Option<Value>, Error> {
         let Some((_, value)) = self.metadata.iter().find(|(held, _)| held == key) else {
             return Ok(None);
@@ -716,6 +1227,22 @@ impl ParquetFile {
             .fields()
             .iter()
             .position(|field| field.name() == name)
+    }
+
+    fn geometry_arrays(
+        &self,
+        origin: &str,
+        name: &str,
+    ) -> Result<Vec<arrow_array::ArrayRef>, Error> {
+        let index = self.column(name).ok_or_else(|| Error::Metadata {
+            path: origin.to_string(),
+            detail: format!("the parquet file carries no `{name}` column"),
+        })?;
+        Ok(self
+            .batches
+            .iter()
+            .map(|batch| batch.column(index).clone())
+            .collect())
     }
 
     fn cells(&self, origin: &str, name: &str) -> Result<Vec<Cell>, Error> {
@@ -752,6 +1279,24 @@ impl ParquetFile {
         Ok(held)
     }
 
+    fn coordinate_column(&self, origin: &str, name: &str) -> Result<Vec<f64>, Error> {
+        let index = self.column(name).ok_or_else(|| Error::Metadata {
+            path: origin.to_string(),
+            detail: format!("the parquet file carries no `{name}` column"),
+        })?;
+        let data_type = self.schema.field(index).data_type();
+        if !matches!(
+            data_type,
+            DataType::Int32 | DataType::Int64 | DataType::Float32 | DataType::Float64
+        ) {
+            return Err(Error::Metadata {
+                path: origin.to_string(),
+                detail: format!("the coordinate column `{name}` has type `{data_type}`"),
+            });
+        }
+        self.number_column(origin, name)
+    }
+
     fn binary_column(&self, origin: &str, name: &str) -> Result<Vec<Option<Vec<u8>>>, Error> {
         let index = self.column(name).ok_or_else(|| Error::Metadata {
             path: origin.to_string(),
@@ -767,6 +1312,106 @@ impl ParquetFile {
             held.append(&mut values);
         }
         Ok(held)
+    }
+
+    fn row_ids(&self, origin: &str) -> Result<(Vec<Cell>, HashSet<String>), Error> {
+        let rows = self.rows();
+        let mut excluded = HashSet::new();
+        let Some(pandas) = self.metadata_value(origin, "pandas")? else {
+            return Ok((
+                (0..rows)
+                    .map(|row| Cell::Number(row as f64))
+                    .collect::<Vec<_>>(),
+                excluded,
+            ));
+        };
+        let columns = pandas
+            .get("index_columns")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if columns.is_empty() {
+            return Ok((
+                (0..rows)
+                    .map(|row| Cell::Number(row as f64))
+                    .collect::<Vec<_>>(),
+                excluded,
+            ));
+        }
+        if columns.len() > 1 {
+            return Err(Error::Metadata {
+                path: origin.to_string(),
+                detail: "a parquet file carries a multi-level row index".to_string(),
+            });
+        }
+        match &columns[0] {
+            Value::String(name) => {
+                if self.column(name).is_none() {
+                    return Err(Error::Metadata {
+                        path: origin.to_string(),
+                        detail: format!("the pandas row index column `{name}` is missing"),
+                    });
+                }
+                let ids = self.cells(origin, name)?;
+                excluded.insert(name.clone());
+                for id in &ids {
+                    if cell_key(id).is_none() {
+                        return Err(Error::Metadata {
+                            path: origin.to_string(),
+                            detail: format!(
+                                "the pandas row index column `{name}` carries a missing value"
+                            ),
+                        });
+                    }
+                }
+                Ok((ids, excluded))
+            }
+            Value::Object(range) if range.get("kind").and_then(Value::as_str) == Some("range") => {
+                let integer = |key: &str| -> Result<i64, Error> {
+                    let value = range
+                        .get(key)
+                        .and_then(Value::as_f64)
+                        .filter(|value| value.is_finite() && value.fract() == 0.0)
+                        .ok_or_else(|| Error::Metadata {
+                            path: origin.to_string(),
+                            detail: format!("the pandas range index `{key}` is not an integer"),
+                        })?;
+                    Ok(value as i64)
+                };
+                let start = integer("start")?;
+                let step = integer("step")?;
+                let stop = integer("stop")?;
+                if step == 0 {
+                    return Err(Error::Metadata {
+                        path: origin.to_string(),
+                        detail: "the pandas range index step is zero".to_string(),
+                    });
+                }
+                let mut ids = Vec::with_capacity(rows);
+                let mut value = start;
+                while (step > 0 && value < stop) || (step < 0 && value > stop) {
+                    ids.push(Cell::Number(value as f64));
+                    match value.checked_add(step) {
+                        Some(next) => value = next,
+                        None => break,
+                    }
+                }
+                if ids.len() != rows {
+                    return Err(Error::Metadata {
+                        path: origin.to_string(),
+                        detail: format!(
+                            "the pandas range index describes {} rows but the file holds {rows}",
+                            ids.len()
+                        ),
+                    });
+                }
+                Ok((ids, excluded))
+            }
+            _ => Err(Error::Metadata {
+                path: origin.to_string(),
+                detail: "the pandas index_columns entry is not a column name or range".to_string(),
+            }),
+        }
     }
 }
 
@@ -920,6 +1565,112 @@ fn decode_dictionary(array: &dyn Array) -> Result<Vec<Cell>, String> {
     attempt!(UInt32Type);
     attempt!(UInt64Type);
     Err("a dictionary column uses an unsupported key type".to_string())
+}
+
+fn list_value(array: &dyn Array, row: usize) -> Result<arrow_array::ArrayRef, String> {
+    if array.is_null(row) {
+        return Err("a geometry value is missing".to_string());
+    }
+    match array.data_type() {
+        DataType::List(_) => {
+            let list = array
+                .as_any()
+                .downcast_ref::<ListArray>()
+                .ok_or_else(|| "the list array has another type".to_string())?;
+            Ok(list.value(row))
+        }
+        DataType::LargeList(_) => {
+            let list = array
+                .as_any()
+                .downcast_ref::<LargeListArray>()
+                .ok_or_else(|| "the large list array has another type".to_string())?;
+            Ok(list.value(row))
+        }
+        DataType::FixedSizeList(_, _) => {
+            let list = array
+                .as_any()
+                .downcast_ref::<FixedSizeListArray>()
+                .ok_or_else(|| "the fixed size list array has another type".to_string())?;
+            Ok(list.value(row))
+        }
+        other => Err(format!("the geometry node is a `{other}`, not a list")),
+    }
+}
+
+fn decode_point(array: &dyn Array, row: usize) -> Result<[f64; 2], String> {
+    let structure = match array.data_type() {
+        DataType::Struct(_) => array
+            .as_any()
+            .downcast_ref::<StructArray>()
+            .ok_or_else(|| "the point array has another type".to_string())?,
+        _ => {
+            return Err("a native point geometry is not a coordinate struct".to_string());
+        }
+    };
+    if structure.is_null(row) {
+        return Err("a point coordinate is missing".to_string());
+    }
+    let field = |name: &str| -> Result<arrow_array::ArrayRef, String> {
+        let index = structure
+            .fields()
+            .iter()
+            .position(|field| field.name() == name)
+            .ok_or_else(|| format!("a point coordinate struct carries no `{name}` field"))?;
+        Ok(structure.column(index).clone())
+    };
+    let x = field("x")?;
+    let y = field("y")?;
+    let coordinate = |values: &dyn Array| -> Result<f64, String> {
+        let numbers = values
+            .as_any()
+            .downcast_ref::<arrow_array::Float64Array>()
+            .ok_or_else(|| "a point coordinate is not a double".to_string())?;
+        numbers
+            .is_valid(row)
+            .then(|| numbers.value(row))
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| "a point coordinate is missing or not finite".to_string())
+    };
+    Ok([coordinate(x.as_ref())?, coordinate(y.as_ref())?])
+}
+
+fn decode_ring(array: &dyn Array, row: usize) -> Result<Vec<[f64; 2]>, String> {
+    let points = list_value(array, row)?;
+    if points.is_empty() {
+        return Err("a polygon ring holds no point".to_string());
+    }
+    let mut ring = Vec::with_capacity(points.len());
+    for index in 0..points.len() {
+        ring.push(decode_point(points.as_ref(), index)?);
+    }
+    if ring.len() < 3 {
+        return Err("a polygon ring holds fewer than three points".to_string());
+    }
+    Ok(ring)
+}
+
+fn decode_polygon(array: &dyn Array, row: usize) -> Result<Vec<Vec<[f64; 2]>>, String> {
+    let rings = list_value(array, row)?;
+    if rings.is_empty() {
+        return Err("a polygon holds no ring".to_string());
+    }
+    let mut held = Vec::with_capacity(rings.len());
+    for index in 0..rings.len() {
+        held.push(decode_ring(rings.as_ref(), index)?);
+    }
+    Ok(held)
+}
+
+fn decode_multipolygon(array: &dyn Array, row: usize) -> Result<Vec<Vec<Vec<[f64; 2]>>>, String> {
+    let polygons = list_value(array, row)?;
+    if polygons.is_empty() {
+        return Err("a multipolygon holds no polygon".to_string());
+    }
+    let mut held = Vec::with_capacity(polygons.len());
+    for index in 0..polygons.len() {
+        held.push(decode_polygon(polygons.as_ref(), index)?);
+    }
+    Ok(held)
 }
 
 enum Wkb {

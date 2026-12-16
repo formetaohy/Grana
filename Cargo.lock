@@ -4128,6 +4128,7 @@ name = "grana-image"
 version = "0.2.3"
 dependencies = [
  "arrow-array",
+ "arrow-buffer",
  "arrow-schema",
  "bytes",
  "glam 0.30.10",
