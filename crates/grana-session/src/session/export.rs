@@ -116,7 +116,7 @@ fn write_file(
 
 impl Session {
     pub(super) fn export_provenance(&mut self) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -222,7 +222,7 @@ impl Session {
     }
 
     fn write_coloc(&mut self, path: PathBuf) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -333,7 +333,7 @@ impl Session {
     }
 
     pub(super) fn export_points(&mut self) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -392,7 +392,7 @@ impl Session {
     }
 
     pub(super) fn export_sholl(&mut self, set: ObjectSetId) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -426,7 +426,7 @@ impl Session {
     }
 
     fn write_sholl(&mut self, set: ObjectSetId, path: PathBuf) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -494,7 +494,7 @@ impl Session {
     }
 
     fn write_spatial(&mut self, path: PathBuf) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -617,7 +617,7 @@ impl Session {
         shift: i32,
         path: PathBuf,
     ) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -651,7 +651,7 @@ impl Session {
     }
 
     pub(super) fn export_meshes(&mut self, scope: MeshScope, format: MeshFormat) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }

@@ -223,26 +223,8 @@ impl Plan {
         self.samples
     }
 
-    pub(crate) fn into_parts(
-        self,
-    ) -> (
-        Destination,
-        OutputSize,
-        bool,
-        Vec<Pose>,
-        u32,
-        Region,
-        NonZeroU32,
-    ) {
-        (
-            self.destination,
-            self.size,
-            self.transparent,
-            self.poses,
-            self.fps,
-            self.region,
-            self.samples,
-        )
+    pub(crate) fn fps(&self) -> u32 {
+        self.fps
     }
 }
 

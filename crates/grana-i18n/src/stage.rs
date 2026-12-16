@@ -22,6 +22,7 @@ pub enum Stage {
     Project(String),
     Aligning(String),
     Registering(String),
+    Calibrating(String),
     Channels(String),
     SuperResolutionCompose(String),
     SuperResolutionRender(String),
@@ -105,6 +106,10 @@ impl Stage {
             Self::Registering(name) => match english {
                 true => format!("Registering the channels of {name}"),
                 false => format!("正在配准 {name} 的通道"),
+            },
+            Self::Calibrating(name) => match english {
+                true => format!("Calibrating the point spread function of {name}"),
+                false => format!("正在标定 {name} 的点扩散函数"),
             },
             Self::Channels(name) => match english {
                 true => format!("Exporting the derived channels of {name}"),

@@ -85,7 +85,7 @@ impl Session {
     }
 
     pub(crate) fn export_geff(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
-        if self.tasks.writing() {
+        if self.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
         let image = self
@@ -134,7 +134,7 @@ impl Session {
         set: ObjectSetId,
         path: &Path,
     ) -> Result<(), Fault> {
-        if self.tasks.writing() {
+        if self.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
         let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;

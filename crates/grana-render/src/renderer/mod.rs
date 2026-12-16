@@ -786,6 +786,7 @@ impl Renderer {
             total == self.total,
             "an export reserves inside the budget the renderer was negotiated"
         );
+        self.exporting = false;
         self.demand = frame.demand;
         let labels = self.labels_capacity(pyramid);
         let frames =
@@ -833,6 +834,46 @@ impl Renderer {
             self.wanted = self.wanted.min(installed);
         }
         Ok(())
+    }
+
+    pub fn release(&mut self) {
+        self.resources = None;
+        self.meshes = None;
+        self.splats = None;
+        self.targets.clear();
+        self.transfer.discard();
+        self.times.clear();
+        self.sliced.clear();
+        self.viewports.clear();
+        self.regions.clear();
+        for pick in self.picks.values_mut() {
+            pick.readback = None;
+            pick.pending = false;
+        }
+        self.infos.clear();
+        self.stamps.clear();
+        self.sections.clear();
+        self.arrivals.clear();
+        self.arrival_flood = false;
+        self.budget = 0;
+        self.residency_target = 0;
+        self.frames = 0;
+        self.mesh_budget = 0;
+        self.surface_plan = 0;
+        self.layers = crate::fragment::LAYER_MIN;
+        self.exporting = false;
+        self.export_level = None;
+        self.pin = None;
+        self.streaming = false;
+        self.wanted = 0;
+        self.deficit = 0;
+        self.reclaim = false;
+        self.degraded = None;
+        let minimal = self.support().max(1);
+        assert!(
+            self.claim.resize(minimal),
+            "releasing the renderer resources always lowers its claim"
+        );
     }
 
     pub fn seed_hollow(&mut self, mask: crate::BrickMask) {

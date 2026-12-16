@@ -113,7 +113,7 @@ impl DatasetExport {
 
 impl super::Session {
     pub(super) fn export_dataset(&mut self) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices
                 .say(crate::Message::error(Notice::ExportRunning));
             return;
@@ -220,7 +220,7 @@ impl super::Session {
     }
 
     fn write_dataset(&mut self, request: Request) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices
                 .say(crate::Message::error(Notice::ExportRunning));
             return;

@@ -1,17 +1,21 @@
 use std::path::Path;
 
+use grana_calibration::Settings;
 use grana_i18n::Fault;
 use grana_i18n::notice::Notice;
 use grana_measure::{ColocSettings, ColocThresholds};
-use grana_scene::{Alignment, ObjectParams, ObjectSetId, Provenance, Scene};
+use grana_object::SurfaceCut;
+use grana_scene::{Alignment, ObjectKind, ObjectParams, ObjectSetId, Provenance, Scene};
 
 use super::work::{
-    ClustersWork, ColocFields, ColocWork, DetectJob, DetectWork, EditTarget, EditWork,
-    ImportInteropWork, ImportLabelsWork, ImportLocalizationsWork, LocalizeWork, ObjectColocWork,
-    RelationSpec, RelationWork, TrackWork,
+    CalibrateWork, ClustersWork, ColocFields, ColocWork, DetectJob, DetectWork, DriftWork,
+    EditTarget, EditWork, ImportInteropWork, ImportLabelsWork, ImportLocalizationsWork,
+    LocalizeWork, ObjectColocWork, RecutWork, RegisterWork, RelationSpec, RelationWork, TrackWork,
 };
 use super::{Env, ReplayError, Work};
 use crate::run;
+
+const CALIBRATION_ITERATIONS: u32 = 10;
 
 pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, ReplayError> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
@@ -454,4 +458,274 @@ pub fn track(scene: &Scene, set: ObjectSetId) -> Result<Option<Work>, ReplayErro
 fn localization_table(file: &str) -> bool {
     let path = Path::new(file);
     path.is_file() && grana_format::readout::localization::has_extension(path)
+}
+
+pub fn label(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, ReplayError> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    let name = object.name().to_string();
+    let job = crate::label::prepare(
+        scene,
+        set,
+        env.path.map(Path::to_path_buf),
+        env.group.unwrap_or("/"),
+    )?;
+    Ok(Work::Label(super::work::LabelWork::new(set, name, job)))
+}
+
+pub fn drift(
+    scene: &Scene,
+    env: &Env<'_>,
+    channel: usize,
+    reference: u32,
+) -> Result<Work, ReplayError> {
+    let frames = scene.frame_count();
+    if frames < 2 {
+        return Err(ReplayError::Notice(Notice::DatasetHoldsOneFrameAlign));
+    }
+    if channel >= scene.dataset.channels().len() {
+        return Err(ReplayError::Notice(
+            Notice::ProtocolAlignsChannelDatasetDoes,
+        ));
+    }
+    if channel >= scene.base_channels() {
+        return Err(ReplayError::Notice(
+            Notice::DriftCorrectionAlignsStoredChannel,
+        ));
+    }
+    if reference >= frames {
+        return Err(ReplayError::Notice(Notice::ProtocolAlignsFrameDatasetDoes));
+    }
+    if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
+        return Err(ReplayError::Notice(
+            Notice::SelectedChannelIntensityRangeAlign,
+        ));
+    }
+    Ok(Work::Drift(DriftWork::frames(
+        scene.dataset.name().to_string(),
+        std::sync::Arc::clone(env.channels),
+        run::DriftRequest::new(channel, reference),
+    )))
+}
+
+pub fn localization_drift(scene: &Scene, set: ObjectSetId) -> Result<Work, ReplayError> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    if object.kind() != ObjectKind::Spots {
+        return Err(ReplayError::Notice(
+            Notice::LocalizationDriftAlignsSpotObject,
+        ));
+    }
+    if object.localization().is_none() {
+        return Err(ReplayError::Notice(
+            Notice::ObjectSetCarriesLocalizationTable,
+        ));
+    }
+    if scene.frame_count() < 2 {
+        return Err(ReplayError::Notice(Notice::DatasetHoldsOneFrameAlign));
+    }
+    let name = object.name().to_string();
+    let channel = object.channel();
+    let base = scene.drift(channel).cloned().unwrap_or_default();
+    let reference = base.reference();
+    let request = run::LocalizationDriftRequest::new(object.source(), reference, channel, base);
+    Ok(Work::Drift(DriftWork::localizations(name, request)))
+}
+
+pub fn register(scene: &Scene, env: &Env<'_>, reference: usize) -> Result<Work, ReplayError> {
+    if scene.base_channels() < 2 {
+        return Err(ReplayError::Notice(Notice::DatasetHoldsOneChannelRegister));
+    }
+    if reference >= scene.base_channels() {
+        return Err(ReplayError::Notice(
+            Notice::ChannelRegistrationAlignsStoredChannel,
+        ));
+    }
+    let name = scene.dataset.channels()[reference].name().to_string();
+    let request = run::RegisterRequest::new(reference, scene.time());
+    Ok(Work::Register(RegisterWork::channels(
+        name,
+        std::sync::Arc::clone(env.channels),
+        request,
+    )))
+}
+
+pub struct FiducialPlan {
+    pub work: Work,
+    pub sets: Vec<ObjectSetId>,
+    pub total: usize,
+}
+
+pub fn fiducial(scene: &Scene, reference: usize) -> Result<FiducialPlan, ReplayError> {
+    if scene.base_channels() < 2 {
+        return Err(ReplayError::Notice(Notice::DatasetHoldsOneChannelRegister));
+    }
+    if reference >= scene.base_channels() {
+        return Err(ReplayError::Notice(
+            Notice::ChannelRegistrationAlignsStoredChannel,
+        ));
+    }
+    let fiducial = scene
+        .objects
+        .iter()
+        .filter(|set| {
+            set.kind() == ObjectKind::Spots
+                && set.channel() < scene.base_channels()
+                && set.localization().is_some()
+        })
+        .map(|set| (set.id(), set.channel()))
+        .collect::<Vec<_>>();
+    let Some(source) = fiducial
+        .iter()
+        .find(|(_, channel)| *channel == reference)
+        .map(|(set, _)| *set)
+    else {
+        return Err(ReplayError::Notice(
+            Notice::SelectedChannelCarriesLocalizationTable,
+        ));
+    };
+    let mut moving = Vec::new();
+    let mut channels = Vec::new();
+    for (set, channel) in &fiducial {
+        if *channel == reference || channels.contains(channel) {
+            continue;
+        }
+        channels.push(*channel);
+        moving.push(*set);
+    }
+    if moving.is_empty() {
+        return Err(ReplayError::Notice(
+            Notice::AnotherChannelNeedsLocalizationTable,
+        ));
+    }
+    let scale = scene
+        .dataset
+        .pyramid()
+        .level(0)
+        .voxel()
+        .into_iter()
+        .fold(f32::INFINITY, f32::min);
+    let reference_points = fiducial_points(scene, source)?;
+    let reference = run::FiducialChannel::new(reference, reference_points);
+    let mut moving_channels = Vec::new();
+    for (set, channel) in moving.iter().zip(channels) {
+        moving_channels.push(run::FiducialChannel::new(
+            channel,
+            fiducial_points(scene, *set)?,
+        ));
+    }
+    let sets = std::iter::once(source)
+        .chain(moving.iter().copied())
+        .collect::<Vec<_>>();
+    let total = moving.len();
+    let channels = scene.base_channels();
+    let name = scene.dataset.channels()[reference.channel()]
+        .name()
+        .to_string();
+    let request = run::FiducialRequest::new(reference, moving_channels, channels, scale);
+    Ok(FiducialPlan {
+        work: Work::Register(RegisterWork::fiducial(name, request)),
+        sets,
+        total,
+    })
+}
+
+pub fn calibrate(
+    scene: &Scene,
+    env: &Env<'_>,
+    source: usize,
+    threshold: f32,
+    separation: f32,
+) -> Result<Work, ReplayError> {
+    if source >= scene.base_channels() {
+        return Err(ReplayError::Notice(
+            Notice::PointSpreadFunctionCalibratedStored,
+        ));
+    }
+    let image = env.channels.image_shared();
+    let defaults = Settings::for_image(&image, source, scene.time());
+    let voxel = scene.dataset.voxel_size();
+    let settings = Settings::new(
+        source,
+        scene.time(),
+        threshold.clamp(1.0, 64.0),
+        separation.max(2.0 * voxel.x.min(voxel.y)).min(1.0e3),
+        defaults.half(),
+        defaults.bands(),
+    );
+    Ok(Work::Calibrate(CalibrateWork::new(
+        scene.dataset.name().to_string(),
+        image,
+        settings,
+        CALIBRATION_ITERATIONS,
+    )))
+}
+
+pub fn recut(
+    scene: &Scene,
+    set: ObjectSetId,
+    cut: SurfaceCut,
+    workers: usize,
+    store: &std::sync::Arc<grana_store::SpillStore>,
+) -> Result<Option<Work>, ReplayError> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    let source = object.source();
+    if source.counts().iter().all(Option::is_none) {
+        return Ok(None);
+    }
+    let ids = object.id_source();
+    let name = object.name().to_string();
+    Ok(Some(Work::Recut(RecutWork::new(
+        set,
+        name,
+        source,
+        cut,
+        workers,
+        std::sync::Arc::clone(store),
+        ids,
+    ))))
+}
+
+fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Result<Vec<[f32; 3]>, Fault> {
+    let Some(object) = scene.objects.get(set) else {
+        return Ok(Vec::new());
+    };
+    let grouped = object
+        .localization()
+        .is_some_and(|source| source.clustered());
+    if !grouped {
+        let mut points = Vec::new();
+        for time in 0..object.frame_count() {
+            let Some(frame) = object.frame_shared(time)? else {
+                continue;
+            };
+            for (index, spot) in frame.spots_of().iter().enumerate() {
+                if object.visible_object(time, index)? {
+                    points.push(spot.center());
+                }
+            }
+        }
+        return Ok(points);
+    }
+    let mut groups = std::collections::BTreeMap::<u32, (u32, [f64; 3])>::new();
+    for time in 0..object.frame_count() {
+        let Some(frame) = object.frame_shared(time)? else {
+            continue;
+        };
+        for (index, spot) in frame.spots_of().iter().enumerate() {
+            let Some(group) = spot.group() else {
+                continue;
+            };
+            if !object.visible_object(time, index)? {
+                continue;
+            }
+            let entry = groups.entry(group).or_insert((0, [0.0; 3]));
+            entry.0 += 1;
+            for (axis, value) in spot.center().iter().enumerate() {
+                entry.1[axis] += f64::from(*value);
+            }
+        }
+    }
+    Ok(groups
+        .values()
+        .map(|(count, sum)| [0, 1, 2].map(|axis| (sum[axis] / f64::from(*count)) as f32))
+        .collect())
 }

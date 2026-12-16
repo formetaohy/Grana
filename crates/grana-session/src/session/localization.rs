@@ -226,7 +226,7 @@ impl Session {
     }
 
     pub(super) fn export_localization_image(&mut self, set: ObjectSetId) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -263,7 +263,7 @@ impl Session {
     }
 
     pub(super) fn export_localization_composite(&mut self) {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
@@ -292,7 +292,7 @@ impl Session {
     }
 
     pub(crate) fn export_localization_composite_to(&mut self, path: &Path) -> Result<(), Fault> {
-        if self.tasks.writing() {
+        if self.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
         let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
@@ -337,7 +337,7 @@ impl Session {
         set: ObjectSetId,
         path: &Path,
     ) -> Result<(), Fault> {
-        if self.tasks.writing() {
+        if self.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
         let (window, spec, pixel, calibration, name, selected) = {

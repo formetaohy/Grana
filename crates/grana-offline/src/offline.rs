@@ -23,6 +23,8 @@ const READ_BYTES: u64 = 128 << 20;
 
 const STREAM_BYTES: u64 = 4 << 30;
 
+const MAX_ATTEMPTS: usize = 8;
+
 pub enum Outcome {
     Complete { path: PathBuf },
     Picture { pixels: Vec<u8>, size: [u32; 2] },
@@ -40,6 +42,14 @@ pub struct Offline {
     pipelines: Pipelines,
     passes: Option<grana_render::Profile>,
     profiled: u32,
+    #[cfg(test)]
+    fail_reservation: bool,
+    #[cfg(test)]
+    initial_limit: Option<usize>,
+    #[cfg(test)]
+    retries: usize,
+    #[cfg(test)]
+    retry_limit: Option<usize>,
 }
 
 impl Offline {
@@ -66,6 +76,14 @@ impl Offline {
             pipelines,
             passes: None,
             profiled: 0,
+            #[cfg(test)]
+            fail_reservation: false,
+            #[cfg(test)]
+            initial_limit: None,
+            #[cfg(test)]
+            retries: 0,
+            #[cfg(test)]
+            retry_limit: None,
         })
     }
 
@@ -134,295 +152,358 @@ impl Offline {
             Ok(footprint) => footprint,
             Err(detail) => return Outcome::Failed { detail },
         };
-        let (claim, allowance) = match self.split(size, footprint) {
-            Ok(split) => split,
-            Err(detail) => return Outcome::Failed { detail },
-        };
-        if std::env::var_os("GRANA_TRACE").is_some() {
-            eprintln!(
-                "budget total={:.1}MiB spare={:.1}MiB render={:.1}MiB export={:.1}MiB",
-                self.ledger.total() as f64 / (1u64 << 20) as f64,
-                self.ledger.spare() as f64 / (1u64 << 20) as f64,
-                allowance as f64 / (1u64 << 20) as f64,
-                footprint.bytes() as f64 / (1u64 << 20) as f64
-            );
-        }
-        let ceiling = allowance;
         let frame = FrameBudget::new(size, demand);
-        let layout_started = std::time::Instant::now();
-        let room = match self.renderer.capacity(
-            &self.device,
-            &pyramid,
-            grana_render::Placement::new(
-                allowance,
-                grana_render::Detail::new(needed.detail.level(), usize::MAX / 4),
-                frame,
-                0,
-                ceiling,
-            ),
-        ) {
-            Ok(room) => room,
-            Err(error) => {
-                return Outcome::Failed {
-                    detail: Fault::external(error.to_string()),
-                };
-            }
-        };
-        let mut detail = needed.detail;
-        let mut levels = needed.levels.clone();
-        let mut hollow = grana_render::BrickMask::default();
-        if demand.volume() && pyramid.frame_count() == 1 && scene.drift_warps(0).identity() {
-            hollow = grana_render::BrickMask::load(&pyramid, 0, |level| bricks.hollow(level, 0));
-            detail = detail.with_bricks(detail.bricks().min(hollow.capacity(&pyramid)));
-        }
-        let mut bricks_held = probe::Cache::empty();
-        if room < detail.bricks() {
-            let started = std::time::Instant::now();
-            let scanned = match probe::scan(probe::Scan {
-                plan: &plan,
-                pyramid: &pyramid,
-                scene: &scene,
-                bricks: bricks.as_ref(),
-                limit: room,
-                cancel,
-                progress,
-            }) {
-                Ok(Some(scanned)) => scanned,
-                Ok(None) => return Outcome::Cancelled,
-                Err(fault) => return Outcome::Failed { detail: fault },
-            };
-            if std::env::var_os("GRANA_TRACE").is_some() {
-                eprintln!(
-                    "scan room={room} wanted={} bricks={} hollow={} took={:.1}ms",
-                    detail.bricks(),
-                    scanned.detail.bricks(),
-                    scanned.hollow.count(),
-                    started.elapsed().as_secs_f64() * 1.0e3
-                );
-            }
-            detail = scanned.detail;
-            detail = detail.with_bricks(detail.bricks().min(needed.detail.bricks()));
-            hollow = scanned.hollow;
-            bricks_held = scanned.cache;
-        }
-        if room < detail.bricks() {
-            let held = match plan::fitted(&plan, &pyramid, room) {
-                Ok(held) => held,
-                Err(detail) => return Outcome::Failed { detail },
-            };
-            if std::env::var_os("GRANA_TRACE").is_some() {
-                eprintln!(
-                    "fitted room={room} level={} bricks={} poses={:?}",
-                    held.detail.level(),
-                    held.detail.bricks(),
-                    held.levels
-                );
-            }
-            detail = held.detail;
-            levels = held.levels;
-        }
-        if let Err(error) = self.renderer.reserve(
-            &self.device,
-            &pyramid,
-            grana_render::Placement::new(allowance, detail, frame, 0, ceiling),
-        ) {
-            return Outcome::Failed {
-                detail: Fault::external(error.to_string()),
-            };
-        }
-        if self.renderer.streaming() {
-            bricks_held.grow(STREAM_BYTES);
-        }
-        let reserved = layout_started.elapsed();
-        self.renderer.seed_hollow(hollow);
-        let first = self.renderer.first_level();
-        if first > detail.level() {
-            return Outcome::Failed {
-                detail: Fault::LevelAddress {
-                    level: detail.level(),
-                    first,
-                },
-            };
-        }
         let samples = match demand.volume() {
             true => plan.samples().get(),
             false => 1,
         };
-        self.renderer.begin_export(samples);
-        self.renderer.set_profiling(true);
-        self.passes = None;
-        self.profiled = 0;
-        let mut export = match Export::start(
-            plan,
-            crate::export::Setup {
-                device: &self.device,
-                format: self.format,
-                levels,
-                claim,
-                footprint,
-                language,
-                samples,
-            },
-        ) {
-            Ok(export) => export,
-            Err(detail) => return Outcome::Failed { detail },
-        };
-        let mut ui: Ui<()> = Ui::new(&self.device, &self.queue, self.format, &self.pipelines);
-        ui.resize(export.size());
-        if traced {
-            let started = layout_started.elapsed();
-            eprintln!(
-                "layout capacity={room} reserve={:.1}ms start={:.1}ms",
-                reserved.as_secs_f64() * 1.0e3,
-                started.saturating_sub(reserved).as_secs_f64() * 1.0e3
-            );
-        }
-        progress(0, export.progress().1);
-        let mut frames = grana_engine::SceneCache::new();
-        let mut shown: Option<u32> = None;
-        let mut cache = grana_engine::Cache::new();
-        let mut keys = grana_engine::KeyCache::new();
-        loop {
-            let wake = std::time::Instant::now();
+        let mut limit = self.initial_limit();
+        let mut attempts = 0usize;
+        'attempt: loop {
+            attempts += 1;
             if cancel.cancelled() {
-                export.discard();
                 return Outcome::Cancelled;
             }
-            if let Some(report) = grana_gpu::health() {
-                export.discard();
+            let (claim, allowance) = match self.split(size, footprint) {
+                Ok(split) => split,
+                Err(detail) => return Outcome::Failed { detail },
+            };
+            let ceiling = allowance;
+            let layout_started = std::time::Instant::now();
+            let capacity_detail = grana_render::Detail::new(needed.detail.level(), usize::MAX / 4);
+            let room = match self.renderer.capacity(
+                &self.device,
+                &pyramid,
+                grana_render::Placement::new(allowance, capacity_detail, frame, 0, ceiling),
+            ) {
+                Ok(room) => room,
+                Err(error) => {
+                    return Outcome::Failed {
+                        detail: Fault::external(error),
+                    };
+                }
+            };
+            let room = limit.map_or(room, |limit| room.min(limit));
+            if std::env::var_os("GRANA_TRACE").is_some() {
+                eprintln!(
+                    "budget total={:.1}MiB spare={:.1}MiB render={:.1}MiB export={:.1}MiB limit={:?}",
+                    self.ledger.total() as f64 / (1u64 << 20) as f64,
+                    self.ledger.spare() as f64 / (1u64 << 20) as f64,
+                    allowance as f64 / (1u64 << 20) as f64,
+                    footprint.bytes() as f64 / (1u64 << 20) as f64,
+                    limit
+                );
+            }
+            let mut detail = needed.detail;
+            let mut levels = needed.levels.clone();
+            let mut hollow = grana_render::BrickMask::default();
+            if demand.volume() && pyramid.frame_count() == 1 && scene.drift_warps(0).identity() {
+                hollow =
+                    grana_render::BrickMask::load(&pyramid, 0, |level| bricks.hollow(level, 0));
+                detail = detail.with_bricks(detail.bricks().min(hollow.capacity(&pyramid)));
+            }
+            let mut bricks_held = probe::Cache::empty();
+            if room < detail.bricks() {
+                let started = std::time::Instant::now();
+                let scanned = match probe::scan(probe::Scan {
+                    plan: &plan,
+                    pyramid: &pyramid,
+                    scene: &scene,
+                    bricks: bricks.as_ref(),
+                    limit: room,
+                    cancel,
+                    progress,
+                }) {
+                    Ok(Some(scanned)) => scanned,
+                    Ok(None) => return Outcome::Cancelled,
+                    Err(fault) => return Outcome::Failed { detail: fault },
+                };
+                if std::env::var_os("GRANA_TRACE").is_some() {
+                    eprintln!(
+                        "scan room={room} wanted={} bricks={} hollow={} took={:.1}ms",
+                        detail.bricks(),
+                        scanned.detail.bricks(),
+                        scanned.hollow.count(),
+                        started.elapsed().as_secs_f64() * 1.0e3
+                    );
+                }
+                detail = scanned.detail;
+                detail = detail.with_bricks(detail.bricks().min(needed.detail.bricks()));
+                hollow = scanned.hollow;
+                bricks_held = scanned.cache;
+            }
+            if room < detail.bricks() {
+                let held = match plan::fitted(&plan, &pyramid, room) {
+                    Ok(held) => held,
+                    Err(detail) => return Outcome::Failed { detail },
+                };
+                if std::env::var_os("GRANA_TRACE").is_some() {
+                    eprintln!(
+                        "fitted room={room} level={} bricks={} poses={:?}",
+                        held.detail.level(),
+                        held.detail.bricks(),
+                        held.levels
+                    );
+                }
+                detail = held.detail;
+                levels = held.levels;
+            }
+            if let Err(error) = self.reserve(&pyramid, allowance, detail, frame, ceiling) {
+                drop(claim);
+                self.renderer.release();
+                self.ledger.refresh();
+                let next = (room / 2)
+                    .min(detail.bricks().saturating_sub(1).max(2))
+                    .max(2);
+                let failure = Fault::external(error);
+                if next >= room || room <= 2 || attempts >= MAX_ATTEMPTS {
+                    return Outcome::Failed { detail: failure };
+                }
+                limit = Some(limit.map_or(next, |current| current.min(next)));
+                #[cfg(test)]
+                {
+                    self.retries += 1;
+                    self.retry_limit = limit;
+                }
+                continue 'attempt;
+            }
+            if self.renderer.streaming() {
+                bricks_held.grow(STREAM_BYTES);
+            }
+            let reserved = layout_started.elapsed();
+            self.renderer.seed_hollow(hollow);
+            let first = self.renderer.first_level();
+            if first > detail.level() {
                 return Outcome::Failed {
-                    detail: Fault::external(report.detail),
+                    detail: Fault::LevelAddress {
+                        level: detail.level(),
+                        first,
+                    },
                 };
             }
-            let pose = export.pose();
-            scene.set_time(pose.time);
-            if shown != Some(pose.time) {
-                match surfaces.frame(&scene, pose.time, cancel) {
-                    Ok(held) => {
-                        let mut installed = vec![false; scene.channels.len()];
-                        let mut failure = None;
-                        for (channel, frame) in held {
-                            if let Some(set) = scene.traced_object(channel) {
-                                match scene.install(set, pose.time, frame) {
-                                    Ok(_) => installed[channel] = true,
-                                    Err(fault) => {
+            self.renderer.begin_export(samples);
+            self.renderer.set_profiling(true);
+            self.passes = None;
+            self.profiled = 0;
+            let mut export = match Export::start(
+                &plan,
+                crate::export::Setup {
+                    device: &self.device,
+                    format: self.format,
+                    levels,
+                    claim,
+                    footprint,
+                    language,
+                    samples,
+                },
+            ) {
+                Ok(export) => export,
+                Err(detail) => return Outcome::Failed { detail },
+            };
+            let mut ui: Ui<()> = Ui::new(&self.device, &self.queue, self.format, &self.pipelines);
+            ui.resize(export.size());
+            if traced {
+                let started = layout_started.elapsed();
+                eprintln!(
+                    "layout capacity={room} reserve={:.1}ms start={:.1}ms",
+                    reserved.as_secs_f64() * 1.0e3,
+                    started.saturating_sub(reserved).as_secs_f64() * 1.0e3
+                );
+            }
+            progress(0, export.progress().1);
+            let mut frames = grana_engine::SceneCache::new();
+            let mut shown: Option<u32> = None;
+            let mut cache = grana_engine::Cache::new();
+            let mut keys = grana_engine::KeyCache::new();
+            loop {
+                let wake = std::time::Instant::now();
+                if cancel.cancelled() {
+                    export.discard();
+                    return Outcome::Cancelled;
+                }
+                if let Some(report) = grana_gpu::health() {
+                    export.discard();
+                    return Outcome::Failed {
+                        detail: Fault::external(report.detail),
+                    };
+                }
+                let pose = export.pose();
+                scene.set_time(pose.time);
+                if shown != Some(pose.time) {
+                    match surfaces.frame(&scene, pose.time, cancel) {
+                        Ok(held) => {
+                            let mut installed = vec![false; scene.channels.len()];
+                            let mut failure = None;
+                            for (channel, frame) in held {
+                                if let Some(set) = scene.traced_object(channel) {
+                                    match scene.install(set, pose.time, frame) {
+                                        Ok(_) => installed[channel] = true,
+                                        Err(fault) => {
+                                            failure = Some(fault);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if failure.is_none() {
+                                for (channel, hit) in installed.iter().enumerate() {
+                                    let wanted = scene
+                                        .traced_object(channel)
+                                        .and_then(|set| scene.objects.get(set))
+                                        .is_some_and(|set| scene.shown(set));
+                                    if *hit || !wanted {
+                                        continue;
+                                    }
+                                    if let Some(set) = scene.traced_object(channel)
+                                        && let Err(fault) =
+                                            scene.install_optional(set, pose.time, None)
+                                    {
                                         failure = Some(fault);
                                         break;
                                     }
                                 }
                             }
-                        }
-                        if failure.is_none() {
-                            for (channel, hit) in installed.iter().enumerate() {
-                                let wanted = scene
-                                    .traced_object(channel)
-                                    .and_then(|set| scene.objects.get(set))
-                                    .is_some_and(|set| scene.shown(set));
-                                if *hit || !wanted {
-                                    continue;
-                                }
-                                if let Some(set) = scene.traced_object(channel)
-                                    && let Err(fault) = scene.install_optional(set, pose.time, None)
-                                {
-                                    failure = Some(fault);
-                                    break;
-                                }
+                            if let Some(fault) = failure {
+                                export.discard();
+                                return Outcome::Failed { detail: fault };
                             }
+                            shown = Some(pose.time);
                         }
-                        if let Some(fault) = failure {
+                        Err(fault) => {
                             export.discard();
                             return Outcome::Failed { detail: fault };
                         }
-                        shown = Some(pose.time);
                     }
-                    Err(fault) => {
+                    if cancel.cancelled() {
                         export.discard();
-                        return Outcome::Failed { detail: fault };
+                        return Outcome::Cancelled;
+                    }
+                    if let Some(next) = export.next_surface_time() {
+                        surfaces.prefetch(&scene, next);
                     }
                 }
-                if cancel.cancelled() {
+                let iteration = std::time::Instant::now();
+                let key = keys.key(&scene);
+                let budget = self.renderer.splat_budget();
+                if let Err(error) = frames.prepare(key, &scene, export.lens(), &mut cache, budget) {
                     export.discard();
-                    return Outcome::Cancelled;
+                    return Outcome::Failed {
+                        detail: Fault::external(error),
+                    };
                 }
-                if let Some(next) = export.next_surface_time() {
-                    surfaces.prefetch(&scene, next);
+                let planned = iteration.elapsed();
+                let prepped = iteration.saturating_duration_since(wake);
+                if let Err(detail) = self.pump(&bricks, &scene, &mut bricks_held) {
+                    export.discard();
+                    return Outcome::Failed { detail };
                 }
-            }
-            let iteration = std::time::Instant::now();
-            let key = keys.key(&scene);
-            let budget = self.renderer.splat_budget();
-            if let Err(error) = frames.prepare(key, &scene, export.lens(), &mut cache, budget) {
-                export.discard();
-                return Outcome::Failed {
-                    detail: Fault::external(error),
-                };
-            }
-            let planned = iteration.elapsed();
-            let prepped = iteration.saturating_duration_since(wake);
-            if let Err(detail) = self.pump(&bricks, &scene, &mut bricks_held) {
-                export.discard();
-                return Outcome::Failed { detail };
-            }
-            let pumped = iteration.elapsed();
-            if let Some(detail) = self.renderer.degraded() {
-                export.discard();
-                return Outcome::Failed {
-                    detail: Fault::external(detail.to_string()),
-                };
-            }
-            let rendered = frames.rendered().expect("the prepared scene is ready");
-            let transferred = self.renderer.statistics();
-            match export.render(
-                &mut self.renderer,
-                crate::export::Context {
-                    device: &self.device,
-                    queue: &self.queue,
-                    ui: &mut ui,
-                    composer: &mut self.composer,
-                },
-                &scene,
-                rendered,
-            ) {
-                Step::Running => {}
-                Step::Complete(path) => {
-                    let (frame, total) = export.progress();
-                    progress(frame, total);
-                    return Outcome::Complete { path };
+                let pumped = iteration.elapsed();
+                if let Some(detail) = self.renderer.degraded() {
+                    let failure = Fault::external(detail.to_string());
+                    let installed = self.renderer.slots();
+                    export.discard();
+                    self.renderer.release();
+                    self.ledger.refresh();
+                    let next = installed
+                        .saturating_sub(1)
+                        .min(room.saturating_sub(1))
+                        .max(2);
+                    if next >= room || room <= 2 || attempts >= MAX_ATTEMPTS {
+                        return Outcome::Failed { detail: failure };
+                    }
+                    limit = Some(limit.map_or(next, |current| current.min(next)));
+                    #[cfg(test)]
+                    {
+                        self.retries += 1;
+                        self.retry_limit = limit;
+                    }
+                    continue 'attempt;
                 }
-                Step::Picture { pixels, size } => {
-                    let (frame, total) = export.progress();
-                    progress(frame, total);
-                    return Outcome::Picture { pixels, size };
+                let rendered = frames.rendered().expect("the prepared scene is ready");
+                let transferred = self.renderer.statistics();
+                match export.render(
+                    &mut self.renderer,
+                    crate::export::Context {
+                        device: &self.device,
+                        queue: &self.queue,
+                        ui: &mut ui,
+                        composer: &mut self.composer,
+                    },
+                    &scene,
+                    rendered,
+                ) {
+                    Step::Running => {}
+                    Step::Complete(path) => {
+                        let (frame, total) = export.progress();
+                        progress(frame, total);
+                        return Outcome::Complete { path };
+                    }
+                    Step::Picture { pixels, size } => {
+                        let (frame, total) = export.progress();
+                        progress(frame, total);
+                        return Outcome::Picture { pixels, size };
+                    }
+                    Step::Failed(fault) => return Outcome::Failed { detail: fault },
                 }
-                Step::Failed(fault) => return Outcome::Failed { detail: fault },
-            }
-            if traced {
-                let after = self.renderer.statistics();
-                eprintln!(
-                    "iteration pre={:.1}ms plan={:.1}ms pump={:.1}ms draw={:.1}ms staged={:.1}MiB payload={:.1}MiB textures={} columns={} bricks={} chunks={} copies={}",
-                    prepped.as_secs_f64() * 1.0e3,
-                    planned.as_secs_f64() * 1.0e3,
-                    pumped.saturating_sub(planned).as_secs_f64() * 1.0e3,
-                    iteration.elapsed().saturating_sub(pumped).as_secs_f64() * 1.0e3,
-                    (after.staged() - transferred.staged()) as f64 / (1u64 << 20) as f64,
-                    (after.payload() - transferred.payload()) as f64 / (1u64 << 20) as f64,
-                    after.textures() - transferred.textures(),
-                    after.columns() - transferred.columns(),
-                    after.bricks() - transferred.bricks(),
-                    after.chunks() - transferred.chunks(),
-                    after.copies() - transferred.copies(),
-                );
-            }
-            if let Some(passes) = self.renderer.profile() {
-                match self.passes.as_mut() {
-                    Some(total) => total.add(passes),
-                    None => self.passes = Some(passes),
+                if traced {
+                    let after = self.renderer.statistics();
+                    eprintln!(
+                        "iteration pre={:.1}ms plan={:.1}ms pump={:.1}ms draw={:.1}ms staged={:.1}MiB payload={:.1}MiB textures={} columns={} bricks={} chunks={} copies={}",
+                        prepped.as_secs_f64() * 1.0e3,
+                        planned.as_secs_f64() * 1.0e3,
+                        pumped.saturating_sub(planned).as_secs_f64() * 1.0e3,
+                        iteration.elapsed().saturating_sub(pumped).as_secs_f64() * 1.0e3,
+                        (after.staged() - transferred.staged()) as f64 / (1u64 << 20) as f64,
+                        (after.payload() - transferred.payload()) as f64 / (1u64 << 20) as f64,
+                        after.textures() - transferred.textures(),
+                        after.columns() - transferred.columns(),
+                        after.bricks() - transferred.bricks(),
+                        after.chunks() - transferred.chunks(),
+                        after.copies() - transferred.copies(),
+                    );
                 }
-                self.profiled += 1;
+                if let Some(passes) = self.renderer.profile() {
+                    match self.passes.as_mut() {
+                        Some(total) => total.add(passes),
+                        None => self.passes = Some(passes),
+                    }
+                    self.profiled += 1;
+                }
+                let (frame, total) = export.progress();
+                progress(frame, total);
             }
-            let (frame, total) = export.progress();
-            progress(frame, total);
         }
+    }
+
+    fn initial_limit(&self) -> Option<usize> {
+        #[cfg(test)]
+        {
+            self.initial_limit
+        }
+        #[cfg(not(test))]
+        {
+            None
+        }
+    }
+
+    fn reserve(
+        &mut self,
+        pyramid: &grana_volume::Pyramid,
+        allowance: u64,
+        detail: grana_render::Detail,
+        frame: FrameBudget,
+        ceiling: u64,
+    ) -> Result<(), String> {
+        #[cfg(test)]
+        if self.fail_reservation {
+            self.fail_reservation = false;
+            return Err("the graphics device is short of memory".to_string());
+        }
+        self.renderer.reserve(
+            &self.device,
+            pyramid,
+            grana_render::Placement::new(allowance, detail, frame, 0, ceiling),
+        )
     }
 
     fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<(Claim, u64), Fault> {
@@ -557,5 +638,120 @@ impl Offline {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU32;
+    use std::sync::Arc;
+
+    use grana_display::{Camera, OutputSize};
+    use grana_scene::{Dataset, Scene};
+    use grana_volume::{
+        BrickData, BrickRequest, Calibration, ChannelInfo, Extent, Intensity, Level, NoData,
+        PADDED_SIDE, Pyramid, Spacing, Statistics, VoxelData, VoxelFormat,
+    };
+    use grana_warp::Warps;
+
+    use super::*;
+    use crate::plan::Pose;
+    use crate::task::{Bricks, NoSurfaces, Task};
+
+    struct Synthetic;
+
+    impl Bricks for Synthetic {
+        fn read(&self, _: BrickRequest, _: &Warps) -> Result<BrickData, String> {
+            let side = PADDED_SIDE as usize;
+            let mut values = vec![0u8; side * side * side];
+            for z in 0..side {
+                for y in 0..side {
+                    for x in 0..side {
+                        values[(z * side + y) * side + x] =
+                            (32 + ((x * 3 + y * 5 + z * 7) % 224)) as u8;
+                    }
+                }
+            }
+            Ok(BrickData::new(vec![VoxelData::U8(values)]))
+        }
+
+        fn empty(&self, _: BrickRequest, _: &Warps) -> Result<Option<NoData>, String> {
+            Ok(None)
+        }
+    }
+
+    fn task(size: [u32; 2]) -> Task {
+        let levels = vec![
+            Level::new(Extent::new(256, 256, 64), Spacing::new(1.0, 1.0, 1.0)),
+            Level::new(Extent::new(128, 128, 32), Spacing::new(2.0, 2.0, 2.0)),
+            Level::new(Extent::new(64, 64, 16), Spacing::new(4.0, 4.0, 4.0)),
+            Level::new(Extent::new(32, 32, 8), Spacing::new(8.0, 8.0, 8.0)),
+        ];
+        let channel = ChannelInfo::new(
+            "signal",
+            [1.0, 1.0, 1.0],
+            Statistics::of(Intensity::new(0.0, 255.0), 256),
+            VoxelFormat::U8,
+        )
+        .with_window(Intensity::new(0.0, 255.0));
+        let pyramid = Pyramid::new(levels, 1, vec![channel], 1, 1.0, Calibration::Recorded);
+        let scene = Scene::new(Dataset::tiff("synthetic", pyramid));
+        let mut camera = Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        let plan = crate::plan::Plan::picture(
+            OutputSize::of(size[0], size[1]),
+            Pose {
+                time: 0,
+                camera: camera.state(),
+            },
+            scene.region,
+            NonZeroU32::new(1).expect("a picture draws one sample"),
+        );
+        Task {
+            plan,
+            scene,
+            bricks: Arc::new(Synthetic),
+            surfaces: Arc::new(NoSurfaces),
+            language: grana_i18n::Language::English,
+        }
+    }
+
+    fn picture(offline: &mut Offline, size: [u32; 2]) -> Vec<u8> {
+        let cancel = Cancel::new();
+        match offline.run(task(size), &cancel, &mut |_, _| {}) {
+            Outcome::Picture { pixels, size: held } => {
+                assert_eq!(held, size);
+                assert!(pixels.iter().any(|value| *value != 0));
+                pixels
+            }
+            Outcome::Complete { .. } => panic!("a picture destination completes a bare picture"),
+            Outcome::Failed { detail } => panic!("the picture export failed: {detail}"),
+            Outcome::Cancelled => panic!("the picture export is not cancelled"),
+        }
+    }
+
+    #[test]
+    fn failed_residency_replans_and_matches_a_direct_export() {
+        let size = [256, 256];
+        let Ok(mut failing) = Offline::headless() else {
+            return;
+        };
+        failing.initial_limit = Some(20);
+        failing.fail_reservation = true;
+        let pixels = picture(&mut failing, size);
+        assert_eq!(failing.retries, 1, "the failed reservation retried once");
+        let limit = failing.retry_limit;
+        assert!(limit.is_some(), "the retry chose a smaller capacity");
+        drop(failing);
+        let Ok(mut direct) = Offline::headless() else {
+            return;
+        };
+        direct.initial_limit = limit;
+        let expected = picture(&mut direct, size);
+        assert_eq!(direct.retries, 0, "the direct export never retried");
+        assert_eq!(
+            pixels, expected,
+            "a retried export renders the detail the available memory fits"
+        );
     }
 }

@@ -760,7 +760,7 @@ impl Session {
                 }
             }
             Command::SetVoxelSize { spacing, retention } => {
-                if !self.analysis.is_empty() || self.tasks.writing() {
+                if !self.analysis.is_empty() || self.writing() {
                     self.notices
                         .say(Message::error(Notice::WaitRunningAnalysisOrExport));
                     return Effects::default();

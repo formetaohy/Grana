@@ -986,6 +986,10 @@ impl Session {
 
     pub fn writing(&self) -> bool {
         self.tasks.writing()
+            || self
+                .analysis
+                .iter()
+                .any(|analysis| matches!(analysis.job(), Job::Label(_)))
     }
     pub fn analysing(&self) -> bool {
         !self.analysis.is_empty() || self.writing()
@@ -1001,7 +1005,15 @@ impl Session {
         self.tasks.deriving()
     }
     pub(crate) fn write_progress(&self) -> Option<(Label, usize, usize)> {
-        self.tasks.progress().or_else(|| self.surface_progress())
+        self.tasks
+            .progress()
+            .or_else(|| self.surface_progress())
+            .or_else(|| {
+                self.progress
+                    .iter()
+                    .find(|progress| matches!(progress.job, Job::Label(_)))
+                    .map(|progress| (Label::Labels, progress.done, progress.total))
+            })
     }
     pub fn request(&mut self, stream: Stream<'_>) {
         let served = self.plan(stream);

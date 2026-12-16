@@ -1,11 +1,9 @@
 use super::*;
 use grana_i18n::what::What;
 
-use grana_calibration::Settings;
 use grana_pipeline::replay::{Applied, Env as ReplayEnv, ReplayError, Work};
 
 use grana_i18n::notice::Notice;
-const CALIBRATION_ITERATIONS: u32 = 10;
 
 enum EventFate {
     Current,
@@ -75,7 +73,12 @@ impl Session {
         )));
     }
 
-    pub(super) fn note_applied(&mut self, job: Job, applied: Applied) -> bool {
+    pub(super) fn note_applied(
+        &mut self,
+        job: Job,
+        input: Option<&Input>,
+        applied: Applied,
+    ) -> bool {
         match applied {
             Applied::None => false,
             Applied::Progress { time, done, total } => {
@@ -121,6 +124,57 @@ impl Session {
                 self.notices
                     .say(Message::info(Notice::WroteLabels(labels, frames, path)));
                 self.touch();
+                true
+            }
+            Applied::Drift { drift, summary } => {
+                if let Some((segments, fallback)) = summary {
+                    self.notices
+                        .say(Message::info(Notice::DriftAligned(segments, fallback)));
+                }
+                let current = matches!(input, Some(Input::Drift(held)) if self.drift_current(held));
+                if current {
+                    self.install_drift(drift);
+                } else {
+                    self.notices.say(Message::info(
+                        Notice::DriftCorrectionFinishedAfterLocalizations,
+                    ));
+                }
+                true
+            }
+            Applied::Registration {
+                registration,
+                summary,
+            } => {
+                if let Some((channels, pairs, residual)) = summary {
+                    self.notices.say(Message::info(Notice::RegisteredChannels(
+                        channels,
+                        pairs,
+                        residual * 1000.0,
+                    )));
+                }
+                let current =
+                    matches!(input, Some(Input::Register(held)) if self.register_current(held));
+                if current {
+                    self.install_registration(registration);
+                } else {
+                    self.notices.say(Message::info(
+                        Notice::ChannelRegistrationFinishedAfterLocalizations,
+                    ));
+                }
+                true
+            }
+            Applied::Calibration {
+                source,
+                psf,
+                beads,
+                iterations,
+            } => {
+                if job == Job::Calibrate
+                    && self.add_restore_channel(source, Psf::Measured(*psf), iterations)
+                {
+                    self.notices
+                        .say(Message::info(Notice::CalibratedBeads(beads)));
+                }
                 true
             }
         }
@@ -404,7 +458,7 @@ impl Session {
             .iter()
             .map(|analysis| analysis.input().cloned())
             .collect();
-        let works: Vec<Option<Arc<Work>>> = self.analysis.iter().map(Analysis::work).collect();
+        let works: Vec<Arc<Work>> = self.analysis.iter().map(Analysis::work).collect();
         let mut repaint = false;
         let mut removed = Vec::new();
         let mut finished = vec![false; self.analysis.len()];
@@ -416,202 +470,25 @@ impl Session {
         let mut restarted_imports = Vec::new();
         let mut restarted_relations = Vec::new();
         let mut retracked = Vec::new();
+        let mut labels_finished = false;
 
         for (index, job, event) in updates {
             if index >= self.analysis.len() || finished[index] {
                 continue;
             }
             repaint = true;
-            if let Some(work) = works.get(index).cloned().flatten() {
-                match event {
-                    Event::Progress { time, done, total } => {
-                        self.record_progress(job, time, done, total);
-                    }
-                    Event::Done => {
-                        self.progress.retain(|progress| progress.job != job);
-                        finished[index] = true;
-                        removed.push(index);
-                        if discard[index] {
-                            continue;
-                        }
-                        if let Job::Import(set) = job
-                            && self.analysis[index].input() != inputs[index].as_ref()
-                        {
-                            let fallback = self.analysis[index].take_fallback();
-                            restarted_imports.push((set, fallback));
-                            continue;
-                        }
-                        let settled = match self.document.scene.as_mut() {
-                            Some(scene) => work.settle(scene),
-                            None => Err(grana_i18n::Fault::DatasetNotOpen),
-                        };
-                        match settled {
-                            Ok(applied) => {
-                                repaint |= self.note_applied(job, applied);
-                                match job {
-                                    Job::Detect(set) => {
-                                        if self.detect_input(set).as_ref() != inputs[index].as_ref()
-                                        {
-                                            restarted.push(set);
-                                        } else {
-                                            detected.push(set);
-                                        }
-                                    }
-                                    Job::Import(set) => imported.push(set),
-                                    Job::Relation {
-                                        source,
-                                        target,
-                                        shift,
-                                    } if self.relation_input(source, target, shift).as_ref()
-                                        != inputs[index].as_ref()
-                                        && self.relation_present(source, target, shift) =>
-                                    {
-                                        restarted_relations.push((source, target, shift));
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            Err(fault) => {
-                                let fallback = self.analysis[index].take_fallback();
-                                self.fail_work(job, fault, fallback);
-                            }
-                        }
-                    }
-                    Event::Failed(fault) => {
-                        finished[index] = true;
-                        removed.push(index);
-                        let fallback = self.analysis[index].take_fallback();
-                        self.fail_work(job, fault, fallback);
-                    }
-                    event => {
-                        if discard[index] {
-                            continue;
-                        }
-                        match self.work_event_fate(job, &inputs[index], &event, &mut retracked) {
-                            EventFate::Current => {}
-                            EventFate::Skip => continue,
-                            EventFate::Discard => {
-                                discard[index] = true;
-                                continue;
-                            }
-                        }
-                        let held = match (&job, &event) {
-                            (Job::Import(_), Event::Frame { frame, .. }) => {
-                                Some(Self::frame_tables(frame))
-                            }
-                            _ => None,
-                        };
-                        let outcome = match self.document.scene.as_mut() {
-                            Some(scene) => work.apply(scene, event),
-                            None => Err(grana_i18n::Fault::DatasetNotOpen),
-                        };
-                        match outcome {
-                            Ok(applied) => {
-                                if matches!(applied, Applied::Stale) {
-                                    discard[index] = true;
-                                }
-                                if let (Some(Some((sources, ids))), Job::Import(set)) = (held, job)
-                                {
-                                    self.attach_feature_tables(set, &sources, &ids);
-                                }
-                                repaint |= self.note_applied(job, applied);
-                            }
-                            Err(fault) => {
-                                finished[index] = true;
-                                removed.push(index);
-                                let fallback = self
-                                    .analysis
-                                    .get_mut(index)
-                                    .and_then(Analysis::take_fallback);
-                                self.fail_work(job, fault, fallback);
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
+            let work = Arc::clone(&works[index]);
             match event {
                 Event::Progress { time, done, total } => {
                     self.record_progress(job, time, done, total);
                 }
-                Event::Frame { time, frame } => {
-                    if let Job::Recut(set) = job {
-                        let stale = !self.recut_current(index, set);
-                        let mut installed = false;
-                        if !stale && let Some(scene) = self.document.scene.as_mut() {
-                            match scene.install(set, time, frame) {
-                                Ok(_) => installed = true,
-                                Err(detail) => {
-                                    self.notices.say(Message::error(Notice::fault(detail)));
-                                }
-                            }
-                        }
-                        let _ = installed;
-                        let input = if stale { None } else { self.recut_input(set) };
-                        if let Some(analysis) = self.analysis.get_mut(index) {
-                            analysis.update_input(input);
-                        }
-                    }
-                }
-                Event::Drift(drift) => {
-                    let current = match inputs[index].as_ref() {
-                        Some(Input::Drift(held)) => self.drift_current(held),
-                        _ => false,
-                    };
-                    if current {
-                        self.install_drift(drift);
-                    } else {
-                        self.notices.say(Message::info(
-                            Notice::DriftCorrectionFinishedAfterLocalizations,
-                        ));
-                    }
-                }
-                Event::DriftSummary { segments, fallback } => {
-                    self.notices
-                        .say(Message::info(Notice::DriftAligned(segments, fallback)));
-                }
-                Event::Registration(registration) => {
-                    let current = match inputs[index].as_ref() {
-                        Some(Input::Register(held)) => self.register_current(held),
-                        _ => false,
-                    };
-                    if current {
-                        self.install_registration(registration);
-                    } else {
-                        self.notices.say(Message::info(
-                            Notice::ChannelRegistrationFinishedAfterLocalizations,
-                        ));
-                    }
-                }
-                Event::Fiducial {
-                    channels,
-                    pairs,
-                    residual,
-                } => {
-                    self.notices.say(Message::info(Notice::RegisteredChannels(
-                        channels,
-                        pairs,
-                        residual * 1000.0,
-                    )));
-                }
-                Event::Calibration {
-                    source,
-                    psf,
-                    beads,
-                    iterations,
-                } => {
-                    if job == Job::Calibrate
-                        && self.add_restore_channel(source, Psf::Measured(*psf), iterations)
-                    {
-                        self.notices
-                            .say(Message::info(Notice::CalibratedBeads(beads)));
-                    }
-                }
                 Event::Done => {
-                    grana_log::info!(target: "grana::analysis", job = ?job, "an analysis job finished");
                     self.progress.retain(|progress| progress.job != job);
                     finished[index] = true;
                     removed.push(index);
+                    if discard[index] {
+                        continue;
+                    }
                     if let Job::Recut(set) = job {
                         if !self.recut_current(index, set) {
                             let restart = self
@@ -641,28 +518,152 @@ impl Session {
                         } else {
                             recutted.push(set);
                         }
+                        continue;
+                    }
+                    if let Job::Label(_) = job {
+                        let settled = match self.document.scene.as_mut() {
+                            Some(scene) => work.settle(scene),
+                            None => Err(grana_i18n::Fault::DatasetNotOpen),
+                        };
+                        match settled {
+                            Ok(applied) => {
+                                repaint |= self.note_applied(job, inputs[index].as_ref(), applied);
+                            }
+                            Err(fault) => self.labels_failed.push(fault),
+                        }
+                        labels_finished = true;
+                        continue;
+                    }
+                    if let Job::Import(set) = job
+                        && self.analysis[index].input() != inputs[index].as_ref()
+                    {
+                        let fallback = self.analysis[index].take_fallback();
+                        restarted_imports.push((set, fallback));
+                        continue;
+                    }
+                    let settled = match self.document.scene.as_mut() {
+                        Some(scene) => work.settle(scene),
+                        None => Err(grana_i18n::Fault::DatasetNotOpen),
+                    };
+                    match settled {
+                        Ok(applied) => {
+                            repaint |= self.note_applied(job, inputs[index].as_ref(), applied);
+                            match job {
+                                Job::Detect(set) => {
+                                    if self.detect_input(set).as_ref() != inputs[index].as_ref() {
+                                        restarted.push(set);
+                                    } else {
+                                        detected.push(set);
+                                    }
+                                }
+                                Job::Import(set) => imported.push(set),
+                                Job::Relation {
+                                    source,
+                                    target,
+                                    shift,
+                                } if self.relation_input(source, target, shift).as_ref()
+                                    != inputs[index].as_ref()
+                                    && self.relation_present(source, target, shift) =>
+                                {
+                                    restarted_relations.push((source, target, shift));
+                                }
+                                _ => {}
+                            }
+                        }
+                        Err(fault) => {
+                            let fallback = self.analysis[index].take_fallback();
+                            self.fail_work(job, fault, fallback);
+                        }
                     }
                 }
                 Event::Failed(fault) => {
                     finished[index] = true;
                     removed.push(index);
+                    if let Job::Label(_) = job {
+                        self.labels_failed.push(fault);
+                        labels_finished = true;
+                        continue;
+                    }
                     let fallback = self.analysis[index].take_fallback();
                     self.fail_work(job, fault, fallback);
                 }
-                Event::Cleared { .. }
-                | Event::Localization { .. }
-                | Event::LocalizationReport { .. }
-                | Event::LocalizationClusters { .. }
-                | Event::Tracks(_)
-                | Event::Relation { .. }
-                | Event::Coloc { .. }
-                | Event::ObjectColoc { .. } => {}
+                event => {
+                    if discard[index] {
+                        continue;
+                    }
+                    if let Job::Recut(set) = job
+                        && matches!(&event, Event::Frame { .. })
+                    {
+                        let stale = !self.recut_current(index, set);
+                        if !stale {
+                            let outcome = match self.document.scene.as_mut() {
+                                Some(scene) => work.apply(scene, event),
+                                None => Err(grana_i18n::Fault::DatasetNotOpen),
+                            };
+                            match outcome {
+                                Ok(applied) => {
+                                    repaint |=
+                                        self.note_applied(job, inputs[index].as_ref(), applied);
+                                }
+                                Err(detail) => {
+                                    self.notices.say(Message::error(Notice::fault(detail)));
+                                }
+                            }
+                        }
+                        let input = if stale { None } else { self.recut_input(set) };
+                        if let Some(analysis) = self.analysis.get_mut(index) {
+                            analysis.update_input(input);
+                        }
+                        continue;
+                    }
+                    match self.work_event_fate(job, &inputs[index], &event, &mut retracked) {
+                        EventFate::Current => {}
+                        EventFate::Skip => continue,
+                        EventFate::Discard => {
+                            discard[index] = true;
+                            continue;
+                        }
+                    }
+                    let held = match (&job, &event) {
+                        (Job::Import(_), Event::Frame { frame, .. }) => {
+                            Some(Self::frame_tables(frame))
+                        }
+                        _ => None,
+                    };
+                    let outcome = match self.document.scene.as_mut() {
+                        Some(scene) => work.apply(scene, event),
+                        None => Err(grana_i18n::Fault::DatasetNotOpen),
+                    };
+                    match outcome {
+                        Ok(applied) => {
+                            if matches!(applied, Applied::Stale) {
+                                discard[index] = true;
+                            }
+                            if let (Some(Some((sources, ids))), Job::Import(set)) = (held, job) {
+                                self.attach_feature_tables(set, &sources, &ids);
+                            }
+                            repaint |= self.note_applied(job, inputs[index].as_ref(), applied);
+                        }
+                        Err(fault) => {
+                            finished[index] = true;
+                            removed.push(index);
+                            let fallback = self
+                                .analysis
+                                .get_mut(index)
+                                .and_then(Analysis::take_fallback);
+                            self.fail_work(job, fault, fallback);
+                        }
+                    }
+                }
             }
         }
         removed.sort_unstable();
         removed.dedup();
         for index in removed.into_iter().rev() {
             self.analysis.remove(index);
+        }
+        if labels_finished {
+            self.start_next_label();
         }
         for (set, fallback) in restarted_imports {
             if let Some(state) = fallback {
@@ -1172,14 +1173,6 @@ impl Session {
                 .say(Message::error(Notice::OpenDatasetCalibrating));
             return;
         };
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
-        };
-        if source >= scene.base_channels() {
-            self.notices
-                .say(Message::error(Notice::PointSpreadFunctionCalibratedStored));
-            return;
-        }
         if self
             .analysis
             .iter()
@@ -1190,31 +1183,29 @@ impl Session {
             ));
             return;
         }
-        let image = channels.image_shared();
-        let defaults = Settings::for_image(&image, source, scene.time());
-        let settings = Settings::new(
-            source,
-            scene.time(),
-            threshold.clamp(1.0, 64.0),
-            separation
-                .max(
-                    2.0 * scene
-                        .dataset
-                        .voxel_size()
-                        .x
-                        .min(scene.dataset.voxel_size().y),
-                )
-                .min(1.0e3),
-            defaults.half(),
-            defaults.bands(),
-        );
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
+        };
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::calibrate(scene, &env, source, threshold, separation)
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Calibrate, error);
+                return;
+            }
+        };
         self.record_progress(Job::Calibrate, 0, 0, 1);
-        self.analysis.push(crate::calibration(
-            Job::Calibrate,
-            image,
-            settings,
-            CALIBRATION_ITERATIONS,
-        ));
+        self.analysis.push(Analysis::from_work(Arc::new(work)));
     }
 
     pub(super) fn detection_root(&self, set: ObjectSetId) -> Option<ObjectSetId> {
@@ -1425,22 +1416,31 @@ impl Session {
     }
 
     pub(super) fn start_recut(&mut self, set: ObjectSetId, cut: SurfaceCut) {
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let store = self.store();
+        let (planned, fallback, total, input) = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            let Some(object) = scene.objects.get(set) else {
+                return;
+            };
+            (
+                grana_pipeline::replay::plan::recut(scene, set, cut, 0, &store),
+                scene.object_state(set),
+                object.source().frames() as usize,
+                self.recut_input(set),
+            )
         };
-        let Some(object) = scene.objects.get(set) else {
-            return;
+        let work = match planned {
+            Ok(Some(work)) => work,
+            Ok(None) => return,
+            Err(error) => {
+                self.say_plan_error(Job::Recut(set), error);
+                return;
+            }
         };
-        let source = object.source();
-        let ids = object.id_source();
-        if source.counts().iter().all(Option::is_none) {
-            return;
-        }
-        let fallback = scene.object_state(set);
-        self.record_progress(Job::Recut(set), 0, 0, source.frames() as usize);
-        let input = self.recut_input(set);
-        let analysis = crate::recut(Job::Recut(set), source, cut, 0, self.store(), ids)
-            .with_fallback(fallback);
+        self.record_progress(Job::Recut(set), 0, 0, total);
+        let analysis = Analysis::from_work(Arc::new(work)).with_fallback(fallback);
         self.analysis.push(match input {
             Some(input) => analysis.keyed(input),
             None => analysis,
@@ -1605,44 +1605,25 @@ impl Session {
         {
             return;
         }
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::localization_drift(scene, set)
         };
-        let Some(object) = scene.objects.get(set) else {
-            return;
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Drift, error);
+                return;
+            }
         };
-        if object.kind() != grana_scene::ObjectKind::Spots {
-            self.notices
-                .say(Message::error(Notice::LocalizationDriftAlignsSpotObject));
-            return;
-        }
-        if object.localization().is_none() {
-            self.notices
-                .say(Message::error(Notice::ObjectSetCarriesLocalizationTable));
-            return;
-        }
-        if scene.frame_count() < 2 {
-            self.notices
-                .say(Message::error(Notice::DatasetHoldsOneFrameAlign));
-            return;
-        }
-        let channel = object.channel();
-        let base = scene.drift(channel).cloned().unwrap_or_default();
-        let reference = base.reference();
-        let source = object.source();
         let Some(input) = self.localization_drift_input(set) else {
             return;
         };
         self.record_progress(Job::Drift, 0, 0, 0);
-        self.analysis.push(
-            crate::localization_drift(
-                Job::Drift,
-                grana_pipeline::run::LocalizationDriftRequest::new(
-                    source, reference, channel, base,
-                ),
-            )
-            .keyed(input),
-        );
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
 
     pub(super) fn align_drift(&mut self, channel: usize, reference: u32) {
@@ -1658,44 +1639,34 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
         };
-        if scene.frame_count() < 2 {
-            self.notices
-                .say(Message::error(Notice::DatasetHoldsOneFrameAlign));
-            return;
-        }
-        if channel >= scene.dataset.channels().len() {
-            self.notices
-                .say(Message::error(Notice::ProtocolAlignsChannelDatasetDoes));
-            return;
-        }
-        if channel >= scene.base_channels() {
-            self.notices
-                .say(Message::error(Notice::DriftCorrectionAlignsStoredChannel));
-            return;
-        }
-        if reference >= scene.frame_count() {
-            self.notices
-                .say(Message::error(Notice::ProtocolAlignsFrameDatasetDoes));
-            return;
-        }
-        if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-            self.notices
-                .say(Message::error(Notice::SelectedChannelIntensityRangeAlign));
-            return;
-        }
-        self.record_progress(Job::Drift, 0, 0, scene.frame_count() as usize);
-        let input = self.drift_input(channel, reference);
-        self.analysis.push(
-            crate::drift(
-                Job::Drift,
-                channels,
-                grana_pipeline::DriftRequest::new(channel, reference),
+        let (planned, total) = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            (
+                grana_pipeline::replay::plan::drift(scene, &env, channel, reference),
+                scene.frame_count() as usize,
             )
-            .keyed(input),
-        );
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Drift, error);
+                return;
+            }
+        };
+        self.record_progress(Job::Drift, 0, 0, total);
+        let input = self.drift_input(channel, reference);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
 
     pub(super) fn set_drift_reference(&mut self, reference: u32) {
@@ -1766,99 +1737,25 @@ impl Session {
         if !self.analysable() {
             return;
         }
-        let Some(scene) = self.document.scene.as_ref() else {
-            return;
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::fiducial(scene, reference)
         };
-        if scene.base_channels() < 2 {
-            self.notices
-                .say(Message::error(Notice::DatasetHoldsOneChannelRegister));
-            return;
-        }
-        if reference >= scene.base_channels() {
-            self.notices.say(Message::error(
-                Notice::ChannelRegistrationAlignsStoredChannel,
-            ));
-            return;
-        }
-        let fiducial = scene
-            .objects
-            .iter()
-            .filter(|set| {
-                set.kind() == grana_scene::ObjectKind::Spots
-                    && set.channel() < scene.base_channels()
-                    && set.localization().is_some()
-            })
-            .map(|set| (set.id(), set.channel()))
-            .collect::<Vec<_>>();
-        let Some(source) = fiducial
-            .iter()
-            .find(|(_, channel)| *channel == reference)
-            .map(|(set, _)| *set)
-        else {
-            self.notices.say(Message::error(
-                Notice::SelectedChannelCarriesLocalizationTable,
-            ));
-            return;
-        };
-        let mut moving = Vec::new();
-        let mut channels = Vec::new();
-        for (set, channel) in &fiducial {
-            if *channel == reference || channels.contains(channel) {
-                continue;
-            }
-            channels.push(*channel);
-            moving.push(*set);
-        }
-        if moving.is_empty() {
-            self.notices
-                .say(Message::error(Notice::AnotherChannelNeedsLocalizationTable));
-            return;
-        }
-        let scale = scene
-            .dataset
-            .pyramid()
-            .level(0)
-            .voxel()
-            .into_iter()
-            .fold(f32::INFINITY, f32::min);
-        let fiducial_sets = std::iter::once(source)
-            .chain(moving.iter().copied())
-            .collect::<Vec<_>>();
-        let Some(input) = self.fiducial_input(reference, &fiducial_sets) else {
-            return;
-        };
-        let reference_points = match fiducial_points(scene, source) {
-            Ok(points) => points,
-            Err(fault) => {
-                self.notices.say(Message::error(Notice::fault(fault)));
+        let plan = match planned {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.say_plan_error(Job::Register, error);
                 return;
             }
         };
-        let reference = grana_pipeline::run::FiducialChannel::new(reference, reference_points);
-        let mut moving_channels = Vec::new();
-        for (set, channel) in moving.into_iter().zip(channels) {
-            match fiducial_points(scene, set) {
-                Ok(points) => {
-                    moving_channels
-                        .push(grana_pipeline::run::FiducialChannel::new(channel, points));
-                }
-                Err(fault) => {
-                    self.notices.say(Message::error(Notice::fault(fault)));
-                    return;
-                }
-            }
-        }
-        let moving = moving_channels;
-        let total = moving.len();
-        let channels = scene.base_channels();
-        self.record_progress(Job::Register, 0, 0, total);
-        self.analysis.push(
-            crate::fiducial(
-                Job::Register,
-                grana_pipeline::run::FiducialRequest::new(reference, moving, channels, scale),
-            )
-            .keyed(input),
-        );
+        let Some(input) = self.fiducial_input(reference, &plan.sets) else {
+            return;
+        };
+        self.record_progress(Job::Register, 0, 0, plan.total);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(plan.work)).keyed(input));
     }
 
     pub(super) fn start_registration(&mut self, reference: usize) {
@@ -1874,33 +1771,34 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let stored = {
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
+        };
+        let (planned, total) = {
             let Some(scene) = self.document.scene.as_ref() else {
                 return;
             };
-            if scene.base_channels() < 2 {
-                self.notices
-                    .say(Message::error(Notice::DatasetHoldsOneChannelRegister));
-                return;
-            }
-            if reference >= scene.base_channels() {
-                self.notices.say(Message::error(
-                    Notice::ChannelRegistrationAlignsStoredChannel,
-                ));
-                return;
-            }
-            (scene.base_channels(), scene.time())
-        };
-        self.record_progress(Job::Register, 0, 0, stored.0);
-        let input = self.register_input(reference);
-        self.analysis.push(
-            crate::register(
-                Job::Register,
-                channels,
-                grana_pipeline::RegisterRequest::new(reference, stored.1),
+            (
+                grana_pipeline::replay::plan::register(scene, &env, reference),
+                scene.base_channels(),
             )
-            .keyed(input),
-        );
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::Register, error);
+                return;
+            }
+        };
+        self.record_progress(Job::Register, 0, 0, total);
+        let input = self.register_input(reference);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
 
     pub(super) fn clear_registration(&mut self) {
@@ -1961,50 +1859,4 @@ impl Session {
         self.sync_channels();
         self.reload_streamed();
     }
-}
-
-fn fiducial_points(scene: &Scene, set: ObjectSetId) -> Result<Vec<[f32; 3]>, grana_i18n::Fault> {
-    let Some(object) = scene.objects.get(set) else {
-        return Ok(Vec::new());
-    };
-    let grouped = object
-        .localization()
-        .is_some_and(|source| source.clustered());
-    if !grouped {
-        let mut points = Vec::new();
-        for time in 0..object.frame_count() {
-            let Some(frame) = object.frame_shared(time)? else {
-                continue;
-            };
-            for (index, spot) in frame.spots_of().iter().enumerate() {
-                if object.visible_object(time, index)? {
-                    points.push(spot.center());
-                }
-            }
-        }
-        return Ok(points);
-    }
-    let mut groups = std::collections::BTreeMap::<u32, (u32, [f64; 3])>::new();
-    for time in 0..object.frame_count() {
-        let Some(frame) = object.frame_shared(time)? else {
-            continue;
-        };
-        for (index, spot) in frame.spots_of().iter().enumerate() {
-            let Some(group) = spot.group() else {
-                continue;
-            };
-            if !object.visible_object(time, index)? {
-                continue;
-            }
-            let entry = groups.entry(group).or_insert((0, [0.0; 3]));
-            entry.0 += 1;
-            for (axis, value) in spot.center().iter().enumerate() {
-                entry.1[axis] += f64::from(*value);
-            }
-        }
-    }
-    Ok(groups
-        .values()
-        .map(|(count, sum)| [0, 1, 2].map(|axis| (sum[axis] / f64::from(*count)) as f32))
-        .collect())
 }

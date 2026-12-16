@@ -296,7 +296,7 @@ impl Session {
                     };
                     match applied {
                         Ok(applied) => {
-                            let _ = self.note_applied(active.job, applied);
+                            let _ = self.note_applied(active.job, None, applied);
                         }
                         Err(fault) => {
                             failure = Some(fault);
@@ -344,7 +344,7 @@ impl Session {
         match completed {
             Ok(applied) => {
                 self.progress.retain(|progress| progress.job != active.job);
-                let _ = self.note_applied(active.job, applied);
+                let _ = self.note_applied(active.job, None, applied);
                 self.drive_replay();
             }
             Err(error) => {

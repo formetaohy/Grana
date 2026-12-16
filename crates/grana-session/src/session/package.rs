@@ -715,7 +715,7 @@ impl Session {
     }
 
     pub(crate) fn package_into(&mut self, parent: PathBuf) -> bool {
-        if self.tasks.writing() {
+        if self.writing() {
             self.notices.say(Message::error(Notice::ExportRunning));
             return false;
         }

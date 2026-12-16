@@ -115,7 +115,7 @@ pub(crate) struct Setup<'a> {
 }
 
 impl Export {
-    pub(crate) fn start(plan: Plan, setup: Setup<'_>) -> Result<Self, Fault> {
+    pub(crate) fn start(plan: &Plan, setup: Setup<'_>) -> Result<Self, Fault> {
         let Setup {
             device,
             format,
@@ -125,7 +125,11 @@ impl Export {
             language,
             samples,
         } = setup;
-        let (destination, size, transparent, poses, fps, _region, _samples) = plan.into_parts();
+        let destination = plan.destination();
+        let size = plan.size();
+        let transparent = plan.transparent();
+        let poses = plan.poses().to_vec();
+        let fps = plan.fps();
         assert!(!poses.is_empty(), "an export holds at least one pose");
         if matches!(
             destination,
@@ -184,20 +188,20 @@ impl Export {
         })?;
         let sink = match destination {
             Destination::Image { path } => match kind.expect("the still was classified") {
-                Still::Png => Sink::Png { path },
-                Still::Tiff => Sink::Tiff { path },
+                Still::Png => Sink::Png { path: path.clone() },
+                Still::Tiff => Sink::Tiff { path: path.clone() },
             },
-            Destination::Figure { path } => Sink::Figure { path },
+            Destination::Figure { path } => Sink::Figure { path: path.clone() },
             Destination::Lineage { .. } | Destination::Chart { .. } => {
                 unreachable!("a vector page never reaches the renderer")
             }
             Destination::Movie { path } => Sink::Movie {
-                recorder: grana_video::Recorder::start(&path, viewport.size, fps, transparent)
+                recorder: grana_video::Recorder::start(path, viewport.size, fps, transparent)
                     .map_err(|error| Fault::external(error.to_string()))?,
-                path,
+                path: path.clone(),
             },
             Destination::Sequence { directory, stem } => Sink::Sequence {
-                sequence: grana_video::Sequence::start(&directory, &stem, poses.len() as u32)
+                sequence: grana_video::Sequence::start(directory, stem, poses.len() as u32)
                     .map_err(|error| Fault::external(error.to_string()))?,
             },
             Destination::Picture => Sink::Picture { pixels: None },

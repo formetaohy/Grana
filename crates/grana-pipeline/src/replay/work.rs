@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
 use grana_analysis::localization::LocalizationReport;
+use grana_calibration::Settings;
 use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
+use grana_image::Image;
 use grana_measure::{ColocPair, ColocThresholds};
-use grana_object::{ObjectIdSource, SurfaceEdit};
+use grana_object::{ObjectIdSource, SurfaceCut, SurfaceEdit, SurfaceSet};
 use grana_scene::{
-    Drifts, Job, LabelExport, LocalizationSource, ObjectSetId, ObjectSource, Revision, Scene,
+    Drifts, Job, LabelExport, LocalizationSource, ObjectFrame, ObjectSetId, ObjectSource, Revision,
+    Scene,
 };
 use grana_store::SpillStore;
 use grana_sync::{Cancel, Mutex};
@@ -31,6 +34,10 @@ pub enum Work {
     Coloc(ColocWork),
     ObjectColoc(ObjectColocWork),
     Label(LabelWork),
+    Drift(DriftWork),
+    Register(RegisterWork),
+    Calibrate(CalibrateWork),
+    Recut(RecutWork),
 }
 
 impl Work {
@@ -52,6 +59,10 @@ impl Work {
             Self::Coloc(_) => Job::Coloc,
             Self::ObjectColoc(work) => Job::ObjectColoc(work.set),
             Self::Label(work) => Job::Label(work.set),
+            Self::Drift(_) => Job::Drift,
+            Self::Register(_) => Job::Register,
+            Self::Calibrate(_) => Job::Calibrate,
+            Self::Recut(work) => Job::Recut(work.set),
         }
     }
 
@@ -69,6 +80,10 @@ impl Work {
             Self::Coloc(work) => work.stage.clone(),
             Self::ObjectColoc(work) => work.stage.clone(),
             Self::Label(work) => work.stage.clone(),
+            Self::Drift(work) => work.stage.clone(),
+            Self::Register(work) => work.stage.clone(),
+            Self::Calibrate(work) => work.stage.clone(),
+            Self::Recut(work) => work.stage.clone(),
         }
     }
 
@@ -86,6 +101,8 @@ impl Work {
             Self::Coloc(_) => None,
             Self::ObjectColoc(work) => Some(work.set),
             Self::Label(work) => Some(work.set),
+            Self::Drift(_) | Self::Register(_) | Self::Calibrate(_) => None,
+            Self::Recut(work) => Some(work.set),
         }
     }
 
@@ -103,6 +120,10 @@ impl Work {
             Self::Coloc(work) => work.run(cancel, sink),
             Self::ObjectColoc(work) => work.run(cancel, sink),
             Self::Label(work) => work.run(cancel, sink),
+            Self::Drift(work) => work.run(cancel, sink),
+            Self::Register(work) => work.run(cancel, sink),
+            Self::Calibrate(work) => work.run(cancel, sink),
+            Self::Recut(work) => work.run(cancel, sink),
         }
     }
 
@@ -127,6 +148,10 @@ impl Work {
             Self::Coloc(work) => work.apply(scene, event),
             Self::ObjectColoc(work) => work.apply(scene, event),
             Self::Label(_) => Ok(Applied::None),
+            Self::Drift(work) => work.apply(scene, event),
+            Self::Register(work) => work.apply(scene, event),
+            Self::Calibrate(work) => work.apply(scene, event),
+            Self::Recut(work) => work.apply(scene, event),
         }
     }
 
@@ -144,6 +169,9 @@ impl Work {
             Self::Coloc(work) => work.settle(scene),
             Self::ObjectColoc(work) => work.settle(scene),
             Self::Label(work) => work.settle(scene),
+            Self::Drift(_) | Self::Register(_) | Self::Calibrate(_) | Self::Recut(_) => {
+                Ok(Applied::None)
+            }
         }
     }
 }
@@ -950,5 +978,270 @@ impl LabelWork {
             frames: written.frames(),
             labels: written.labels(),
         })
+    }
+}
+
+enum DriftJob {
+    Frames {
+        channels: Arc<Channels>,
+        request: run::DriftRequest,
+    },
+    Localizations(run::LocalizationDriftRequest),
+}
+
+pub struct DriftWork {
+    stage: Stage,
+    job: Mutex<Option<DriftJob>>,
+    summary: Mutex<Option<(usize, usize)>>,
+}
+
+impl DriftWork {
+    pub(super) fn frames(
+        name: String,
+        channels: Arc<Channels>,
+        request: run::DriftRequest,
+    ) -> Self {
+        Self {
+            stage: Stage::Aligning(name),
+            job: Mutex::new(Some(DriftJob::Frames { channels, request })),
+            summary: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn localizations(name: String, request: run::LocalizationDriftRequest) -> Self {
+        Self {
+            stage: Stage::Aligning(name),
+            job: Mutex::new(Some(DriftJob::Localizations(request))),
+            summary: Mutex::new(None),
+        }
+    }
+
+    fn run(&self, cancel: &Cancel, sink: &mut dyn FnMut(Event)) -> Result<(), Fault> {
+        let job = self
+            .job
+            .lock_or_reset(|slot| *slot = None)
+            .take()
+            .expect("a replay drift runs once");
+        match job {
+            DriftJob::Frames { channels, request } => run::drift(&channels, request, cancel, sink),
+            DriftJob::Localizations(request) => run::localization_drift(request, cancel, sink),
+        }
+    }
+
+    fn apply(&self, _: &mut Scene, event: Event) -> Result<Applied, Fault> {
+        match event {
+            Event::DriftSummary { segments, fallback } => {
+                *self.summary.lock_or_reset(|slot| *slot = None) = Some((segments, fallback));
+                Ok(Applied::None)
+            }
+            Event::Drift(drift) => {
+                let summary = self.summary.lock_or_reset(|slot| *slot = None).take();
+                Ok(Applied::Drift { drift, summary })
+            }
+            _ => Ok(Applied::None),
+        }
+    }
+}
+
+enum RegisterJob {
+    Channels {
+        channels: Arc<Channels>,
+        request: run::RegisterRequest,
+    },
+    Fiducial(run::FiducialRequest),
+}
+
+pub struct RegisterWork {
+    stage: Stage,
+    job: Mutex<Option<RegisterJob>>,
+    summary: Mutex<Option<(usize, usize, f32)>>,
+}
+
+impl RegisterWork {
+    pub(super) fn channels(
+        name: String,
+        channels: Arc<Channels>,
+        request: run::RegisterRequest,
+    ) -> Self {
+        Self {
+            stage: Stage::Registering(name),
+            job: Mutex::new(Some(RegisterJob::Channels { channels, request })),
+            summary: Mutex::new(None),
+        }
+    }
+
+    pub(super) fn fiducial(name: String, request: run::FiducialRequest) -> Self {
+        Self {
+            stage: Stage::Registering(name),
+            job: Mutex::new(Some(RegisterJob::Fiducial(request))),
+            summary: Mutex::new(None),
+        }
+    }
+
+    fn run(&self, cancel: &Cancel, sink: &mut dyn FnMut(Event)) -> Result<(), Fault> {
+        let job = self
+            .job
+            .lock_or_reset(|slot| *slot = None)
+            .take()
+            .expect("a replay registration runs once");
+        match job {
+            RegisterJob::Channels { channels, request } => {
+                run::register(&channels, request, cancel, sink)
+            }
+            RegisterJob::Fiducial(request) => run::fiducial(request, cancel, sink),
+        }
+    }
+
+    fn apply(&self, _: &mut Scene, event: Event) -> Result<Applied, Fault> {
+        match event {
+            Event::Fiducial {
+                channels,
+                pairs,
+                residual,
+            } => {
+                *self.summary.lock_or_reset(|slot| *slot = None) =
+                    Some((channels, pairs, residual));
+                Ok(Applied::None)
+            }
+            Event::Registration(registration) => {
+                let summary = self.summary.lock_or_reset(|slot| *slot = None).take();
+                Ok(Applied::Registration {
+                    registration,
+                    summary,
+                })
+            }
+            _ => Ok(Applied::None),
+        }
+    }
+}
+
+pub struct CalibrateWork {
+    stage: Stage,
+    image: Arc<Image>,
+    settings: Settings,
+    iterations: u32,
+}
+
+impl CalibrateWork {
+    pub(super) fn new(
+        name: String,
+        image: Arc<Image>,
+        settings: Settings,
+        iterations: u32,
+    ) -> Self {
+        Self {
+            stage: Stage::Calibrating(name),
+            image,
+            settings,
+            iterations,
+        }
+    }
+
+    fn run(&self, cancel: &Cancel, sink: &mut dyn FnMut(Event)) -> Result<(), Fault> {
+        run::calibrate(
+            Arc::clone(&self.image),
+            self.settings,
+            self.iterations,
+            cancel,
+            sink,
+        )
+    }
+
+    fn apply(&self, _: &mut Scene, event: Event) -> Result<Applied, Fault> {
+        match event {
+            Event::Calibration {
+                source,
+                psf,
+                beads,
+                iterations,
+            } => Ok(Applied::Calibration {
+                source,
+                psf,
+                beads,
+                iterations,
+            }),
+            _ => Ok(Applied::None),
+        }
+    }
+}
+
+pub struct RecutWork {
+    set: ObjectSetId,
+    stage: Stage,
+    source: ObjectSource,
+    cut: SurfaceCut,
+    workers: usize,
+    store: Arc<SpillStore>,
+    ids: ObjectIdSource,
+}
+
+impl RecutWork {
+    pub(super) fn new(
+        set: ObjectSetId,
+        name: String,
+        source: ObjectSource,
+        cut: SurfaceCut,
+        workers: usize,
+        store: Arc<SpillStore>,
+        ids: ObjectIdSource,
+    ) -> Self {
+        Self {
+            set,
+            stage: Stage::Editing(name),
+            source,
+            cut,
+            workers,
+            store,
+            ids,
+        }
+    }
+
+    fn run(&self, cancel: &Cancel, sink: &mut dyn FnMut(Event)) -> Result<(), Fault> {
+        let total = self.source.frames() as usize;
+        if total == 0 {
+            sink(Event::Done);
+            return Ok(());
+        }
+        sink(Event::Progress {
+            time: 0,
+            done: 0,
+            total,
+        });
+        for time in 0..total {
+            if cancel.cancelled() {
+                return Ok(());
+            }
+            let Some(frame) = self.source.frame(time as u32)? else {
+                continue;
+            };
+            let ObjectFrame::Surfaces(set) = frame.as_ref() else {
+                continue;
+            };
+            let frame = grana_analysis::recut(set, self.cut, self.workers, Some(&self.store))?
+                .unwrap_or_else(|| SurfaceSet::empty(set.level(), set.intensities().channels()));
+            sink(Event::Frame {
+                time: time as u32,
+                frame: ObjectFrame::Surfaces(frame).committed(&self.ids),
+            });
+            if time % 8 == 0 || time + 1 == total {
+                sink(Event::Progress {
+                    time: time as u32,
+                    done: time + 1,
+                    total,
+                });
+            }
+        }
+        if cancel.cancelled() {
+            return Ok(());
+        }
+        sink(Event::Done);
+        Ok(())
+    }
+
+    fn apply(&self, scene: &mut Scene, event: Event) -> Result<Applied, Fault> {
+        if let Event::Frame { time, frame } = event {
+            scene.install(self.set, time, frame)?;
+        }
+        Ok(Applied::None)
     }
 }

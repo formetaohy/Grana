@@ -7,6 +7,7 @@ use grana_i18n::Language;
 use grana_i18n::notice::Notice;
 use grana_i18n::what::What;
 use grana_measure::{ColocPair, ColocSettings, ColocThresholds};
+use grana_optics::MeasuredPsf;
 use grana_protocol::{Protocol, Step};
 use grana_scene::{Drift, Job, ObjectSetId, Registration, Revision, Scene};
 use grana_store::SpillStore;
@@ -16,7 +17,6 @@ use crate::channels::Channels;
 pub mod plan;
 pub mod work;
 
-use work::LabelWork;
 pub use work::{Work, report_current};
 
 pub enum ReplayError {
@@ -70,6 +70,20 @@ pub enum Applied {
         name: String,
         frames: usize,
         labels: usize,
+    },
+    Drift {
+        drift: Drift,
+        summary: Option<(usize, usize)>,
+    },
+    Registration {
+        registration: Registration,
+        summary: Option<(usize, usize, f32)>,
+    },
+    Calibration {
+        source: usize,
+        psf: Box<MeasuredPsf>,
+        beads: usize,
+        iterations: u32,
     },
 }
 
@@ -337,15 +351,7 @@ impl Replay {
                     return Ok(Next::Work(Arc::new(work)));
                 }
                 Step::Labels { set } => {
-                    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
-                    let name = object.name().to_string();
-                    let job = crate::label::prepare(
-                        scene,
-                        set,
-                        env.path.map(Path::to_path_buf),
-                        env.group.unwrap_or("/"),
-                    )?;
-                    let work = Work::Label(LabelWork::new(set, name, job));
+                    let work = plan::label(scene, env, set)?;
                     self.waiting = true;
                     return Ok(Next::Work(Arc::new(work)));
                 }
@@ -454,7 +460,11 @@ impl Replay {
             | Work::Relation(_)
             | Work::Coloc(_)
             | Work::ObjectColoc(_)
-            | Work::Label(_) => {
+            | Work::Label(_)
+            | Work::Drift(_)
+            | Work::Register(_)
+            | Work::Calibrate(_)
+            | Work::Recut(_) => {
                 self.phase = Phase::Enter;
                 self.advance();
             }

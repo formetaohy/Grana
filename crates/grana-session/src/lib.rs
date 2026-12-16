@@ -31,7 +31,7 @@ pub use grana_mesh::Format as MeshFormat;
 pub use grana_object::{MaskMode, MaskTool, ObjectAnchor, match_anchor};
 pub use grana_project::{EXTENSION as PROJECT_EXTENSION, Export, NamedView, is_project};
 pub use grana_scene::slug;
-pub use job::{Analysis, calibration, drift, fiducial, localization_drift, recut, register};
+pub use job::Analysis;
 pub use loader::Loader;
 pub use reads::Reads;
 pub use recent::{Entry as RecentEntry, Kind as RecentKind, Recent};

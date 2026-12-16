@@ -8,7 +8,6 @@ use super::Session;
 use super::dataset::DatasetExport;
 use super::derived::PendingChannel;
 use super::export::Writer;
-use super::label::Labels;
 use super::mesh::{Meshes, Outcome};
 use super::montage::Montage;
 use super::package::Export as Package;
@@ -19,7 +18,6 @@ use crate::document::Outcome as DocumentOutcome;
 use crate::document::Target as DocumentTarget;
 use crate::recovery::Entry as RecoveryEntry;
 use crate::task::{Poll, Progress};
-use grana_format::zarr::Written;
 use grana_measure::{ColumnValues, Plot, Table};
 use grana_mesh::Format as MeshFormat;
 use grana_pipeline::export::Summary;
@@ -48,10 +46,6 @@ pub(super) enum Completion {
         hash: Option<u64>,
         target: DocumentTarget,
         outcome: DocumentOutcome,
-    },
-    Labels {
-        set: ObjectSetId,
-        outcome: Result<Written, Fault>,
     },
     Meshes {
         format: MeshFormat,
@@ -177,7 +171,6 @@ pub(super) struct Tasks {
     pub materialize: Option<MaterializeJob>,
     pub plot: Option<PlotJob>,
     pub document: Option<Document>,
-    pub labels: Option<Labels>,
     pub meshes: Option<Meshes>,
     pub csv: Option<(Writer, String)>,
     pub file: Option<(Writer, String)>,
@@ -311,27 +304,6 @@ impl Tasks {
                         outcome: DocumentOutcome::Failed(Fault::InternalFault {
                             subject: "the project transfer".to_string(),
                             detail: "the worker stopped before it finished".to_string(),
-                        }),
-                    });
-                }
-            }
-        }
-        if let Some(slot) = self.labels.as_mut() {
-            stepped |= slot.stepped();
-            let set = slot.set();
-            match slot.poll() {
-                Poll::Event(outcome) => {
-                    self.labels = None;
-                    completions.push(Completion::Labels { set, outcome });
-                }
-                Poll::Empty => {}
-                Poll::Closed => {
-                    self.labels = None;
-                    completions.push(Completion::Labels {
-                        set,
-                        outcome: Err(grana_i18n::Fault::InternalFault {
-                            subject: "the label export".to_string(),
-                            detail: "the worker stopped before the image was written".to_string(),
                         }),
                     });
                 }
@@ -586,8 +558,7 @@ impl Tasks {
     }
 
     pub(super) fn writing(&self) -> bool {
-        self.labels.is_some()
-            || self.meshes.is_some()
+        self.meshes.is_some()
             || self.csv.is_some()
             || self.file.is_some()
             || self.geff.is_some()
@@ -662,10 +633,6 @@ impl Tasks {
     }
 
     pub(super) fn progress(&self) -> Option<(Label, usize, usize)> {
-        if let Some(labels) = self.labels.as_ref() {
-            let (done, total) = labels.progress();
-            return Some((labels.label(), done, total));
-        }
         if let Some(meshes) = self.meshes.as_ref() {
             let (done, total) = meshes.progress();
             return Some((meshes.label(), done, total));
@@ -758,7 +725,6 @@ impl Tasks {
         self.materialize = None;
         self.plot = None;
         self.document = None;
-        self.labels = None;
         self.meshes = None;
         self.csv = None;
         self.file = None;
@@ -798,7 +764,6 @@ impl Session {
             } => {
                 self.finish_document(path, hash, target, outcome);
             }
-            Completion::Labels { set, outcome } => self.finish_labels(set, outcome),
             Completion::Meshes { format, outcomes } => self.finish_meshes(format, outcomes),
             Completion::Csv { name, outcome } => self.finish_csv(name, outcome),
             Completion::File { subject, outcome } => self.finish_file(subject, outcome),
