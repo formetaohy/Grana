@@ -40,7 +40,7 @@ pub use column::{
     speed_key, volume_key,
 };
 pub use filter::Filter;
-pub use format::{count, number, optional, scientific, with_unit};
+pub use format::{count, number, optional, scientific, significant, with_unit};
 pub use frame::{Frame, FrameSource, Kind};
 pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
 pub use lasso::Lasso;

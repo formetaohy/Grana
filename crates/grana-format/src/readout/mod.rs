@@ -12,6 +12,4 @@ mod scene;
 pub use error::Error;
 pub use family::Family;
 pub use image::Image;
-pub use scene::{
-    Scene, dataset_name, extensions, has_extension, is_supported, scene_count, scenes,
-};
+pub use scene::{Scene, dataset_name, has_extension, is_supported, scene_count, scenes};

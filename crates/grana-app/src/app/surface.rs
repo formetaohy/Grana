@@ -29,9 +29,8 @@ impl Surface {
         }
     }
 
-    pub(super) fn synchronized(&self) -> bool {
-        let size = self.window.inner_size();
-        size.width == 0 || size.height == 0 || self.size.physical() == [size.width, size.height]
+    pub(super) fn size(&self) -> SurfaceSize {
+        self.size
     }
 
     pub(super) fn synchronize(&mut self) -> SurfaceSize {

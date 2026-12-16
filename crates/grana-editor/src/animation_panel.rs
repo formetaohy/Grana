@@ -29,7 +29,7 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
     let language = ctx.language();
     let duration = state.timeline.duration();
     let position = state.workspace.playback.position.clamp(0.0, duration);
-    let previewing = state.workspace.playback.previewing();
+    let previewing = state.workspace.playback.previewing;
     let empty = state.timeline.is_empty();
     let keys = state.timeline.keys().to_vec();
     let selected = state.workspace.playback.selected;

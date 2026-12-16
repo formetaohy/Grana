@@ -1,10 +1,6 @@
 use crate::labels;
 
 labels! {
-    pair => "Pair" / "双视图";
-    slice => "Slice" / "切片";
-    gallery => "Grid" / "四视图";
-    calibration => "Voxel size" / "体素尺寸";
     statistics => "Statistics" / "统计";
     tracks => "Tracks" / "轨迹";
     colocalization => "Colocalization" / "共定位";

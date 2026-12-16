@@ -38,6 +38,7 @@ impl Chrome {
         ChromeView {
             maximized: window.is_maximized(),
             controls: true,
+            close_only: false,
         }
     }
 

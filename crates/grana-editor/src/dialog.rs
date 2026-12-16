@@ -5,12 +5,6 @@ use grana_ui::{
 
 use crate::message::Message;
 
-pub(crate) mod calibration;
-pub(crate) mod pages;
-pub(crate) mod remote;
-pub(crate) mod stitch;
-pub(crate) mod unmix;
-
 const CLEARANCE: f32 = 24.0;
 const SCRIM: f32 = 0.32;
 

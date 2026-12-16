@@ -250,10 +250,7 @@ impl<A: Clone> Ui<A> {
     }
 
     pub fn pointer_over_chrome(&self) -> bool {
-        self.pointer_over_chrome_at(self.pointer)
-    }
-
-    pub fn pointer_over_chrome_at(&self, pointer: Vec2) -> bool {
+        let pointer = self.pointer;
         self.occluders.iter().any(|rect| rect.contains(pointer))
     }
 

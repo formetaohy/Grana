@@ -30,22 +30,6 @@ pub(crate) fn view<'a>(
 ) -> Vec<Element<'a, Message>> {
     if state.scene.objects.is_empty() {
         let language = ctx.language();
-        if state.access.author() {
-            return vec![
-                grana_ui::widget::action_button(
-                    ctx.theme(),
-                    Icon::Layers,
-                    grana_i18n::measure::add_objects(language),
-                    Role::Tonal,
-                )
-                .at(Rect::from_center_size(
-                    rect.center(),
-                    Vec2::new(238.0, 46.0),
-                ))
-                .named("measure.add.objects")
-                .press(Message::ShowObjects),
-            ];
-        }
         return vec![
             view::empty_state(
                 ctx,

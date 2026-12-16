@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 
@@ -7,7 +7,7 @@ use grana_i18n::console;
 use grana_pipeline::{Batch, BatchEvent, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 use grana_session::Access;
-
+use grana_volume::Projection;
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::app::{App, Snapshot};
@@ -16,6 +16,15 @@ use crate::render::Request;
 
 pub(crate) fn language() -> Language {
     Language::from_environment().unwrap_or_else(Language::system)
+}
+
+pub fn projection(value: &str) -> Option<Projection> {
+    match value {
+        "maximum" => Some(Projection::Maximum),
+        "blend" => Some(Projection::Blend),
+        "shading" => Some(Projection::Shading),
+        _ => None,
+    }
 }
 
 pub(crate) fn configure_budget() -> Result<(), String> {
@@ -39,8 +48,16 @@ pub(crate) fn configure_budget() -> Result<(), String> {
         .clone()
 }
 
-pub(crate) fn update_assist(setup: &Path, wait: u32, launch: &Path) -> ExitCode {
-    match grana_update::assist(setup, wait, launch) {
+pub fn gui(capture: Option<Snapshot>, startup: Option<String>) -> ExitCode {
+    open(capture, startup, Access::Author)
+}
+
+pub fn viewer(capture: Option<Snapshot>, startup: Option<String>) -> ExitCode {
+    open(capture, startup, Access::Viewer)
+}
+
+pub fn update_assist(arguments: &[String]) -> ExitCode {
+    match grana_update::assist(arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             grana_log::error!(target: "grana::update", %error, "the updater agent stopped");
@@ -78,7 +95,12 @@ fn prepare_capture(capture: Option<&Path>) -> Result<(), String> {
     })
 }
 
-pub(crate) fn open(capture: Option<Snapshot>, startup: Option<String>, access: Access) -> ExitCode {
+fn open(capture: Option<Snapshot>, startup: Option<String>, access: Access) -> ExitCode {
+    if let Err(detail) = configure_budget() {
+        grana_log::error!(target: "grana::app", "{detail}");
+        grana_log::alert!("{detail}");
+        return ExitCode::FAILURE;
+    }
     if let Err(detail) = prepare_capture(capture.as_ref().map(Snapshot::path)) {
         grana_log::error!(target: "grana::app", "{detail}");
         grana_log::alert!("{detail}");
@@ -106,7 +128,7 @@ pub(crate) fn open(capture: Option<Snapshot>, startup: Option<String>, access: A
     }
 }
 
-pub(crate) fn clear_cache() -> ExitCode {
+pub fn clear_cache() -> ExitCode {
     let cleared = grana_image::clear_cache().and_then(|pyramid| {
         grana_pipeline::surface::clear_cache().map(|surface| pyramid + surface)
     });
@@ -127,7 +149,7 @@ pub(crate) fn clear_cache() -> ExitCode {
     }
 }
 
-pub(crate) fn batch(
+pub fn batch(
     protocol: &Path,
     datasets: &Path,
     output: &Path,
@@ -135,6 +157,11 @@ pub(crate) fn batch(
     project: bool,
     channels: bool,
 ) -> ExitCode {
+    if let Err(detail) = configure_budget() {
+        grana_log::error!(target: "grana::batch", "{detail}");
+        grana_log::alert!("{detail}");
+        return ExitCode::FAILURE;
+    }
     let protocol = match Protocol::read(protocol) {
         Ok(protocol) => protocol,
         Err(error) => {
@@ -303,27 +330,125 @@ pub(crate) fn batch(
     outcome
 }
 
-pub(crate) fn session(input: &Path, script: &Path) -> ExitCode {
+pub fn session_command(arguments: &[String]) -> Option<ExitCode> {
+    let mut paths = Vec::new();
+    for argument in arguments {
+        if argument.starts_with("--") {
+            return None;
+        }
+        paths.push(PathBuf::from(argument));
+    }
+    let [input, script] = paths.as_slice() else {
+        return None;
+    };
+    if let Err(detail) = configure_budget() {
+        grana_log::error!(target: "grana::session", "{detail}");
+        grana_log::alert!("{detail}");
+        return Some(ExitCode::FAILURE);
+    }
     match crate::driver::run(input, script) {
         Ok(path) => {
             grana_log::info!(target: "grana::session", report = %path.display(), "the session finished");
             grana_log::out!("{}", path.display());
-            ExitCode::SUCCESS
+            Some(ExitCode::SUCCESS)
         }
         Err(detail) => {
             grana_log::error!(target: "grana::session", %detail, "the session failed");
             grana_log::alert!("{}", console::render_failed(language(), &detail));
-            ExitCode::FAILURE
+            Some(ExitCode::FAILURE)
         }
     }
 }
 
-pub(crate) fn render(request: Request) -> ExitCode {
+pub fn render(arguments: &[String]) -> Option<ExitCode> {
+    let mut paths = Vec::new();
+    let mut width = None;
+    let mut height = None;
+    let mut time = None;
+    let mut view = None;
+    let mut lineage = None;
+    let mut transparent = false;
+    let mut projection = None;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--width" => {
+                if width.is_some() {
+                    return None;
+                }
+                width = Some(arguments.get(index + 1)?.parse().ok()?);
+                index += 2;
+            }
+            "--height" => {
+                if height.is_some() {
+                    return None;
+                }
+                height = Some(arguments.get(index + 1)?.parse().ok()?);
+                index += 2;
+            }
+            "--time" => {
+                if time.is_some() {
+                    return None;
+                }
+                time = Some(arguments.get(index + 1)?.parse().ok()?);
+                index += 2;
+            }
+            "--view" => {
+                if view.is_some() {
+                    return None;
+                }
+                view = Some(arguments.get(index + 1)?.clone());
+                index += 2;
+            }
+            "--lineage" => {
+                if lineage.is_some() {
+                    return None;
+                }
+                lineage = Some(arguments.get(index + 1)?.clone());
+                index += 2;
+            }
+            "--projection" => {
+                if projection.is_some() {
+                    return None;
+                }
+                projection = Some(self::projection(arguments.get(index + 1)?)?);
+                index += 2;
+            }
+            "--transparent" => {
+                transparent = true;
+                index += 1;
+            }
+            option if option.starts_with("--") => return None,
+            value => {
+                paths.push(PathBuf::from(value));
+                index += 1;
+            }
+        }
+    }
+    let [input, output] = paths.as_slice() else {
+        return None;
+    };
+    if let Err(detail) = configure_budget() {
+        grana_log::error!(target: "grana::render", "{detail}");
+        grana_log::alert!("{detail}");
+        return Some(ExitCode::FAILURE);
+    }
+    let request = Request {
+        input: input.clone(),
+        output: output.clone(),
+        width,
+        height,
+        time,
+        view,
+        lineage,
+        transparent,
+        projection,
+    };
     match crate::render::run(&request) {
         Ok(path) => {
             grana_log::info!(target: "grana::render", output = %path.display(), "the render finished");
             grana_log::out!("{}", path.display());
-            ExitCode::SUCCESS
+            Some(ExitCode::SUCCESS)
         }
         Err(fault) => {
             grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
@@ -331,7 +456,7 @@ pub(crate) fn render(request: Request) -> ExitCode {
                 "{}",
                 console::render_failed(language(), &fault.text(language()))
             );
-            ExitCode::FAILURE
+            Some(ExitCode::FAILURE)
         }
     }
 }

@@ -27,6 +27,7 @@ grana-ui = { workspace = true }
 grana-volume = { workspace = true }
 
 [dev-dependencies]
+grana-gpu = { workspace = true }
 grana-image = { workspace = true }
 
 [lints]

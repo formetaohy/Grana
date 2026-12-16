@@ -3,10 +3,7 @@ use crate::labels;
 use crate::messages;
 
 labels! {
-    open_anything => "Open image or project" / "打开图像或项目";
-    microscopy => "3D & 4D microscopy" / "三维与四维显微成像";
-    drop_file => "Drop a file or folder here" / "拖入文件或文件夹";
-    source => "Open from" / "打开来源";
+    open_anything => "Open" / "打开";
     folder => "Folder" / "文件夹";
     remote => "Remote" / "远程";
     tiles => "Tiles" / "瓦片";
@@ -17,7 +14,7 @@ labels! {
     grid => "Grid" / "网格";
     recover => "Recover" / "恢复";
     discard => "Discard" / "放弃";
-    recent => "Recent" / "最近打开";
+    recent => "RECENT" / "最近";
     moments_ago => "moments ago" / "刚刚";
     minute_ago => "1m ago" / "1 分钟前";
     hour_ago => "1h ago" / "1 小时前";

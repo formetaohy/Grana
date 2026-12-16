@@ -445,7 +445,21 @@ fn open_zarr(
     if let Some(group) = group {
         let image = grana_format::zarr::Image::open_root(root.clone(), group)?;
         let listed = if plate {
-            vec![Series::of(image.pyramid())]
+            let name = plate_of_root(&root)?.and_then(|plate| {
+                plate
+                    .fields()
+                    .iter()
+                    .find(|field| field.path().trim_matches('/') == group.trim_matches('/'))
+                    .or_else(|| plate.field(series))
+                    .map(|field| field.name().to_string())
+            });
+            let pyramid = image.pyramid();
+            vec![Series::new(
+                pyramid.level(0).extent(),
+                pyramid.channel_count(),
+                pyramid.frame_count(),
+                name,
+            )]
         } else if let Some(collection) = collection_of_root(&root)? {
             collection_series(&root, &collection, series, &image)?
         } else {
@@ -675,21 +689,6 @@ fn is_zarr(path: &Path) -> bool {
     [".zarray", ".zgroup", "zarr.json"]
         .iter()
         .any(|name| path.join(name).exists())
-}
-
-pub fn extensions() -> Vec<&'static str> {
-    let mut supported = vec![
-        "czi", "nd2", "lif", "lof", "lifext", "ims", "tif", "tiff", "ome.tif", "ome.tiff",
-    ];
-    supported.extend(grana_format::mrc::EXTENSIONS);
-    supported.extend(
-        grana_format::readout::extensions()
-            .iter()
-            .map(String::as_str),
-    );
-    supported.sort_unstable();
-    supported.dedup();
-    supported
 }
 
 pub fn is_image(path: &Path) -> bool {

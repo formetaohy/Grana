@@ -20,8 +20,8 @@ pub use grana_format::zarr::{
 pub use image::Image;
 pub use metric::Metric;
 pub use reader::{
-    Format, dataset_name, extensions, is_image, is_remote, plate, plate_at, resolve_series,
-    series_count, series_group, series_names,
+    Format, dataset_name, is_image, is_remote, plate, plate_at, resolve_series, series_count,
+    series_group, series_names,
 };
 pub use series::Series;
 pub use slice::PlaneReuse;

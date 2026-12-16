@@ -17,23 +17,15 @@ use grana_i18n::Fault;
 const OPEN_LIMIT: Duration = Duration::from_secs(600);
 const OPEN_POLL: Duration = Duration::from_millis(10);
 
-#[derive(clap::Args)]
 pub struct Request {
     pub input: PathBuf,
     pub output: PathBuf,
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub width: Option<u32>,
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub height: Option<u32>,
-    #[arg(long)]
     pub time: Option<u32>,
-    #[arg(long, conflicts_with = "lineage")]
     pub view: Option<String>,
-    #[arg(long)]
     pub lineage: Option<String>,
-    #[arg(long)]
     pub transparent: bool,
-    #[arg(long, value_parser = crate::argument::projection)]
     pub projection: Option<Projection>,
 }
 

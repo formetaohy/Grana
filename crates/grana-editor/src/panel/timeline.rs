@@ -30,7 +30,7 @@ pub(super) fn transport<'a>(
     );
     let frame = state.scene.time();
     let frames = state.scene.frame_count();
-    let playing = state.workspace.playback.playing();
+    let playing = state.workspace.playback.playing;
     let language = ctx.language();
     let previous = frame.checked_sub(1).unwrap_or(frames.saturating_sub(1));
     let back_element = crate::view::icon_button(

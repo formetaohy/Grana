@@ -2,15 +2,13 @@ use grana_object::ObjectId;
 use grana_scene::Retention;
 use grana_session::{Command, SessionView};
 
-use super::{Frame, Layout, Panel};
+use super::{DOCK_DEFAULT, DOCK_MINIMUM, Frame, Panel};
 use crate::message::{Message, UpdateAction};
 use crate::panes::Panes;
 use crate::prompt::{Choice as PromptChoice, Prompt};
 use crate::state::{CalibrationSheet, UpdateRequest, Workspace};
-use crate::tool::Lineage;
-use crate::{Dialog, Tool};
 
-pub(super) fn apply(
+pub fn apply(
     ui: &mut grana_ui::Ui<Message>,
     actions: Vec<Message>,
     view: &SessionView<'_>,
@@ -20,7 +18,8 @@ pub(super) fn apply(
 ) {
     let commands = &mut frame.commands;
     let blocked = workspace.prompt.is_some();
-    for action in actions {
+    let queue = std::collections::VecDeque::from(actions);
+    for action in queue {
         if blocked && !matches!(action, Message::ResolvePrompt(_)) {
             continue;
         }
@@ -32,10 +31,6 @@ pub(super) fn apply(
                     && matches!(
                         command,
                         Command::OpenImage
-                            | Command::OpenAny
-                            | Command::OpenTiles
-                            | Command::OpenRecent(_)
-                            | Command::OpenPackage
                             | Command::OpenDataset
                             | Command::OpenProject
                             | Command::SaveProject
@@ -59,29 +54,19 @@ pub(super) fn apply(
                 }
             }
             Message::SetPanel(panel) => {
-                if panel.is_some_and(|panel| !panel.available(view)) {
-                    continue;
-                }
-                if panel != Some(Panel::Tracks) {
-                    workspace.cancel_lineage();
-                }
-                workspace.navigation.select(panel);
-                if panel == Some(Panel::Statistics)
-                    && view.measure.set().is_none()
-                    && view.access.author()
-                    && let Some(set) = view.scene.and_then(default_measure_set)
-                {
-                    commands.push(Command::SetMeasureSet(Some(set)));
+                workspace.panel = panel;
+                if let Some(panel) = panel {
+                    workspace.last_panel = panel;
+                    if panel == Panel::Statistics
+                        && view.measure.set().is_none()
+                        && view.access.author()
+                        && let Some(set) = view.scene.and_then(default_measure_set)
+                    {
+                        commands.push(Command::SetMeasureSet(Some(set)));
+                    }
                 }
             }
-            Message::Inspect(inspector) => {
-                let current = &mut workspace.navigation.inspector;
-                *current = (*current != Some(inspector)).then_some(inspector);
-            }
-            Message::ShowObjects => {
-                workspace.navigation.inspector = Some(crate::Inspector::Objects);
-                workspace.navigation.select(None);
-            }
+            Message::SetSidebarTab(index) => workspace.sidebar_tab = index,
             Message::SetLanguage(language) => workspace.language = language,
             Message::SetAutosave(autosave) => workspace.settings.autosave = autosave,
             Message::SetBudget(budget) => workspace.settings.budget = budget,
@@ -96,20 +81,34 @@ pub(super) fn apply(
                     workspace.update.request = Some(UpdateRequest::ToggleCheck);
                 }
             },
-            Message::SetSettings(tab) => {
-                workspace.navigation.dialog = Dialog::Settings;
-                workspace.settings.tab = tab;
-            }
-            Message::SetExportPanel(tab) => {
-                workspace.navigation.dialog = Dialog::Export;
-                workspace.export_panel.tab = tab;
-            }
+            Message::SetSettings(tab) => match tab {
+                Some(tab) => {
+                    workspace.settings.open = true;
+                    workspace.settings.tab = tab;
+                    workspace.export_panel.open = false;
+                }
+                None => workspace.settings.open = false,
+            },
+            Message::SetExportPanel(tab) => match tab {
+                Some(tab) => {
+                    workspace.export_panel.open = true;
+                    workspace.export_panel.tab = tab;
+                    workspace.settings.open = false;
+                }
+                None => workspace.export_panel.open = false,
+            },
             Message::SetExportSet(set) => workspace.export_panel.set = Some(set),
             Message::SetExportMeshEvery(every) => workspace.export_panel.mesh_every = every,
-            Message::SetDockHeight(delta) => {
-                let timed = view.scene.is_some_and(|scene| scene.frame_count() > 1);
-                let height = Layout::height(workspace.navigation.height, ui.size(), timed);
-                workspace.navigation.height = Layout::height(height + delta, ui.size(), timed);
+            Message::ToggleSidebar => workspace.sidebar_hidden = !workspace.sidebar_hidden,
+            Message::SetDockHeight(value) => {
+                let height = if workspace.dock_height > 0.0 {
+                    workspace.dock_height
+                } else {
+                    DOCK_DEFAULT
+                };
+                let transport = view.scene.is_some_and(|scene| scene.frame_count() > 1);
+                let limit = super::dock_available(ui.size(), transport);
+                workspace.dock_height = (height + value).clamp(DOCK_MINIMUM, limit);
             }
             Message::SetColumnWidth { column, width } => {
                 workspace.column_widths.insert(column, width);
@@ -144,7 +143,8 @@ pub(super) fn apply(
                 shift,
             } => {
                 workspace.relation = Some((source, target, shift));
-                workspace.navigation.select(Some(Panel::Relations));
+                workspace.panel = Some(Panel::Relations);
+                workspace.last_panel = Panel::Relations;
             }
             Message::SetRelationMetric(index) => {
                 if let Some(metric) = crate::state::RelationMetric::ALL.get(index).copied() {
@@ -202,15 +202,26 @@ pub(super) fn apply(
                     commands.push(Command::ToggleSelect(second));
                 }
             }
-            Message::BeginRemote => workspace.navigation.dialog = Dialog::Remote,
+            Message::BeginRemote => workspace.remote_open = true,
+            Message::CancelRemote => workspace.remote_open = false,
             Message::OpenRemote(url) => {
-                workspace.navigation.dialog = Dialog::None;
+                workspace.remote_open = false;
                 if view.io.loading.is_none() {
                     commands.push(Command::OpenRemote(url));
                 }
             }
-            Message::SetPlaying(playing) => workspace.playback.play(playing),
-            Message::SetPreviewing(previewing) => workspace.playback.preview(previewing),
+            Message::SetPlaying(playing) => {
+                workspace.playback.playing = playing;
+                if playing {
+                    workspace.playback.previewing = false;
+                }
+            }
+            Message::SetPreviewing(previewing) => {
+                workspace.playback.previewing = previewing;
+                if previewing {
+                    workspace.playback.playing = false;
+                }
+            }
             Message::SetPlaybackPosition(position) => workspace.playback.position = position,
             Message::SetPlaybackSelected(selected) => workspace.playback.selected = selected,
             Message::SetTrackSet(set) => {
@@ -221,96 +232,132 @@ pub(super) fn apply(
                 workspace.track_set = Some(set);
                 commands.push(Command::SaveLineage);
             }
-            Message::SetJoin(join) => workspace.lineage = join.map_or(Lineage::Idle, Lineage::Join),
+            Message::SetJoin(join) => {
+                workspace.cancel_lineage();
+                workspace.join = join;
+            }
             Message::SetDivide(parent) => {
-                workspace.lineage = parent.map_or(Lineage::Idle, |node| Lineage::Divide(node, None))
-            }
-            Message::SetMerge(child) => {
-                workspace.lineage = child.map_or(Lineage::Idle, |node| Lineage::Merge(node, None))
-            }
-            Message::SetReparent(child) => {
-                workspace.lineage = child.map_or(Lineage::Idle, Lineage::Reparent)
+                workspace.cancel_lineage();
+                workspace.divide = parent;
             }
             Message::PickDivide { set, daughter } => {
-                let Lineage::Divide(parent, first) = workspace.lineage else {
+                let Some(parent) = workspace.divide else {
                     continue;
                 };
-                let tracks = tracks(view.scene, set);
-                match first {
-                    Some(first) if divisible(tracks, parent, first, daughter) => {
-                        commands.push(Command::DivideTracks {
-                            set,
-                            parent,
-                            first,
-                            second: daughter,
-                        });
-                        workspace.cancel_lineage();
-                    }
-                    None if dividable(tracks, parent, daughter) => {
-                        workspace.lineage = Lineage::Divide(parent, Some(daughter))
-                    }
-                    _ => {}
+                let valid = match workspace.divide_daughters.as_slice() {
+                    [] => dividable(tracks(view.scene, set), parent, daughter),
+                    [first] => divisible(tracks(view.scene, set), parent, *first, daughter),
+                    _ => false,
+                };
+                if !valid {
+                    continue;
+                }
+                workspace.divide_daughters.push(daughter);
+                if workspace.divide_daughters.len() == 2 {
+                    let first = workspace.divide_daughters[0];
+                    let second = workspace.divide_daughters[1];
+                    commands.push(Command::DivideTracks {
+                        set,
+                        parent,
+                        first,
+                        second,
+                    });
+                    workspace.cancel_lineage();
                 }
             }
+            Message::SetMerge(child) => {
+                workspace.cancel_lineage();
+                workspace.merge = child;
+            }
             Message::PickMerge { set, parent } => {
-                let Lineage::Merge(child, first) = workspace.lineage else {
+                let Some(child) = workspace.merge else {
                     continue;
                 };
-                if parent.0 >= child.0 || first == Some(parent) {
+                if parent == child
+                    || parent.0 >= child.0
+                    || workspace.merge_parents.contains(&parent)
+                {
                     continue;
                 }
-                if let Some(first) = first {
+                workspace.merge_parents.push(parent);
+                if workspace.merge_parents.len() == 2 {
+                    let first = workspace.merge_parents[0];
+                    let second = workspace.merge_parents[1];
                     commands.push(Command::MergeTracks {
                         set,
                         first,
-                        second: parent,
+                        second,
                         child,
                     });
                     workspace.cancel_lineage();
-                } else {
-                    workspace.lineage = Lineage::Merge(child, Some(parent));
                 }
+            }
+            Message::SetReparent(child) => {
+                workspace.cancel_lineage();
+                workspace.reparent = child;
             }
             Message::PickReparent { set, parent } => {
-                if let Lineage::Reparent(child) = workspace.lineage
-                    && reparentable(tracks(view.scene, set), child, parent)
-                {
-                    workspace.cancel_lineage();
-                    commands.push(Command::ReparentTrack { set, child, parent });
+                let Some(child) = workspace.reparent else {
+                    continue;
+                };
+                if !reparentable(tracks(view.scene, set), child, parent) {
+                    continue;
                 }
+                workspace.reparent = None;
+                workspace.divide_daughters.clear();
+                commands.push(Command::ReparentTrack { set, child, parent });
             }
             Message::CancelLineage => workspace.cancel_lineage(),
-            Message::SetSeed(seed) => workspace.tool = seed.map_or(Tool::Navigate, Tool::Seed),
+            Message::SetSeed(seed) => {
+                workspace.seed = seed;
+                if seed.is_some() {
+                    workspace.annotation_tool = None;
+                    workspace.annotation_pending = None;
+                    workspace.mask = None;
+                }
+            }
             Message::ArmMask(set) => {
                 let radius = view.scene.map_or(1.0, |scene| {
                     (3.0 * scene.dataset.voxel_size().min_element()).max(0.1)
                 });
-                workspace.tool = Tool::Mask(crate::state::MaskBrush {
+                workspace.mask = Some(crate::state::MaskBrush {
                     set,
                     tool: crate::state::MaskBrushTool::Brush,
                     radius,
                     tolerance: 0.05,
                 });
+                workspace.seed = None;
+                workspace.annotation_tool = None;
+                workspace.annotation_pending = None;
             }
-            Message::DisarmMask => workspace.tool = Tool::Navigate,
+            Message::DisarmMask => workspace.mask = None,
             Message::SetMaskTool(index) => {
-                if let Tool::Mask(brush) = &mut workspace.tool
+                if let Some(brush) = workspace.mask.as_mut()
                     && let Some(tool) = crate::state::MaskBrushTool::ALL.get(index).copied()
                 {
                     brush.tool = tool;
                 }
             }
             Message::SetMaskRadius(value) => {
-                if let Tool::Mask(brush) = &mut workspace.tool {
+                if let Some(brush) = workspace.mask.as_mut() {
                     brush.radius = value.clamp(0.05, 50.0);
                 }
             }
             Message::SetMaskTolerance(value) => {
-                if let Tool::Mask(brush) = &mut workspace.tool {
+                if let Some(brush) = workspace.mask.as_mut() {
                     brush.tolerance = value.clamp(0.0, 1.0);
                 }
             }
-            Message::SetAnnotationTool(tool) => workspace.tool = Tool::annotate(tool),
+            Message::SetAnnotationTool(tool) => {
+                if workspace.annotation_tool != tool {
+                    workspace.annotation_tool = tool;
+                    workspace.annotation_pending = None;
+                    if tool.is_some() {
+                        workspace.seed = None;
+                        workspace.mask = None;
+                    }
+                }
+            }
             Message::SetClassifierFeatures { set, features } => {
                 workspace.classifier.insert(set, features);
             }
@@ -322,15 +369,8 @@ pub(super) fn apply(
                     crate::fitting::fit_camera(scene, pane.camera_mut(), aspect);
                 }
             }
-            Message::ToggleGallery | Message::SetMode(_) => {
-                let mode = match action {
-                    Message::SetMode(mode) => mode,
-                    _ if panes.gallery() => crate::Mode::Volume,
-                    _ => crate::Mode::Gallery,
-                };
-                if let Some(scene) = view.scene {
-                    panes.switch(mode, scene);
-                }
+            Message::ToggleGallery => {
+                panes.set_gallery(!panes.gallery());
                 workspace.flight = None;
             }
             Message::SetCameraProjection(index) => {
@@ -465,11 +505,14 @@ pub(super) fn apply(
                 }
             }
             Message::BeginCalibration => {
-                workspace.calibrate(view.scene.map(CalibrationSheet::of));
+                workspace.calibration = view.scene.map(crate::state::CalibrationSheet::of);
             }
             Message::SetVoxelField { axis, text } => {
                 if axis >= 3 {
                     continue;
+                }
+                if workspace.calibration.is_none() {
+                    workspace.calibration = view.scene.map(crate::state::CalibrationSheet::of);
                 }
                 if let Some(sheet) = workspace.calibration.as_mut() {
                     sheet.fields[axis] = text;
@@ -491,7 +534,7 @@ pub(super) fn apply(
                 let Some(spacing) = crate::state::voxel_spacing(&sheet.fields) else {
                     continue;
                 };
-                workspace.navigation.dialog = Dialog::None;
+                sheet.open = false;
                 let Some(scene) = view.scene else {
                     continue;
                 };
@@ -509,14 +552,19 @@ pub(super) fn apply(
                     }),
                 }
             }
-            Message::DismissCalibration
-            | Message::CancelUnmix
-            | Message::DismissModal
-            | Message::CancelRemote => workspace.navigation.dialog = Dialog::None,
+            Message::DismissCalibration => {
+                if let Some(sheet) = workspace.calibration.as_mut() {
+                    sheet.open = false;
+                }
+            }
             Message::BeginUnmix => {
-                if let Some(scene) = view.scene {
-                    workspace.unmix = Some(crate::state::UnmixSheet::of(scene, workspace.language));
-                    workspace.navigation.dialog = Dialog::Unmix;
+                workspace.unmix = view
+                    .scene
+                    .map(|scene| crate::state::UnmixSheet::of(scene, workspace.language));
+            }
+            Message::CancelUnmix => {
+                if let Some(sheet) = workspace.unmix.as_mut() {
+                    sheet.open = false;
                 }
             }
             Message::SetUnmixDyeName { dye, text } => {
@@ -556,11 +604,56 @@ pub(super) fn apply(
                 let Some(scene) = view.scene else {
                     continue;
                 };
-                let Some(dyes) = sheet.spectra(scene.base_channels()) else {
+                let base = scene.base_channels();
+                let named = sheet.dyes.iter().all(|row| !row.name.trim().is_empty())
+                    && !sheet.dyes.iter().enumerate().any(|(index, row)| {
+                        sheet.dyes[..index]
+                            .iter()
+                            .any(|earlier| earlier.name.trim() == row.name.trim())
+                    });
+                let parsed = sheet
+                    .dyes
+                    .iter()
+                    .map(|row| {
+                        let spectra = row
+                            .fields
+                            .iter()
+                            .map(|text| text.trim().parse::<f32>().ok())
+                            .collect::<Option<Vec<f32>>>()?;
+                        (spectra.len() == base && spectra.iter().all(|value| value.is_finite()))
+                            .then(|| (row.name.trim().to_string(), spectra))
+                    })
+                    .collect::<Option<Vec<_>>>();
+                let Some(dyes) = parsed else {
                     continue;
                 };
-                workspace.navigation.dialog = Dialog::None;
+                if !(named && dyes.len() >= 2 && dyes.len() <= base) {
+                    continue;
+                }
+                sheet.open = false;
                 commands.push(Command::UnmixChannels { dyes });
+            }
+            Message::DismissModal => {
+                if workspace.settings.open {
+                    workspace.settings.open = false;
+                } else if workspace
+                    .calibration
+                    .as_ref()
+                    .is_some_and(|sheet| sheet.open)
+                {
+                    if let Some(sheet) = workspace.calibration.as_mut() {
+                        sheet.open = false;
+                    }
+                } else if workspace.unmix.as_ref().is_some_and(|sheet| sheet.open) {
+                    if let Some(sheet) = workspace.unmix.as_mut() {
+                        sheet.open = false;
+                    }
+                } else if workspace.remote_open {
+                    workspace.remote_open = false;
+                } else if workspace.prompt.is_some() {
+                    workspace.prompt = None;
+                    frame.prompt = Some(crate::prompt::Choice::Cancel);
+                }
             }
             Message::ResolvePrompt(choice) => {
                 workspace.prompt = None;
@@ -574,7 +667,7 @@ pub(super) fn apply(
                             spacing,
                             retention: Retention::None,
                         }),
-                        _ => workspace.calibrate(view.scene.map(CalibrationSheet::of)),
+                        _ => workspace.calibration = view.scene.map(CalibrationSheet::of),
                     }
                     continue;
                 }

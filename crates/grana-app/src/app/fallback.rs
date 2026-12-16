@@ -2,18 +2,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use grana_display::OutputSize;
-use grana_offline::{Outcome, Plan, Pose};
+use grana_offline::Plan;
 use grana_render::Profile;
 
 use super::App;
 use super::Source;
-use super::export::Report;
+use super::export::Finish;
 use super::snapshot::Snapshot;
-
-pub(super) struct Fallback {
-    snapshot: Snapshot,
-    views: Vec<wgpu::TextureView>,
-}
 
 #[derive(Default)]
 struct Span {
@@ -77,18 +72,8 @@ impl Trace {
 
 impl App {
     pub(super) fn fall_back(&mut self, snapshot: &Snapshot) {
-        self.engine = None;
-        self.export_pane(Fallback {
-            snapshot: snapshot.clone(),
-            views: Vec::with_capacity(self.panes.active()),
-        });
-    }
-
-    fn export_pane(&mut self, fallback: Fallback) {
-        let snapshot = &fallback.snapshot;
-        let index = fallback.views.len();
-        let pane = self.panes.pane(index);
-        let [_, _, width, height] = pane.stage().region();
+        let viewport = self.viewport();
+        let [_, _, width, height] = viewport.region;
         let (time, region) = {
             let scene = self
                 .session
@@ -96,10 +81,7 @@ impl App {
                 .expect("a truncated frame names the scene it drew");
             (scene.time(), scene.region)
         };
-        let pose = Pose {
-            time,
-            camera: pane.camera().state(),
-        };
+        let pose = self.pose();
         let plan = Plan::picture(
             OutputSize::of(width, height),
             pose,
@@ -107,6 +89,12 @@ impl App {
             snapshot.samples().unwrap_or(grana_offline::SAMPLES),
         );
         let language = self.workspace.language;
+        if self.engine.take().is_some() {
+            grana_log::info!(
+                target: "grana::capture",
+                "the live renderer released its device allowance so the exporter can claim the whole of it"
+            );
+        }
         match self.submit_export(plan) {
             Ok(()) => {
                 grana_log::warn!(
@@ -126,40 +114,41 @@ impl App {
                         height
                     )
                 );
-                self.fallback = Some(fallback);
+                self.fallback = Some(snapshot.clone());
             }
             Err(detail) => self.abandon_capture(snapshot.path(), detail),
         }
     }
 
-    pub(super) fn finish_fallback(&mut self, mut fallback: Fallback, finish: Report) {
-        let snapshot = &fallback.snapshot;
+    pub(super) fn poll_fallback(&mut self) {
+        let Some(snapshot) = self.fallback.clone() else {
+            return;
+        };
+        if self.export.running() {
+            return;
+        }
+        let Some(finish) = self.export.take_finish() else {
+            return;
+        };
+        self.fallback = None;
         match finish {
-            Report::Finished(Outcome::Picture { pixels, size }) => {
-                fallback.views.push(self.upload_picture(&pixels, size));
-                if fallback.views.len() < self.panes.active() {
-                    self.export_pane(fallback);
-                } else {
-                    self.write_frame(snapshot, Source::Picture(&fallback.views));
-                    self.exiting = true;
-                }
-            }
-            Report::Finished(Outcome::Complete { .. }) => {
+            Finish::Picture { pixels, size } => self.compose_fallback(&snapshot, pixels, size),
+            Finish::Complete => {
                 self.abandon_capture(
                     snapshot.path(),
                     "the fallback export returned a file instead of a picture".to_string(),
                 );
             }
-            Report::Finished(Outcome::Failed { detail }) => {
-                self.abandon_capture(snapshot.path(), detail.text(self.workspace.language));
+            Finish::Failed(fault) => {
+                self.abandon_capture(snapshot.path(), fault.text(self.workspace.language));
             }
-            Report::Finished(Outcome::Cancelled) => {
+            Finish::Cancelled => {
                 self.abandon_capture(
                     snapshot.path(),
                     grana_i18n::app::export_cancelled(self.workspace.language).to_string(),
                 );
             }
-            Report::Closed => {
+            Finish::Stopped => {
                 self.abandon_capture(
                     snapshot.path(),
                     grana_i18n::app::export_worker_stopped(self.workspace.language).to_string(),
@@ -168,8 +157,10 @@ impl App {
         }
     }
 
-    fn upload_picture(&self, pixels: &[u8], size: [u32; 2]) -> wgpu::TextureView {
-        let surface = self.surface.as_ref().expect("the capture owns its surface");
+    fn compose_fallback(&mut self, snapshot: &Snapshot, pixels: Vec<u8>, size: [u32; 2]) {
+        let Some(surface) = self.surface.as_ref() else {
+            return;
+        };
         let texture = surface.device().create_texture(&wgpu::TextureDescriptor {
             label: Some("grana.fallback.picture"),
             size: wgpu::Extent3d {
@@ -184,6 +175,15 @@ impl App {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
+        let stride =
+            (size[0] as usize * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let mut padded = vec![0u8; stride * size[1] as usize];
+        for row in 0..size[1] as usize {
+            let from = row * size[0] as usize * 4;
+            let to = row * stride;
+            padded[to..to + size[0] as usize * 4]
+                .copy_from_slice(&pixels[from..from + size[0] as usize * 4]);
+        }
         surface.queue().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,
@@ -191,10 +191,10 @@ impl App {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            pixels,
+            &padded,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(size[0] * 4),
+                bytes_per_row: Some(stride as u32),
                 rows_per_image: Some(size[1]),
             },
             wgpu::Extent3d {
@@ -203,7 +203,16 @@ impl App {
                 depth_or_array_layers: 1,
             },
         );
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        grana_log::info!(
+            target: "grana::capture",
+            path = %snapshot.path().display(),
+            width = size[0],
+            height = size[1],
+            "the offline exporter painted the viewport, and the window composes it into the capture"
+        );
+        self.write_frame(snapshot, Source::Picture(&view));
+        self.exiting = true;
     }
 }
 

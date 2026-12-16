@@ -58,13 +58,11 @@ pub(crate) fn view<'a>(
         elements.insert(1, notes(ctx, state.import));
     }
     if count == 0 {
-        if !authoring {
-            elements.push(view::empty_state(
-                ctx,
-                Icon::Layers,
-                grana_i18n::object::no_sets(language),
-            ));
-        }
+        elements.push(view::empty_state(
+            ctx,
+            Icon::Layers,
+            grana_i18n::object::no_sets(language),
+        ));
         return elements;
     }
     let ids = state
@@ -180,7 +178,7 @@ fn header<'a>(
     }
     grana_ui::row()
         .width(Length::Fill)
-        .height(Length::Fixed(theme.metrics.control_height()))
+        .height(Length::Fixed(30.0))
         .gap(8.0)
         .align(Align::Center)
         .children(children)

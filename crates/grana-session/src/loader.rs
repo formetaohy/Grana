@@ -385,12 +385,19 @@ fn open(
         },
         _ => (grana_format::ims::Imported::default(), None),
     };
+    let series = reader.series().to_vec();
+    let selected = reader.selected();
+    let name = series
+        .get(selected)
+        .and_then(Series::name)
+        .unwrap_or_else(|| reader.name())
+        .to_string();
     let opened = Event::Opened(Box::new(Opened {
-        name: reader.name().to_string(),
+        name,
         pyramid: reader.pyramid().clone(),
         format: Some(format),
-        series: reader.series().to_vec(),
-        selected: reader.selected(),
+        series,
+        selected,
         fingerprint: None,
         remote,
         labels,

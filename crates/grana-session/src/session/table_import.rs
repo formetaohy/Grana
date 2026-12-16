@@ -23,8 +23,9 @@ impl Session {
             .as_deref()
             .map(|channels| Sampler::new(channels, scene.drifts().clone(), 0));
         let elements = std::mem::take(&mut self.elements);
+        let center = scene.dataset.pyramid().placement();
         for shapes in elements.shapes() {
-            match shapes_to_spots(shapes) {
+            match shapes_to_spots(shapes, center) {
                 Ok((spots, polygons)) => {
                     if !spots.is_empty()
                         && let Err(fault) = install_element_spots(
@@ -52,7 +53,11 @@ impl Session {
                 .iter()
                 .map(|position| {
                     Spot::new(
-                        [position[0] as f32, position[1] as f32, position[2] as f32],
+                        [
+                            position[0] as f32 - center[0],
+                            position[1] as f32 - center[1],
+                            position[2] as f32 - center[2],
+                        ],
                         1.0,
                         0.0,
                     )
@@ -81,15 +86,15 @@ impl Session {
     }
 }
 
-fn convert_polygon(polygon: &PolygonShape) -> Result<Polygon, Fault> {
+fn convert_polygon(polygon: &PolygonShape, center: [f32; 3]) -> Result<Polygon, Fault> {
     let mut parts = Vec::with_capacity(polygon.parts().len());
     for rings in polygon.parts() {
         let mut held_rings = Vec::with_capacity(rings.len());
         for ring in rings {
             let mut held_ring = Vec::with_capacity(ring.len());
             for point in ring {
-                let x = point[0] as f32;
-                let y = point[1] as f32;
+                let x = point[0] as f32 - center[0];
+                let y = point[1] as f32 - center[1];
                 if !x.is_finite() || !y.is_finite() {
                     return Err(Fault::external(
                         "a polygon coordinate lies outside the float range".to_string(),
@@ -121,19 +126,24 @@ fn polygon_radius(polygon: &Polygon) -> f64 {
 
 fn shapes_to_spots(
     shapes: &grana_image::Shapes,
+    center: [f32; 3],
 ) -> Result<(Vec<Spot>, Vec<Option<Polygon>>), Fault> {
     let mut spots = Vec::with_capacity(shapes.len());
     let mut polygons = Vec::with_capacity(shapes.len());
     for index in 0..shapes.len() {
         match shapes.shape(index) {
-            ShapeRef::Circle { center, radii } => {
+            ShapeRef::Circle { center: at, radii } => {
                 let sigma = [
                     (radii[0] / f64::from(RADIUS_PER_SIGMA)) as f32,
                     (radii[1] / f64::from(RADIUS_PER_SIGMA)) as f32,
                     (((radii[0] + radii[1]) * 0.5) / f64::from(RADIUS_PER_SIGMA)) as f32,
                 ];
                 spots.push(Spot::gaussian(
-                    [center[0] as f32, center[1] as f32, 0.0],
+                    [
+                        at[0] as f32 - center[0],
+                        at[1] as f32 - center[1],
+                        -center[2],
+                    ],
                     sigma,
                     0.0,
                 ));
@@ -142,7 +152,7 @@ fn shapes_to_spots(
             ShapeRef::Polygon {
                 polygon, centroid, ..
             } => {
-                let converted = convert_polygon(polygon)?;
+                let converted = convert_polygon(polygon, center)?;
                 let radius = polygon_radius(&converted);
                 if !radius.is_finite() || radius <= 0.0 {
                     return Err(Fault::external(
@@ -150,7 +160,11 @@ fn shapes_to_spots(
                     ));
                 }
                 spots.push(Spot::new(
-                    [centroid[0] as f32, centroid[1] as f32, 0.0],
+                    [
+                        centroid[0] as f32 - center[0],
+                        centroid[1] as f32 - center[1],
+                        -center[2],
+                    ],
                     radius as f32,
                     0.0,
                 ));
@@ -378,8 +392,14 @@ impl Session {
             .as_deref()
             .map(|channels| Sampler::new(channels, scene.drifts().clone(), 0));
         let tables = std::mem::take(&mut self.tables);
+        let box_center = bounds_center(scene);
+        let placement = scene.dataset.pyramid().placement();
         for table in tables.tables() {
-            let Some(held) = spots_of(table) else {
+            let Some(Proxy {
+                spots: held,
+                box_proxy,
+            }) = spots_of(table, box_center, placement)
+            else {
                 continue;
             };
             let set = scene.objects.attached(
@@ -426,6 +446,9 @@ impl Session {
             let columns = table_columns(table, &row_ids, &GEOMETRY);
             if !columns.is_empty() {
                 scene.set_external_columns(set, columns);
+            }
+            if box_proxy && let Some(installed) = scene.objects.get_mut(set) {
+                installed.set_visible(false);
             }
         }
         self.tables = tables;
@@ -571,12 +594,50 @@ fn stem(segment: &str) -> &str {
         .unwrap_or(segment)
 }
 
-fn spots_of(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
+fn bounds_center(scene: &Scene) -> [f32; 3] {
+    let pyramid = scene.dataset.pyramid();
+    let placement = pyramid.placement();
+    let basis = pyramid.level(0).basis();
+    let columns = [0, 1, 2].map(|axis| basis.column(axis));
+    std::array::from_fn(|component| {
+        placement[component] + 0.5 * columns.iter().map(|column| column[component]).sum::<f32>()
+    })
+}
+
+fn shift_center(center: [f32; 3], offset: [f32; 3]) -> [f32; 3] {
+    [
+        center[0] - offset[0],
+        center[1] - offset[1],
+        center[2] - offset[2],
+    ]
+}
+
+struct Proxy {
+    spots: Vec<([f32; 3], [f32; 3])>,
+    box_proxy: bool,
+}
+
+fn spots_of(table: &Table, box_offset: [f32; 3], point_offset: [f32; 3]) -> Option<Proxy> {
     if let Some(held) = roi_spots(table) {
-        return Some(held);
+        let spots = held
+            .into_iter()
+            .map(|(center, sigma)| (shift_center(center, box_offset), sigma))
+            .collect();
+        return Some(Proxy {
+            spots,
+            box_proxy: true,
+        });
     }
     if !table.annotates() {
-        return spatial_spots(table);
+        let held = spatial_spots(table)?;
+        let spots = held
+            .into_iter()
+            .map(|(center, sigma)| (shift_center(center, point_offset), sigma))
+            .collect();
+        return Some(Proxy {
+            spots,
+            box_proxy: false,
+        });
     }
     None
 }
@@ -1187,15 +1248,15 @@ mod tests {
         };
         let circles = frame("circles");
         assert_eq!(circles.len(), 2);
-        assert_eq!(circles.spots()[0].center(), [1.0, 2.0, 0.0]);
+        assert_eq!(circles.spots()[0].center(), [-6.5, -5.5, -1.5]);
         assert!(
             (circles.spots()[0].radii()[0] - 0.5).abs() < 1.0e-5,
             "the circle radius lands on the spot"
         );
         let outlines = frame("outlines");
         let centroid = outlines.spots()[0].center();
-        assert!((centroid[0] - 2.0).abs() < 1.0e-5);
-        assert!((centroid[1] - 2.0).abs() < 1.0e-5);
+        assert!((centroid[0] + 5.5).abs() < 1.0e-5);
+        assert!((centroid[1] + 5.5).abs() < 1.0e-5);
         assert!(
             (outlines.spots()[0].radii()[0] - 2.0f32.sqrt()).abs() < 1.0e-4,
             "the spot proxy encloses the real polygon contour"
@@ -1205,12 +1266,17 @@ mod tests {
             .expect("the polygon keeps its real contour");
         assert_eq!(
             polygon.parts(),
-            [vec![vec![[1.0, 1.0], [3.0, 1.0], [3.0, 3.0], [1.0, 3.0],]]]
+            [vec![vec![
+                [-6.5, -6.5],
+                [-4.5, -6.5],
+                [-4.5, -4.5],
+                [-6.5, -4.5],
+            ]]]
         );
         let transcripts = frame("transcripts");
         assert_eq!(transcripts.len(), 2);
-        assert_eq!(transcripts.spots()[0].center(), [2.0, 4.0, 0.0]);
-        assert_eq!(transcripts.spots()[1].center(), [3.0, 5.0, 0.0]);
+        assert_eq!(transcripts.spots()[0].center(), [-5.5, -3.5, -1.5]);
+        assert_eq!(transcripts.spots()[1].center(), [-4.5, -2.5, -1.5]);
         let set = scene
             .objects
             .iter()
@@ -1487,8 +1553,8 @@ mod tests {
             panic!("the roi table imports as spots");
         };
         assert_eq!(spots.len(), 2);
-        assert_eq!(spots.spots()[0].center(), [3.0, 4.0, 1.0]);
-        assert_eq!(spots.spots()[1].center(), [7.0, 8.0, 1.0]);
+        assert_eq!(spots.spots()[0].center(), [-5.0, -4.0, -1.0]);
+        assert_eq!(spots.spots()[1].center(), [-1.0, 0.0, -1.0]);
         let column = object
             .external_columns()
             .iter()

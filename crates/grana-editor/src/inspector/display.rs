@@ -218,8 +218,14 @@ pub(super) fn display<'a>(
                 }),
         );
         let mono = theme.font(Level::Monospace);
-        let minimum = grana_i18n::inspector::minimum_readout(language, start);
-        let maximum = grana_i18n::inspector::maximum_readout(language, end);
+        let minimum = grana_i18n::inspector::minimum_readout(
+            language,
+            &grana_measure::significant(start.into(), 4),
+        );
+        let maximum = grana_i18n::inspector::maximum_readout(
+            language,
+            &grana_measure::significant(end.into(), 4),
+        );
         children.push(grana_ui::canvas(Length::Fill, 15.0).view(
             (minimum.clone(), maximum.clone()),
             move |_, painter, info| {

@@ -145,28 +145,31 @@ impl LayoutEngine<'_> {
 
     fn measure_scroll<A>(&mut self, tree: &mut Tree<A>, id: NodeId, available: Vec2, loose: Loose) {
         let spec = tree.nodes[id].scroll_spec.expect("the scroll is present");
-        let layout = tree.nodes[id].layout;
-        let mut size = match spec.axis {
-            Axis::Column => Vec2::new(
-                layout.size.width.resolve(available.x),
-                spec.length.resolve(available.y),
-            ),
-            Axis::Row => Vec2::new(
-                spec.length.resolve(available.x),
-                layout.size.height.resolve(available.y),
-            ),
-        };
+        let inner = Vec2::new(
+            match spec.axis {
+                Axis::Column => available.x,
+                Axis::Row => match spec.length {
+                    Length::Auto | Length::Fill => available.x,
+                    length => length.resolve(available.x),
+                },
+            },
+            match spec.axis {
+                Axis::Column => match spec.length {
+                    Length::Auto | Length::Fill => available.y,
+                    length => length.resolve(available.y),
+                },
+                Axis::Row => available.y,
+            },
+        );
+        let mut size = inner;
         if !loose.x {
             size.x = size.x.min(available.x.max(0.0));
         }
         let mut cross = 0.0f32;
-        let mut main = layout.gap * tree.nodes[id].children.len().saturating_sub(1) as f32;
-        let remaining = match spec.axis {
-            Axis::Column => Vec2::new(size.x, self.screen.y.max(size.y)),
-            Axis::Row => Vec2::new(spec.content.unwrap_or(self.screen.x).max(size.x), size.y),
-        };
+        let mut main = 0.0f32;
         for index in 0..tree.nodes[id].children.len() {
             let child = tree.nodes[id].children[index];
+            let remaining = Vec2::new(size.x, self.screen.y.max(size.y));
             self.measure(tree, child, remaining, Loose::TIGHT);
             match spec.axis {
                 Axis::Column => {
@@ -589,7 +592,6 @@ impl LayoutEngine<'_> {
         };
         let window = rect.expand(CULL_MARGIN);
         let mut cursor = origin;
-        let gap = tree.nodes[id].layout.gap;
         for index in 0..tree.nodes[id].children.len() {
             let child = tree.nodes[id].children[index];
             let size = tree.nodes[child].measured;
@@ -605,8 +607,8 @@ impl LayoutEngine<'_> {
                 hide(tree, child);
             }
             match spec.axis {
-                Axis::Column => cursor.y += size.y + gap,
-                Axis::Row => cursor.x += size.x + gap,
+                Axis::Column => cursor.y += size.y,
+                Axis::Row => cursor.x += size.x,
             }
         }
     }

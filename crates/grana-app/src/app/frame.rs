@@ -52,19 +52,19 @@ impl App {
                 self.panes.reset_fit();
                 self.camera_touched = false;
                 self.workspace.reset_document();
-                self.workspace
-                    .calibrate(self.session.scene().and_then(|scene| {
-                        grana_editor::CalibrationSheet::after_import(
-                            scene,
-                            self.session.access().author() && self.capture.is_none(),
-                        )
-                    }));
-                self.annotation_placement = None;
+                self.workspace.calibration = self.session.scene().and_then(|scene| {
+                    grana_editor::CalibrationSheet::after_import(
+                        scene,
+                        self.session.access().author() && self.capture.is_none(),
+                    )
+                });
                 self.mask_path.clear();
                 self.pick_toggle = None;
                 self.plate = None;
                 self.autosave_at = None;
                 self.changed_at = None;
+                self.last_advance = None;
+                self.last_animation = None;
             }
         }
         self.trace_open();
@@ -133,46 +133,99 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn fit_view(&mut self) {
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        for (_, pane) in self.panes.iter_active_mut() {
+            let sized = {
+                let region = pane.stage().region();
+                region[2] > 64 && region[3] > 64
+            };
+            if !pane.needs_fit() || !sized {
+                continue;
+            }
+            let aspect = pane.stage().aspect();
+            match pane.ortho() {
+                Some(axis) if pane.camera().slice().is_none() => {
+                    grana_editor::enter_slice(scene, pane.camera_mut(), axis, aspect);
+                }
+                _ => {
+                    grana_editor::fit_camera(scene, pane.camera_mut(), aspect);
+                }
+            }
+            pane.mark_fitted();
+        }
+    }
+
     pub(super) fn viewport(&self) -> Viewport {
         let stage = self.panes.pane(0).stage();
         Viewport::screen(stage.surface(), stage.region())
     }
 
-    pub(super) fn render(&mut self, delivery: Delivery) {
+    pub(super) fn render(&mut self, delivery: Delivery) -> Option<Duration> {
         if self.fallback.is_some() {
-            return;
+            return None;
         }
+        let scene = self.session.scene();
+        let overlays = scene.map_or_else(Vec::new, grana_engine::overlays);
         let drawing = Instant::now();
-        if let (Some(surface), Some(engine), Some(scene)) =
-            (&self.surface, &mut self.engine, self.session.scene())
-        {
-            let result = engine.draw_frame(
-                surface.device(),
-                surface.queue(),
-                scene,
-                delivery,
-                self.panes.iter_active().map(|(_, pane)| {
-                    let [_, _, width, height] = pane.stage().region();
-                    (pane.camera(), [width, height])
-                }),
-            );
-            if let Err(detail) = result {
-                if let Some(report) = surface.lost() {
-                    self.fail_device(report);
-                } else if let Some(snapshot) = self.capture.take() {
-                    self.abandon_capture(snapshot.path(), detail);
-                } else {
-                    self.set_output_message(&format!("the viewport could not be drawn: {detail}"));
+        let outcome = {
+            let App {
+                surface,
+                engine,
+                panes,
+                ..
+            } = self;
+            match (surface.as_ref(), engine.as_mut(), scene) {
+                (Some(surface), Some(engine), Some(scene)) => {
+                    engine.reconcile_slots(panes.active());
+                    let mut first = None;
+                    for (index, pane) in panes.iter_active() {
+                        let region = pane.stage().region();
+                        if region[2] == 0 || region[3] == 0 {
+                            continue;
+                        }
+                        let outcome = engine.draw(
+                            surface.device(),
+                            surface.queue(),
+                            grana_engine::View {
+                                slot: grana_render::SlotId::new(index as u32),
+                                scene,
+                                camera: pane.camera(),
+                                size: [region[2], region[3]],
+                                delivery,
+                                overlays: &overlays,
+                            },
+                        );
+                        if let Err(detail) = outcome
+                            && first.is_none()
+                        {
+                            first = Some(detail);
+                        }
+                    }
+                    first.map_or(Ok(()), Err)
                 }
-                return;
+                _ => Ok(()),
             }
-        }
+        };
         self.trace_draw(drawing.elapsed());
         let presenting = Instant::now();
         self.present_ui();
         self.trace_present(presenting.elapsed());
         self.trace_drawn();
         self.trace_profile();
+        match outcome {
+            Ok(()) => Some(Duration::MAX),
+            Err(detail) => {
+                match self.surface.as_ref().and_then(|surface| surface.lost()) {
+                    Some(report) => self.fail_device(report),
+                    None => self
+                        .set_output_message(&format!("the viewport could not be drawn: {detail}")),
+                }
+                Some(Duration::MAX)
+            }
+        }
     }
 
     pub(super) fn present_ui(&mut self) {
@@ -209,13 +262,11 @@ impl App {
                 *scene = engine.view(slot);
             }
         }
-        surface.ui.render(&mut encoder, &view, &scenes[..active]);
+        surface
+            .ui
+            .render(&mut encoder, &view, &scenes[..active.max(1)]);
         surface.queue().submit([encoder.finish()]);
         surface.present(frame);
-        if !self.visible && capture.is_none() && self.fallback.is_none() {
-            surface.window.set_visible(true);
-            self.visible = true;
-        }
     }
 
     pub(super) fn frame_info(&self) -> FrameInfo {
@@ -226,18 +277,14 @@ impl App {
             })
     }
 
-    pub(super) fn frames(&self) -> impl Iterator<Item = FrameInfo> + '_ {
-        (0..self.panes.active()).map(|index| {
-            self.engine
-                .as_ref()
-                .map_or_else(FrameInfo::default, |engine| {
-                    engine.info(grana_render::SlotId::new(index as u32))
-                })
-        })
-    }
-
     pub(super) fn settling(&self) -> bool {
-        self.frames().any(|info| info.drawn && !info.complete())
+        let Some(engine) = self.engine.as_ref() else {
+            return false;
+        };
+        (0..self.panes.active()).any(|index| {
+            let info = engine.info(grana_render::SlotId::new(index as u32));
+            info.drawn && !info.complete()
+        })
     }
 
     pub(super) fn stream(&self) -> Stream {
@@ -245,7 +292,7 @@ impl App {
         if self.pending_engine.is_some() {
             return Stream::Engine;
         }
-        if self.workspace.playback.playing() {
+        if self.workspace.playback.playing {
             return Stream::Playback;
         }
         if self.session.working() {

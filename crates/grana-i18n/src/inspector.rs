@@ -47,7 +47,7 @@ labels! {
     projection => "Projection" / "投影";
     maximum_projection => "MIP" / "最大投影";
     blend => "Blend" / "混合";
-    normal_shading => "Shading" / "法线着色";
+    normal_shading => "Normal Shading" / "法线着色";
     auto => "Auto" / "自动";
     tinted => "Tinted" / "通道着色";
     base_color => "Base color" / "基色";
@@ -128,8 +128,8 @@ messages! {
     plate_summary(rows: usize, columns: usize, fields: usize) => "{rows} × {columns} · {fields} fields" / "{rows} × {columns} · {fields} 个视野";
     well_single_field(well: &str, fields: usize) => "Well {well} · {fields} field" / "{well} 孔 · {fields} 个视野";
     well_fields(well: &str, fields: usize) => "Well {well} · {fields} fields" / "{well} 孔 · {fields} 个视野";
-    minimum_readout(start: f32) => "Min {start:.0}" / "最小 {start:.0}";
-    maximum_readout(maximum: f32) => "Max {maximum:.0}" / "最大 {maximum:.0}";
+    minimum_readout(start: &str) => "Min {start}" / "最小 {start}";
+    maximum_readout(maximum: &str) => "Max {maximum}" / "最大 {maximum}";
     measured_psf(layers: u32, x: u32, y: u32, z: u32) => "{layers} layers · {x}×{y}×{z}" / "{layers} 层 · {x}×{y}×{z}";
     divides(numerator: &str, denominator: &str) => "{numerator} / {denominator}" / "{numerator} / {denominator}";
     processed_by(plugin: &str) => "Processed by {plugin}" / "由插件 {plugin} 处理";

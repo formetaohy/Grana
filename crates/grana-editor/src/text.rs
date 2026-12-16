@@ -105,7 +105,6 @@ pub(crate) fn command(language: Language, id: &str) -> &'static str {
         "open.folder" => ("Open Folder", "打开文件夹"),
         "open.remote" => ("Open Remote OME-Zarr", "打开远程 OME-Zarr"),
         "open.project" => ("Open Project", "打开项目"),
-        "open.any" => ("Open image or project", "打开图像或项目"),
         "package.open" => ("Open Share Package", "打开分享包"),
         "save.project" => ("Save Project", "保存项目"),
         "save.as" => ("Save Project As", "项目另存为"),

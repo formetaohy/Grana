@@ -1,5 +1,5 @@
 use glam::Vec2;
-use grana_ui::{Align, BuildContext, Edges, Element, Icon, Rect, Role};
+use grana_ui::{Align, BuildContext, Edges, Element, Icon, Rect, Role, State};
 
 use crate::message::Message;
 use crate::panel::{MARGIN, TOOLBAR_HEIGHT};
@@ -7,7 +7,7 @@ use crate::panel::{MARGIN, TOOLBAR_HEIGHT};
 pub(crate) const CONTROLS_WIDTH: f32 = CONTROL * 3.0 + GAP * 2.0 + PADDING * 2.0;
 pub(crate) const TITLE_HEIGHT: f32 = MARGIN + TOOLBAR_HEIGHT;
 
-const CONTROL: f32 = 34.0;
+const CONTROL: f32 = 30.0;
 const PADDING: f32 = 6.0;
 const GAP: f32 = 2.0;
 
@@ -15,6 +15,7 @@ const GAP: f32 = 2.0;
 pub struct ChromeView {
     pub maximized: bool,
     pub controls: bool,
+    pub close_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,10 +50,24 @@ pub(crate) fn view<'a>(
             .named("window.title")
             .blocks_pointer(),
     ];
-    if chrome.controls {
+    if chrome.controls && !chrome.close_only {
         elements.push(controls(ctx, full, chrome.maximized));
     }
     elements
+}
+
+pub(crate) fn close_button<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    size: f32,
+) -> Element<'a, Message> {
+    grana_ui::widget::icon_button(
+        Icon::Close,
+        size,
+        Role::Standard,
+        grana_i18n::header::close_window(ctx.language()),
+    )
+    .named("window.close")
+    .press(Message::Window(WindowAction::Close))
 }
 
 fn controls<'a>(
@@ -60,6 +75,7 @@ fn controls<'a>(
     full: Rect,
     maximized: bool,
 ) -> Element<'a, Message> {
+    let theme = *ctx.theme();
     let language = ctx.language();
     let symbol = if maximized {
         Icon::WindowRestore
@@ -71,11 +87,13 @@ fn controls<'a>(
     } else {
         grana_i18n::header::maximize_window(language)
     };
+    let surface = theme.surface(Role::FloatingToolbar, State::Rest);
     grana_ui::row()
         .at(controls_rect(full))
         .padding(Edges::all(PADDING))
         .gap(GAP)
         .align(Align::Center)
+        .background(surface)
         .children([
             grana_ui::widget::icon_button(
                 Icon::WindowMinimize,

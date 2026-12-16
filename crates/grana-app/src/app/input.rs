@@ -56,26 +56,52 @@ impl App {
                 .as_ref()
                 .is_some_and(|surface| surface.ui.claims_key(key))
         });
-        if self.workspace.navigation.dialog != grana_editor::Dialog::None
-            || self.session.stitch().is_some()
-        {
-            self.request_redraw();
-            return;
-        }
         if shortcut(self.modifiers) {
             if let Key::Character(text) = &event.logical_key
                 && let Some(character) = text.chars().next()
                 && let Some(message) = grana_editor::shortcut(character, self.modifiers.shift_key())
                 && !claimed
-                && (self.session.scene().is_some()
-                    || matches!(message, grana_editor::Message::Command(Command::OpenAny)))
             {
                 self.dispatch(message);
             }
             self.request_redraw();
             return;
         }
+        if self.workspace.settings.open {
+            if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.dispatch(grana_editor::Message::SetSettings(None));
+            }
+            self.request_redraw();
+            return;
+        }
+        if self.workspace.remote_open {
+            if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.dispatch(grana_editor::Message::CancelRemote);
+            }
+            self.request_redraw();
+            return;
+        }
+        if self
+            .workspace
+            .calibration
+            .as_ref()
+            .is_some_and(|sheet| sheet.open)
+        {
+            if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.dispatch(grana_editor::Message::DismissCalibration);
+            }
+            self.request_redraw();
+            return;
+        }
         if claimed {
+            let dismiss = matches!(event.logical_key, Key::Named(NamedKey::Escape))
+                && self
+                    .surface
+                    .as_mut()
+                    .is_some_and(|surface| surface.ui.take_dismiss());
+            if dismiss {
+                self.dispatch(grana_editor::Message::DismissModal);
+            }
             self.request_redraw();
             return;
         }
@@ -95,11 +121,12 @@ impl App {
             }
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => return,
             Key::Named(NamedKey::Escape) => {
-                if !self.workspace.tool.cancel() {
-                    self.dispatch(grana_editor::Message::SetPanel(None));
+                if self.workspace.annotation_pending.take().is_none()
+                    && self.workspace.annotation_tool.take().is_none()
+                    && self.workspace.seed.take().is_none()
+                {
+                    return;
                 }
-                self.panes.cancel();
-                self.mask_path.clear();
             }
             Key::Named(NamedKey::Delete) => {
                 let annotation = self

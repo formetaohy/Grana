@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use grana_volume::Projection;
 
 #[derive(Clone, Debug)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     path: PathBuf,
     samples: Option<NonZeroU32>,
     projection: Option<Projection>,
@@ -12,11 +12,7 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn new(
-        path: PathBuf,
-        samples: Option<NonZeroU32>,
-        projection: Option<Projection>,
-    ) -> Self {
+    pub fn new(path: PathBuf, samples: Option<NonZeroU32>, projection: Option<Projection>) -> Self {
         Self {
             path,
             samples,
@@ -25,23 +21,23 @@ impl Snapshot {
         }
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
-    pub(crate) fn samples(&self) -> Option<NonZeroU32> {
+    pub fn samples(&self) -> Option<NonZeroU32> {
         self.samples
     }
 
-    pub(crate) fn projection(&self) -> Option<Projection> {
+    pub fn projection(&self) -> Option<Projection> {
         self.projection
     }
 
-    pub(crate) fn gallery(&self) -> bool {
+    pub fn gallery(&self) -> bool {
         self.gallery
     }
 
-    pub(crate) fn with_gallery(mut self, gallery: bool) -> Self {
+    pub fn with_gallery(mut self, gallery: bool) -> Self {
         self.gallery = gallery;
         self
     }

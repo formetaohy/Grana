@@ -13,22 +13,21 @@ pub(super) struct Recording {
     analyses: usize,
 }
 
-fn transfer(outcome: Transfer, retry: Command) -> Effect {
-    match outcome {
-        Transfer::Held(fields) => Effect::Held {
-            fields,
-            retry: Box::new(retry),
-        },
-        Transfer::Started | Transfer::Refused => Effect::Repaint,
+fn absorb(transfer: Transfer, effects: &mut Effects) {
+    if let Transfer::Held(held) = transfer {
+        effects.held = held;
     }
 }
 
 impl Session {
-    pub fn execute(&mut self, command: Command) -> Effect {
+    pub fn execute(&mut self, command: Command) -> Effects {
         if !self.access().permits(&command) {
             self.notices
                 .say(Message::info(Notice::ViewerShowsRecordedAnalysisChange));
-            return Effect::Repaint;
+            return Effects {
+                repaint: true,
+                ..Effects::default()
+            };
         }
         self.settle_measure();
         match command {
@@ -37,40 +36,38 @@ impl Session {
             _ => {}
         }
         let recording = self.begin_edit(&command);
-        let mut effect = Effect::None;
+        let mut effects = Effects::default();
         match command {
-            Command::OpenAny => effect = Effect::OpenAny,
-            Command::OpenDataset => effect = Effect::OpenDataset,
-            Command::OpenImage => effect = Effect::OpenImage,
-            Command::OpenTiles => effect = Effect::OpenTiles,
-            Command::OpenPath(ref path) => effect = transfer(self.open_path(path.clone()), command),
-            Command::OpenRemote(ref url) => {
-                effect = transfer(self.begin_remote(url.clone()), command)
-            }
-            Command::OpenRecent(index) => effect = transfer(self.open_recent(index), command),
+            Command::OpenAny => effects.open_any = true,
+            Command::OpenDataset => effects.open_dataset = true,
+            Command::OpenImage => effects.open_image = true,
+            Command::OpenTiles => effects.open_tiles = true,
+            Command::OpenPath(path) => absorb(self.open_path(path), &mut effects),
+            Command::OpenRemote(url) => absorb(self.begin_remote(url), &mut effects),
+            Command::OpenRecent(index) => absorb(self.open_recent(index), &mut effects),
             Command::RecoverAnalysis => self.recover(),
             Command::DiscardAnalysis => {
                 self.discard_recovery();
             }
             Command::DismissNotice => {
                 self.notices.dismiss();
-                effect = Effect::Repaint;
+                effects.repaint = true;
             }
-            Command::OpenProject => effect = Effect::OpenProject,
-            Command::OpenPackage => effect = Effect::OpenPackage,
-            Command::SaveProject => effect = Effect::SaveProject { choose: false },
-            Command::SaveProjectAs => effect = Effect::SaveProject { choose: true },
-            Command::SaveSnapshot => effect = Effect::Snapshot,
-            Command::SaveFigure => effect = Effect::Figure,
-            Command::SaveLineage => effect = Effect::Lineage,
-            Command::SaveChart => effect = Effect::Chart,
-            Command::SaveComparison => effect = Effect::Comparison,
+            Command::OpenProject => effects.open_project = true,
+            Command::OpenPackage => effects.open_package = true,
+            Command::SaveProject => effects.save_project = Some(false),
+            Command::SaveProjectAs => effects.save_project = Some(true),
+            Command::SaveSnapshot => effects.snapshot = true,
+            Command::SaveFigure => effects.figure = true,
+            Command::SaveLineage => effects.lineage = true,
+            Command::SaveChart => effects.chart = true,
+            Command::SaveComparison => effects.comparison = true,
             Command::SetTime(time) => self.set_time(time),
             Command::SelectSeries(index) => {
-                effect = transfer(self.select_series(index), command);
+                absorb(self.select_series(index), &mut effects);
             }
             Command::SelectField(index) => {
-                effect = transfer(self.select_field(index), command);
+                absorb(self.select_field(index), &mut effects);
             }
             Command::Select(selection) => {
                 if let Some(scene) = self.document.scene.as_mut() {
@@ -512,7 +509,7 @@ impl Session {
                     .and_then(|scene| scene.objects.get(root))
                     .is_some_and(|object| object.provenance().is_imported());
                 if imported {
-                    return effect;
+                    return effects;
                 }
                 let previous = self.object_mut(root).map(|target| {
                     let previous = target.params();
@@ -766,11 +763,11 @@ impl Session {
                 if !self.analysis.is_empty() || self.tasks.writing() {
                     self.notices
                         .say(Message::error(Notice::WaitRunningAnalysisOrExport));
-                    return Effect::None;
+                    return Effects::default();
                 }
                 let Some(scene) = self.document.scene.as_mut() else {
                     self.notices.say(Message::error(Notice::NoDataset));
-                    return Effect::None;
+                    return Effects::default();
                 };
                 let changed = match scene.recalibrate(spacing, retention) {
                     Ok(changed) => changed,
@@ -780,7 +777,10 @@ impl Session {
                             self.dataset_name(),
                             Notice::fault(detail),
                         )));
-                        return Effect::Repaint;
+                        return Effects {
+                            repaint: true,
+                            ..Effects::default()
+                        };
                     }
                 };
                 if !changed {
@@ -789,7 +789,7 @@ impl Session {
                         spacing.y(),
                         spacing.z(),
                     )));
-                    return Effect::None;
+                    return Effects::default();
                 }
                 self.document.measure.reset();
                 self.install_channels();
@@ -1056,7 +1056,7 @@ impl Session {
                 }
                 self.batch_paused = false;
             }
-            Command::SetKeyframe => effect = Effect::Keyframe,
+            Command::SetKeyframe => effects.keyframe = true,
             Command::SaveView => {
                 self.save_view();
             }
@@ -1072,10 +1072,10 @@ impl Session {
             }
             Command::SetTimelineFps(fps) => self.document.timeline.set_fps(fps),
             Command::SetTimelineDuration(duration) => self.document.timeline.set_duration(duration),
-            Command::ExportMovie { transparent } => effect = Effect::Movie { transparent },
+            Command::ExportMovie { transparent } => effects.movie = Some(transparent),
             Command::SetExport(export) => self.document.export = export,
-            Command::ExportSequence => effect = Effect::Sequence,
-            Command::CancelExport => effect = Effect::CancelExport,
+            Command::ExportSequence => effects.sequence = true,
+            Command::CancelExport => effects.cancel_export = true,
             Command::Undo | Command::Redo => {
                 unreachable!("undo and redo run before the document commands")
             }
@@ -1084,7 +1084,7 @@ impl Session {
             self.commit_edit(recording);
         }
         self.touch();
-        effect
+        effects
     }
 
     pub(super) fn begin_edit(&self, command: &Command) -> Option<Recording> {
@@ -1135,38 +1135,44 @@ impl Session {
         ))
     }
 
-    pub(super) fn undo(&mut self) -> Effect {
+    pub(super) fn undo(&mut self) -> Effects {
         if self.loading.is_some() {
-            return Effect::None;
+            return Effects::default();
         }
         let Some(current) = self.snapshot() else {
-            return Effect::None;
+            return Effects::default();
         };
         let Some((edit, snapshot)) = self.document.history.undo(current) else {
-            return Effect::None;
+            return Effects::default();
         };
         self.edits.clear();
         self.abandon(edit);
         self.restore(snapshot);
         self.touch();
-        Effect::Repaint
+        Effects {
+            repaint: true,
+            ..Effects::default()
+        }
     }
 
-    pub(super) fn redo(&mut self) -> Effect {
+    pub(super) fn redo(&mut self) -> Effects {
         if self.loading.is_some() {
-            return Effect::None;
+            return Effects::default();
         }
         let Some(current) = self.snapshot() else {
-            return Effect::None;
+            return Effects::default();
         };
         let Some((edit, snapshot)) = self.document.history.redo(current) else {
-            return Effect::None;
+            return Effects::default();
         };
         self.edits.clear();
         self.abandon(edit);
         self.restore(snapshot);
         self.touch();
-        Effect::Repaint
+        Effects {
+            repaint: true,
+            ..Effects::default()
+        }
     }
 
     pub(super) fn abandon(&mut self, edit: Edit) {
