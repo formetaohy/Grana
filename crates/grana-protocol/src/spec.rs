@@ -2618,6 +2618,7 @@ impl GroupSpec {
                 column: quantile.measurement().key(keys),
                 classes: quantile.classes(),
             },
+            Grouping::Category { .. } => return None,
         })
     }
 
@@ -2673,7 +2674,9 @@ impl GroupSpec {
 impl MetricSpec {
     pub fn of(metric: ObjectColor, scene: &Scene, keys: &[String]) -> Option<Self> {
         Some(match metric {
-            ObjectColor::Identity | ObjectColor::Coloc { .. } => return None,
+            ObjectColor::Identity | ObjectColor::Coloc { .. } | ObjectColor::External(_) => {
+                return None;
+            }
             ObjectColor::Score => Self {
                 key: Some(grana_measure::SCORE_KEY.to_string()),
                 target: None,

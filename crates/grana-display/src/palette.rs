@@ -14,7 +14,12 @@ pub const GROUP_NEUTRAL: [f32; 3] = [0.42, 0.42, 0.46];
 const GOLDEN_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
 
 pub fn categorical(index: usize) -> [f32; 3] {
-    CATEGORICAL[index % CATEGORICAL.len()]
+    if let Some(color) = CATEGORICAL.get(index) {
+        return *color;
+    }
+    let hue = ((index - CATEGORICAL.len()) as f32 * 0.618_034).fract();
+    let lightness = 0.54 + 0.10 * ((index - CATEGORICAL.len()) % 3) as f32 / 2.0;
+    hsl(hue, 0.64, lightness)
 }
 
 pub fn label_colors(labels: u32) -> Vec<[f32; 3]> {

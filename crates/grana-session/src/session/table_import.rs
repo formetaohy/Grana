@@ -228,11 +228,7 @@ fn install_element_spots(
         (0..committed.len()).map(|row| committed.get(row)).collect();
     let mut held = Vec::new();
     for (column, values) in columns {
-        let numbers = values
-            .iter()
-            .map(|cell| cell.number().unwrap_or(f64::NAN))
-            .collect::<Vec<_>>();
-        push_element_column(&mut held, name, column, numbers, &object_ids);
+        push_cells_column(&mut held, name, column, values, &object_ids);
     }
     bind_tables_to_element(&mut held, tables, name, row_ids, &object_ids)?;
     if !held.is_empty() {
@@ -337,9 +333,70 @@ fn bind_tables_to_element(
     Ok(())
 }
 
-fn push_element_column(
+fn cell_label(cell: &Cell) -> Option<String> {
+    match cell {
+        Cell::Text(text) => Some(text.clone()),
+        Cell::Number(value) if value.is_finite() => Some(format!("{value}")),
+        Cell::Number(_) | Cell::Missing => None,
+    }
+}
+
+fn unique_column_key(held: &[ExternalColumn], prefix: &str, name: &str) -> String {
+    let base = sanitize(&format!("ngff_{prefix}_{name}"));
+    let mut key = base.clone();
+    let mut suffix = 2;
+    while held.iter().any(|column| column.key() == key) {
+        key = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    key
+}
+
+fn push_cells_column(
     held: &mut Vec<ExternalColumn>,
-    element: &str,
+    prefix: &str,
+    name: &str,
+    cells: &[Cell],
+    row_ids: &[Option<ObjectId>],
+) {
+    if cells.iter().any(|cell| matches!(cell, Cell::Text(_))) {
+        let categories = cells
+            .iter()
+            .filter_map(cell_label)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let codes = cells
+            .iter()
+            .zip(row_ids)
+            .filter_map(|(cell, id)| {
+                let label = cell_label(cell)?;
+                let code = categories.binary_search(&label).ok()? as u32;
+                Some(((*id)?, code))
+            })
+            .collect::<Vec<_>>();
+        if codes.is_empty() {
+            return;
+        }
+        let key = unique_column_key(held, prefix, name);
+        held.push(ExternalColumn::categorical(
+            name.to_string(),
+            key,
+            categories,
+            codes,
+        ));
+        return;
+    }
+    let values = cells
+        .iter()
+        .map(|cell| cell.number().unwrap_or(f64::NAN))
+        .collect::<Vec<_>>();
+    push_column(held, prefix, name, values, row_ids);
+}
+
+fn push_column(
+    held: &mut Vec<ExternalColumn>,
+    prefix: &str,
     name: &str,
     values: Vec<f64>,
     row_ids: &[Option<ObjectId>],
@@ -353,13 +410,7 @@ fn push_element_column(
     if pairs.is_empty() {
         return;
     }
-    let base = sanitize(&format!("ngff_{}_{}", element, name));
-    let mut key = base.clone();
-    let mut suffix = 2;
-    while held.iter().any(|column| column.key() == key) {
-        key = format!("{base}_{suffix}");
-        suffix += 1;
-    }
+    let key = unique_column_key(held, prefix, name);
     held.push(ExternalColumn::new(
         name.to_string(),
         key,
@@ -518,16 +569,7 @@ impl Session {
                 .collect();
             for column in table_columns(table, &row_ids, &[]) {
                 match merged.iter_mut().find(|held| held.key() == column.key()) {
-                    Some(held) => {
-                        let mut values = held.values().to_vec();
-                        values.extend_from_slice(column.values());
-                        *held = ExternalColumn::new(
-                            held.label().to_string(),
-                            held.key().to_string(),
-                            held.unit(),
-                            values,
-                        );
-                    }
+                    Some(held) => *held = held.merged(&column),
                     None => merged.push(column),
                 }
                 touched = true;
@@ -722,7 +764,7 @@ fn push_table_columns(
             if exclude_x.contains(&name.as_str()) {
                 continue;
             }
-            push_column(held, table, name, x.column(slot), row_ids);
+            push_column(held, &table.name, name, x.column(slot), row_ids);
         }
     }
     for (name, values) in &table.obs.columns {
@@ -731,43 +773,8 @@ fn push_table_columns(
         {
             continue;
         }
-        let numbers = values
-            .iter()
-            .map(|cell| cell.number().unwrap_or(f64::NAN))
-            .collect::<Vec<_>>();
-        push_column(held, table, name, numbers, row_ids);
+        push_cells_column(held, &table.name, name, values, row_ids);
     }
-}
-
-fn push_column(
-    held: &mut Vec<ExternalColumn>,
-    table: &Table,
-    name: &str,
-    values: Vec<f64>,
-    row_ids: &[Option<ObjectId>],
-) {
-    let pairs = values
-        .iter()
-        .zip(row_ids.iter())
-        .filter_map(|(value, id)| id.map(|id| (id, *value)))
-        .filter(|(_, value)| value.is_finite())
-        .collect::<Vec<_>>();
-    if pairs.is_empty() {
-        return;
-    }
-    let base = sanitize(&format!("ngff_{}_{}", table.name, name));
-    let mut key = base.clone();
-    let mut suffix = 2;
-    while held.iter().any(|column| column.key() == key) {
-        key = format!("{base}_{suffix}");
-        suffix += 1;
-    }
-    held.push(ExternalColumn::new(
-        name.to_string(),
-        key,
-        unit_of(name),
-        pairs,
-    ));
 }
 
 fn sanitize(text: &str) -> String {
@@ -921,12 +928,17 @@ mod tests {
                     "instance_key": "instance_id",
                 }),
             );
+            let kinds = match name {
+                "first" => ["Beta", "Alpha"],
+                "second" => ["Gamma", "Delta"],
+                _ => unreachable!("the fixture names two tables"),
+            };
             group(
                 &store,
                 &format!("{table}/obs"),
                 serde_json::json!({
                     "_index": "obs_id",
-                    "column-order": ["region", "instance_id", "score"],
+                    "column-order": ["region", "instance_id", "score", "kind"],
                     "encoding-type": "dataframe",
                     "encoding-version": "0.2.0",
                 }),
@@ -962,6 +974,14 @@ mod tests {
                 float32(),
                 FillValue::from(0.0f32),
                 &scores,
+            );
+            fill::<String>(
+                &store,
+                &format!("{table}/obs/kind"),
+                &[2],
+                string(),
+                FillValue::from(String::new()),
+                &[kinds[0].to_string(), kinds[1].to_string()],
             );
             group(
                 &store,
@@ -1308,6 +1328,23 @@ mod tests {
             bound.value(circles.ids().get(1).expect("the second id")),
             Some(200.0)
         );
+        let labels = set
+            .external_columns()
+            .iter()
+            .find(|held| held.key() == "ngff_first_kind")
+            .expect("the categorical obs column attaches");
+        assert_eq!(
+            labels.categories(),
+            Some(["Alpha".to_string(), "Beta".to_string()].as_slice())
+        );
+        assert_eq!(
+            labels.category(circles.ids().get(0).expect("the first id")),
+            Some("Beta")
+        );
+        assert_eq!(
+            labels.category(circles.ids().get(1).expect("the second id")),
+            Some("Alpha")
+        );
         let points = scene
             .objects
             .iter()
@@ -1325,6 +1362,173 @@ mod tests {
         assert_eq!(
             bound.value(transcripts.ids().get(1).expect("the second id")),
             Some(400.0)
+        );
+        let outlined = scene
+            .objects
+            .iter()
+            .find(|held| held.name() == "outlines")
+            .map(|held| held.id())
+            .expect("the outlines set stays");
+        let circles_id = set.id();
+        let kind_index = set
+            .external_columns()
+            .iter()
+            .position(|column| column.key() == "ngff_first_kind")
+            .expect("the categorical column colors") as u32;
+        let mut coloring = grana_display::Coloring::new();
+        coloring.set_metric(Some(grana_scene::ObjectColor::External(kind_index)));
+        session.execute(Command::SetMeasureSet(Some(outlined)));
+        until(
+            &mut session,
+            |session| {
+                session.measure().table().is_some_and(|table| {
+                    table
+                        .columns()
+                        .iter()
+                        .any(|column| column.label() == "perimeter")
+                })
+            },
+            "a contour measure table",
+        );
+        let table = session.measure().table().expect("the contour table builds");
+        let area = table.materialize(
+            table
+                .columns()
+                .iter()
+                .position(|column| column.label() == "area")
+                .expect("the contour table measures area"),
+        );
+        let perimeter = table.materialize(
+            table
+                .columns()
+                .iter()
+                .position(|column| column.label() == "perimeter")
+                .expect("the contour table measures perimeter"),
+        );
+        let diameter = table.materialize(
+            table
+                .columns()
+                .iter()
+                .position(|column| column.label() == "diameter")
+                .expect("the contour table measures diameter"),
+        );
+        assert_eq!(area[0].present(), Some(4.0));
+        assert_eq!(perimeter[0].present(), Some(8.0));
+        assert!(
+            (diameter[0].present().expect("a contour diameter") - 8.0f64.sqrt()).abs() < 1.0e-4
+        );
+        session.execute(Command::SetMeasureSet(Some(circles_id)));
+        session.execute(Command::SetGrouping {
+            set: circles_id,
+            grouping: grana_measure::Grouping::Category {
+                column: "ngff_first_kind".to_string(),
+            },
+        });
+        until(
+            &mut session,
+            |session| {
+                session
+                    .measure()
+                    .table()
+                    .is_some_and(|table| table.column("class").is_some())
+            },
+            "a categorized measure table",
+        );
+        let table = session
+            .measure()
+            .table()
+            .expect("the categorized table builds");
+        let kind = table
+            .column("ngff_first_kind")
+            .expect("the categorical column measures");
+        assert_eq!(
+            table.columns()[kind].categories(),
+            Some(["Alpha".to_string(), "Beta".to_string()].as_slice())
+        );
+        let values = table.materialize(kind);
+        assert_eq!(values[0].present(), Some(1.0));
+        assert_eq!(values[1].present(), Some(0.0));
+        let class = table.column("class").expect("the class column groups");
+        assert_eq!(
+            table.columns()[class].categories(),
+            Some(["Alpha".to_string(), "Beta".to_string()].as_slice())
+        );
+        session.execute(Command::SetObjectColoring {
+            set: circles_id,
+            coloring,
+        });
+        let scene = session.scene().expect("the categorized scene stays");
+        let colors = scene
+            .object_colors(
+                scene
+                    .objects
+                    .get(circles_id)
+                    .expect("the circles set stays"),
+            )
+            .expect("the categories color")
+            .expect("the colored objects carry colors");
+        assert_eq!(colors[0], grana_display::categorical(1));
+        assert_eq!(colors[1], grana_display::categorical(0));
+        let project = grana_project::Project::capture(
+            scene,
+            &grana_scene::Measure::new(),
+            grana_project::Source::Synthetic {
+                name: "fixture".to_string(),
+            },
+            grana_project::ViewState {
+                camera: grana_display::CameraState {
+                    pivot: [0.0; 3],
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    distance: 1.0,
+                    fov_y: 35.0f32.to_radians(),
+                    projection: grana_display::CameraProjection::Perspective,
+                    aperture: 0.0,
+                    focus: 1.0,
+                    slice: None,
+                },
+                timeline: grana_animation::Timeline::new(30, 1.0),
+                export: grana_project::Export::NATIVE,
+            },
+            Vec::new(),
+            Vec::new(),
+            grana_volume::Fingerprint::new([0; 32]),
+        );
+        let project_path = path
+            .parent()
+            .expect("the fixture has a parent")
+            .join("fixture.grana");
+        let cancel = grana_exec::Cancel::new();
+        project
+            .write(&project_path, &cancel, &mut |_, _| {})
+            .expect("the project writes");
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        let restored = grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+            .expect("the project reads");
+        let restored_set = restored
+            .scene
+            .sets()
+            .iter()
+            .find(|held| held.name() == "circles")
+            .expect("the categorized set persists");
+        let restored_column = restored_set
+            .external()
+            .iter()
+            .find(|column| column.key() == "ngff_first_kind")
+            .expect("the categorical column persists");
+        assert_eq!(
+            restored_column.categories(),
+            Some(["Alpha".to_string(), "Beta".to_string()].as_slice())
+        );
+        assert_eq!(
+            restored_set.grouping(),
+            &grana_measure::Grouping::Category {
+                column: "ngff_first_kind".to_string(),
+            }
+        );
+        assert_eq!(
+            restored_set.object_color().metric,
+            Some(grana_scene::ObjectColor::External(kind_index))
         );
         let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
     }

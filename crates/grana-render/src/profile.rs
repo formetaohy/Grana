@@ -177,6 +177,7 @@ pub(super) struct Profiler {
     marks: u32,
     bands: u32,
     latest: Option<Profile>,
+    worst_march: Option<f32>,
 }
 
 impl Profiler {
@@ -216,6 +217,7 @@ impl Profiler {
             marks: 0,
             bands: 0,
             latest: None,
+            worst_march: None,
         })
     }
 
@@ -233,6 +235,10 @@ impl Profiler {
 
     pub(super) fn take_latest(&mut self) -> Option<Profile> {
         self.latest.take()
+    }
+
+    pub(super) fn watchdog(&self) -> grana_gpu::Watchdog {
+        grana_gpu::Watchdog::of_worst_march(self.worst_march)
     }
 
     pub(super) fn begin(&mut self) {
@@ -304,6 +310,7 @@ impl Profiler {
         };
         let profile = self.readback.take_with(device, Poll::Now, read)?;
         if let Some(profile) = profile {
+            self.worst_march = Some(profile.worst_march());
             self.latest = Some(profile);
         }
         Ok(())

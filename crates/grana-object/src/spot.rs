@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_geometry::Ellipsoid;
+use grana_geometry::{Ellipsoid, Mesh, MeshVertex, PackedMesh};
 use grana_volume::Stretch;
 
 use crate::{IntensityTable, ObjectId, ObjectIds, Polygon};
@@ -153,6 +153,39 @@ impl SpotSet {
 
     pub fn polygon(&self, object: usize) -> Option<&Polygon> {
         self.polygons.get(object).and_then(Option::as_ref)
+    }
+
+    pub fn polygon_mesh(&self) -> Option<Arc<PackedMesh>> {
+        if !self.polygons.iter().any(Option::is_some) {
+            return None;
+        }
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for (object, spot) in self.spots.iter().enumerate() {
+            let before = indices.len();
+            if let Some(polygon) = self.polygon(object) {
+                for triangle in polygon.triangles() {
+                    let base = vertices.len() as u32;
+                    for [x, y] in triangle {
+                        vertices.push(MeshVertex::new(
+                            [x, y, spot.center()[2]],
+                            [0.0, 0.0, 1.0],
+                            object as u32,
+                        ));
+                    }
+                    indices.extend([base, base + 1, base + 2]);
+                }
+            }
+            if indices.len() == before {
+                let at = spot.center();
+                let base = vertices.len() as u32;
+                for _ in 0..3 {
+                    vertices.push(MeshVertex::new(at, [0.0, 0.0, 1.0], object as u32));
+                }
+                indices.extend([base, base + 1, base + 2]);
+            }
+        }
+        (!indices.is_empty()).then(|| Arc::new(PackedMesh::new(Mesh::new(vertices, indices))))
     }
 
     pub fn level(&self) -> usize {
@@ -405,6 +438,34 @@ mod tests {
         assert!(
             set.merge(&plain).sources().is_empty(),
             "a merge with an unsourced set drops the sources"
+        );
+    }
+
+    #[test]
+    fn a_polygon_spot_builds_a_flat_contour_mesh() {
+        let polygon = Polygon::new(vec![vec![vec![
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 2.0],
+            [0.0, 2.0],
+        ]]]);
+        let set = SpotSet::new(
+            0,
+            ObjectIds::new([ObjectId::new(1), ObjectId::new(2)]),
+            vec![
+                Spot::new([1.0, 1.0, 3.0], 1.0, 0.0),
+                Spot::new([4.0, 4.0, 3.0], 1.0, 0.0),
+            ],
+            IntensityTable::new(1, vec![None, None]),
+        )
+        .with_polygons(vec![Some(polygon), None]);
+        let mesh = set.polygon_mesh().expect("the contour builds a mesh");
+        assert_eq!(mesh.object_count(), 2);
+        assert!(mesh.triangle_count() >= 2);
+        assert!(
+            set.scaled(grana_volume::Stretch::new(2.0, 2.0, 2.0))
+                .polygon(0)
+                .is_some()
         );
     }
 }

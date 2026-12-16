@@ -70,6 +70,10 @@ pub trait FrameSource: Send + Sync {
 
     fn kind(&self) -> Kind;
 
+    fn has_contours(&self) -> bool {
+        false
+    }
+
     fn channels(&self) -> &[String];
 
     fn space(&self) -> Space;

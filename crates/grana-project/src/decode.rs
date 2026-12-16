@@ -882,18 +882,48 @@ impl Decode for ExternalColumn {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let label = reader.string()?;
         let key = reader.string()?;
-        let unit = unit_of(reader.u8()?)?;
-        let count = reader.count(12)?;
-        let mut values = Vec::with_capacity(reserve(count));
-        for _ in 0..count {
-            let id = ObjectId::new(reader.u32()?);
-            let value = reader.f64()?;
-            if !value.is_finite() {
-                return Err(FAULT_VALUE);
+        match reader.u8()? {
+            0 => {
+                let unit = unit_of(reader.u8()?)?;
+                let count = reader.count(12)?;
+                let mut values = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let id = ObjectId::new(reader.u32()?);
+                    let value = reader.f64()?;
+                    if !value.is_finite() {
+                        return Err(FAULT_VALUE);
+                    }
+                    values.push((id, value));
+                }
+                Ok(ExternalColumn::new(label, key, unit, values))
             }
-            values.push((id, value));
+            1 => {
+                let count = reader.count(1)?;
+                let mut categories = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let category = reader.string()?;
+                    if categories.contains(&category) {
+                        return Err(FAULT_SHAPE);
+                    }
+                    categories.push(category);
+                }
+                if categories.is_empty() {
+                    return Err(FAULT_SHAPE);
+                }
+                let count = reader.count(8)?;
+                let mut codes = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let id = ObjectId::new(reader.u32()?);
+                    let code = reader.u32()?;
+                    if code as usize >= categories.len() {
+                        return Err(FAULT_VALUE);
+                    }
+                    codes.push((id, code));
+                }
+                Ok(ExternalColumn::categorical(label, key, categories, codes))
+            }
+            _ => Err(FAULT_SHAPE),
         }
-        Ok(ExternalColumn::new(label, key, unit, values))
     }
 }
 
@@ -1782,6 +1812,7 @@ impl Decode for Measurement {
             24 => Self::Strahler,
             25 => Self::ShollPeakRadius,
             26 => Self::ShollPeakIntersections,
+            27 => Self::Perimeter,
             _ => return Err(FAULT_SHAPE),
         };
         if let Self::Position(axis) = measurement
@@ -1834,6 +1865,7 @@ impl Decode for ObjectColor {
                 Ok(Self::Coloc { pair, metric })
             }
             5 => Ok(Self::Identity),
+            6 => Ok(Self::External(reader.u32()?)),
             _ => Err(FAULT_SHAPE),
         }
     }
@@ -1902,6 +1934,13 @@ impl Decode for Grouping {
             1 => Ok(Self::Quantile(
                 Quantile::new(Measurement::decode(reader)?, reader.u32()?).ok_or(FAULT_VALUE)?,
             )),
+            2 => {
+                let column = reader.string()?;
+                if column.trim().is_empty() {
+                    return Err(FAULT_VALUE);
+                }
+                Ok(Self::Category { column })
+            }
             _ => Err(FAULT_SHAPE),
         }
     }
@@ -1935,6 +1974,7 @@ impl Decode for ChildMetric {
             9 => Self::Junctions,
             10 => Self::Nodes,
             11 => Self::Intensity(reader.u32()? as usize),
+            12 => Self::Perimeter,
             _ => return Err(FAULT_SHAPE),
         })
     }

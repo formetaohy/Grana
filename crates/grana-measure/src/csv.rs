@@ -59,8 +59,12 @@ pub(crate) fn write(
                     text.push(',');
                 }
                 if let Some(value) = block[index][row].present() {
-                    write!(text, "{:.*}", column.decimals() as usize, value)
-                        .expect("a csv field writes into a string");
+                    if let Some(label) = column.label_of(value) {
+                        text.push_str(&escape(label));
+                    } else {
+                        write!(text, "{:.*}", column.decimals() as usize, value)
+                            .expect("a csv field writes into a string");
+                    }
                 }
             }
             text.push('\n');

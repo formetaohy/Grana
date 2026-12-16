@@ -38,6 +38,78 @@ impl Polygon {
         self.centroid_area().1
     }
 
+    pub fn perimeter(&self) -> f64 {
+        self.parts
+            .iter()
+            .flatten()
+            .map(|ring| {
+                let mut total = 0.0f64;
+                for (index, current) in ring.iter().enumerate() {
+                    let next = ring[(index + 1) % ring.len()];
+                    let dx = f64::from(next[0]) - f64::from(current[0]);
+                    let dy = f64::from(next[1]) - f64::from(current[1]);
+                    total += (dx * dx + dy * dy).sqrt();
+                }
+                total
+            })
+            .sum()
+    }
+
+    pub fn diameter(&self) -> f64 {
+        let points = self
+            .parts
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|point| [f64::from(point[0]), f64::from(point[1])])
+            .collect::<Vec<_>>();
+        let hull = convex_hull(points);
+        let distance = |a: [f64; 2], b: [f64; 2]| {
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            (dx * dx + dy * dy).sqrt()
+        };
+        match hull.len() {
+            0 | 1 => 0.0,
+            2 => distance(hull[0], hull[1]),
+            count => {
+                let triangle = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+                    ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs()
+                };
+                let mut diameter = 0.0f64;
+                let mut opposite = 1usize;
+                for index in 0..count {
+                    let next = (index + 1) % count;
+                    let mut advance = opposite;
+                    while triangle(hull[index], hull[next], hull[(advance + 1) % count])
+                        > triangle(hull[index], hull[next], hull[advance])
+                    {
+                        advance = (advance + 1) % count;
+                    }
+                    opposite = advance;
+                    diameter = diameter
+                        .max(distance(hull[index], hull[opposite]))
+                        .max(distance(hull[next], hull[opposite]));
+                }
+                diameter
+            }
+        }
+    }
+
+    pub fn triangles(&self) -> Vec<[[f32; 2]; 3]> {
+        self.parts
+            .iter()
+            .flat_map(|rings| {
+                let held = rings.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                let flat = rings.iter().flatten().copied().collect::<Vec<_>>();
+                grana_geometry::triangulate(&held)
+                    .into_iter()
+                    .map(move |triangle| triangle.map(|index| flat[index as usize]))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     fn centroid_area(&self) -> ([f64; 2], f64) {
         let mut centroid = [0.0f64; 2];
         let mut area = 0.0f64;
@@ -86,6 +158,43 @@ impl Polygon {
     }
 }
 
+fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
+    points.sort_by(|left, right| {
+        left[0]
+            .total_cmp(&right[0])
+            .then(left[1].total_cmp(&right[1]))
+    });
+    points.dedup();
+    if points.len() <= 2 {
+        return points;
+    }
+    let cross = |origin: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0])
+    };
+    let mut lower = Vec::new();
+    for point in &points {
+        while lower.len() >= 2
+            && cross(lower[lower.len() - 2], lower[lower.len() - 1], *point) <= 0.0
+        {
+            lower.pop();
+        }
+        lower.push(*point);
+    }
+    let mut upper = Vec::new();
+    for point in points.iter().rev() {
+        while upper.len() >= 2
+            && cross(upper[upper.len() - 2], upper[upper.len() - 1], *point) <= 0.0
+        {
+            upper.pop();
+        }
+        upper.push(*point);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
 fn ring_centroid_area(ring: &[[f32; 2]]) -> ([f64; 2], f64) {
     let mut cross_sum = 0.0f64;
     let mut x_sum = 0.0f64;
@@ -107,5 +216,47 @@ fn ring_centroid_area(ring: &[[f32; 2]]) -> ([f64; 2], f64) {
         ([f64::from(ring[0][0]), f64::from(ring[0][1])], 0.0)
     } else {
         ([x_sum / (6.0 * area), y_sum / (6.0 * area)], area)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Polygon;
+
+    #[test]
+    fn a_square_contour_measures_its_geometry() {
+        let square = Polygon::new(vec![vec![vec![
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [2.0, 2.0],
+            [0.0, 2.0],
+        ]]]);
+        assert!((square.area() - 4.0).abs() < 1.0e-5);
+        assert!((square.perimeter() - 8.0).abs() < 1.0e-5);
+        assert!((square.diameter() - 8.0f64.sqrt()).abs() < 1.0e-5);
+        let triangles = square.triangles();
+        assert_eq!(triangles.len(), 2);
+        let area = triangles
+            .iter()
+            .map(|triangle| {
+                let (a, b, c) = (triangle[0], triangle[1], triangle[2]);
+                0.5 * ((f64::from(b[0]) - f64::from(a[0])) * (f64::from(c[1]) - f64::from(a[1]))
+                    - (f64::from(b[1]) - f64::from(a[1])) * (f64::from(c[0]) - f64::from(a[0])))
+            })
+            .map(f64::abs)
+            .sum::<f64>();
+        assert!((area - square.area()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn a_hole_keeps_the_contour_perimeter_and_open_area() {
+        let ring = Polygon::new(vec![vec![
+            vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]],
+            vec![[1.0, 1.0], [1.0, 3.0], [3.0, 3.0], [3.0, 1.0]],
+        ]]);
+        assert!((ring.area() - 12.0).abs() < 1.0e-5);
+        assert!((ring.perimeter() - 24.0).abs() < 1.0e-5);
+        assert!((ring.diameter() - 32.0f64.sqrt()).abs() < 1.0e-5);
+        assert!(!ring.triangles().is_empty());
     }
 }

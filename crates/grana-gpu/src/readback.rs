@@ -12,10 +12,55 @@ const COPY_ALIGNMENT: u64 = 4;
 
 const SLICE: Duration = Duration::from_secs(5);
 
-const SLICES: u32 = 24;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Watchdog {
+    limit: Duration,
+}
+
+impl Default for Watchdog {
+    fn default() -> Self {
+        Self::of_worst_march(None)
+    }
+}
+
+impl Watchdog {
+    pub const FLOOR: Duration = Duration::from_secs(15);
+    pub const CEILING: Duration = Duration::from_secs(120);
+    pub const HEADROOM: u32 = 32;
+
+    pub fn of_worst_march(millis: Option<f32>) -> Self {
+        let limit = millis
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map_or(Self::CEILING, |value| {
+                let limit =
+                    Duration::from_secs_f64(f64::from(value) * f64::from(Self::HEADROOM) / 1000.0);
+                limit.clamp(Self::FLOOR, Self::CEILING)
+            });
+        Self { limit }
+    }
+
+    pub fn limit(self) -> Duration {
+        self.limit
+    }
+
+    fn slices(self) -> u64 {
+        let limit = self.limit.as_nanos();
+        let slice = SLICE.as_nanos();
+        u64::try_from(limit.div_ceil(slice)).expect("a watchdog counts bounded slices")
+    }
+}
 
 pub fn drain(device: &Device, submission: Option<SubmissionIndex>) -> Result<(), String> {
-    let mut stalled = 0u32;
+    drain_with(device, submission, Watchdog::default())
+}
+
+pub fn drain_with(
+    device: &Device,
+    submission: Option<SubmissionIndex>,
+    watchdog: Watchdog,
+) -> Result<(), String> {
+    let mut stalled = 0u64;
+    let limit = watchdog.limit();
     loop {
         if let Some(report) = crate::health() {
             return Err(report.detail);
@@ -39,10 +84,10 @@ pub fn drain(device: &Device, submission: Option<SubmissionIndex>) -> Result<(),
             }
             Err(wgpu::PollError::Timeout) => {
                 stalled += 1;
-                if stalled >= SLICES {
+                if stalled >= watchdog.slices() {
                     return Err(format!(
-                        "the graphics device made no progress for {} seconds while waiting for a submission; the device or its driver is wedged",
-                        SLICE.as_secs() * u64::from(SLICES)
+                        "the graphics device made no progress for {:.1} seconds while waiting for a submission; the device or its driver is wedged",
+                        limit.as_secs_f64(),
                     ));
                 }
             }
@@ -373,5 +418,31 @@ impl Readback {
         self.slots[slot].submission = None;
         self.pending.pop_front();
         value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::Watchdog;
+
+    #[test]
+    fn a_watchdog_scales_with_the_worst_single_dispatch() {
+        let unprofiled = Watchdog::of_worst_march(None);
+        assert_eq!(unprofiled.limit(), Watchdog::CEILING);
+        let quiet = Watchdog::of_worst_march(Some(40.0));
+        assert_eq!(quiet.limit(), Watchdog::FLOOR);
+        let long = Watchdog::of_worst_march(Some(500.0));
+        assert_eq!(long.limit(), Duration::from_secs(16));
+        assert_eq!(
+            Watchdog::of_worst_march(Some(5000.0)).limit(),
+            Watchdog::CEILING
+        );
+        assert_eq!(
+            Watchdog::of_worst_march(Some(f32::NAN)).limit(),
+            Watchdog::CEILING
+        );
+        assert!(long.slices() > quiet.slices());
     }
 }

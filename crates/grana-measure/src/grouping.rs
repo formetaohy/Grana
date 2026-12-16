@@ -18,6 +18,7 @@ pub(crate) fn class_column() -> Column {
 pub enum Grouping {
     Threshold(Threshold),
     Quantile(Quantile),
+    Category { column: String },
 }
 
 impl Default for Grouping {
@@ -31,23 +32,47 @@ impl Grouping {
         class_column()
     }
 
-    pub fn codes(&self, table: &Table, keys: &[String]) -> Option<Vec<Measured>> {
-        let source = match self {
-            Self::Threshold(_) => SCORE_KEY.to_string(),
-            Self::Quantile(quantile) => quantile.measurement.key(keys),
+    pub fn apply(&self, table: &Table, keys: &[String]) -> Option<(Column, Vec<Measured>)> {
+        match self {
+            Self::Threshold(_) | Self::Quantile(_) => {
+                let values = self.codes(table, keys)?;
+                Some((class_column(), values))
+            }
+            Self::Category { column } => {
+                let source = table.column(column)?;
+                let categories = table.columns()[source].categories()?.to_vec();
+                let values = table.materialize(source);
+                Some((
+                    Column::categorical(CLASS_LABEL, CLASS_KEY, categories),
+                    values.as_ref().clone(),
+                ))
+            }
+        }
+    }
+
+    fn codes(&self, table: &Table, keys: &[String]) -> Option<Vec<Measured>> {
+        let values = match self {
+            Self::Threshold(_) => {
+                let values = table.materialize(table.column(SCORE_KEY)?);
+                let Self::Threshold(threshold) = self else {
+                    unreachable!("the threshold grouping reads the classifier score");
+                };
+                values
+                    .iter()
+                    .map(|value| {
+                        value
+                            .present()
+                            .map_or(Measured::ABSENT, |score| threshold.measured(score))
+                    })
+                    .collect::<Vec<_>>()
+            }
+            Self::Quantile(quantile) => {
+                let values = table.materialize(table.column(&quantile.measurement.key(keys))?);
+                quantile.codes(&values)?
+            }
+            Self::Category { .. } => return None,
         };
-        let values = table.materialize(table.column(&source)?);
-        Some(match self {
-            Self::Threshold(threshold) => values
-                .iter()
-                .map(|value| {
-                    value
-                        .present()
-                        .map_or(Measured::ABSENT, |score| threshold.measured(score))
-                })
-                .collect(),
-            Self::Quantile(quantile) => quantile.codes(&values)?,
-        })
+        Some(values)
     }
 }
 

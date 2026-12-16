@@ -919,6 +919,7 @@ fn object_color(
             child: true,
             ..color
         },
+        ObjectColor::External(_) => return None,
     })
 }
 

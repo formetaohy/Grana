@@ -1643,6 +1643,9 @@ fn default_visibility(table: &Table) -> Vec<bool> {
 }
 
 fn highlighted(column: &grana_measure::Column) -> bool {
+    if column.is_categorical() {
+        return true;
+    }
     if column.unit().spatial() || column.key().contains("_intensity_mean") {
         return true;
     }

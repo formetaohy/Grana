@@ -180,6 +180,18 @@ pub(super) fn appearance<'a>(
                 crate::text::column(language, &measurement.label(&names)),
             )
         }));
+        metrics.extend(
+            set.external_columns()
+                .iter()
+                .enumerate()
+                .filter(|(_, column)| column.is_categorical())
+                .map(|(index, column)| {
+                    (
+                        ObjectColor::External(index as u32),
+                        grana_i18n::measure::column(language, column.label()),
+                    )
+                }),
+        );
         for relation in set.relations() {
             let target = state.scene.objects.get(relation.target()).map_or_else(
                 || grana_i18n::object::target(language).to_string(),

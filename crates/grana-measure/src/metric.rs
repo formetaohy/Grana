@@ -1,4 +1,6 @@
-use grana_object::{IntensityTable, SampleStatistics, SurfaceStatistics, TrackId, TrackSet};
+use grana_object::{
+    IntensityTable, Polygon, SampleStatistics, SurfaceStatistics, TrackId, TrackSet,
+};
 
 use crate::column::{Column, Unit, area_key, diffusion_key, length_key, speed_key, volume_key};
 use crate::table::Objects;
@@ -109,6 +111,7 @@ pub enum Measurement {
     Precision(usize),
     Volume,
     Area,
+    Perimeter,
     Sphericity,
     MaxDiameter,
     HullVolume,
@@ -141,6 +144,8 @@ impl Measurement {
             channels,
             &[
                 Self::Diameter,
+                Self::Area,
+                Self::Perimeter,
                 Self::Contrast,
                 Self::Precision(0),
                 Self::Precision(1),
@@ -221,6 +226,7 @@ impl Measurement {
             Self::Precision(axis) => format!("precision {}", ["x", "y", "z"][axis]),
             Self::Volume => "volume".to_string(),
             Self::Area => "area".to_string(),
+            Self::Perimeter => "perimeter".to_string(),
             Self::Sphericity => "sphericity".to_string(),
             Self::MaxDiameter => "max diameter".to_string(),
             Self::HullVolume => "convex hull volume".to_string(),
@@ -255,6 +261,7 @@ impl Measurement {
             Self::Precision(axis) => length_key(&format!("precision_{}", ["x", "y", "z"][axis])),
             Self::Volume => volume_key("volume"),
             Self::Area => area_key("area"),
+            Self::Perimeter => length_key("perimeter"),
             Self::Sphericity => "sphericity".to_string(),
             Self::MaxDiameter => length_key("max_diameter"),
             Self::HullVolume => volume_key("hull_volume"),
@@ -289,6 +296,7 @@ impl Measurement {
             | Self::MaxDiameter
             | Self::Ellipsoid(_)
             | Self::Precision(_)
+            | Self::Perimeter
             | Self::ShollPeakRadius => Unit::Micrometer,
             Self::Volume | Self::HullVolume | Self::NucleusVolume | Self::CytoplasmVolume => {
                 Unit::CubicMicrometer
@@ -314,7 +322,7 @@ impl Measurement {
     pub fn decimals(self) -> u8 {
         match self {
             Self::Position(_) | Self::Diameter | Self::Length | Self::ShollPeakRadius => 3,
-            Self::MaxDiameter | Self::Ellipsoid(_) | Self::HullVolume => 3,
+            Self::Perimeter | Self::MaxDiameter | Self::Ellipsoid(_) | Self::HullVolume => 3,
             Self::Precision(_) => 4,
             Self::Contrast | Self::Sphericity | Self::NucleusSphericity => 4,
             Self::NuclearRatio => 3,
@@ -351,7 +359,12 @@ impl Measurement {
                 let spot = set.spots()[object];
                 match self {
                     Self::Position(axis) => f64::from(spot.center()[axis]),
-                    Self::Diameter => 2.0 * f64::from(spot.equivalent_radius()),
+                    Self::Diameter => set.polygon(object).map_or_else(
+                        || 2.0 * f64::from(spot.equivalent_radius()),
+                        Polygon::diameter,
+                    ),
+                    Self::Area => set.polygon(object).map_or(f64::NAN, Polygon::area),
+                    Self::Perimeter => set.polygon(object).map_or(f64::NAN, Polygon::perimeter),
                     Self::Contrast => f64::from(spot.quality()),
                     Self::Precision(axis) => f64::from(spot.sigma()[axis]),
                     Self::Intensity { channel, statistic } => {

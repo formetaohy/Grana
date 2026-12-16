@@ -1950,9 +1950,7 @@ fn object_table(
         ObjectCell::Track,
     ];
     cells.extend(
-        source
-            .kind()
-            .measurements(channels.len())
+        source_measurements(source.as_ref(), channels.len())
             .into_iter()
             .map(ObjectCell::Measure),
     );
@@ -2025,7 +2023,7 @@ fn track_table(
     let channels = source.channels();
     let keys = channel_keys(channels);
     let relations = source.relations();
-    let measurements = aggregated_measurements(source.kind(), channels.len());
+    let measurements = aggregated_measurements(source.as_ref(), channels.len());
     let fields = aggregated_relations(&relations);
     let mut columns = TrackMeasurement::ALL
         .iter()
@@ -2084,7 +2082,7 @@ fn timepoint_table(
     let channels = source.channels();
     let keys = channel_keys(channels);
     let relations = source.relations();
-    let measurements = aggregated_measurements(source.kind(), channels.len());
+    let measurements = aggregated_measurements(source.as_ref(), channels.len());
     let fields = aggregated_relations(&relations);
     let mut columns = TimeField::ALL
         .iter()
@@ -2145,7 +2143,7 @@ fn molecule_table(
     let channels = source.channels();
     let keys = channel_keys(channels);
     let relations = source.relations();
-    let measurements = aggregated_measurements(source.kind(), channels.len());
+    let measurements = aggregated_measurements(source.as_ref(), channels.len());
     let fields = aggregated_relations(&relations);
     let mut columns = MoleculeField::ALL
         .iter()
@@ -2229,8 +2227,22 @@ fn spread_column(axis: usize) -> Column {
     .possibly_absent()
 }
 
-fn aggregated_measurements(kind: Kind, channels: usize) -> Vec<Measurement> {
-    kind.measurements(channels)
+fn source_measurements(source: &dyn FrameSource, channels: usize) -> Vec<Measurement> {
+    let contours = source.has_contours();
+    source
+        .kind()
+        .measurements(channels)
+        .into_iter()
+        .filter(|measurement| {
+            contours
+                || source.kind() != Kind::Spots
+                || !matches!(measurement, Measurement::Area | Measurement::Perimeter)
+        })
+        .collect()
+}
+
+fn aggregated_measurements(source: &dyn FrameSource, channels: usize) -> Vec<Measurement> {
+    source_measurements(source, channels)
         .into_iter()
         .filter(|measurement| measurement.aggregates())
         .collect()

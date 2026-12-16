@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use grana_volume::{Space, Stretch};
 use serde::{Deserialize, Serialize};
 
@@ -215,6 +217,7 @@ pub struct Column {
     unit: Unit,
     decimals: u8,
     completeness: Completeness,
+    categories: Option<Arc<[String]>>,
 }
 
 impl Column {
@@ -226,7 +229,35 @@ impl Column {
             unit,
             decimals,
             completeness: Completeness::Always,
+            categories: None,
         }
+    }
+
+    pub fn categorical(
+        label: impl Into<String>,
+        key: impl Into<String>,
+        categories: Vec<String>,
+    ) -> Self {
+        assert!(
+            !categories.is_empty(),
+            "a categorical column names at least one category"
+        );
+        Self {
+            label: label.into(),
+            key: key.into(),
+            unit: Unit::Count,
+            decimals: 0,
+            completeness: Completeness::Always,
+            categories: Some(categories.into()),
+        }
+    }
+
+    pub fn categories(&self) -> Option<&[String]> {
+        self.categories.as_deref()
+    }
+
+    pub fn is_categorical(&self) -> bool {
+        self.categories.is_some()
     }
 
     pub(crate) fn possibly_absent(mut self) -> Self {
@@ -263,7 +294,20 @@ impl Column {
         self.decimals
     }
 
+    pub fn label_of(&self, value: f64) -> Option<&str> {
+        let categories = self.categories.as_deref()?;
+        let slot = value.round();
+        if !value.is_finite() || (value - slot).abs() > 1.0e-6 || slot < 0.0 {
+            return None;
+        }
+        let slot = usize::try_from(slot as u64).ok()?;
+        categories.get(slot).map(String::as_str)
+    }
+
     pub fn format(&self, value: f64) -> String {
+        if let Some(label) = self.label_of(value) {
+            return label.to_string();
+        }
         format!("{:.*}", self.decimals as usize, value)
     }
 }

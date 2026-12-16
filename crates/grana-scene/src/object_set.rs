@@ -683,6 +683,29 @@ impl ObjectSet {
             return false;
         }
         self.external = external;
+        let categorical = |index: u32| {
+            self.external
+                .get(index as usize)
+                .is_some_and(crate::ExternalColumn::is_categorical)
+        };
+        if let Some(ObjectColor::External(index)) = self.object_coloring.metric()
+            && !categorical(index)
+        {
+            self.object_coloring.set_metric(None);
+        }
+        if let Some(ObjectColor::External(index)) = self.label
+            && !categorical(index)
+        {
+            self.label = None;
+        }
+        if let Grouping::Category { column } = &self.grouping
+            && !self
+                .external
+                .iter()
+                .any(|held| held.key() == column && held.is_categorical())
+        {
+            self.grouping = Grouping::default();
+        }
         self.revision = stamp;
         self.document = Revision::mint();
         true
@@ -2644,16 +2667,7 @@ impl ObjectSet {
                 .iter_mut()
                 .find(|held| held.key() == column.key() && held.label() == column.label())
             {
-                Some(held) => {
-                    let mut values = held.values().to_vec();
-                    values.extend_from_slice(column.values());
-                    *held = crate::ExternalColumn::new(
-                        held.label().to_string(),
-                        held.key().to_string(),
-                        held.unit(),
-                        values,
-                    );
-                }
+                Some(held) => *held = held.merged(column),
                 None => external.push(column.clone()),
             }
         }

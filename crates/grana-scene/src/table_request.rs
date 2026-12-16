@@ -87,6 +87,14 @@ impl FrameSource for TableSource {
         self.kind
     }
 
+    fn has_contours(&self) -> bool {
+        self.frames.iter().flatten().any(|frame| {
+            frame
+                .spots()
+                .is_some_and(|set| set.polygons().iter().any(Option::is_some))
+        })
+    }
+
     fn channels(&self) -> &[String] {
         &self.channels
     }
@@ -341,11 +349,6 @@ impl TableRequest {
                 }
             }
         }
-        if group == Group::Object
-            && let Some(classes) = grouping.codes(&table, &keys)
-        {
-            table = table.with_column(grouping.column(), classes);
-        }
         if let Some(coloc) = &coloc {
             for metric in ColocMetric::ALL {
                 let column = metric.column(coloc.pair(), source.channels(), &keys);
@@ -381,6 +384,36 @@ impl TableRequest {
             if table.column(column.key()).is_some() {
                 continue;
             }
+            if let Some(categories) = column.categories() {
+                let values = match group {
+                    Group::Object => {
+                        let mut values = vec![Measured::ABSENT; table.rows()];
+                        source.visit_all(&mut |frame: Frame<'_>| {
+                            for object in 0..frame.objects().count() {
+                                let id = frame.objects().id(object);
+                                if let Some(code) = column.code(id)
+                                    && let Some(row) = table.row_of_object(frame.time(), object)
+                                {
+                                    values[row as usize] = Measured::new(f64::from(code), 1);
+                                }
+                            }
+                        });
+                        values
+                    }
+                    Group::Track | Group::Timepoint | Group::Molecule => aggregate_categories(
+                        source.as_ref(),
+                        tracks.as_deref(),
+                        group,
+                        &table,
+                        column,
+                    ),
+                };
+                table = table.with_column(
+                    Column::categorical(column.label(), column.key(), categories.to_vec()),
+                    values,
+                );
+                continue;
+            }
             let values = match group {
                 Group::Object => {
                     let mut values = vec![Measured::ABSENT; table.rows()];
@@ -409,6 +442,11 @@ impl TableRequest {
                 Column::new(column.label(), column.key(), column.unit(), 3),
                 values,
             );
+        }
+        if group == Group::Object
+            && let Some((column, classes)) = grouping.apply(&table, &keys)
+        {
+            table = table.with_column(column, classes);
         }
         let plugin_values = match &plugin {
             None => None,
@@ -584,6 +622,101 @@ fn aggregate_external(
             column.value(objects.id(index))
         }),
     }
+}
+
+fn aggregate_categories(
+    source: &dyn FrameSource,
+    tracks: Option<&TrackSet>,
+    group: Group,
+    table: &Table,
+    column: &crate::ExternalColumn,
+) -> Vec<Measured> {
+    let mut collected = match group {
+        Group::Object => Vec::new(),
+        Group::Track => {
+            let Some(tracks) = tracks else {
+                return vec![Measured::ABSENT; table.rows()];
+            };
+            let mut collected = vec![Vec::<u32>::new(); tracks.len()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                for object in 0..frame.objects().count() {
+                    let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
+                    else {
+                        continue;
+                    };
+                    let Some(row) = table.row_of_track(track) else {
+                        continue;
+                    };
+                    if let Some(code) = column.code(frame.objects().id(object)) {
+                        collected[row as usize].push(code);
+                    }
+                }
+            });
+            collected
+        }
+        Group::Timepoint => {
+            let rows = (0..table.rows())
+                .filter_map(|row| table.observation(row).time().map(|time| (time, row)))
+                .collect::<HashMap<_, _>>();
+            let mut collected = vec![Vec::<u32>::new(); table.rows()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                let Some(row) = rows.get(&frame.time()).copied() else {
+                    return;
+                };
+                for object in 0..frame.objects().count() {
+                    if let Some(code) = column.code(frame.objects().id(object)) {
+                        collected[row].push(code);
+                    }
+                }
+            });
+            collected
+        }
+        Group::Molecule => {
+            let mut rows = HashMap::with_capacity(table.rows());
+            for row in 0..table.rows() {
+                if let Some(molecule) = table.observation(row).molecule() {
+                    rows.insert(molecule, row);
+                }
+            }
+            let mut collected = vec![Vec::<u32>::new(); table.rows()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                let objects = frame.objects();
+                for index in 0..objects.count() {
+                    let Some(molecule) = objects.molecule(index) else {
+                        continue;
+                    };
+                    let Some(row) = rows.get(&molecule).copied() else {
+                        continue;
+                    };
+                    if let Some(code) = column.code(objects.id(index)) {
+                        collected[row].push(code);
+                    }
+                }
+            });
+            collected
+        }
+    };
+    collected
+        .drain(..)
+        .map(|codes| mode_category(&codes))
+        .collect()
+}
+
+fn mode_category(codes: &[u32]) -> Measured {
+    if codes.is_empty() {
+        return Measured::ABSENT;
+    }
+    let mut counts = HashMap::<u32, u32>::new();
+    for code in codes {
+        *counts.entry(*code).or_default() += 1;
+    }
+    let (code, support) = counts
+        .into_iter()
+        .max_by(|(left_code, left_count), (right_code, right_count)| {
+            left_count.cmp(right_count).then(right_code.cmp(left_code))
+        })
+        .expect("a non empty category sample names a mode");
+    Measured::new(f64::from(code), support)
 }
 
 fn aggregate_scores(

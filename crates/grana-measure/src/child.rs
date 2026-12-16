@@ -1,4 +1,4 @@
-use grana_object::{ObjectId, SampleAccumulator};
+use grana_object::{ObjectId, Polygon, SampleAccumulator};
 
 use crate::column::{Column, Unit, area_key, length_key, volume_key};
 use crate::metric::{Measurement, Statistic};
@@ -10,6 +10,7 @@ pub enum ChildMetric {
     Contrast,
     Volume,
     Area,
+    Perimeter,
     Sphericity,
     Voxels,
     Length,
@@ -27,6 +28,7 @@ impl ChildMetric {
             Measurement::Contrast => Some(Self::Contrast),
             Measurement::Volume => Some(Self::Volume),
             Measurement::Area => Some(Self::Area),
+            Measurement::Perimeter => Some(Self::Perimeter),
             Measurement::Sphericity => Some(Self::Sphericity),
             Measurement::Voxels => Some(Self::Voxels),
             Measurement::Length => Some(Self::Length),
@@ -61,6 +63,7 @@ impl ChildMetric {
             (Self::Contrast, "contrast".to_string()),
             (Self::Volume, volume_key("volume")),
             (Self::Area, area_key("area")),
+            (Self::Perimeter, length_key("perimeter")),
             (Self::Sphericity, "sphericity".to_string()),
             (Self::Voxels, "voxels".to_string()),
             (Self::Length, length_key("length")),
@@ -85,6 +88,7 @@ impl ChildMetric {
             Self::Contrast => "contrast".to_string(),
             Self::Volume => "volume".to_string(),
             Self::Area => "area".to_string(),
+            Self::Perimeter => "perimeter".to_string(),
             Self::Sphericity => "sphericity".to_string(),
             Self::Voxels => "voxels".to_string(),
             Self::Length => "length".to_string(),
@@ -102,6 +106,7 @@ impl ChildMetric {
             Self::Contrast => "contrast".to_string(),
             Self::Volume => volume_key("volume"),
             Self::Area => area_key("area"),
+            Self::Perimeter => length_key("perimeter"),
             Self::Sphericity => "sphericity".to_string(),
             Self::Voxels => "voxels".to_string(),
             Self::Length => length_key("length"),
@@ -115,7 +120,7 @@ impl ChildMetric {
 
     pub fn unit(self) -> Unit {
         match self {
-            Self::Diameter | Self::Length => Unit::Micrometer,
+            Self::Diameter | Self::Length | Self::Perimeter => Unit::Micrometer,
             Self::Volume => Unit::CubicMicrometer,
             Self::Area => Unit::SquareMicrometer,
             Self::Contrast
@@ -131,7 +136,7 @@ impl ChildMetric {
 
     pub fn decimals(self) -> u8 {
         match self {
-            Self::Diameter | Self::Length | Self::Volume | Self::Area => 3,
+            Self::Diameter | Self::Length | Self::Volume | Self::Area | Self::Perimeter => 3,
             Self::Contrast | Self::Sphericity => 4,
             Self::Voxels | Self::Branches | Self::Terminals | Self::Junctions | Self::Nodes => 0,
             Self::Intensity(_) => 2,
@@ -144,13 +149,17 @@ impl ChildMetric {
             Objects::Spots(set) => {
                 let spot = set.spots()[object];
                 match self {
-                    Self::Diameter => 2.0 * f64::from(spot.equivalent_radius()),
+                    Self::Diameter => set.polygon(object).map_or_else(
+                        || 2.0 * f64::from(spot.equivalent_radius()),
+                        Polygon::diameter,
+                    ),
+                    Self::Area => set.polygon(object).map_or(f64::NAN, Polygon::area),
+                    Self::Perimeter => set.polygon(object).map_or(f64::NAN, Polygon::perimeter),
                     Self::Contrast => f64::from(spot.quality()),
                     Self::Intensity(channel) => intensities
                         .object(object, channel)
                         .map_or(f64::NAN, |statistics| statistics.mean()),
                     Self::Volume
-                    | Self::Area
                     | Self::Sphericity
                     | Self::Voxels
                     | Self::Length
@@ -175,6 +184,7 @@ impl ChildMetric {
                     Self::Diameter
                     | Self::Contrast
                     | Self::Length
+                    | Self::Perimeter
                     | Self::Branches
                     | Self::Terminals
                     | Self::Junctions
@@ -196,6 +206,7 @@ impl ChildMetric {
                     Self::Diameter
                     | Self::Contrast
                     | Self::Length
+                    | Self::Perimeter
                     | Self::Branches
                     | Self::Terminals
                     | Self::Junctions
@@ -217,7 +228,11 @@ impl ChildMetric {
                     Self::Intensity(channel) => intensities
                         .object(object, channel)
                         .map_or(f64::NAN, |statistics| statistics.mean()),
-                    Self::Contrast | Self::Area | Self::Sphericity | Self::Voxels => {
+                    Self::Contrast
+                    | Self::Area
+                    | Self::Perimeter
+                    | Self::Sphericity
+                    | Self::Voxels => {
                         panic!("the filament child metric {self:?} is read from filaments")
                     }
                 }

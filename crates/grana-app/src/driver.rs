@@ -248,6 +248,9 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
         headless.ledger(),
         headless.pipelines(),
     )?;
+    if !matches!(script.delivery.as_deref(), None | Some("interactive")) {
+        engine.set_profiling(true);
+    }
     let size = [script.width, script.height];
     let limit = script
         .timeout

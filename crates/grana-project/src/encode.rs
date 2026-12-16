@@ -597,11 +597,29 @@ impl Encode for ExternalColumn {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.string(self.label());
         writer.string(self.key());
-        writer.u8(unit_tag(self.unit()));
-        writer.count(self.values().len());
-        for (id, value) in self.values() {
-            writer.u32(id.raw());
-            writer.f64(*value);
+        if let Some(categories) = self.categories() {
+            writer.u8(1);
+            writer.count(categories.len());
+            for category in categories {
+                writer.string(category);
+            }
+            let codes = self
+                .code_values()
+                .expect("a categorical column lists its codes");
+            writer.count(codes.len());
+            for (id, code) in codes {
+                writer.u32(id.raw());
+                writer.u32(*code);
+            }
+        } else {
+            writer.u8(0);
+            writer.u8(unit_tag(self.unit()));
+            let values = self.numbers().expect("a numeric column lists its values");
+            writer.count(values.len());
+            for (id, value) in values {
+                writer.u32(id.raw());
+                writer.f64(*value);
+            }
         }
     }
 }
@@ -1146,6 +1164,7 @@ impl Encode for Measurement {
             Self::Strahler => writer.u8(24),
             Self::ShollPeakRadius => writer.u8(25),
             Self::ShollPeakIntersections => writer.u8(26),
+            Self::Perimeter => writer.u8(27),
         }
     }
 }
@@ -1179,6 +1198,10 @@ impl Encode for ObjectColor {
                 writer.u8(metric.index());
             }
             Self::Identity => writer.u8(5),
+            Self::External(index) => {
+                writer.u8(6);
+                writer.u32(*index);
+            }
         }
     }
 }
@@ -1207,6 +1230,10 @@ impl Encode for Grouping {
                 writer.u8(1);
                 quantile.measurement().encode(writer);
                 writer.u32(quantile.classes());
+            }
+            Self::Category { column } => {
+                writer.u8(2);
+                writer.string(column);
             }
         }
     }
@@ -1243,6 +1270,7 @@ impl Encode for ChildMetric {
                 writer.u8(11);
                 writer.count(*channel);
             }
+            Self::Perimeter => writer.u8(12),
         }
     }
 }

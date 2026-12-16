@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 bytemuck = { workspace = true }
+earcutr = { workspace = true }
 grana-codec = { workspace = true }
 grana-store = { workspace = true }
 grana-volume = { workspace = true }

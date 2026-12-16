@@ -7,7 +7,7 @@ use super::signature::channel_style;
 use super::timing::{self, Begin};
 use super::view::View;
 use super::*;
-use crate::profile::{self, Marks};
+use crate::profile::{self, Marks, Profiler};
 use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy)]
@@ -103,6 +103,7 @@ impl Renderer {
         if let Some(report) = grana_gpu::health() {
             return Err(report.detail);
         }
+        let watchdog = self.profiler.as_ref().map_or_default(Profiler::watchdog);
         self.info_mut().submissions = 0;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grana.frame"),
@@ -172,7 +173,7 @@ impl Renderer {
                     .pending
                     .pop_front()
                     .expect("an overlong runahead holds an oldest frame");
-                grana_gpu::drain(device, Some(oldest))?;
+                grana_gpu::drain_with(device, Some(oldest), watchdog)?;
             }
             return Ok(self.info());
         }
@@ -206,7 +207,7 @@ impl Renderer {
                 .pop_front()
                 .expect("an overlong runahead holds an oldest frame");
             let waiting = std::time::Instant::now();
-            grana_gpu::drain(device, Some(oldest))?;
+            grana_gpu::drain_with(device, Some(oldest), watchdog)?;
             self.cadence.waited += waiting.elapsed().as_secs_f64();
             self.cadence.drained += 1;
         }

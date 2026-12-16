@@ -493,6 +493,16 @@ impl SceneState {
                 "a grouping bins a measurement its set does not carry",
             ));
         }
+        if let Grouping::Category { column } = set.grouping()
+            && !set
+                .external()
+                .iter()
+                .any(|held| held.key() == column && held.is_categorical())
+        {
+            return Err(fault(
+                "a grouping bins a categorical external column its set does not carry",
+            ));
+        }
         if set
             .object_color()
             .metric
@@ -715,6 +725,10 @@ fn color_applies(sets: &[SetState], set: &SetState, channels: usize, metric: Obj
         }
         ObjectColor::Score => set.classifier().is_some(),
         ObjectColor::Coloc { pair, .. } => pair.a() < channels && pair.b() < channels,
+        ObjectColor::External(index) => set
+            .external()
+            .get(index as usize)
+            .is_some_and(crate::ExternalColumn::is_categorical),
         ObjectColor::Child { target, field } => {
             let Some(child) = sets.iter().find(|candidate| candidate.id() == target.raw()) else {
                 return false;

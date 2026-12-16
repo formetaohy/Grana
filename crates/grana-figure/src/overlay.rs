@@ -65,6 +65,11 @@ pub struct Legend {
     pub domain: LegendDomain,
 }
 
+pub struct CategoryEntry {
+    pub label: String,
+    pub color: [f32; 3],
+}
+
 pub enum LegendDomain {
     Scale {
         palette: Palette,
@@ -76,6 +81,9 @@ pub enum LegendDomain {
     Categorical {
         colors: Vec<[f32; 3]>,
     },
+    Categories {
+        entries: Vec<CategoryEntry>,
+    },
 }
 
 impl LegendDomain {
@@ -83,6 +91,7 @@ impl LegendDomain {
         match self {
             Self::Scale { .. } => LEGEND_BAR_HEIGHT,
             Self::Categorical { .. } => LEGEND_SWATCH,
+            Self::Categories { entries } => (entries.len().max(1) as f32) * (LEGEND_SWATCH + 4.0),
         }
     }
 }
@@ -435,30 +444,58 @@ pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i
         }
         if set.detected() > 0
             && let Some(metric) = set.object_coloring().metric()
-            && let Some(extent) = scene.object_extent(set)?
         {
             let domain = match metric {
-                ObjectColor::Identity => LegendDomain::Categorical {
-                    colors: scene
-                        .object_colors(set)?
-                        .unwrap_or_default()
-                        .into_iter()
-                        .take(CATEGORICAL.len())
-                        .collect(),
-                },
-                _ => LegendDomain::Scale {
-                    palette: set.object_coloring().palette(),
-                    reversed: set.object_coloring().reversed(),
-                    extent,
-                    unit: metric.unit().in_space(scene.space()),
-                    decimals: metric.decimals(),
-                },
+                ObjectColor::Identity => {
+                    if scene.object_extent(set)?.is_none() {
+                        continue;
+                    }
+                    LegendDomain::Categorical {
+                        colors: scene
+                            .object_colors(set)?
+                            .unwrap_or_default()
+                            .into_iter()
+                            .take(CATEGORICAL.len())
+                            .collect(),
+                    }
+                }
+                ObjectColor::External(index) => {
+                    let Some(categories) = set
+                        .external_columns()
+                        .get(index as usize)
+                        .and_then(|column| column.categories())
+                    else {
+                        continue;
+                    };
+                    LegendDomain::Categories {
+                        entries: categories
+                            .iter()
+                            .enumerate()
+                            .map(|(slot, label)| CategoryEntry {
+                                label: label.clone(),
+                                color: grana_display::categorical(slot),
+                            })
+                            .collect(),
+                    }
+                }
+                _ => {
+                    let Some(extent) = scene.object_extent(set)? else {
+                        continue;
+                    };
+                    LegendDomain::Scale {
+                        palette: set.object_coloring().palette(),
+                        reversed: set.object_coloring().reversed(),
+                        extent,
+                        unit: metric.unit().in_space(scene.space()),
+                        decimals: metric.decimals(),
+                    }
+                }
             };
             legends.push(Legend {
                 title: grana_i18n::figure::title(
                     language,
                     set.name(),
-                    &metric_label(scene, metric, &names, language),
+                    &metric_label(scene, set, metric, &names, language),
                 ),
                 domain,
             });
@@ -488,6 +525,7 @@ pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i
 
 fn metric_label(
     scene: &Scene,
+    set: &grana_scene::ObjectSet,
     metric: ObjectColor,
     channels: &[String],
     language: Language,
@@ -495,6 +533,10 @@ fn metric_label(
     match metric {
         ObjectColor::Identity => grana_i18n::figure::object(language).to_string(),
         ObjectColor::Measurement(measurement) => term(language, &measurement.label(channels)),
+        ObjectColor::External(index) => set.external_columns().get(index as usize).map_or_else(
+            || grana_i18n::figure::object(language).to_string(),
+            |column| column.label().to_string(),
+        ),
         ObjectColor::Relation {
             target,
             field,
@@ -791,6 +833,9 @@ fn paint_legends(painter: &mut Painter, rect: Rect, legends: &[Legend], backdrop
             LegendDomain::Categorical { colors } => {
                 paint_swatches(painter, left, body_top, colors);
             }
+            LegendDomain::Categories { entries } => {
+                paint_categories(painter, left, body_top, entries);
+            }
         }
         title_top = body_bottom + 30.0;
     }
@@ -843,6 +888,26 @@ fn paint_ticks(
             Vec2::new(text_left, top + 1.0),
             &value(amount, unit, decimals),
             TextStyle::new(TypeStyle::new(10.5, 400.0, 14.0), LABEL).aligned(align),
+        );
+    }
+}
+
+fn paint_categories(painter: &mut Painter, left: f32, top: f32, entries: &[CategoryEntry]) {
+    for (index, entry) in entries.iter().enumerate() {
+        let y = top + index as f32 * (LEGEND_SWATCH + 4.0);
+        let [red, green, blue] = entry.color;
+        painter.rect(
+            Rect::from_min_max(
+                Vec2::new(left + 2.0, y),
+                Vec2::new(left + 2.0 + LEGEND_SWATCH, y + LEGEND_SWATCH),
+            ),
+            Corners::all(3.0),
+            Color::rgb(red, green, blue),
+        );
+        painter.text_at(
+            Vec2::new(left + 2.0 + LEGEND_SWATCH + 6.0, y),
+            &truncated(&entry.label),
+            TextStyle::new(TypeStyle::new(10.5, 400.0, 14.0), LABEL),
         );
     }
 }

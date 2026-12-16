@@ -1,5 +1,3 @@
-use std::fmt::Write;
-
 use glam::Vec2;
 use grana_i18n::Language;
 use grana_measure::{
@@ -626,12 +624,24 @@ fn class_controls<'a>(
         .map(|channel| channel.name().to_string())
         .collect::<Vec<_>>();
     let measurements = set.measurements();
+    let categorical = set
+        .external_columns()
+        .iter()
+        .filter(|column| column.is_categorical())
+        .map(|column| {
+            (
+                column.key().to_string(),
+                grana_i18n::measure::column(language, column.label()),
+            )
+        })
+        .collect::<Vec<_>>();
     let mut sources = vec![grana_i18n::measure::column(language, "classifier")];
     sources.extend(
         measurements
             .iter()
             .map(|measurement| grana_i18n::measure::column(language, &measurement.label(&names))),
     );
+    sources.extend(categorical.iter().map(|(_, label)| label.clone()));
     let grouping = set.grouping().clone();
     let selected = match &grouping {
         Grouping::Threshold(_) => 0,
@@ -639,10 +649,14 @@ fn class_controls<'a>(
             .iter()
             .position(|measurement| *measurement == quantile.measurement())
             .map_or(0, |index| index + 1),
+        Grouping::Category { column } => categorical
+            .iter()
+            .position(|(key, _)| key == column)
+            .map_or(0, |index| measurements.len() + index + 1),
     };
     let id = set.id();
-    let classes = match &grouping {
-        Grouping::Threshold(_) => CLASSES_DEFAULT,
+    let class_count = match &grouping {
+        Grouping::Threshold(_) | Grouping::Category { .. } => CLASSES_DEFAULT,
         Grouping::Quantile(quantile) => quantile.classes(),
     };
     let mut items = vec![field_label(
@@ -660,14 +674,23 @@ fn class_controls<'a>(
                 set: id,
                 grouping: Grouping::default(),
             }),
-            _ => match measurements
+            index if index <= measurements.len() => match measurements
                 .get(index - 1)
                 .copied()
-                .and_then(|measurement| Quantile::new(measurement, classes))
+                .and_then(|measurement| Quantile::new(measurement, class_count))
             {
                 Some(quantile) => Message::Command(Command::SetGrouping {
                     set: id,
                     grouping: Grouping::Quantile(quantile),
+                }),
+                None => Message::Noop,
+            },
+            index => match categorical.get(index - 1 - measurements.len()) {
+                Some((column, _)) => Message::Command(Command::SetGrouping {
+                    set: id,
+                    grouping: Grouping::Category {
+                        column: column.clone(),
+                    },
                 }),
                 None => Message::Noop,
             },
@@ -1112,12 +1135,14 @@ fn table<'a>(
                         .zip(widths.iter())
                         .map(|((column_index, column), width)| Cell {
                             width: width.to_bits(),
-                            decimals: column.decimals(),
-                            value: state
+                            text: state
                                 .measure
                                 .value(index as usize, *column_index)
                                 .and_then(Measured::present)
-                                .map(f64::to_bits),
+                                .map_or_else(
+                                    || "\u{2014}".to_string(),
+                                    |value| column.format(value),
+                                ),
                         })
                         .collect::<Vec<_>>();
                     children.push(
@@ -1151,7 +1176,6 @@ fn table<'a>(
                                             palette.on_surface().with_alpha(0.07 * info.hover),
                                         );
                                     }
-                                    let mut text = String::new();
                                     let mut left = rect.min.x;
                                     for cell in &row.cells {
                                         let width = f32::from_bits(cell.width);
@@ -1159,21 +1183,9 @@ fn table<'a>(
                                             Vec2::new(left, rect.min.y),
                                             Vec2::new(width, ROW_HEIGHT),
                                         );
-                                        text.clear();
-                                        match cell.value {
-                                            Some(bits) => {
-                                                let _ = write!(
-                                                    text,
-                                                    "{:.*}",
-                                                    cell.decimals as usize,
-                                                    f64::from_bits(bits)
-                                                );
-                                            }
-                                            None => text.push('\u{2014}'),
-                                        }
                                         painter.text_in(
                                             area.shrink2(Vec2::new(8.0, 0.0)),
-                                            &text,
+                                            &cell.text,
                                             TextStyle::new(
                                                 font,
                                                 if row.selected { on_selected } else { on_row },
@@ -1211,8 +1223,7 @@ fn table<'a>(
 #[derive(Hash)]
 struct Cell {
     width: u32,
-    decimals: u8,
-    value: Option<u64>,
+    text: String,
 }
 
 #[derive(Hash)]
@@ -1330,7 +1341,17 @@ fn column_widths(state: &View<'_>, columns: &[(usize, Column)], available: f32) 
                 .count() as f32
                 * 5.9
                 + 22.0;
-            let value = (f32::from(column.decimals()) + 6.0) * 7.0 + 18.0;
+            let value = if let Some(categories) = column.categories() {
+                categories
+                    .iter()
+                    .map(|label| label.chars().count())
+                    .max()
+                    .unwrap_or(0) as f32
+                    * 7.0
+                    + 18.0
+            } else {
+                (f32::from(column.decimals()) + 6.0) * 7.0 + 18.0
+            };
             header.max(value).max(MIN_COLUMN_WIDTH)
         })
         .collect::<Vec<_>>();

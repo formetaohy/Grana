@@ -65,7 +65,7 @@ pub(crate) fn edit<'a>(
         children.push(uniform(ctx, salt, set, color));
         return children;
     };
-    if matches!(metric, ObjectColor::Identity) {
+    if metric.categorical() {
         return children;
     }
     let palettes = Palette::ALL

@@ -117,12 +117,18 @@ impl Ladder {
         let mut radii = Vec::with_capacity(total.div_ceil(stride) + frames.len());
         let mut seen = 0usize;
         for frame in frames {
-            for spot in frame.spots.spots() {
+            for (index, spot) in frame.spots.spots().iter().enumerate() {
+                if frame.spots.polygon(index).is_some() {
+                    continue;
+                }
                 if seen.is_multiple_of(stride) {
                     radii.push(spot.equivalent_radius());
                 }
                 seen += 1;
             }
+        }
+        if radii.is_empty() {
+            return None;
         }
         radii.sort_unstable_by(f32::total_cmp);
         let diameter = 2.0 * radii[radii.len() / 2];
@@ -213,6 +219,7 @@ pub(crate) fn styles(paint: &Paint, opacity: f32, look: Look<'_>) -> Vec<SplatSt
                 .spots()
                 .iter()
                 .enumerate()
+                .filter(|(index, _)| spots.polygon(*index).is_none())
                 .map(|(index, spot)| {
                     let alpha = if (look.visible)(*time, index) {
                         let weight = look.weight.map_or(1.0, |scale| scale.of(spot));
@@ -233,26 +240,28 @@ pub(crate) fn styles(paint: &Paint, opacity: f32, look: Look<'_>) -> Vec<SplatSt
 
 fn spots(frame: &Frame) -> Geometry {
     let entries = frame.spots.spots();
+    let cells = entries
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| frame.spots.polygon(*index).is_none())
+        .map(|(_, spot)| SplatGeometry::gaussian(spot.center(), spot.sigma()))
+        .collect::<Vec<_>>();
+    let members = frame
+        .spots
+        .ids()
+        .as_slice()
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| frame.spots.polygon(*index).is_none())
+        .map(|(_, id)| id.raw())
+        .collect::<Vec<_>>();
     Geometry {
-        cells: Arc::new(
-            entries
-                .iter()
-                .map(|spot| SplatGeometry::gaussian(spot.center(), spot.sigma()))
-                .collect(),
-        ),
+        cells: Arc::new(cells),
         paint: Paint::Spots {
             time: frame.time,
             spots: Arc::clone(&frame.spots),
         },
-        members: Some(
-            frame
-                .spots
-                .ids()
-                .as_slice()
-                .iter()
-                .map(|id| id.raw())
-                .collect(),
-        ),
+        members: Some(members),
     }
 }
 
@@ -269,7 +278,7 @@ fn cells(frames: &[Frame], level: u8, look: Look<'_>, pickable: bool) -> Geometr
     let mut palette = Palette::default();
     for frame in frames {
         for (index, spot) in frame.spots.spots().iter().enumerate() {
-            if !(look.visible)(frame.time, index) {
+            if frame.spots.polygon(index).is_some() || !(look.visible)(frame.time, index) {
                 continue;
             }
             let radiance = palette.radiance((look.color)(index, spot));
@@ -312,7 +321,7 @@ where
         let Some(spot) = entries.get(index) else {
             continue;
         };
-        if !visible(index) {
+        if !visible(index) || spots.polygon(index).is_some() {
             continue;
         }
         let sigma = spot.sigma().map(|value| SELECTED_SCALE * value);

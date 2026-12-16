@@ -30,7 +30,7 @@ pub use device::{
 pub use ledger::{Claim, Consumer, Ledger};
 pub use memory::{CAP, Memory, Pool, cap};
 pub use pipeline::Pipelines;
-pub use readback::{Poll, Readback, drain};
+pub use readback::{Poll, Readback, Watchdog, drain, drain_with};
 pub use scope::scoped;
 pub use system::physical_memory;
 pub use table::Table;

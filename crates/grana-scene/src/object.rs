@@ -657,7 +657,7 @@ impl ObjectFrame {
 
     pub fn geometry(&self) -> Result<Option<Arc<PackedMesh>>, grana_geometry::Error> {
         Ok(match self {
-            Self::Spots(_) => None,
+            Self::Spots(set) => set.polygon_mesh(),
             Self::Surfaces(set) => Some(set.geometry()?),
             Self::Filaments(set) => Some(set.geometry()?),
             Self::Cells(set) => Some(set.geometry()?),

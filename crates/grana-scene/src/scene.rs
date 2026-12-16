@@ -1390,8 +1390,21 @@ impl Scene {
                     .collect(),
             ));
         }
-        let Some(extent) = self.objects.object_extent(set.id())? else {
-            return Ok(None);
+        let external = matches!(metric, ObjectColor::External(_));
+        let categories = match metric {
+            ObjectColor::External(index) => set
+                .external_columns()
+                .get(index as usize)
+                .and_then(|column| column.categories()),
+            _ => None,
+        };
+        let extent = if external {
+            None
+        } else {
+            match self.objects.object_extent(set.id())? {
+                Some(extent) => Some(extent),
+                None => return Ok(None),
+            }
         };
         let Some(values) = self.objects.metric_values(set.id(), metric, self.time)? else {
             return Ok(None);
@@ -1401,8 +1414,22 @@ impl Scene {
             values
                 .iter()
                 .map(|value| {
-                    if value.is_finite() {
-                        coloring.color(extent, *value)
+                    if external {
+                        if let Some(categories) = categories
+                            && value.is_finite()
+                            && *value >= 0.0
+                        {
+                            let code = value.round() as usize;
+                            if code < categories.len() {
+                                return grana_display::categorical(code);
+                            }
+                        }
+                        set.color()
+                    } else if value.is_finite() {
+                        coloring.color(
+                            extent.expect("a numeric metric asks for its extent"),
+                            *value,
+                        )
                     } else {
                         set.color()
                     }
@@ -2059,6 +2086,14 @@ impl Scene {
             assert!(
                 set.measurements().contains(&quantile.measurement()),
                 "a grouping bins a measurement of its object set"
+            );
+        }
+        if let Grouping::Category { column } = &grouping {
+            assert!(
+                set.external_columns()
+                    .iter()
+                    .any(|held| held.key() == column && held.is_categorical()),
+                "a grouping bins a categorical external column of its object set"
             );
         }
         self.objects.set_grouping(id, grouping)

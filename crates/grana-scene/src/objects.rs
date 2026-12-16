@@ -1576,6 +1576,23 @@ impl Objects {
                         .collect(),
                 ))
             }
+            ObjectColor::External(index) => {
+                let Some(column) = set.external_columns().get(index as usize) else {
+                    return Ok(None);
+                };
+                let Some(_) = column.categories() else {
+                    return Ok(None);
+                };
+                Ok(Some(
+                    (0..frame.object_count())
+                        .map(|object| {
+                            column
+                                .code(frame.objects().id(object))
+                                .map_or(f32::NAN, |code| code as f32)
+                        })
+                        .collect(),
+                ))
+            }
         }
     }
 
@@ -1695,6 +1712,12 @@ impl Objects {
                     "a child field colors the objects of its parent set"
                 );
             }
+            Some(ObjectColor::External(index)) => assert!(
+                set.external_columns()
+                    .get(index as usize)
+                    .is_some_and(|column| column.is_categorical()),
+                "an external color names a categorical external column of its set"
+            ),
         }
     }
 
@@ -1809,6 +1832,7 @@ impl Objects {
                 };
                 Ok(extent_of(&child.values(&parents.objects(), field)))
             }
+            ObjectColor::External(_) => Ok(None),
             ObjectColor::Coloc { .. } | ObjectColor::Score => {
                 let Some(values) = self.metric_values(id, metric, time)? else {
                     return Ok(None);

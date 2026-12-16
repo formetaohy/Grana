@@ -26,6 +26,7 @@ pub enum ObjectColor {
         metric: ColocMetric,
     },
     Score,
+    External(u32),
 }
 
 impl ObjectColor {
@@ -35,8 +36,12 @@ impl ObjectColor {
             Self::Measurement(measurement) => measurement.unit(),
             Self::Relation { field, .. } => field.unit(),
             Self::Child { field, .. } => field.unit(),
-            Self::Coloc { .. } | Self::Score => Unit::Count,
+            Self::Coloc { .. } | Self::Score | Self::External(_) => Unit::Count,
         }
+    }
+
+    pub fn categorical(self) -> bool {
+        matches!(self, Self::Identity | Self::External(_))
     }
 
     pub fn decimals(self) -> u8 {
@@ -47,6 +52,7 @@ impl ObjectColor {
             Self::Child { field, .. } => field.decimals(),
             Self::Coloc { .. } => 3,
             Self::Score => 3,
+            Self::External(_) => 0,
         }
     }
 
@@ -56,7 +62,8 @@ impl ObjectColor {
             | Self::Measurement(_)
             | Self::Child { .. }
             | Self::Coloc { .. }
-            | Self::Score => None,
+            | Self::Score
+            | Self::External(_) => None,
             Self::Relation { target, shift, .. } => Some((target, shift)),
         }
     }
@@ -85,6 +92,9 @@ impl ObjectColor {
                 panic!("an object colocalization is read from the colocalization of its set")
             }
             Self::Score => panic!("a classifier score is read from the classifier of its set"),
+            Self::External(_) => {
+                panic!("an external column color is read from the external columns of its set")
+            }
         }
     }
 
@@ -94,7 +104,7 @@ impl ObjectColor {
         relation: Option<&RelationFrame>,
         step: f32,
     ) -> Option<Extent> {
-        if matches!(self, Self::Score | Self::Coloc { .. }) {
+        if matches!(self, Self::Score | Self::Coloc { .. } | Self::External(_)) {
             return None;
         }
         let objects = frame.objects();
