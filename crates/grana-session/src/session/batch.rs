@@ -196,7 +196,7 @@ impl Session {
             self.batch_message = Some(Notice::BatchReviewBeforeCorrection);
             return;
         };
-        if self.fingerprint != Some(fingerprint) || self.scene.is_none() {
+        if self.fingerprint != Some(fingerprint) || self.document.scene.is_none() {
             self.batch_message = Some(Notice::BatchReviewedLeft);
             return;
         }
@@ -252,7 +252,7 @@ impl Session {
         self.batch_review
             .as_ref()
             .is_some_and(|(_, _, _, fingerprint)| {
-                self.scene.is_some() && self.fingerprint == Some(*fingerprint)
+                self.document.scene.is_some() && self.fingerprint == Some(*fingerprint)
             })
     }
 

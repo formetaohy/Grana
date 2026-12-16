@@ -128,7 +128,7 @@ pub(super) enum SurfaceEditRequest {
 
 impl Session {
     pub fn delete_selected(&mut self) -> bool {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return false;
         };
         let Some(selection) = scene.selection() else {
@@ -147,7 +147,7 @@ impl Session {
     }
 
     pub fn hide_selected(&mut self) -> bool {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return false;
         };
         let Some(selection) = scene.selection() else {
@@ -196,7 +196,7 @@ impl Session {
             }
         };
         let deleted = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return false;
             };
             match scene.delete_objects(set, &deletions) {
@@ -226,32 +226,41 @@ impl Session {
         &self,
         scope: bool,
     ) -> Result<(ObjectSetId, Vec<Vec<bool>>), Fault> {
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
-        let set = self.measure.set().ok_or(Fault::FilterObjectSet)?;
-        if self.measure.filters().is_empty() && self.measure.lasso().is_none() {
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let set = self.document.measure.set().ok_or(Fault::FilterObjectSet)?;
+        if self.document.measure.filters().is_empty() && self.document.measure.lasso().is_none() {
             return Err(Fault::FilterInputNeeded);
         }
-        if self.measure.group() == Group::Timepoint {
+        if self.document.measure.group() == Group::Timepoint {
             return Err(Fault::FilterTimepoint);
         }
         if self.busy(set) {
             return Err(Fault::ObjectSetBusy);
         }
-        let table = self.measure.table().ok_or(Fault::MeasurementTableMissing)?;
+        let table = self
+            .document
+            .measure
+            .table()
+            .ok_or(Fault::MeasurementTableMissing)?;
         let object = scene.objects.get(set).ok_or(Fault::ObjectSetMissing)?;
         let mut keep = (0..scene.frame_count())
             .map(|time| vec![false; object.object_count(time)])
             .collect::<Vec<_>>();
         let rows = if scope {
-            self.measure
+            self.document
+                .measure
                 .current_rows()
                 .ok_or(Fault::MeasurementTableMissing)?
                 .rows()
                 .to_vec()
         } else {
-            table.matching(self.measure.filters(), self.measure.lasso(), None)
+            table.matching(
+                self.document.measure.filters(),
+                self.document.measure.lasso(),
+                None,
+            )
         };
-        match self.measure.group() {
+        match self.document.measure.group() {
             Group::Object => {
                 for row in rows {
                     let observation = table.observation(row as usize);
@@ -310,9 +319,12 @@ impl Session {
 
     pub(super) fn filtered_deletions(&self) -> Result<Deletions, Fault> {
         let (set, keep) = self.filtered_keeps(true)?;
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
-        let current = self.measure.scope() == Scope::Current
-            && !matches!(self.measure.group(), Group::Track | Group::Molecule);
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let current = self.document.measure.scope() == Scope::Current
+            && !matches!(
+                self.document.measure.group(),
+                Group::Track | Group::Molecule
+            );
         let mut deletions = Vec::new();
         for (time, mask) in keep.iter().enumerate() {
             if current && time != scene.time() as usize {
@@ -344,7 +356,7 @@ impl Session {
             self.notices.say(Message::error(Notice::AnalysisBusy));
             return false;
         }
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return false;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -414,7 +426,7 @@ impl Session {
             }
         };
         let derived = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return false;
             };
             let derived = match scene.filter_object(source, "filtered", criteria) {
@@ -446,15 +458,19 @@ impl Session {
         self.defer_relations(derived);
         self.resume_relations(derived);
         self.start_tracks(derived);
-        if let Some(scene) = self.scene.as_ref() {
-            self.measure.select(derived, scene);
+        if let Some(scene) = self.document.scene.as_ref() {
+            self.document.measure.select(derived, scene);
         }
         true
     }
 
     fn filtered_criteria(&self) -> Result<Criteria, Fault> {
-        let table = self.measure.table().ok_or(Fault::MeasurementTableMissing)?;
-        let group = self.measure.group();
+        let table = self
+            .document
+            .measure
+            .table()
+            .ok_or(Fault::MeasurementTableMissing)?;
+        let group = self.document.measure.group();
         if group == Group::Timepoint {
             return Err(Fault::FilterTimepoint);
         }
@@ -466,6 +482,7 @@ impl Session {
                 .ok_or(Fault::FilterColumnIndex)
         };
         let filters = self
+            .document
             .measure
             .filters()
             .iter()
@@ -477,7 +494,7 @@ impl Session {
                 ))
             })
             .collect::<Result<Vec<_>, Fault>>()?;
-        let lasso = match self.measure.lasso() {
+        let lasso = match self.document.measure.lasso() {
             Some(lasso) => Some(
                 LassoPath::new(&key(lasso.x())?, &key(lasso.y())?, lasso.points().to_vec())
                     .ok_or(Fault::LassoPolygon)?,
@@ -488,7 +505,7 @@ impl Session {
     }
 
     pub(super) fn reload_filtered(&mut self, set: ObjectSetId) -> Result<(), Fault> {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return Err(Fault::DatasetNotOpen);
         };
         if !scene.refresh_filtered(set)? {
@@ -505,7 +522,7 @@ impl Session {
         params: &[f32],
     ) -> Result<Vec<grana_plugin_api::SpotData>, Fault> {
         let spots = {
-            let Some(scene) = self.scene.as_ref() else {
+            let Some(scene) = self.document.scene.as_ref() else {
                 return Err(Fault::DatasetNotOpen);
             };
             scene.transform_spots(source)?
@@ -525,7 +542,7 @@ impl Session {
         params: &[f32],
     ) -> Result<(), Fault> {
         let moved = self.moved_spots(source, pinned, params)?;
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return Err(Fault::DatasetNotOpen);
         };
         scene.apply_transform(set, &moved)?;
@@ -557,7 +574,7 @@ impl Session {
             }
         };
         let derived = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return;
             };
             match scene.transformed_object(set, "transformed", pinned.clone(), params) {
@@ -577,7 +594,7 @@ impl Session {
             }
         };
         let applied = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return;
             };
             scene
@@ -592,7 +609,7 @@ impl Session {
             )));
             return;
         }
-        if let Some(scene) = self.scene.as_mut() {
+        if let Some(scene) = self.document.scene.as_mut() {
             scene.clear_tracks(derived);
         }
         self.defer_relations(derived);
@@ -610,7 +627,7 @@ impl Session {
         set: ObjectSetId,
         source: ObjectSetId,
     ) -> Result<(), Fault> {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return Err(Fault::DatasetNotOpen);
         };
         let mut frames = Vec::new();
@@ -631,30 +648,34 @@ impl Session {
     }
 
     pub(super) fn merge_sets(&mut self, set: ObjectSetId, part: ObjectSetId) -> Result<(), Fault> {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return Err(Fault::DatasetNotOpen);
         };
         scene.merge_objects(part, set)?;
-        if self.measure.set() == Some(part)
-            && let Some(scene) = self.scene.as_ref()
+        if self.document.measure.set() == Some(part)
+            && let Some(scene) = self.document.scene.as_ref()
         {
-            self.measure.select(set, scene);
+            self.document.measure.select(set, scene);
         }
         Ok(())
     }
 
     pub(super) fn refresh_dependents(&mut self, root: ObjectSetId) {
-        let dependents = match self.scene.as_ref() {
+        let dependents = match self.document.scene.as_ref() {
             Some(scene) => scene.dependents(root),
             None => return,
         };
         for set in dependents {
             match self.refresh_kind(set) {
                 Some(Refresh::Filter) => {
-                    let refreshed = self.scene.as_mut().map(|scene| scene.refresh_filtered(set));
+                    let refreshed = self
+                        .document
+                        .scene
+                        .as_mut()
+                        .map(|scene| scene.refresh_filtered(set));
                     match refreshed {
                         Some(Ok(true)) => {
-                            if let Some(scene) = self.scene.as_mut() {
+                            if let Some(scene) = self.document.scene.as_mut() {
                                 scene.clear_tracks(set);
                             }
                             self.defer_relations(set);
@@ -674,7 +695,7 @@ impl Session {
                     }
                 }
                 Some(Refresh::Transform) => {
-                    let transformed = self.scene.as_ref().and_then(|scene| {
+                    let transformed = self.document.scene.as_ref().and_then(|scene| {
                         scene.objects.get(set).and_then(|object| {
                             object
                                 .provenance()
@@ -689,7 +710,7 @@ impl Session {
                     };
                     match self.transform_frames(set, source, &pinned, &params) {
                         Ok(()) => {
-                            if let Some(scene) = self.scene.as_mut() {
+                            if let Some(scene) = self.document.scene.as_mut() {
                                 scene.clear_tracks(set);
                             }
                             self.defer_relations(set);
@@ -719,7 +740,7 @@ impl Session {
     }
 
     fn refresh_kind(&self, set: ObjectSetId) -> Option<Refresh> {
-        let object = self.scene.as_ref()?.objects.get(set)?;
+        let object = self.document.scene.as_ref()?.objects.get(set)?;
         Some(match object.provenance() {
             grana_scene::Provenance::Filtered { .. } => Refresh::Filter,
             grana_scene::Provenance::Transformed { .. } => Refresh::Transform,
@@ -792,7 +813,7 @@ impl Session {
     }
 
     fn start_edit(&self, queued: &Queued) -> Result<EditTask, Fault> {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return Err(Fault::EditSceneLeft);
         };
         let Some(object) = scene.objects.get(queued.set) else {
@@ -863,7 +884,7 @@ impl Session {
             }
         };
         let mut install_failure = None;
-        let installed = self.scene.as_mut().is_some_and(|scene| {
+        let installed = self.document.scene.as_mut().is_some_and(|scene| {
             if scene.objects.get(queued.set).is_none() {
                 return false;
             }
@@ -899,8 +920,8 @@ impl Session {
                 if let Some(source) = self.object_mut(source) {
                     source.set_visible(false);
                 }
-                if let Some(scene) = self.scene.as_ref() {
-                    self.measure.select(queued.set, scene);
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.measure.select(queued.set, scene);
                 }
                 let painted = self.edit_strokes(queued.set);
                 self.notices
@@ -910,11 +931,11 @@ impl Session {
                 if let Some(source) = self.object_mut(source) {
                     source.set_visible(false);
                 }
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.select(None);
                 }
-                if let Some(scene) = self.scene.as_ref() {
-                    self.measure.select(queued.set, scene);
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.measure.select(queued.set, scene);
                 }
                 let edited = self.edit_frames(queued.set);
                 self.notices
@@ -939,12 +960,12 @@ impl Session {
             Rollback::Keep => {}
             Rollback::Remove => self.remove_object(queued.set),
             Rollback::Mask(strokes) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.replan_masked(queued.set, strokes.clone());
                 }
             }
             Rollback::Surface(edits) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.replan_object(queued.set, edits.clone());
                 }
             }
@@ -958,14 +979,16 @@ impl Session {
     }
 
     fn edit_strokes(&self, set: ObjectSetId) -> usize {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
             .map_or(0, |object| object.provenance().strokes().len())
     }
 
     fn edit_frames(&self, set: ObjectSetId) -> usize {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
             .map_or(0, |object| {
@@ -1018,7 +1041,7 @@ impl Session {
         let target = match target {
             Some(target) => target,
             None => {
-                let outcome = match self.scene.as_mut() {
+                let outcome = match self.document.scene.as_mut() {
                     Some(scene) => scene.masked_object(request.set, "masked", vec![stroke.clone()]),
                     None => Ok(None),
                 };
@@ -1040,6 +1063,7 @@ impl Session {
         };
         if !created {
             previous = self
+                .document
                 .scene
                 .as_ref()
                 .and_then(|scene| scene.objects.get(target))
@@ -1048,6 +1072,7 @@ impl Session {
             let mut strokes = previous.clone();
             strokes.push(stroke);
             let replanned = self
+                .document
                 .scene
                 .as_mut()
                 .is_some_and(|scene| scene.replan_masked(target, strokes));
@@ -1073,7 +1098,7 @@ impl Session {
     }
 
     fn target(&self, set: ObjectSetId) -> Result<Option<ObjectSetId>, Fault> {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return Ok(None);
         };
         let Some(object) = scene.objects.get(set) else {
@@ -1107,6 +1132,7 @@ impl Session {
 
     pub(super) fn clear_mask(&mut self, set: ObjectSetId) -> bool {
         let source = self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
@@ -1140,7 +1166,7 @@ impl Session {
             return false;
         }
         let plan = {
-            let Some(scene) = self.scene.as_ref() else {
+            let Some(scene) = self.document.scene.as_ref() else {
                 return false;
             };
             let Some(object) = scene.objects.get(set) else {
@@ -1161,6 +1187,7 @@ impl Session {
         let mut created = false;
         let mut previous = None;
         let (source, target) = match self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
@@ -1174,6 +1201,7 @@ impl Session {
                 let held = edits.clone();
                 edits.extend(plan);
                 let replanned = self
+                    .document
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.replan_object(set, edits));
@@ -1186,7 +1214,7 @@ impl Session {
                 (source, set)
             }
             None => {
-                let outcome = match self.scene.as_mut() {
+                let outcome = match self.document.scene.as_mut() {
                     Some(scene) => scene.edited_object(set, "edited", plan),
                     None => Ok(None),
                 };
@@ -1225,16 +1253,16 @@ impl Session {
             self.notices.say(Message::error(Notice::AnalysisBusy));
             return false;
         }
-        let merged = match self.scene.as_mut() {
+        let merged = match self.document.scene.as_mut() {
             Some(scene) => scene.merge_objects(source, target),
             None => return false,
         };
         match merged {
             Ok(()) => {
-                if self.measure.set() == Some(source)
-                    && let Some(scene) = self.scene.as_ref()
+                if self.document.measure.set() == Some(source)
+                    && let Some(scene) = self.document.scene.as_ref()
                 {
-                    self.measure.select(target, scene);
+                    self.document.measure.select(target, scene);
                 }
                 self.defer_relations(target);
                 self.resume_relations(target);
@@ -1269,13 +1297,13 @@ impl Session {
             self.recut = None;
         }
         self.clear_relations(set);
-        let masked = self.scene.as_ref().is_some_and(|scene| {
+        let masked = self.document.scene.as_ref().is_some_and(|scene| {
             scene
                 .derived()
                 .iter()
                 .any(|entry| entry.spec().mask() == Some(set))
         });
-        if let Some(scene) = self.scene.as_mut() {
+        if let Some(scene) = self.document.scene.as_mut() {
             scene.remove_object(set);
         }
         if masked {
@@ -1538,7 +1566,7 @@ mod tests {
         let digest = grana_plugin_api::Digest::of(grana_plugin_reference::reference_wasm());
         let pinned = grana_plugin_api::Pinned::new("reference", digest);
         let mut session = Session::new();
-        session.scene = Some(scene);
+        session.document.scene = Some(scene);
         session.apply_plugin_transform(source, pinned, vec![1.0, 0.0, 0.0, 1.5, 2.0]);
         let scene = session.scene().expect("the scene is open");
         let transformed = scene

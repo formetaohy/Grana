@@ -218,7 +218,7 @@ impl Session {
     }
 
     fn prepare_localizations(&self, set: ObjectSetId) -> Result<Prepared, Fault> {
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let plan = grana_pipeline::run::render_plan(scene, set)?;
         Ok((
             plan.revision,
@@ -245,7 +245,7 @@ impl Session {
         if self.loading.is_some() {
             return Err(Fault::DatasetStillOpening);
         }
-        if self.scene.is_none() {
+        if self.document.scene.is_none() {
             return Err(Fault::DatasetBeforeAnalysis);
         }
         let (revision, clusters, filter, window, grouped) = self.prepare_clusters(set)?;
@@ -258,7 +258,7 @@ impl Session {
     }
 
     fn prepare_clusters(&self, set: ObjectSetId) -> Result<PreparedClusters, Fault> {
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let plan = grana_pipeline::run::cluster_plan(scene, set)?;
         Ok((
             plan.revision,
@@ -270,7 +270,7 @@ impl Session {
     }
 
     pub(super) fn install_clusters(&mut self, set: ObjectSetId, clusters: &Clusters) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         match scene.install_molecules(set, clusters.groups(), clusters.times()) {
@@ -302,6 +302,7 @@ impl Session {
             return;
         }
         let name = self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
@@ -365,7 +366,7 @@ impl Session {
         if self.tasks.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let rendered = self.localization.rendered();
         if rendered < 2 {
             return Err(Fault::SuperresComposeTwo);
@@ -411,7 +412,7 @@ impl Session {
             return Err(Fault::ExportAlreadyRunning);
         }
         let (window, spec, pixel, calibration, name, selected) = {
-            let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+            let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
             let object = scene
                 .objects
                 .get(set)
@@ -455,6 +456,7 @@ impl Session {
 
     pub(super) fn estimate_clusters(&mut self, set: ObjectSetId) {
         let suggested = self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| self.localization.current(scene, set))
@@ -464,7 +466,7 @@ impl Session {
                 .say(Message::error(Notice::RenderSuperResolutionImageCurrent));
             return;
         };
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {

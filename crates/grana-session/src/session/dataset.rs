@@ -129,14 +129,14 @@ impl super::Session {
             ));
             return;
         }
-        if let Some(scene) = self.scene.as_mut() {
+        if let Some(scene) = self.document.scene.as_mut() {
             scene.sync_masks();
         }
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
             self.notices.say(crate::Message::error(Notice::NoDataset));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let interval = scene.dataset.frame_interval();

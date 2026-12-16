@@ -16,7 +16,12 @@ grana-store = { workspace = true }
 grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 grana-warp = { workspace = true }
+arrow-array = { workspace = true }
+arrow-buffer = { workspace = true }
+arrow-schema = { workspace = true }
 blosc-src = { workspace = true }
+bytes = { workspace = true }
+parquet = { workspace = true }
 bytemuck = { workspace = true }
 half = { workspace = true }
 fax = { workspace = true }

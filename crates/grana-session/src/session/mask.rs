@@ -18,7 +18,7 @@ impl Session {
         else {
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let render = Channels::render(Arc::clone(&image), scene);
@@ -35,7 +35,7 @@ impl Session {
             return;
         }
         let name = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return;
             };
             let channel = if scene.selected < scene.base_channels() {
@@ -74,7 +74,7 @@ impl Session {
             return false;
         };
         let (fundus, name) = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return false;
             };
             if source >= scene.base_channels() {
@@ -111,7 +111,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
@@ -128,7 +128,7 @@ impl Session {
         let tint = info.tint();
         let intensity = info.intensity();
         let source_name = info.name().to_string();
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let subject = name.clone();
@@ -152,7 +152,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
@@ -165,7 +165,7 @@ impl Session {
         let source_name = info.name().to_string();
         let max = info.intensity().max().max(0.0);
         let intensity = Intensity::new(0.0, if max > 0.0 { max } else { 1.0 });
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let subject = name.clone();
@@ -196,7 +196,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(info) = scene.dataset.channels().get(source) else {
@@ -218,7 +218,7 @@ impl Session {
             Intensity::new(0.0, 1.0)
         };
         let source_name = info.name().to_string();
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let subject = name.clone();
@@ -258,7 +258,7 @@ impl Session {
             return;
         };
         let (up, down, name) = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return;
             };
             let (Some(up), Some(down)) = (
@@ -301,7 +301,7 @@ impl Session {
             return;
         };
         let prepared = (|| {
-            let scene = self.scene.as_ref()?;
+            let scene = self.document.scene.as_ref()?;
             let operands = arithmetic_operands(scene.dataset.channels(), &terms, offset)?;
             let name = scene.unique_channel_name(&arithmetic_name(&operands));
             let tints = operands
@@ -343,7 +343,7 @@ impl Session {
                 .say(Message::error(Notice::OpenDatasetUnmixingChannels));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             self.notices
                 .say(Message::error(Notice::OpenDatasetUnmixingChannels));
             return;
@@ -394,7 +394,7 @@ impl Session {
             return;
         };
         let valid = (|| {
-            let scene = self.scene.as_ref()?;
+            let scene = self.document.scene.as_ref()?;
             let index = channel.checked_sub(scene.base_channels())?;
             scene.derived().get(index)?.spec().operation().linear()?;
             if terms.is_empty() || grana_scene::linear_is_identity(&terms, offset) {
@@ -436,7 +436,7 @@ impl Session {
             return;
         }
         let prepared = (|| {
-            let scene = self.scene.as_ref()?;
+            let scene = self.document.scene.as_ref()?;
             let held = presence_channels(scene.dataset.channels(), &operands)?;
             let name = scene.unique_channel_name(&boolean_name(operator, &held));
             let tints = held
@@ -450,7 +450,7 @@ impl Session {
                 .say(Message::error(Notice::BooleanChannelCombinesTwoPresence));
             return;
         };
-        let outcome = match self.scene.as_mut() {
+        let outcome = match self.document.scene.as_mut() {
             Some(scene) => {
                 scene.add_derived(DerivedSpec::boolean(operator, operands, name.clone(), tint))
             }
@@ -481,7 +481,7 @@ impl Session {
             return;
         }
         let valid = (|| {
-            let scene = self.scene.as_ref()?;
+            let scene = self.document.scene.as_ref()?;
             let index = channel.checked_sub(scene.base_channels())?;
             scene.derived().get(index)?.spec().operation().boolean()?;
             if operands.iter().any(|operand| *operand >= channel) {
@@ -495,7 +495,7 @@ impl Session {
                 .say(Message::error(Notice::BooleanChannelCombinesTwoEarlier));
             return;
         }
-        let outcome = self.scene.as_mut().map(|scene| {
+        let outcome = self.document.scene.as_mut().map(|scene| {
             scene.set_operation(
                 channel,
                 Operation::Boolean(BooleanSpec::new(operator, operands)),
@@ -525,6 +525,7 @@ impl Session {
             return;
         };
         if self
+            .document
             .scene
             .as_ref()
             .is_some_and(|scene| source >= scene.base_channels())
@@ -535,7 +536,7 @@ impl Session {
             return;
         }
         let prepared = (|| {
-            let scene = self.scene.as_ref()?;
+            let scene = self.document.scene.as_ref()?;
             let info = scene.dataset.channels().get(source)?;
             if info.intensity().span() <= 0.0 {
                 return None;
@@ -574,7 +575,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let outcome = match self.scene.as_mut() {
+        let outcome = match self.document.scene.as_mut() {
             Some(scene) => scene.set_smooth(channel, sigma),
             None => return,
         };
@@ -595,7 +596,7 @@ impl Session {
             return;
         }
         let pinned = (|| {
-            let scene = self.scene.as_ref()?;
+            let scene = self.document.scene.as_ref()?;
             let index = channel.checked_sub(scene.base_channels())?;
             scene
                 .derived()
@@ -632,7 +633,7 @@ impl Session {
                 return;
             }
         };
-        let outcome = match self.scene.as_mut() {
+        let outcome = match self.document.scene.as_mut() {
             Some(scene) => scene.set_plugin_params(channel, resolved),
             None => return,
         };
@@ -652,7 +653,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let outcome = match self.scene.as_mut() {
+        let outcome = match self.document.scene.as_mut() {
             Some(scene) => scene.set_background(channel, radius),
             None => return,
         };
@@ -672,7 +673,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let Some(numerator) = self.scene.as_ref().and_then(|scene| {
+        let Some(numerator) = self.document.scene.as_ref().and_then(|scene| {
             scene
                 .derived()
                 .get(channel.checked_sub(scene.base_channels())?)
@@ -706,7 +707,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
-        let outcome = match self.scene.as_mut() {
+        let outcome = match self.document.scene.as_mut() {
             Some(scene) => scene.set_restore(channel, psf, iterations),
             None => return,
         };
@@ -722,7 +723,7 @@ impl Session {
     }
 
     pub(super) fn sync_channels(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         if self
@@ -735,7 +736,7 @@ impl Session {
     }
 
     pub(super) fn relayout_channels(&mut self) {
-        self.mask_stamps.clear();
+        self.document.mask_stamps.clear();
         self.mask_extents.clear();
         self.install_channels();
         self.reload_streamed();
@@ -748,7 +749,7 @@ impl Session {
             return;
         }
         let removed = {
-            let Some(scene) = self.scene.as_mut() else {
+            let Some(scene) = self.document.scene.as_mut() else {
                 return;
             };
             match scene.remove_derived(channel) {
@@ -769,15 +770,15 @@ impl Session {
     }
 
     pub(super) fn refresh_masks(&mut self) -> bool {
-        let Some(scene) = self.scene.as_mut() else {
-            self.mask_stamps.clear();
+        let Some(scene) = self.document.scene.as_mut() else {
+            self.document.mask_stamps.clear();
             self.mask_extents.clear();
             return false;
         };
         scene.sync_masks();
         let stamps = scene.mask_stamps();
-        if stamps.len() != self.mask_stamps.len() {
-            self.mask_stamps = stamps;
+        if stamps.len() != self.document.mask_stamps.len() {
+            self.document.mask_stamps = stamps;
             match scene.mask_extents(scene.time()) {
                 Ok(extents) => self.mask_extents = extents,
                 Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
@@ -785,7 +786,7 @@ impl Session {
             return false;
         }
         let mut changed = ChannelSet::NONE;
-        for (index, (held, stamp)) in self.mask_stamps.iter().zip(&stamps).enumerate() {
+        for (index, (held, stamp)) in self.document.mask_stamps.iter().zip(&stamps).enumerate() {
             if held != stamp {
                 changed = changed.with(scene.base_channels() + index);
             }
@@ -793,7 +794,7 @@ impl Session {
         if changed.is_empty() {
             return false;
         }
-        self.mask_stamps = stamps;
+        self.document.mask_stamps = stamps;
         let time = scene.time();
         let extents = match scene.mask_extents(time) {
             Ok(extents) => extents,
@@ -853,7 +854,7 @@ impl Session {
     }
 
     fn install_unmixed(&mut self, rows: Vec<UnmixedChannel>, intensities: Vec<Intensity>) -> bool {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return false;
         };
         assert_eq!(
@@ -919,7 +920,7 @@ impl Session {
                 iterations,
                 ..
             } => {
-                let Some(scene) = self.scene.as_mut() else {
+                let Some(scene) = self.document.scene.as_mut() else {
                     return true;
                 };
                 let fundus = scene
@@ -956,7 +957,7 @@ impl Session {
                 tint,
                 ..
             } => {
-                let Some(scene) = self.scene.as_mut() else {
+                let Some(scene) = self.document.scene.as_mut() else {
                     return true;
                 };
                 let names = (
@@ -1000,7 +1001,7 @@ impl Session {
             PendingChannel::AddBleach {
                 source, name, tint, ..
             } => {
-                let Some(scene) = self.scene.as_mut() else {
+                let Some(scene) = self.document.scene.as_mut() else {
                     return true;
                 };
                 let fundus = scene
@@ -1034,7 +1035,7 @@ impl Session {
                 denominator,
                 ..
             } => {
-                let source = self.scene.as_ref().and_then(|scene| {
+                let source = self.document.scene.as_ref().and_then(|scene| {
                     channel
                         .checked_sub(scene.base_channels())
                         .and_then(|index| scene.derived().get(index))
@@ -1046,6 +1047,7 @@ impl Session {
                     return true;
                 }
                 let outcome = self
+                    .document
                     .scene
                     .as_mut()
                     .map(|scene| scene.set_ratio(channel, denominator, intensity));
@@ -1067,7 +1069,7 @@ impl Session {
                 tint,
                 ..
             } => {
-                let Some(scene) = self.scene.as_mut() else {
+                let Some(scene) = self.document.scene.as_mut() else {
                     return true;
                 };
                 match scene.add_derived(DerivedSpec::linear(
@@ -1095,7 +1097,7 @@ impl Session {
                 offset,
                 ..
             } => {
-                let held = self.scene.as_ref().is_some_and(|scene| {
+                let held = self.document.scene.as_ref().is_some_and(|scene| {
                     channel
                         .checked_sub(scene.base_channels())
                         .and_then(|index| scene.derived().get(index))
@@ -1109,7 +1111,7 @@ impl Session {
                         .say(Message::error(Notice::LinearChannelChangedWhileCalibrating));
                     return true;
                 }
-                let outcome = self.scene.as_mut().map(|scene| {
+                let outcome = self.document.scene.as_mut().map(|scene| {
                     scene.set_operation(
                         channel,
                         Operation::Linear(grana_scene::LinearSpec::new(terms, offset)),
@@ -1600,7 +1602,7 @@ mod tests {
         crate::test_ledger();
         install_reference_runtime();
         let mut session = Session::new();
-        session.scene = Some(scene(&["chan"]));
+        session.document.scene = Some(scene(&["chan"]));
         let pinned = grana_plugin_api::Pinned::new(
             "reference",
             grana_plugin_api::Digest::of(grana_plugin_reference::reference_wasm()),
@@ -1669,7 +1671,7 @@ mod tests {
     fn a_plugin_channel_derives_from_the_named_source() {
         crate::test_ledger();
         let mut session = Session::new();
-        session.scene = Some(scene(&["chan"]));
+        session.document.scene = Some(scene(&["chan"]));
         let pinned = grana_plugin_api::Pinned::new(
             "reference",
             grana_plugin_api::Digest::of(b"the reference module"),

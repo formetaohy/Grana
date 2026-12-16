@@ -1,7 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Once};
 
-use grana_image::{Image, Source};
+use arrow_array::{ArrayRef, BinaryArray, Float32Array, Float64Array, RecordBatch, StringArray};
+use arrow_schema::{Field, Schema};
+use grana_image::{Image, ShapeRef, Source};
+use parquet::arrow::ArrowWriter;
+use parquet::file::metadata::KeyValue;
+use parquet::file::properties::WriterProperties;
 use serde_json::{Map, Value, json};
 use zarrs::array::data_type::{float32, int64, string, uint8, uint16};
 use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
@@ -127,9 +132,130 @@ fn write_fixture(root: &Path) {
         &[1u16; 16],
     );
     group(&store, "/shapes", json!({}));
-    group(&store, "/shapes/cells", json!({}));
+    group(
+        &store,
+        "/shapes/cells",
+        json!({
+            "encoding-type": "ngff:shapes",
+            "axes": ["x", "y"],
+            "coordinateTransformations": [
+                { "type": "translation", "translation": [0.25, 0.5] },
+            ],
+        }),
+    );
+    let circles = [point_wkb(0.5, 0.75), point_wkb(1.0, 1.0)];
+    write_parquet(
+        &root.join("shapes/cells/shapes.parquet"),
+        vec![
+            (
+                "geometry",
+                Arc::new(BinaryArray::from(vec![
+                    circles[0].as_slice(),
+                    circles[1].as_slice(),
+                ])) as ArrayRef,
+            ),
+            (
+                "radius",
+                Arc::new(Float64Array::from(vec![0.5, 1.0])) as ArrayRef,
+            ),
+            (
+                "score",
+                Arc::new(Float32Array::from(vec![10.0, 20.0])) as ArrayRef,
+            ),
+        ],
+        vec![(
+            "geo".to_string(),
+            json!({
+                "version": "1.0.0",
+                "primary_column": "geometry",
+                "columns": { "geometry": { "encoding": "WKB", "geometry_types": ["Point"] } },
+            })
+            .to_string(),
+        )],
+    );
+    group(
+        &store,
+        "/shapes/regions",
+        json!({
+            "encoding-type": "ngff:shapes",
+            "axes": ["x", "y"],
+            "coordinateTransformations": [
+                { "type": "scale", "scale": [1.0, 1.0] },
+            ],
+        }),
+    );
+    let regions = [polygon_wkb(&[
+        (0.0, 0.0),
+        (2.0, 0.0),
+        (2.0, 2.0),
+        (0.0, 2.0),
+    ])];
+    write_parquet(
+        &root.join("shapes/regions/shapes.parquet"),
+        vec![(
+            "geometry",
+            Arc::new(BinaryArray::from(vec![regions[0].as_slice()])) as ArrayRef,
+        )],
+        vec![(
+            "geo".to_string(),
+            json!({
+                "version": "1.0.0",
+                "primary_column": "geometry",
+                "columns": { "geometry": { "encoding": "WKB", "geometry_types": ["Polygon"] } },
+            })
+            .to_string(),
+        )],
+    );
     group(&store, "/points", json!({}));
-    group(&store, "/points/centroids", json!({}));
+    group(
+        &store,
+        "/points/centroids",
+        json!({
+            "encoding-type": "ngff:points",
+            "axes": ["x", "y"],
+            "coordinateTransformations": [
+                { "type": "translation", "translation": [0.25, 0.5] },
+            ],
+            "spatialdata_attrs": { "version": "0.2", "feature_key": "gene" },
+        }),
+    );
+    std::fs::create_dir_all(root.join("points/centroids/points.parquet"))
+        .expect("the points parquet directory creates");
+    write_parquet(
+        &root.join("points/centroids/points.parquet/part.0.parquet"),
+        vec![
+            (
+                "x",
+                Arc::new(Float64Array::from(vec![1.0, 2.0])) as ArrayRef,
+            ),
+            (
+                "y",
+                Arc::new(Float64Array::from(vec![3.0, 4.0])) as ArrayRef,
+            ),
+            (
+                "gene",
+                Arc::new(StringArray::from(vec!["Actb", "Gapdh"])) as ArrayRef,
+            ),
+            (
+                "score",
+                Arc::new(Float32Array::from(vec![1.5, 2.5])) as ArrayRef,
+            ),
+        ],
+        Vec::new(),
+    );
+    write_parquet(
+        &root.join("points/centroids/points.parquet/part.1.parquet"),
+        vec![
+            ("x", Arc::new(Float64Array::from(vec![3.0])) as ArrayRef),
+            ("y", Arc::new(Float64Array::from(vec![5.0])) as ArrayRef),
+            (
+                "gene",
+                Arc::new(StringArray::from(vec!["Actb"])) as ArrayRef,
+            ),
+            ("score", Arc::new(Float32Array::from(vec![3.5])) as ArrayRef),
+        ],
+        Vec::new(),
+    );
     group(&store, "/tables", json!({}));
     group(
         &store,
@@ -196,6 +322,54 @@ fn write_fixture(root: &Path) {
     );
 }
 
+fn write_parquet(path: &Path, columns: Vec<(&str, ArrayRef)>, metadata: Vec<(String, String)>) {
+    std::fs::create_dir_all(path.parent().expect("the parquet file has a parent"))
+        .expect("the parquet directory creates");
+    let fields = columns
+        .iter()
+        .map(|(name, values)| Field::new(*name, values.data_type().clone(), true))
+        .collect::<Vec<_>>();
+    let schema = Arc::new(Schema::new(fields));
+    let mut properties = WriterProperties::builder();
+    if !metadata.is_empty() {
+        properties = properties.set_key_value_metadata(Some(
+            metadata
+                .into_iter()
+                .map(|(key, value)| KeyValue::new(key, value))
+                .collect(),
+        ));
+    }
+    let file = std::fs::File::create(path).expect("the parquet file creates");
+    let mut writer = ArrowWriter::try_new(file, schema.clone(), Some(properties.build()))
+        .expect("the parquet writer starts");
+    let arrays = columns.into_iter().map(|(_, values)| values).collect();
+    let batch = RecordBatch::try_new(schema, arrays).expect("the batch builds");
+    writer.write(&batch).expect("the batch writes");
+    writer.close().expect("the parquet file closes");
+}
+
+fn point_wkb(x: f64, y: f64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.push(1);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&x.to_le_bytes());
+    bytes.extend_from_slice(&y.to_le_bytes());
+    bytes
+}
+
+fn polygon_wkb(ring: &[(f64, f64)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.push(1);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&(ring.len() as u32).to_le_bytes());
+    for (x, y) in ring {
+        bytes.extend_from_slice(&x.to_le_bytes());
+        bytes.extend_from_slice(&y.to_le_bytes());
+    }
+    bytes
+}
+
 #[test]
 fn a_spatialdata_root_opens_its_image_labels_and_tables() {
     ledger();
@@ -217,6 +391,60 @@ fn a_spatialdata_root_opens_its_image_labels_and_tables() {
     assert_eq!(table.instance_key.as_deref(), Some("cell_ID"));
     assert_eq!(table.row_count(), 2);
     assert_eq!(table.x_column("gene1"), Some(vec![3.5, 4.5]));
+    let elements = image.elements().expect("the root elements read");
+    let shapes = elements.shapes();
+    assert_eq!(
+        shapes.iter().map(|held| held.name()).collect::<Vec<_>>(),
+        ["cells", "regions"]
+    );
+    let cells = &shapes[0];
+    assert_eq!(cells.len(), 2);
+    assert_eq!(
+        cells.shape(0),
+        ShapeRef::Circle {
+            center: [0.75, 1.25],
+            radii: [0.5, 0.5],
+        }
+    );
+    assert_eq!(
+        cells.shape(1),
+        ShapeRef::Circle {
+            center: [1.25, 1.5],
+            radii: [1.0, 1.0],
+        }
+    );
+    let score = cells
+        .columns()
+        .iter()
+        .find(|(name, _)| name == "score")
+        .expect("the score column decodes");
+    assert_eq!(score.1[0].number(), Some(10.0));
+    assert_eq!(score.1[1].number(), Some(20.0));
+    let regions = &shapes[1];
+    assert_eq!(regions.len(), 1);
+    let ShapeRef::Polygon { centroid, area } = regions.shape(0) else {
+        panic!("a polygon shape stays a polygon");
+    };
+    assert!((centroid[0] - 1.0).abs() < 1e-6);
+    assert!((centroid[1] - 1.0).abs() < 1e-6);
+    assert!((area - 4.0).abs() < 1e-6);
+    let points = elements.points();
+    assert_eq!(
+        points.iter().map(|held| held.name()).collect::<Vec<_>>(),
+        ["centroids"]
+    );
+    assert_eq!(
+        points[0].positions(),
+        [[1.25, 3.5, 0.0], [2.25, 4.5, 0.0], [3.25, 5.5, 0.0],]
+    );
+    let gene = points[0]
+        .columns()
+        .iter()
+        .find(|(name, _)| name == "gene")
+        .expect("the gene column decodes");
+    assert_eq!(gene.1[0], grana_image::Cell::Text("Actb".to_string()));
+    assert_eq!(gene.1[1], grana_image::Cell::Text("Gapdh".to_string()));
+    assert_eq!(gene.1[2], grana_image::Cell::Text("Actb".to_string()));
 }
 
 fn serve(root: PathBuf) -> String {
@@ -270,16 +498,14 @@ fn serve(root: PathBuf) -> String {
 }
 
 #[test]
-fn shapes_and_points_are_reported_and_a_remote_explicit_image_opens_alone() {
+fn shapes_and_points_decode_and_a_remote_explicit_image_opens_alone() {
     ledger();
     let root = directory("elements");
     write_fixture(&root);
     let image = Image::open_with_cache(&Source::file(root.clone()), None).expect("the store opens");
-    let tables = image.tables().expect("the root tables read");
-    assert_eq!(
-        tables.unsupported(),
-        ["shapes/cells".to_string(), "points/centroids".to_string()].as_slice()
-    );
+    let elements = image.elements().expect("the root elements read");
+    assert_eq!(elements.shapes().len(), 2);
+    assert_eq!(elements.points().len(), 1);
     let served = root.parent().expect("the fixture parent").to_path_buf();
     let url = serve(served);
     let remote = Image::open(&Source::remote_group(

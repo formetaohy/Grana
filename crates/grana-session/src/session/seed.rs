@@ -13,7 +13,7 @@ impl Session {
         origin: Vec3,
         direction: Vec3,
     ) -> Result<Option<[f32; 3]>, Fault> {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return Ok(None);
         };
         let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {

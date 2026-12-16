@@ -29,7 +29,7 @@ fn unsupported(path: &str, detail: impl Into<String>) -> Error {
     }
 }
 
-pub(super) fn present(root: &Root, group: &str) -> Result<bool, Error> {
+pub(crate) fn present(root: &Root, group: &str) -> Result<bool, Error> {
     let store = root.readable();
     present_in(&store, group)
 }
@@ -52,7 +52,7 @@ fn present_in(store: &Arc<dyn ReadableStorageTraits>, group: &str) -> Result<boo
     Ok(false)
 }
 
-pub(super) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>, Error> {
+pub(crate) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>, Error> {
     let origin = root.tag(group);
     Group::open(root.listable(), group)
         .map(|opened| opened.attributes().clone())
@@ -62,7 +62,7 @@ pub(super) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>,
         })
 }
 
-pub(super) fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
+pub(crate) fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
     root.children(group)
 }
 

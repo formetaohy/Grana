@@ -397,10 +397,27 @@ mod tests {
     struct Stream {
         values: Vec<f32>,
         dims: [u32; 3],
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Stream {
+        fn new(values: Vec<f32>, dims: [u32; 3]) -> Self {
+            Self {
+                values,
+                dims,
+                reads: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::Relaxed)
+        }
     }
 
     impl JointSource for Stream {
         fn read(&self, origin: [u32; 3], dims: [u32; 3]) -> Result<Vec<f32>, String> {
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let [vx, vy, _] = self.dims;
             let [dx, dy, dz] = dims;
             let mut held = vec![0.0f32; voxels_of(dims) as usize];
@@ -503,10 +520,7 @@ mod tests {
         let initial: Vec<f32> = (0..voxels_of(shared_dims) as usize)
             .map(|index| 0.2 + (index % 11) as f32 / 13.0)
             .collect();
-        let source = Stream {
-            values: measured.clone(),
-            dims,
-        };
+        let source = Stream::new(measured.clone(), dims);
         let volumes = [
             Volume {
                 dims,
@@ -561,7 +575,7 @@ mod tests {
         let total: f32 = taps.iter().sum();
         let kernel: Vec<f32> = taps.into_iter().map(|value| value / total).collect();
         let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let source = Stream { values, dims };
+        let source = Stream::new(values, dims);
         let view = JointView::new(
             dims,
             [1.0, 1.0, 1.0],
@@ -606,6 +620,58 @@ mod tests {
         assert!(
             error < 1.0e-5,
             "a kernel larger than its view still matches across tiles: {error}"
+        );
+    }
+
+    #[test]
+    fn streaming_source_tiles_decode_once_across_iterations() {
+        let Ok(restorer) = Restorer::graphics() else {
+            return;
+        };
+        let dims = [10u32, 9, 8];
+        let values: Vec<f32> = (0..voxels_of(dims) as usize)
+            .map(|index| 0.05 + (index % 17) as f32 / 19.0)
+            .collect();
+        let kernel = [0.04f32; 27];
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let source = Stream::new(values, dims);
+        let view = JointView::new(
+            dims,
+            [1.0, 1.0, 1.0],
+            JointPixels::Source(&source),
+            [3, 3, 3],
+            &kernel,
+            identity,
+            [0.0; 3],
+            identity,
+            [0.0; 3],
+        );
+        let shared = JointGrid::new([12, 11, 10], [1.0; 3], [0.0; 3]);
+        let initial = vec![0.3f32; voxels_of([12, 11, 10]) as usize];
+        let views = [view];
+        let planned = crate::tile::plan(&shared, &views, 3);
+        let expected = planned
+            .tiles
+            .iter()
+            .filter(|tile| tile.views[0].p.is_some())
+            .count();
+        assert!(expected > 1, "the fixture spans several source tiles");
+        let restored = restorer
+            .joint_restore_tiled(
+                &shared,
+                initial,
+                &views,
+                6,
+                0.05,
+                &grana_exec::Cancel::default(),
+                3,
+            )
+            .expect("the tiled restore runs");
+        assert!(restored.iter().all(|value| value.is_finite()));
+        assert_eq!(
+            source.reads(),
+            expected,
+            "each active source tile decodes once for all six iterations"
         );
     }
 

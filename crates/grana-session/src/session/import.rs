@@ -19,7 +19,7 @@ impl Session {
                 .say(Message::error(Notice::NoLabelImage(label.to_string())));
             return;
         }
-        let set = match self.scene.as_mut() {
+        let set = match self.document.scene.as_mut() {
             Some(scene) => scene.import_object(label),
             None => return,
         };
@@ -41,7 +41,7 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -62,6 +62,7 @@ impl Session {
             return;
         };
         let fallback = self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.object_state(set));

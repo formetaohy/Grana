@@ -46,8 +46,11 @@ serde = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+arrow-array = { workspace = true }
+arrow-schema = { workspace = true }
 grana-plugin-host = { workspace = true }
 grana-plugin-reference = { workspace = true }
+parquet = { workspace = true }
 serde_json = { workspace = true }
 zarrs = { workspace = true }
 

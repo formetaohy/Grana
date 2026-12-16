@@ -108,7 +108,7 @@ impl Sampling<'_, '_> {
 impl Session {
     pub(super) fn import_scene(&mut self, imported: Imported, file: &str) {
         let channels = self.channels.clone();
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         assert!(

@@ -719,7 +719,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return false;
         }
-        if self.scene.is_none() {
+        if self.document.scene.is_none() {
             self.notices
                 .say(Message::info(Notice::OpenDatasetExportingSharePackage));
             return false;
@@ -743,7 +743,7 @@ impl Session {
             ));
             return false;
         };
-        let Some(view) = self.current_view.clone() else {
+        let Some(view) = self.document.current_view.clone() else {
             self.notices
                 .say(Message::error(Notice::CurrentViewReadySharePackage));
             return false;
@@ -755,7 +755,7 @@ impl Session {
             return false;
         };
         let protocol = self.captured_protocol();
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return false;
         };
         let mut sets = Vec::new();
@@ -783,15 +783,15 @@ impl Session {
         let data = PathBuf::from(DATA_FOLDER).join(&name);
         let package = Project::capture(
             scene,
-            &self.measure,
+            &self.document.measure,
             ProjectSource::File {
                 name: scene.dataset.name().to_string(),
                 path: data.clone(),
                 series: self.series_index,
             },
             view.clone(),
-            self.views.clone(),
-            self.panes.clone(),
+            self.document.views.clone(),
+            self.document.panes.clone(),
             fingerprint,
         );
         let root = parent.join(format!(

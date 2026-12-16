@@ -105,7 +105,7 @@ impl Session {
     }
 
     pub(crate) fn begin_stitch(&mut self, folder: PathBuf) -> bool {
-        if self.scene.is_some() {
+        if self.document.scene.is_some() {
             return false;
         }
         let name = folder.file_name().map_or_else(
@@ -428,6 +428,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let scene = session
+            .document
             .scene
             .as_mut()
             .expect("the stitched mosaic scene is open");

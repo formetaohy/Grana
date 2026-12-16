@@ -787,7 +787,7 @@ impl Session {
                 self.touch();
             }
             Completion::Materialized { table, values } => {
-                self.measure.install_materialized(&table, values);
+                self.document.measure.install_materialized(&table, values);
                 self.touch();
             }
             Completion::Document {

@@ -215,7 +215,7 @@ impl Session {
     }
 
     pub fn surfaces_settled(&self) -> bool {
-        match (self.scene.as_ref(), self.traced_cache.as_ref()) {
+        match (self.document.scene.as_ref(), self.traced_cache.as_ref()) {
             (Some(scene), Some(cache)) => self.traced.settled(scene, cache),
             _ => true,
         }
@@ -226,7 +226,7 @@ impl Session {
     }
 
     pub(super) fn poll_surfaces(&mut self) -> bool {
-        let reported = match (self.scene.as_mut(), self.traced_cache.as_ref()) {
+        let reported = match (self.document.scene.as_mut(), self.traced_cache.as_ref()) {
             (Some(scene), Some(_)) => self.traced.poll(scene),
             _ => (false, None),
         };
@@ -241,14 +241,14 @@ impl Session {
             return;
         }
         let Self {
-            scene,
+            document,
             traced,
             traced_cache,
             channels,
             notices,
             ..
         } = self;
-        let (Some(scene), Some(channels)) = (scene.as_ref(), channels.as_ref()) else {
+        let (Some(scene), Some(channels)) = (document.scene.as_ref(), channels.as_ref()) else {
             return;
         };
         let stamp = surface::stamp(scene);

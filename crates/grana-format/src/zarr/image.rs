@@ -211,6 +211,13 @@ impl Image {
         }
     }
 
+    pub fn elements(&self) -> Result<crate::zarr::Elements, Error> {
+        match &self.kind {
+            Kind::Group(image) => image.elements(),
+            Kind::Scene(_) => Ok(crate::zarr::Elements::empty()),
+        }
+    }
+
     pub fn pyramid(&self) -> &Pyramid {
         match &self.kind {
             Kind::Group(image) => image.pyramid(),
@@ -587,6 +594,10 @@ impl GroupImage {
 
     pub fn tables(&self) -> Result<crate::zarr::Tables, Error> {
         crate::zarr::tables::read_at(&self.root, &self.base)
+    }
+
+    pub fn elements(&self) -> Result<crate::zarr::Elements, Error> {
+        crate::zarr::spatial::read_at(&self.root, &self.base)
     }
 
     pub fn pyramid(&self) -> &Pyramid {

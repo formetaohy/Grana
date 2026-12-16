@@ -14,8 +14,8 @@ mod source;
 pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;
 pub use grana_format::zarr::{
-    Cell, DataFrame, Decode, Embed, Field, Label, Labels, Matrix, Plate, Table, Tables, Transfer,
-    Well,
+    Cell, DataFrame, Decode, Elements, Embed, Field, Label, Labels, Matrix, Plate, Points,
+    ShapeRef, Shapes, Table, Tables, Transfer, Well,
 };
 pub use image::Image;
 pub use metric::Metric;

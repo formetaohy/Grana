@@ -73,7 +73,7 @@ impl super::Session {
     }
 
     pub(super) fn export_all_labels(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         if self.labels_busy() {
@@ -147,7 +147,7 @@ impl super::Session {
         {
             return Err(Fault::LabelDetection);
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return Err(Fault::DatasetNotOpen);
         };
         let path = self
@@ -169,7 +169,7 @@ impl super::Session {
         let mut success = false;
         match outcome {
             Ok(written) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_label_export(
                         set,
                         Some(grana_scene::LabelExport::new(

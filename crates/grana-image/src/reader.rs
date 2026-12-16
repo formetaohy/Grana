@@ -288,6 +288,20 @@ impl Reader {
         }
     }
 
+    pub(crate) fn elements(&self) -> Result<grana_format::zarr::Elements, Error> {
+        match self {
+            Self::Zarr(image) => Ok(image.elements()?),
+            Self::Tiff(_)
+            | Self::Bdv(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Readout(_) => Ok(grana_format::zarr::Elements::empty()),
+        }
+    }
+
     pub(crate) fn decode(&self) -> Option<grana_format::zarr::Decode> {
         match self {
             Self::Zarr(image) => Some(image.decode()),

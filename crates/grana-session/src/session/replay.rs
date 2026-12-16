@@ -54,22 +54,24 @@ impl Session {
     }
 
     pub(super) fn protocol_of(&self) -> Result<Protocol, Fault> {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return Err(Fault::DatasetBeforeCapture);
         };
         let time = scene.time();
         let protocol = self
+            .document
             .current_view
             .as_ref()
             .map(|view| ViewSpec::of(view, time));
         let views = self
+            .document
             .views
             .iter()
             .map(|named| NamedViewSpec::of(named.name.clone(), ViewSpec::of(&named.view, time)))
             .collect();
         let protocol = Protocol::capture(
             scene,
-            &self.measure,
+            &self.document.measure,
             protocol,
             views,
             self.fingerprint,
@@ -93,7 +95,7 @@ impl Session {
         if self.loading.is_some() {
             return;
         }
-        if self.source.is_none() || self.scene.is_none() {
+        if self.source.is_none() || self.document.scene.is_none() {
             self.notices
                 .say(Message::error(Notice::OpenDatasetApplyingProtocol));
             return;
@@ -140,18 +142,18 @@ impl Session {
         self.edits.clear();
         self.labels_queue.clear();
         self.labels_failed.clear();
-        self.measure.reset();
-        self.history.clear();
-        if let Some(scene) = self.scene.as_mut() {
+        self.document.measure.reset();
+        self.document.history.clear();
+        if let Some(scene) = self.document.scene.as_mut() {
             *scene = draft;
         }
-        self.mask_stamps.clear();
+        self.document.mask_stamps.clear();
         self.mask_extents.clear();
         self.install_channels();
     }
 
     fn staged_protocol(&self, protocol: &Protocol) -> Result<(Scene, Staged), Fault> {
-        let Some(live) = self.scene.as_ref() else {
+        let Some(live) = self.document.scene.as_ref() else {
             return Err(Fault::DatasetBeforeProtocol);
         };
         let base = live.base_channels();
@@ -200,7 +202,7 @@ impl Session {
                     reference,
                     warps,
                 } => {
-                    if let Some(scene) = self.scene.as_mut()
+                    if let Some(scene) = self.document.scene.as_mut()
                         && let Err(detail) = scene.set_drift(grana_scene::Drift::new(
                             channel,
                             reference,
@@ -214,7 +216,7 @@ impl Session {
                     continue;
                 }
                 Step::Register { reference, warps } => {
-                    if let Some(scene) = self.scene.as_mut()
+                    if let Some(scene) = self.document.scene.as_mut()
                         && let Err(detail) = scene.set_registration(grana_scene::Registration::new(
                             reference,
                             warps.clone(),
@@ -233,7 +235,7 @@ impl Session {
                     mask_radius,
                     filter,
                 } => {
-                    if let Some(scene) = self.scene.as_mut() {
+                    if let Some(scene) = self.document.scene.as_mut() {
                         scene.set_mask(mask);
                         scene.set_mask_radius(mask_radius);
                         scene.set_mask_filter(filter);
@@ -244,6 +246,7 @@ impl Session {
                 Step::Localize { set, molecules } => {
                     let spec = molecules.localization();
                     let supported = self
+                        .document
                         .scene
                         .as_ref()
                         .and_then(|scene| scene.objects.get(set))
@@ -255,7 +258,7 @@ impl Session {
                             .say(Message::error(Notice::LocalizationTableCarriesPhotonCount));
                         return;
                     }
-                    if let Some(scene) = self.scene.as_mut() {
+                    if let Some(scene) = self.document.scene.as_mut() {
                         scene.set_localization_spec(set, spec);
                         scene.set_localization_clusters(set, molecules.clusters());
                         scene.set_localization_group_colored(set, molecules.group_colored());
@@ -296,8 +299,8 @@ impl Session {
                         return;
                     };
                     let (pair, thresholds) = recipe.pair(pair);
-                    self.coloc_thresholds = Some((pair, thresholds));
-                    if let Some(scene) = self.scene.as_mut() {
+                    self.document.coloc_thresholds = Some((pair, thresholds));
+                    if let Some(scene) = self.document.scene.as_mut() {
                         scene.coloc.set_settings(settings);
                         scene.coloc.set_pair(pair, scene.channels.len());
                         scene.set_mask(mask);
@@ -307,7 +310,7 @@ impl Session {
                     self.start_coloc();
                 }
                 Step::ObjectColoc { set, pair } => {
-                    if let Some(scene) = self.scene.as_mut() {
+                    if let Some(scene) = self.document.scene.as_mut() {
                         scene.coloc.set_pair(pair, scene.channels.len());
                     }
                     self.start_object_coloc(set);
@@ -480,12 +483,12 @@ impl Session {
         let Some(recipe) = self.recipe.take() else {
             return;
         };
-        self.coloc_thresholds = None;
+        self.document.coloc_thresholds = None;
         let Some(protocol) = self.protocol.clone() else {
             return;
         };
         if let Some(view) = protocol.view() {
-            if let Some(scene) = self.scene.as_mut() {
+            if let Some(scene) = self.document.scene.as_mut() {
                 let time = view.time().min(scene.frame_count().saturating_sub(1));
                 scene.set_time(time);
                 let reel = grana_volume::Reel::new(scene.frame_count(), time);
@@ -498,16 +501,16 @@ impl Session {
                 self.restore_timeline(timeline);
             }
             if let Some(export) = view.export() {
-                self.export = export;
+                self.document.export = export;
             }
-            self.view = Some(ViewState {
+            self.document.view = Some(ViewState {
                 camera: view.camera(),
-                timeline: self.timeline.clone(),
-                export: self.export,
+                timeline: self.document.timeline.clone(),
+                export: self.document.export,
             });
         }
         if !protocol.views().is_empty() {
-            self.views = protocol
+            self.document.views = protocol
                 .views()
                 .iter()
                 .map(|named| {
@@ -518,17 +521,19 @@ impl Session {
                             timeline: named
                                 .view()
                                 .timeline()
-                                .unwrap_or_else(|| self.timeline.clone()),
-                            export: named.view().export().unwrap_or(self.export),
+                                .unwrap_or_else(|| self.document.timeline.clone()),
+                            export: named.view().export().unwrap_or(self.document.export),
                         },
                     )
                 })
                 .collect();
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        if let Err(fault) = protocol.present_measure(recipe.sets(), &mut self.measure, scene) {
+        if let Err(fault) =
+            protocol.present_measure(recipe.sets(), &mut self.document.measure, scene)
+        {
             self.notices.say(Message::error(Notice::fault(fault)));
             return;
         }
@@ -543,7 +548,7 @@ impl Session {
 
     pub(super) fn abort_recipe(&mut self) {
         self.recipe = None;
-        self.coloc_thresholds = None;
+        self.document.coloc_thresholds = None;
     }
 
     pub(super) fn load_protocol(&mut self) {
@@ -576,7 +581,8 @@ impl Session {
         let suggested = format!(
             "{}-protocol.{}",
             crate::slug(
-                self.scene
+                self.document
+                    .scene
                     .as_ref()
                     .map_or("grana", |scene| scene.dataset.name())
             ),

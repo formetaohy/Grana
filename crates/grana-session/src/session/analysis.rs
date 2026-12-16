@@ -53,7 +53,7 @@ impl Session {
     }
 
     pub(super) fn sample_profile(&mut self, id: AnnotationId) {
-        let prepared = self.scene.as_ref().and_then(|scene| {
+        let prepared = self.document.scene.as_ref().and_then(|scene| {
             let annotation = scene.annotations.get(id)?;
             let end = annotation.kind().end()?;
             let line = grana_profile::Line::new(annotation.kind().anchor(), end);
@@ -92,7 +92,7 @@ impl Session {
         match source.profile(line, spacing, &names, context) {
             Ok(profile) => {
                 let samples = profile.samples().len();
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.set_profile(id, Some(profile));
                     self.notices.say(Message::info(Notice::SampledProfile(
                         samples,
@@ -113,7 +113,7 @@ impl Session {
     }
 
     pub(super) fn point_sample_stale(&self, id: AnnotationId) -> bool {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return false;
         };
         let Some(annotation) = scene.annotations.get(id) else {
@@ -130,7 +130,7 @@ impl Session {
     }
 
     pub(super) fn sample_point(&mut self, id: AnnotationId) {
-        let prepared = self.scene.as_ref().and_then(|scene| {
+        let prepared = self.document.scene.as_ref().and_then(|scene| {
             let annotation = scene.annotations.get(id)?;
             let at = annotation.kind().as_point()?;
             let time = annotation.sample_frame(scene.time());
@@ -190,6 +190,7 @@ impl Session {
             .collect::<Vec<_>>();
         let sample = grana_scene::PointSample::new(context, values);
         let stored = self
+            .document
             .scene
             .as_mut()
             .is_some_and(|scene| scene.annotations.set_sample(id, time, sample));
@@ -201,7 +202,7 @@ impl Session {
     }
 
     pub(super) fn analysable(&mut self) -> bool {
-        if self.scene.is_none() {
+        if self.document.scene.is_none() {
             self.notices
                 .say(Message::error(Notice::OpenDatasetAnalysing));
             return false;
@@ -445,7 +446,7 @@ impl Session {
                             ObjectFrame::Cells(_) => None,
                         });
                         let mut installed = false;
-                        if !stale && let Some(scene) = self.scene.as_mut() {
+                        if !stale && let Some(scene) = self.document.scene.as_mut() {
                             match scene.install(set, time, frame) {
                                 Ok(_) => installed = true,
                                 Err(detail) => {
@@ -476,7 +477,7 @@ impl Session {
                         if self.import_input(set).as_ref() != inputs[index].as_ref() {
                             continue;
                         }
-                        if let Some(scene) = self.scene.as_mut() {
+                        if let Some(scene) = self.document.scene.as_mut() {
                             let spec = grana_object::LocalizationSpec::cover(scene.frame_count());
                             scene.set_localization(
                                 set,
@@ -504,7 +505,7 @@ impl Session {
                     {
                         continue;
                     }
-                    if let Some(scene) = self.scene.as_mut()
+                    if let Some(scene) = self.document.scene.as_mut()
                         && let Err(detail) = scene.install_tracks(set, tracks)
                     {
                         self.notices.say(Message::error(Notice::fault(detail)));
@@ -518,7 +519,7 @@ impl Session {
                     } = job
                         && self.relation_input(source, target, shift).as_ref()
                             == inputs[index].as_ref()
-                        && let Some(scene) = self.scene.as_mut()
+                        && let Some(scene) = self.document.scene.as_mut()
                     {
                         scene.install_relation(source, target, shift, time, frame);
                     }
@@ -529,9 +530,9 @@ impl Session {
                         self.notices.say(Message::info(
                             Notice::ColocalizationFinishedAfterChannelsDrift,
                         ));
-                    } else if let Some(scene) = self.scene.as_mut() {
+                    } else if let Some(scene) = self.document.scene.as_mut() {
                         scene.coloc.install(*series);
-                        if let Some((current, thresholds)) = self.coloc_thresholds
+                        if let Some((current, thresholds)) = self.document.coloc_thresholds
                             && current == pair
                         {
                             scene.coloc.set_thresholds(thresholds);
@@ -546,7 +547,7 @@ impl Session {
                         self.notices.say(Message::info(
                             Notice::ObjectColocalizationFinishedAfterObjects,
                         ));
-                    } else if let Some(scene) = self.scene.as_mut() {
+                    } else if let Some(scene) = self.document.scene.as_mut() {
                         scene.install_object_coloc(set, *coloc);
                     }
                 }
@@ -555,7 +556,7 @@ impl Session {
                     revision,
                     report,
                 } => {
-                    let placed = match (job, self.scene.as_ref()) {
+                    let placed = match (job, self.document.scene.as_ref()) {
                         (Job::Localizations(held), Some(scene)) if held == set => {
                             still_current(scene, set, revision, &report)
                         }
@@ -574,6 +575,7 @@ impl Session {
                     clusters,
                 } => {
                     let current = self
+                        .document
                         .scene
                         .as_ref()
                         .and_then(|scene| scene.objects.get(set))
@@ -645,7 +647,7 @@ impl Session {
                     removed.push(index);
                     match job {
                         Job::Detect(set) => {
-                            if let Some(scene) = self.scene.as_mut() {
+                            if let Some(scene) = self.document.scene.as_mut() {
                                 scene.end_replace(set);
                                 scene.align(set);
                             }
@@ -664,7 +666,7 @@ impl Session {
                             } else {
                                 finished.push(job);
                                 let mut molecule = Ok(false);
-                                if let Some(scene) = self.scene.as_mut() {
+                                if let Some(scene) = self.document.scene.as_mut() {
                                     scene.align(set);
                                     if scene
                                         .objects
@@ -700,6 +702,7 @@ impl Session {
                         Job::Recut(set) => {
                             if !self.recut_current(index, set) {
                                 let restart = self
+                                    .document
                                     .scene
                                     .as_ref()
                                     .and_then(|scene| scene.objects.get(set))
@@ -749,7 +752,7 @@ impl Session {
                         self.abort_recipe();
                     }
                     if let Job::Detect(set) = job
-                        && let Some(scene) = self.scene.as_mut()
+                        && let Some(scene) = self.document.scene.as_mut()
                     {
                         scene.end_replace(set);
                     }
@@ -830,7 +833,7 @@ impl Session {
             if recut {
                 self.defer_relations(set);
             }
-            if let Some(scene) = self.scene.as_mut() {
+            if let Some(scene) = self.document.scene.as_mut() {
                 let applied = if recut {
                     scene.reapply_hidden(set)
                 } else {
@@ -846,6 +849,7 @@ impl Session {
                 }
             }
             let carried_tracks = self
+                .document
                 .scene
                 .as_ref()
                 .and_then(|scene| scene.objects.get(set))
@@ -875,20 +879,25 @@ impl Session {
         set: ObjectSetId,
         features: Vec<grana_measure::Measurement>,
     ) {
-        if self.loading.is_some() || self.scene.is_none() {
+        if self.loading.is_some() || self.document.scene.is_none() {
             return;
         }
-        if self.measure.set() != Some(set) {
+        if self.document.measure.set() != Some(set) {
             self.notices
                 .say(Message::error(Notice::SelectObjectSetStatisticsPanel));
             return;
         }
-        if self.measure.group() != Group::Object {
+        if self.document.measure.group() != Group::Object {
             self.notices
                 .say(Message::error(Notice::SwitchStatisticsTableObjectsTraining));
             return;
         }
-        let Some(rows) = self.measure.current_rows().map(|rows| rows.rows().to_vec()) else {
+        let Some(rows) = self
+            .document
+            .measure
+            .current_rows()
+            .map(|rows| rows.rows().to_vec())
+        else {
             self.notices
                 .say(Message::error(Notice::ObjectSetHoldsMeasurementTable));
             return;
@@ -904,6 +913,7 @@ impl Session {
             return;
         }
         let outcome = self
+            .document
             .scene
             .as_mut()
             .expect("the classifier names a scene")
@@ -911,6 +921,7 @@ impl Session {
         match outcome {
             Ok(()) => {
                 let summary = self
+                    .document
                     .scene
                     .as_ref()
                     .and_then(|scene| scene.objects.get(set))
@@ -979,7 +990,7 @@ impl Session {
         self.analysis.retain(|analysis| analysis.job() != job);
         self.progress.retain(|progress| progress.job != job);
         if let Job::Detect(set) = job
-            && let Some(scene) = self.scene.as_mut()
+            && let Some(scene) = self.document.scene.as_mut()
         {
             scene.end_replace(set);
         }
@@ -1002,7 +1013,7 @@ impl Session {
         let Some(set) = ObjectSetId::from_raw(state.id()) else {
             return false;
         };
-        match self.scene.as_mut() {
+        match self.document.scene.as_mut() {
             Some(scene) => match scene.restore_object(state) {
                 Ok(true) => {
                     self.resume_relations(set);
@@ -1019,7 +1030,7 @@ impl Session {
     }
 
     pub(super) fn defer_relations(&mut self, set: ObjectSetId) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let mut pairs = Vec::new();
@@ -1035,7 +1046,7 @@ impl Session {
     }
 
     pub(super) fn remeasure_relations(&mut self) -> usize {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return 0;
         };
         let sets = scene.objects.iter().map(|set| set.id()).collect::<Vec<_>>();
@@ -1050,7 +1061,7 @@ impl Session {
     }
 
     pub(super) fn resume_relations(&mut self, set: ObjectSetId) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let busy = |pair: &(ObjectSetId, ObjectSetId, i32)| {
@@ -1106,7 +1117,7 @@ impl Session {
         self.progress.retain(
             |progress| !matches!(progress.job, Job::Relation { .. } if progress.job.involves(set)),
         );
-        if let Some(scene) = self.scene.as_mut() {
+        if let Some(scene) = self.document.scene.as_mut() {
             scene.clear_relations(set);
         }
     }
@@ -1128,7 +1139,7 @@ impl Session {
                 .say(Message::error(Notice::ObjectSetsBeingDetectedThey));
             return false;
         }
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return false;
         };
         if scene
@@ -1162,7 +1173,7 @@ impl Session {
         from: i32,
         to: i32,
     ) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         if !scene.move_relation(source, target, from, to) {
@@ -1184,7 +1195,7 @@ impl Session {
             shift,
         });
         self.resume.retain(|pair| *pair != (source, target, shift));
-        if let Some(scene) = self.scene.as_mut() {
+        if let Some(scene) = self.document.scene.as_mut() {
             scene.remove_relation(source, target, shift);
         }
     }
@@ -1208,7 +1219,7 @@ impl Session {
         }
         let same = source == target;
         let prepared = {
-            let Some(scene) = self.scene.as_ref() else {
+            let Some(scene) = self.document.scene.as_ref() else {
                 return false;
             };
             let (Some(from), Some(to)) = (scene.objects.get(source), scene.objects.get(target))
@@ -1235,7 +1246,8 @@ impl Session {
     }
 
     fn relation_present(&self, source: ObjectSetId, target: ObjectSetId, shift: i32) -> bool {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(source))
             .is_some_and(|set| set.relation(target, shift).is_some())
@@ -1258,7 +1270,7 @@ impl Session {
                 .say(Message::error(Notice::OpenDatasetCalibrating));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         if source >= scene.base_channels() {
@@ -1304,7 +1316,7 @@ impl Session {
     }
 
     pub(super) fn detection_root(&self, set: ObjectSetId) -> Option<ObjectSetId> {
-        self.scene.as_ref()?.detection_root(set)
+        self.document.scene.as_ref()?.detection_root(set)
     }
 
     pub(super) fn detect_root(&mut self, set: ObjectSetId) {
@@ -1312,6 +1324,7 @@ impl Session {
             return;
         };
         let merged = self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(root))
@@ -1332,6 +1345,7 @@ impl Session {
             return;
         }
         if self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
@@ -1352,7 +1366,7 @@ impl Session {
             return;
         };
         if let Some(state) = self.halt(Job::Recut(set))
-            && let Some(scene) = self.scene.as_mut()
+            && let Some(scene) = self.document.scene.as_mut()
             && let Err(fault) = scene.restore_object(state)
         {
             self.notices.say(Message::error(Notice::fault(fault)));
@@ -1361,6 +1375,7 @@ impl Session {
             self.recut = None;
         }
         let fallback = self
+            .document
             .scene
             .as_ref()
             .and_then(|scene| scene.object_state(set));
@@ -1369,11 +1384,11 @@ impl Session {
             self.defer_relations(set);
             self.clear_relations(set);
         }
-        if let Some(scene) = self.scene.as_mut() {
+        if let Some(scene) = self.document.scene.as_mut() {
             scene.clear_tracks(set);
         }
         self.record_progress(Job::Detect(set), 0, 0, 0);
-        if let Some(scene) = self.scene.as_mut()
+        if let Some(scene) = self.document.scene.as_mut()
             && let Err(detail) = scene.begin_replace(set)
         {
             self.notices.say(Message::error(Notice::fault(detail)));
@@ -1390,7 +1405,7 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return None;
         };
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let object = scene.objects.get(set)?;
         let channel = object.channel();
         let ids = object.id_source();
@@ -1549,7 +1564,7 @@ impl Session {
             return;
         }
         if matches!(params, ObjectParams::Cells(_)) {
-            if self.scene.is_some() {
+            if self.document.scene.is_some() {
                 self.start_detect(set);
             }
             return;
@@ -1576,6 +1591,7 @@ impl Session {
         let cut = params.cut();
         if !self.cuttable(set) {
             let merged = self
+                .document
                 .scene
                 .as_ref()
                 .and_then(|scene| scene.objects.get(set))
@@ -1589,6 +1605,7 @@ impl Session {
                 return;
             }
             let detected = self
+                .document
                 .scene
                 .as_ref()
                 .and_then(|scene| scene.objects.get(set))
@@ -1621,7 +1638,7 @@ impl Session {
     }
 
     pub(super) fn cuttable(&self, set: ObjectSetId) -> bool {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return false;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -1641,7 +1658,7 @@ impl Session {
     }
 
     pub(super) fn start_recut(&mut self, set: ObjectSetId, cut: SurfaceCut) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -1681,7 +1698,7 @@ impl Session {
         {
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         if scene.frame_count() < 2 {
@@ -1734,7 +1751,7 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(pair) = scene.coloc.pair() else {
@@ -1824,7 +1841,7 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -1884,7 +1901,7 @@ impl Session {
         if !self.analysable() {
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let channel = scene.selected;
@@ -1906,7 +1923,7 @@ impl Session {
         {
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -1959,7 +1976,7 @@ impl Session {
             self.notices.say(Message::error(Notice::DatasetOpening));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         if scene.frame_count() < 2 {
@@ -2000,7 +2017,7 @@ impl Session {
     }
 
     pub(super) fn set_drift_reference(&mut self, reference: u32) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let Some(drift) = scene.drift(scene.selected).cloned() else {
@@ -2019,7 +2036,7 @@ impl Session {
     }
 
     pub(super) fn set_drift_offset(&mut self, time: u32, offset: [f32; 3]) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let Some(drift) = scene.drift(scene.selected).cloned() else {
@@ -2043,7 +2060,7 @@ impl Session {
     }
 
     pub(super) fn clear_drift(&mut self) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         match scene.clear_drift(scene.selected) {
@@ -2067,7 +2084,7 @@ impl Session {
         if !self.analysable() {
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         if scene.base_channels() < 2 {
@@ -2176,7 +2193,7 @@ impl Session {
             return;
         };
         let stored = {
-            let Some(scene) = self.scene.as_ref() else {
+            let Some(scene) = self.document.scene.as_ref() else {
                 return;
             };
             if scene.base_channels() < 2 {
@@ -2205,7 +2222,7 @@ impl Session {
     }
 
     pub(super) fn clear_registration(&mut self) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         match scene.set_registration(grana_scene::Registration::default()) {
@@ -2223,7 +2240,7 @@ impl Session {
                 .say(Message::info(Notice::DriftCorrectionFinishedWhileDocument));
             return;
         };
-        if let Some(scene) = self.scene.as_mut()
+        if let Some(scene) = self.document.scene.as_mut()
             && let Err(detail) = scene.set_drift(drift)
         {
             self.notices.say(Message::error(Notice::fault(detail)));
@@ -2239,7 +2256,7 @@ impl Session {
             ));
             return;
         };
-        if let Some(scene) = self.scene.as_mut()
+        if let Some(scene) = self.document.scene.as_mut()
             && let Err(detail) = scene.set_registration(registration)
         {
             self.notices.say(Message::error(Notice::fault(detail)));
@@ -2249,7 +2266,7 @@ impl Session {
     }
 
     pub(super) fn realign(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let drifts = scene.drifts().clone();

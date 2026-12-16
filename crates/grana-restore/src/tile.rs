@@ -248,7 +248,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     }
     let core_voxels = voxels(core_dims);
     let estimate_voxels = voxels(estimate_dims);
-    let mut total = core_voxels * 4 * 3 + estimate_voxels * 4;
+    let mut total = core_voxels * 4 * 4 + estimate_voxels * 4;
     let buffer_dims = |dims: [u32; 3]| if dims == [0; 3] { [1, 1, 1] } else { dims };
     for (index, view) in views.iter().enumerate() {
         let p = voxels(buffer_dims(view_p[index]));

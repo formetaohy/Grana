@@ -1,4 +1,7 @@
+use std::collections::VecDeque;
+
 use grana_exec::Cancel;
+use grana_gpu::Readback;
 use grana_gpu::layout::{storage, uniform};
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, BufferUsages, CommandEncoder, ComputePipeline, Device,
@@ -10,6 +13,7 @@ use crate::{JointGrid, JointView};
 
 const CANCELLED: &str = "the multi-view deconvolution was cancelled";
 const WORKGROUP: [u32; 3] = [8, 8, 4];
+const READBACK_SLOTS: usize = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -123,7 +127,7 @@ pub(crate) struct JointWorkspace<'a> {
     estimate: Buffer,
     numerator: Buffer,
     denominator: Buffer,
-    staging: Buffer,
+    readback: Readback,
     plan: Plan,
     shared_dims: [u32; 3],
     shared_spacing: [f32; 3],
@@ -181,18 +185,19 @@ impl<'a> JointWorkspace<'a> {
             "grana.restore.joint.denominator",
             bytes(plan.core_dims),
         )?;
-        if bytes(plan.core_dims) > cap {
+        let core_bytes = bytes(plan.core_dims);
+        if core_bytes > device.limits().max_buffer_size {
             return Err(format!(
-                "the multi-view deconvolution staging buffer needs {} bytes, beyond the device limit of {cap} bytes",
-                bytes(plan.core_dims)
+                "the multi-view deconvolution readback slots need {core_bytes} bytes, beyond the device limit of {} bytes",
+                device.limits().max_buffer_size
             ));
         }
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("grana.restore.joint.staging"),
-            size: bytes(plan.core_dims),
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let readback = Readback::new(
+            device,
+            "grana.restore.joint.readback",
+            core_bytes,
+            READBACK_SLOTS,
+        );
         let mut workspaces = Vec::with_capacity(views.len());
         let mut geometry = Vec::with_capacity(views.len());
         for (index, view) in views.iter().enumerate() {
@@ -271,7 +276,7 @@ impl<'a> JointWorkspace<'a> {
             estimate,
             numerator,
             denominator,
-            staging,
+            readback,
             plan: plan.clone(),
             shared_dims: shared.dims,
             shared_spacing: shared.spacing,
@@ -291,15 +296,38 @@ impl<'a> JointWorkspace<'a> {
         self.tikhonov = tikhonov;
         let mut front = initial;
         let mut back = vec![0.0f32; front.len()];
+        let tiles = self.plan.tiles.clone();
+        let mut cache = tiles
+            .iter()
+            .map(|_| vec![None; views.len()])
+            .collect::<Vec<Vec<Option<Vec<f32>>>>>();
+        let mut pending = VecDeque::with_capacity(READBACK_SLOTS);
         for _ in 0..iterations {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
-            for tile in &self.plan.tiles {
+            for (tile_index, tile) in tiles.iter().enumerate() {
                 if cancel.cancelled() {
                     return Err(CANCELLED.to_string());
                 }
-                self.step_tile(views, tile, &front, &mut back)?;
+                if pending.len() == READBACK_SLOTS {
+                    let finished = pending
+                        .pop_front()
+                        .expect("the readback ring holds a submitted tile");
+                    self.collect(finished, &mut back)?;
+                }
+                let slot = self
+                    .readback
+                    .reserve()
+                    .expect("a finished readback frees a staging slot");
+                let submitted =
+                    self.submit_tile(views, tile_index, tile, &front, &mut cache, slot)?;
+                self.readback.submitted(submitted);
+                self.readback.register();
+                pending.push_back(tile.core);
+            }
+            while let Some(finished) = pending.pop_front() {
+                self.collect(finished, &mut back)?;
             }
             std::mem::swap(&mut front, &mut back);
         }
@@ -307,6 +335,29 @@ impl<'a> JointWorkspace<'a> {
             return Err("the multi-view deconvolution diverged".to_string());
         }
         Ok(front)
+    }
+
+    fn collect(&mut self, core: Box3, back: &mut [f32]) -> Result<(), String> {
+        let shared_dims = self.shared_dims;
+        let bytes = core.voxels() as usize * 4;
+        self.readback
+            .take_with(self.device, grana_gpu::Poll::Await, |_slot, range| {
+                let values = bytemuck::cast_slice::<u8, f32>(&range[..bytes]);
+                let [cx, cy, cz] = core.dims;
+                let [core_x, core_y, core_z] = core.origin;
+                let [vx, vy] = [shared_dims[0] as usize, shared_dims[1] as usize];
+                for z in 0..cz as usize {
+                    for y in 0..cy as usize {
+                        let local = (cx as usize) * (y + cy as usize * z);
+                        let global = (core_x as usize)
+                            + vx * ((core_y as usize + y) + vy * (core_z as usize + z));
+                        let span = &values[local..local + cx as usize];
+                        back[global..global + cx as usize].copy_from_slice(span);
+                    }
+                }
+            })?
+            .ok_or_else(|| "the multi-view mapping reported no result".to_string())?;
+        Ok(())
     }
 
     fn params_for(&self, view: usize, tile: &TilePlan) -> Params {
@@ -384,13 +435,15 @@ impl<'a> JointWorkspace<'a> {
         }
     }
 
-    fn step_tile(
-        &self,
+    fn submit_tile(
+        &mut self,
         views: &[JointView<'_>],
+        tile_index: usize,
         tile: &TilePlan,
         front: &[f32],
-        back: &mut [f32],
-    ) -> Result<(), String> {
+        cache: &mut [Vec<Option<Vec<f32>>>],
+        slot: usize,
+    ) -> Result<wgpu::SubmissionIndex, String> {
         let device = self.device;
         let queue = self.queue;
         let pipelines = self.pipelines;
@@ -411,7 +464,6 @@ impl<'a> JointWorkspace<'a> {
         let mut encoder = new_encoder(device);
         encoder.clear_buffer(&self.numerator, 0, None);
         encoder.clear_buffer(&self.denominator, 0, None);
-        let mut measured_scratch = Vec::new();
         for index in 0..self.views.len() {
             let workspace = &self.views[index];
             let params = self.params_for(index, tile);
@@ -425,14 +477,14 @@ impl<'a> JointWorkspace<'a> {
             let q = tile.views[index]
                 .q
                 .expect("an active view plans its ratio box");
-            let pixels = views[index].read_region(q.origin, q.dims)?;
-            measured_scratch.clear();
-            measured_scratch.extend_from_slice(&pixels);
-            queue.write_buffer(
-                &workspace.measured,
-                0,
-                bytemuck::cast_slice(&measured_scratch),
-            );
+            if cache[tile_index][index].is_none() {
+                let pixels = views[index].read_region(q.origin, q.dims)?;
+                cache[tile_index][index] = Some(pixels);
+            }
+            let pixels = cache[tile_index][index]
+                .as_ref()
+                .expect("a decoded source tile stays between iterations");
+            queue.write_buffer(&workspace.measured, 0, bytemuck::cast_slice(pixels));
             dispatch(&mut encoder, &pipelines.project, &workspace.group, r.dims);
             dispatch(&mut encoder, &pipelines.blur, &workspace.group, q.dims);
             dispatch(&mut encoder, &pipelines.ratio, &workspace.group, q.dims);
@@ -462,42 +514,9 @@ impl<'a> JointWorkspace<'a> {
             tile.core.dims,
         );
         let bytes = tile.core.voxels() * 4;
-        encoder.copy_buffer_to_buffer(&self.numerator, 0, &self.staging, 0, bytes);
-        let submitted = queue.submit([encoder.finish()]);
-        let slice = self.staging.slice(..bytes);
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        grana_gpu::drain(device, Some(submitted))?;
-        match receiver.recv() {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                return Err(format!(
-                    "the graphics device dropped the multi-view staging buffer: {error}"
-                ));
-            }
-            Err(_) => return Err("the multi-view mapping reported no result".to_string()),
-        }
-        let Ok(range) = slice.get_mapped_range() else {
-            return Err("the graphics device dropped the mapped multi-view buffer".to_string());
-        };
-        let values = bytemuck::cast_slice::<u8, f32>(&range);
-        let [cx, cy, cz] = tile.core.dims;
-        let [core_x, core_y, core_z] = tile.core.origin;
-        let [vx, vy] = [self.shared_dims[0] as usize, self.shared_dims[1] as usize];
-        for z in 0..cz as usize {
-            for y in 0..cy as usize {
-                let local = (cx as usize) * (y + cy as usize * z);
-                let global =
-                    (core_x as usize) + vx * ((core_y as usize + y) + vy * (core_z as usize + z));
-                let span = &values[local..local + cx as usize];
-                back[global..global + cx as usize].copy_from_slice(span);
-            }
-        }
-        drop(range);
-        self.staging.unmap();
-        Ok(())
+        self.readback
+            .stage(&mut encoder, slot, 0, &self.numerator, bytes);
+        Ok(queue.submit([encoder.finish()]))
     }
 }
 

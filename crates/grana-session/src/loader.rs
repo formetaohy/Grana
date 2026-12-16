@@ -31,6 +31,8 @@ pub struct Opened {
     pub labels_error: Option<grana_i18n::Fault>,
     pub tables: grana_image::Tables,
     pub tables_error: Option<grana_i18n::Fault>,
+    pub elements: grana_image::Elements,
+    pub elements_error: Option<grana_i18n::Fault>,
     pub plate: Option<Plate>,
     pub field: usize,
     pub imports: grana_format::ims::Imported,
@@ -357,18 +359,16 @@ fn open(
         ),
     };
     let (tables, tables_error) = match reader.tables() {
-        Ok(tables) => {
-            let unsupported = tables.unsupported().to_vec();
-            let fault = (!unsupported.is_empty()).then(|| {
-                grana_i18n::Fault::external(format!(
-                    "the store holds {} elements, which are not decoded",
-                    unsupported.join(", ")
-                ))
-            });
-            (tables, fault)
-        }
+        Ok(tables) => (tables, None),
         Err(detail) => (
             grana_image::Tables::empty(),
+            Some(grana_i18n::Fault::external(detail.to_string())),
+        ),
+    };
+    let (elements, elements_error) = match reader.elements() {
+        Ok(elements) => (elements, None),
+        Err(detail) => (
+            grana_image::Elements::empty(),
             Some(grana_i18n::Fault::external(detail.to_string())),
         ),
     };
@@ -397,6 +397,8 @@ fn open(
         labels_error,
         tables,
         tables_error,
+        elements,
+        elements_error,
         plate,
         field,
         imports,

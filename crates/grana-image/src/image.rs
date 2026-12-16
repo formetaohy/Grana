@@ -121,6 +121,10 @@ impl Image {
         self.vault.reader().tables()
     }
 
+    pub fn elements(&self) -> Result<grana_format::zarr::Elements, Error> {
+        self.vault.reader().elements()
+    }
+
     pub fn format(&self) -> Option<Format> {
         self.vault.reader().format()
     }

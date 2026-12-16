@@ -27,8 +27,8 @@ impl Session {
         self.loading = Some(file_name(&path));
         self.source = Some(Loader::file_series(path, series));
         self.pending = None;
-        self.project = None;
-        self.baseline = None;
+        self.document.project = None;
+        self.document.baseline = None;
         self.plate = None;
         self.field = 0;
         self.fields.clear();
@@ -59,8 +59,8 @@ impl Session {
         self.loading = Some(url.clone());
         self.source = Some(Loader::remote_series(url, series));
         self.pending = None;
-        self.project = None;
-        self.baseline = None;
+        self.document.project = None;
+        self.document.baseline = None;
         self.plate = None;
         self.field = 0;
         self.fields.clear();
@@ -166,8 +166,8 @@ impl Session {
         self.loading = Some(source.label());
         self.source = Some(next);
         self.pending = None;
-        self.project = None;
-        self.baseline = None;
+        self.document.project = None;
+        self.document.baseline = None;
         self.clear_plate();
         self.reset();
         Transfer::Started
@@ -210,8 +210,8 @@ impl Session {
         self.loading = Some(source.label());
         self.source = Some(next);
         self.pending = None;
-        self.project = None;
-        self.baseline = None;
+        self.document.project = None;
+        self.document.baseline = None;
         self.reset();
         Transfer::Started
     }
@@ -228,7 +228,7 @@ impl Session {
         self.field = 0;
         self.fields.clear();
         self.clear_plate();
-        self.tasks.document = Some(Document::open(path, Arc::clone(&self.store)));
+        self.tasks.document = Some(ProjectTransfer::open(path, Arc::clone(&self.store)));
         Transfer::Started
     }
 
@@ -242,7 +242,7 @@ impl Session {
             return;
         }
         self.apply_measure();
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(source) = self.source_ref() else {
@@ -262,23 +262,24 @@ impl Session {
         };
         let project = Project::capture(
             scene,
-            &self.measure,
+            &self.document.measure,
             source,
             view,
-            self.views.clone(),
-            self.panes.clone(),
+            self.document.views.clone(),
+            self.document.panes.clone(),
             fingerprint,
         );
         let hash = self.document_hash();
-        self.tasks.document = Some(Document::save(project, path, hash));
+        self.tasks.document = Some(ProjectTransfer::save(project, path, hash));
     }
 
     pub fn project(&self) -> Option<&Path> {
-        self.project.as_deref()
+        self.document.project.as_deref()
     }
 
     pub fn suggested_project(&self) -> String {
         let name = self
+            .document
             .scene
             .as_ref()
             .map_or("project", |scene| scene.dataset.name());
@@ -334,8 +335,8 @@ impl Session {
                     path: path.to_path_buf(),
                     project,
                 });
-                self.project = None;
-                self.baseline = None;
+                self.document.project = None;
+                self.document.baseline = None;
                 self.reset();
             }
             ProjectSource::Remote { url, series, .. } => {
@@ -353,8 +354,8 @@ impl Session {
                     path: path.to_path_buf(),
                     project,
                 });
-                self.project = None;
-                self.baseline = None;
+                self.document.project = None;
+                self.document.baseline = None;
                 self.reset();
             }
         }
@@ -373,8 +374,8 @@ impl Session {
                 self.record_recent(RecentEntry::project(&path));
                 match target {
                     document::Target::Document => {
-                        self.project = Some(path);
-                        self.baseline = hash;
+                        self.document.project = Some(path);
+                        self.document.baseline = hash;
                         self.clear_recovery();
                     }
                     document::Target::Field(series) => {
@@ -385,8 +386,8 @@ impl Session {
                             )));
                             return;
                         };
-                        field.project = Some(path.clone());
-                        field.baseline = hash;
+                        field.document.project = Some(path.clone());
+                        field.document.baseline = hash;
                         field.unsaved = false;
                         let name = field.name.clone();
                         self.fields.prune();
@@ -424,7 +425,7 @@ impl Session {
     }
 
     pub(super) fn source_ref(&self) -> Option<ProjectSource> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         self.source_of(&scene.dataset, self.series_index)
     }
 
@@ -452,36 +453,24 @@ impl Session {
     }
 
     pub fn document_hash(&self) -> Option<u64> {
-        let scene = self.scene.as_ref()?;
-        let views = self
-            .views
-            .iter()
-            .fold(0u64, |hash, view| hash.rotate_left(7) ^ view.document());
-        let panes = self
-            .panes
-            .iter()
-            .fold(0u64, |hash, pane| hash.rotate_left(7) ^ pane.document());
-        Some(
-            scene.document_hash()
-                ^ self.measure.state_hash()
-                ^ self.timeline.document()
-                ^ views
-                ^ panes
-                ^ self.export.document(),
-        )
+        self.document.hash()
     }
 
     pub(crate) fn edit_hash(&self) -> Option<u64> {
         let document = self.document_hash()?;
-        let view = match &self.view {
+        let view = match &self.document.view {
             Some(view) => view.document(),
-            None => self.current_view.as_ref().map_or(0, ViewState::document),
+            None => self
+                .document
+                .current_view
+                .as_ref()
+                .map_or(0, ViewState::document),
         };
         Some(document ^ view)
     }
 
     pub(super) fn reset(&mut self) {
-        self.measure.reset();
+        self.document.measure.reset();
         self.tasks.clear();
         self.edits.clear();
         self.labels_queue.clear();
@@ -496,23 +485,24 @@ impl Session {
         self.inquiry = None;
         self.answer = None;
         self.discard_streamed();
-        self.timeline = Timeline::new(30, 1.0);
-        self.view = None;
-        self.current_view = None;
-        self.views.clear();
-        self.panes.clear();
-        self.history.clear();
+        self.document.timeline = Timeline::new(30, 1.0);
+        self.document.view = None;
+        self.document.current_view = None;
+        self.document.views.clear();
+        self.document.panes.clear();
+        self.document.history.clear();
         self.label_images.clear();
         self.tables = grana_image::Tables::empty();
+        self.elements = grana_image::Elements::empty();
         self.fingerprint = None;
         self.fingerprint_pending = false;
         self.fingerprint_failed = false;
         self.deferred_open = None;
-        self.mask_stamps.clear();
+        self.document.mask_stamps.clear();
         self.mask_extents.clear();
         self.channels = None;
-        self.coloc_thresholds = None;
-        self.export = Export::NATIVE;
+        self.document.coloc_thresholds = None;
+        self.document.export = Export::NATIVE;
         self.transfer.reset();
     }
 
@@ -526,10 +516,10 @@ impl Session {
         self.abort_recipe();
         self.analysis.clear();
         self.progress.clear();
-        self.measure.reset();
+        self.document.measure.reset();
         self.discard_streamed();
-        self.timeline = Timeline::new(30, frame_duration(&scene));
-        self.history.clear();
+        self.document.timeline = Timeline::new(30, frame_duration(&scene));
+        self.document.history.clear();
         let mut imports = true;
         let mut restored = Restored::Fresh;
         if let Some(pending) = self.pending.take() {
@@ -553,14 +543,16 @@ impl Session {
                                 origin = ?CalibrationOrigin::Project,
                                 "the project set the voxel size"
                             );
-                            self.measure.restore(pending.project.measure, &scene);
+                            self.document
+                                .measure
+                                .restore(pending.project.measure, &scene);
                             let view = pending.project.view;
-                            self.views = pending.project.views;
-                            self.panes = pending.project.panes;
-                            self.timeline = view.timeline.clone();
-                            self.export = view.export;
-                            self.view = Some(view);
-                            self.project = Some(pending.path);
+                            self.document.views = pending.project.views;
+                            self.document.panes = pending.project.panes;
+                            self.document.timeline = view.timeline.clone();
+                            self.document.export = view.export;
+                            self.document.view = Some(view);
+                            self.document.project = Some(pending.path);
                             imports = false;
                         }
                         Err(fault) => {
@@ -584,7 +576,7 @@ impl Session {
                 }
             }
         }
-        self.scene = Some(scene);
+        self.document.scene = Some(scene);
         if let Some(full) = fingerprint {
             match self.fields.take(self.series_index, full) {
                 Recovered::Field(field) => {
@@ -605,11 +597,11 @@ impl Session {
         }
         self.fingerprint = fingerprint;
         self.replace();
-        self.mask_stamps.clear();
+        self.document.mask_stamps.clear();
         self.mask_extents.clear();
         self.transfer.reset();
         if let Some(source) = &self.source {
-            if let Some(scene) = self.scene.as_ref() {
+            if let Some(scene) = self.document.scene.as_ref() {
                 source.set_time(scene.time());
                 if let Err(fault) = source.set_drifts(scene.drifts().clone()) {
                     self.notices.say(Message::error(Notice::fault(fault)));
@@ -619,8 +611,8 @@ impl Session {
             }
         }
         self.install_channels();
-        if let Some(scene) = self.scene.as_ref() {
-            self.mask_stamps = scene.mask_stamps();
+        if let Some(scene) = self.document.scene.as_ref() {
+            self.document.mask_stamps = scene.mask_stamps();
             match scene.mask_extents(scene.time()) {
                 Ok(extents) => self.mask_extents = extents,
                 Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
@@ -681,12 +673,18 @@ impl Session {
             "dataset opened"
         );
         let imported = imports && !opened.imports.is_empty();
+        let table_imported = imports && !opened.tables.is_empty();
+        let element_imported = imports && !opened.elements.is_empty();
         if imports {
             self.import_scene(opened.imports, &file);
         }
         self.tables = opened.tables;
-        if imports && !self.tables.is_empty() {
+        if table_imported {
             self.import_tables(&file);
+        }
+        self.elements = opened.elements;
+        if element_imported {
+            self.import_elements(&file);
         }
         self.remember_open(current.as_ref(), &name, selected);
         match fingerprint {
@@ -735,11 +733,18 @@ impl Session {
                 Notice::fault(detail),
             )));
         }
-        if imported {
-            self.baseline = self.document_hash();
+        if let Some(detail) = opened.elements_error {
+            self.notices.say(Message::error(Notice::context(
+                What::Reading,
+                self.dataset_name(),
+                Notice::fault(detail),
+            )));
+        }
+        if imported || table_imported || element_imported {
+            self.document.baseline = self.document_hash();
         }
         if self.batch_review.is_some() {
-            self.baseline = None;
+            self.document.baseline = None;
             self.deferred = true;
         }
     }
@@ -806,6 +811,7 @@ impl Session {
                         self.reads_delivered += 1;
                         self.transfer.record(bytes, Instant::now());
                         let current = self
+                            .document
                             .scene
                             .as_ref()
                             .is_some_and(|scene| scene.time() == request.time);
@@ -853,13 +859,13 @@ impl Session {
                     )));
                     self.analysis.clear();
                     self.progress.clear();
-                    self.scene = None;
+                    self.document.scene = None;
                     self.source = None;
                     self.channels = None;
                     self.feed.clear();
                     self.abandoned.clear();
-                    self.project = None;
-                    self.baseline = None;
+                    self.document.project = None;
+                    self.document.baseline = None;
                     self.fingerprint = None;
                     self.fingerprint_pending = false;
                     self.fingerprint_failed = false;

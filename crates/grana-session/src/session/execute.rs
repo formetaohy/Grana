@@ -70,23 +70,23 @@ impl Session {
                 absorb(self.select_field(index), &mut effects);
             }
             Command::Select(selection) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.select(selection);
                 }
             }
             Command::ToggleSelect(selection) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.toggle_select(selection);
                 }
             }
             Command::AddObject(kind) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     let channel = scene.selected;
                     scene.add_object(kind, channel);
                 }
             }
             Command::AddSegment => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     let channel = scene.selected;
                     let depth = scene.dataset.extent().z();
                     scene.add_segment(channel, SegmentParams::new(depth));
@@ -94,6 +94,7 @@ impl Session {
             }
             Command::SetSegment { set, params } => {
                 let changed = self
+                    .document
                     .scene
                     .as_mut()
                     .and_then(|scene| scene.objects.get_mut(set))
@@ -178,6 +179,7 @@ impl Session {
             Command::ImportLocalizations => self.choose_import_localizations(),
             Command::RenameObject { set, name } => {
                 let renamed = self
+                    .document
                     .scene
                     .as_mut()
                     .is_some_and(|scene| scene.rename_object(set, &name));
@@ -185,12 +187,13 @@ impl Session {
                     .offer((!renamed).then(|| Message::error(Notice::ObjectSetNamesDifferDo)));
             }
             Command::ReorderObject { set, index } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.reorder_object(set, index);
                 }
             }
             Command::DeleteObject { set, time, object } => {
                 let removed = self
+                    .document
                     .scene
                     .as_mut()
                     .map(|scene| scene.delete_object(set, time, object));
@@ -215,7 +218,7 @@ impl Session {
                 self.extract_filtered();
             }
             Command::DuplicateObject(set) => {
-                let copied = match self.scene.as_mut() {
+                let copied = match self.document.scene.as_mut() {
                     Some(scene) => scene.duplicate_object(set),
                     None => Ok(None),
                 };
@@ -266,7 +269,7 @@ impl Session {
                 self.clear_mask(set);
             }
             Command::RemoveObject(set) => {
-                let masked = self.scene.as_ref().is_some_and(|scene| {
+                let masked = self.document.scene.as_ref().is_some_and(|scene| {
                     scene
                         .derived()
                         .iter()
@@ -309,23 +312,23 @@ impl Session {
                     self.recut = None;
                 }
                 self.clear_relations(set);
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_object(set);
                 }
                 self.refresh_dependents(set);
             }
             Command::AddSeed { set, position } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.add_seed(set, position);
                 }
             }
             Command::RemoveSeed { set, index } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.remove_seed(set, index);
                 }
             }
             Command::ClearSeeds(set) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_seeds(set);
                 }
             }
@@ -355,31 +358,31 @@ impl Session {
                 self.cancel(Job::Track(set));
             }
             Command::ClearTracks(set) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_tracks(set);
                 }
             }
             Command::SelectChannel(index) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.select_channel(index);
                 }
             }
             Command::SetChannelEnabled { channel, enabled } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && let Some(target) = scene.channels.get_mut(channel)
                 {
                     target.enabled = enabled;
                 }
             }
             Command::SetChannelOpacity { channel, opacity } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && let Some(target) = scene.channels.get_mut(channel)
                 {
                     target.opacity = opacity.clamp(0.0, 1.0);
                 }
             }
             Command::SetChannelTint { channel, tint } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && channel < scene.channels.len()
                 {
                     scene.set_channel_tint(channel, tint);
@@ -389,7 +392,7 @@ impl Session {
                 channel,
                 projection,
             } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && channel < scene.channels.len()
                 {
                     scene.set_channel_projection(channel, projection);
@@ -400,7 +403,7 @@ impl Session {
                     grana_log::alert!(
                         "grana: the gamma {gamma} of channel {channel} is not a finite number and is ignored"
                     );
-                } else if let Some(scene) = self.scene.as_mut()
+                } else if let Some(scene) = self.document.scene.as_mut()
                     && channel < scene.channels.len()
                 {
                     scene.set_channel_gamma(
@@ -410,7 +413,7 @@ impl Session {
                 }
             }
             Command::SetChannelEqualized { channel, equalized } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && channel < scene.channels.len()
                     && !scene.set_channel_equalized(channel, equalized)
                 {
@@ -420,7 +423,7 @@ impl Session {
                 }
             }
             Command::PercentileWindow(channel) => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && channel < scene.channels.len()
                     && !scene.percentile_window(channel)
                 {
@@ -430,17 +433,17 @@ impl Session {
                 }
             }
             Command::SetWindow { channel, window } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_window(channel, window.min(), window.max());
                 }
             }
             Command::ResetWindow(channel) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.reset_window(channel);
                 }
             }
             Command::SetTransfer { channel, transfer } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && channel < scene.channels.len()
                 {
                     assert!(
@@ -461,7 +464,7 @@ impl Session {
                 }
             }
             Command::SetLabelMetric { set, metric } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_label_metric(set, metric);
                 }
             }
@@ -471,14 +474,14 @@ impl Session {
                 objects,
                 hidden,
             } => {
-                if let Some(scene) = self.scene.as_mut()
+                if let Some(scene) = self.document.scene.as_mut()
                     && let Err(detail) = scene.set_object_hidden(set, time, &objects, hidden)
                 {
                     self.notices.say(Message::error(Notice::fault(detail)));
                 }
             }
             Command::ClearHidden(set) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_hidden(set);
                 }
             }
@@ -493,13 +496,14 @@ impl Session {
                 }
             }
             Command::SetObjectMaterial { set, material } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_object_material(set, material);
                 }
             }
             Command::SetObjectParams { set, params } => {
                 let root = self.detection_root(set).unwrap_or(set);
                 let imported = self
+                    .document
                     .scene
                     .as_ref()
                     .and_then(|scene| scene.objects.get(root))
@@ -517,27 +521,27 @@ impl Session {
                 }
             }
             Command::SetObjectColoring { set, coloring } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_object_coloring(set, coloring);
                 }
             }
             Command::SetMask(source) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_mask(source);
                 }
             }
             Command::SetMaskRadius(radius) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_mask_radius(radius);
                 }
             }
             Command::SetMaskFilter(filter) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_mask_filter(filter);
                 }
             }
             Command::AddPoint { at } => {
-                let id = self.scene.as_mut().map(|scene| {
+                let id = self.document.scene.as_mut().map(|scene| {
                     let frame = Some(scene.time());
                     let id = scene.annotations.add_point(at, frame);
                     scene.annotations.select(Some(id));
@@ -548,26 +552,26 @@ impl Session {
                 }
             }
             Command::AddDistance { from, to } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     let frame = Some(scene.time());
                     let id = scene.annotations.add_distance(from, to, frame);
                     scene.annotations.select(Some(id));
                 }
             }
             Command::AddText { at, text } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     let frame = Some(scene.time());
                     let id = scene.annotations.add_text(at, &text, frame);
                     scene.annotations.select(Some(id));
                 }
             }
             Command::RenameAnnotation { id, name } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.rename(id, &name);
                 }
             }
             Command::SelectAnnotation(id) => {
-                let frame = self.scene.as_mut().and_then(|scene| {
+                let frame = self.document.scene.as_mut().and_then(|scene| {
                     scene.annotations.select(id);
                     let id = id?;
                     scene.annotations.get(id)?.frame()
@@ -582,29 +586,29 @@ impl Session {
                 }
             }
             Command::SetAnnotationVisible { id, visible } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.set_visible(id, visible);
                 }
             }
             Command::SetAnnotationKind { id, kind } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.set_kind(id, kind);
                 }
             }
             Command::SetAnnotationFrame { id, frame } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.set_frame(id, frame);
                 }
             }
             Command::SampleProfile { id } => self.sample_profile(id),
             Command::SamplePoint { id } => self.sample_point(id),
             Command::RemoveAnnotation(id) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.remove(id);
                 }
             }
             Command::ClearAnnotations => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.annotations.clear();
                 }
             }
@@ -619,7 +623,7 @@ impl Session {
                 }
             }
             Command::SetTrackThickness { set, thickness } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_track_thickness(set, thickness);
                 }
             }
@@ -630,13 +634,13 @@ impl Session {
             }
             Command::SelectTrack { set, track } => {
                 if let Some(track) = track
-                    && let Some(scene) = self.scene.as_mut()
+                    && let Some(scene) = self.document.scene.as_mut()
                 {
                     scene.select_track(set, track);
                 }
             }
             Command::CutTrack { set, time, object } => {
-                let cut = match self.scene.as_mut() {
+                let cut = match self.document.scene.as_mut() {
                     Some(scene) => scene.cut_track(set, time, object),
                     None => Ok(false),
                 };
@@ -656,7 +660,7 @@ impl Session {
                 source,
                 target,
             } => {
-                let joined = match self.scene.as_mut() {
+                let joined = match self.document.scene.as_mut() {
                     Some(scene) => scene.join_tracks(set, source, target),
                     None => Ok(false),
                 };
@@ -677,7 +681,7 @@ impl Session {
                 first,
                 second,
             } => {
-                let divided = match self.scene.as_mut() {
+                let divided = match self.document.scene.as_mut() {
                     Some(scene) => scene.divide_tracks(set, parent, first, second),
                     None => Ok(false),
                 };
@@ -698,7 +702,7 @@ impl Session {
                 second,
                 child,
             } => {
-                let merged = match self.scene.as_mut() {
+                let merged = match self.document.scene.as_mut() {
                     Some(scene) => scene.merge_tracks(set, first, second, child),
                     None => Ok(false),
                 };
@@ -714,7 +718,7 @@ impl Session {
                 }
             }
             Command::ReparentTrack { set, child, parent } => {
-                let adopted = match self.scene.as_mut() {
+                let adopted = match self.document.scene.as_mut() {
                     Some(scene) => scene.reparent_track(set, child, parent),
                     None => Ok(false),
                 };
@@ -730,7 +734,7 @@ impl Session {
                 }
             }
             Command::DetachTrack { set, child } => {
-                let detached = match self.scene.as_mut() {
+                let detached = match self.document.scene.as_mut() {
                     Some(scene) => scene.detach_track(set, child),
                     None => Ok(false),
                 };
@@ -746,12 +750,12 @@ impl Session {
                 }
             }
             Command::SetRegion(region) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_region(region);
                 }
             }
             Command::SetClip(clip) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_clip(clip);
                 }
             }
@@ -761,7 +765,7 @@ impl Session {
                         .say(Message::error(Notice::WaitRunningAnalysisOrExport));
                     return Effects::default();
                 }
-                let Some(scene) = self.scene.as_mut() else {
+                let Some(scene) = self.document.scene.as_mut() else {
                     self.notices.say(Message::error(Notice::NoDataset));
                     return Effects::default();
                 };
@@ -787,12 +791,12 @@ impl Session {
                     )));
                     return Effects::default();
                 }
-                self.measure.reset();
+                self.document.measure.reset();
                 self.install_channels();
                 self.reload_streamed();
                 self.replace();
-                if let Some(scene) = self.scene.as_ref() {
-                    self.mask_stamps = scene.mask_stamps();
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.mask_stamps = scene.mask_stamps();
                     match scene.mask_extents(scene.time()) {
                         Ok(extents) => self.mask_extents = extents,
                         Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
@@ -807,96 +811,96 @@ impl Session {
                 }));
             }
             Command::SetExposure(exposure) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.exposure = exposure;
                 }
             }
             Command::SetShading(shading) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.shading = shading;
                 }
             }
             Command::ResetRendering => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.shading = Shading::default();
                     scene.exposure = 1.0;
                 }
             }
-            Command::SetMeasureSet(set) => match (set, self.scene.as_mut()) {
-                (Some(set), Some(scene)) => self.measure.select(set, scene),
+            Command::SetMeasureSet(set) => match (set, self.document.scene.as_mut()) {
+                (Some(set), Some(scene)) => self.document.measure.select(set, scene),
                 (Some(_), None) => {}
-                (None, _) => self.measure.clear(),
+                (None, _) => self.document.measure.clear(),
             },
             Command::SetMeasureTarget(target) => {
-                if let Some(scene) = self.scene.as_ref() {
-                    self.measure.set_target(target, scene);
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.measure.set_target(target, scene);
                 }
             }
             Command::SetMeasurePlugin(plugin) => {
-                self.measure.set_plugin(plugin);
+                self.document.measure.set_plugin(plugin);
             }
             Command::TrainClassifier { set, features } => self.train_classifier(set, features),
             Command::ClearClassifier(set) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_classifier(set);
                 }
             }
             Command::SetGrouping { set, grouping } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_grouping(set, grouping);
                 }
             }
             Command::SetMeasureGroup(group) => {
-                if let Some(scene) = self.scene.as_mut() {
-                    self.measure.set_group(group, scene);
+                if let Some(scene) = self.document.scene.as_mut() {
+                    self.document.measure.set_group(group, scene);
                 }
                 if group != grana_measure::Group::Object {
-                    self.measure.set_plugin(None);
+                    self.document.measure.set_plugin(None);
                 }
             }
             Command::SetMeasureAggregate(aggregate) => {
-                if let Some(scene) = self.scene.as_mut() {
-                    self.measure.set_aggregate(aggregate, scene);
+                if let Some(scene) = self.document.scene.as_mut() {
+                    self.document.measure.set_aggregate(aggregate, scene);
                 }
             }
-            Command::SetMeasureScope(scope) => self.measure.set_scope(scope),
-            Command::SetLasso(lasso) => self.measure.set_lasso(lasso),
-            Command::AddFilter => self.measure.add_filter(),
-            Command::RemoveFilter(index) => self.measure.remove_filter(index),
-            Command::SetFilter { index, filter } => self.measure.set_filter(index, filter),
+            Command::SetMeasureScope(scope) => self.document.measure.set_scope(scope),
+            Command::SetLasso(lasso) => self.document.measure.set_lasso(lasso),
+            Command::AddFilter => self.document.measure.add_filter(),
+            Command::RemoveFilter(index) => self.document.measure.remove_filter(index),
+            Command::SetFilter { index, filter } => self.document.measure.set_filter(index, filter),
             Command::RetargetFilter { index, column } => {
-                self.measure.retarget_filter(index, column);
+                self.document.measure.retarget_filter(index, column);
             }
             Command::SetColumnVisible { index, visible } => {
-                self.measure.set_column_visible(index, visible);
+                self.document.measure.set_column_visible(index, visible);
             }
-            Command::ShowAllColumns => self.measure.show_all_columns(),
-            Command::SetMeasureVisibility(visible) => self.measure.set_visibility(visible),
-            Command::SetMeasureView(view) => self.measure.set_view(view),
-            Command::SetPlotAxis { axis, column } => self.measure.set_axis(axis, column),
+            Command::ShowAllColumns => self.document.measure.show_all_columns(),
+            Command::SetMeasureVisibility(visible) => self.document.measure.set_visibility(visible),
+            Command::SetMeasureView(view) => self.document.measure.set_view(view),
+            Command::SetPlotAxis { axis, column } => self.document.measure.set_axis(axis, column),
             Command::SetGate {
                 column,
                 minimum,
                 maximum,
-            } => self.measure.set_gate(column, minimum, maximum),
-            Command::ToggleSort(index) => self.measure.toggle_sort(index),
+            } => self.document.measure.set_gate(column, minimum, maximum),
+            Command::ToggleSort(index) => self.document.measure.toggle_sort(index),
             Command::SetColocPair(pair) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.coloc.set_pair(pair, scene.channels.len());
                 }
             }
             Command::SetColocThresholds(thresholds) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.coloc.set_thresholds(thresholds);
                 }
             }
             Command::SetColocSettings(settings) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.coloc.set_settings(settings);
                 }
             }
             Command::RemoveColocResult(pair) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.coloc.remove_result(pair);
                 }
             }
@@ -909,28 +913,28 @@ impl Session {
                 self.cancel(Job::ObjectColoc(set));
             }
             Command::ClearObjectColoc(set) => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_object_coloc(set);
                 }
             }
             Command::AnalyzeLocalizations(set) => self.start_localizations(set),
             Command::SetLocalizationSpec { set, spec } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_localization_spec(set, spec);
                 }
             }
             Command::SetLocalizationGroupColored { set, group_colored } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_localization_group_colored(set, group_colored);
                 }
             }
             Command::SetLocalizationProjected { set, projected } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_localization_projected(set, projected);
                 }
             }
             Command::SetLocalizationClusters { set, clusters } => {
-                if let Some(scene) = self.scene.as_mut() {
+                if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_localization_clusters(set, clusters);
                 }
             }
@@ -1062,14 +1066,14 @@ impl Session {
             Command::RemoveView(index) => {
                 self.remove_view(index);
             }
-            Command::ClearKeyframes => self.timeline.clear(),
+            Command::ClearKeyframes => self.document.timeline.clear(),
             Command::DeleteKeyframe(index) => {
-                self.timeline.remove(index);
+                self.document.timeline.remove(index);
             }
-            Command::SetTimelineFps(fps) => self.timeline.set_fps(fps),
-            Command::SetTimelineDuration(duration) => self.timeline.set_duration(duration),
+            Command::SetTimelineFps(fps) => self.document.timeline.set_fps(fps),
+            Command::SetTimelineDuration(duration) => self.document.timeline.set_duration(duration),
             Command::ExportMovie { transparent } => effects.movie = Some(transparent),
-            Command::SetExport(export) => self.export = export,
+            Command::SetExport(export) => self.document.export = export,
             Command::ExportSequence => effects.sequence = true,
             Command::CancelExport => effects.cancel_export = true,
             Command::Undo | Command::Redo => {
@@ -1091,7 +1095,7 @@ impl Session {
         if self.loading.is_some() {
             return None;
         }
-        let undo = if self.history.coalesces(&edit) {
+        let undo = if self.document.history.coalesces(&edit) {
             Undo::Coalesced
         } else {
             Undo::Snapshot(Box::new(self.snapshot()?))
@@ -1115,19 +1119,19 @@ impl Session {
         let started = self.analysis.len() > analyses;
         if changed || (edit.asynchronous() && started) {
             self.deferred = false;
-            self.history.record(edit, undo);
+            self.document.history.record(edit, undo);
         }
     }
 
     pub(super) fn snapshot(&self) -> Option<Snapshot> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         Some(Snapshot::capture(
             scene,
-            &self.measure,
-            &self.timeline,
-            self.export,
-            &self.views,
-            self.current_view.as_ref().map(|view| view.camera),
+            &self.document.measure,
+            &self.document.timeline,
+            self.document.export,
+            &self.document.views,
+            self.document.current_view.as_ref().map(|view| view.camera),
         ))
     }
 
@@ -1138,7 +1142,7 @@ impl Session {
         let Some(current) = self.snapshot() else {
             return Effects::default();
         };
-        let Some((edit, snapshot)) = self.history.undo(current) else {
+        let Some((edit, snapshot)) = self.document.history.undo(current) else {
             return Effects::default();
         };
         self.edits.clear();
@@ -1158,7 +1162,7 @@ impl Session {
         let Some(current) = self.snapshot() else {
             return Effects::default();
         };
-        let Some((edit, snapshot)) = self.history.redo(current) else {
+        let Some((edit, snapshot)) = self.document.history.redo(current) else {
             return Effects::default();
         };
         self.edits.clear();
@@ -1234,7 +1238,7 @@ impl Session {
             camera,
             pyramid,
         } = snapshot;
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         let recalibrated = scene.dataset.pyramid() != &pyramid;
@@ -1251,21 +1255,22 @@ impl Session {
             return;
         }
         let derived = scene.derived_shared() != derived;
-        self.measure.restore(measure, scene);
-        self.measure.set_roi(scene.region_scope());
-        self.timeline = timeline.clamped(scene.frame_count());
-        self.export = export;
-        self.views = views;
+        self.document.measure.restore(measure, scene);
+        self.document.measure.set_roi(scene.region_scope());
+        self.document.timeline = timeline.clamped(scene.frame_count());
+        self.document.export = export;
+        self.document.views = views;
         let placed = camera.filter(|camera| {
-            self.current_view
+            self.document
+                .current_view
                 .as_ref()
                 .is_none_or(|view| view.camera != *camera)
         });
         if let Some(camera) = placed {
-            self.view = Some(ViewState {
+            self.document.view = Some(ViewState {
                 camera,
-                timeline: self.timeline.clone(),
-                export: self.export,
+                timeline: self.document.timeline.clone(),
+                export: self.document.export,
             });
         }
         if let Some(source) = &self.source {
@@ -1278,8 +1283,8 @@ impl Session {
         if recalibrated {
             self.install_channels();
             self.reload_streamed();
-            if let Some(scene) = self.scene.as_ref() {
-                self.mask_stamps = scene.mask_stamps();
+            if let Some(scene) = self.document.scene.as_ref() {
+                self.document.mask_stamps = scene.mask_stamps();
                 match scene.mask_extents(scene.time()) {
                     Ok(extents) => self.mask_extents = extents,
                     Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
@@ -1309,6 +1314,6 @@ impl Session {
     }
 
     pub(super) fn object_mut(&mut self, set: ObjectSetId) -> Option<&mut grana_scene::ObjectSet> {
-        self.scene.as_mut()?.objects.get_mut(set)
+        self.document.scene.as_mut()?.objects.get_mut(set)
     }
 }

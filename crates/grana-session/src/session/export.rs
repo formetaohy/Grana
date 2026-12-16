@@ -120,7 +120,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        if self.scene.is_none() {
+        if self.document.scene.is_none() {
             self.notices
                 .say(Message::info(Notice::OpenDatasetExportingProvenance));
             return;
@@ -146,7 +146,7 @@ impl Session {
                 .say(Message::error(Notice::AnalysisCarriesProtocol));
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let mut sets = Vec::new();
@@ -197,7 +197,7 @@ impl Session {
     }
 
     pub(super) fn export_coloc(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(result) = scene.coloc.result() else {
@@ -226,7 +226,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(result) = scene.coloc.result() else {
@@ -247,14 +247,14 @@ impl Session {
     }
 
     pub(super) fn export_measure(&mut self) {
-        if self.measure.view().spatial() {
+        if self.document.measure.view().spatial() {
             self.export_spatial();
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        let Some(set) = self.measure.set() else {
+        let Some(set) = self.document.measure.set() else {
             self.notices
                 .say(Message::info(Notice::ChooseObjectSetExportingStatistics));
             return;
@@ -264,7 +264,7 @@ impl Session {
         };
         let channel = scene.dataset.channels()[object.channel()].name();
         let name = object.name();
-        let group = match self.measure.group() {
+        let group = match self.document.measure.group() {
             Group::Object => "objects",
             Group::Track => "tracks",
             Group::Timepoint => "timepoints",
@@ -293,10 +293,10 @@ impl Session {
         let Some(path) = path else {
             return;
         };
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        let Some(set) = self.measure.set() else {
+        let Some(set) = self.document.measure.set() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -308,23 +308,27 @@ impl Session {
                 .say(Message::info(Notice::StatisticsBeingMeasuredTheyExported));
             return;
         }
-        if self.measure.export(scene).is_some() {
+        if self.document.measure.export(scene).is_some() {
             self.start_csv_export(path, name);
             return;
         }
-        let request =
-            match TableRequest::of(scene, set, self.measure.group(), self.measure.aggregate()) {
-                Ok(TableRequestOutcome::Ready(request)) => *request,
-                Ok(TableRequestOutcome::Missing | TableRequestOutcome::Ungrouped) => {
-                    self.notices
-                        .say(Message::error(Notice::StatisticsChosenObjectSetHold));
-                    return;
-                }
-                Err(fault) => {
-                    self.notices.say(Message::error(Notice::fault(fault)));
-                    return;
-                }
-            };
+        let request = match TableRequest::of(
+            scene,
+            set,
+            self.document.measure.group(),
+            self.document.measure.aggregate(),
+        ) {
+            Ok(TableRequestOutcome::Ready(request)) => *request,
+            Ok(TableRequestOutcome::Missing | TableRequestOutcome::Ungrouped) => {
+                self.notices
+                    .say(Message::error(Notice::StatisticsChosenObjectSetHold));
+                return;
+            }
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::fault(fault)));
+                return;
+            }
+        };
         self.tasks.defer_csv(path, request.key(), name);
     }
 
@@ -333,7 +337,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             self.notices.say(Message::error(
                 Notice::OpenDatasetExportingMeasurementPoints,
             ));
@@ -358,7 +362,7 @@ impl Session {
     }
 
     fn write_points(&mut self, path: PathBuf) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             self.notices.say(Message::error(
                 Notice::OpenDatasetExportingMeasurementPoints,
             ));
@@ -392,7 +396,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             self.notices
                 .say(Message::error(Notice::OpenDatasetExportingShollAnalysis));
             return;
@@ -426,7 +430,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(object) = scene.objects.get(set) else {
@@ -451,10 +455,10 @@ impl Session {
     }
 
     fn export_spatial(&mut self) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        let Some(set) = self.measure.set() else {
+        let Some(set) = self.document.measure.set() else {
             self.notices
                 .say(Message::info(Notice::ChooseObjectSetExportingSpatial));
             return;
@@ -462,12 +466,12 @@ impl Session {
         let Some(object) = scene.objects.get(set) else {
             return;
         };
-        if self.measure.plot().is_none() {
+        if self.document.measure.plot().is_none() {
             self.notices
                 .say(Message::info(Notice::SpatialStatisticsStillBeingComputed));
             return;
         }
-        let stem = match self.measure.view() {
+        let stem = match self.document.measure.view() {
             grana_measure::MeasureView::Ripley => "ripley",
             grana_measure::MeasureView::NearestNeighbour => "nearest",
             grana_measure::MeasureView::Enrichment => "cozi",
@@ -494,7 +498,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let text = match self.measure.plot() {
+        let text = match self.document.measure.plot() {
             Some(grana_measure::Plot::Ripley(ripley)) => ripley.table(),
             Some(grana_measure::Plot::NearestNeighbour(nearest)) => nearest.table(),
             Some(grana_measure::Plot::Enrichment(enrichment)) => enrichment.table(),
@@ -508,11 +512,14 @@ impl Session {
         key: grana_scene::PlotKey,
         plot: Option<grana_measure::Plot>,
     ) {
-        self.measure.install_plot(key, plot);
+        self.document.measure.install_plot(key, plot);
     }
 
     pub(super) fn finish_measure(&mut self, key: MeasureKey, table: Option<Table>) {
-        let installed = self.measure.install(key, table.map(std::sync::Arc::new));
+        let installed = self
+            .document
+            .measure
+            .install(key, table.map(std::sync::Arc::new));
         let Some((path, name)) = self.tasks.take_csv_for(key) else {
             return;
         };
@@ -527,7 +534,7 @@ impl Session {
     }
 
     pub(super) fn finish_rows(&mut self, rows: grana_scene::Rows) {
-        self.measure.install_rows(rows);
+        self.document.measure.install_rows(rows);
     }
 
     pub(super) fn finish_csv(&mut self, name: String, outcome: Result<PathBuf, Fault>) {
@@ -551,10 +558,10 @@ impl Session {
     }
 
     fn start_csv_export(&mut self, path: PathBuf, name: String) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        let Some((table, rows)) = self.measure.export(scene) else {
+        let Some((table, rows)) = self.document.measure.export(scene) else {
             self.notices
                 .say(Message::error(Notice::StatisticsUnmeasured(
                     name,
@@ -572,7 +579,7 @@ impl Session {
     }
 
     pub(super) fn export_relation(&mut self, source: ObjectSetId, target: ObjectSetId, shift: i32) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(set) = scene.objects.get(source) else {
@@ -614,7 +621,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let Some(set) = scene.objects.get(source) else {
@@ -648,7 +655,7 @@ impl Session {
             self.notices.say(Message::error(Notice::ExportRunning));
             return;
         }
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let sets = match scope {
@@ -716,7 +723,7 @@ impl Session {
         base: PathBuf,
         folder: bool,
     ) {
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
         let time = scene.time();

@@ -1,4 +1,4 @@
-mod decode;
+pub(crate) mod decode;
 
 use serde_json::Value;
 
@@ -203,19 +203,11 @@ impl Table {
 #[derive(Clone, Debug, Default)]
 pub struct Tables {
     tables: Vec<Table>,
-    unsupported: Vec<String>,
 }
 
 impl Tables {
     pub fn empty() -> Self {
-        Self {
-            tables: Vec::new(),
-            unsupported: Vec::new(),
-        }
-    }
-
-    pub fn unsupported(&self) -> &[String] {
-        &self.unsupported
+        Self { tables: Vec::new() }
     }
 
     pub fn tables(&self) -> &[Table] {
@@ -234,12 +226,8 @@ impl Tables {
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     let tables_group = hcs::join(group, "tables");
     recover(root, &tables_group)?;
-    let unsupported = unsupported_elements(root, group)?;
     if !decode::present(root, &tables_group)? {
-        return Ok(Tables {
-            tables: Vec::new(),
-            unsupported,
-        });
+        return Ok(Tables { tables: Vec::new() });
     }
     let origin = root.tag(&tables_group);
     let attributes = decode::attributes(root, &tables_group)?;
@@ -286,23 +274,7 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     for name in &names {
         tables.push(table(root, group, &tables_group, name)?);
     }
-    Ok(Tables {
-        tables,
-        unsupported,
-    })
-}
-
-fn unsupported_elements(root: &Root, group: &str) -> Result<Vec<String>, Error> {
-    if !group.trim_matches('/').is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut held = Vec::new();
-    for section in ["shapes", "points"] {
-        for name in root.children(&format!("/{section}"))? {
-            held.push(format!("{section}/{name}"));
-        }
-    }
-    Ok(held)
+    Ok(Tables { tables })
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {

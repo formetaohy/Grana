@@ -50,7 +50,7 @@ impl Session {
             }
         };
         let recording = self.begin_change(Edit::new(Action::AddObject));
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return false;
         };
         let set = scene.import_graph(&file, related, kind);
@@ -73,7 +73,7 @@ impl Session {
             return false;
         }
         let recording = self.begin_change(Edit::new(Action::AddObject));
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return false;
         };
         let set = scene.import_localizations(&path.display().to_string());
@@ -92,7 +92,7 @@ impl Session {
             .source
             .as_ref()
             .and_then(|loader| loader.source().path().map(PathBuf::from));
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         let frames = visible_frames(object, 0..scene.frame_count())?;
         let tracks = object.tracks().map(|layer| layer.shared_set());
@@ -118,7 +118,7 @@ impl Session {
     }
 
     pub(crate) fn export_ctc(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         let tracks = object.tracks().ok_or(Fault::ObjectTracksMissing)?;
         grana_interop::ctc::write(path, tracks.set())
@@ -137,7 +137,7 @@ impl Session {
         if self.tasks.writing() {
             return Err(Fault::ExportAlreadyRunning);
         }
-        let scene = self.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
         let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
         if object.kind() != ObjectKind::Spots {
             return Err(Fault::LocalizationSpotExport);
@@ -284,7 +284,7 @@ impl Session {
     }
 
     fn track_inquiry(&self, set: ObjectSetId, suffix: &str, title: &str) -> Option<Inquiry> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let object = scene.objects.get(set)?;
         let suggested = format!(
             "{}-{}-{suffix}",

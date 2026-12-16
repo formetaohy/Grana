@@ -4,7 +4,7 @@ use super::*;
 
 impl Session {
     pub(super) fn coloc_input(&self) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let layout = self.channels.as_ref()?.layout();
         Some(Input::coloc(
             layout,
@@ -17,7 +17,7 @@ impl Session {
     }
 
     pub(super) fn object_coloc_input(&self, set: ObjectSetId) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let layout = self.channels.as_ref()?.layout();
         let object = scene.objects.get(set)?;
         Some(Input::object_coloc(
@@ -33,7 +33,7 @@ impl Session {
     }
 
     pub(super) fn detect_input(&self, set: ObjectSetId) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let layout = self.channels.as_ref()?.layout();
         let object = scene.objects.get(set)?;
         let filter_target = scene
@@ -51,7 +51,7 @@ impl Session {
     }
 
     pub(super) fn import_input(&self, set: ObjectSetId) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let object = scene.objects.get(set)?;
         let source = match object.provenance() {
             grana_scene::Provenance::Imported { label } => {
@@ -81,7 +81,7 @@ impl Session {
     }
 
     pub(super) fn recut_input(&self, set: ObjectSetId) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let object = scene.objects.get(set)?;
         let ObjectParams::Surfaces(params) = object.params() else {
             return None;
@@ -101,7 +101,7 @@ impl Session {
         target: ObjectSetId,
         shift: i32,
     ) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let from = scene.objects.get(source)?;
         let to = scene.objects.get(target)?;
         Some(Input::relation(
@@ -116,7 +116,7 @@ impl Session {
     }
 
     pub(super) fn track_input(&self, set: ObjectSetId) -> Option<Input> {
-        let object = self.scene.as_ref()?.objects.get(set)?;
+        let object = self.document.scene.as_ref()?.objects.get(set)?;
         let params = object.track_style()?.params();
         Some(Input::track(
             (0..object.frame_count())
@@ -131,7 +131,7 @@ impl Session {
     }
 
     pub(super) fn localization_drift_input(&self, set: ObjectSetId) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let object = scene.objects.get(set)?;
         let channel = object.channel();
         let base = crate::input::drift_base(scene, channel);
@@ -149,7 +149,7 @@ impl Session {
     }
 
     pub(super) fn fiducial_input(&self, reference: usize, sets: &[ObjectSetId]) -> Option<Input> {
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let sources = sets
             .iter()
             .map(|set| Some((*set, scene.objects.get(*set)?.revision())))
@@ -160,14 +160,16 @@ impl Session {
     }
 
     pub(super) fn drift_current(&self, held: &crate::input::DriftInput) -> bool {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| held.current(scene))
             .is_some_and(|current| &current == held)
     }
 
     pub(super) fn register_current(&self, held: &crate::input::RegisterInput) -> bool {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| held.current(scene))
             .is_some_and(|current| &current == held)

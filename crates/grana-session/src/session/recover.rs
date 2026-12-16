@@ -124,18 +124,23 @@ impl Session {
             ProjectSource::Remote { url, .. } => RecoveryTarget::Text(url.clone()),
             ProjectSource::Synthetic { name } => RecoveryTarget::Text(name.clone()),
         };
-        let scene = self.scene.as_ref()?;
+        let scene = self.document.scene.as_ref()?;
         let name = scene.dataset.name().to_string();
         let project = Project::capture(
             scene,
-            &self.measure,
+            &self.document.measure,
             source,
             view,
-            self.views.clone(),
-            self.panes.clone(),
+            self.document.views.clone(),
+            self.document.panes.clone(),
             fingerprint,
         );
-        let entry = RecoveryEntry::new(&name, target, self.project.as_deref(), &fingerprint.hex());
+        let entry = RecoveryEntry::new(
+            &name,
+            target,
+            self.document.project.as_deref(),
+            &fingerprint.hex(),
+        );
         Some((project, entry))
     }
 
@@ -201,19 +206,19 @@ impl Session {
     pub(super) fn accept_open(&mut self, restored: Restored) {
         if restored == Restored::Mismatch {
             self.restore = None;
-            self.baseline = self.document_hash();
+            self.document.baseline = self.document_hash();
             return;
         }
         let recovered = self.restore.take().is_some();
         if recovered {
-            self.project = None;
-            self.baseline = None;
+            self.document.project = None;
+            self.document.baseline = None;
             self.deferred = false;
             self.notices.say(Message::info(
                 Notice::RecoveredAnalysisUnsavedCarriesProject,
             ));
         } else if restored == Restored::Fresh {
-            self.baseline = self.document_hash();
+            self.document.baseline = self.document_hash();
         }
         if recovered || self.recovery_holds_open_document() {
             self.recovery.discard();

@@ -27,6 +27,7 @@ mod recover;
 mod replay;
 mod scene_import;
 mod seed;
+mod state;
 mod stitch;
 mod surface;
 mod table_import;
@@ -61,7 +62,7 @@ use grana_volume::{
 
 use crate::access::Access;
 use crate::command::{Edit, Export};
-use crate::document::{self, Document};
+use crate::document::{self, Document as ProjectTransfer};
 use crate::history::{History, Snapshot, Undo};
 use crate::input::Input;
 use crate::loader::{Accepted, Event as LoaderEvent, Loader};
@@ -92,6 +93,7 @@ pub use localization::Localizations;
 use mesh::{Meshes, Outcome as MeshOutcome};
 pub use recover::RecoveryWrite;
 use recover::{Restore, Restored};
+use state::Document;
 use stitch::Stitch;
 use surface::Surfaces;
 use tasks::Tasks;
@@ -132,11 +134,9 @@ pub struct Effects {
 pub struct Session {
     access: Access,
     read_only: bool,
-    scene: Option<Scene>,
+    document: Document,
     store: Arc<SpillStore>,
-    measure: Measure,
     tasks: Tasks,
-    timeline: Timeline,
     source: Option<Loader>,
     channels: Option<Arc<grana_pipeline::Channels>>,
     analysis: Vec<Analysis>,
@@ -156,8 +156,6 @@ pub struct Session {
     answer: Option<Answer>,
     loading: Option<String>,
     notices: Notices,
-    project: Option<PathBuf>,
-    baseline: Option<u64>,
     hash: Cell<Option<(Revision, u64)>>,
     deferred: bool,
     recovery: Recovery,
@@ -166,10 +164,6 @@ pub struct Session {
     protocol_text: Option<String>,
     captured: Option<replay::CapturedProtocol>,
     recipe: Option<Recipe>,
-    coloc_thresholds: Option<(ColocPair, ColocThresholds)>,
-    current_view: Option<ViewState>,
-    views: Vec<NamedView>,
-    panes: Vec<Pane>,
     batch: Option<Batch>,
     batch_datasets: Vec<grana_pipeline::DatasetEntry>,
     batch_rows: Vec<BatchDataset>,
@@ -191,14 +185,12 @@ pub struct Session {
     revision: Revision,
     replaced: Revision,
     content: Revision,
-    view: Option<ViewState>,
-    history: History,
-    export: Export,
     labels_queue: Vec<ObjectSetId>,
     labels_failed: Vec<grana_i18n::Fault>,
     edits: Edits,
     label_images: Vec<String>,
     tables: grana_image::Tables,
+    elements: grana_image::Elements,
     resume: Vec<(ObjectSetId, ObjectSetId, i32)>,
     recut: Option<(ObjectSetId, SurfaceCut)>,
     capturer: Option<CaptureFactory>,
@@ -211,7 +203,6 @@ pub struct Session {
     fingerprint_pending: bool,
     fingerprint_failed: bool,
     deferred_open: Option<Box<crate::loader::Opened>>,
-    mask_stamps: Vec<u64>,
     mask_extents: Vec<Option<MaskExtent>>,
     damages: Vec<Damage>,
     transfer: Rate,
@@ -245,12 +236,10 @@ impl Session {
         Self {
             access,
             read_only: false,
-            scene: None,
+            document: Document::default(),
             store: SpillStore::temporary(SPILL_BUDGET)
                 .expect("the geometry store needs a temporary file"),
-            measure: Measure::new(),
             tasks: Tasks::default(),
-            timeline: Timeline::new(30, 1.0),
             source: None,
             channels: None,
             analysis: Vec::new(),
@@ -270,8 +259,6 @@ impl Session {
             answer: None,
             loading: None,
             notices: Notices::new(),
-            project: None,
-            baseline: None,
             hash: Cell::new(None),
             deferred: false,
             recovery: Recovery::default(),
@@ -280,10 +267,6 @@ impl Session {
             protocol_text: None,
             captured: None,
             recipe: None,
-            coloc_thresholds: None,
-            current_view: None,
-            views: Vec::new(),
-            panes: Vec::new(),
             batch: None,
             batch_datasets: Vec::new(),
             batch_rows: Vec::new(),
@@ -305,14 +288,12 @@ impl Session {
             revision: Revision::ZERO,
             replaced: Revision::ZERO,
             content: Revision::ZERO,
-            view: None,
-            history: History::default(),
-            export: Export::NATIVE,
             labels_queue: Vec::new(),
             labels_failed: Vec::new(),
             edits: Edits::default(),
             label_images: Vec::new(),
             tables: grana_image::Tables::empty(),
+            elements: grana_image::Elements::empty(),
             resume: Vec::new(),
             recut: None,
             capturer: None,
@@ -325,7 +306,6 @@ impl Session {
             fingerprint_pending: false,
             fingerprint_failed: false,
             deferred_open: None,
-            mask_stamps: Vec::new(),
             mask_extents: Vec::new(),
             damages: Vec::new(),
             transfer: Rate::default(),
@@ -346,7 +326,7 @@ impl Session {
     }
     pub fn insert_keyframe(&mut self, key: Keyframe) -> usize {
         let recording = self.begin_change(Edit::new(Action::Keyframe));
-        let index = self.timeline.insert(key);
+        let index = self.document.timeline.insert(key);
         if let Some(recording) = recording {
             self.commit_edit(recording);
         }
@@ -354,7 +334,7 @@ impl Session {
         index
     }
     pub fn scene(&self) -> Option<&Scene> {
-        self.scene.as_ref()
+        self.document.scene.as_ref()
     }
     pub fn access(&self) -> Access {
         if self.read_only {
@@ -372,16 +352,16 @@ impl Session {
             .map(|channels| channels.image_shared())
     }
     pub fn measure(&self) -> &Measure {
-        &self.measure
+        &self.document.measure
     }
     pub fn protocol(&self) -> Option<&Protocol> {
         self.protocol.as_ref()
     }
     pub fn timeline(&self) -> &Timeline {
-        &self.timeline
+        &self.document.timeline
     }
     pub fn export(&self) -> Export {
-        self.export
+        self.document.export
     }
     pub fn progress(&self) -> &[Progress] {
         &self.progress
@@ -399,7 +379,8 @@ impl Session {
     }
 
     pub fn remote(&self) -> bool {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .is_some_and(|scene| scene.dataset.origin() == Origin::Remote)
     }
@@ -509,7 +490,8 @@ impl Session {
             .unwrap_or_else(|| String::from("the dataset"))
     }
     pub(super) fn measure_name(&self) -> String {
-        self.measure
+        self.document
+            .measure
             .set()
             .map_or_else(|| self.dataset_name(), |set| self.object_name(set))
     }
@@ -518,13 +500,15 @@ impl Session {
             .unwrap_or_else(|| String::from("the protocol"))
     }
     pub(super) fn channel_name(&self, channel: usize) -> String {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| scene.dataset.channels().get(channel))
             .map_or_else(|| self.dataset_name(), |info| info.name().to_string())
     }
     pub(super) fn object_name(&self, set: ObjectSetId) -> String {
-        self.scene
+        self.document
+            .scene
             .as_ref()
             .and_then(|scene| {
                 scene
@@ -538,17 +522,19 @@ impl Session {
             })
     }
     pub fn document_name(&self) -> Option<String> {
-        self.project
+        self.document
+            .project
             .as_ref()
             .map(|path| file_name(path))
             .or_else(|| {
-                self.scene
+                self.document
+                    .scene
                     .as_ref()
                     .map(|scene| scene.dataset.name().to_string())
             })
     }
     pub fn dirty(&self) -> bool {
-        if self.scene.is_none() {
+        if self.document.scene.is_none() {
             return false;
         }
         let hash = match self.hash.get() {
@@ -561,12 +547,12 @@ impl Session {
                 hash
             }
         };
-        self.baseline != Some(hash)
+        self.document.baseline != Some(hash)
     }
     pub fn history(&self) -> HistoryView {
         HistoryView {
-            undo: self.history.undo_action(),
-            redo: self.history.redo_action(),
+            undo: self.document.history.undo_action(),
+            redo: self.document.history.redo_action(),
         }
     }
     pub fn batch(&self) -> Option<BatchView<'_>> {
@@ -646,8 +632,13 @@ impl Session {
         export_message: Option<String>,
         failure: Option<&'a str>,
     ) -> IoView<'a> {
-        let frames = self.scene.as_ref().map_or(0, |scene| scene.frame_count());
+        let frames = self
+            .document
+            .scene
+            .as_ref()
+            .map_or(0, |scene| scene.frame_count());
         let interval = self
+            .document
             .scene
             .as_ref()
             .map_or(0.0, |scene| scene.dataset.frame_interval());
@@ -679,21 +670,25 @@ impl Session {
         }
     }
     pub fn restore_timeline(&mut self, timeline: Timeline) {
-        let frames = self.scene.as_ref().map_or(1, |scene| scene.frame_count());
-        self.timeline = timeline.clamped(frames);
+        let frames = self
+            .document
+            .scene
+            .as_ref()
+            .map_or(1, |scene| scene.frame_count());
+        self.document.timeline = timeline.clamped(frames);
     }
     pub fn take_view(&mut self) -> Option<ViewState> {
-        self.view.take()
+        self.document.view.take()
     }
     pub fn observe_view(&mut self, view: ViewState) {
-        match self.panes.first_mut() {
+        match self.document.panes.first_mut() {
             Some(pane) => pane.view = view.clone(),
-            None => self.panes.push(Pane::new(view.clone())),
+            None => self.document.panes.push(Pane::new(view.clone())),
         }
-        self.current_view = Some(view);
+        self.document.current_view = Some(view);
     }
     pub fn views(&self) -> &[NamedView] {
-        &self.views
+        &self.document.views
     }
     pub fn import(&self) -> &[ImportNote] {
         &self.import
@@ -711,44 +706,49 @@ impl Session {
         }
     }
     pub(super) fn save_view(&mut self) -> bool {
-        let Some(view) = self.current_view.clone() else {
+        let Some(view) = self.document.current_view.clone() else {
             self.notices.say(Message::info(Notice::OpenDatasetSaveView));
             return false;
         };
         let name = self.free_view_name();
-        self.views.push(NamedView::new(name, view));
+        self.document.views.push(NamedView::new(name, view));
         self.touch();
         true
     }
     pub(super) fn apply_view(&mut self, index: usize) -> bool {
-        let Some(named) = self.views.get(index).map(|named| named.view.clone()) else {
+        let Some(named) = self
+            .document
+            .views
+            .get(index)
+            .map(|named| named.view.clone())
+        else {
             self.notices.say(Message::error(Notice::NoNamedView));
             return false;
         };
         self.restore_timeline(named.timeline);
-        self.export = named.export;
-        self.view = Some(ViewState {
+        self.document.export = named.export;
+        self.document.view = Some(ViewState {
             camera: named.camera,
-            timeline: self.timeline.clone(),
-            export: self.export,
+            timeline: self.document.timeline.clone(),
+            export: self.document.export,
         });
         self.touch();
         true
     }
     pub(super) fn remove_view(&mut self, index: usize) -> bool {
-        if index >= self.views.len() {
+        if index >= self.document.views.len() {
             self.notices.say(Message::error(Notice::NoNamedView));
             return false;
         }
-        self.views.remove(index);
+        self.document.views.remove(index);
         self.touch();
         true
     }
     fn free_view_name(&self) -> String {
-        let mut ordinal = self.views.len() + 1;
+        let mut ordinal = self.document.views.len() + 1;
         loop {
             let name = format!("View {ordinal}");
-            if self.views.iter().all(|named| named.name != name) {
+            if self.document.views.iter().all(|named| named.name != name) {
                 return name;
             }
             ordinal += 1;
@@ -805,7 +805,7 @@ impl Session {
         }
         let shelf = self
             .shelf
-            .summary(self.scene.as_ref().map(grana_scene::Scene::time));
+            .summary(self.document.scene.as_ref().map(grana_scene::Scene::time));
         let lane = grana_exec::Executor::lane(grana_exec::Role::Read).telemetry();
         grana_log::info!(
             target: "grana::stream",
@@ -853,34 +853,34 @@ impl Session {
             prefetch_hits: self.shelf.prefetch_hits(),
             shelf: self
                 .shelf
-                .summary(self.scene.as_ref().map(grana_scene::Scene::time)),
+                .summary(self.document.scene.as_ref().map(grana_scene::Scene::time)),
         }
     }
     pub fn take_damage(&mut self) -> Vec<Damage> {
         std::mem::take(&mut self.damages)
     }
     fn sync_localizations(&mut self) -> bool {
-        match self.scene.as_mut() {
+        match self.document.scene.as_mut() {
             Some(scene) => self.localization.sync(scene),
             None => self.localization.clear(),
         }
     }
     pub fn sync_measure(&mut self) {
-        let busy = self.scene.is_some()
-            && self.measure.set().is_some_and(|set| {
+        let busy = self.document.scene.is_some()
+            && self.document.measure.set().is_some_and(|set| {
                 self.analysis
                     .iter()
                     .any(|analysis| analysis.job().streams(set))
             });
-        let Some(scene) = self.scene.as_ref() else {
+        let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        self.measure.set_roi(scene.region_scope());
+        self.document.measure.set_roi(scene.region_scope());
         if self.tasks.measuring() {
             return;
         }
-        let request = self.measure.request(scene, busy);
-        if let Some(fault) = self.measure.take_fault() {
+        let request = self.document.measure.request(scene, busy);
+        if let Some(fault) = self.document.measure.take_fault() {
             self.notices.say(Message::error(Notice::fault(fault)));
         }
         if let Some(request) = request {
@@ -888,7 +888,7 @@ impl Session {
             return;
         }
         if !self.tasks.listing()
-            && let Some(request) = self.measure.rows_request()
+            && let Some(request) = self.document.measure.rows_request()
         {
             self.tasks.start_rows(request);
             return;
@@ -896,12 +896,12 @@ impl Session {
         if !self.tasks.plotting() {
             let (low, high) = scene.measure_bounds();
             let window = grana_measure::Window::new(low.to_array(), high.to_array());
-            if let Some(request) = self.measure.plot_request(window) {
+            if let Some(request) = self.document.measure.plot_request(window) {
                 self.tasks.start_plot(request);
             }
         }
         if !self.tasks.materializing()
-            && let Some(request) = self.measure.materialize_request()
+            && let Some(request) = self.document.measure.materialize_request()
         {
             self.tasks.start_materialize(request);
         }
@@ -939,10 +939,10 @@ impl Session {
         }
     }
     pub fn apply_measure(&mut self) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
-        if self.measure.apply(scene) {
+        if self.document.measure.apply(scene) {
             self.touch();
         }
     }
@@ -968,7 +968,7 @@ impl Session {
         repaint |= self.refresh_masks();
         repaint |= self.sync_localizations();
         if self.deferred && self.analysis.is_empty() && self.progress.is_empty() {
-            self.baseline = self.document_hash();
+            self.document.baseline = self.document_hash();
             self.deferred = false;
         }
         if repaint {
@@ -1112,7 +1112,7 @@ impl Session {
         self.feed.retry_wait(Instant::now())
     }
     pub fn set_time(&mut self, time: u32) {
-        let Some(scene) = self.scene.as_mut() else {
+        let Some(scene) = self.document.scene.as_mut() else {
             return;
         };
         if time == scene.time() {
