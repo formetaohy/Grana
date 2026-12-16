@@ -570,17 +570,9 @@ impl Renderer {
                 encoder,
                 &canvas.view,
                 scenes,
-                &[groups[Layer::Content.index()]],
-                &scissors[..count],
-                true,
-            );
-            self.paint_layers(
-                encoder,
-                &canvas.view,
-                scenes,
+                groups[Layer::Content.index()].0,
                 &groups[1..],
                 &scissors[..count],
-                false,
             );
         }
         if self
@@ -916,14 +908,10 @@ impl Renderer {
         encoder: &mut CommandEncoder,
         target: &TextureView,
         scenes: &[Option<&TextureView>],
+        content: &BindGroup,
         layers: &[(&BindGroup, usize)],
         scissors: &[[u32; 4]],
-        erase: bool,
     ) {
-        if !erase && layers.iter().all(|(_, count)| *count == 0) && self.filtered.scenes.is_empty()
-        {
-            return;
-        }
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("grana.ui.pass"),
             color_attachments: &[Some(RenderPassColorAttachment {
@@ -938,18 +926,12 @@ impl Renderer {
             ..Default::default()
         });
         for scissor in scissors {
-            if erase {
-                pass.set_pipeline(&self.erase);
-                pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
-                pass.draw(0..3, 0..1);
-            }
             pass.set_scissor_rect(scissor[0], scissor[1], scissor[2], scissor[3]);
-            let (content, rest) = layers
-                .split_first()
-                .expect("the content layer heads the stack");
-            self.paint_content(&mut pass, scenes, content.0);
+            pass.set_pipeline(&self.erase);
+            pass.draw(0..3, 0..1);
+            self.paint_content(&mut pass, scenes, content);
             pass.set_pipeline(&self.ui);
-            for (group, count) in rest {
+            for (group, count) in layers {
                 if *count == 0 {
                     continue;
                 }
