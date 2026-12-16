@@ -1,3 +1,4 @@
+use crate::tool::Lineage;
 use glam::Vec2;
 use grana_display::Palette;
 use grana_i18n::Language;
@@ -218,7 +219,7 @@ fn tracking_controls<'a>(
         (set.children(selected).next().is_none() && last.time() + 1 < scene.frame_count())
             .then_some((last.time(), last.id()))
     });
-    let joining = state.workspace.join.is_some();
+    let joining = matches!(state.workspace.lineage, Lineage::Join(_));
     let language = ctx.language();
     let authoring = state.access.author();
     let join = if joining {
@@ -336,7 +337,7 @@ fn header<'a>(
     let uncertain = object
         .tracks()
         .map_or(0, |layer| layer.set().uncertain(UNCERTAIN).count());
-    let joining = state.workspace.join.is_some();
+    let joining = matches!(state.workspace.lineage, Lineage::Join(_));
     let language = ctx.language();
     let join = if joining {
         grana_i18n::track::cancel_join(language)
@@ -404,21 +405,21 @@ fn header<'a>(
             badge_tint,
         ));
     }
-    if state.workspace.divide.is_some() {
+    if matches!(state.workspace.lineage, Lineage::Divide(..)) {
         left_items.push(grana_ui::widget::badge(
             grana_i18n::track::select_daughters(language),
             badge_tint,
         ));
     }
-    if state.workspace.merge.is_some() {
-        let prompt = if state.workspace.merge_parents.is_empty() {
+    if matches!(state.workspace.lineage, Lineage::Merge(..)) {
+        let prompt = if matches!(state.workspace.lineage, Lineage::Merge(_, None)) {
             grana_i18n::track::select_merge_parents(language)
         } else {
             grana_i18n::track::select_merge_parent(language)
         };
         left_items.push(grana_ui::widget::badge(prompt, badge_tint));
     }
-    if state.workspace.reparent.is_some() {
+    if matches!(state.workspace.lineage, Lineage::Reparent(_)) {
         left_items.push(grana_ui::widget::badge(
             grana_i18n::track::select_parent(language),
             badge_tint,
@@ -508,7 +509,11 @@ fn lineage<'a>(
     let span = frames.max(2) - 1;
     let x = move |time: u32| inner.min.x + (time as f32 / span as f32) * inner.width();
     let lane_y = move |lane: usize| inner.min.y + lane as f32 * ROW + ROW * 0.5 - offset;
-    let source = state.workspace.join;
+    let lineage = state.workspace.lineage;
+    let source = match lineage {
+        Lineage::Join(source) => Some(source),
+        _ => None,
+    };
     let joinable = source.map_or_else(Vec::new, |source| {
         let heads = (window.first..window.last)
             .map(|lane| {
@@ -522,10 +527,7 @@ fn lineage<'a>(
             .collect::<Vec<_>>();
         set.joinable(source, &heads)
     });
-    let divide = state.workspace.divide;
-    let merge = state.workspace.merge;
-    let merge_parents = state.workspace.merge_parents.clone();
-    let reparent = state.workspace.reparent;
+
     let revision = object.revision().raw();
     let background = grana_ui::canvas(Length::Fill, rect.height())
         .view(
@@ -538,9 +540,7 @@ fn lineage<'a>(
                 offset.to_bits(),
                 pointer.x.to_bits(),
                 source,
-                divide,
-                merge,
-                reparent,
+                lineage,
             ),
             move |_, painter, info| {
                 let rect = info.rect;
@@ -591,11 +591,9 @@ fn lineage<'a>(
                         Align::Center,
                     );
                 }
-                if let (Some(lane), Some(track), true) = (
-                    hovered,
-                    hovered_index,
-                    source.is_none() && divide.is_none() && merge.is_none() && reparent.is_none(),
-                ) {
+                if let (Some(lane), Some(track), true) =
+                    (hovered, hovered_index, lineage == Lineage::Idle)
+                {
                     painter.text_in(
                         Rect::from_min_size(
                             Vec2::new(pointer.x + 10.0, lane_y(lane) - ROW * 0.5),
@@ -618,39 +616,37 @@ fn lineage<'a>(
     };
     let (down_message, up_message) = match click {
         Some(track) => {
-            if let Some(parent) = divide {
-                let daughters = state.workspace.divide_daughters.as_slice();
+            if let Lineage::Divide(parent, first) = lineage {
                 let daughter = set
                     .track(track)
                     .and_then(|track| track.nodes().first())
                     .map(|node| (node.time(), node.id()))
-                    .filter(|daughter| match daughters {
-                        [] => {
+                    .filter(|daughter| match first {
+                        None => {
                             *daughter != parent
                                 && daughter.0 > parent.0
                                 && set.ends_lineage(parent)
                                 && set.begins_lineage(*daughter)
                         }
-                        [first] => set.can_divide(parent, *first, *daughter),
-                        _ => false,
+                        Some(first) => set.can_divide(parent, first, *daughter),
                     });
                 (
                     daughter.map(|daughter| Message::PickDivide { set: id, daughter }),
                     select(track),
                 )
-            } else if let Some(child) = merge {
+            } else if let Lineage::Merge(child, first) = lineage {
                 let parent = set
                     .track(track)
                     .and_then(|track| track.nodes().last())
                     .map(|node| (node.time(), node.id()))
                     .filter(|parent| {
-                        parent.0 < child.0 && *parent != child && !merge_parents.contains(parent)
+                        parent.0 < child.0 && *parent != child && first != Some(*parent)
                     });
                 (
                     parent.map(|parent| Message::PickMerge { set: id, parent }),
                     select(track),
                 )
-            } else if let Some(child) = reparent {
+            } else if let Lineage::Reparent(child) = lineage {
                 let parent = set
                     .track(track)
                     .and_then(|track| track.nodes().last())
@@ -937,17 +933,17 @@ fn summary<'a>(
     let authoring = state.access.author();
     let first = track.nodes().first().map(|node| (node.time(), node.id()));
     let last = track.nodes().last().map(|node| (node.time(), node.id()));
-    let divide = if state.workspace.divide.is_some() {
+    let divide = if matches!(state.workspace.lineage, Lineage::Divide(..)) {
         grana_i18n::common::cancel(language)
     } else {
         grana_i18n::track::divide(language)
     };
-    let reparent = if state.workspace.reparent.is_some() {
+    let reparent = if matches!(state.workspace.lineage, Lineage::Reparent(_)) {
         grana_i18n::common::cancel(language)
     } else {
         grana_i18n::track::parent_action(language)
     };
-    let merge = if state.workspace.merge.is_some() {
+    let merge = if matches!(state.workspace.lineage, Lineage::Merge(..)) {
         grana_i18n::track::cancel_merge(language)
     } else {
         grana_i18n::track::merge(language)
@@ -961,13 +957,13 @@ fn summary<'a>(
             ctx,
             "tracks.summary.merge",
             merge,
-            if state.workspace.merge.is_some() {
+            if matches!(state.workspace.lineage, Lineage::Merge(..)) {
                 Role::Tonal
             } else {
                 Role::SurfaceHigh
             },
             true,
-            Some(if state.workspace.merge.is_some() {
+            Some(if matches!(state.workspace.lineage, Lineage::Merge(..)) {
                 Message::CancelLineage
             } else {
                 Message::SetMerge(Some(first))
@@ -979,13 +975,13 @@ fn summary<'a>(
             ctx,
             "tracks.summary.divide",
             divide,
-            if state.workspace.divide.is_some() {
+            if matches!(state.workspace.lineage, Lineage::Divide(..)) {
                 Role::Tonal
             } else {
                 Role::SurfaceHigh
             },
             true,
-            Some(if state.workspace.divide.is_some() {
+            Some(if matches!(state.workspace.lineage, Lineage::Divide(..)) {
                 Message::CancelLineage
             } else {
                 Message::SetDivide(Some(last))
@@ -997,13 +993,13 @@ fn summary<'a>(
             ctx,
             "tracks.summary.parent",
             reparent,
-            if state.workspace.reparent.is_some() {
+            if matches!(state.workspace.lineage, Lineage::Reparent(_)) {
                 Role::Tonal
             } else {
                 Role::SurfaceHigh
             },
             !parented,
-            Some(if state.workspace.reparent.is_some() {
+            Some(if matches!(state.workspace.lineage, Lineage::Reparent(_)) {
                 Message::CancelLineage
             } else {
                 Message::SetReparent(Some(first))

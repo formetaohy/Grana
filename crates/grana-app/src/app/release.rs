@@ -345,8 +345,7 @@ impl App {
         if let Some(surface) = self.surface.as_mut() {
             surface.ui.close_popups();
         }
-        self.workspace.settings.open = false;
-        self.workspace.remote_open = false;
+        self.workspace.navigation.dialog = grana_editor::Dialog::None;
         self.workspace.prompt = Some(prompt);
         self.request_redraw();
     }

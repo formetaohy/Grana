@@ -677,6 +677,21 @@ fn is_zarr(path: &Path) -> bool {
         .any(|name| path.join(name).exists())
 }
 
+pub fn extensions() -> Vec<&'static str> {
+    let mut supported = vec![
+        "czi", "nd2", "lif", "lof", "lifext", "ims", "tif", "tiff", "ome.tif", "ome.tiff",
+    ];
+    supported.extend(grana_format::mrc::EXTENSIONS);
+    supported.extend(
+        grana_format::readout::extensions()
+            .iter()
+            .map(String::as_str),
+    );
+    supported.sort_unstable();
+    supported.dedup();
+    supported
+}
+
 pub fn is_image(path: &Path) -> bool {
     if path.is_dir() {
         return is_zarr(path);

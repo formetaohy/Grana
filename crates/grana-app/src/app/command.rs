@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use grana_session::{Command, Effects, Held, Inquiry, Transfer};
+use grana_session::{Command, Effect, Held, Inquiry, Transfer};
 
 use super::{App, Resume};
 
@@ -31,81 +31,41 @@ impl App {
     }
 
     pub(super) fn execute(&mut self, command: Command) -> bool {
-        let resume = Resume::Command(command.clone());
-        let effects = self.session.execute(command);
-        if !effects.held.is_empty() {
-            self.begin_fields(effects.held, resume);
-            self.request_redraw();
-            return true;
+        if matches!(command, Command::SetTime(_) | Command::ClearKeyframes) {
+            self.workspace.playback.pause();
         }
-        self.react(effects)
-    }
-
-    pub(super) fn react(&mut self, effects: Effects) -> bool {
-        if effects.repaint {
-            self.request_redraw();
-        }
-        if effects.open_any {
-            self.ask_any();
-            return true;
-        }
-        if effects.open_dataset {
-            self.ask_dataset();
-            return true;
-        }
-        if effects.open_image {
-            self.ask_image();
-            return true;
-        }
-        if effects.open_tiles {
-            self.ask_tiles();
-            return true;
-        }
-        if effects.open_project {
-            self.ask_project();
-            return true;
-        }
-        if effects.open_package {
-            self.ask_package();
-            return true;
-        }
-        if let Some(choose) = effects.save_project {
-            self.ask_project_path(choose, |app, path| {
+        match self.session.execute(command) {
+            Effect::None => {}
+            Effect::Repaint => self.request_redraw(),
+            Effect::Held { fields, retry } => {
+                self.begin_fields(fields, Resume::Command(*retry));
+                self.request_redraw();
+                return true;
+            }
+            Effect::OpenAny => self.ask_any(),
+            Effect::OpenDataset => self.ask_dataset(),
+            Effect::OpenImage => self.ask_image(),
+            Effect::OpenTiles => self.ask_tiles(),
+            Effect::OpenProject => self.ask_project(),
+            Effect::OpenPackage => self.ask_package(),
+            Effect::SaveProject { choose } => self.ask_project_path(choose, |app, path| {
                 let Some(path) = path else {
                     return;
                 };
                 let view = app.view_state();
                 app.session.save_project(path, view);
-            });
+            }),
+            Effect::Snapshot => self.begin_snapshot(),
+            Effect::Figure => self.begin_figure(),
+            Effect::Chart => self.begin_chart(),
+            Effect::Comparison => self.begin_comparison(),
+            Effect::Lineage => self.begin_lineage(),
+            Effect::Movie { transparent } => self.begin_movie(transparent),
+            Effect::Sequence => self.begin_sequence(),
+            Effect::CancelExport => self.cancel_export(),
+            Effect::Keyframe => self.set_keyframe(),
         }
-        if effects.snapshot {
-            self.begin_snapshot();
-        }
-        if effects.figure {
-            self.begin_figure();
-        }
-        if effects.chart {
-            self.begin_chart();
-        }
-        if effects.comparison {
-            self.begin_comparison();
-        }
-        if effects.lineage {
-            self.begin_lineage();
-        }
-        if let Some(transparent) = effects.movie {
-            self.begin_movie(transparent);
-        }
-        if effects.sequence {
-            self.begin_sequence();
-        }
-        if effects.cancel_export {
-            self.cancel_export();
-        }
-        if effects.keyframe {
-            self.set_keyframe();
-        }
-        false
+        !self.awaiting.is_empty()
     }
 
     fn absorb(&mut self, transfer: Transfer) {
@@ -127,7 +87,7 @@ impl App {
     }
 
     pub(super) fn validate_mask(&mut self) {
-        let Some(brush) = self.workspace.mask else {
+        let Some(brush) = self.workspace.tool.mask() else {
             return;
         };
         let held = self
@@ -135,28 +95,24 @@ impl App {
             .scene()
             .is_some_and(|scene| scene.objects.get(brush.set).is_some());
         if !held {
-            self.workspace.mask = None;
+            self.workspace.tool = grana_editor::Tool::Navigate;
             self.mask_path.clear();
         }
     }
 
     fn ask_any(&mut self) {
         let language = self.workspace.language;
+        let images = grana_image::extensions();
+        let mut supported = images.clone();
+        supported.push(grana_session::PROJECT_EXTENSION);
         self.ask(
             Inquiry::choose(grana_i18n::app::open_anything(language))
+                .filter(grana_i18n::app::supported_files(language), &supported)
                 .filter(
-                    grana_i18n::app::supported_files(language),
-                    &[
-                        "grana", "czi", "nd2", "lif", "ims", "ome.tif", "ome.tiff", "tif", "tiff",
-                    ],
+                    grana_i18n::app::grana_project(language),
+                    &[grana_session::PROJECT_EXTENSION],
                 )
-                .filter(grana_i18n::app::grana_project(language), &["grana"])
-                .filter(
-                    grana_i18n::app::microscopy_image(language),
-                    &[
-                        "czi", "nd2", "lif", "ims", "ome.tif", "ome.tiff", "tif", "tiff",
-                    ],
-                ),
+                .filter(grana_i18n::app::microscopy_image(language), &images),
             |app, path| {
                 if let Some(path) = path {
                     let transfer = app.session.open_path(path);
@@ -196,9 +152,7 @@ impl App {
             Inquiry::choose(grana_i18n::app::open_microscopy_image(language))
                 .filter(
                     grana_i18n::app::microscopy_image(language),
-                    &[
-                        "czi", "nd2", "lif", "ims", "ome.tif", "ome.tiff", "tif", "tiff",
-                    ],
+                    &grana_image::extensions(),
                 )
                 .filter("ZEISS CZI", &["czi"])
                 .filter("Nikon ND2", &["nd2"])

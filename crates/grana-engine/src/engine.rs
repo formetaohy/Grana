@@ -165,22 +165,38 @@ impl Engine {
         Ok(())
     }
 
-    pub fn drop_slot(&mut self, slot: SlotId) {
-        assert!(slot != SlotId::PRIMARY, "the primary slot never drops");
-        self.slots.remove(&slot);
-        self.renderer.drop_slot(slot);
-    }
-
-    pub fn reconcile_slots(&mut self, active: usize) {
-        let dropping = self
+    pub fn draw_frame<'a>(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        scene: &Scene,
+        delivery: grana_render::Delivery,
+        panes: impl ExactSizeIterator<Item = (&'a grana_display::Camera, [u32; 2])>,
+    ) -> Result<(), String> {
+        let active = panes.len();
+        assert!(active > 0, "a frame contains its primary view");
+        for (slot, _) in self
             .slots
-            .keys()
-            .copied()
-            .filter(|slot| *slot != SlotId::PRIMARY && slot.index() as usize >= active)
-            .collect::<Vec<_>>();
-        for slot in dropping {
-            self.drop_slot(slot);
+            .extract_if(|slot, _| slot.index() as usize >= active)
+        {
+            self.renderer.drop_slot(slot);
         }
+        let overlays = crate::overlays(scene);
+        for (index, (camera, size)) in panes.enumerate() {
+            self.draw(
+                device,
+                queue,
+                View {
+                    slot: SlotId::new(index as u32),
+                    scene,
+                    camera,
+                    size,
+                    delivery,
+                    overlays: &overlays,
+                },
+            )?;
+        }
+        Ok(())
     }
 
     pub fn holds(&self, pyramid: &Pyramid) -> bool {
@@ -281,7 +297,7 @@ impl Engine {
                 self.renderer.seed_hollow(mask(image, time));
             }
         }
-        let outcome = self.draw_frame(device, queue, view);
+        let outcome = self.draw_slot(device, queue, view);
         if outcome.is_ok() {
             self.archive_hollow(slot_id, unwarped);
         }
@@ -314,7 +330,7 @@ impl Engine {
         self.hollow_saved_known = self.renderer.hollow_known();
     }
 
-    fn draw_frame(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
+    fn draw_slot(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
         if view.size[0] == 0 || view.size[1] == 0 {
             return Err("a viewport covers at least one pixel".to_string());
         }

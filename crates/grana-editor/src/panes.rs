@@ -8,6 +8,17 @@ pub(crate) const GAP: f32 = 8.0;
 pub(crate) const COUNT: usize = 4;
 const ORTHO: [usize; 3] = [2, 1, 0];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Volume,
+    Slice,
+    Gallery,
+}
+
+impl Mode {
+    pub(crate) const ALL: [Self; 3] = [Self::Volume, Self::Slice, Self::Gallery];
+}
+
 pub struct Pane {
     camera: Camera,
     stage: Stage,
@@ -49,12 +60,18 @@ impl Pane {
         self.ortho
     }
 
-    pub fn needs_fit(&self) -> bool {
-        self.needs_fit
-    }
-
-    pub fn reset_fit(&mut self) {
-        self.needs_fit = true;
+    fn fit(&mut self, scene: &grana_scene::Scene) {
+        if !self.needs_fit {
+            return;
+        }
+        let aspect = self.stage.aspect();
+        match self.ortho {
+            Some(axis) if self.camera.slice().is_none() => {
+                crate::fitting::enter_slice(scene, &mut self.camera, axis, aspect)
+            }
+            _ => crate::fitting::fit_camera(scene, &mut self.camera, aspect),
+        }
+        self.mark_fitted();
     }
 
     pub fn mark_fitted(&mut self) {
@@ -63,24 +80,29 @@ impl Pane {
 }
 
 pub struct Panes {
-    panes: Vec<Pane>,
+    panes: [Pane; COUNT],
     focus: usize,
-    gallery: bool,
+    grid: Grid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grid {
+    Single,
+    Pair,
+    Quad,
 }
 
 impl Default for Panes {
     fn default() -> Self {
         Self {
-            panes: (0..COUNT)
-                .map(|index| {
-                    Pane::new(match index {
-                        0 => None,
-                        ortho => Some(ORTHO[ortho - 1]),
-                    })
+            panes: std::array::from_fn(|index| {
+                Pane::new(match index {
+                    0 => None,
+                    ortho => Some(ORTHO[ortho - 1]),
                 })
-                .collect(),
+            }),
             focus: 0,
-            gallery: false,
+            grid: Grid::Single,
         }
     }
 }
@@ -88,45 +110,70 @@ impl Default for Panes {
 impl Panes {
     pub const PRIMARY: usize = 0;
 
-    pub fn gallery(&self) -> bool {
-        self.gallery
-    }
-
-    pub fn set_gallery(&mut self, gallery: bool) {
-        self.gallery = gallery;
-        if self.focus >= self.active() {
-            self.focus = Self::PRIMARY;
+    pub fn mode(&self) -> Mode {
+        if self.gallery() {
+            Mode::Gallery
+        } else if self.panes[0].camera.slice().is_some() {
+            Mode::Slice
+        } else {
+            Mode::Volume
         }
     }
 
+    pub fn cancel(&mut self) {
+        for pane in &mut self.panes {
+            pane.stage.cancel();
+        }
+    }
+
+    pub(crate) fn switch(&mut self, mode: Mode, scene: &grana_scene::Scene) {
+        if self.mode() == mode {
+            return;
+        }
+        self.set_gallery(mode == Mode::Gallery);
+        self.focus = Self::PRIMARY;
+        let primary = self.primary_mut();
+        if mode == Mode::Slice {
+            crate::fitting::enter_slice(scene, &mut primary.camera, 2, primary.stage.aspect());
+        } else if primary.camera.slice().is_some() {
+            primary.camera.clear_slice();
+        }
+        self.reset_fit();
+    }
+
+    pub fn gallery(&self) -> bool {
+        self.grid != Grid::Single
+    }
+
+    pub fn set_gallery(&mut self, gallery: bool) {
+        self.cancel();
+        self.grid = if gallery { Grid::Quad } else { Grid::Single };
+        self.focus = Self::PRIMARY;
+    }
+
     pub fn active(&self) -> usize {
-        match self.gallery {
-            true => COUNT,
-            false => 1,
+        match self.grid {
+            Grid::Single => 1,
+            Grid::Pair => 2,
+            Grid::Quad => COUNT,
         }
     }
 
     pub fn focus(&self) -> usize {
-        self.focused()
+        self.focus
     }
 
     pub fn set_focus(&mut self, pane: usize) {
-        if pane < self.active() {
-            self.focus = pane;
-        }
-    }
-
-    fn focused(&self) -> usize {
-        self.focus.min(self.active() - 1)
+        assert!(pane < self.active());
+        self.focus = pane;
     }
 
     pub fn focused_pane(&self) -> &Pane {
-        &self.panes[self.focused()]
+        &self.panes[self.focus]
     }
 
     pub fn focused_pane_mut(&mut self) -> &mut Pane {
-        let index = self.focused();
-        &mut self.panes[index]
+        &mut self.panes[self.focus]
     }
 
     pub fn pane(&self, index: usize) -> &Pane {
@@ -141,7 +188,7 @@ impl Panes {
         &mut self.panes[Self::PRIMARY]
     }
 
-    pub fn iter_active(&self) -> impl Iterator<Item = (usize, &Pane)> {
+    pub fn iter_active(&self) -> impl ExactSizeIterator<Item = (usize, &Pane)> {
         self.panes.iter().take(self.active()).enumerate()
     }
 
@@ -161,8 +208,9 @@ impl Panes {
     }
 
     pub fn reset_fit(&mut self) {
+        self.cancel();
         for pane in &mut self.panes {
-            pane.reset_fit();
+            pane.needs_fit = true;
         }
     }
 
@@ -172,22 +220,42 @@ impl Panes {
             .map(|(index, _)| index)
     }
 
+    pub(crate) fn layout(&mut self, area: Rect, scene: &grana_scene::Scene) {
+        self.arrange(area, scene.dataset.extent().z());
+        for (_, pane) in self.iter_active_mut() {
+            pane.fit(scene);
+        }
+    }
+
+    pub fn arrange(&mut self, area: Rect, depth: u32) {
+        if self.gallery() {
+            let grid = if depth == 1 { Grid::Pair } else { Grid::Quad };
+            if grid != self.grid {
+                self.grid = grid;
+                self.focus = Self::PRIMARY;
+                self.reset_fit();
+            }
+        }
+        self.assign(area);
+    }
+
     pub fn assign(&mut self, area: Rect) {
-        let gallery = self.gallery;
+        let active = self.active();
         for (index, pane) in self.panes.iter_mut().enumerate() {
-            let viewport = match (gallery, index) {
-                (false, Self::PRIMARY) => area,
-                (true, 0..=3) => quadrant(area, index),
-                _ => Rect::ZERO,
+            let viewport = match self.grid {
+                _ if index >= active => Rect::ZERO,
+                Grid::Single => area,
+                Grid::Pair => cell(area, index, 1),
+                Grid::Quad => cell(area, index, 2),
             };
             pane.stage.set_viewport(viewport);
         }
     }
 }
 
-fn quadrant(area: Rect, index: usize) -> Rect {
+fn cell(area: Rect, index: usize, rows: usize) -> Rect {
     let half = (area.width() - GAP) * 0.5;
-    let tall = (area.height() - GAP) * 0.5;
+    let tall = (area.height() + GAP) / rows as f32 - GAP;
     let column = index % 2;
     let row = index / 2;
     let min = Vec2::new(

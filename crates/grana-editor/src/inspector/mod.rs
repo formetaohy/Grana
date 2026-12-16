@@ -71,6 +71,13 @@ fn headline(
         .map_or_else(|| text.clone(), |percent| format!("{text} · {percent}%"))
 }
 
+pub(crate) fn channels_body<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Vec<Element<'a, Message>> {
+    vec![channels(ctx, state), display(ctx, state)]
+}
+
 pub(crate) fn view_body<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
@@ -92,7 +99,7 @@ pub(crate) fn view_body<'a>(
         group.push(views(ctx, state, 4, count));
     }
     let optics_group = grana_ui::column().gap(group_gap).children(group);
-    elements.extend([channels(ctx, state), display(ctx, state), optics_group]);
+    elements.push(optics_group);
     elements
 }
 
@@ -306,7 +313,7 @@ pub(crate) fn objects_body<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {
-    let mut elements = Vec::new();
+    let mut elements = crate::object_panel::view(ctx, state);
     if state.access.author() {
         let group_gap = ctx.theme().metrics.group_gap();
         let roi = region(ctx, state, 0, 4);
@@ -320,7 +327,6 @@ pub(crate) fn objects_body<'a>(
             mask_card,
         ]));
     }
-    elements.extend(crate::object_panel::view(ctx, state));
     elements
 }
 

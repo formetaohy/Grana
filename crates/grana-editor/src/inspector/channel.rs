@@ -1,6 +1,6 @@
 use super::*;
 
-const CHANNEL_ROW: f32 = 38.0;
+const CHANNEL_ROW: f32 = 48.0;
 const SWITCH_TRAIL: f32 = 10.0;
 
 pub(super) fn channels<'a>(
@@ -9,18 +9,7 @@ pub(super) fn channels<'a>(
 ) -> Element<'a, Message> {
     let scene = state.scene;
     let count = scene.channels.len();
-    let enabled = scene
-        .channels
-        .iter()
-        .filter(|channel| channel.enabled)
-        .count();
     let language = ctx.language();
-    let detail = format!("{enabled} / {count}");
-    let header = view::section_header(
-        ctx,
-        grana_i18n::inspector::channels(language),
-        Some(&detail),
-    );
     let mut rows = Vec::with_capacity(count);
     for index in 0..count {
         rows.push(channel_row(ctx, state, index, count));
@@ -39,8 +28,7 @@ pub(super) fn channels<'a>(
         );
     }
     let group_gap = ctx.theme().metrics.group_gap();
-    let list = grana_ui::column().gap(group_gap).children(rows);
-    grana_ui::column().gap(4.0).children([header, list])
+    grana_ui::column().gap(group_gap).children(rows)
 }
 
 pub(super) fn channel_row<'a>(
@@ -53,8 +41,8 @@ pub(super) fn channel_row<'a>(
     let palette = theme.palette;
     let metrics = theme.metrics;
     let scene = state.scene;
-    let name = scene.dataset.channels()[index].name().to_string();
-    let tint = Color::from_rgb_f32(scene.dataset.channels()[index].tint());
+    let name = scene.channel(index).name().to_string();
+    let tint = Color::from_rgb_f32(scene.channels[index].tint());
     let enabled = scene.channels[index].enabled;
     let opacity = scene.channels[index].opacity;
     let active = scene.selected == index;
@@ -98,13 +86,13 @@ pub(super) fn channel_row<'a>(
                 };
                 painter.rect(full, corners, fill);
                 let dot = Rect::from_center_size(
-                    Vec2::new(rect.min.x + 15.0, rect.center().y),
-                    Vec2::splat(10.0),
+                    Vec2::new(rect.min.x + 22.0, rect.center().y),
+                    Vec2::splat(14.0),
                 );
                 if active {
                     painter.ring(
                         dot.center(),
-                        7.8,
+                        10.5,
                         1.5,
                         0.0,
                         std::f32::consts::TAU,
@@ -157,8 +145,8 @@ pub(super) fn channel_row<'a>(
                 };
                 painter.text_in(
                     Rect::from_min_max(
-                        Vec2::new(rect.min.x + 30.0, rect.min.y),
-                        Vec2::new(label_right.max(rect.min.x + 30.0), rect.max.y),
+                        Vec2::new(rect.min.x + 44.0, rect.min.y),
+                        Vec2::new(label_right.max(rect.min.x + 44.0), rect.max.y),
                     ),
                     &name,
                     TextStyle::new(font, color).truncating(),

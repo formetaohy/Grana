@@ -31,6 +31,7 @@ impl Shortcut {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
+    OpenAny,
     OpenImage,
     OpenTiles,
     OpenFolder,
@@ -50,6 +51,7 @@ pub(crate) enum Action {
 impl Action {
     pub(crate) fn message(self) -> Message {
         match self {
+            Self::OpenAny => Message::Command(Command::OpenAny),
             Self::OpenImage => Message::Command(Command::OpenImage),
             Self::OpenTiles => Message::Command(Command::OpenTiles),
             Self::OpenFolder => Message::Command(Command::OpenDataset),
@@ -77,6 +79,12 @@ pub(crate) struct Spec {
 
 pub(crate) const SPECS: &[Spec] = &[
     Spec {
+        id: "open.any",
+        symbol: Icon::Layers,
+        shortcut: Some(Shortcut::new('o', false)),
+        action: Action::OpenAny,
+    },
+    Spec {
         id: "open.image",
         symbol: Icon::Cube,
         shortcut: None,
@@ -103,7 +111,7 @@ pub(crate) const SPECS: &[Spec] = &[
     Spec {
         id: "open.project",
         symbol: Icon::Folder,
-        shortcut: Some(Shortcut::new('o', false)),
+        shortcut: None,
         action: Action::OpenProject,
     },
     Spec {

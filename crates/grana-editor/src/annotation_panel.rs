@@ -62,7 +62,7 @@ fn tools_card<'a>(
     state: &'a View<'a>,
 ) -> Element<'a, Message> {
     let language = ctx.language();
-    let active = state.workspace.annotation_tool;
+    let active = state.workspace.tool.annotation();
     let placed = grana_i18n::annotation::placed(language, state.scene.annotations.len());
     let title = view::card_title(
         ctx,

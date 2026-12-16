@@ -13,7 +13,7 @@ use grana_offline::Pose;
 use grana_session::{Inquiry, SessionView};
 
 use super::App;
-use super::editor::session_view;
+
 use crate::bricks::ImageBricks;
 
 pub(crate) enum Report {
@@ -21,20 +21,14 @@ pub(crate) enum Report {
     Closed,
 }
 
-#[derive(Clone, Debug)]
-pub(super) enum Finish {
-    Complete,
-    Picture { pixels: Vec<u8>, size: [u32; 2] },
-    Failed(grana_i18n::Fault),
-    Cancelled,
-    Stopped,
+struct Running {
+    handle: Handle,
+    progress: Option<(u32, u32)>,
 }
 
 pub(super) struct Export {
     worker: Worker,
-    active: Option<Handle>,
-    progress: Option<(u32, u32)>,
-    finish: Option<Finish>,
+    active: Option<Running>,
 }
 
 impl Default for Export {
@@ -48,8 +42,6 @@ impl Export {
         Self {
             worker: Worker::spawn(),
             active: None,
-            progress: None,
-            finish: None,
         }
     }
 
@@ -57,12 +49,8 @@ impl Export {
         self.active.is_some()
     }
 
-    pub(crate) fn take_finish(&mut self) -> Option<Finish> {
-        self.finish.take()
-    }
-
     pub(crate) fn progress(&self) -> Option<(u32, u32)> {
-        self.progress
+        self.active.as_ref()?.progress
     }
 
     pub(crate) fn start(
@@ -85,68 +73,51 @@ impl Export {
             surfaces,
             language,
         };
-        self.active = Some(self.worker.submit(task));
-        self.progress = None;
+        self.active = Some(Running {
+            handle: self.worker.submit(task),
+            progress: None,
+        });
         Ok(())
     }
 
     pub(crate) fn cancel(&mut self) {
-        if let Some(handle) = self.active.as_ref() {
-            handle.cancel();
+        if let Some(active) = self.active.as_ref() {
+            active.handle.cancel();
         }
     }
 
-    pub(crate) fn poll(&mut self) -> Vec<Report> {
-        let Some(handle) = self.active.as_ref() else {
-            return Vec::new();
-        };
-        let mut reports = Vec::new();
-        let mut ended = false;
-        loop {
-            match handle.poll() {
+    fn poll(&mut self) -> Option<Report> {
+        let active = self.active.as_mut()?;
+        let report = loop {
+            match active.handle.poll() {
                 Poll::Event(Event::Progress { frame, total }) => {
-                    self.progress = Some((frame, total));
+                    active.progress = Some((frame, total));
                 }
-                Poll::Event(Event::Finished { outcome }) => {
-                    self.finish = Some(match &outcome {
-                        Outcome::Complete { .. } => Finish::Complete,
-                        Outcome::Picture { pixels, size } => Finish::Picture {
-                            pixels: pixels.clone(),
-                            size: *size,
-                        },
-                        Outcome::Failed { detail } => Finish::Failed(detail.clone()),
-                        Outcome::Cancelled => Finish::Cancelled,
-                    });
-                    reports.push(Report::Finished(outcome));
-                    ended = true;
-                    break;
-                }
-                Poll::Empty => break,
-                Poll::Closed => {
-                    self.finish = Some(Finish::Stopped);
-                    reports.push(Report::Closed);
-                    ended = true;
-                    break;
-                }
+                Poll::Event(Event::Finished { outcome }) => break Report::Finished(outcome),
+                Poll::Empty => return None,
+                Poll::Closed => break Report::Closed,
             }
-        }
-        if ended {
-            self.active = None;
-            self.progress = None;
-        }
-        reports
+        };
+        self.active = None;
+        Some(report)
     }
 }
 
 impl App {
     pub(super) fn poll_export(&mut self) {
         let language = self.workspace.language;
-        for report in self.export.poll() {
+        if let Some(report) = self.export.poll() {
+            if let Some(fallback) = self.fallback.take() {
+                self.finish_fallback(fallback, report);
+                return;
+            }
             let message = match report {
                 Report::Finished(Outcome::Complete { path }) => {
                     grana_i18n::app::saved(language, &grana_offline::name(&path))
                 }
-                Report::Finished(Outcome::Picture { .. }) => continue,
+                Report::Finished(Outcome::Picture { .. }) => {
+                    unreachable!("only captures request pixels")
+                }
                 Report::Finished(Outcome::Failed { detail }) => {
                     grana_i18n::app::export_failed(language, &detail.text(language))
                 }
@@ -160,23 +131,22 @@ impl App {
     }
 
     pub(super) fn output_size(&self, width: u32, even: bool) -> grana_display::OutputSize {
-        let viewport = self.viewport();
-        let height = (f64::from(width) * f64::from(viewport.region[3])
-            / f64::from(viewport.region[2]).max(1.0))
-        .round()
-        .max(1.0) as u32;
+        let [_, _, w, h] = self.panes.focused_pane().stage().region();
+        let height = (f64::from(width) * f64::from(h) / f64::from(w))
+            .round()
+            .max(1.0) as u32;
         let size = grana_display::OutputSize::of(width, height);
         if even { size.even() } else { size }
     }
 
     pub(super) fn native_width(&self) -> u32 {
-        self.viewport().region[2].max(1)
+        self.panes.focused_pane().stage().region()[2]
     }
 
     pub(super) fn pose(&self) -> Pose {
         Pose {
             time: self.session.scene().map_or(0, |scene| scene.time()),
-            camera: self.panes.pane(0).camera().state(),
+            camera: self.panes.focused_pane().camera().state(),
         }
     }
 
@@ -406,7 +376,7 @@ impl App {
             output,
             ..
         } = self;
-        let view = session_view(session, export.progress(), output.as_deref(), None);
+        let view = session.view(export.progress(), output.as_deref(), None);
         let Some(page) = build(&view, workspace) else {
             return false;
         };

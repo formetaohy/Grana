@@ -109,26 +109,33 @@ struct Pending {
 
 type Answer = Box<dyn FnOnce(&mut Session, Option<PathBuf>)>;
 
-#[derive(Default)]
-pub struct Effects {
-    pub open_any: bool,
-    pub open_dataset: bool,
-    pub open_image: bool,
-    pub open_tiles: bool,
-    pub open_project: bool,
-    pub open_package: bool,
-    pub save_project: Option<bool>,
-    pub snapshot: bool,
-    pub figure: bool,
-    pub lineage: bool,
-    pub chart: bool,
-    pub comparison: bool,
-    pub movie: Option<bool>,
-    pub sequence: bool,
-    pub cancel_export: bool,
-    pub keyframe: bool,
-    pub repaint: bool,
-    pub held: Vec<Held>,
+pub enum Effect {
+    None,
+    OpenAny,
+    OpenDataset,
+    OpenImage,
+    OpenTiles,
+    OpenProject,
+    OpenPackage,
+    SaveProject {
+        choose: bool,
+    },
+    Snapshot,
+    Figure,
+    Lineage,
+    Chart,
+    Comparison,
+    Movie {
+        transparent: bool,
+    },
+    Sequence,
+    CancelExport,
+    Keyframe,
+    Repaint,
+    Held {
+        fields: Vec<Held>,
+        retry: Box<Command>,
+    },
 }
 
 pub struct Session {
@@ -629,7 +636,7 @@ impl Session {
     pub fn io<'a>(
         &'a self,
         exporting: Option<(u32, u32)>,
-        export_message: Option<String>,
+        export_message: Option<&'a str>,
         failure: Option<&'a str>,
     ) -> IoView<'a> {
         let frames = self

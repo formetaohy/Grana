@@ -366,7 +366,7 @@ fn apply(
     size: [u32; 2],
 ) -> Result<(), String> {
     if let Some(projection) = step.projection.as_deref() {
-        let projection = crate::projection(projection).ok_or_else(|| {
+        let projection = crate::argument::projection(projection).map_err(|_| {
             format!("`{projection}` names no projection; use maximum, blend or shading")
         })?;
         set_projection(session, projection);

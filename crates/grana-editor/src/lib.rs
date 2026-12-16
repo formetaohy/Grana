@@ -12,11 +12,13 @@ mod fitting;
 mod inspector;
 mod measure_panel;
 mod message;
+mod navigation;
 mod object_panel;
 mod overlay;
 mod panel;
 mod panes;
 mod plate_panel;
+mod playback;
 mod plot;
 pub mod prompt;
 mod relation_panel;
@@ -25,6 +27,7 @@ mod shell;
 mod stage;
 mod state;
 mod text;
+mod tool;
 mod track_panel;
 mod transfer;
 mod view;
@@ -39,15 +42,17 @@ pub use fitting::{
 };
 pub use grana_chart::Page as ChartPage;
 pub use message::{Message, PlotEvent, UpdateAction};
-pub use panel::{Frame, Panel, apply, build};
-pub use panes::{Pane, Panes};
+pub use navigation::{Dialog, Inspector, Navigation};
+pub use panel::{Frame, Panel, build};
+pub use panes::{Mode, Pane, Panes};
+pub use playback::Playback;
 pub use prompt::{Choice as PromptChoice, Prompt};
-pub use shell::STARTUP_SIZE;
 pub use stage::{CrossDrag, GrabDrag, Intent, Interaction, PaintDrag, Stage, ToolDrag};
 pub use state::{
-    AnnotationTool, CalibrationSheet, Disclosures, ExportTab, MaskBrush, MaskBrushTool, Playback,
+    AnnotationTool, CalibrationSheet, Disclosures, ExportTab, MaskBrush, MaskBrushTool,
     RelationMetric, Settings, SettingsRequest, SettingsTab, StorageView, Update, UpdateFailure,
     UpdatePhase, UpdateRequest, View, Workspace,
 };
+pub use tool::Tool;
 
 pub(crate) const RECENT_LIMIT: usize = 5;

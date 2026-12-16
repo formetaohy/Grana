@@ -1,5 +1,7 @@
 use glam::{Vec2, Vec3};
-use grana_editor::{AnnotationTool, GrabDrag, MaskBrush, PaintDrag, ToolDrag};
+use grana_editor::{
+    AnnotationTool, GrabDrag, Intent, Interaction, MaskBrush, PaintDrag, Tool, ToolDrag,
+};
 use grana_engine::Picked;
 use grana_scene::{AnnotationId, ObjectFrame, ObjectSetId};
 use grana_session::{Command, MaskMode, MaskTool, ObjectAnchor, Session};
@@ -7,217 +9,131 @@ use grana_ui::Button as UiButton;
 use winit::window::CursorIcon;
 
 use super::input::interface_cursor;
-use super::{App, Surface, TOOL_CLICK_SLOP};
-
-struct PaneInteraction {
-    pane: usize,
-    interaction: grana_editor::Interaction,
-    hovered: Option<(AnnotationId, grana_figure::AnnotationPart)>,
-    crosshair: u8,
-}
+use super::{App, TOOL_CLICK_SLOP};
 
 impl App {
     pub(super) fn interact_viewport(&mut self) {
-        if self.session.scene().is_none() {
-            let cursor = self
-                .surface
-                .as_ref()
-                .map(|surface| interface_cursor(surface.ui.cursor()));
-            if let Some(cursor) = cursor {
-                self.push_cursor(cursor);
-            }
+        let Some(surface) = self.surface.as_ref() else {
+            return;
+        };
+        let ui = &surface.ui;
+        let input = ui.input();
+        let pressed = [UiButton::Primary, UiButton::Middle, UiButton::Secondary]
+            .into_iter()
+            .find(|button| input.button(*button).pressed);
+        let pointer = pressed
+            .and_then(|button| input.press_position(button))
+            .unwrap_or_else(|| input.position());
+        let cursor = interface_cursor(ui.cursor());
+        if input.cancelled()
+            || self.session.stitch().is_some()
+            || self.workspace.prompt.is_some()
+            || self.workspace.navigation.dialog != grana_editor::Dialog::None
+        {
+            self.panes.cancel();
+            self.mask_path.clear();
+            self.push_cursor(cursor);
             return;
         }
-        let interactions = {
-            let App {
-                surface,
-                session,
-                panes,
-                workspace,
-                annotation_placement,
-                ..
-            } = self;
-            let Some(surface) = surface.as_mut() else {
-                return;
-            };
-            let tool = workspace
-                .annotation_tool
-                .filter(|_| workspace.seed.is_none() && workspace.mask.is_none());
-            let paint = workspace.mask.is_some();
-            let blocked = surface.ui.pointer_over_chrome()
-                || surface.ui.pointer_over_widget()
-                || surface.ui.pointer_captured();
-            let pressed = surface.ui.input().button(UiButton::Primary).pressed
-                || surface.ui.input().button(UiButton::Secondary).pressed
-                || surface.ui.input().button(UiButton::Middle).pressed;
-            if (pressed || surface.ui.input().wheel().y != 0.0) && !blocked {
-                let pointer = surface.ui.input().position();
-                if let Some(pane) = panes.at(pointer) {
-                    panes.set_focus(pane);
-                }
-            }
-            let crosshairs: Vec<u8> = panes
-                .iter_active()
-                .map(|(index, pane)| {
-                    if blocked
-                        || tool.is_some()
-                        || workspace.seed.is_some()
-                        || workspace.mask.is_some()
-                        || !panes.gallery()
-                        || pane.camera().slice().is_none()
-                    {
-                        return 0;
-                    }
-                    let pointer = surface.ui.input().position();
-                    if !pane.stage().contains(pointer) {
-                        return 0;
-                    }
-                    let Some(scene) = session.scene() else {
-                        return 0;
-                    };
-                    grana_figure::hit(&grana_editor::crosshair_lines(scene, panes, index), pointer)
-                })
-                .collect();
-            let mut interactions = Vec::new();
-            for (index, pane) in panes.iter_active_mut() {
-                if !pane.stage().laid_out() {
-                    continue;
-                }
-                let hovered = (!blocked && tool.is_none() && workspace.seed.is_none())
-                    .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
-                    .flatten();
-                let grabbed = hovered.is_some() && pressed;
-                let crosshair = crosshairs.get(index).copied().unwrap_or(0);
-                let (stage, camera) = pane.interact();
-                let interaction = stage.input(
-                    &mut surface.ui,
-                    camera,
-                    grana_editor::Intent {
-                        tool,
-                        paint,
-                        grabbed,
-                        crosshair: crosshair != 0,
-                    },
-                );
-                if interaction.camera {
-                    if let Some(scene) = session.scene() {
-                        camera.clamp_focus(0.5 * scene.dataset.world_size());
-                    }
-                    surface.window.request_redraw();
-                }
-                if let Some(steps) = interaction.slice
-                    && let Some(scene) = session.scene()
-                {
-                    grana_editor::slice_step(scene, camera, steps);
-                    surface.window.request_redraw();
-                }
-                interactions.push(PaneInteraction {
-                    pane: index,
-                    interaction,
-                    hovered,
-                    crosshair,
-                });
-            }
-            let mut cursor = interactions
-                .iter()
-                .find(|held| held.interaction.grab.is_some())
-                .map(|_| CursorIcon::Grabbing);
-            if cursor.is_none() {
-                cursor = interactions
-                    .iter()
-                    .find(|held| {
-                        held.hovered.is_some()
-                            || held.crosshair != 0
-                            || held.interaction.cross.is_some()
-                    })
-                    .map(|_| CursorIcon::Move);
-            }
-            let cursor = match (paint, workspace.seed.is_some(), tool.is_some(), cursor) {
-                (true, _, _, _) | (_, true, _, _) | (_, _, true, _) => CursorIcon::Crosshair,
-                (_, _, _, Some(icon)) => icon,
-                _ => interface_cursor(surface.ui.cursor()),
-            };
-            (interactions, cursor)
+        let Some(scene) = self.session.scene() else {
+            self.push_cursor(cursor);
+            return;
         };
-        let (interactions, cursor) = interactions;
-        if interactions.iter().any(|held| {
-            held.interaction.camera
-                || held.interaction.slice.is_some()
-                || held.interaction.cross.is_some()
-        }) {
+        let captured = self.panes.focused_pane().stage().intent();
+        let blocked = ui.pointer_over_widget_at(pointer)
+            || ui.pointer_over_chrome_at(pointer)
+            || ui.pointer_captured()
+            || !input.inside();
+        let pane = if captured.is_some() {
+            Some(self.panes.focus())
+        } else if blocked {
+            None
+        } else {
+            self.panes.at(pointer)
+        };
+        let Some(pane) = pane else {
+            self.push_cursor(cursor);
+            return;
+        };
+        if pressed.is_some() || input.wheel().y != 0.0 {
+            self.panes.set_focus(pane);
+        }
+        let held = self.panes.pane(pane);
+        let intent = captured.unwrap_or_else(|| {
+            if self.workspace.tool.mask().is_some() {
+                return Intent::Paint;
+            }
+            if self.workspace.tool.annotation().is_some() {
+                return Intent::Tool;
+            }
+            if matches!(self.workspace.tool, Tool::Navigate) {
+                if let Some((id, part)) = annotation_hit(
+                    pointer,
+                    &self.session,
+                    held,
+                    &mut self.annotation_placement,
+                    pane,
+                ) {
+                    return Intent::Grab(id, part);
+                }
+                if self.panes.gallery() && held.camera().slice().is_some() {
+                    let axes = grana_figure::hit(
+                        &grana_editor::crosshair_lines(scene, &self.panes, pane),
+                        pointer,
+                    );
+                    if axes != 0 {
+                        return Intent::Cross(axes);
+                    }
+                }
+            }
+            if held.camera().slice().is_some() {
+                Intent::Pan
+            } else {
+                Intent::Orbit
+            }
+        });
+        let cursor = match intent {
+            Intent::Tool | Intent::Paint => CursorIcon::Crosshair,
+            Intent::Cross(_) => CursorIcon::Move,
+            Intent::Grab(..) if captured.is_none() => CursorIcon::Move,
+            _ if captured.is_some() => CursorIcon::Grabbing,
+            _ if self.workspace.tool.seed().is_some() => CursorIcon::Crosshair,
+            _ => CursorIcon::Grab,
+        };
+        let (stage, camera) = self.panes.pane_mut(pane).interact();
+        let interaction = stage.input(input, camera, intent);
+        if matches!(
+            interaction,
+            Interaction::Camera | Interaction::Slice(_) | Interaction::Cross(_)
+        ) {
             self.camera_touched = true;
             self.workspace.flight = None;
+            surface.window.request_redraw();
+        }
+        match interaction {
+            Interaction::Idle => {}
+            Interaction::Camera => camera.clamp_focus(0.5 * scene.dataset.world_size()),
+            Interaction::Slice(steps) => grana_editor::slice_step(scene, camera, steps),
+            Interaction::Tool(drag) => self.use_tool(pane, drag),
+            Interaction::Grab(drag) => self.drag_annotation(pane, drag),
+            Interaction::Paint(drag) => self.paint_mask(pane, drag),
+            Interaction::Cross(drag) => self.drag_crosshair(pane, drag),
+            Interaction::Pick(point, modifiers) => {
+                match self.workspace.tool {
+                    Tool::Seed(set) => self.place_seed(pane, set, point, modifiers.alt),
+                    _ => self.pick(pane, point, modifiers.shift || modifiers.control),
+                }
+                self.request_redraw();
+            }
         }
         self.push_cursor(cursor);
-        for held in interactions {
-            let PaneInteraction {
-                pane,
-                interaction,
-                hovered,
-                crosshair,
-            } = held;
-            if interaction.cancelled {
-                self.mask_path.clear();
-                self.workspace.annotation_drag = None;
-                self.crosshair_drag = None;
-                continue;
-            }
-            if let Some(cross) = interaction.cross {
-                if self.crosshair_drag.is_none() {
-                    self.crosshair_drag = (crosshair != 0).then_some((pane, crosshair));
-                }
-                self.drag_crosshair(pane, cross);
-                self.request_redraw();
-            } else if self.crosshair_drag.is_some_and(|(held, _)| held == pane) {
-                self.crosshair_drag = None;
-            }
-            if let Some((id, part)) = hovered
-                && interaction.grab.is_some()
-                && self.workspace.annotation_drag.is_none()
-            {
-                self.workspace.annotation_drag = Some((id, part));
-                self.apply(vec![Command::SelectAnnotation(Some(id))]);
-            }
-            if let Some(tool) = interaction.tool {
-                self.use_tool(pane, tool);
-            }
-            if let Some(grab) = interaction.grab {
-                self.drag_annotation(pane, grab);
-            } else if self.workspace.annotation_drag.is_some() {
-                self.workspace.annotation_drag = None;
-            }
-            if let Some(drag) = interaction.paint {
-                self.paint_mask(pane, drag);
-            }
-            if let Some(point) = interaction.pick {
-                match self.workspace.seed {
-                    Some(set) => self.place_seed(pane, set, point, interaction.modifiers.alt),
-                    None => {
-                        let toggle = interaction.modifiers.shift || interaction.modifiers.control;
-                        self.pick(pane, point, toggle);
-                    }
-                }
-                self.request_redraw();
-            }
-        }
     }
 
-    pub(super) fn drag_crosshair(&mut self, pane: usize, drag: grana_editor::CrossDrag) {
-        let Some((source, axes)) = self.crosshair_drag else {
-            return;
-        };
-        if source != pane {
-            return;
-        }
+    fn drag_crosshair(&mut self, pane: usize, drag: grana_editor::CrossDrag) {
+        let axes = drag.axes;
         let Some(point) = self.annotation_point(pane, drag.position) else {
-            if drag.finished {
-                self.crosshair_drag = None;
-            }
             return;
         };
-        if drag.finished {
-            self.crosshair_drag = None;
-        }
         let Some(scene) = self.session.scene() else {
             return;
         };
@@ -244,7 +160,7 @@ impl App {
     }
 
     pub(super) fn use_tool(&mut self, pane: usize, drag: ToolDrag) {
-        let Some(tool) = self.workspace.annotation_tool else {
+        let Some(tool) = self.workspace.tool.annotation() else {
             return;
         };
         match tool {
@@ -318,11 +234,11 @@ impl App {
     }
 
     pub(super) fn drag_annotation(&mut self, pane: usize, drag: GrabDrag) {
-        let Some((id, part)) = self.workspace.annotation_drag else {
-            return;
-        };
-        if drag.finished {
-            self.workspace.annotation_drag = None;
+        let GrabDrag {
+            id, part, started, ..
+        } = drag;
+        if started {
+            self.apply(vec![Command::SelectAnnotation(Some(id))]);
         }
         if drag.delta.length_squared() <= 0.0 {
             return;
@@ -377,7 +293,10 @@ impl App {
     }
 
     pub(super) fn paint_mask(&mut self, pane: usize, drag: PaintDrag) {
-        let Some(brush) = self.workspace.mask else {
+        if drag.started {
+            self.mask_path.clear();
+        }
+        let Some(brush) = self.workspace.tool.mask() else {
             return;
         };
         let Some(point) = self.annotation_point(pane, drag.position) else {
@@ -468,7 +387,7 @@ impl App {
     }
 
     pub(super) fn retarget_mask(&mut self) {
-        let Some(brush) = self.workspace.mask else {
+        let Some(brush) = self.workspace.tool.mask() else {
             return;
         };
         let Some(scene) = self.session.scene() else {
@@ -489,7 +408,7 @@ impl App {
         }) else {
             return;
         };
-        self.workspace.mask = Some(MaskBrush {
+        self.workspace.tool = Tool::Mask(MaskBrush {
             set: masked,
             ..brush
         });
@@ -621,13 +540,18 @@ impl App {
             AnnotationTool::Point => {
                 self.apply(vec![Command::AddPoint { at: position }]);
             }
-            AnnotationTool::Distance => match self.workspace.annotation_pending.take() {
-                Some(from) if from != position => {
-                    self.apply(vec![Command::AddDistance { from, to: position }]);
+            AnnotationTool::Distance => {
+                if let Tool::Distance(pending) = &mut self.workspace.tool {
+                    match *pending {
+                        Some(from) if from != position => {
+                            *pending = None;
+                            self.apply(vec![Command::AddDistance { from, to: position }]);
+                        }
+                        Some(_) => {}
+                        None => *pending = Some(position),
+                    }
                 }
-                Some(from) => self.workspace.annotation_pending = Some(from),
-                None => self.workspace.annotation_pending = Some(position),
-            },
+            }
             AnnotationTool::Text => {
                 let text = grana_i18n::annotation::text_label(self.workspace.language);
                 self.apply(vec![Command::AddText {
@@ -657,7 +581,7 @@ impl App {
         if x < 0.0 || y < 0.0 || x >= region[2] as f32 || y >= region[3] as f32 {
             return;
         }
-        let point = [x.round() as u32, y.round() as u32];
+        let point = [x as u32, y as u32];
         if engine.request_pick(
             surface.device(),
             surface.queue(),
@@ -669,7 +593,7 @@ impl App {
     }
 
     pub(super) fn poll_pick(&mut self) {
-        let Some((_, toggle)) = self.pick_toggle else {
+        let Some((index, toggle)) = self.pick_toggle else {
             return;
         };
         let Some(surface) = self.surface.as_ref() else {
@@ -678,46 +602,43 @@ impl App {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        for index in 0..self.panes.active() {
-            let slot = grana_render::SlotId::new(index as u32);
-            if !engine.pick_pending(slot) {
-                continue;
-            }
-            let picked = match engine.poll_pick(surface.device(), slot) {
-                Ok(Some(picked)) => picked,
-                Ok(None) => return,
-                Err(detail) => {
-                    self.fail(detail);
-                    return;
-                }
-            };
+        let slot = grana_render::SlotId::new(index as u32);
+        if index >= self.panes.active() || !engine.pick_pending(slot) {
             self.pick_toggle = None;
-            let selection = match picked {
-                Picked::Hit(selection) => Some(selection),
-                Picked::Seed | Picked::Abandoned => return,
-                Picked::Miss => None,
-            };
-            match (selection, toggle) {
-                (Some(selection), true) => {
-                    self.apply(vec![Command::ToggleSelect(selection)]);
-                }
-                (selection, _) => {
-                    self.apply(vec![Command::Select(selection)]);
-                }
-            }
             return;
+        }
+        let picked = match engine.poll_pick(surface.device(), slot) {
+            Ok(Some(picked)) => picked,
+            Ok(None) => return,
+            Err(detail) => {
+                self.fail(detail);
+                return;
+            }
+        };
+        self.pick_toggle = None;
+        let selection = match picked {
+            Picked::Hit(selection) => Some(selection),
+            Picked::Seed | Picked::Abandoned => return,
+            Picked::Miss => None,
+        };
+        match (selection, toggle) {
+            (Some(selection), true) => {
+                self.apply(vec![Command::ToggleSelect(selection)]);
+            }
+            (selection, _) => {
+                self.apply(vec![Command::Select(selection)]);
+            }
         }
     }
 }
 
 fn annotation_hit(
-    surface: &Surface,
+    pointer: Vec2,
     session: &Session,
     pane: &grana_editor::Pane,
     placement: &mut Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
     index: usize,
 ) -> Option<(AnnotationId, grana_figure::AnnotationPart)> {
-    let pointer = surface.ui.input().position();
     if !pane.stage().contains(pointer) {
         return None;
     }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use grana_editor::{Frame, Panes, Workspace};
+use grana_editor::{Panes, Workspace};
 use grana_engine::Engine;
 use grana_gpu::Gpu;
 use grana_i18n::Language;
@@ -28,7 +28,6 @@ mod fallback;
 mod frame;
 mod gate;
 mod input;
-mod placement;
 mod release;
 mod settings;
 mod snapshot;
@@ -41,10 +40,9 @@ mod viewport;
 
 use self::dialog::{Awaiting, Service};
 use self::export::Export;
-use self::fallback::Trace;
-use self::placement::{Fit, Placement};
+use self::fallback::{Fallback, Trace};
 use self::release::{Deferred, Release};
-pub use self::snapshot::Snapshot;
+pub(crate) use self::snapshot::Snapshot;
 use self::storage::Storage;
 use self::surface::Surface;
 use self::update::Update;
@@ -65,7 +63,7 @@ const TOOL_CLICK_SLOP: f32 = 3.0;
 const AUTOSAVE_IDLE: Duration = Duration::from_secs(8);
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
 const EDITOR_SIZE: LogicalSize<f64> = LogicalSize::new(1440.0, 900.0);
-const EDITOR_MINIMUM: LogicalSize<f64> = LogicalSize::new(1080.0, 700.0);
+const EDITOR_MINIMUM: LogicalSize<f64> = LogicalSize::new(960.0, 640.0);
 
 #[derive(Clone)]
 enum Resume {
@@ -97,7 +95,7 @@ pub(crate) enum Wake {
 
 pub(super) enum Source<'a> {
     Live,
-    Picture(&'a wgpu::TextureView),
+    Picture(&'a [wgpu::TextureView]),
 }
 
 pub(crate) struct App {
@@ -110,7 +108,8 @@ pub(crate) struct App {
     pending_engine: Option<Receiver<Result<Engine, grana_i18n::Fault>>>,
     start: Instant,
     capture: Option<Snapshot>,
-    fallback: Option<Snapshot>,
+    fallback: Option<Fallback>,
+    messages: Vec<grana_editor::Message>,
     trace: Trace,
     capture_started: bool,
     startup: Option<String>,
@@ -120,8 +119,6 @@ pub(crate) struct App {
     workspace: Workspace,
     replaced: Revision,
     content: Revision,
-    last_advance: Option<Instant>,
-    last_animation: Option<Instant>,
     repaint_at: Option<Instant>,
     pump_at: Option<Instant>,
     title: Option<String>,
@@ -132,7 +129,6 @@ pub(crate) struct App {
     ime_area: Option<(i32, i32, u32, u32)>,
     pick_toggle: Option<(usize, bool)>,
     mask_path: Vec<[f32; 3]>,
-    crosshair_drag: Option<(usize, u8)>,
     plate: Option<(String, usize)>,
     export: Export,
     resume: Option<Resume>,
@@ -148,7 +144,7 @@ pub(crate) struct App {
     chrome: window::Chrome,
     cursor: Option<winit::window::CursorIcon>,
     closing: bool,
-    placement: Placement,
+    visible: bool,
     annotation_placement: Option<(AnnotationKey, Vec<grana_figure::PlacedAnnotation>)>,
     preference: Preference,
     applied_budget: Option<Option<u64>>,
@@ -186,11 +182,6 @@ impl App {
         workspace.storage.clearing = storage.clearing();
         workspace.storage.measuring = storage.measuring();
         let update = Update::new(&preference, wake.clone());
-        let fit = if startup.is_some() {
-            Fit::Editor
-        } else {
-            Fit::Startup
-        };
         let mut panes = Panes::default();
         if capture.as_ref().is_some_and(|snapshot| snapshot.gallery()) {
             panes.set_gallery(true);
@@ -206,6 +197,7 @@ impl App {
             start: Instant::now(),
             capture,
             fallback: None,
+            messages: Vec::new(),
             trace: Trace::new(),
             capture_started: false,
             requested_dataset: startup.is_some(),
@@ -215,8 +207,6 @@ impl App {
             workspace,
             replaced: Revision::ZERO,
             content: Revision::ZERO,
-            last_advance: None,
-            last_animation: None,
             repaint_at: None,
             pump_at: None,
             title: None,
@@ -227,7 +217,6 @@ impl App {
             ime_area: None,
             pick_toggle: None,
             mask_path: Vec::new(),
-            crosshair_drag: None,
             plate: None,
             export: Export::new(),
             resume: None,
@@ -243,7 +232,7 @@ impl App {
             chrome: window::Chrome::new(),
             cursor: None,
             closing: false,
-            placement: Placement::new(fit),
+            visible: false,
             annotation_placement: None,
             preference,
             applied_budget: None,
@@ -255,14 +244,13 @@ impl App {
     pub(super) fn resume(&mut self, event_loop: &ActiveEventLoop) {
         let icon = winit::window::Icon::from_rgba(grana_brand::icon(256), 256, 256)
             .expect("the brand mark rasterizes to a window icon");
-        let initial = if self.startup.is_some() {
-            EDITOR_SIZE
-        } else {
+        let initial = event_loop.primary_monitor().map_or(EDITOR_SIZE, |monitor| {
+            let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
             LogicalSize::new(
-                grana_editor::STARTUP_SIZE.x as f64,
-                grana_editor::STARTUP_SIZE.y as f64,
+                (size.width * 0.9).clamp(EDITOR_MINIMUM.width, EDITOR_SIZE.width),
+                (size.height * 0.88).clamp(EDITOR_MINIMUM.height, EDITOR_SIZE.height),
             )
-        };
+        });
         let window = Arc::new(
             event_loop
                 .create_window(window::attributes(
@@ -270,6 +258,7 @@ impl App {
                         .with_title("Grana")
                         .with_window_icon(Some(icon))
                         .with_visible(false)
+                        .with_min_inner_size(EDITOR_MINIMUM)
                         .with_inner_size(initial),
                 ))
                 .expect("failed to create the window"),
@@ -385,7 +374,6 @@ impl App {
         let Some(size) = self.surface.as_mut().map(Surface::synchronize) else {
             return;
         };
-        self.panes.set_surface(size);
         let pumping = Instant::now();
         if !self.pump() {
             return;
@@ -397,14 +385,19 @@ impl App {
         self.sync_update();
         self.track_changes();
         self.poll_export();
+        if self.exiting {
+            return;
+        }
         self.sync_plate_panel();
-        if let Some(set) = self.workspace.seed
+        self.advance_time();
+        self.advance_flight();
+        if let Some(set) = self.workspace.tool.seed()
             && self
                 .session
                 .scene()
                 .is_none_or(|scene| scene.objects.get(set).is_none())
         {
-            self.workspace.seed = None;
+            self.workspace.tool = grana_editor::Tool::Navigate;
         }
         let (frame, wait) = {
             let laying = Instant::now();
@@ -423,7 +416,6 @@ impl App {
             return;
         }
         let animating = wait.is_some_and(|wait| wait.is_zero());
-        self.place_window(&frame);
         self.animating = animating;
         self.sync_preference();
         self.sync_budget();
@@ -437,54 +429,40 @@ impl App {
         self.session.apply_measure();
         self.sync_title();
         self.autosave();
-        self.advance_playback();
-        self.advance_animation();
-        self.advance_flight();
         let delivery = self.delivery();
-        self.fit_view();
         if let Some(surface) = self.surface.as_ref()
-            && !self.placement.settled(surface)
+            && !surface.synchronized()
         {
             self.arm_pump();
             self.repaint_at = Some(Instant::now());
             return;
         }
         self.begin_capture();
-        let mut delay = self.render(delivery).unwrap_or(Duration::MAX);
-        self.reveal();
-        if let Some(surface) = self.surface.as_ref()
-            && let Some(wait) = self.placement.wait(surface)
-        {
-            delay = delay.min(wait);
+        self.render(delivery);
+        if self.exiting {
+            return;
         }
-        if let Some(wait) = wait {
-            delay = delay.min(wait);
-        }
-        if self.workspace.playback.playing && self.settling() {
-            delay = Duration::ZERO;
-        } else if self.workspace.playback.playing {
-            delay = delay.min(self.playback_delay());
-        } else if self.workspace.playback.previewing {
-            delay = delay.min(ANIMATION_INTERVAL);
-        } else if self.session.scene().is_some() && self.settling() {
-            delay = Duration::ZERO;
-        }
-        if self.flying() {
-            delay = delay.min(ANIMATION_INTERVAL);
-        }
-        if let Some(active) = self.activity_wait() {
-            delay = delay.min(active);
-        }
-        if !self.workspace.playback.playing && self.streaming() {
-            delay = delay.min(self.stream_poll());
-        }
-        if self.export.running() {
-            delay = delay.min(EXPORT_POLL);
-        }
-        if self.capture.is_some() {
-            delay = Duration::ZERO;
-        }
+        let delay = self.redraw_delay(wait);
         self.schedule(delay);
+    }
+
+    fn redraw_delay(&self, ui: Option<Duration>) -> Duration {
+        if self.capture.is_some() || (self.session.scene().is_some() && self.settling()) {
+            return Duration::ZERO;
+        }
+        let playback = self.workspace.playback;
+        [
+            ui,
+            self.activity_wait(),
+            playback.playing().then(|| self.playback_delay()),
+            (playback.previewing() || self.flying()).then_some(ANIMATION_INTERVAL),
+            (!playback.playing() && self.streaming()).then(|| self.stream_poll()),
+            self.export.running().then_some(EXPORT_POLL),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(Duration::MAX)
     }
 
     pub(super) fn schedule(&mut self, delay: Duration) {
@@ -509,7 +487,6 @@ impl App {
                 self.abandon_capture(snapshot.path(), detail);
             }
         }
-        self.poll_fallback();
         if delay.is_zero() {
             self.repaint_at = Some(Instant::now());
         } else if delay < MAX_REPAINT_DELAY {
@@ -540,7 +517,10 @@ impl App {
     }
 
     pub(super) fn begin_capture(&mut self) {
-        if self.capture.is_none() || self.capture_started || !self.frame_info().stable() {
+        if self.capture.is_none()
+            || self.capture_started
+            || !self.frames().all(grana_render::FrameInfo::stable)
+        {
             return;
         }
         self.seed_capture_projection();
@@ -571,16 +551,14 @@ impl App {
 
     fn capture_gate(&self) -> gate::Gate {
         gate::Gate {
-            placed: self
-                .surface
-                .as_ref()
-                .is_some_and(|surface| self.placement.settled(surface)),
+            placed: self.surface.as_ref().is_some_and(Surface::synchronized),
             animating: self.animating,
             stream: self.stream(),
             requested: self.requested_dataset,
             loaded: self.session.scene().is_some(),
             traced: self.session.surfaces_settled(),
-            info: self.frame_info(),
+            truncated: self.frames().any(|frame| frame.truncated),
+            presentable: self.frames().all(grana_render::FrameInfo::presentable),
         }
     }
 
@@ -625,7 +603,7 @@ impl App {
     }
 
     pub(super) fn arm_pump(&mut self) {
-        self.pump_at = (self.workspace.playback.playing && self.streaming())
+        self.pump_at = (self.workspace.playback.playing() && self.streaming())
             .then(|| Instant::now() + STREAM_POLL);
     }
 
@@ -635,7 +613,7 @@ impl App {
     }
 
     fn idle_delay(&self) -> Option<Duration> {
-        if self.workspace.playback.playing {
+        if self.workspace.playback.playing() {
             Some(self.playback_delay())
         } else if self.streaming() {
             Some(STREAM_POLL)
@@ -682,11 +660,11 @@ impl App {
                         *scene = engine.view(grana_render::SlotId::new(index as u32));
                     }
                 }
-                surface.ui.capture(&scenes[..active.max(1)])
+                surface.ui.capture(&scenes[..active])
             }
-            Source::Picture(view) => {
-                let scene = [Some(view)];
-                surface.ui.capture(&scene)
+            Source::Picture(views) => {
+                let scenes = views.iter().map(Some).collect::<Vec<_>>();
+                surface.ui.capture(&scenes)
             }
         };
         let (pixels, size, format) = match captured {
@@ -721,42 +699,12 @@ impl App {
                     %state,
                     "writing a settled capture"
                 );
-                self.report_capture(path, &state);
+                if self.session.scene().is_some() {
+                    self.report_capture(path, &state);
+                }
                 grana_log::alert!("grana: saved {}", path.display());
             }
             Err(error) => self.abandon_capture(path, error.to_string()),
-        }
-    }
-
-    fn place_window(&mut self, frame: &Frame) {
-        let Self {
-            surface,
-            placement,
-            session,
-            ..
-        } = self;
-        let Some(surface) = surface.as_ref() else {
-            return;
-        };
-        let fit =
-            if session.scene().is_some() || (session.engaged() && placement.fit() == Fit::Editor) {
-                Fit::Editor
-            } else {
-                Fit::Startup
-            };
-        placement.place(fit, frame.startup, &surface.window);
-    }
-
-    fn reveal(&mut self) {
-        let Self {
-            surface,
-            placement,
-            capture,
-            fallback,
-            ..
-        } = self;
-        if let Some(surface) = surface.as_ref() {
-            placement.reveal(surface, capture.is_some() || fallback.is_some());
         }
     }
 
@@ -844,7 +792,11 @@ impl ApplicationHandler<Wake> for App {
                 self.repaint_at = Some(Instant::now());
             }
             WindowEvent::Moved(_) => {}
-            WindowEvent::DroppedFile(path) => {
+            WindowEvent::DroppedFile(path)
+                if self.workspace.navigation.dialog == grana_editor::Dialog::None
+                    && self.workspace.prompt.is_none()
+                    && self.session.stitch().is_none() =>
+            {
                 self.apply(vec![Command::OpenPath(path)]);
                 self.request_redraw();
             }
@@ -888,7 +840,7 @@ impl ApplicationHandler<Wake> for App {
         }
         if self.repaint_at.is_some_and(|at| now >= at) {
             self.repaint_at = None;
-            if self.placement.shown() {
+            if self.visible {
                 self.request_redraw();
             } else {
                 self.redraw();

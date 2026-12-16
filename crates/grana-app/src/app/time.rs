@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use grana_animation::Keyframe;
 use grana_render::Delivery;
@@ -6,18 +6,11 @@ use grana_render::Delivery;
 use super::{App, PLAYBACK_INTERVAL, STREAM_POLL};
 
 impl App {
-    pub(super) fn playback_wait(&self) -> Duration {
-        self.last_advance.map_or(Duration::ZERO, |last| {
-            let elapsed = last.elapsed();
-            match elapsed < PLAYBACK_INTERVAL {
-                true => PLAYBACK_INTERVAL - elapsed,
-                false => STREAM_POLL,
-            }
-        })
-    }
-
     pub(super) fn playback_delay(&self) -> Duration {
-        self.playback_wait().min(STREAM_POLL)
+        self.workspace
+            .playback
+            .delay(PLAYBACK_INTERVAL)
+            .min(STREAM_POLL)
     }
 
     pub(super) fn delivery(&self) -> Delivery {
@@ -45,57 +38,30 @@ impl App {
         self.request_redraw();
     }
 
-    pub(super) fn advance_playback(&mut self) {
-        if !self.workspace.playback.playing {
-            return;
+    pub(super) fn advance_time(&mut self) {
+        if self.workspace.playback.previewing() {
+            self.workspace.flight = None;
+            let timeline = self.session.timeline();
+            if timeline.is_empty() {
+                self.workspace.playback.pause();
+                return;
+            }
+            self.workspace.playback.advance(timeline.duration());
+            self.pose_animation();
+        } else if self.workspace.playback.playing() {
+            let Some(scene) = self.session.scene().filter(|scene| scene.frame_count() > 1) else {
+                self.workspace.playback.pause();
+                return;
+            };
+            let complete = self.frames().all(grana_render::FrameInfo::complete);
+            if complete && self.workspace.playback.step(PLAYBACK_INTERVAL) {
+                self.session
+                    .set_time((scene.time() + 1) % scene.frame_count());
+            }
         }
-        let Some(scene) = self.session.scene() else {
-            self.workspace.playback.playing = false;
-            return;
-        };
-        let frames = scene.frame_count();
-        if frames <= 1 {
-            self.workspace.playback.playing = false;
-            return;
-        }
-        if !self.frame_info().complete() {
-            return;
-        }
-        let current = scene.time();
-        let now = Instant::now();
-        let Some(last) = self.last_advance else {
-            self.last_advance = Some(now);
-            return;
-        };
-        let beats = (now.duration_since(last).as_nanos() / PLAYBACK_INTERVAL.as_nanos()) as u64;
-        if beats == 0 {
-            return;
-        }
-        let steps = beats.min(u64::from(frames - 1)) as u32;
-        self.session.set_time((current + steps) % frames);
-        self.workspace.playback.previewing = false;
-        self.last_advance = Some(last + PLAYBACK_INTERVAL * steps);
-    }
-
-    pub(super) fn advance_animation(&mut self) {
-        if !self.workspace.playback.previewing {
-            return;
-        }
-        self.workspace.flight = None;
-        let duration = self.session.timeline().duration();
-        let now = Instant::now();
-        if let Some(last) = self.last_animation.replace(now) {
-            let elapsed = now.duration_since(last).as_secs_f32().min(0.25);
-            self.workspace.playback.position =
-                (self.workspace.playback.position + elapsed) % duration;
-        }
-        self.pose_animation();
     }
 
     pub(super) fn advance_flight(&mut self) {
-        if self.workspace.playback.previewing {
-            self.workspace.flight = None;
-        }
         let Some((pane, flight, started)) = self.workspace.flight else {
             return;
         };
@@ -137,13 +103,9 @@ impl App {
         if scene.frame_count() <= 1 {
             return;
         }
-        let playing = !self.workspace.playback.playing;
-        self.workspace.playback.playing = playing;
-        self.last_advance = playing.then(Instant::now);
-        if playing {
-            self.workspace.playback.previewing = false;
-            self.last_animation = None;
-        }
+        self.workspace
+            .playback
+            .play(!self.workspace.playback.playing());
         self.request_redraw();
     }
 
@@ -164,10 +126,7 @@ impl App {
             return;
         }
         let time = (i64::from(scene.time()) + delta).rem_euclid(i64::from(frames)) as u32;
-        self.workspace.playback.playing = false;
-        self.workspace.playback.previewing = false;
-        self.last_advance = None;
-        self.last_animation = None;
+        self.workspace.playback.pause();
         self.session.set_time(time);
     }
 }

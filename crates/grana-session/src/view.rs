@@ -170,7 +170,7 @@ pub struct IoView<'a> {
     pub frames: u32,
     pub frame_interval: f32,
     pub exporting: Option<(u32, u32)>,
-    pub export_message: Option<String>,
+    pub export_message: Option<&'a str>,
     pub label: Option<(Label, usize, usize)>,
     pub store: StoreView,
     pub network: Option<Network>,
@@ -255,3 +255,35 @@ pub struct SessionView<'a> {
 }
 
 pub use grana_format::ims::ImportedDiagnostic as ImportNote;
+
+impl crate::Session {
+    pub fn view<'a>(
+        &'a self,
+        export: Option<(u32, u32)>,
+        export_message: Option<&'a str>,
+        failure: Option<&'a str>,
+    ) -> SessionView<'a> {
+        SessionView {
+            access: self.access(),
+            revision: self.revision(),
+            scene: self.scene(),
+            measure: self.measure(),
+            measuring: self.measuring(),
+            timeline: self.timeline(),
+            jobs: self.progress(),
+            localizations: self.localizations(),
+            io: self.io(export, export_message, failure),
+            batch: self.batch(),
+            stitch: self.stitch().map(|stitch| stitch.view()),
+            history: self.history(),
+            series: self.series(),
+            plate: self.plate(),
+            labels: self.label_images(),
+            views: self.views(),
+            recent: self.recent(),
+            import: self.import(),
+            recovery: self.recovery(),
+            export: self.export(),
+        }
+    }
+}

@@ -626,7 +626,7 @@ pub(super) fn seeds<'a>(
     if nucleus_source {
         return children;
     }
-    let armed = state.workspace.seed == Some(id);
+    let armed = state.workspace.tool.seed() == Some(id);
     let control = theme.metrics.control_height();
     let placed = crate::inspector::centered(
         control,

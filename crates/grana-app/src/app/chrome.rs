@@ -113,11 +113,8 @@ impl App {
         if let Some(surface) = self.surface.as_mut() {
             surface.ui.close_popups();
         }
-        if self.workspace.settings.open {
-            self.dispatch(grana_editor::Message::SetSettings(None));
-        }
-        if self.workspace.remote_open {
-            self.dispatch(grana_editor::Message::CancelRemote);
+        if self.workspace.navigation.dialog != grana_editor::Dialog::None {
+            self.dispatch(grana_editor::Message::DismissModal);
         }
     }
 }

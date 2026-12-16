@@ -226,11 +226,11 @@ impl Input {
         self.buttons[button.index()]
     }
 
-    pub(crate) fn press_position(&self, button: Button) -> Option<Vec2> {
+    pub fn press_position(&self, button: Button) -> Option<Vec2> {
         self.press[button.index()]
     }
 
-    pub(crate) fn release_position(&self, button: Button) -> Option<Vec2> {
+    pub fn release_position(&self, button: Button) -> Option<Vec2> {
         self.release[button.index()]
     }
 

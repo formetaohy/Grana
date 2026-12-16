@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use grana_editor::Panel;
 use grana_project::ViewState;
 
 use super::{AUTOSAVE_IDLE, AUTOSAVE_INTERVAL, App};
@@ -52,10 +51,8 @@ impl App {
             return;
         }
         self.plate = identity;
-        if self.plate.is_some() && self.workspace.panel.is_none() {
-            self.workspace.panel = Some(Panel::Plate);
-            self.workspace.last_panel = Panel::Plate;
-            self.workspace.dock_height = self.workspace.dock_height.max(600.0);
+        if self.plate.is_some() {
+            self.workspace.navigation.browse_plate();
         }
     }
 

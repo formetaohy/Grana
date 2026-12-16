@@ -1,5 +1,3 @@
-use grana_render::FrameInfo;
-
 use super::frame::Stream;
 
 pub(super) struct Gate {
@@ -9,7 +7,8 @@ pub(super) struct Gate {
     pub(super) requested: bool,
     pub(super) loaded: bool,
     pub(super) traced: bool,
-    pub(super) info: FrameInfo,
+    pub(super) truncated: bool,
+    pub(super) presentable: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,10 +58,10 @@ impl Gate {
         if !self.traced {
             return Blocker::Trace;
         }
-        if self.info.truncated {
+        if self.truncated {
             return Blocker::Truncated;
         }
-        match self.info.presentable() {
+        match self.presentable {
             true => Blocker::Ready,
             false => Blocker::Frame,
         }

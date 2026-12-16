@@ -105,7 +105,7 @@ impl Session {
     }
 
     pub(crate) fn begin_stitch(&mut self, folder: PathBuf) -> bool {
-        if self.document.scene.is_some() {
+        if self.stitch.is_some() || self.reject_transfer() || !self.access().author() {
             return false;
         }
         let name = folder.file_name().map_or_else(
@@ -150,7 +150,7 @@ impl Session {
         else {
             return false;
         };
-        if rows == 0 || columns == 0 || rows * columns != grid.folder.count() {
+        if rows == 0 || columns == 0 || rows.checked_mul(columns) != Some(grid.folder.count()) {
             return false;
         }
         grid.rows = rows;

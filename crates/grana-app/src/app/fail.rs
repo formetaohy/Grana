@@ -79,8 +79,7 @@ impl App {
     }
 
     fn cancel_work(&mut self) {
-        self.workspace.playback.playing = false;
-        self.workspace.playback.previewing = false;
+        self.workspace.playback.pause();
         self.capture = None;
         self.pending_engine = None;
         self.export.cancel();

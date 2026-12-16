@@ -81,6 +81,7 @@ pub fn term(language: Language, english: &str) -> Option<String> {
 }
 
 labels! {
+    add_objects => "Add objects to measure" / "添加测量对象";
     set => "Set" / "对象集";
     plugin => "Plugin" / "插件";
     view => "View" / "视图";

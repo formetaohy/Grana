@@ -1,377 +1,220 @@
 use glam::Vec2;
 use grana_session::Command;
 use grana_ui::{
-    Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Length, Level, Rect,
-    Role, State, TextStyle, Theme, icon,
+    Align, BuildContext, Corners, Cursor, Edges, Element, Icon, IconStyle, Key, Length, Level,
+    Rect, Role, State, TextStyle, icon,
 };
 
 use crate::message::Message;
-use crate::panel::{Layout, SIDEBAR_WIDTH};
+use crate::panel::Layout;
 use crate::state::View;
 use crate::view::menu;
-
-const PADDING: f32 = 6.0;
-const ITEM_GAP: f32 = 6.0;
-const TITLE_LEFT: f32 = 23.0;
-const TITLE_TAIL: f32 = 6.0;
-const DIRTY_TAIL: f32 = 16.0;
-const DIRTY_DOT: f32 = 6.0;
-
-pub(super) struct Project {
-    pub name: String,
-    pub dirty: bool,
-    pub read_only: bool,
-    pub author: bool,
-}
-
-pub(super) fn project(state: &View<'_>, language: grana_i18n::Language) -> Project {
-    Project {
-        name: state
-            .io
-            .name
-            .clone()
-            .unwrap_or_else(|| grana_i18n::common::untitled(language).to_string()),
-        dirty: state.io.dirty && state.access.author(),
-        read_only: state.access.viewer(),
-        author: state.access.author(),
-    }
-}
-
-pub(super) fn lead_extent(theme: &Theme) -> f32 {
-    SIDEBAR_WIDTH
-        - 2.0 * PADDING
-        - 2.0 * ITEM_GAP
-        - 2.0 * theme.metrics.control_height()
-        - theme.metrics.group_gap()
-        - theme.metrics.control_height()
-}
 
 pub(super) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,
     layout: &Layout,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {
-    let mut elements = navigation(ctx, layout, state);
-    elements.push(actions(ctx, layout, state));
-    elements
-}
-
-fn navigation<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    layout: &Layout,
-    state: &'a View<'a>,
-) -> Vec<Element<'a, Message>> {
-    let theme = *ctx.theme();
-    let hidden = state.workspace.sidebar_hidden;
     let language = ctx.language();
-    let tooltip = if hidden {
-        grana_i18n::header::show_sidebar(language)
-    } else {
-        grana_i18n::header::hide_sidebar(language)
-    };
-    let toggle_size = theme.metrics.control_height();
-    let toggle = crate::view::icon_button(
-        ctx,
-        "sidebar.toggle",
-        Icon::Sidebar,
-        toggle_size,
-        if hidden {
-            Role::SurfaceHigh
-        } else {
-            Role::Tonal
-        },
-        tooltip,
-        Message::ToggleSidebar,
-    )
-    .shaped(Corners::capsule());
-    let project = project(state, language);
-    let split = project_split(ctx, &project);
-    let settings_open = state.workspace.settings.open;
-    let settings_size = theme.metrics.control_height();
-    let settings = crate::view::icon_button(
-        ctx,
-        "header.settings",
-        Icon::Sliders,
-        settings_size,
-        if settings_open {
-            Role::Tonal
-        } else {
-            Role::SurfaceHigh
-        },
-        grana_i18n::header::settings(language),
-        Message::SetSettings(if settings_open {
-            None
-        } else {
-            Some(state.workspace.settings.tab)
-        }),
-    )
-    .shaped(Corners::capsule());
-    let surface = theme.surface(Role::FloatingToolbar, State::Rest);
-    let row = grana_ui::row()
-        .at(layout.toolbar_left)
-        .named("header.navigation")
-        .padding(Edges::symmetric(PADDING, PADDING))
-        .gap(ITEM_GAP)
-        .align(Align::Center)
-        .height(Length::Fill)
-        .background(surface)
-        .children([toggle, split, settings]);
-    vec![row, project_menu(ctx, state)]
-}
-
-fn project_split<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    project: &Project,
-) -> Element<'a, Message> {
     let theme = *ctx.theme();
-    let palette = theme.palette;
-    let inner = theme.metrics.corner_xs();
-    let project_font = theme.font(Level::Label);
-    let dirty = project.dirty;
-    let full = ctx
-        .measure(&project.name, TextStyle::new(project_font, Color::WHITE))
-        .x;
-    let tail = if dirty { DIRTY_TAIL } else { TITLE_TAIL };
-    let measured = lead_extent(&theme) - TITLE_LEFT - tail;
-    let menu_key = Key::new("project.menu");
-    let open = ctx.popup_open(menu_key);
-    let title = project.name.clone();
-    let language = ctx.language();
-    let tooltip: Option<String> = if project.read_only {
-        Some(grana_i18n::app::read_only_detail(language).to_string())
-    } else {
-        (full > measured).then(|| project.name.clone())
-    };
-    let mark = if project.read_only {
-        Icon::Lock
-    } else {
-        Icon::Cube
-    };
-    let lead_element = grana_ui::canvas(Length::Fill, theme.metrics.control_height())
-        .view(
-            (title.clone(), dirty, full.to_bits()),
-            move |_, painter, info| {
-                let frame = info.rect;
-                let corners = Corners::split_leading(inner)
-                    .resolved(frame.size())
-                    .lerp(Corners::all(theme.metrics.corner_sm()), info.press);
-                let fill = palette
-                    .surface_container_high()
-                    .lerp(palette.surface_container_highest(), info.hover)
-                    .lerp(palette.on_surface(), 0.08 * info.press);
-                painter.rect(frame, corners, fill);
-                icon::paint(
-                    mark,
-                    painter,
-                    Vec2::new(frame.min.x + 13.5, frame.center().y),
-                    15.0,
-                    palette.primary(),
-                    IconStyle::REGULAR,
-                );
-                let title_left = frame.min.x + TITLE_LEFT;
-                let width = (frame.max.x - tail - title_left).max(8.0);
-                painter.text_in(
-                    Rect::from_min_max(
-                        Vec2::new(title_left, frame.min.y),
-                        Vec2::new(title_left + width, frame.max.y),
-                    ),
-                    &title,
-                    TextStyle::new(project_font, palette.on_surface()).truncating(),
-                    Align::Center,
-                );
-                if dirty {
-                    painter.rect(
-                        Rect::from_center_size(
-                            Vec2::new(
-                                (title_left + full.min(width) + 7.0).min(frame.max.x - 9.0),
-                                frame.center().y,
-                            ),
-                            Vec2::splat(DIRTY_DOT),
-                        ),
-                        Corners::capsule(),
-                        palette.tertiary(),
-                    );
-                }
-            },
-        )
-        .named("project.save")
-        .focus_ring(Corners::capsule());
-    let lead_element = if project.author {
-        lead_element.press(Message::Command(Command::SaveProject))
-    } else {
-        lead_element
-    };
-    let lead = match tooltip {
-        Some(tooltip) => lead_element.tooltip(&tooltip),
-        None => lead_element,
-    };
-    let trail_corners = if open {
-        Corners::capsule()
-    } else {
-        Corners::split_trailing(inner)
-    };
-    let trail_icon = if open {
-        Icon::ChevronUp
-    } else {
-        Icon::ChevronDown
-    };
-    let trail = grana_ui::widget::icon_button(
-        trail_icon,
-        theme.metrics.control_height(),
-        if open { Role::Tonal } else { Role::SurfaceHigh },
-        "",
-    )
-    .shaped(trail_corners)
-    .key(menu_key)
-    .press(Message::Noop);
-    grana_ui::row()
-        .width(Length::Fill)
-        .gap(theme.metrics.group_gap())
+    let brand = grana_ui::canvas(Length::Fixed(60.0), 44.0).view_static(|painter, info| {
+        grana_brand::paint(
+            painter,
+            Rect::from_center_size(info.rect.center(), Vec2::splat(40.0)),
+        );
+    });
+    let mut start = vec![brand, project(ctx, state)];
+    if state.access.author() {
+        start.push(crate::view::icon_button(
+            ctx,
+            "project.save",
+            Icon::Save,
+            36.0,
+            Role::Standard,
+            grana_i18n::export::save_project(language),
+            Message::Command(Command::SaveProject),
+        ));
+    }
+    let project = grana_ui::row()
+        .named("project")
+        .at(layout.project)
+        .gap(10.0)
         .align(Align::Center)
-        .children([lead, trail])
-}
-
-fn actions<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    layout: &Layout,
-    state: &'a View<'a>,
-) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let inner = theme.metrics.corner_xs();
-    let undo = state.history.undo;
-    let redo = state.history.redo;
-    let undo_tooltip = undo.map_or_else(
-        || grana_i18n::header::nothing_to_undo(ctx.language()).to_string(),
-        |action| {
-            grana_i18n::header::undo_action(
-                ctx.language(),
-                crate::text::action(ctx.language(), action),
-            )
+        .children(start);
+    let current = state.panes.mode();
+    let modes = crate::Mode::ALL;
+    let labels = [
+        "3D",
+        grana_i18n::panel::slice(language),
+        if state.scene.dataset.extent().z() == 1 {
+            grana_i18n::panel::pair(language)
+        } else {
+            grana_i18n::panel::gallery(language)
         },
-    );
-    let redo_tooltip = redo.map_or_else(
-        || grana_i18n::header::nothing_to_redo(ctx.language()).to_string(),
-        |action| {
-            grana_i18n::header::redo_action(
-                ctx.language(),
-                crate::text::action(ctx.language(), action),
-            )
-        },
-    );
-    let undo_element =
-        grana_ui::widget::icon_button(Icon::Undo, 30.0, Role::SurfaceHigh, &undo_tooltip)
-            .shaped(Corners::split_leading(inner))
-            .named("undo")
-            .enabled(undo.is_some())
-            .press(Message::Command(Command::Undo));
-    let redo_element =
-        grana_ui::widget::icon_button(Icon::Redo, 30.0, Role::SurfaceHigh, &redo_tooltip)
-            .shaped(Corners::split_trailing(inner))
-            .named("redo")
-            .enabled(redo.is_some())
-            .press(Message::Command(Command::Redo));
-    let history_group = grana_ui::row()
-        .gap(theme.metrics.group_gap())
-        .align(Align::Center)
-        .children([undo_element, redo_element]);
-
-    let sliced = state.camera.slice().is_some();
-    let gallery = state.panes.gallery();
+    ];
+    let selector =
+        crate::view::segmented_fill(ctx, "view.mode", &labels, current as usize, move |index| {
+            Message::SetMode(modes[index])
+        });
     let fit = crate::view::icon_button(
         ctx,
         "view.fit",
         Icon::Fit,
-        30.0,
-        Role::SurfaceHigh,
-        grana_i18n::header::frame_volume(ctx.language()),
+        36.0,
+        Role::Standard,
+        grana_i18n::header::frame_volume(language),
         Message::FitView,
-    )
-    .shaped(Corners::group_horizontal(
-        0,
-        3,
-        Corners::CAPSULE,
-        inner,
-        false,
-    ));
-    let slice_btn = crate::view::icon_button(
-        ctx,
-        "view.slice.toggle",
-        Icon::Section,
-        30.0,
-        if sliced {
-            Role::Tonal
-        } else {
-            Role::SurfaceHigh
-        },
-        grana_i18n::inspector::slice_view(ctx.language()),
-        Message::ToggleSlice(!sliced),
-    )
-    .shaped(Corners::group_horizontal(
-        1,
-        3,
-        Corners::CAPSULE,
-        inner,
-        sliced,
-    ));
-    let gallery_btn = crate::view::icon_button(
-        ctx,
-        "view.gallery.toggle",
-        Icon::Grid,
-        30.0,
-        if gallery {
-            Role::Tonal
-        } else {
-            Role::SurfaceHigh
-        },
-        grana_i18n::header::gallery(ctx.language()),
-        Message::ToggleGallery,
-    )
-    .shaped(Corners::group_horizontal(
-        2,
-        3,
-        Corners::CAPSULE,
-        inner,
-        gallery,
-    ));
-    let tools_group = grana_ui::row()
-        .gap(theme.metrics.group_gap())
+    );
+    let tools = grana_ui::row()
+        .named("view.tools")
+        .at(layout.tools)
         .align(Align::Center)
-        .children([fit, slice_btn, gallery_btn]);
-
-    let pending = state.io.pending > 0 || !state.jobs.is_empty();
-    let mut children = Vec::new();
-    if pending {
-        children.push(crate::view::loading(ctx));
+        .padding(Edges::symmetric(6.0, 4.0))
+        .gap(6.0)
+        .background(theme.surface(Role::Sheet, State::Rest))
+        .shaped(Corners::capsule())
+        .children([selector, fit]);
+    let mut end = Vec::new();
+    if state.io.pending > 0 || !state.jobs.is_empty() {
+        end.push(crate::view::loading(ctx));
     }
-    if let Some(network) = transfer(ctx, state) {
-        children.push(network);
+    if state.access.author() {
+        let undo = state.history.undo.map_or_else(
+            || grana_i18n::header::nothing_to_undo(language).to_owned(),
+            |action| {
+                grana_i18n::header::undo_action(language, crate::text::action(language, action))
+            },
+        );
+        let redo = state.history.redo.map_or_else(
+            || grana_i18n::header::nothing_to_redo(language).to_owned(),
+            |action| {
+                grana_i18n::header::redo_action(language, crate::text::action(language, action))
+            },
+        );
+        end.push(
+            crate::view::icon_button(
+                ctx,
+                "undo",
+                Icon::Undo,
+                34.0,
+                Role::Standard,
+                &undo,
+                Message::Command(Command::Undo),
+            )
+            .enabled(state.history.undo.is_some()),
+        );
+        end.push(
+            crate::view::icon_button(
+                ctx,
+                "redo",
+                Icon::Redo,
+                34.0,
+                Role::Standard,
+                &redo,
+                Message::Command(Command::Redo),
+            )
+            .enabled(state.history.redo.is_some()),
+        );
     }
-    children.extend([
-        history_group,
-        tools_group,
-        export(ctx, state),
-        analysis(ctx, state),
-    ]);
-    let surface = ctx.theme().surface(Role::FloatingToolbar, State::Rest);
+    end.push(
+        grana_ui::widget::action_button(
+            &theme,
+            Icon::Export,
+            grana_i18n::export::title(language),
+            Role::Filled,
+        )
+        .named("header.export")
+        .height(Length::Fixed(38.0))
+        .width(Length::Fixed(102.0))
+        .press(Message::SetExportPanel(state.workspace.export_panel.tab)),
+    );
     let actions = grana_ui::row()
         .named("header.actions")
-        .padding(Edges::symmetric(6.0, 6.0))
-        .gap(6.0)
-        .align(Align::Center)
-        .height(Length::Fill)
-        .background(surface)
-        .children(children);
-    let band = Rect::from_min_max(
-        Vec2::new(layout.toolbar_left.min.x, layout.toolbar_right.min.y),
-        layout.toolbar_right.max,
-    );
-    grana_ui::row()
-        .at(band)
-        .named("header.actions.band")
-        .align(Align::Center)
+        .at(layout.actions)
         .justify(Align::End)
-        .height(Length::Fill)
-        .children([actions])
+        .align(Align::Center)
+        .gap(6.0)
+        .children(end);
+    let mut elements = vec![project, tools, actions, project_menu(ctx, state)];
+    if let Some(transfer) = transfer(ctx, state) {
+        let room = layout.actions.min.x - layout.tools.max.x - 12.0;
+        let origin = if room >= 132.0 {
+            Vec2::new(layout.tools.max.x + 6.0, layout.tools.min.y + 6.0)
+        } else {
+            layout.safe.min + Vec2::new(12.0, 56.0)
+        };
+        elements.push(
+            transfer
+                .at(Rect::from_min_size(
+                    origin,
+                    Vec2::new(room.max(132.0), 34.0),
+                ))
+                .clipped(),
+        );
+    }
+    elements
+}
+
+fn project<'a>(ctx: &mut BuildContext<'_, Message>, state: &View<'_>) -> Element<'a, Message> {
+    let theme = *ctx.theme();
+    let palette = theme.palette;
+    let key = Key::new("project.menu");
+    let expanded = ctx.popup_open(key);
+    let name = state
+        .io
+        .name
+        .as_deref()
+        .unwrap_or_else(|| grana_i18n::common::untitled(ctx.language()))
+        .to_owned();
+    let dirty = state.io.dirty && state.access.author();
+    let tooltip = name.clone();
+    grana_ui::canvas(Length::Fill, 38.0)
+        .view((name.clone(), dirty, expanded), move |_, painter, info| {
+            let rect = info.rect;
+            let center = rect.center().y;
+            painter.rect(
+                rect,
+                Corners::all(16.0),
+                palette.surface_container_low().lerp(
+                    palette.secondary_container(),
+                    if expanded { 1.0 } else { info.hover },
+                ),
+            );
+            let inner = Rect::from_min_max(
+                rect.min + Vec2::new(16.0, 0.0),
+                rect.max - Vec2::new(if dirty { 54.0 } else { 36.0 }, 0.0),
+            );
+            painter.text_in(
+                inner,
+                &name,
+                TextStyle::new(theme.font(Level::Title), palette.on_surface()).truncating(),
+                Align::Center,
+            );
+            if dirty {
+                painter.rect(
+                    Rect::from_center_size(Vec2::new(rect.max.x - 42.0, center), Vec2::splat(7.0)),
+                    Corners::capsule(),
+                    palette.warning(),
+                );
+            }
+            icon::paint(
+                if expanded {
+                    Icon::ChevronUp
+                } else {
+                    Icon::ChevronDown
+                },
+                painter,
+                Vec2::new(rect.max.x - 19.0, center),
+                20.0,
+                palette.on_surface_variant(),
+                IconStyle::REGULAR,
+            );
+        })
+        .key(key)
+        .press(Message::Noop)
+        .focus_ring(Corners::all(16.0))
+        .cursor(Cursor::Pointing)
+        .tooltip(&tooltip)
 }
 
 fn transfer<'a>(
@@ -434,48 +277,6 @@ fn bytes(value: f64) -> String {
     }
 }
 
-fn analysis<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
-    let open = state.workspace.panel.is_some();
-    let role = if open {
-        Role::Filled
-    } else {
-        Role::PrimaryContainer
-    };
-    let message = if open {
-        Message::SetPanel(None)
-    } else {
-        Message::SetPanel(Some(state.workspace.last_panel))
-    };
-    let label = grana_i18n::header::analysis(ctx.language());
-    grana_ui::widget::action_button(ctx.theme(), Icon::Table, label, role)
-        .named("header.analysis")
-        .press(message)
-}
-
-fn export<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
-    let open = state.workspace.export_panel.open;
-    let role = if open {
-        Role::Filled
-    } else {
-        Role::SurfaceHigh
-    };
-    let message = if open {
-        Message::SetExportPanel(None)
-    } else {
-        Message::SetExportPanel(Some(state.workspace.export_panel.tab))
-    };
-    let label = grana_i18n::export::title(ctx.language());
-    crate::view::icon_button(
-        ctx,
-        "header.export",
-        Icon::Export,
-        ctx.theme().metrics.control_height(),
-        role,
-        label,
-        message,
-    )
-}
-
 fn project_menu<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
@@ -485,10 +286,9 @@ fn project_menu<'a>(
         return grana_ui::popover::popup(key, 240.0, std::iter::empty());
     }
     let mut rows = vec![
-        command_row(ctx, "open.image"),
+        command_row(ctx, "open.any"),
         command_row(ctx, "open.folder"),
         command_row(ctx, "open.remote"),
-        command_row(ctx, "open.project"),
     ];
     if state.access.author() {
         rows.push(command_row(ctx, "open.tiles"));

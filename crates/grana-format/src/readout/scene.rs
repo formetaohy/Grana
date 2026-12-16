@@ -67,7 +67,7 @@ pub fn has_extension(path: &Path) -> bool {
         })
 }
 
-fn extensions() -> &'static [String] {
+pub fn extensions() -> &'static [String] {
     static EXTENSIONS: OnceLock<Vec<String>> = OnceLock::new();
     EXTENSIONS.get_or_init(|| {
         open::registry()

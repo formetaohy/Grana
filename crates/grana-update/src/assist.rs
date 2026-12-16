@@ -12,8 +12,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 use crate::Error;
 
-const WAIT: &str = "--wait";
-const LAUNCH: &str = "--launch";
 const VERB: &str = "runas";
 const PARAMETERS: &str = "-quiet -norestart";
 
@@ -21,12 +19,11 @@ const RESTART_REQUIRED: u32 = 3010;
 
 const RESTART_INITIATED: u32 = 1641;
 
-pub fn assist(arguments: &[String]) -> Result<(), Error> {
-    let (setup, pid, launch) = parse(arguments)?;
+pub fn assist(setup: &Path, pid: u32, launch: &Path) -> Result<(), Error> {
     let current = std::env::current_exe().map_err(|error| Error::storage("grana", error))?;
     let publisher = crate::signature::publisher_of(&current)?;
     wait_for(pid);
-    let setup = verify_setup(&publisher, &setup)?;
+    let setup = verify_setup(&publisher, setup)?;
     let code = elevate(&setup)?;
     if code != 0 && code != RESTART_REQUIRED && code != RESTART_INITIATED {
         grana_log::error!(target: "grana::update", code, "the installer failed");
@@ -35,7 +32,7 @@ pub fn assist(arguments: &[String]) -> Result<(), Error> {
         });
     }
     grana_log::info!(target: "grana::update", code, "the installer finished");
-    let launch = verify_launch(&publisher, &launch)?;
+    let launch = verify_launch(&publisher, launch)?;
     Command::new(&launch)
         .spawn()
         .map_err(|error| Error::storage(&launch, error))?;
@@ -100,23 +97,6 @@ fn verify_launch(
     }
     crate::signature::admits(publisher, &launch)?;
     Ok(launch)
-}
-
-fn parse(arguments: &[String]) -> Result<(PathBuf, u32, PathBuf), Error> {
-    let [setup, wait, pid, launch, executable] = arguments else {
-        return Err(Error::Installer {
-            detail: "the updater agent takes a setup, a wait and a launch".to_string(),
-        });
-    };
-    if wait != WAIT || launch != LAUNCH {
-        return Err(Error::Installer {
-            detail: "the updater agent takes a setup, a wait and a launch".to_string(),
-        });
-    }
-    let pid = pid.parse().map_err(|_| Error::Installer {
-        detail: format!("`{pid}` is not a process"),
-    })?;
-    Ok((PathBuf::from(setup), pid, PathBuf::from(executable)))
 }
 
 fn wait_for(process: u32) {

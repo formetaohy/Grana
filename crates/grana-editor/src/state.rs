@@ -4,36 +4,17 @@ use glam::Vec2;
 use grana_animation::Timeline;
 use grana_display::Camera;
 use grana_measure::{MeasureView, Measurement};
-use grana_object::ObjectId;
-use grana_scene::{AnnotationId, Measure, ObjectSet, ObjectSetId, Progress, Scene};
+use grana_scene::{Measure, ObjectSet, ObjectSetId, Progress, Scene};
 use grana_session::{BatchView, Export, HistoryView, IoView, PlateView, SeriesView};
 use grana_ui::Key;
 use grana_volume::{Calibration, CalibrationOrigin, Spacing};
 
+use crate::Playback;
 use crate::overlay::Overlay;
 use crate::panel::Panel;
 use crate::prompt::Prompt;
 use crate::relation_panel::Body as RelationBody;
 use crate::stage::Stage;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Playback {
-    pub playing: bool,
-    pub position: f32,
-    pub previewing: bool,
-    pub selected: Option<usize>,
-}
-
-impl Default for Playback {
-    fn default() -> Self {
-        Self {
-            playing: false,
-            position: 0.0,
-            previewing: false,
-            selected: None,
-        }
-    }
-}
 
 #[derive(Default)]
 pub(crate) struct PlotDrag {
@@ -201,7 +182,6 @@ impl ExportTab {
 
 #[derive(Default)]
 pub struct ExportPanel {
-    pub open: bool,
     pub tab: ExportTab,
     pub set: Option<ObjectSetId>,
     pub mesh_every: bool,
@@ -215,7 +195,6 @@ pub enum SettingsRequest {
 }
 
 pub struct Settings {
-    pub open: bool,
     pub tab: SettingsTab,
     pub autosave: bool,
     pub budget: u64,
@@ -226,7 +205,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            open: false,
             tab: SettingsTab::default(),
             autosave: true,
             budget: 0,
@@ -321,7 +299,6 @@ impl Default for Update {
 }
 
 pub struct CalibrationSheet {
-    pub open: bool,
     pub name: String,
     pub extent: [u32; 3],
     pub spacing: [f32; 3],
@@ -336,7 +313,6 @@ impl CalibrationSheet {
         let spacing = scene.dataset.spacing();
         let extent = scene.dataset.extent();
         Self {
-            open: true,
             name: scene.dataset.name().to_string(),
             extent: [extent.x(), extent.y(), extent.z()],
             spacing: [spacing.x(), spacing.y(), spacing.z()],
@@ -371,11 +347,48 @@ pub struct UnmixRow {
 }
 
 pub struct UnmixSheet {
-    pub open: bool,
     pub dyes: Vec<UnmixRow>,
 }
 
 impl UnmixSheet {
+    pub(crate) fn valid_name(&self, index: usize) -> bool {
+        let name = self.dyes[index].name.trim();
+        !name.is_empty()
+            && self
+                .dyes
+                .iter()
+                .enumerate()
+                .all(|(other, row)| other == index || row.name.trim() != name)
+    }
+
+    pub(crate) fn coefficient(text: &str) -> Option<f32> {
+        text.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+    }
+
+    pub(crate) fn spectra(&self, channels: usize) -> Option<Vec<(String, Vec<f32>)>> {
+        if !(2..=channels).contains(&self.dyes.len()) {
+            return None;
+        }
+        self.dyes
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                if !self.valid_name(index) || row.fields.len() != channels {
+                    return None;
+                }
+                let spectrum = row
+                    .fields
+                    .iter()
+                    .map(|text| Self::coefficient(text))
+                    .collect::<Option<Vec<_>>>()?;
+                Some((row.name.trim().to_owned(), spectrum))
+            })
+            .collect()
+    }
+
     pub fn of(scene: &Scene, language: grana_i18n::Language) -> Self {
         let base = scene.base_channels();
         let dyes = (0..base)
@@ -392,7 +405,7 @@ impl UnmixSheet {
                     .collect(),
             })
             .collect();
-        Self { open: true, dyes }
+        Self { dyes }
     }
 
     pub fn push_dye(&mut self, channels: usize, language: grana_i18n::Language) {
@@ -421,35 +434,21 @@ pub(crate) fn voxel_value(text: &str) -> Option<f32> {
 }
 
 pub(crate) fn voxel_spacing(fields: &[String; 3]) -> Option<Spacing> {
-    let [x, y, z] = fields.clone().map(|text| voxel_value(&text));
+    let [x, y, z] = fields.each_ref().map(|text| voxel_value(text));
     Some(Spacing::new(x?, y?, z?))
 }
 
 pub struct Workspace {
-    pub panel: Option<Panel>,
-    pub last_panel: Panel,
-    pub sidebar_hidden: bool,
-    pub sidebar_tab: usize,
-    pub dock_height: f32,
+    pub navigation: crate::Navigation,
     pub playback: Playback,
     pub column_widths: HashMap<Key, f32>,
     pub track_set: Option<ObjectSetId>,
-    pub join: Option<(u32, ObjectId)>,
-    pub divide: Option<(u32, ObjectId)>,
-    pub divide_daughters: Vec<(u32, ObjectId)>,
-    pub merge: Option<(u32, ObjectId)>,
-    pub merge_parents: Vec<(u32, ObjectId)>,
-    pub reparent: Option<(u32, ObjectId)>,
-    pub seed: Option<ObjectSetId>,
-    pub mask: Option<MaskBrush>,
+    pub(crate) lineage: crate::tool::Lineage,
+    pub tool: crate::Tool,
     pub calibration: Option<CalibrationSheet>,
     pub unmix: Option<UnmixSheet>,
     pub recalibration: Option<Spacing>,
-    pub annotation_tool: Option<AnnotationTool>,
-    pub annotation_pending: Option<[f32; 3]>,
-    pub annotation_drag: Option<(AnnotationId, grana_figure::AnnotationPart)>,
     pub renaming: Option<ObjectSetId>,
-    pub remote_open: bool,
     pub expanded: HashSet<ObjectSetId>,
     pub disclosures: Disclosures,
     pub psf_threshold: f32,
@@ -484,30 +483,16 @@ pub struct Workspace {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
-            panel: None,
-            last_panel: Panel::Statistics,
-            sidebar_hidden: false,
-            sidebar_tab: 0,
-            dock_height: Self::default_height(),
+            navigation: crate::Navigation::default(),
             playback: Playback::default(),
             column_widths: HashMap::new(),
             track_set: None,
-            join: None,
-            divide: None,
-            divide_daughters: Vec::new(),
-            merge: None,
-            merge_parents: Vec::new(),
-            reparent: None,
-            seed: None,
-            mask: None,
+            lineage: crate::tool::Lineage::Idle,
+            tool: crate::Tool::Navigate,
             calibration: None,
             unmix: None,
             recalibration: None,
-            annotation_tool: None,
-            annotation_pending: None,
-            annotation_drag: None,
             renaming: None,
-            remote_open: false,
             expanded: HashSet::new(),
             disclosures: Disclosures::default(),
             psf_threshold: 8.0,
@@ -542,6 +527,13 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    pub fn calibrate(&mut self, sheet: Option<CalibrationSheet>) {
+        if let Some(sheet) = sheet {
+            self.calibration = Some(sheet);
+            self.navigation.dialog = crate::Dialog::Calibration;
+        }
+    }
+
     pub fn plugin_values(
         &self,
         entry: &grana_plugin_host::Entry,
@@ -569,7 +561,7 @@ impl Workspace {
         if let Some(scene) = view.scene {
             self.overlay.refresh(scene, self.language);
         }
-        match self.panel {
+        match self.navigation.panel() {
             Some(Panel::Relations) => {
                 if let Some(scene) = view.scene {
                     crate::relation_panel::prepare(
@@ -598,48 +590,25 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn default_height() -> f32 {
-        340.0
-    }
-
     pub fn expanded(&self, set: ObjectSetId) -> bool {
         self.expanded.contains(&set)
     }
 
     pub(crate) fn cancel_lineage(&mut self) {
-        self.join = None;
-        self.divide = None;
-        self.divide_daughters.clear();
-        self.merge = None;
-        self.merge_parents.clear();
-        self.reparent = None;
+        self.lineage = crate::tool::Lineage::Idle;
     }
 
     pub fn reset_document(&mut self) {
-        self.cancel_lineage();
-        self.track_set = None;
-        self.export_panel.set = None;
-        self.seed = None;
-        self.mask = None;
-        self.calibration = None;
-        self.unmix = None;
-        self.recalibration = None;
-        self.annotation_tool = None;
-        self.annotation_pending = None;
-        self.annotation_drag = None;
-        self.remote_open = false;
-        self.renaming = None;
-        self.prompt = None;
-        self.expanded.clear();
-        self.classifier.clear();
-        self.relation = None;
-        self.relation_body = RelationBody::default();
-        self.drag = PlotDrag::default();
-        self.playback = Playback::default();
-        self.column_widths.clear();
-        self.overlay = Overlay::default();
-        self.preview = None;
-        self.flight = None;
+        *self = Self {
+            language: self.language,
+            chrome: self.chrome,
+            settings: std::mem::take(&mut self.settings),
+            storage: std::mem::take(&mut self.storage),
+            update: std::mem::take(&mut self.update),
+            plugin_params: std::mem::take(&mut self.plugin_params),
+            navigation: self.navigation.document(),
+            ..Self::default()
+        };
     }
 
     pub(crate) fn classifier_features(&self, set: &ObjectSet) -> Vec<Measurement> {

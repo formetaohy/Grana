@@ -4,39 +4,29 @@ use std::process::ExitCode;
 use grana_i18n::console;
 use grana_stitch::Request;
 
-pub fn command(arguments: &[String]) -> Option<ExitCode> {
-    let mut paths = Vec::new();
-    let mut channel = 0usize;
-    let mut series = 0usize;
-    let mut index = 0;
-    while index < arguments.len() {
-        match arguments[index].as_str() {
-            "--channel" => {
-                channel = arguments.get(index + 1)?.parse().ok()?;
-                index += 2;
-            }
-            "--series" => {
-                series = arguments.get(index + 1)?.parse().ok()?;
-                index += 2;
-            }
-            option if option.starts_with("--") => return None,
-            value => {
-                paths.push(value.to_string());
-                index += 1;
-            }
-        }
-    }
-    let [folder, output, grid] = paths.as_slice() else {
-        return None;
-    };
-    let (rows, columns) = grid_size(grid)?;
-    if let Err(detail) = crate::cli::configure_budget() {
-        grana_log::error!(target: "grana::stitch", "{detail}");
-        grana_log::alert!("{detail}");
-        return Some(ExitCode::FAILURE);
-    }
+#[derive(clap::Args)]
+pub(crate) struct Tiles {
+    folder: PathBuf,
+    output: PathBuf,
+    #[arg(value_name = "ROWSxCOLUMNS", value_parser = grid_size)]
+    grid: (usize, usize),
+    #[arg(long, default_value_t = 0)]
+    channel: usize,
+    #[arg(long, default_value_t = 0)]
+    series: usize,
+}
+
+pub(crate) fn run(
+    Tiles {
+        folder,
+        output,
+        grid: (rows, columns),
+        channel,
+        series,
+    }: Tiles,
+) -> ExitCode {
     let language = crate::cli::language();
-    let folder = match grana_stitch::folder(std::path::Path::new(folder)) {
+    let folder = match grana_stitch::folder(&folder) {
         Ok(folder) => folder,
         Err(detail) => {
             grana_log::error!(target: "grana::stitch", %detail, "failed to read the tiles");
@@ -44,7 +34,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
                 "{}",
                 console::tiles_unreadable(language, &detail.to_string())
             );
-            return Some(ExitCode::FAILURE);
+            return ExitCode::FAILURE;
         }
     };
     if rows * columns != folder.count() {
@@ -59,7 +49,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             "{}",
             console::stitch_grid(language, columns, rows, folder.count())
         );
-        return Some(ExitCode::FAILURE);
+        return ExitCode::FAILURE;
     }
     if series >= folder.series() {
         grana_log::error!(
@@ -72,7 +62,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             "{}",
             console::stitch_series(language, series, folder.series())
         );
-        return Some(ExitCode::FAILURE);
+        return ExitCode::FAILURE;
     }
     if channel >= folder.channels(series).len() {
         grana_log::error!(
@@ -85,11 +75,11 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
             "{}",
             console::stitch_channel(language, series, channel, folder.channels(series).len())
         );
-        return Some(ExitCode::FAILURE);
+        return ExitCode::FAILURE;
     }
     let request = Request {
         tiles: folder.tiles().to_vec(),
-        output: PathBuf::from(output),
+        output,
         rows,
         columns,
         channel,
@@ -130,19 +120,23 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
                 );
             }
             grana_log::out!("{}", request.output.display());
-            Some(ExitCode::SUCCESS)
+            ExitCode::SUCCESS
         }
         Err(error) => {
             grana_log::error!(target: "grana::stitch", %error, "the stitch failed");
             grana_log::alert!("{}", console::stitch_failed(language, &error.to_string()));
-            Some(ExitCode::FAILURE)
+            ExitCode::FAILURE
         }
     }
 }
 
-fn grid_size(text: &str) -> Option<(usize, usize)> {
-    let (rows, columns) = text.split_once(['x', 'X'])?;
-    let rows = rows.parse().ok()?;
-    let columns = columns.parse().ok()?;
-    (rows > 0 && columns > 0).then_some((rows, columns))
+fn grid_size(text: &str) -> Result<(usize, usize), &'static str> {
+    const INVALID: &str = "expected a positive ROWSxCOLUMNS grid";
+    let (rows, columns) = text.split_once(['x', 'X']).ok_or(INVALID)?;
+    let rows: usize = rows.parse().map_err(|_| INVALID)?;
+    let columns = columns.parse().map_err(|_| INVALID)?;
+    match rows.checked_mul(columns) {
+        None | Some(0) => Err(INVALID),
+        Some(_) => Ok((rows, columns)),
+    }
 }
