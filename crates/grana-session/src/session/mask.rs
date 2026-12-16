@@ -29,7 +29,7 @@ impl Session {
     }
 
     pub(super) fn add_mask_channel(&mut self, set: ObjectSetId) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayBuildsOwnMask));
             return;
@@ -64,7 +64,7 @@ impl Session {
     }
 
     pub(super) fn add_restore_channel(&mut self, source: usize, psf: Psf, iterations: u32) -> bool {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return false;
         }
@@ -107,7 +107,7 @@ impl Session {
     }
 
     pub(super) fn add_smooth_channel(&mut self, source: usize, sigma: f32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -148,7 +148,7 @@ impl Session {
     }
 
     pub(super) fn add_background_channel(&mut self, source: usize, radius: f32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -192,7 +192,7 @@ impl Session {
         pinned: grana_plugin_api::Pinned,
         params: Vec<f32>,
     ) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -243,7 +243,7 @@ impl Session {
     }
 
     pub(super) fn add_ratio_channel(&mut self, numerator: usize, denominator: usize) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -291,7 +291,7 @@ impl Session {
     }
 
     pub(super) fn add_arithmetic_channel(&mut self, terms: Vec<Term>, offset: f32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -334,7 +334,7 @@ impl Session {
     }
 
     pub(super) fn add_unmixed_channels(&mut self, dyes: Vec<(String, Vec<f32>)>) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -384,7 +384,7 @@ impl Session {
     }
 
     pub(super) fn set_arithmetic_channel(&mut self, channel: usize, terms: Vec<Term>, offset: f32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -431,7 +431,7 @@ impl Session {
     }
 
     pub(super) fn add_boolean_channel(&mut self, operator: BooleanOperator, operands: Vec<usize>) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -476,7 +476,7 @@ impl Session {
         operator: BooleanOperator,
         operands: Vec<usize>,
     ) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -515,7 +515,7 @@ impl Session {
     }
 
     pub(super) fn add_bleach_channel(&mut self, source: usize) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -571,7 +571,7 @@ impl Session {
     }
 
     pub(super) fn set_smooth_channel(&mut self, channel: usize, sigma: f32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -591,7 +591,7 @@ impl Session {
     }
 
     pub(super) fn set_plugin_channel(&mut self, channel: usize, params: Vec<f32>) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -649,7 +649,7 @@ impl Session {
     }
 
     pub(super) fn set_background_channel(&mut self, channel: usize, radius: f32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -669,7 +669,7 @@ impl Session {
     }
 
     pub(super) fn set_ratio_channel(&mut self, channel: usize, denominator: usize) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -703,7 +703,7 @@ impl Session {
     }
 
     pub(super) fn set_restore_channel(&mut self, channel: usize, psf: Psf, iterations: u32) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -743,7 +743,7 @@ impl Session {
     }
 
     pub(super) fn remove_derived_channel(&mut self, channel: usize) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayKeepsMaskChannels));
             return;

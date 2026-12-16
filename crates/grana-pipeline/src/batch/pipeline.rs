@@ -5,12 +5,9 @@ use grana_animation::Timeline;
 use grana_display::Camera;
 use grana_exec::Cancel;
 use grana_image::{Format, Image, Source};
-use grana_measure::{ColocPair, ColocSeries};
 use grana_mesh::Format as MeshFormat;
 use grana_project::{Export, NamedView, Project, Source as ProjectSource, ViewState};
-use grana_scene::{
-    Dataset, MaskFilter, Measure, ObjectKind, ObjectParams, ObjectSetId, Scene, slug,
-};
+use grana_scene::{Dataset, Measure, ObjectKind, ObjectSetId, Scene, slug};
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::Pyramid;
@@ -22,14 +19,15 @@ use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
 use crate::channels::Channels;
 use crate::event::Event as RunEvent;
 use crate::mesh::{self, Export as MeshExport};
+use crate::replay::{Env, Next, Replay, ReplayError};
 use crate::run;
-use grana_protocol::{Protocol, ProtocolError, SnapshotSpec, Step, ViewSpec};
+use grana_protocol::{Protocol, SnapshotSpec, ViewSpec};
 
 use super::channel;
 use super::profile;
 use super::resume::{LabelArtifact, Record, artifact_of, build, label_of};
 use super::sholl;
-use super::{DatasetEntry, Event, Progress, RESULT, Task};
+use super::{DatasetEntry, Event, RESULT, Task};
 
 pub(super) struct Report {
     pub(super) objects: usize,
@@ -86,102 +84,98 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
     let name = dataset.title();
     let mut scene = Scene::new(dataset_of(reader.format(), &name, reader.pyramid()));
-    let infos = task
-        .protocol
-        .derived_infos(reader.pyramid().channels())
-        .map_err(|error| Fault::external(error.to_string()))?;
-    scene
-        .set_derived_layout(infos)
-        .map_err(|error| Fault::external(error.to_string()))?;
-    let staged = task
-        .protocol
-        .stage(&mut scene)
-        .map_err(|error: ProtocolError| Fault::external(error.to_string()))?;
-    let derived = task
-        .protocol
-        .derived_specs(&scene, &staged)
-        .map_err(|error| Fault::external(error.to_string()))?;
-    scene
-        .bind_derived(derived)
-        .map_err(|error| Fault::external(error.to_string()))?;
-    let channels = Channels::analysis(Arc::clone(&reader), &scene);
-    let mut run = Run {
-        task,
-        dataset,
-        channels,
-        store: &store,
-        folder,
-        scene,
-        sets: staged.sets().to_vec(),
-        pairs: staged.pairs().to_vec(),
-        progress: Progress {
-            index: task.index,
-            events: task.events,
-            cancel: task.cancel,
-            gate: task.gate,
-        },
-    };
+    let mut replay = Replay::stage(task.protocol, &mut scene)?;
+    let sets = replay.sets().to_vec();
+    let localizations = replay.localizations();
+    let mut channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
     let mut measure = Measure::new();
-    for step in staged.steps() {
+    loop {
         if !task.gate.hold(task.cancel) {
             return Err(Fault::Cancelled);
         }
-        match step {
-            Step::Drift {
-                channel,
-                reference,
-                warps,
-            } => run.align(*channel, *reference, warps)?,
-            Step::Register { reference, warps } => run.register(*reference, warps)?,
-            Step::Detect {
-                set,
-                mask,
-                mask_radius,
-                filter,
-            } => run.detect(*set, *mask, *mask_radius, *filter)?,
-            Step::Import { set } => run.import(*set)?,
-            Step::Localize { set, molecules } => run.localize(*set, molecules)?,
-            Step::Filter { set, .. } => run.refilter(*set)?,
-            Step::Copy { set, source } => run.copy(*set, *source)?,
-            Step::Transform {
-                set,
-                source,
-                pinned,
-                params,
-            } => run.transform(*set, *source, pinned, params)?,
-            Step::Edit { set, .. } => run.edit(*set)?,
-            Step::Merge { set, part } => run.merge(*set, *part)?,
-            Step::Relation {
-                source,
-                target,
-                shift,
-                ..
-            } => run.relate(*source, *target, *shift)?,
-            Step::Coloc {
-                pair,
-                mask,
-                mask_radius,
-                filter,
-            } => run.colocalize(*pair, *mask, *mask_radius, *filter)?,
-            Step::ObjectColoc { set, pair } => run.object_coloc(*set, *pair)?,
-            Step::Labels { set } => run.label(*set)?,
-            Step::Present => {
-                task.protocol
-                    .present_measure(&run.sets, &mut measure, &run.scene)?;
-                measure.apply(&mut run.scene);
+        let env = Env {
+            channels: &channels,
+            store: &store,
+            workers: task.workers,
+            path: Some(dataset.path()),
+            group: Some(dataset.group()),
+        };
+        let next = replay.next(&mut scene, &env);
+        match next {
+            Err(error) => return Err(error.into_fault()),
+            Ok(Next::Continue) => {}
+            Ok(Next::Drift) => {
+                let _ = task.events.send(Event::Step {
+                    index: task.index,
+                    label: Stage::Aligning(reader.name().to_string()),
+                });
             }
+            Ok(Next::Register) => {
+                let reference = scene.registration().reference();
+                let label = scene.dataset.channels()[reference].name().to_string();
+                let _ = task.events.send(Event::Step {
+                    index: task.index,
+                    label: Stage::Registering(label),
+                });
+                channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
+            }
+            Ok(Next::Work(work)) => {
+                let _ = task.events.send(Event::Step {
+                    index: task.index,
+                    label: work.stage(),
+                });
+                let mut failure: Option<Fault> = None;
+                let outcome = work.run(task.cancel, &mut |event| match event {
+                    RunEvent::Progress { done, total, .. } => {
+                        if task.gate.hold(task.cancel) {
+                            let _ = task.events.send(Event::Progress {
+                                index: task.index,
+                                done,
+                                total,
+                            });
+                        }
+                    }
+                    RunEvent::Failed(fault) => {
+                        if failure.is_none() {
+                            failure = Some(fault);
+                        }
+                    }
+                    RunEvent::Done => {}
+                    other => match work.apply(&mut scene, other) {
+                        Ok(_) => {}
+                        Err(fault) => {
+                            if failure.is_none() {
+                                failure = Some(fault);
+                            }
+                        }
+                    },
+                });
+                if task.cancel.cancelled() {
+                    return Err(Fault::Cancelled);
+                }
+                if let Some(fault) = failure {
+                    return Err(fault);
+                }
+                outcome?;
+                replay
+                    .complete(&mut scene, &work, Ok(()))
+                    .map_err(ReplayError::into_fault)?;
+            }
+            Ok(Next::Present) => {
+                task.protocol
+                    .present_measure(replay.sets(), &mut measure, &scene)?;
+                measure.apply(&mut scene);
+                replay.advance();
+            }
+            Ok(Next::Done) => break,
         }
     }
     if let Some(composition) = task.protocol.composition() {
-        run.compose(&run.sets, composition)?;
+        compose(task, &scene, &sets, folder, composition)?;
     }
-    let Run {
-        mut scene,
-        sets,
-        channels,
-        ..
-    } = run;
-    let channels = Arc::new(channels);
+    for set in localizations {
+        superres_artifact(task, &mut scene, set, folder)?;
+    }
     scene.sync_masks();
     if task.channels {
         channel::write(task, &scene, &channels, folder)?;
@@ -543,998 +537,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     Ok(report)
 }
 
-struct Run<'a, 'b> {
-    task: &'b Task<'a>,
-    dataset: &'b DatasetEntry,
-    channels: Channels,
-    store: &'b Arc<SpillStore>,
-    folder: &'b Path,
-    scene: Scene,
-    sets: Vec<ObjectSetId>,
-    pairs: Vec<ColocPair>,
-    progress: Progress<'a>,
-}
-
-impl Run<'_, '_> {
-    fn align(
-        &mut self,
-        channel: usize,
-        reference: u32,
-        warps: &[grana_warp::Warp],
-    ) -> Result<(), Fault> {
-        let task = self.task;
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Aligning(self.channels.name().to_string()),
-        });
-        self.scene
-            .set_drift(grana_scene::Drift::new(channel, reference, warps.to_vec()))?;
-        Ok(())
-    }
-
-    fn register(&mut self, reference: usize, warps: &[grana_warp::Warp]) -> Result<(), Fault> {
-        let task = self.task;
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Registering(self.scene.dataset.channels()[reference].name().to_string()),
-        });
-        self.scene
-            .set_registration(grana_scene::Registration::new(reference, warps.to_vec()))?;
-        let reader = self.channels.image_shared();
-        self.channels = Channels::analysis(reader, &self.scene);
-        Ok(())
-    }
-
-    fn detect(
-        &mut self,
-        id: ObjectSetId,
-        mask: Option<ObjectSetId>,
-        mask_radius: f32,
-        filter: Option<MaskFilter>,
-    ) -> Result<(), Fault> {
-        let task = self.task;
-        self.scene.set_mask(mask);
-        self.scene.set_mask_radius(mask_radius);
-        self.scene.set_mask_filter(filter);
-        let roi = match mask {
-            None => None,
-            Some(mask) => {
-                let detected = self
-                    .scene
-                    .objects
-                    .get(mask)
-                    .is_some_and(|set| set.detected() > 0);
-                if !detected {
-                    let name = self
-                        .scene
-                        .objects
-                        .get(mask)
-                        .map_or("the analysis mask", |set| set.name());
-                    let set = self.name(id);
-                    return Err(Fault::MaskedEmpty {
-                        set,
-                        mask: name.to_string(),
-                    });
-                }
-                self.scene
-                    .mask_frames()
-                    .map_err(|error| Fault::external(error.to_string()))?
-            }
-        };
-        let object = self
-            .scene
-            .objects
-            .get(id)
-            .expect("the staged object set exists");
-        let name = object.name().to_string();
-        let channel = object.channel();
-        let params = object.params();
-        let segmented = object.provenance().segment().cloned();
-        let seeds = self.scene.seed_frames(id)?;
-        let seed_source = self.scene.seed_source(id);
-        let sources = seed_source.map(|source| {
-            self.scene
-                .objects
-                .get(source)
-                .expect("the staged seed source exists")
-                .source()
-        });
-        let policy = match seed_source {
-            Some(_) => crate::SeedPolicy::Sourced,
-            None if seeds.iter().any(|frame| !frame.is_empty()) => crate::SeedPolicy::Strict,
-            None => crate::SeedPolicy::Unseeded,
-        };
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Detecting(name.to_string()),
-        });
-        let region = self.scene.region;
-        let drifts = self.scene.drifts().clone();
-        let store = Arc::clone(self.store);
-        let ids = self
-            .scene
-            .objects
-            .get(id)
-            .map(|set| set.id_source())
-            .ok_or_else(|| Fault::LeftScene {
-                name: name.to_string(),
-            })?;
-        let progress = &self.progress;
-        let channels = &self.channels;
-        arrive(&mut self.scene, id, progress, &mut |_| {}, |sink| {
-            match (segmented, params) {
-                (Some(params), _) => run::segment(
-                    channels,
-                    run::SegmentRequest::new(
-                        channel,
-                        ids.clone(),
-                        params,
-                        region,
-                        drifts.clone(),
-                        roi,
-                    )
-                    .with_seeds(seeds),
-                    task.cancel,
-                    sink,
-                ),
-                (None, ObjectParams::Cells(params)) => {
-                    let sources = sources.ok_or_else(|| Fault::CellNoNucleus {
-                        name: name.to_string(),
-                    })?;
-                    run::grow(
-                        channels,
-                        run::GrowRequest::new(
-                            channel,
-                            ids.clone(),
-                            params,
-                            region,
-                            drifts.clone(),
-                            roi,
-                            sources,
-                        ),
-                        task.cancel,
-                        sink,
-                    )
-                }
-                (None, params) => run::detect(
-                    channels,
-                    run::DetectRequest::new(
-                        channel,
-                        params,
-                        region,
-                        run::DetectSources {
-                            roi,
-                            drifts: drifts.clone(),
-                            budget: grana_analysis::Budget::new(task.workers),
-                            store,
-                            ids: ids.clone(),
-                        },
-                    )
-                    .with_seeds(seeds, policy),
-                    task.cancel,
-                    sink,
-                ),
-            }
-        })?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        self.scene.apply_curation(id)?;
-        self.track(id)
-    }
-
-    fn import(&mut self, id: ObjectSetId) -> Result<(), Fault> {
-        let provenance = self
-            .scene
-            .objects
-            .get(id)
-            .map(|set| set.provenance().clone())
-            .ok_or(Fault::SetLeft)?;
-        match provenance {
-            grana_scene::Provenance::Imported { label } => self.import_labels(id, &label)?,
-            grana_scene::Provenance::Interop { file, .. }
-                if grana_format::readout::localization::has_extension(Path::new(&file)) =>
-            {
-                self.import_localizations(id, &file)?;
-            }
-            grana_scene::Provenance::Interop { .. } | grana_scene::Provenance::Attached { .. } => {
-                return Err(Fault::TrackImport);
-            }
-            grana_scene::Provenance::Detection
-            | grana_scene::Provenance::Traced { .. }
-            | grana_scene::Provenance::Segmented { .. }
-            | grana_scene::Provenance::Filtered { .. }
-            | grana_scene::Provenance::Copied { .. }
-            | grana_scene::Provenance::Edited { .. }
-            | grana_scene::Provenance::Masked { .. }
-            | grana_scene::Provenance::Transformed { .. }
-            | grana_scene::Provenance::Merged { .. } => {
-                return Err(Fault::NoLabelImageNamed);
-            }
-        }
-        self.scene
-            .apply_curation(id)
-            .map_err(|error| Fault::external(error.to_string()))?;
-        let carried = self
-            .scene
-            .objects
-            .get(id)
-            .is_some_and(|set| set.tracks().is_some());
-        if carried {
-            return Ok(());
-        }
-        self.track(id)
-    }
-
-    fn import_labels(&mut self, id: ObjectSetId, label: &str) -> Result<(), Fault> {
-        let task = self.task;
-        let name = self.name(id);
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Importing(name.to_string()),
-        });
-        let reader = &self.channels;
-        let drifts = self.scene.drifts().clone();
-        let channel = self.scene.objects.get(id).map_or(0, |set| set.channel());
-        let ids = self
-            .scene
-            .objects
-            .get(id)
-            .map(|set| set.id_source())
-            .ok_or_else(|| Fault::LeftScene {
-                name: name.to_string(),
-            })?;
-        let progress = &self.progress;
-        arrive(&mut self.scene, id, progress, &mut |_| {}, |sink| {
-            crate::run::import(
-                reader,
-                crate::run::ImportRequest::new(channel, label, drifts.clone(), ids.clone()),
-                task.cancel,
-                sink,
-            )
-        })?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        Ok(())
-    }
-
-    fn import_localizations(&mut self, id: ObjectSetId, file: &str) -> Result<(), Fault> {
-        let task = self.task;
-        let name = self.name(id);
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::ImportingLocalizations(name.to_string()),
-        });
-        let reader = &self.channels;
-        let alignment = self.alignment(id)?;
-        let ids = self
-            .scene
-            .objects
-            .get(id)
-            .map(|set| set.id_source())
-            .ok_or_else(|| Fault::LeftScene {
-                name: name.to_string(),
-            })?;
-        let progress = &self.progress;
-        let mut localization = None;
-        let mut extra = |event| {
-            if let RunEvent::Localization {
-                pixel,
-                width,
-                height,
-                volume,
-                photons,
-                alignment,
-            } = event
-            {
-                localization = Some((pixel, width, height, volume, photons, alignment));
-            }
-        };
-        arrive(&mut self.scene, id, progress, &mut extra, |sink| {
-            crate::run::localization(
-                reader,
-                crate::run::LocalizationRequest::new(file, alignment, ids.clone()),
-                task.cancel,
-                sink,
-            )
-        })?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        let (pixel, width, height, volume, photons, alignment) =
-            localization.ok_or_else(|| Fault::LocalizationEmpty {
-                name: name.to_string(),
-            })?;
-        let spec = grana_object::LocalizationSpec::cover(self.scene.frame_count());
-        self.scene.set_localization(
-            id,
-            grana_scene::LocalizationSource::new(pixel, width, height, volume, photons, spec),
-        );
-        self.scene.objects.align(id, alignment);
-        self.scene
-            .rebuild_molecule_tracks(id)
-            .map_err(|error| Fault::external(error.to_string()))?;
-        Ok(())
-    }
-
-    fn alignment(&self, id: ObjectSetId) -> Result<grana_scene::Alignment, Fault> {
-        let channel = self.scene.objects.get(id).ok_or(Fault::SetLeft)?.channel();
-        Ok(grana_scene::Alignment::new(
-            channel,
-            self.scene.drift(channel).cloned().unwrap_or_default(),
-            self.scene.registration().clone(),
-        ))
-    }
-
-    fn localize(
-        &mut self,
-        id: ObjectSetId,
-        molecules: &grana_protocol::MoleculesSpec,
-    ) -> Result<(), Fault> {
-        let filter = molecules.filter();
-        if filter.photons() > 0.0 {
-            let supported = self
-                .scene
-                .objects
-                .get(id)
-                .and_then(|object| object.localization())
-                .is_some_and(|source| source.photons());
-            if !supported {
-                return Err(Fault::PhotonMissing {
-                    name: self.name(id),
-                });
-            }
-        }
-        self.scene
-            .set_localization_spec(id, molecules.localization());
-        self.scene
-            .set_localization_clusters(id, molecules.clusters());
-        self.scene
-            .set_localization_group_colored(id, molecules.group_colored());
-        self.scene
-            .set_localization_projected(id, molecules.projected());
-        if molecules.clustered() {
-            self.cluster(id)?;
-        }
-        self.superres(id)
-    }
-
-    fn superres(&mut self, id: ObjectSetId) -> Result<(), Fault> {
-        let plan = run::render_plan(&self.scene, id)?;
-        let Some(object) = self.scene.objects.get(id) else {
-            return Err(Fault::SetLeft);
-        };
-        let name = object.name().to_string();
-        let key = object.key().as_str().to_string();
-        let tint = object.color();
-        let opacity = object.opacity();
-        let path = self.folder.join(format!("{key}-superres.ome.tif"));
-        let _ = self.task.events.send(Event::Step {
-            index: self.task.index,
-            label: Stage::SuperResolutionRender(name.to_string()),
-        });
-        let request = run::LocalizationImageRequest::new(
-            plan.window,
-            plan.spec,
-            plan.pixel,
-            self.scene.dataset.pyramid().calibration(),
-            &name,
-            0,
-            &path,
-        )?;
-        let progress = &self.progress;
-        let preview = run::localization_image(request, self.task.cancel, &mut |event| {
-            if let RunEvent::Progress { done, total, .. } = event
-                && progress.hold()
-            {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-        })?;
-        if self.task.protocol.snapshot().is_none() {
-            return Ok(());
-        }
-        if let Some(preview) = preview {
-            let overlay = run::localization_overlay(&preview, tint, opacity);
-            self.scene.overlays.set(id, overlay);
-        }
-        Ok(())
-    }
-
-    fn compose(
-        &self,
-        sets: &[ObjectSetId],
-        composition: &grana_protocol::CompositionSpec,
-    ) -> Result<(), Fault> {
-        let mut sources = Vec::with_capacity(composition.sets().len());
-        for key in composition.sets() {
-            let index = self
-                .task
-                .protocol
-                .sets()
-                .iter()
-                .position(|spec| spec.key() == key.as_str())
-                .ok_or_else(|| Fault::CompositionMissing { key: key.clone() })?;
-            let object = self.scene.objects.get(sets[index]).ok_or(Fault::SetLeft)?;
-            let source = object
-                .localization()
-                .ok_or_else(|| Fault::CompositionTable { key: key.clone() })?;
-            let spec = source.spec().fitted(self.scene.frame_count());
-            sources.push(run::CompositionSource::new(
-                run::LocalizationWindow::of(object, spec.frames())?,
-                spec,
-                object.color(),
-            ));
-        }
-        let name = self.scene.dataset.name().to_string();
-        let path = self.folder.join(grana_protocol::CompositionSpec::FILE);
-        let request = run::LocalizationCompositionRequest::new(
-            sources,
-            &name,
-            self.scene.dataset.pyramid().calibration(),
-            &path,
-        )?;
-        let _ = self.task.events.send(Event::Step {
-            index: self.task.index,
-            label: Stage::SuperResolutionCompose(name.to_string()),
-        });
-        let progress = &self.progress;
-        run::localization_composition(request, self.task.cancel, &mut |event| {
-            if let RunEvent::Progress { done, total, .. } = event
-                && progress.hold()
-            {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-        })
-    }
-
-    fn cluster(&mut self, id: ObjectSetId) -> Result<(), Fault> {
-        let task = self.task;
-        let name = self.name(id);
-        let plan = run::cluster_plan(&self.scene, id)?;
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Clustering(name.to_string()),
-        });
-        let progress = &self.progress;
-        let mut found = None;
-        let mut failure = None;
-        let mut sink = |event: RunEvent| match event {
-            RunEvent::LocalizationClusters { clusters, .. } => found = Some(clusters),
-            RunEvent::Failed(detail) => failure = Some(detail),
-            RunEvent::Progress { done, total, .. } if progress.hold() => {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-            _ => {}
-        };
-        crate::run::localization_cluster(
-            crate::run::LocalizationClusterRequest::new(
-                id,
-                plan.revision,
-                plan.window,
-                plan.clusters,
-                plan.filter,
-                plan.grouped,
-            ),
-            task.cancel,
-            &mut sink,
-        )?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        if let Some(fault) = failure {
-            return Err(fault);
-        }
-        let clusters = found.ok_or_else(|| Fault::MoleculeNone {
-            name: name.to_string(),
-        })?;
-        self.scene
-            .install_molecules(id, clusters.groups(), clusters.times())
-            .map_err(|error| Fault::external(error.to_string()))
-            .map(|_| ())
-    }
-
-    fn refilter(&mut self, id: ObjectSetId) -> Result<(), Fault> {
-        let name = self.name(id);
-        let _ = self.task.events.send(Event::Step {
-            index: self.task.index,
-            label: Stage::Filtering(name.to_string()),
-        });
-        self.scene
-            .refresh_filtered(id)
-            .map_err(|error| Fault::external(error.to_string()))?;
-        self.scene.clear_tracks(id);
-        self.track(id)
-    }
-
-    fn transform(
-        &mut self,
-        id: ObjectSetId,
-        source: ObjectSetId,
-        pinned: &grana_plugin_api::Pinned,
-        params: &[f32],
-    ) -> Result<(), Fault> {
-        let spots = self.scene.transform_spots(source)?;
-        let runtime = grana_plugin_api::installed()
-            .ok_or_else(|| Fault::external("the plugin runtime is not installed".to_string()))?;
-        let moved = runtime
-            .transform(pinned, &spots, params)
-            .map_err(|error| Fault::external(error.to_string()))?;
-        self.scene.apply_transform(id, &moved)?;
-        self.scene.apply_curation(id)?;
-        Ok(())
-    }
-
-    fn copy(&mut self, id: ObjectSetId, source: ObjectSetId) -> Result<(), Fault> {
-        let mut frames = Vec::new();
-        for time in 0..self.scene.frame_count() {
-            frames.push(match self.scene.objects.get(source) {
-                Some(set) => set.frame_shared(time)?,
-                None => None,
-            });
-        }
-        for (time, frame) in frames.into_iter().enumerate() {
-            if let Some(frame) = frame {
-                self.scene.install_shared(id, time as u32, frame)?;
-            }
-        }
-        self.scene.apply_curation(id)?;
-        Ok(())
-    }
-
-    fn merge(&mut self, id: ObjectSetId, part: ObjectSetId) -> Result<(), Fault> {
-        self.scene.merge_objects(part, id)?;
-        self.scene.apply_curation(id)?;
-        Ok(())
-    }
-
-    fn edit(&mut self, id: ObjectSetId) -> Result<(), Fault> {
-        let name = self.name(id);
-        let _ = self.task.events.send(Event::Step {
-            index: self.task.index,
-            label: Stage::Editing(name.to_string()),
-        });
-        let (source, provenance, voxel, channel) = self
-            .scene
-            .objects
-            .get(id)
-            .and_then(|object| {
-                object.provenance().source().map(|source| {
-                    (
-                        source,
-                        object.provenance().clone(),
-                        object.voxel(),
-                        object.channel(),
-                    )
-                })
-            })
-            .ok_or_else(|| Fault::NoEdits {
-                name: name.to_string(),
-            })?;
-        let objects = self
-            .scene
-            .objects
-            .get(source)
-            .map(|object| object.source())
-            .ok_or_else(|| Fault::LeftScene {
-                name: name.to_string(),
-            })?;
-        let ids = self
-            .scene
-            .objects
-            .get(id)
-            .map(|set| set.id_source())
-            .ok_or_else(|| Fault::LeftScene {
-                name: name.to_string(),
-            })?;
-        let edited = match &provenance {
-            grana_scene::Provenance::Edited { edits, .. } => {
-                crate::run::edit(&objects, edits, voxel, Some(self.store), &ids)?
-            }
-            grana_scene::Provenance::Masked { strokes, .. } => {
-                let request = crate::run::MaskRequest {
-                    channel,
-                    strokes,
-                    drifts: self.scene.drifts(),
-                };
-                crate::run::mask(&self.channels, &objects, voxel, &request)?
-            }
-            _ => {
-                return Err(Fault::NoEdits {
-                    name: name.to_string(),
-                });
-            }
-        };
-        for (time, frame) in edited {
-            match frame {
-                Some(frame) => {
-                    self.scene.install_shared(id, time, frame)?;
-                }
-                None => {
-                    self.scene.install_optional(id, time, None)?;
-                }
-            }
-        }
-        self.scene.clear_tracks(id);
-        self.track(id)
-    }
-
-    fn name(&self, id: ObjectSetId) -> String {
-        self.scene
-            .objects
-            .get(id)
-            .map_or_else(String::new, |set| set.name().to_string())
-    }
-
-    fn track(&mut self, id: ObjectSetId) -> Result<(), Fault> {
-        let Some(object) = self.scene.objects.get(id) else {
-            return Ok(());
-        };
-        let name = object.name().to_string();
-        if self.scene.frame_count() < 2 || !object.kind().trackable() || object.detected() == 0 {
-            return Ok(());
-        }
-        let params = object
-            .track_style()
-            .expect("a trackable object carries track parameters")
-            .params();
-        let mut detections = vec![Vec::new(); self.scene.frame_count() as usize];
-        for item in object.frames() {
-            let (time, frame) = item?;
-            detections[time as usize] = frame.detections();
-        }
-        let frame_interval = self.scene.dataset.frame_interval();
-        let spacing = self.scene.dataset.spacing();
-        let task = self.task;
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Tracking(name.to_string()),
-        });
-        let mut tracks = None;
-        let mut sink = |event: RunEvent| {
-            if let RunEvent::Tracks(set) = event {
-                tracks = Some(set);
-            }
-        };
-        run::tracks(
-            detections,
-            params,
-            spacing,
-            frame_interval,
-            task.cancel,
-            &mut sink,
-        );
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        if let Some(tracks) = tracks {
-            self.scene.install_tracks(id, tracks)?;
-        }
-        Ok(())
-    }
-
-    fn relate(
-        &mut self,
-        source_id: ObjectSetId,
-        target_id: ObjectSetId,
-        shift: i32,
-    ) -> Result<(), Fault> {
-        let task = self.task;
-        let source_name = self
-            .scene
-            .objects
-            .get(source_id)
-            .expect("the staged relation source exists")
-            .name()
-            .to_string();
-        let target_name = self
-            .scene
-            .objects
-            .get(target_id)
-            .expect("the staged relation target exists")
-            .name()
-            .to_string();
-        let source_frames = self
-            .scene
-            .objects
-            .get(source_id)
-            .expect("the staged relation source exists")
-            .source();
-        let target_frames = self
-            .scene
-            .objects
-            .get(target_id)
-            .expect("the staged relation target exists")
-            .source();
-        let gate = self.scene.relation_gate(source_id, target_id);
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Relating {
-                source: source_name.to_string(),
-                target: target_name.to_string(),
-            },
-        });
-        let progress = &self.progress;
-        let scene = &mut self.scene;
-        let mut failure = None;
-        let mut sink = |event: RunEvent| match event {
-            RunEvent::Relation { time, frame } => {
-                scene.install_relation(source_id, target_id, shift, time, frame);
-            }
-            RunEvent::Failed(detail) => failure = Some(detail),
-            RunEvent::Progress { done, total, .. } if progress.hold() => {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-            _ => {}
-        };
-        run::relation(
-            &source_frames,
-            &target_frames,
-            run::RelationRequest {
-                shift,
-                same: source_id == target_id,
-                gate,
-                workers: task.workers,
-            },
-            task.cancel,
-            &mut sink,
-        );
-        if let Some(fault) = failure {
-            return Err(fault);
-        }
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        Ok(())
-    }
-
-    fn label(&mut self, set: ObjectSetId) -> Result<(), Fault> {
-        let task = self.task;
-        let dataset = self.dataset;
-        let object = self.scene.objects.get(set).ok_or(Fault::SetLeft)?;
-        let name = object.name().to_string();
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::LabelImage(name.to_string()),
-        });
-        let job = crate::label::prepare(
-            &self.scene,
-            set,
-            Some(dataset.path().to_path_buf()),
-            dataset.group(),
-        )?;
-        let events = task.events;
-        let index = task.index;
-        let mut progress = move |done: usize, total: usize| {
-            let _ = events.send(Event::Progress { index, done, total });
-        };
-        let written = job.write(task.cancel, &mut progress)?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        self.scene.set_label_export(
-            set,
-            Some(grana_scene::LabelExport::new(
-                written.path().display().to_string(),
-                written.frames() as u32,
-                written.labels() as u32,
-            )),
-        );
-        Ok(())
-    }
-
-    fn colocalize(
-        &mut self,
-        pair: usize,
-        mask: Option<ObjectSetId>,
-        mask_radius: f32,
-        filter: Option<MaskFilter>,
-    ) -> Result<(), Fault> {
-        let task = self.task;
-        let coloc = task
-            .protocol
-            .coloc()
-            .expect("a colocalization step names its spec");
-        let spec = &coloc.pairs()[pair];
-        let settings = coloc.settings();
-        let pair = self.pairs[pair];
-        self.scene.set_mask(mask);
-        self.scene.set_mask_radius(mask_radius);
-        self.scene.set_mask_filter(filter);
-        self.scene.coloc.set_settings(settings);
-        self.scene.coloc.set_pair(pair, self.scene.channels.len());
-        let roi = match self.scene.mask {
-            None => None,
-            Some(mask) => {
-                let object = self.scene.objects.get(mask);
-                if !object.is_some_and(|set| set.detected() > 0) {
-                    return Err(Fault::ObjectsNone {
-                        name: object.map_or("the colocalization mask".to_string(), |set| {
-                            set.name().to_string()
-                        }),
-                    });
-                }
-                self.scene
-                    .mask_frames()
-                    .map_err(|error| Fault::external(error.to_string()))?
-            }
-        };
-        let region = self.scene.region;
-        let mask_id = self.scene.mask.map(|mask| mask.raw());
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::Colocalizing {
-                first: spec.a().to_string(),
-                second: spec.b().to_string(),
-            },
-        });
-        let progress = &self.progress;
-        let mut series: Option<Box<ColocSeries>> = None;
-        let mut sink = |event: RunEvent| match event {
-            RunEvent::Coloc { series: found, .. } => series = Some(found),
-            RunEvent::Progress { done, total, .. } if progress.hold() => {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-            _ => {}
-        };
-        run::coloc(
-            &self.channels,
-            run::ColocRequest::new(
-                pair,
-                region,
-                roi,
-                mask_id,
-                settings,
-                self.scene.drifts().clone(),
-                task.workers,
-            ),
-            task.cancel,
-            &mut sink,
-        )?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        let series = series.ok_or_else(|| Fault::ColocNoResult {
-            first: spec.a().to_string(),
-            second: spec.b().to_string(),
-        })?;
-        self.scene.coloc.install(*series);
-        self.scene
-            .coloc
-            .set_thresholds(grana_measure::ColocThresholds::new(
-                spec.thresholds()[0],
-                spec.thresholds()[1],
-            ));
-        Ok(())
-    }
-    fn object_coloc(&mut self, set: ObjectSetId, pair: ColocPair) -> Result<(), Fault> {
-        let task = self.task;
-        let name = self.name(set);
-        if self
-            .scene
-            .objects
-            .get(set)
-            .is_none_or(|object| object.detected() == 0)
-        {
-            return Err(Fault::ObjectColocNone {
-                name: name.to_string(),
-            });
-        }
-        let source = self
-            .scene
-            .objects
-            .get(set)
-            .expect("the staged object set exists")
-            .source();
-        let region = self.scene.region;
-        if region.enabled()
-            && region
-                .voxel_range(self.channels.pyramid().level(0))
-                .is_none()
-        {
-            return Err(Fault::NoOverlap);
-        }
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::ColocalizingObjects(name.to_string()),
-        });
-        let progress = &self.progress;
-        let mut found: Option<Box<grana_measure::ObjectColoc>> = None;
-        let mut failure = None;
-        let mut sink = |event: RunEvent| match event {
-            RunEvent::ObjectColoc { coloc } => found = Some(coloc),
-            RunEvent::Failed(detail) => failure = Some(detail),
-            RunEvent::Progress { done, total, .. } if progress.hold() => {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-            _ => {}
-        };
-        crate::run::object_coloc(
-            &self.channels,
-            crate::run::ObjectColocRequest::new(
-                pair,
-                region,
-                source,
-                self.scene.drifts().clone(),
-                task.workers,
-            ),
-            task.cancel,
-            &mut sink,
-        )?;
-        if task.cancel.cancelled() {
-            return Err(Fault::Cancelled);
-        }
-        if let Some(fault) = failure {
-            return Err(fault);
-        }
-        let coloc = found.ok_or_else(|| Fault::ObjectColocNoResult {
-            name: name.to_string(),
-        })?;
-        self.scene.install_object_coloc(set, *coloc);
-        Ok(())
-    }
-}
-
-fn arrive(
-    scene: &mut Scene,
-    id: ObjectSetId,
-    progress: &Progress<'_>,
-    extra: &mut dyn FnMut(RunEvent),
-    run: impl FnOnce(&mut dyn FnMut(RunEvent)) -> Result<(), Fault>,
-) -> Result<(), Fault> {
-    let mut failure = None;
-    let outcome = {
-        let mut sink = |event: RunEvent| match event {
-            RunEvent::Frame { time, frame } => {
-                if failure.is_none()
-                    && let Err(fault) = scene.install_shared(id, time, Arc::new(frame))
-                {
-                    failure = Some(fault);
-                }
-            }
-            RunEvent::Progress { done, total, .. } if progress.hold() => {
-                let _ = progress.events.send(Event::Progress {
-                    index: progress.index,
-                    done,
-                    total,
-                });
-            }
-            RunEvent::Progress { .. } => {}
-            RunEvent::Failed(detail) => failure = Some(detail),
-            other => extra(other),
-        };
-        run(&mut sink)
-    };
-    match outcome {
-        Ok(()) => failure.map_or(Ok(()), Err),
-        Err(fault) => Err(fault),
-    }
-}
-
 struct ViewCapture<'a> {
     capture: &'a dyn Capture,
     render: &'a Channels,
@@ -1629,6 +631,96 @@ pub(super) fn capture_files(
             None => format!("{prefix}{stem}"),
         })
         .collect()
+}
+
+fn compose(
+    task: &Task<'_>,
+    scene: &Scene,
+    sets: &[ObjectSetId],
+    folder: &Path,
+    composition: &grana_protocol::CompositionSpec,
+) -> Result<(), Fault> {
+    let mut sources = Vec::with_capacity(composition.sets().len());
+    for key in composition.sets() {
+        let index = task
+            .protocol
+            .sets()
+            .iter()
+            .position(|spec| spec.key() == key.as_str())
+            .ok_or_else(|| Fault::CompositionMissing { key: key.clone() })?;
+        let object = scene.objects.get(sets[index]).ok_or(Fault::SetLeft)?;
+        let source = object
+            .localization()
+            .ok_or_else(|| Fault::CompositionTable { key: key.clone() })?;
+        let spec = source.spec().fitted(scene.frame_count());
+        sources.push(run::CompositionSource::new(
+            run::LocalizationWindow::of(object, spec.frames())?,
+            spec,
+            object.color(),
+        ));
+    }
+    let name = scene.dataset.name().to_string();
+    let path = folder.join(grana_protocol::CompositionSpec::FILE);
+    let request = run::LocalizationCompositionRequest::new(
+        sources,
+        &name,
+        scene.dataset.pyramid().calibration(),
+        &path,
+    )?;
+    let _ = task.events.send(Event::Step {
+        index: task.index,
+        label: Stage::SuperResolutionCompose(name),
+    });
+    run::localization_composition(request, task.cancel, &mut |event| {
+        if let RunEvent::Progress { done, total, .. } = event
+            && task.gate.hold(task.cancel)
+        {
+            let _ = task.events.send(Event::Progress {
+                index: task.index,
+                done,
+                total,
+            });
+        }
+    })
+}
+
+fn superres_artifact(
+    task: &Task<'_>,
+    scene: &mut Scene,
+    set: ObjectSetId,
+    folder: &Path,
+) -> Result<(), Fault> {
+    let plan = run::render_plan(scene, set)?;
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    let name = object.name().to_string();
+    let key = object.key().as_str().to_string();
+    let path = folder.join(format!("{key}-superres.ome.tif"));
+    let _ = task.events.send(Event::Step {
+        index: task.index,
+        label: Stage::SuperResolutionRender(name),
+    });
+    let request = run::LocalizationImageRequest::new(
+        plan.window,
+        plan.spec,
+        plan.pixel,
+        scene.dataset.pyramid().calibration(),
+        object.name(),
+        0,
+        &path,
+    )?;
+    let _ = task.gate.hold(task.cancel);
+    run::localization_image(request, task.cancel, &mut |event| {
+        if let RunEvent::Progress { done, total, .. } = event
+            && task.gate.hold(task.cancel)
+        {
+            let _ = task.events.send(Event::Progress {
+                index: task.index,
+                done,
+                total,
+            });
+        }
+    })?;
+    Ok(())
 }
 
 fn dataset_artifacts(

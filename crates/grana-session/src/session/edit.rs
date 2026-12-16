@@ -347,7 +347,7 @@ impl Session {
         set: ObjectSetId,
         source: Option<ObjectSetId>,
     ) -> bool {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayKeepsSeedsStaged));
             return false;
@@ -498,17 +498,6 @@ impl Session {
         Ok(Criteria::new(group, filters, lasso))
     }
 
-    pub(super) fn reload_filtered(&mut self, set: ObjectSetId) -> Result<(), Fault> {
-        let Some(scene) = self.document.scene.as_mut() else {
-            return Err(Fault::DatasetNotOpen);
-        };
-        if !scene.refresh_filtered(set)? {
-            return Err(Fault::ObjectSetNoFilter);
-        }
-        scene.clear_tracks(set);
-        Ok(())
-    }
-
     fn moved_spots(
         &self,
         source: ObjectSetId,
@@ -551,7 +540,7 @@ impl Session {
         pinned: grana_plugin_api::Pinned,
         params: Vec<f32>,
     ) {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
         }
@@ -614,44 +603,6 @@ impl Session {
             name,
             pinned.name().to_string(),
         )));
-    }
-
-    pub(super) fn copy_frames(
-        &mut self,
-        set: ObjectSetId,
-        source: ObjectSetId,
-    ) -> Result<(), Fault> {
-        let Some(scene) = self.document.scene.as_mut() else {
-            return Err(Fault::DatasetNotOpen);
-        };
-        let mut frames = Vec::new();
-        for time in 0..scene.frame_count() {
-            frames.push(match scene.objects.get(source) {
-                Some(object) => object.frame_shared(time)?,
-                None => None,
-            });
-        }
-        for (time, frame) in frames.into_iter().enumerate() {
-            if let Some(frame) = frame {
-                scene.install_shared(set, time as u32, frame)?;
-            }
-        }
-        scene.apply_curation(set)?;
-        scene.clear_tracks(set);
-        Ok(())
-    }
-
-    pub(super) fn merge_sets(&mut self, set: ObjectSetId, part: ObjectSetId) -> Result<(), Fault> {
-        let Some(scene) = self.document.scene.as_mut() else {
-            return Err(Fault::DatasetNotOpen);
-        };
-        scene.merge_objects(part, set)?;
-        if self.document.measure.set() == Some(part)
-            && let Some(scene) = self.document.scene.as_ref()
-        {
-            self.document.measure.select(set, scene);
-        }
-        Ok(())
     }
 
     pub(super) fn refresh_dependents(&mut self, root: ObjectSetId) {
@@ -723,7 +674,7 @@ impl Session {
                 }
                 Some(Refresh::Edit) => self.enqueue_edit(set, Rollback::Keep, Follow::Refresh),
                 Some(Refresh::Seed) => {
-                    if self.recipe.is_some() {
+                    if self.replay.is_some() {
                         return;
                     }
                     self.start_detect(set);
@@ -871,9 +822,6 @@ impl Session {
                     self.object_name(queued.set),
                     Notice::fault(detail),
                 )));
-                if self.recipe_matches_edit(queued.set) {
-                    self.abort_recipe();
-                }
                 return;
             }
         };
@@ -903,9 +851,6 @@ impl Session {
                     self.object_name(queued.set),
                     Notice::fault(detail),
                 )));
-                if self.recipe_matches_edit(queued.set) {
-                    self.abort_recipe();
-                }
             }
             return;
         }
@@ -938,14 +883,10 @@ impl Session {
             Follow::Refresh => {}
         }
         self.defer_relations(queued.set);
-        if self.recipe.is_none() {
+        if self.replay.is_none() {
             self.resume_relations(queued.set);
         }
         self.start_tracks(queued.set);
-        if self.recipe_matches_edit(queued.set) {
-            self.advance_step();
-            self.drive_recipe();
-        }
         self.touch();
     }
 
@@ -964,12 +905,6 @@ impl Session {
                 }
             }
         }
-    }
-
-    fn recipe_matches_edit(&self, set: ObjectSetId) -> bool {
-        self.recipe
-            .as_ref()
-            .is_some_and(|recipe| matches!(recipe.step(), grana_protocol::Step::Edit { set: edited, .. } if *edited == set))
     }
 
     fn edit_strokes(&self, set: ObjectSetId) -> usize {
@@ -999,7 +934,7 @@ impl Session {
     }
 
     pub(super) fn paint_mask(&mut self, request: MaskPaint) -> bool {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayPaintsMasks));
             return false;
@@ -1150,7 +1085,7 @@ impl Session {
         time: u32,
         request: SurfaceEditRequest,
     ) -> bool {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayEditsSurfaces));
             return false;
@@ -1238,7 +1173,7 @@ impl Session {
     }
 
     pub(super) fn merge_objects(&mut self, source: ObjectSetId, target: ObjectSetId) -> bool {
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayMergesObjectSets));
             return false;

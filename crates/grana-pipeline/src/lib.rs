@@ -7,6 +7,7 @@ pub mod label;
 pub mod mesh;
 pub mod points;
 pub mod profile;
+pub mod replay;
 pub mod run;
 pub mod sholl;
 pub mod surface;

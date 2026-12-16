@@ -71,7 +71,6 @@ use crate::notices::Notices;
 use crate::rate::Rate;
 use crate::reads::Reads;
 use crate::recent::{Entry as RecentEntry, Recent};
-use crate::recipe::Recipe;
 use crate::recovery::Recovery;
 use crate::shelf::Shelf;
 use crate::task::Poll;
@@ -81,14 +80,15 @@ use crate::view::{
     SweepSetView, Transfer,
 };
 use crate::{Action, Analysis, Command, Inquiry, Series, Source, Stream};
-use edit::{Edits, Follow, Rollback};
+use edit::Edits;
 use feed::{Admission, Class, Failure, Feed};
 use field::{Fields, Recovered};
+use grana_pipeline::replay::Replay;
 use grana_pipeline::run::DetectRequest;
 use grana_pipeline::{
     Batch, BatchEvent, BatchPoll, CaptureFactory, Event, Outcome, Plan as BatchPlan,
 };
-use grana_protocol::{NamedViewSpec, Protocol, Staged, Step, StitchSpec, ViewSpec};
+use grana_protocol::{NamedViewSpec, Protocol, StitchSpec, ViewSpec};
 pub use localization::Localizations;
 use mesh::{Meshes, Outcome as MeshOutcome};
 pub use recover::RecoveryWrite;
@@ -163,7 +163,8 @@ pub struct Session {
     protocol: Option<Protocol>,
     protocol_text: Option<String>,
     captured: Option<replay::CapturedProtocol>,
-    recipe: Option<Recipe>,
+    replay: Option<Replay>,
+    replay_task: Option<replay::ReplayTask>,
     batch: Option<Batch>,
     batch_datasets: Vec<grana_pipeline::DatasetEntry>,
     batch_rows: Vec<BatchDataset>,
@@ -266,7 +267,8 @@ impl Session {
             protocol: None,
             protocol_text: None,
             captured: None,
-            recipe: None,
+            replay: None,
+            replay_task: None,
             batch: None,
             batch_datasets: Vec::new(),
             batch_rows: Vec::new(),
@@ -443,6 +445,7 @@ impl Session {
             || self.stitch.as_ref().is_some_and(Stitch::busy)
             || self.traced.busy()
             || self.batch_running
+            || self.replay_task.is_some()
             || self.previewing()
     }
 
@@ -960,6 +963,7 @@ impl Session {
         }
         repaint |= stepped;
         repaint |= self.poll_analysis();
+        repaint |= self.poll_replay();
         repaint |= self.poll_edits();
         repaint |= self.poll_batch_scan();
         repaint |= self.poll_batch();

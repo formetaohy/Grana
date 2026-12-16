@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use wgpu::{Device, PipelineCache, PipelineCacheDescriptor};
+use wgpu::{Backend, Device, PipelineCache, PipelineCacheDescriptor};
 
 const MAXIMUM_BYTES: u64 = 64 << 20;
 
@@ -18,7 +18,9 @@ struct Inner {
 
 impl Pipelines {
     pub fn new(device: &Device) -> Self {
-        let path = grana_dir::cache().map(|dir| dir.join("pipeline").join("cache.bin"));
+        let info = device.adapter_info();
+        let path =
+            grana_dir::cache().map(|dir| cache_path(&dir, info.backend, info.vendor, info.device));
         let cache = device
             .features()
             .contains(wgpu::Features::PIPELINE_CACHE)
@@ -85,10 +87,45 @@ impl Drop for Inner {
     }
 }
 
+fn cache_path(cache: &Path, backend: Backend, vendor: u32, device: u32) -> PathBuf {
+    let backend = match backend {
+        Backend::Vulkan => "vulkan",
+        Backend::Metal => "metal",
+        Backend::Dx12 => "dx12",
+        Backend::Gl => "gl",
+        Backend::BrowserWebGpu => "webgpu",
+        Backend::Noop => "noop",
+    };
+    cache
+        .join("pipeline")
+        .join(format!("{backend}-{vendor:08x}-{device:08x}"))
+        .join("cache.bin")
+}
+
 fn read(path: &Path) -> Option<Vec<u8>> {
     let metadata = fs::metadata(path).ok()?;
     if metadata.len() == 0 || metadata.len() > MAXIMUM_BYTES {
         return None;
     }
     fs::read(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_path;
+    use std::path::Path;
+    use wgpu::Backend;
+
+    #[test]
+    fn pipeline_caches_are_scoped_to_their_adapter() {
+        let base = Path::new("cache");
+        let nvidia = cache_path(base, Backend::Vulkan, 0x10de, 0x2f04);
+        let amd = cache_path(base, Backend::Vulkan, 0x1002, 0x13c0);
+        let intel = cache_path(base, Backend::Vulkan, 0x8086, 0x7d55);
+        let dx12 = cache_path(base, Backend::Dx12, 0x10de, 0x2f04);
+        assert_ne!(nvidia, amd);
+        assert_ne!(nvidia, intel);
+        assert_ne!(amd, intel);
+        assert_ne!(nvidia, dx12);
+    }
 }

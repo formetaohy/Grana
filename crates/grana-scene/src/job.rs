@@ -15,6 +15,8 @@ pub enum Job {
     ObjectColoc(ObjectSetId),
     Localizations(ObjectSetId),
     Clusters(ObjectSetId),
+    Edit(ObjectSetId),
+    Label(ObjectSetId),
     Drift,
     Register,
     Calibrate,
@@ -27,11 +29,13 @@ impl Job {
             | Self::Import(id)
             | Self::Recut(id)
             | Self::Track(id)
+            | Self::Edit(id)
             | Self::ObjectColoc(id) => id == set,
             Self::Relation { source, .. } => source == set,
             Self::Coloc
             | Self::Localizations(_)
             | Self::Clusters(_)
+            | Self::Label(_)
             | Self::Drift
             | Self::Register
             | Self::Calibrate => false,
@@ -40,12 +44,17 @@ impl Job {
 
     pub fn installs(self, set: ObjectSetId) -> bool {
         match self {
-            Self::Detect(id) | Self::Import(id) | Self::Recut(id) | Self::Track(id) => id == set,
+            Self::Detect(id)
+            | Self::Import(id)
+            | Self::Recut(id)
+            | Self::Track(id)
+            | Self::Edit(id) => id == set,
             Self::Relation { .. }
             | Self::Coloc
             | Self::ObjectColoc(_)
             | Self::Localizations(_)
             | Self::Clusters(_)
+            | Self::Label(_)
             | Self::Drift
             | Self::Register
             | Self::Calibrate => false,
@@ -58,6 +67,8 @@ impl Job {
             | Self::Import(id)
             | Self::Recut(id)
             | Self::Track(id)
+            | Self::Edit(id)
+            | Self::Label(id)
             | Self::ObjectColoc(id)
             | Self::Localizations(id)
             | Self::Clusters(id) => id == set,
@@ -72,6 +83,8 @@ impl Job {
             | Self::Import(id)
             | Self::Recut(id)
             | Self::Track(id)
+            | Self::Edit(id)
+            | Self::Label(id)
             | Self::ObjectColoc(id)
             | Self::Localizations(id)
             | Self::Clusters(id) => exists(id),

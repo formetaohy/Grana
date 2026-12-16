@@ -329,6 +329,11 @@ fn record(event: &Event) {
     }
 }
 
+struct Progress<'a> {
+    index: usize,
+    events: &'a Sender<Event>,
+}
+
 struct Task<'a> {
     protocol: &'a Protocol,
     workers: usize,
@@ -342,19 +347,6 @@ struct Task<'a> {
     events: &'a Sender<Event>,
     cancel: &'a Cancel,
     gate: &'a Gate,
-}
-
-struct Progress<'a> {
-    index: usize,
-    events: &'a Sender<Event>,
-    cancel: &'a Cancel,
-    gate: &'a Gate,
-}
-
-impl Progress<'_> {
-    fn hold(&self) -> bool {
-        self.gate.hold(self.cancel)
-    }
 }
 
 fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
@@ -796,12 +788,7 @@ fn restitch(
         if faults[index].is_some() {
             continue;
         }
-        let progress = Progress {
-            index,
-            events,
-            cancel,
-            gate,
-        };
+        let progress = Progress { index, events };
         if let Err(detail) = stitch::place(&output, dataset, &spec, &progress, cancel) {
             faults[index].get_or_insert(detail);
         }

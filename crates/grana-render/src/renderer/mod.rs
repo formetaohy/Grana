@@ -1412,9 +1412,12 @@ impl Renderer {
         self.current = frame.slot;
         self.declared.insert(frame.slot);
         let size = frame.size;
+        let mut worst_march = None;
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.poll(device)?;
+            worst_march = profiler.worst_march();
         }
+        self.volume.adapt(worst_march);
         if self.reclaim {
             self.reclaim = false;
             self.grow(device, queue);

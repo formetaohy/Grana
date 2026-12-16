@@ -241,6 +241,10 @@ impl Profiler {
         grana_gpu::Watchdog::of_worst_march(self.worst_march)
     }
 
+    pub(super) fn worst_march(&self) -> Option<f32> {
+        self.worst_march
+    }
+
     pub(super) fn begin(&mut self) {
         self.marks = 0;
         self.bands = 0;

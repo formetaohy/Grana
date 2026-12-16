@@ -12,7 +12,6 @@ mod path_text;
 mod rate;
 mod reads;
 mod recent;
-mod recipe;
 mod recovery;
 mod session;
 mod shelf;

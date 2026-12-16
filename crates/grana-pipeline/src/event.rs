@@ -15,6 +15,9 @@ pub enum Event {
         time: u32,
         frame: ObjectFrame,
     },
+    Cleared {
+        time: u32,
+    },
     Localization {
         pixel: f32,
         width: u32,

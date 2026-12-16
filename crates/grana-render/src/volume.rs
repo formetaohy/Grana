@@ -53,6 +53,9 @@ const SLICE_PARTS: &[Part] = &[
 
 const MARCH_TILE: u32 = 8;
 const BAND_WORKGROUPS: u32 = 4096;
+const BAND_INTEGRATED_WORKGROUPS: u32 = 512;
+const BAND_MINIMUM_WORKGROUPS: u32 = 64;
+const BAND_TARGET_MS: f32 = 250.0;
 const BAND_BYTES: u64 = 16;
 
 struct Bands {
@@ -84,6 +87,8 @@ pub(crate) struct VolumePass {
     band_layout: BindGroupLayout,
     bands: Mutex<Option<Bands>>,
     queue: Queue,
+    budget: u32,
+    ceiling: u32,
 }
 
 pub(crate) struct MarchFrame<'a> {
@@ -209,6 +214,15 @@ impl VolumePass {
             },
             || rayon::join(pick, || rayon::join(slice, composite)),
         );
+        let discrete = matches!(
+            device.adapter_info().device_type,
+            wgpu::DeviceType::DiscreteGpu
+        );
+        let ceiling = if discrete {
+            BAND_WORKGROUPS
+        } else {
+            BAND_INTEGRATED_WORKGROUPS
+        };
         Self {
             march,
             single,
@@ -218,6 +232,8 @@ impl VolumePass {
             band_layout: layouts.march_band.clone(),
             bands: Mutex::new(None),
             queue: queue.clone(),
+            budget: ceiling,
+            ceiling,
         }
     }
 
@@ -233,7 +249,7 @@ impl VolumePass {
         if workgroups_x == 0 || workgroups_y == 0 {
             return;
         }
-        let (band_height, count) = band_plan(workgroups_x, workgroups_y);
+        let (band_height, count) = band_plan(workgroups_x, workgroups_y, self.budget);
         let (group, buffer, stride) = self.band_slot(device, count);
         for slot in 0..count {
             let origin_y = slot as u32 * band_height * MARCH_TILE;
@@ -270,6 +286,16 @@ impl VolumePass {
             if let Some(timer) = timer {
                 timer.mark(&mut pass);
             }
+        }
+    }
+
+    pub(crate) fn adapt(&mut self, worst_march: Option<f32>) {
+        let Some(millis) = worst_march else {
+            return;
+        };
+        let next = next_budget(self.budget, self.ceiling, millis);
+        if next != self.budget {
+            self.budget = next;
         }
     }
 
@@ -350,12 +376,28 @@ impl VolumePass {
     }
 }
 
-fn band_plan(workgroups_x: u32, workgroups_y: u32) -> (u32, usize) {
-    let band_height = (BAND_WORKGROUPS / workgroups_x)
+fn band_plan(workgroups_x: u32, workgroups_y: u32, budget: u32) -> (u32, usize) {
+    let band_height = (budget / workgroups_x)
         .max(1)
         .max(workgroups_y.div_ceil(BAND_LIMIT as u32));
     let count = workgroups_y.div_ceil(band_height) as usize;
     (band_height, count)
+}
+
+fn next_budget(current: u32, ceiling: u32, worst_march: f32) -> u32 {
+    if !worst_march.is_finite() || worst_march <= 0.0 {
+        return current;
+    }
+    if worst_march > BAND_TARGET_MS {
+        let scaled = (f64::from(current) * f64::from(BAND_TARGET_MS) / f64::from(worst_march))
+            .floor()
+            .clamp(f64::from(BAND_MINIMUM_WORKGROUPS), f64::from(ceiling));
+        scaled as u32
+    } else if worst_march < BAND_TARGET_MS / 4.0 {
+        current.saturating_mul(2).min(ceiling)
+    } else {
+        current
+    }
 }
 
 fn color_pass<'a>(
@@ -476,33 +518,56 @@ pub(crate) fn depth_state(write: bool, compare: CompareFunction) -> DepthStencil
 
 #[cfg(test)]
 mod tests {
-    use super::{BAND_LIMIT, BAND_WORKGROUPS, band_plan};
+    use super::{
+        BAND_LIMIT, BAND_MINIMUM_WORKGROUPS, BAND_TARGET_MS, BAND_WORKGROUPS, band_plan,
+        next_budget,
+    };
 
     #[test]
     fn bands_tile_the_region_within_the_workgroup_budget() {
-        for workgroups_x in [1u32, 2, 7, 64, 512, 2048, 4096, 8192] {
-            for workgroups_y in [1u32, 2, 8, 64, 270, 2048, 4096] {
-                let (band_height, count) = band_plan(workgroups_x, workgroups_y);
-                assert!(band_height >= 1, "{workgroups_x}x{workgroups_y}");
-                assert!(
-                    count <= BAND_LIMIT,
-                    "{workgroups_x}x{workgroups_y} bands {count} exceed the timed limit"
-                );
-                assert!(
-                    count as u32 * band_height >= workgroups_y,
-                    "{workgroups_x}x{workgroups_y} bands stop short"
-                );
-                assert!(
-                    (count as u32 - 1) * band_height < workgroups_y,
-                    "{workgroups_x}x{workgroups_y} bands overshoot"
-                );
-                let budget = band_height.min(workgroups_y) * workgroups_x;
-                assert!(
-                    budget <= BAND_WORKGROUPS
-                        || band_height == workgroups_y.div_ceil(BAND_LIMIT as u32),
-                    "{workgroups_x}x{workgroups_y} band of {band_height} rows breaks the budget"
-                );
+        for budget in [64u32, 512, 4096] {
+            for workgroups_x in [1u32, 2, 7, 64, 512, 2048, 4096, 8192] {
+                for workgroups_y in [1u32, 2, 8, 64, 270, 2048, 4096] {
+                    let (band_height, count) = band_plan(workgroups_x, workgroups_y, budget);
+                    assert!(band_height >= 1, "{workgroups_x}x{workgroups_y}");
+                    assert!(
+                        count <= BAND_LIMIT,
+                        "{workgroups_x}x{workgroups_y} bands {count} exceed the timed limit"
+                    );
+                    assert!(
+                        count as u32 * band_height >= workgroups_y,
+                        "{workgroups_x}x{workgroups_y} bands stop short"
+                    );
+                    assert!(
+                        (count as u32 - 1) * band_height < workgroups_y,
+                        "{workgroups_x}x{workgroups_y} bands overshoot"
+                    );
+                    let held = band_height.min(workgroups_y) * workgroups_x;
+                    assert!(
+                        held <= budget || band_height == workgroups_y.div_ceil(BAND_LIMIT as u32),
+                        "{workgroups_x}x{workgroups_y} band of {band_height} rows breaks the budget"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn the_band_budget_follows_the_longest_single_dispatch() {
+        let ceiling = BAND_WORKGROUPS;
+        assert_eq!(next_budget(4096, ceiling, BAND_TARGET_MS), 4096);
+        let slow = next_budget(4096, ceiling, 1000.0);
+        assert_eq!(slow, 1024);
+        assert_eq!(next_budget(512, 512, 1000.0), 128);
+        assert_eq!(
+            next_budget(128, 512, BAND_TARGET_MS * 100.0),
+            BAND_MINIMUM_WORKGROUPS
+        );
+        assert_eq!(next_budget(128, ceiling, 10.0), 256);
+        assert_eq!(next_budget(4096, ceiling, 10.0), ceiling);
+        assert_eq!(next_budget(2048, 512, 10.0), 512);
+        assert_eq!(next_budget(1024, ceiling, BAND_TARGET_MS / 2.0), 1024);
+        assert_eq!(next_budget(1024, ceiling, f32::NAN), 1024);
+        assert_eq!(next_budget(1024, ceiling, 0.0), 1024);
     }
 }

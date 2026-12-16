@@ -48,6 +48,7 @@ impl Session {
             Job::Coloc => (What::Analysis, self.dataset_name()),
             Job::Drift | Job::Register => (What::Registering, self.dataset_name()),
             Job::Calibrate => (What::Calibrating, self.dataset_name()),
+            Job::Edit(set) | Job::Label(set) => (What::Replaying, self.object_name(set)),
         };
         Message::error(Notice::context(what, subject, Notice::fault(fault)))
     }
@@ -377,6 +378,7 @@ impl Session {
                         updates.push((index, job, Update::Done));
                         break;
                     }
+                    Poll::Event(Event::Cleared { .. }) => {}
                     Poll::Event(Event::Failed(detail)) => {
                         updates.push((index, job, Update::Failed(detail)));
                         break;
@@ -405,7 +407,6 @@ impl Session {
         let mut detected = Vec::new();
         let mut imported = Vec::new();
         let mut recutted = Vec::new();
-        let mut finished = Vec::new();
         let mut restarted = Vec::new();
         let mut restarted_imports = Vec::new();
         let mut restarted_relations = Vec::new();
@@ -651,8 +652,7 @@ impl Session {
                                 scene.end_replace(set);
                                 scene.align(set);
                             }
-                            finished.push(job);
-                            if self.recipe.is_none()
+                            if self.replay.is_none()
                                 && self.detect_input(set).as_ref() != inputs[index].as_ref()
                             {
                                 restarted.push(set);
@@ -664,7 +664,6 @@ impl Session {
                             if self.import_input(set).as_ref() != inputs[index].as_ref() {
                                 restarted_imports.push((set, self.analysis[index].take_fallback()));
                             } else {
-                                finished.push(job);
                                 let mut molecule = Ok(false);
                                 if let Some(scene) = self.document.scene.as_mut() {
                                     scene.align(set);
@@ -691,7 +690,6 @@ impl Session {
                             target,
                             shift,
                         } => {
-                            finished.push(job);
                             if self.relation_input(source, target, shift).as_ref()
                                 != inputs[index].as_ref()
                                 && self.relation_present(source, target, shift)
@@ -726,7 +724,6 @@ impl Session {
                                     }
                                 }
                             } else {
-                                finished.push(job);
                                 recutted.push(set);
                             }
                         }
@@ -737,20 +734,15 @@ impl Session {
                         | Job::Clusters(_)
                         | Job::Drift
                         | Job::Register
-                        | Job::Calibrate => finished.push(job),
+                        | Job::Calibrate
+                        | Job::Edit(_)
+                        | Job::Label(_) => {}
                     }
                 }
                 Update::Failed(detail) => {
                     grana_log::error!(target: "grana::analysis", job = ?job, %detail, "an analysis job failed");
                     self.progress.retain(|progress| progress.job != job);
                     removed.push(index);
-                    if self
-                        .recipe
-                        .as_ref()
-                        .is_some_and(|recipe| recipe.matches(job))
-                    {
-                        self.abort_recipe();
-                    }
                     if let Job::Detect(set) = job
                         && let Some(scene) = self.document.scene.as_mut()
                     {
@@ -858,7 +850,7 @@ impl Session {
                 self.start_tracks(set);
             }
             self.resume_relations(set);
-            if self.recipe.is_none() {
+            if self.replay.is_none() {
                 self.refresh_dependents(set);
             }
         }
@@ -867,9 +859,6 @@ impl Session {
         }
         for set in retracked {
             self.start_tracks(set);
-        }
-        for job in finished {
-            self.advance_recipe(job);
         }
         repaint
     }
@@ -975,12 +964,29 @@ impl Session {
     }
 
     pub(super) fn halt(&mut self, job: Job) -> Option<grana_scene::SetState> {
-        if self
-            .recipe
+        let recipe_match = self
+            .replay
             .as_ref()
-            .is_some_and(|recipe| recipe.job() == Some(job))
-        {
-            self.abort_recipe();
+            .is_some_and(|replay| replay.job() == Some(job));
+        let active_match = self
+            .replay_task
+            .as_ref()
+            .is_some_and(|active| active.work.job() == job);
+        let mut replay_fallback = None;
+        if recipe_match || active_match {
+            if let Some(active) = self.replay_task.take() {
+                self.progress.retain(|progress| progress.job != active.job);
+                if active_match {
+                    replay_fallback = active.fallback;
+                }
+            }
+            self.replay = None;
+            self.document.coloc_thresholds = None;
+            if let Job::Detect(set) = job
+                && let Some(scene) = self.document.scene.as_mut()
+            {
+                scene.end_replace(set);
+            }
         }
         let fallback = self
             .analysis
@@ -994,7 +1000,7 @@ impl Session {
         {
             scene.end_replace(set);
         }
-        fallback
+        replay_fallback.or(fallback)
     }
 
     fn recut_current(&self, index: usize, set: ObjectSetId) -> bool {
@@ -1009,7 +1015,7 @@ impl Session {
         }
     }
 
-    fn rollback(&mut self, state: grana_scene::SetState) -> bool {
+    pub(super) fn rollback(&mut self, state: grana_scene::SetState) -> bool {
         let Some(set) = ObjectSetId::from_raw(state.id()) else {
             return false;
         };
@@ -1257,7 +1263,7 @@ impl Session {
         if !self.analysable() {
             return;
         }
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(Message::error(Notice::ProtocolReplayCalibratesPointSpread));
             return;
@@ -1380,7 +1386,7 @@ impl Session {
             .as_ref()
             .and_then(|scene| scene.object_state(set));
         let _ = self.halt(Job::Track(set));
-        if self.recipe.is_none() {
+        if self.replay.is_none() {
             self.defer_relations(set);
             self.clear_relations(set);
         }

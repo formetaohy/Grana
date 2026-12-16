@@ -81,7 +81,7 @@ impl super::Session {
                 .say(crate::Message::error(Notice::LabelExportAlreadyRunning));
             return;
         }
-        if self.recipe.is_some() {
+        if self.replay.is_some() {
             self.notices
                 .say(crate::Message::error(Notice::ProtocolReplayOwnsLabelImages));
             return;
@@ -166,7 +166,6 @@ impl super::Session {
     }
 
     pub(super) fn finish_labels(&mut self, set: ObjectSetId, outcome: Result<Written, Fault>) {
-        let mut success = false;
         match outcome {
             Ok(written) => {
                 if let Some(scene) = self.document.scene.as_mut() {
@@ -185,7 +184,6 @@ impl super::Session {
                     self.label_images.sort();
                 }
                 self.touch();
-                success = true;
                 self.notices.say(crate::Message::info(Notice::WroteLabels(
                     written.labels(),
                     written.frames(),
@@ -194,20 +192,7 @@ impl super::Session {
             }
             Err(fault) => self.labels_failed.push(fault),
         }
-        let recipe = self
-            .recipe
-            .as_ref()
-            .is_some_and(|recipe| matches!(recipe.step(), grana_protocol::Step::Labels { .. }));
-        if recipe {
-            if success {
-                self.advance_step();
-                self.drive_recipe();
-            } else {
-                self.abort_recipe();
-            }
-        } else {
-            self.start_next_label();
-        }
+        self.start_next_label();
     }
 
     fn labels_busy(&self) -> bool {
