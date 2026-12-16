@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -11,6 +12,7 @@ use crate::Error;
 use crate::read::Read;
 use crate::reader::Reader;
 use crate::region;
+use crate::slice::sparse::Sparse;
 use crate::slice::store::{Shape, Store};
 use crate::slice::{Key, Plane, mip, mix};
 
@@ -19,10 +21,24 @@ enum Control {
     Failed(Error),
 }
 
+enum Storage {
+    Sparse(Sparse),
+    Paged(Option<Store>),
+}
+
+impl Storage {
+    fn disk(&self) -> Option<&Store> {
+        match self {
+            Self::Sparse(_) => None,
+            Self::Paged(store) => store.as_ref(),
+        }
+    }
+}
+
 pub(crate) struct Vault {
     reader: Reader,
+    storage: Storage,
     identity: Arc<crate::identity::IdentityCell>,
-    store: Option<Store>,
     stamps: StampMemo,
     reuse: Reuse,
 }
@@ -31,14 +47,26 @@ impl Vault {
     pub(crate) fn new(
         reader: Reader,
         identity: Arc<crate::identity::IdentityCell>,
-        store: Option<Store>,
-    ) -> Self {
-        Self {
+        cache: Option<&Path>,
+        pyramid: &Pyramid,
+    ) -> Result<Self, Error> {
+        let storage = match Sparse::open(&reader, pyramid)? {
+            Some(sparse) => Storage::Sparse(sparse),
+            None => Storage::Paged(cache.map(Store::open).transpose()?),
+        };
+        Ok(Self {
             reader,
+            storage,
             identity,
-            store,
             stamps: StampMemo::default(),
             reuse: Reuse::default(),
+        })
+    }
+
+    pub(crate) fn mask(&self, level: usize) -> Option<&[u64]> {
+        match &self.storage {
+            Storage::Sparse(sparse) => Some(sparse.hollow(level)),
+            Storage::Paged(_) => None,
         }
     }
 
@@ -61,6 +89,9 @@ impl Vault {
         let clipped = clip(ranges, extent);
         if clipped.iter().any(|range| range.start >= range.end) {
             return region::allocate(fill, ranges);
+        }
+        if let Storage::Sparse(sparse) = &self.storage {
+            return sparse.read(read, &clipped);
         }
         if level < pyramid.stored() {
             let held = self.reader.read_region(level, time, channel, &clipped)?;
@@ -121,6 +152,9 @@ impl Vault {
         target: &(dyn Fn() -> u32 + Send + Sync),
         stop: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<bool, Error> {
+        if matches!(self.storage, Storage::Sparse(_)) {
+            return Ok(true);
+        }
         let namespace = self.identity.namespace();
         let count = pyramid.channel_count();
         loop {
@@ -191,7 +225,7 @@ impl Vault {
             format: channel.format(),
         };
         let stamp = self.stamp(pyramid, key)?;
-        if let (Some(store), Some(stamp)) = (self.store.as_ref(), stamp)
+        if let (Some(store), Some(stamp)) = (self.storage.disk(), stamp)
             && let Some(data) = store.load(key, shape, stamp)
         {
             self.reuse.disk(data.bytes());
@@ -223,7 +257,7 @@ impl Vault {
             channel.fill(),
         );
         self.reuse.computed(held.data().bytes());
-        if let (Some(store), Some(stamp)) = (self.store.as_ref(), stamp) {
+        if let (Some(store), Some(stamp)) = (self.storage.disk(), stamp) {
             store.save(key, shape, stamp, held.data());
         }
         Ok(held)
@@ -290,7 +324,10 @@ impl Vault {
         level: usize,
         time: u32,
     ) -> Result<Option<Vec<u64>>, Error> {
-        let Some(store) = self.store.as_ref() else {
+        if let Some(mask) = self.mask(level) {
+            return Ok((time == 0).then(|| mask.to_vec()));
+        }
+        let Some(store) = self.storage.disk() else {
             return Ok(None);
         };
         let namespace = self.identity.namespace();
@@ -314,7 +351,7 @@ impl Vault {
         time: u32,
         words: &[u64],
     ) -> Result<(), Error> {
-        let Some(store) = self.store.as_ref() else {
+        let Some(store) = self.storage.disk() else {
             return Ok(());
         };
         let Some(stamp) = self.hollow_stamp(pyramid, level, time)? else {

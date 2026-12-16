@@ -190,7 +190,6 @@ pub struct Delivery {
     awaits: bool,
     holds: bool,
     prefetch: bool,
-    reproducible: bool,
 }
 
 impl Delivery {
@@ -199,7 +198,6 @@ impl Delivery {
         awaits: false,
         holds: false,
         prefetch: true,
-        reproducible: false,
     };
 
     pub fn capped(samples: NonZeroU32) -> Self {
@@ -208,7 +206,6 @@ impl Delivery {
             awaits: false,
             holds: false,
             prefetch: true,
-            reproducible: false,
         }
     }
 
@@ -218,7 +215,6 @@ impl Delivery {
             awaits: true,
             holds: true,
             prefetch: false,
-            reproducible: true,
         }
     }
 
@@ -228,7 +224,6 @@ impl Delivery {
             awaits: true,
             holds: true,
             prefetch: true,
-            reproducible: true,
         }
     }
 
@@ -238,7 +233,6 @@ impl Delivery {
             awaits: false,
             holds: true,
             prefetch: true,
-            reproducible: true,
         }
     }
 
@@ -361,14 +355,6 @@ impl Placement {
 }
 
 #[derive(Clone)]
-struct HollowSeed {
-    time: u32,
-    level: usize,
-    indices: Vec<u32>,
-    applied: usize,
-}
-
-#[derive(Clone)]
 struct Transaction {
     claim: u64,
     budget: u64,
@@ -387,7 +373,6 @@ struct Transaction {
     deficit: usize,
     export_ceiling: u64,
     export_surface: u64,
-    seed: Vec<HollowSeed>,
     reclaim: bool,
     degraded: Option<String>,
     exporting: bool,
@@ -431,7 +416,6 @@ pub struct Renderer {
     deficit: usize,
     export_ceiling: u64,
     export_surface: u64,
-    seed: Vec<HollowSeed>,
     reclaim: bool,
     degraded: Option<String>,
     temporal: temporal::Resolve,
@@ -541,7 +525,6 @@ impl Renderer {
             deficit: 0,
             export_ceiling: total,
             export_surface: 0,
-            seed: Vec::new(),
             reclaim: false,
             degraded: None,
             temporal,
@@ -735,7 +718,6 @@ impl Renderer {
             deficit: self.deficit,
             export_ceiling: self.export_ceiling,
             export_surface: self.export_surface,
-            seed: self.seed.clone(),
             reclaim: self.reclaim,
             degraded: self.degraded.clone(),
             exporting: self.exporting,
@@ -759,7 +741,6 @@ impl Renderer {
         self.deficit = held.deficit;
         self.export_ceiling = held.export_ceiling;
         self.export_surface = held.export_surface;
-        self.seed = held.seed;
         self.reclaim = held.reclaim;
         self.degraded = held.degraded;
         self.exporting = held.exporting;
@@ -851,59 +832,23 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn seed_hollow(&mut self, seed: Vec<(u32, usize, Vec<u32>)>) {
-        self.seed = seed
-            .into_iter()
-            .map(|(time, level, indices)| HollowSeed {
-                time,
-                level,
-                indices,
-                applied: 0,
-            })
-            .collect();
-        self.apply_seed();
-    }
-
-    pub fn extend_hollow(&mut self, time: u32, level: usize, indices: &[u32]) {
-        if indices.is_empty() {
+    pub fn seed_hollow(&mut self, mask: crate::BrickMask) {
+        let masks = mask.into_words();
+        if masks.is_empty() {
             return;
         }
-        if self.resources.as_ref().is_some_and(|resources| {
-            level < resources.pyramid.level_count() && !resources.atlas.hollow_holds_time(time)
-        }) {
-            for entry in &mut self.seed {
-                if entry.time == time {
-                    entry.applied = 0;
-                }
+        let resources = self
+            .resources
+            .as_mut()
+            .expect("a brick mask belongs to an installed dataset");
+        for &(time, level, _) in &masks {
+            assert!(time < resources.pyramid.frame_count());
+            if let Some(table) = &mut resources.bricks[level] {
+                table.invalidate();
             }
         }
-        let position = match self
-            .seed
-            .iter()
-            .position(|entry| entry.time == time && entry.level == level)
-        {
-            Some(position) => position,
-            None => {
-                self.seed.push(HollowSeed {
-                    time,
-                    level,
-                    indices: Vec::new(),
-                    applied: 0,
-                });
-                self.seed.len() - 1
-            }
-        };
-        self.seed[position].indices.extend_from_slice(indices);
-        self.apply_seed();
-    }
-
-    pub fn reapply_hollow(&mut self, time: u32) {
-        for entry in &mut self.seed {
-            if entry.time == time {
-                entry.applied = 0;
-            }
-        }
-        self.apply_seed();
+        let forgotten = resources.atlas.restore_hollow(masks);
+        resources.drop_hollows(&forgotten);
     }
 
     pub fn hollow_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
@@ -924,44 +869,10 @@ impl Renderer {
             .map_or(0, |resources| resources.atlas.hollow_known())
     }
 
-    pub fn hollow_digest_at(&self, time: u32) -> u64 {
-        self.resources
-            .as_ref()
-            .map_or(0, |resources| resources.atlas.hollow_digest_at(time))
-    }
-
     pub fn hollow_holds_time(&self, time: u32) -> bool {
         self.resources
             .as_ref()
             .is_some_and(|resources| resources.atlas.hollow_holds_time(time))
-    }
-
-    fn apply_seed(&mut self) {
-        let Self {
-            resources, seed, ..
-        } = self;
-        let Some(resources) = resources.as_mut() else {
-            return;
-        };
-        let mut forgotten = Vec::new();
-        for entry in seed.iter_mut() {
-            if entry.applied >= entry.indices.len() {
-                continue;
-            }
-            if entry.level >= resources.pyramid.level_count() {
-                entry.applied = entry.indices.len();
-                continue;
-            }
-            for &index in &entry.indices[entry.applied..] {
-                let (times, _) =
-                    resources
-                        .atlas
-                        .assign_hollow(entry.time, entry.level, index as usize);
-                forgotten.extend(times);
-            }
-            entry.applied = entry.indices.len();
-        }
-        resources.drop_hollows(&forgotten);
     }
 
     pub fn degraded(&self) -> Option<&str> {
@@ -1034,7 +945,9 @@ impl Renderer {
         }
         let carried = held
             .as_ref()
-            .filter(|resources| same_layout(&resources.pyramid, pyramid))
+            .filter(|resources| {
+                matches!(reset, Reset::Residency(_)) && same_layout(&resources.pyramid, pyramid)
+            })
             .map(|resources| {
                 (
                     resources.atlas.hollow_words(),
@@ -1140,10 +1053,6 @@ impl Renderer {
             resources.atlas.restore_hollow(hollow);
             resources.atlas.restore_unavailable(unavailable);
         }
-        for entry in &mut self.seed {
-            entry.applied = 0;
-        }
-        self.apply_seed();
         if let Some(meshes) = self.meshes.as_mut() {
             meshes.set_budget(self.mesh_budget);
         }
@@ -1224,6 +1133,7 @@ impl Renderer {
         if self.exporting {
             return Ok(());
         }
+        let enabled = demand.volume && !self.demand.volume;
         self.demand = demand;
         let live = self.claim.ledger().total();
         let total = self.total.min(live);
@@ -1256,6 +1166,8 @@ impl Renderer {
             .abs_diff(self.residency_target)
             .saturating_mul(4)
             > self.total
+            || enabled
+            || self.residency_target == 0
             || self.surface_outdated(split.surface)
         {
             let pyramid = self.resources.as_ref().map(|held| held.pyramid.clone());
@@ -1265,7 +1177,7 @@ impl Renderer {
                     &pyramid,
                     reserve::Allocation::Display {
                         budget: split.residency,
-                        volume: self.demand.volume,
+                        slots: if self.demand.volume { self.wanted } else { 0 },
                         surface: split.surface,
                     },
                     Reset::Residency(queue),
@@ -1326,6 +1238,7 @@ impl Renderer {
             .expect("an invalidated dataset is resident");
         resources.pyramid = pyramid.clone();
         resources.invalidate();
+        self.release_mask();
         self.transfer.discard();
         self.residence.invalidate();
         self.restart_all();
@@ -1366,12 +1279,16 @@ impl Renderer {
         device: &Device,
         pyramid: &Pyramid,
         budget: u64,
-        size: [u32; 2],
-        demand: budget::Demand,
+        frame: budget::FrameBudget,
+        mask: crate::BrickMask,
     ) -> Result<(), String> {
         let held = self.transaction();
-        match self.set_dataset_inner(device, pyramid, budget, size, demand) {
-            Ok(()) => Ok(()),
+        let wanted = mask.capacity(pyramid);
+        match self.set_dataset_inner(device, pyramid, budget, frame, wanted) {
+            Ok(()) => {
+                self.seed_hollow(mask);
+                Ok(())
+            }
             Err(detail) => {
                 self.rollback(held);
                 Err(detail)
@@ -1384,8 +1301,8 @@ impl Renderer {
         device: &Device,
         pyramid: &Pyramid,
         budget: u64,
-        size: [u32; 2],
-        demand: budget::Demand,
+        frame: budget::FrameBudget,
+        wanted: usize,
     ) -> Result<(), String> {
         assert!(budget > 0, "a renderer needs a texture budget");
         let budget = budget.min(
@@ -1394,16 +1311,15 @@ impl Renderer {
                 .saturating_add(self.claim.ledger().spare()),
         );
         assert!(budget > 0, "a renderer needs a texture budget");
-        self.demand = demand;
+        self.demand = frame.demand;
         self.ceiling = if budget > self.total {
             budget
         } else {
             self.ceiling.min(budget)
         };
         self.total = budget;
-        self.wanted = 0;
+        self.wanted = wanted;
         self.deficit = 0;
-        self.seed.clear();
         self.reclaim = false;
         self.exporting = false;
         self.streaming = false;
@@ -1411,7 +1327,7 @@ impl Renderer {
         let split = budget::split(budget::Limits {
             total: self.total,
             ceiling: self.ceiling,
-            size,
+            size: frame.size,
             demand: self.demand,
             slice: false,
             surface: 0,
@@ -1430,7 +1346,7 @@ impl Renderer {
             pyramid,
             reserve::Allocation::Display {
                 budget: split.residency,
-                volume: self.demand.volume,
+                slots: if self.demand.volume { self.wanted } else { 0 },
                 surface: 0,
             },
             Reset::Dataset,
@@ -1742,8 +1658,21 @@ impl Renderer {
             return;
         }
         resources.damage(&scopes, &mut self.residence);
+        self.release_mask();
         self.residence.bump();
         self.targets.restart(self.current);
+    }
+
+    fn release_mask(&mut self) {
+        let resources = self
+            .resources
+            .as_ref()
+            .expect("an invalidation addresses a dataset");
+        let count = reserve::brick_count(&resources.pyramid);
+        if !self.exporting && self.wanted < count {
+            self.wanted = count;
+            self.residency_target = 0;
+        }
     }
 
     pub fn request_pick(

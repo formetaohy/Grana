@@ -585,7 +585,7 @@ impl App {
     }
 
     fn capture_ready(&self) -> bool {
-        self.capture_gate().allows()
+        (self.capture_started || self.session.scene().is_none()) && self.capture_gate().allows()
     }
 
     fn abandon_capture(&mut self, path: &Path, detail: String) {

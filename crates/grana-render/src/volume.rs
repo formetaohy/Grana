@@ -77,6 +77,7 @@ pub(crate) const BLEND: BlendState = BlendState {
 
 pub(crate) struct VolumePass {
     march: ComputePipeline,
+    single: ComputePipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
     pick: RenderPipeline,
@@ -86,6 +87,7 @@ pub(crate) struct VolumePass {
 }
 
 pub(crate) struct MarchFrame<'a> {
+    pub channels: u32,
     pub scene: &'a BindGroup,
     pub level: &'a BindGroup,
     pub atlas: &'a BindGroup,
@@ -126,77 +128,90 @@ impl VolumePass {
         layouts: &Layouts,
         pipelines: &Pipelines,
     ) -> Self {
-        let mut march_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
-        march_parts.extend_from_slice(MARCH_CORE);
-        march_parts.extend_from_slice(&[Part::Raw(crate::shader::MARCH_COMPUTE)]);
-        let march_module = crate::shader::module(device, "grana.volume.march", &march_parts);
-        let march = device.create_compute_pipeline(&ComputePipelineDescriptor {
-            label: Some("grana.volume.march"),
-            layout: Some(&layouts.volume_march),
-            module: &march_module,
-            entry_point: Some("cs_main"),
-            compilation_options: Default::default(),
-            cache: pipelines.cache(),
-        });
-        let prelude = crate::oit::prelude();
-        let composite = pipeline(
-            device,
-            &layouts.volume_composite,
-            pipelines,
-            Spec {
-                label: "grana.volume.composite",
-                vertex: "vs_main",
-                fragment: "fs_main",
-                strip: false,
-                parts: &[
-                    Part::Raw(&prelude),
-                    Part::Fragment(crate::shader::SCREEN),
-                    Part::Fragment(crate::shader::SOBOL),
-                    Part::Fragment(crate::shader::SCENE),
-                    Part::Fragment(crate::shader::COLOR),
-                    Part::Fragment(crate::shader::PROJECT),
-                    Part::Fragment(crate::shader::OIT_KEY),
-                    Part::Fragment(crate::shader::OIT_LAYERS),
-                    Part::Lod,
-                    Part::Fragment(crate::shader::VOLUME),
-                ],
-                targets: &[(SCENE_FORMAT, Some(BLEND))],
-                depth: None,
+        let compute = |label, lanes| {
+            let parts = march_parts(lanes, crate::shader::MARCH_COMPUTE);
+            let module = crate::shader::module(device, label, &parts);
+            device.create_compute_pipeline(&ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layouts.volume_march),
+                module: &module,
+                entry_point: Some("cs_main"),
+                compilation_options: Default::default(),
+                cache: pipelines.cache(),
+            })
+        };
+        let composite = || {
+            let prelude = crate::oit::prelude();
+            pipeline(
+                device,
+                &layouts.volume_composite,
+                pipelines,
+                Spec {
+                    label: "grana.volume.composite",
+                    vertex: "vs_main",
+                    fragment: "fs_main",
+                    strip: false,
+                    parts: &[
+                        Part::Raw(&prelude),
+                        Part::Fragment(crate::shader::SCREEN),
+                        Part::Fragment(crate::shader::SOBOL),
+                        Part::Fragment(crate::shader::SCENE),
+                        Part::Fragment(crate::shader::COLOR),
+                        Part::Fragment(crate::shader::PROJECT),
+                        Part::Fragment(crate::shader::OIT_KEY),
+                        Part::Fragment(crate::shader::OIT_LAYERS),
+                        Part::Lod,
+                        Part::Fragment(crate::shader::VOLUME),
+                    ],
+                    targets: &[(SCENE_FORMAT, Some(BLEND))],
+                    depth: None,
+                },
+            )
+        };
+        let slice = || {
+            pipeline(
+                device,
+                &layouts.volume_slice,
+                pipelines,
+                Spec {
+                    label: "grana.volume.slice",
+                    vertex: "vs_main",
+                    fragment: "fs_main",
+                    strip: false,
+                    parts: SLICE_PARTS,
+                    targets: &[(SCENE_FORMAT, Some(BLEND))],
+                    depth: None,
+                },
+            )
+        };
+        let pick = || {
+            pipeline(
+                device,
+                &layouts.volume_pick,
+                pipelines,
+                Spec {
+                    label: "grana.volume.pick",
+                    vertex: "vs_main",
+                    fragment: "fs_pick",
+                    strip: false,
+                    parts: &march_parts(MULTI, crate::shader::MARCH_PICK),
+                    targets: &[(PICK_FORMAT, None)],
+                    depth: Some(depth_state(true, CompareFunction::LessEqual)),
+                },
+            )
+        };
+        let ((march, single), (pick, (slice, composite))) = rayon::join(
+            || {
+                rayon::join(
+                    || compute("grana.volume.march", MULTI),
+                    || compute("grana.volume.single", SINGLE),
+                )
             },
-        );
-        let slice = pipeline(
-            device,
-            &layouts.volume_slice,
-            pipelines,
-            Spec {
-                label: "grana.volume.slice",
-                vertex: "vs_main",
-                fragment: "fs_main",
-                strip: false,
-                parts: SLICE_PARTS,
-                targets: &[(SCENE_FORMAT, Some(BLEND))],
-                depth: None,
-            },
-        );
-        let mut pick_parts = vec![Part::Raw("enable wgpu_binding_array;\n")];
-        pick_parts.extend_from_slice(MARCH_CORE);
-        pick_parts.push(Part::Raw(crate::shader::MARCH_PICK));
-        let pick = pipeline(
-            device,
-            &layouts.volume_pick,
-            pipelines,
-            Spec {
-                label: "grana.volume.pick",
-                vertex: "vs_main",
-                fragment: "fs_pick",
-                strip: false,
-                parts: &pick_parts,
-                targets: &[(PICK_FORMAT, None)],
-                depth: Some(depth_state(true, CompareFunction::LessEqual)),
-            },
+            || rayon::join(pick, || rayon::join(slice, composite)),
         );
         Self {
             march,
+            single,
             composite,
             slice,
             pick,
@@ -233,7 +248,11 @@ impl VolumePass {
             label: Some("grana.volume.march.pass"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.march);
+        pass.set_pipeline(if frame.channels == 1 {
+            &self.single
+        } else {
+            &self.march
+        });
         pass.set_bind_group(0, frame.scene, &[]);
         pass.set_bind_group(1, frame.level, &[]);
         pass.set_bind_group(2, frame.atlas, &[]);
@@ -365,6 +384,19 @@ fn load(view: &TextureView) -> RenderPassColorAttachment<'_> {
             store: StoreOp::Store,
         },
     }
+}
+
+const SINGLE: &str = "const MARCH_LANES: u32 = 1u;";
+const MULTI: &str = "const MARCH_LANES: u32 = CHANNEL_LIMIT;";
+
+fn march_parts(lanes: &'static str, entry: &'static str) -> Vec<Part<'static>> {
+    let mut parts = vec![
+        Part::Raw("enable wgpu_binding_array;\n"),
+        Part::Fragment(lanes),
+    ];
+    parts.extend_from_slice(MARCH_CORE);
+    parts.push(Part::Fragment(entry));
+    parts
 }
 
 struct Spec<'a> {

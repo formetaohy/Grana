@@ -630,17 +630,13 @@ impl Driver<'_> {
             let mut submitted = 0u64;
             if let Some(scene) = self.session.scene() {
                 if !self.engine.holds(scene.dataset.pyramid()) {
-                    let demand = grana_engine::demand(scene);
                     self.engine.set_dataset(
                         &self.headless.device,
-                        scene.dataset.pyramid(),
+                        scene,
+                        self.session.image(),
                         self.budget,
                         size,
-                        demand,
                     )?;
-                    if let Some(image) = self.session.image() {
-                        self.engine.attach_hollow(image);
-                    }
                 }
                 let overlays = grana_engine::overlays(scene);
                 let delivery = match self.samples {

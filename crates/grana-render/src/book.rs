@@ -25,12 +25,6 @@ const fn class_index(future: bool, referenced: bool, pinned: bool) -> usize {
     (future as usize) * 4 + (referenced as usize) * 2 + pinned as usize
 }
 
-pub(crate) struct Resident {
-    pub time: u32,
-    pub index: usize,
-    pub slot: Option<u32>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Standing {
     Data(u32),
@@ -629,6 +623,10 @@ impl Book {
         self.hollow.holds(time, level, index)
     }
 
+    pub(crate) fn hollow_mask(&self, time: u32, level: usize) -> &[u64] {
+        self.hollow.words(time, level).unwrap_or_default()
+    }
+
     pub(crate) fn assign_hollow(
         &mut self,
         time: u32,
@@ -778,8 +776,12 @@ impl Book {
         }
     }
 
-    pub(crate) fn restore_hollow(&mut self, words: Vec<(u32, usize, Vec<u64>)>) {
+    pub(crate) fn restore_hollow(&mut self, words: Vec<(u32, usize, Vec<u64>)>) -> Vec<u32> {
+        let mut forgotten = Vec::new();
         for (time, level, bits) in words {
+            if bits.iter().all(|word| *word == 0) {
+                continue;
+            }
             let frame = self.hollow.frames.frames.entry((time, level)).or_default();
             if frame.words.len() < bits.len() {
                 frame.words.resize(bits.len(), 0);
@@ -793,12 +795,12 @@ impl Book {
                 .map(|word| word.count_ones() as usize)
                 .sum();
             self.hollow.known = self.hollow.known.wrapping_add(1);
-            for index in bricks_of(frame) {
-                self.push_journal(time, level, index, None);
-            }
-            self.hollow.remember(time);
-            self.drain_hollow_journal();
+            forgotten.extend(self.hollow.remember(time));
+            self.hollow.take_dropped();
         }
+        self.epoch = self.epoch.wrapping_add(1);
+        self.journal_reset = true;
+        forgotten
     }
 
     pub(crate) fn restore_unavailable(&mut self, words: Vec<(u32, usize, Vec<u64>)>) {
@@ -821,36 +823,18 @@ impl Book {
         }
     }
 
-    pub(crate) fn level_residents(&self, level: usize, out: &mut Vec<Resident>) {
-        out.clear();
-        for ((time, frame_level), frame) in &self.frames {
-            if *frame_level != level {
-                continue;
-            }
-            let mut cursor = frame.head;
-            while cursor != ABSENT {
-                let slot = &self.slots[cursor as usize];
-                out.push(Resident {
-                    time: *time,
-                    index: slot.brick.expect("a framed slot holds a brick").index,
-                    slot: Some(cursor),
-                });
-                cursor = slot.next;
-            }
-            if let Some(words) = self.hollow.words(*time, level) {
-                for (position, word) in words.iter().enumerate() {
-                    let mut bits = *word;
-                    while bits != 0 {
-                        let bit = bits.trailing_zeros() as usize;
-                        out.push(Resident {
-                            time: *time,
-                            index: position * u64::BITS as usize + bit,
-                            slot: None,
-                        });
-                        bits &= bits - 1;
-                    }
-                }
-            }
+    pub(crate) fn visit_slots(&self, time: u32, level: usize, mut visit: impl FnMut(usize, u32)) {
+        let Some(frame) = self.frames.get(&(time, level)) else {
+            return;
+        };
+        let mut cursor = frame.head;
+        while cursor != ABSENT {
+            let slot = &self.slots[cursor as usize];
+            visit(
+                slot.brick.expect("a framed slot holds a brick").index,
+                cursor,
+            );
+            cursor = slot.next;
         }
     }
 

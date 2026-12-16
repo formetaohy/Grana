@@ -12,32 +12,32 @@ struct PickOutput {
     @builtin(frag_depth) depth: f32,
 }
 
-var<private> lane_state: array<vec4<f32>, CHANNEL_LIMIT>;
+var<private> lane_state: array<vec4<f32>, MARCH_LANES>;
 
 fn reset_lanes() {
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
+    for (var mask = frame.packs.x; mask != 0u; mask &= mask - 1u) {
+        let channel = firstTrailingBit(mask);
         lane_state[channel] = empty_lane(channel);
     }
 }
 
 fn lanes_shaded() -> bool {
-    var shaded = true;
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        let live = channel_active(channel);
-        let shading = channel_projection(channel) == PROJECTION_SHADING;
-        let filled = lane_state[channel].a > 0.0;
-        shaded = shaded && (!live || (shading && filled));
+    if (frame.packs.x != frame.packs.w) {
+        return false;
     }
-    return shaded;
+    for (var mask = frame.packs.w; mask != 0u; mask &= mask - 1u) {
+        if (lane_state[firstTrailingBit(mask)].a <= 0.0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn compose_lanes() -> vec4<f32> {
     var colour = vec3<f32>(0.0);
     var held = 1.0;
-    for (var channel = 0u; channel < CHANNEL_LIMIT; channel += 1u) {
-        if (!channel_active(channel)) {
-            continue;
-        }
+    for (var mask = frame.packs.x; mask != 0u; mask &= mask - 1u) {
+        let channel = firstTrailingBit(mask);
         let lane = resolve_lane(channel, lane_state[channel]);
         colour += held * lane.rgb;
         held *= 1.0 - clamp(lane.a, 0.0, 1.0);
@@ -45,70 +45,63 @@ fn compose_lanes() -> vec4<f32> {
     return vec4<f32>(colour, 1.0 - held);
 }
 
-fn corner_value(corner: vec4<f32>, channel: u32, component: u32, categorical: bool) -> f32 {
-    let value = corner[component];
-    if (categorical) {
-        return channel_present(channel, value);
-    }
-    return value;
+struct Field {
+    front: vec4<f32>,
+    back: vec4<f32>,
+    weight: vec3<f32>,
 }
 
-fn corners_value(corners: Corners, channel: u32, component: u32, categorical: bool) -> f32 {
-    let weight = corners.weight;
-    let x00 = corner_value(corners.x00, channel, component, categorical);
-    let x10 = corner_value(corners.x10, channel, component, categorical);
-    let x01 = corner_value(corners.x01, channel, component, categorical);
-    let x11 = corner_value(corners.x11, channel, component, categorical);
-    let y00 = corner_value(corners.y00, channel, component, categorical);
-    let y10 = corner_value(corners.y10, channel, component, categorical);
-    let y01 = corner_value(corners.y01, channel, component, categorical);
-    let y11 = corner_value(corners.y11, channel, component, categorical);
-    return mix(
-        mix(
-            mix(x00, x10, weight.x),
-            mix(x01, x11, weight.x),
-            weight.y,
-        ),
-        mix(
-            mix(y00, y10, weight.x),
-            mix(y01, y11, weight.x),
-            weight.y,
-        ),
-        weight.z,
+fn component_field(c: Corners, i: u32) -> Field {
+    return Field(
+        vec4<f32>(c.x00[i], c.x10[i], c.x01[i], c.x11[i]),
+        vec4<f32>(c.y00[i], c.y10[i], c.y01[i], c.y11[i]),
+        c.weight,
     );
 }
 
-fn corners_normal(
-    corners: Corners,
-    channel: u32,
-    component: u32,
-    categorical: bool,
-    scale: vec3<f32>,
-) -> vec3<f32> {
-    let weight = corners.weight;
-    let x00 = corner_value(corners.x00, channel, component, categorical);
-    let x10 = corner_value(corners.x10, channel, component, categorical);
-    let x01 = corner_value(corners.x01, channel, component, categorical);
-    let x11 = corner_value(corners.x11, channel, component, categorical);
-    let y00 = corner_value(corners.y00, channel, component, categorical);
-    let y10 = corner_value(corners.y10, channel, component, categorical);
-    let y01 = corner_value(corners.y01, channel, component, categorical);
-    let y11 = corner_value(corners.y11, channel, component, categorical);
-    let along = mix(
-        mix(x10 - x00, x11 - x01, weight.y),
-        mix(y10 - y00, y11 - y01, weight.y),
-        weight.z,
-    );
-    let across = mix(
-        mix(x01 - x00, x11 - x10, weight.x),
-        mix(y01 - y00, y11 - y10, weight.x),
-        weight.z,
-    );
-    let through = mix(
-        mix(y00 - x00, y10 - x10, weight.x),
-        mix(y01 - x01, y11 - x11, weight.x),
-        weight.y,
-    );
+fn presence_plane(channel: u32, v: vec4<f32>) -> vec4<f32> {
+    let row = channels[channel];
+    let label = round(v * row.value_span + vec4<f32>(row.value_min));
+    return select(vec4<f32>(0.0), vec4<f32>(1.0), label > vec4<f32>(0.0));
+}
+
+fn presence(channel: u32, field: Field) -> Field {
+    return Field(presence_plane(channel, field.front), presence_plane(channel, field.back), field.weight);
+}
+
+fn interpolate(plane: vec4<f32>, weight: vec2<f32>) -> f32 {
+    let rows = mix(plane.xz, plane.yw, weight.x);
+    return mix(rows.x, rows.y, weight.y);
+}
+
+fn coverage(field: Field) -> f32 {
+    let w = field.weight;
+    return mix(interpolate(field.front, w.xy), interpolate(field.back, w.xy), w.z);
+}
+
+fn strongest(values: vec4<f32>, weights: vec4<f32>) -> vec2<f32> {
+    let best = max(max(weights.x, weights.y), max(weights.z, weights.w));
+    let left = select(values.y, values.x, weights.x == best);
+    let right = select(values.w, values.z, weights.z == best);
+    return vec2<f32>(select(right, left, max(weights.x, weights.y) == best), best);
+}
+
+fn winning_label(values: Field, mask: Field) -> f32 {
+    let w = values.weight;
+    let xy = vec4<f32>(1.0 - w.x, w.x, 1.0 - w.x, w.x) * vec4<f32>(1.0 - w.y, 1.0 - w.y, w.y, w.y);
+    let front = strongest(values.front, xy * (1.0 - w.z) * mask.front);
+    let back = strongest(values.back, xy * w.z * mask.back);
+    let winner = select(front, back, back.y > front.y);
+    return select(-1.0, winner.x, winner.y > 0.0);
+}
+
+fn field_normal(field: Field, scale: vec3<f32>) -> vec3<f32> {
+    let w = field.weight;
+    let p = field.front;
+    let q = field.back;
+    let along = mix(mix(p.y - p.x, p.w - p.z, w.y), mix(q.y - q.x, q.w - q.z, w.y), w.z);
+    let across = mix(mix(p.z - p.x, p.w - p.y, w.x), mix(q.z - q.x, q.w - q.y, w.x), w.z);
+    let through = interpolate(q - p, w.xy);
     return volume_gradient(vec3<f32>(along, across, through) * scale);
 }
 
@@ -171,7 +164,7 @@ fn walk_blend(walk: Walk, pack: u32, voxel: vec3<f32>) -> vec4<f32> {
 fn field_at(walk: Walk, pack: u32, channel: u32, component: u32, voxel: vec3<f32>) -> f32 {
     if (channel_categorical(channel)) {
         let corners = spot_corners(pack, walk.spot, voxel);
-        return label_field(corners_value(corners, channel, component, true));
+        return label_field(coverage(presence(channel, component_field(corners, component))));
     }
     return scalar_field(channel, walk_blend(walk, pack, voxel)[component]);
 }
@@ -207,21 +200,22 @@ fn project_label(
     channel: u32,
     component: u32,
     corners: Corners,
-    position: vec3<f32>,
     advance: f32,
 ) -> bool {
-    let coverage = corners_value(corners, channel, component, true);
-    if (coverage <= 0.0) {
+    let values = component_field(corners, component);
+    let mask = presence(channel, values);
+    let amount = coverage(mask);
+    if (amount <= 0.0) {
         return false;
     }
-    let label = corners_label(corners, channel, component);
+    let label = winning_label(values, mask);
     if (label < 0.0) {
         return false;
     }
     let held = lane_state[channel];
     let mode = channel_projection(channel);
     if (mode == PROJECTION_MAXIMUM) {
-        let weighted = coverage * label_alpha(channel, label);
+        let weighted = amount * label_alpha(channel, label);
         if (weighted <= held.a) {
             return false;
         }
@@ -232,7 +226,7 @@ fn project_label(
         return true;
     }
     if (mode == PROJECTION_BLEND) {
-        let alpha = project_step_alpha(channel, label, advance) * coverage;
+        let alpha = project_step_alpha(channel, label, advance) * amount;
         if (alpha <= 0.0) {
             return false;
         }
@@ -254,19 +248,21 @@ fn surface_label(
     cursor: f32,
     stride: f32,
     begin: f32,
-    coverage: f32,
+    amount: f32,
 ) -> f32 {
     let held = lane_state[channel];
-    if (held.a > 0.0 || coverage < LABEL_ISOVALUE) {
+    if (held.a > 0.0 || amount < LABEL_ISOVALUE) {
         return -1.0;
     }
     let hit = surface_hit(walk, pack, channel, component, cursor, stride, begin);
     let voxel = voxel_at(walk.ray, hit);
     let corners = spot_corners(pack, walk.spot, voxel);
-    if (corners_value(corners, channel, component, true) < LABEL_ISOVALUE) {
+    let values = component_field(corners, component);
+    let mask = presence(channel, values);
+    if (coverage(mask) < LABEL_ISOVALUE) {
         return -1.0;
     }
-    let label = corners_label(corners, channel, component);
+    let label = winning_label(values, mask);
     if (label < 0.0) {
         return -1.0;
     }
@@ -275,7 +271,7 @@ fn surface_label(
         return -1.0;
     }
     let position = origin + direction * hit;
-    let gradient = corners_normal(corners, channel, component, true, walk.spot.scale);
+    let gradient = field_normal(mask, walk.spot.scale);
     lane_state[channel] = shaded_lane(
         project_colour(channel, label),
         alpha,
@@ -295,10 +291,7 @@ fn surface_label(
 fn project_scalar(
     march: ptr<function, March>,
     channel: u32,
-    component: u32,
-    corners: Corners,
     value: f32,
-    position: vec3<f32>,
     advance: f32,
 ) -> bool {
     let held = lane_state[channel];
@@ -328,10 +321,6 @@ fn project_scalar(
     return false;
 }
 
-fn walk_normal(walk: Walk, pack: u32, channel: u32, component: u32, voxel: vec3<f32>) -> vec3<f32> {
-    return corners_normal(spot_corners(pack, walk.spot, voxel), channel, component, false, walk.spot.scale);
-}
-
 fn surface_scalar(
     channel: u32,
     component: u32,
@@ -350,7 +339,8 @@ fn surface_scalar(
     }
     let hit = surface_hit(walk, pack, channel, component, cursor, stride, begin);
     let voxel = voxel_at(walk.ray, hit);
-    let refined = walk_blend(walk, pack, voxel)[component];
+    let corners = spot_corners(pack, walk.spot, voxel);
+    let refined = corners_blend(corners)[component];
     if (channel_empty(channel, refined)) {
         return -1.0;
     }
@@ -359,7 +349,7 @@ fn surface_scalar(
         return -1.0;
     }
     let position = origin + direction * hit;
-    let gradient = walk_normal(walk, pack, channel, component, voxel);
+    let gradient = field_normal(component_field(corners, component), walk.spot.scale);
     let spread = noise_spread(channel, walk.spot.scale, gradient);
     lane_state[channel] = shaded_lane(
         project_colour(channel, refined),
@@ -381,22 +371,17 @@ fn march_step_at(
     walk: Walk,
     cursor: f32,
     stride: f32,
-    edge: ptr<function, f32>,
+    advance: f32,
     begin: f32,
 ) {
     let voxel = walk_voxel(walk, cursor);
-    let advance = max(min(cursor + 0.5 * stride, 1.0e20) - (*edge), 1.0e-6);
-    (*edge) = (*edge) + advance;
-    let position = origin + direction * cursor;
     var grew = false;
     var nearest = walk.exit;
-    for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
-        if (!pack_active(pack)) {
-            continue;
-        }
-        let values = walk_blend(walk, pack, voxel);
+    for (var packs = frame.packs.y; packs != 0u; packs &= packs - 1u) {
+        let pack = firstTrailingBit(packs);
         let corners = spot_corners(pack, walk.spot, voxel);
-        for (var component = 0u; component < PACK; component += 1u) {
+        let values = corners_blend(corners);
+        for (var component = 0u; component < min(PACK, MARCH_LANES); component += 1u) {
             let channel = pack_channel(pack, component);
             if (channel == CHANNEL_NONE || !channel_active(channel)) {
                 continue;
@@ -416,7 +401,7 @@ fn march_step_at(
                         cursor,
                         stride,
                         begin,
-                        corners_value(corners, channel, component, true),
+                        coverage(presence(channel, component_field(corners, component))),
                     );
                 } else {
                     hit = surface_scalar(
@@ -435,17 +420,9 @@ fn march_step_at(
                 grown = hit >= 0.0;
                 nearest = min(nearest, select(walk.exit, hit, hit >= 0.0));
             } else if (channel_categorical(channel)) {
-                grown = project_label(march, channel, component, corners, position, advance);
+                grown = project_label(march, channel, component, corners, advance);
             } else {
-                grown = project_scalar(
-                    march,
-                    channel,
-                    component,
-                    corners,
-                    values[component],
-                    position,
-                    advance,
-                );
+                grown = project_scalar(march, channel, values[component], advance);
             }
             grew = grown || grew;
         }
@@ -468,52 +445,48 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var walk = walk_open(ray, resolution.direction, begin, finish);
     var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
     var edge = begin;
-    var held = 0xffffffffu;
-    var occupied = true;
     var iterations = 0u;
+    let indexed = frame.packs.z != 0u;
     loop {
-        if (iterations >= frame.march_bound.x) {
-            break;
-        }
-        iterations += 1u;
-        if (cursor >= finish || !inside_volume(walk_voxel(walk, cursor))) {
+        if (iterations >= frame.march_bound.x || cursor >= finish || !inside_volume(walk_voxel(walk, cursor))) {
             break;
         }
         if (cursor >= walk.exit) {
             walk = walk_open(ray, resolution.direction, cursor, finish);
-            held = 0xffffffffu;
-            occupied = true;
-            continue;
+            iterations += 1u;
         }
         if (walk.spot.kind != SPOT_DATA || !occupied_brick(walk.spot)) {
             cursor = walk.exit;
+            iterations += 1u;
             continue;
         }
-        let voxel = walk_voxel(walk, cursor);
-        let local = spot_local(walk.spot, voxel);
-        let cell = cell_index(cell_coord(local));
-        if (cell != held) {
-            held = cell;
-            occupied = occupied_cell(walk.spot, cell);
-        }
-        if (!occupied) {
-            let span = cell_span(walk.spot, voxel, walk.ray.rate);
-            cursor = cursor + min(max(span, walk.stride), walk.exit - cursor);
-            continue;
-        }
-        march_step_at(
-            &march,
-            resolution.origin,
-            resolution.direction,
-            walk,
-            cursor,
-            walk.stride,
-            &edge,
-            begin,
-        );
-        cursor = cursor + walk.stride;
-        if (lanes_shaded()) {
-            break;
+        var held = 0xffffffffu;
+        var occupied = true;
+        while (cursor < walk.exit && iterations < frame.march_bound.x) {
+            iterations += 1u;
+            let voxel = walk_voxel(walk, cursor);
+            if (!inside_volume(voxel)) {
+                return march;
+            }
+            let cell = cell_index(cell_coord(spot_local(walk.spot, voxel)));
+            if (cell != held) {
+                held = cell;
+                occupied = occupied_cell(walk.spot, cell);
+            }
+            if (!occupied && !indexed) {
+                let span = cell_span(walk.spot, voxel, walk.ray.rate);
+                cursor += min(max(span, walk.stride), walk.exit - cursor);
+                continue;
+            }
+            let advance = max(min(cursor + 0.5 * walk.stride, 1.0e20) - edge, 1.0e-6);
+            edge += advance;
+            if (occupied) {
+                march_step_at(&march, resolution.origin, resolution.direction, walk, cursor, walk.stride, advance, begin);
+                if (lanes_shaded()) {
+                    return march;
+                }
+            }
+            cursor += walk.stride;
         }
     }
     return march;

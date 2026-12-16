@@ -12,7 +12,7 @@ use crate::Error;
 use crate::align;
 use crate::read::Read;
 use crate::reader::{Format, Reader};
-use crate::slice::{PlaneReuse, Store, Vault, default_root, mix, stamp};
+use crate::slice::{PlaneReuse, Vault, default_root, mix, stamp};
 use crate::{Series, Source};
 
 const RESOLVED_LIMIT: usize = 8;
@@ -71,17 +71,19 @@ impl Image {
         );
         let spares = weak.map_or_else(anonymous, |_| 0);
         let cell = Arc::new(crate::identity::IdentityCell::new(weak, spares));
-        let store = match (weak, cache.as_deref()) {
-            (Some(_), Some(root)) => Some(Store::open(root)?),
-            _ => None,
-        };
+        let vault = Vault::new(
+            reader,
+            Arc::clone(&cell),
+            weak.and(cache.as_deref()),
+            &pyramid,
+        )?;
         Ok(Self {
             pyramid,
             series,
             selected: source.series(),
             warps,
-            identity: Arc::clone(&cell),
-            vault: Vault::new(reader, cell, store),
+            identity: cell,
+            vault,
         })
     }
 
@@ -242,13 +244,23 @@ impl Image {
         coord: BrickCoord,
         warps: &Warps,
     ) -> Result<Option<NoData>, Error> {
-        if level >= self.pyramid.stored()
+        if level >= self.pyramid.level_count()
             || !warps.identity()
             || !self.warps.get(time as usize).is_some_and(Warp::identity)
         {
             return Ok(None);
         }
-        let Some(fill) = self.vault.reader().empty(time, level, coord)? else {
+        let fill = if let Some(mask) = self.vault.mask(level) {
+            let index = BrickGrid::new(self.pyramid.level(level).extent()).index(coord);
+            if mask[index / 64] & (1 << (index % 64)) == 0 {
+                return Ok(None);
+            }
+            self.pyramid.channels()[0].fill()
+        } else if level < self.pyramid.stored()
+            && let Some(fill) = self.vault.reader().empty(time, level, coord)?
+        {
+            fill
+        } else {
             return Ok(None);
         };
         let uniform = self

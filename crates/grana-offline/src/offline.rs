@@ -170,7 +170,11 @@ impl Offline {
         };
         let mut detail = needed.detail;
         let mut levels = needed.levels.clone();
-        let mut hollow = Vec::new();
+        let mut hollow = grana_render::BrickMask::default();
+        if demand.volume() && pyramid.frame_count() == 1 && scene.drift_warps(0).identity() {
+            hollow = grana_render::BrickMask::load(&pyramid, 0, |level| bricks.hollow(level, 0));
+            detail = detail.with_bricks(detail.bricks().min(hollow.capacity(&pyramid)));
+        }
         let mut bricks_held = probe::Cache::empty();
         if room < detail.bricks() {
             let started = std::time::Instant::now();
@@ -192,11 +196,7 @@ impl Offline {
                     "scan room={room} wanted={} bricks={} hollow={} took={:.1}ms",
                     detail.bricks(),
                     scanned.detail.bricks(),
-                    scanned
-                        .hollow
-                        .iter()
-                        .map(|(_, _, v)| v.len())
-                        .sum::<usize>(),
+                    scanned.hollow.count(),
                     started.elapsed().as_secs_f64() * 1.0e3
                 );
             }

@@ -442,6 +442,8 @@ fn channel_data(
     coverage: Coverage,
 ) -> ChannelTable {
     let mut channels = 0u32;
+    let mut categorical_mask = 0u32;
+    let mut shading_mask = 0u32;
     let mut label_base = 0u32;
     let rows = rows
         .iter()
@@ -469,6 +471,12 @@ fn channel_data(
             let opacity = if row.visible { row.opacity } else { 0.0 };
             if opacity > 0.0 {
                 channels |= 1 << index;
+                if row.labels.is_some() {
+                    categorical_mask |= 1 << index;
+                }
+                if row.projection == grana_volume::Projection::Shading {
+                    shading_mask |= 1 << index;
+                }
             }
             let noise = info.statistics().noise();
             let (zone_start, zone_end) = palettes[index]
@@ -511,7 +519,7 @@ fn channel_data(
     }
     ChannelTable {
         rows,
-        packs: [channels, packs, 0, 0],
+        packs: [channels, packs, categorical_mask, shading_mask],
         pack_channels,
     }
 }

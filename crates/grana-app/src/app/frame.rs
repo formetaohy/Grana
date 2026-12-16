@@ -120,21 +120,15 @@ impl App {
         let (Some(surface), Some(engine)) = (surface.as_ref(), engine.as_mut()) else {
             return Ok(());
         };
-        let pyramid = session.scene().map(|scene| scene.dataset.pyramid().clone());
-        let Some(pyramid) = pyramid else {
+        let Some(scene) = session.scene() else {
             return Ok(());
         };
-        if replaced || !engine.holds(&pyramid) {
-            let demand = session
-                .scene()
-                .map_or_else(grana_render::Demand::full, grana_engine::demand);
+        let pyramid = scene.dataset.pyramid();
+        if replaced || !engine.holds(pyramid) {
             let budget = surface.budget_capped(self.preference.budget);
-            engine.set_dataset(surface.device(), &pyramid, budget, size, demand)?;
-            if let Some(image) = session.image() {
-                engine.attach_hollow(image);
-            }
+            engine.set_dataset(surface.device(), scene, session.image(), budget, size)?;
         } else {
-            engine.invalidate(&pyramid);
+            engine.invalidate(pyramid);
         }
         Ok(())
     }

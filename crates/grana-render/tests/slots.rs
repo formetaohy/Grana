@@ -6,7 +6,9 @@ use grana_display::Camera;
 use grana_engine::{Cache, Lens};
 use grana_gpu::Headless;
 use grana_image::{Image, Source};
-use grana_render::{Delivery, Frame, FrameInfo, FrameParts, Renderer, SlotId};
+use grana_render::{
+    BrickMask, Delivery, Frame, FrameBudget, FrameInfo, FrameParts, Renderer, SlotId,
+};
 use grana_scene::{Dataset, Scene};
 use grana_volume::{PackedBrick, RequestSet};
 use grana_warp::Warps;
@@ -17,6 +19,10 @@ use wgpu::{
 
 const SIZE: [u32; 2] = [256, 256];
 const TIMEOUT: Duration = Duration::from_secs(120);
+
+fn full(size: [u32; 2]) -> FrameBudget {
+    FrameBudget::new(size, grana_render::Demand::full())
+}
 
 struct Stage {
     image: Image,
@@ -277,7 +283,7 @@ fn two_slots_coexist_and_present_independently() {
     let solo = {
         let mut renderer = renderer(&headless);
         renderer
-            .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+            .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
             .expect("the solo renderer holds the fixture dataset");
         let mut cache = Cache::new();
         {
@@ -290,7 +296,7 @@ fn two_slots_coexist_and_present_independently() {
     let second = SlotId::new(1);
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the two-slot renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
@@ -388,7 +394,7 @@ fn dropped_slot_releases_and_primary_survives() {
 
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
@@ -451,7 +457,7 @@ fn unknown_slot_has_no_present_or_pick_state() {
     let budget = headless.ledger().total();
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let unknown = SlotId::new(7);
     assert!(!renderer.pick_pending(unknown));
@@ -494,7 +500,7 @@ fn declared_slots_are_charged_in_fit() {
     let undeclared = {
         let mut renderer = renderer(&headless);
         renderer
-            .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+            .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
             .expect("the renderer holds the fixture dataset");
         let mut cache = Cache::new();
         {
@@ -508,7 +514,7 @@ fn declared_slots_are_charged_in_fit() {
     let mut renderer = renderer(&headless);
     renderer.declare_slot(second);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
@@ -547,7 +553,7 @@ fn residency_unions_slot_plans() {
 
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
@@ -612,7 +618,7 @@ fn slots_stream_independent_times() {
 
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     let first_info = {
@@ -694,7 +700,7 @@ fn duplicate_scoped_keys_share_one_slot() {
 
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
@@ -781,7 +787,7 @@ fn time_scrubbing_never_wedges_under_pressure() {
     let budget = pyramid.brick_bytes() * 96 + (64 << 20);
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset under a tight budget");
     let mut cache = Cache::new();
     let frames = pyramid.frame_count().min(4);
@@ -826,7 +832,7 @@ fn composite_restyle_restarts_accumulation() {
     let object = stage.scene.add_object(grana_scene::ObjectKind::Spots, 0);
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     let converged = {
@@ -935,7 +941,7 @@ fn frame_completes_and_recovers() {
     let (_texture, view) = draw_texture(device, SIZE);
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     let settled = {
@@ -998,7 +1004,7 @@ fn wide_march_bands_time_and_reproduce() {
     let (_texture, view) = draw_texture(device, wide);
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, wide, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(wide), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     renderer.set_profiling(true);
     let timed = renderer.profiling();
@@ -1082,7 +1088,7 @@ fn rejected_negotiations_leave_the_renderer_intact() {
     let (_texture, view) = draw_texture(device, SIZE);
     let mut renderer = renderer(&headless);
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
         .expect("the renderer holds the fixture dataset");
     let mut cache = Cache::new();
     {
@@ -1093,7 +1099,7 @@ fn rejected_negotiations_leave_the_renderer_intact() {
     let before = renderer.statistics();
     assert!(
         renderer
-            .set_dataset(device, &pyramid, 1, SIZE, grana_render::Demand::full())
+            .set_dataset(device, &pyramid, 1, full(SIZE), BrickMask::default())
             .is_err(),
         "a dataset wider than its budget is rejected"
     );
@@ -1138,15 +1144,15 @@ fn hollow_seed_extends_incrementally() {
     let pyramid = stage.image.pyramid().clone();
     let budget = headless.ledger().total();
     let mut renderer = renderer(&headless);
+    let mask = |word| BrickMask::load(&pyramid, 0, |level| (level == 0).then(|| vec![word]));
     renderer
-        .set_dataset(device, &pyramid, budget, SIZE, grana_render::Demand::full())
+        .set_dataset(device, &pyramid, budget, full(SIZE), mask(1))
         .expect("the renderer holds the fixture dataset");
     let grid = grana_volume::BrickGrid::new(pyramid.level(0).extent());
     assert!(grid.count() >= 2, "the fixture spreads over several bricks");
-    renderer.seed_hollow(vec![(0, 0, vec![0])]);
     assert!(renderer.hollow_holds_time(0));
     let digest = renderer.hollow_digest();
-    renderer.extend_hollow(0, 0, &[1]);
+    renderer.seed_hollow(mask(2));
     let words = renderer.hollow_words();
     let held = words
         .iter()
@@ -1155,6 +1161,10 @@ fn hollow_seed_extends_incrementally() {
     assert_eq!(held.2[0] & 0b11, 0b11, "both hollow bricks are seeded");
     assert_ne!(renderer.hollow_digest(), digest);
     assert!(renderer.hollow_known() >= 2);
+    renderer
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
+        .unwrap();
+    assert!(!renderer.hollow_holds_time(0));
 }
 
 #[test]
@@ -1189,7 +1199,13 @@ fn prefetch_counts_issued_and_hits() {
     demand.set_volume(true);
     demand.set_temporal(true);
     renderer
-        .set_dataset(device, &pyramid, budget, size, demand)
+        .set_dataset(
+            device,
+            &pyramid,
+            budget,
+            FrameBudget::new(size, demand),
+            BrickMask::default(),
+        )
         .expect("the renderer holds the time series in a compact residency");
     let mut cache = Cache::new();
     let mut packed = Vec::new();

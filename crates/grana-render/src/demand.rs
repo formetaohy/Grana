@@ -10,7 +10,6 @@ pub(crate) struct MeasuredBrick {
     pub(crate) low: f32,
     pub(crate) high: f32,
     pub(crate) middle: Vec3,
-    pub(crate) hollow: bool,
 }
 
 pub(crate) struct ViewMeasure<'a> {
@@ -21,7 +20,7 @@ pub(crate) struct ViewMeasure<'a> {
     pub(crate) height: f32,
     pub(crate) target: usize,
     pub(crate) last: usize,
-    pub(crate) hollow: &'a (dyn Fn(usize, usize) -> bool + 'a),
+    pub(crate) residency: Option<(&'a crate::book::Book, u32)>,
 }
 
 pub(crate) fn measure(view: &ViewMeasure<'_>) -> Vec<Vec<MeasuredBrick>> {
@@ -33,7 +32,7 @@ pub(crate) fn measure(view: &ViewMeasure<'_>) -> Vec<Vec<MeasuredBrick>> {
         height,
         target,
         last,
-        hollow,
+        residency,
     } = *view;
     let meter = LodMeter::new(pyramid);
     let radius = 0.5 * Vec3::from(pyramid.level(0).world_extent()).length();
@@ -45,6 +44,13 @@ pub(crate) fn measure(view: &ViewMeasure<'_>) -> Vec<Vec<MeasuredBrick>> {
         let source = pyramid.level(level);
         let grid = BrickGrid::new(source.extent());
         frustum.gather_into(source, &mut indices);
+        if let Some((book, time)) = residency {
+            let mask = book.hollow_mask(time, level);
+            indices.retain(|&index| {
+                mask.get(index as usize / 64)
+                    .is_none_or(|word| word & (1 << (index % 64)) == 0)
+            });
+        }
         let mut bricks = Vec::with_capacity(indices.len());
         for &index in &indices {
             let (low, high) = planner::brick_bounds(&source, grid, index as usize);
@@ -55,7 +61,6 @@ pub(crate) fn measure(view: &ViewMeasure<'_>) -> Vec<Vec<MeasuredBrick>> {
                 low: union_low,
                 high: union_high,
                 middle,
-                hollow: hollow(level, index as usize),
             });
         }
         levels.push(bricks);
@@ -125,7 +130,7 @@ pub(crate) fn sized(
         height,
         target,
         last,
-        hollow: &|_, _| false,
+        residency: None,
     });
     let mut capacity = 1usize;
     let mut pin = last;

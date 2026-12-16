@@ -12,6 +12,7 @@ mod frame;
 mod image;
 mod label;
 mod layout;
+mod mask;
 mod mesh;
 mod noise;
 mod occupancy;
@@ -47,6 +48,7 @@ pub use image::{
     target as picture_target,
 };
 pub use label::{LABEL_LIMIT, Label, Labels, label_span};
+pub use mask::BrickMask;
 pub use mesh::SurfaceInfo;
 pub use pick::PickId;
 pub use profile::{Phase, Profile};

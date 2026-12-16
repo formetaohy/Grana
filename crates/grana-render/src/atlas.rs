@@ -9,7 +9,7 @@ use grana_volume::CHANNEL_LIMIT;
 use grana_volume::PADDED_SIDE;
 use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, PackLayout};
 
-pub(crate) use crate::book::{Journaled, Resident, ResidentBrick, Standing};
+pub(crate) use crate::book::{Journaled, ResidentBrick, Standing};
 
 use crate::book::Book;
 

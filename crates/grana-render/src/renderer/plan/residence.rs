@@ -106,58 +106,6 @@ fn window_for(pyramid: &Pyramid, target: usize, budget: usize) -> Window {
 
 use crate::demand::MeasuredBrick;
 
-fn measure_into<'a>(
-    scratch: &mut Vec<Vec<MeasuredBrick>>,
-    measure: crate::demand::ViewMeasure<'a>,
-) {
-    let target = measure.target;
-    let last = measure.last;
-    while scratch.len() < last + 1 {
-        scratch.push(Vec::new());
-    }
-    let measured = crate::demand::measure(&measure);
-    for (offset, bricks) in measured.into_iter().enumerate() {
-        scratch[target + offset] = bricks;
-    }
-}
-
-fn hollow_propagated(
-    grids: &[BrickGrid],
-    own: &dyn Fn(usize, usize) -> bool,
-    level: usize,
-    index: usize,
-) -> bool {
-    if own(level, index) {
-        return true;
-    }
-    let Some(fine) = level.checked_sub(1).map(|below| grids[below]) else {
-        return false;
-    };
-    if level >= grids.len() {
-        return false;
-    }
-    let coord = grids[level].coord(index);
-    let counts = fine.counts();
-    for dz in 0..2 {
-        for dy in 0..2 {
-            for dx in 0..2 {
-                let child = grana_volume::BrickCoord::new(
-                    coord.x() * 2 + dx,
-                    coord.y() * 2 + dy,
-                    coord.z() * 2 + dz,
-                );
-                if child.x() >= counts[0] || child.y() >= counts[1] || child.z() >= counts[2] {
-                    continue;
-                }
-                if !own(level - 1, fine.index(child)) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Fitted {
     level: usize,
@@ -177,9 +125,6 @@ fn fitted_from(
     for level in target..=last {
         let level_f = level as f32;
         for brick in &measured[level - target] {
-            if brick.hollow {
-                continue;
-            }
             let admitted = (brick.low - margin <= level_f) || (brick.low - margin > last as f32);
             if !admitted {
                 continue;
@@ -224,7 +169,6 @@ pub(crate) struct Adapt<'a> {
 
 pub(crate) struct Outlook {
     pub(crate) window: Window,
-    pub(crate) arrived: bool,
     pub(crate) settled: bool,
     pub(crate) awaiting: bool,
     pub(crate) truncated: bool,
@@ -354,7 +298,6 @@ impl SlotPlan {
 
 pub(crate) struct Residence {
     grids: Vec<BrickGrid>,
-    measured: Vec<Vec<MeasuredBrick>>,
     failed: HashSet<BrickRequest>,
     epoch: u64,
     content: u32,
@@ -395,7 +338,6 @@ impl Residence {
     pub(crate) fn new() -> Self {
         Self {
             grids: Vec::new(),
-            measured: Vec::new(),
             failed: HashSet::new(),
             epoch: 0,
             content: 0,
@@ -530,6 +472,7 @@ impl Residence {
 
     pub(crate) fn bump(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.epoch = self.epoch.wrapping_add(1);
     }
 
     pub(crate) fn begin_export(&mut self) {
@@ -725,16 +668,7 @@ impl Residence {
                 .expect("the measured scratch covers the window");
             let mut keyed = Vec::with_capacity(bricks.len());
             for brick in bricks {
-                if brick.hollow
-                    || atlas.is_hollow(time, level, brick.index as usize)
-                    || !crate::demand::admitted(
-                        brick,
-                        level,
-                        window.target,
-                        window.last,
-                        window.pin,
-                    )
-                {
+                if !crate::demand::admitted(brick, level, window.target, window.last, window.pin) {
                     continue;
                 }
                 let distance = (brick.middle - eye).length();
@@ -1025,74 +959,62 @@ impl Residence {
                 quantum,
             },
         );
-        let changed = self.key != Some(input) || self.time != Some(time) || refit;
+        let changed = !self.planned || self.key != Some(input) || self.time != Some(time) || refit;
         let capacity = atlas.slots().min(budget);
-        let mut scratch = std::mem::take(&mut self.measured);
-        let mut fitted = self.fitted.unwrap_or(Fitted {
-            level: hint,
-            fits: true,
-        });
-        let window = if changed || scratch.len() <= last {
-            measure_into(
-                &mut scratch,
-                crate::demand::ViewMeasure {
-                    pyramid,
-                    camera,
-                    region,
-                    aspect: view.aspect,
-                    height,
-                    target: hint,
-                    last,
-                    hollow: &|level, index| {
-                        hollow_propagated(
-                            &self.grids,
-                            &|held, brick| atlas.is_hollow(time, held, brick),
-                            level,
-                            index,
-                        )
-                    },
-                },
-            );
-            fitted = fitted_from(&scratch[hint..=last], hint, last, capacity);
+        let (window, fits) = if !volume {
+            self.planned = false;
+            (window_for(pyramid, hint, capacity), true)
+        } else if changed {
+            let measured = crate::demand::measure(&crate::demand::ViewMeasure {
+                pyramid,
+                camera,
+                region,
+                aspect: view.aspect,
+                height,
+                target: hint,
+                last,
+                residency: Some((atlas, time)),
+            });
+            let fitted = fitted_from(&measured, hint, last, capacity);
             self.fitted = Some(fitted);
             self.hollow_fitted = hollow_digest;
             if std::env::var_os("GRANA_TRACE").is_some() {
-                let measured = scratch[hint..=last]
-                    .iter()
-                    .map(|level| level.len())
-                    .collect::<Vec<_>>();
+                let measured = measured.iter().map(|level| level.len()).collect::<Vec<_>>();
                 eprintln!(
                     "fit hint {hint} wanted {wanted} measured {measured:?} capacity {capacity} fitted {} fits {}",
                     fitted.level, fitted.fits,
                 );
             }
-            window_for(pyramid, fitted.level, capacity)
-        } else {
-            self.window
-                .unwrap_or_else(|| window_for(pyramid, hint, capacity))
-        };
-        if !volume {
-            self.planned = false;
-        } else if changed || !self.planned {
+            let window = window_for(pyramid, fitted.level, capacity);
             self.key = Some(input);
             self.time = Some(time);
             self.window = Some(window);
             self.planned = true;
             self.paced.restart();
-            self.gather(&adapt, window, (&scratch[hint..=last], hint));
-        } else if self.window != Some(window) {
-            self.window = Some(window);
-            self.gather(&adapt, window, (&scratch[hint..=last], hint));
-        }
-        self.measured = scratch;
+            self.gather(&adapt, window, (&measured, hint));
+            (window, fitted.fits)
+        } else {
+            (
+                self.window.expect("a planned view has a window"),
+                self.fitted.expect("a planned view has a fit").fits,
+            )
+        };
         let settled = !volume || self.complete();
         let absent = self.absent;
         let starved = volume && self.paced.observe(absent);
-        let truncated = window.target > wanted || !fitted.fits;
+        let truncated = window.target > wanted || !fits;
         let shown = !volume || self.shown.is_none_or(|held| held == time);
         let ready = settled || truncated || (starved && !awaits) || (!awaits && shown);
         let awaiting = volume && !settled && !starved && shown;
-        let info = self.view(window);
+        let info = if volume {
+            self.view(window)
+        } else {
+            ViewInfo {
+                level: window.target,
+                capacity: window.capacity,
+                ..ViewInfo::default()
+            }
+        };
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
                 "adapt t{time} settled {settled} starved {starved} trunc {truncated} shown {shown} ready {ready} absent {} visible {} {window:?}",
@@ -1101,7 +1023,6 @@ impl Residence {
         }
         Outlook {
             window,
-            arrived: settled || starved || truncated,
             settled,
             awaiting,
             truncated,
@@ -1339,8 +1260,9 @@ impl Residence {
                 requests.volume.push(request);
             }
         }
-        let mut wanted =
-            Vec::with_capacity(capacity + self.refreshes.len() + self.prefetched.len());
+        let mut wanted = Vec::with_capacity(
+            self.plan.len().min(capacity) + self.refreshes.len() + self.prefetched.len(),
+        );
         wanted.extend(self.refreshes.iter().copied());
         wanted.extend(self.plan.iter().take(capacity).copied());
         let spare = atlas.slots() - atlas.occupied();
@@ -1426,19 +1348,6 @@ mod tests {
                 low: level as f32,
                 high: level as f32,
                 middle: glam::Vec3::ZERO,
-                hollow: false,
-            })
-            .collect()
-    }
-
-    fn hollow_bricks(level: usize, present: usize, count: usize) -> Vec<MeasuredBrick> {
-        (0..count)
-            .map(|index| MeasuredBrick {
-                index: index as u32,
-                low: level as f32,
-                high: level as f32,
-                middle: glam::Vec3::ZERO,
-                hollow: index >= present,
             })
             .collect()
     }
@@ -1452,53 +1361,6 @@ mod tests {
             "the only measured level exceeds the residency and cannot claim to fit"
         );
         assert_eq!(fitted.level, 0);
-    }
-
-    #[test]
-    fn a_brick_whose_children_are_all_hollow_is_hollow() {
-        let grids = [
-            BrickGrid::new(grana_volume::Extent::new(64, 64, 64)),
-            BrickGrid::new(grana_volume::Extent::new(32, 32, 32)),
-        ];
-        assert_eq!(grids[0].count(), 8);
-        assert_eq!(grids[1].count(), 1);
-        let none = |_: usize, _: usize| false;
-        assert!(
-            !hollow_propagated(&grids, &none, 1, 0),
-            "a parent with present children is present"
-        );
-        let seven = |level: usize, index: usize| level == 0 && index != 7;
-        assert!(
-            !hollow_propagated(&grids, &seven, 1, 0),
-            "one present child keeps the parent present"
-        );
-        let all = |level: usize, index: usize| level == 0 && index < 8;
-        assert!(
-            hollow_propagated(&grids, &all, 1, 0),
-            "eight hollow children leave the parent hollow"
-        );
-        assert!(
-            !hollow_propagated(&grids, &seven, 0, 7),
-            "the finest level has no children to propagate from"
-        );
-    }
-
-    #[test]
-    fn hollow_bricks_do_not_consume_residency() {
-        let measured = vec![
-            hollow_bricks(0, 8, 64),
-            hollow_bricks(1, 8, 8),
-            hollow_bricks(2, 1, 1),
-        ];
-        let fitted = fitted_from(&measured, 0, 2, 32);
-        assert!(
-            fitted.fits,
-            "eight present bricks at the finest level fit the residency once the hollow rest is free"
-        );
-        assert_eq!(
-            fitted.level, 0,
-            "the finest level is admitted on its present bricks alone"
-        );
     }
 
     #[test]

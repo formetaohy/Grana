@@ -68,6 +68,7 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
                 device,
                 encoder,
                 MarchFrame {
+                    channels: data.march[2] as u32,
                     scene: table.group(),
                     level,
                     atlas,

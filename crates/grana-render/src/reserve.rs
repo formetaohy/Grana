@@ -57,7 +57,7 @@ pub(crate) struct Footprint {
 pub(crate) enum Allocation {
     Display {
         budget: u64,
-        volume: bool,
+        slots: usize,
         surface: u64,
     },
     Export {
@@ -72,11 +72,11 @@ impl Allocation {
         match self {
             Self::Display {
                 budget,
-                volume,
+                slots,
                 surface,
             } if budget > least => Some(Self::Display {
                 budget: (budget / 2).max(least),
-                volume,
+                slots,
                 surface,
             }),
             Self::Export {
@@ -115,7 +115,7 @@ impl Plan {
         match allocation {
             Allocation::Display {
                 budget,
-                volume,
+                slots,
                 surface,
             } => {
                 let (slots, record_limit) = display(
@@ -124,7 +124,7 @@ impl Plan {
                     slot_bytes,
                     labels,
                     max_dimension,
-                    volume,
+                    slots,
                     surface,
                 )?;
                 let charges = dataset(pyramid, slots, record_limit, labels);
@@ -253,7 +253,7 @@ fn display(
     slot_bytes: u64,
     labels: usize,
     max_dimension: u32,
-    volume: bool,
+    wanted: usize,
     surface: u64,
 ) -> Result<(Slots, usize), String> {
     let limit = (budget / RECORD_SHARE / brick::RECORD_BYTES) as usize;
@@ -270,12 +270,12 @@ fn display(
         .saturating_sub(floor(pyramid, labels));
     let affordable = (held / per_slot(pyramid, slot_bytes)).max(1);
     let affordable = usize::try_from(affordable).unwrap_or(usize::MAX);
-    let slots = match volume {
-        true => Slots::covering(brick_count(pyramid), max_dimension)
+    let slots = match wanted {
+        0 => Slots::fitting(MINIMUM_SLOTS as usize, max_dimension),
+        _ => Slots::covering(wanted, max_dimension)
             .ok()
             .filter(|slots| slots.capacity() <= affordable)
             .unwrap_or_else(|| Slots::fitting(affordable, max_dimension)),
-        false => Slots::fitting(MINIMUM_SLOTS as usize, max_dimension),
     };
     Ok((slots, record_limit))
 }
@@ -328,7 +328,7 @@ fn coarsest_count(pyramid: &Pyramid) -> usize {
     BrickGrid::new(pyramid.level(pyramid.level_count() - 1).extent()).count()
 }
 
-fn brick_count(pyramid: &Pyramid) -> usize {
+pub(crate) fn brick_count(pyramid: &Pyramid) -> usize {
     pyramid
         .levels()
         .iter()

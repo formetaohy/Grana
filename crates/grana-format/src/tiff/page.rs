@@ -82,8 +82,15 @@ pub(crate) struct Plane<'a> {
     pub page: usize,
     pub channel: u32,
     pub chunky: bool,
+    pub access: Access,
     pub x: (u32, u32),
     pub y: (u32, u32),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Access {
+    Region,
+    Scan,
 }
 
 impl Page {
@@ -451,13 +458,20 @@ impl Page {
             sample,
             block.index,
         );
-        blocks().load(key, || {
+        let mut decode = || {
             let mut data = self.decode(plane.source, block, raw, codec)?;
             if self.color.inverted() && self.components == 1 {
                 self.invert(&mut data);
             }
             Ok(data)
-        })
+        };
+        match plane.access {
+            Access::Region => blocks().load(key, decode),
+            Access::Scan => match blocks().fetch(&key) {
+                Some(data) => Ok(data),
+                None => decode().map(Arc::new),
+            },
+        }
     }
 
     fn decode(

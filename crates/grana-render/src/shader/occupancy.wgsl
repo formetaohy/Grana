@@ -8,7 +8,10 @@ fn occupancy_pair(slot: u32, channel: u32, word: u32) -> vec2<u32> {
 
 fn channel_empty_range(channel: u32, range: vec2<u32>) -> bool {
     let row = channels[channel];
-    if (row.categorical > 0.5 || row.inverse <= 0.0 || row.opacity <= 0.0) {
+    if (row.categorical > 0.5) {
+        return channel_present(channel, f32(range.y) * OCCUPANCY_UNIT) == 0.0;
+    }
+    if (row.inverse <= 0.0 || row.opacity <= 0.0) {
         return false;
     }
     let width = row.palette_width;
@@ -21,25 +24,14 @@ fn channel_empty_range(channel: u32, range: vec2<u32>) -> bool {
 }
 
 fn spot_empty_range(spot: Spot, word: u32) -> bool {
-    if (spot.kind != SPOT_DATA) {
-        return false;
-    }
-    var empty = true;
-    for (var pack = 0u; pack < PACK_LIMIT; pack += 1u) {
-        let channels_in_pack = frame.pack_channels[pack];
-        for (var component = 0u; component < PACK; component += 1u) {
-            let channel = channels_in_pack[component];
-            let live = pack_active(pack) && channel != CHANNEL_NONE && channel_active(channel);
-            let range = occupancy_pair(
-                spot.tap.slot,
-                select(0u, channel, live),
-                word,
-            );
-            let row_empty = range.x <= range.y && channel_empty_range(select(0u, channel, live), range);
-            empty = empty && (!live || row_empty);
+    for (var mask = frame.packs.x; mask != 0u; mask &= mask - 1u) {
+        let channel = firstTrailingBit(mask);
+        let range = occupancy_pair(spot.tap.slot, channel, word);
+        if (range.x > range.y || !channel_empty_range(channel, range)) {
+            return false;
         }
     }
-    return empty;
+    return true;
 }
 
 fn occupied_brick(spot: Spot) -> bool {

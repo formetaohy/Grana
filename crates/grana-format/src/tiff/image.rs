@@ -14,7 +14,7 @@ use crate::tiff::directory::{self, Directory};
 use crate::tiff::error::Error;
 use crate::tiff::fileset::{File, Fileset};
 use crate::tiff::imagej::ImageJ;
-use crate::tiff::page::{Page, Plane, Scratch, Source as PageSource};
+use crate::tiff::page::{Access, Page, Plane, Scratch, Source as PageSource};
 use crate::tiff::planes::{Dialect, Planes};
 use crate::tiff::store::Store;
 use crate::tiff::tag::{
@@ -91,6 +91,7 @@ struct Slot {
 }
 
 struct Request {
+    access: Access,
     time: u32,
     level: usize,
     channel: u32,
@@ -524,6 +525,29 @@ impl Image {
         Ok(Some(blank))
     }
 
+    pub fn stored_bytes(&self) -> u64 {
+        (0..self.files.count())
+            .map(|index| self.files.file(index).store.length())
+            .sum()
+    }
+
+    pub fn scan_plane(&self, time: u32, channel: u32, z: u32) -> Result<VoxelData, Error> {
+        let extent = self.levels[0].extent;
+        region(
+            &self.files,
+            &self.levels,
+            &Request {
+                access: Access::Scan,
+                time,
+                level: 0,
+                channel,
+                x: 0..extent.x(),
+                y: 0..extent.y(),
+                z: z..z + 1,
+            },
+        )
+    }
+
     pub fn read_region(
         &self,
         time: u32,
@@ -537,6 +561,7 @@ impl Image {
             &self.files,
             &self.levels,
             &Request {
+                access: Access::Region,
                 time,
                 level,
                 channel: u32::try_from(channel).map_err(|_| {
@@ -1290,6 +1315,7 @@ fn region(files: &Fileset, levels: &[LevelPages], request: &Request) -> Result<V
             identity: volume.identity(),
         };
         let plane = Plane {
+            access: request.access,
             layout,
             source: &source,
             level: request.level,
@@ -1324,6 +1350,7 @@ fn sample_range(
             files,
             levels,
             &Request {
+                access: Access::Region,
                 time,
                 level: 0,
                 channel,

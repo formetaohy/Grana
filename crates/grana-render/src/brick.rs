@@ -152,10 +152,9 @@ pub(crate) struct BrickTable {
     pub atlas: [u32; 3],
     level: usize,
     base: u32,
-    content: u32,
+    binding: Option<(u32, u32)>,
     records: Vec<BrickRecord>,
     dirty: Vec<Range<usize>>,
-    residents: Vec<crate::atlas::Resident>,
     revision: u64,
 }
 
@@ -186,10 +185,9 @@ impl BrickTable {
             atlas,
             level,
             base,
-            content: u32::MAX,
+            binding: None,
             records: vec![BrickRecord::MISSING; grid.count()],
             dirty: Vec::new(),
-            residents: Vec::new(),
             revision: 0,
         }
     }
@@ -220,38 +218,30 @@ impl BrickTable {
         (scale, shift)
     }
 
-    pub(crate) fn rebase(
-        &mut self,
-        transfer: &mut Transfer,
-        encoder: &mut CommandEncoder,
-        content: u32,
-        atlas: &Atlas,
-        arena: &BrickArena,
-    ) {
-        let Self {
-            level,
-            records,
-            dirty,
-            residents,
-            ..
-        } = self;
-        atlas.level_residents(*level, residents);
-        for resident in residents.iter() {
-            let record = match resident.slot {
-                Some(slot) => BrickRecord::new(slot + 1, resident.time, content),
-                None => BrickRecord::hollow(resident.time, content),
-            };
-            if records[resident.index] != record {
-                records[resident.index] = record;
-                dirty.push(resident.index..resident.index + 1);
+    pub(crate) fn rebase(&mut self, time: u32, content: u32, atlas: &Atlas, arena: &BrickArena) {
+        if self.binding == Some((time, content)) {
+            return;
+        }
+        self.binding = Some((time, content));
+        for (word, &bits) in atlas.hollow_mask(time, self.level).iter().enumerate() {
+            let mut mask = bits;
+            while mask != 0 {
+                let bit = mask.trailing_zeros() as usize;
+                let length = (mask >> bit).trailing_ones() as usize;
+                let first = word * 64 + bit;
+                let run = first..first + length;
+                self.records[run.clone()].fill(BrickRecord::hollow(time, content));
+                self.dirty.push(run);
+                mask &= !((u64::MAX >> (64 - length)) << bit);
             }
         }
-        self.flush(transfer, encoder, arena);
-        self.content = content;
+        atlas.visit_slots(time, self.level, |index, slot| {
+            self.set_record(arena, index, BrickRecord::new(slot + 1, time, content));
+        });
     }
 
-    pub(crate) fn content(&self) -> u32 {
-        self.content
+    pub(crate) fn invalidate(&mut self) {
+        self.binding = None;
     }
 
     fn mark(&mut self, index: usize) {
@@ -296,6 +286,9 @@ impl BrickTable {
             self.base as usize + index < arena.records(),
             "a brick record lies inside the arena"
         );
+        if record != BrickRecord::MISSING && self.binding != Some((record.time, record.content)) {
+            return;
+        }
         if self.records[index] == record {
             return;
         }

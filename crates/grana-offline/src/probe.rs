@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -18,7 +17,7 @@ const CACHE_LIMIT: u64 = 2 << 30;
 
 pub(crate) struct Probe {
     pub(crate) detail: Detail,
-    pub(crate) hollow: Vec<(u32, usize, Vec<u32>)>,
+    pub(crate) hollow: grana_render::BrickMask,
     pub(crate) cache: Cache,
 }
 
@@ -165,7 +164,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
     persist(&probed, &summaries, &known, bricks);
     Ok(Some(Probe {
         detail: Detail::new(finest, counts.iter().copied().max().unwrap_or(0)),
-        hollow: group(&known),
+        hollow: group(&known, pyramid),
         cache,
     }))
 }
@@ -196,24 +195,20 @@ fn hollow_bit(words: &[u64], index: u32) -> bool {
 
 fn set_hollow_bit(words: &mut Vec<u64>, index: u32) {
     let word = (index / 64) as usize;
-    words.resize(word + 1, 0);
+    if words.len() <= word {
+        words.resize(word + 1, 0);
+    }
     words[word] |= 1u64 << (index % 64);
 }
 
-fn group(known: &HashMap<(u32, usize, u32), bool>) -> Vec<(u32, usize, Vec<u32>)> {
-    let mut grouped = BTreeMap::<(u32, usize), Vec<u32>>::new();
+fn group(known: &HashMap<(u32, usize, u32), bool>, pyramid: &Pyramid) -> grana_render::BrickMask {
+    let mut mask = grana_render::BrickMask::default();
     for ((time, level, index), hollow) in known {
         if *hollow {
-            grouped.entry((*time, *level)).or_default().push(*index);
+            mask.insert(pyramid, *time, *level, *index);
         }
     }
-    grouped
-        .into_iter()
-        .map(|((time, level), mut indices)| {
-            indices.sort_unstable();
-            (time, level, indices)
-        })
-        .collect()
+    mask
 }
 
 pub(crate) struct Cache {
@@ -302,6 +297,7 @@ mod tests {
         let mut words = Vec::new();
         assert!(!hollow_bit(&words, 0));
         set_hollow_bit(&mut words, 65);
+        set_hollow_bit(&mut words, 3);
         assert!(hollow_bit(&words, 65));
         assert!(!hollow_bit(&words, 64));
         assert!(!hollow_bit(&words, 10_000));

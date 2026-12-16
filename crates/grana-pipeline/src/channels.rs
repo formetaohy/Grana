@@ -265,14 +265,20 @@ impl Channels {
     }
 
     pub fn hollow(&self, level: usize, time: u32) -> Option<Vec<u64>> {
-        if self.registration.aligned() || level >= self.reader.pyramid().level_count() {
+        if !self.derived.is_empty()
+            || self.registration.aligned()
+            || level >= self.reader.pyramid().level_count()
+        {
             return None;
         }
         self.reader.hollow(level, time)
     }
 
     pub fn save_hollow(&self, level: usize, time: u32, words: &[u64]) {
-        if self.registration.aligned() || level >= self.reader.pyramid().level_count() {
+        if !self.derived.is_empty()
+            || self.registration.aligned()
+            || level >= self.reader.pyramid().level_count()
+        {
             return;
         }
         self.reader.save_hollow(level, time, words);

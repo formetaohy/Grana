@@ -213,7 +213,7 @@ impl Renderer {
         self.cadence.quanta += 1;
         self.cadence.encode += encoded;
         self.cadence.submit += submitted_in;
-        self.info_mut().accumulated = target.accumulated;
+        self.info_mut().accumulated = target.reported();
         profile::resolve(self.profiler.as_mut(), device, queue);
 
         if std::env::var_os("GRANA_TRACE").is_some() {
@@ -364,8 +364,7 @@ impl Renderer {
             window: outlook.window,
             atlas: &resources.atlas,
             arena: &resources.arena,
-            transfer,
-            encoder,
+            time: frame.time,
             content: residence.content(),
         });
         resources.publish(transfer, encoder);
@@ -395,7 +394,7 @@ impl Renderer {
         if let Err(detail) = allocate::targets(device, layouts, gtao, target, manifest) {
             return Err(Halt::Fail(detail));
         }
-        if frame.delivery.holds() && !outlook.arrived {
+        if frame.delivery.holds() && !outlook.settled && !outlook.truncated {
             info.rebuilt = false;
             return Err(Halt::Hold(Box::new(*info)));
         }
