@@ -1,4 +1,5 @@
 mod axis;
+mod category;
 mod chart;
 mod comparison;
 mod decor;

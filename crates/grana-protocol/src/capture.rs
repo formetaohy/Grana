@@ -10,12 +10,12 @@ use grana_volume::{Fingerprint, Reach};
 use crate::{
     AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec, ChannelSpec,
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
-    DerivedSpec, DriftSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec,
-    MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec,
-    NamedViewSpec, OriginSpec, PairSpec, PartSpec, PluginSpec, ProjectionSpec, Protocol,
-    ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec,
-    SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
-    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    DerivedSpec, DriftSpec, ExternalColumnSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec,
+    LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec,
+    MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, PluginSpec, ProjectionSpec,
+    Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec,
+    RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec,
+    TermSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -251,12 +251,23 @@ impl Protocol {
                         .and_then(|metric| MetricSpec::of(metric, scene, &keys)),
                     opacity: set.opacity(),
                     material: MaterialSpec::of(set.material()),
-                    color_by: object_color(set.object_coloring(), scene, &channels, &keys),
+                    color_by: object_color(
+                        set.object_coloring(),
+                        scene,
+                        &channels,
+                        &keys,
+                        set.external_columns(),
+                    ),
                     track_by: track_color(set.track_coloring(), scene),
                     classifier: set
                         .classifier()
                         .map(|classifier| ClassifierSpec::of(classifier, &keys)),
                     grouping: GroupSpec::of(set.grouping(), &keys),
+                    external: set
+                        .external_columns()
+                        .iter()
+                        .map(ExternalColumnSpec::of)
+                        .collect(),
                     object_coloc: set
                         .object_coloc()
                         .and_then(|coloc| channel_pair(coloc.pair(), &channels)),
@@ -473,11 +484,7 @@ fn source(
                 filters: criteria
                     .filters()
                     .iter()
-                    .map(|filter| FilterSpec {
-                        column: filter.key().to_string(),
-                        minimum: filter.minimum(),
-                        maximum: filter.maximum(),
-                    })
+                    .map(|filter| FilterSpec::of_range(filter.key(), filter))
                     .collect(),
                 lasso: criteria.lasso().map(|lasso| LassoSpec {
                     x: lasso.x().to_string(),
@@ -582,11 +589,7 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
                 filters: criteria
                     .filters()
                     .iter()
-                    .map(|filter| FilterSpec {
-                        column: filter.key().to_string(),
-                        minimum: filter.minimum(),
-                        maximum: filter.maximum(),
-                    })
+                    .map(|filter| FilterSpec::of_range(filter.key(), filter))
                     .collect(),
                 lasso: criteria.lasso().map(|lasso| LassoSpec {
                     x: lasso.x().to_string(),
@@ -864,6 +867,7 @@ fn object_color(
     scene: &Scene,
     channels: &[String],
     keys: &[String],
+    external: &[grana_scene::ExternalColumn],
 ) -> Option<ColorSpec> {
     let metric = coloring.metric()?;
     let color = ColorSpec {
@@ -877,6 +881,7 @@ fn object_color(
         child: false,
         shift: 0,
         pair: None,
+        external: false,
     };
     Some(match metric {
         ObjectColor::Identity => ColorSpec {
@@ -919,7 +924,17 @@ fn object_color(
             child: true,
             ..color
         },
-        ObjectColor::External(_) => return None,
+        ObjectColor::External(index) => {
+            let column = external.get(index as usize)?;
+            if !column.is_categorical() {
+                return None;
+            }
+            ColorSpec {
+                key: Some(column.key().to_string()),
+                external: true,
+                ..color
+            }
+        }
     })
 }
 
@@ -936,6 +951,7 @@ fn track_color(coloring: &Coloring<TrackColor>, scene: &Scene) -> Option<ColorSp
         palette: coloring.palette().name().to_ascii_lowercase(),
         reversed: coloring.reversed(),
         range: coloring.manual().map(|(low, high)| [low, high]),
+        external: false,
     };
     Some(match metric {
         TrackColor::Measurement(measurement) => ColorSpec {
@@ -985,11 +1001,7 @@ impl MeasureSpec {
                         .columns()
                         .get(filter.column())
                         .expect("a measure filter names a column of its table");
-                    FilterSpec {
-                        column: column.key().to_string(),
-                        minimum: filter.minimum(),
-                        maximum: filter.maximum(),
-                    }
+                    FilterSpec::of_filter(column.key(), filter)
                 })
                 .collect(),
             None => Vec::new(),

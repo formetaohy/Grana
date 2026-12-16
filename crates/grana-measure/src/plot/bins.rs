@@ -14,16 +14,11 @@ pub(crate) fn histogram(table: &Table, column: usize, span: f32) -> usize {
     )
 }
 
-pub(crate) fn scatter(
-    table: &Table,
-    x: usize,
-    y: usize,
-    x_span: f32,
-    y_span: f32,
-) -> (usize, usize) {
-    (
-        count(sample(table, x).as_ref(), f64::from(x_span), SCATTER_LIMIT),
-        count(sample(table, y).as_ref(), f64::from(y_span), SCATTER_LIMIT),
+pub(crate) fn scatter(table: &Table, column: usize, span: f32) -> usize {
+    count(
+        sample(table, column).as_ref(),
+        f64::from(span),
+        SCATTER_LIMIT,
     )
 }
 

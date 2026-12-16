@@ -5,8 +5,8 @@ use grana_volume::srgb_to_linear;
 
 use grana_lod::{LodMesh, LodView};
 use grana_render::{
-    ChannelRow, Digest, Label, Labels, Layer, LayerKey, SceneFrame, Splat, SplatChunk, SplatLevel,
-    Splats, Style, Versions, splat_bytes,
+    ChannelRow, Digest, Label, Labels, Layer, LayerKey, LayerShape, SceneFrame, Splat, SplatChunk,
+    SplatLevel, Splats, Style, Versions, splat_bytes,
 };
 use grana_scene::{Item, ObjectFrame, ObjectSet, Scene, Selection, SelectionIndex};
 
@@ -21,6 +21,8 @@ const DETECTION_PART: u64 = 1;
 const HIGHLIGHT_PART: u64 = 2;
 pub(crate) const OBJECT_PART: u32 = 0;
 pub(crate) const TRACK_PART: u32 = 1;
+pub(crate) const OUTLINE_PART: u32 = 2;
+const SELECTED_OUTLINE: [f32; 3] = [1.0, 0.86, 0.45];
 
 #[derive(Clone, Copy)]
 pub struct Lens<'a> {
@@ -794,6 +796,14 @@ pub fn frame(
             let mut geometry = Digest::new();
             geometry.mix(geometry_id.raw());
             geometry.mix(lod_key);
+            let polygon = frame
+                .spots()
+                .is_some_and(|spots| spots.polygons().iter().any(Option::is_some));
+            let shape = if polygon {
+                LayerShape::PolygonFill
+            } else {
+                LayerShape::Mesh
+            };
             let layer = Layer::new(
                 LayerKey::new(set.id().raw(), OBJECT_PART, 0),
                 geometry.finish(),
@@ -801,7 +811,82 @@ pub fn frame(
                 mesh,
                 rows.styles(),
                 base,
-            );
+            )
+            .with_shape(shape);
+            topology.mix(layer.key().digest());
+            topology.mix(geometry_id.raw());
+            topology.mix(stamp.raw());
+            topology.mix(count as u64);
+            topology.mix(u64::from(base));
+            appearance.mix(layer.look());
+            base += count as u32;
+            picks.push(PickRows {
+                base: layer.pick_base(),
+                ids: rows.ids(),
+            });
+            layers.push(layer);
+        }
+        if let ObjectFrame::Spots(spots) = frame.as_ref()
+            && let Some(outline) = spots.polygon_outline_mesh()
+            && let (Some(stamp), Some(geometry_id), Some(look_id)) = (
+                set.frame_stamp(time),
+                set.frame_geometry(time),
+                set.frame_appearance(time),
+            )
+            && !outline.is_empty()
+        {
+            let count = frame.object_count();
+            let rows = cache.styles.rows(
+                scene,
+                &selection_index,
+                set,
+                OUTLINE_PART,
+                count,
+                |styles, ids| {
+                    for object in 0..count {
+                        let visible = set
+                            .visible_object(time, object)
+                            .map_err(|error| error.to_string())?;
+                        let selected = frame.id_of(object).is_some_and(|id| {
+                            selection_index.contains(&Selection {
+                                set: set.id(),
+                                item: Item::Object(id),
+                            })
+                        });
+                        let color = if selected {
+                            SELECTED_OUTLINE
+                        } else {
+                            let base = set.color();
+                            [0, 1, 2].map(|axis| base[axis] + (1.0 - base[axis]) * 0.22)
+                        };
+                        styles.push(
+                            Style::new(color, visible, selected, set.opacity())
+                                .with_material(set.material()),
+                        );
+                        if let Some(id) = frame.id_of(object) {
+                            ids.push(Selection {
+                                set: set.id(),
+                                item: Item::Object(id),
+                            });
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+            appearance.mix(rows.digest());
+            classification.mix(rows.classification());
+            let mut geometry = Digest::new();
+            geometry.mix(geometry_id.raw());
+            geometry.mix(OUTLINE_PART as u64);
+            let layer = Layer::new(
+                LayerKey::new(set.id().raw(), OUTLINE_PART, 0),
+                geometry.finish(),
+                look_id.raw(),
+                outline,
+                rows.styles(),
+                base,
+            )
+            .with_shape(LayerShape::PolygonOutline);
             topology.mix(layer.key().digest());
             topology.mix(geometry_id.raw());
             topology.mix(stamp.raw());

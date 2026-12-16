@@ -1,15 +1,17 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use glam::Vec2;
-use grana_display::Camera;
+use glam::{Vec2, Vec3};
+use grana_display::{Camera, Slice};
 use grana_engine::{Cache, Lens};
 use grana_gpu::Headless;
 use grana_image::{Image, Source};
+use grana_object::{IntensityTable, ObjectId, ObjectIds, Polygon, Spot, SpotSet};
 use grana_render::{
-    BrickMask, Delivery, Frame, FrameBudget, FrameInfo, FrameParts, Renderer, SlotId,
+    BrickMask, Delivery, Frame, FrameBudget, FrameInfo, FrameParts, LayerShape, Renderer, SlotId,
 };
-use grana_scene::{Dataset, Scene};
+use grana_scene::{Dataset, Item, ObjectFrame, ObjectKind, Scene, Selection};
 use grana_volume::{PackedBrick, RequestSet};
 use grana_warp::Warps;
 use wgpu::{
@@ -1254,5 +1256,121 @@ fn prefetch_counts_issued_and_hits() {
     assert!(
         statistics.prefetch_hits() > 0,
         "a prefetched brick demanded on its time counts as a hit"
+    );
+}
+
+#[test]
+fn polygon_contours_stroke_highlight_and_slice() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(mut stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let pyramid = stage.image.pyramid().clone();
+    let budget = headless.ledger().total();
+    let world = stage.scene.dataset.world_size();
+    let level = pyramid.level(0);
+    let slice = level.slice_index(2, [0.0; 3]);
+    let center = level.slice_center(2, slice);
+    let id = stage.scene.add_object(ObjectKind::Spots, 0);
+    {
+        let set = stage
+            .scene
+            .objects
+            .get_mut(id)
+            .expect("the polygon set exists");
+        set.set_visible(true);
+        set.set_color([0.95, 0.25, 0.20]);
+    }
+    let polygon = Polygon::new(vec![vec![vec![
+        [center[0] - 4.0, center[1] - 4.0],
+        [center[0] + 4.0, center[1] - 4.0],
+        [center[0] + 4.0, center[1] + 4.0],
+        [center[0] - 4.0, center[1] + 4.0],
+    ]]]);
+    let spots = SpotSet::new(
+        0,
+        ObjectIds::new([ObjectId::new(1)]),
+        vec![Spot::new(center, 8.0, 0.0)],
+        IntensityTable::new(1, vec![None]),
+    )
+    .with_polygons(vec![Some(polygon)]);
+    stage
+        .scene
+        .install(id, 0, ObjectFrame::Spots(Arc::new(spots)))
+        .expect("the polygon frame installs");
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let mut cache = Cache::new();
+    let targets = grana_engine::plan_with(
+        &stage.scene,
+        Some(Lens {
+            camera: &camera,
+            height: SIZE[1],
+        }),
+        &mut cache,
+    )
+    .expect("the polygon scene plans");
+    let rendered = grana_engine::frame(&stage.scene, &targets, &mut cache, budget)
+        .expect("the polygon scene frames");
+    let shapes = rendered
+        .layers
+        .iter()
+        .map(|layer| layer.shape())
+        .collect::<Vec<_>>();
+    assert!(shapes.contains(&LayerShape::PolygonFill));
+    assert!(shapes.contains(&LayerShape::PolygonOutline));
+    let (_texture, view) = draw_texture(device, SIZE);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.converge(SlotId::PRIMARY, &camera, 0);
+    }
+    let plain = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    stage.scene.select(Some(Selection {
+        set: id,
+        item: Item::Object(ObjectId::new(1)),
+    }));
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.converge(SlotId::PRIMARY, &camera, 0);
+    }
+    let selected = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert_ne!(
+        selected, plain,
+        "selecting the polygon changes its fill and highlight contour"
+    );
+    let frame = level.slice_frame(2);
+    let mut sliced = Camera::new(35.0);
+    sliced.set_slice(Slice::new(2, frame.right(), frame.up(), frame.step()));
+    sliced.fit_slice(
+        Vec3::from(center),
+        frame.half_width(),
+        frame.half_height(),
+        1.0,
+    );
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.converge(SlotId::PRIMARY, &sliced, 0);
+    }
+    let section = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    if let Some(set) = stage.scene.objects.get_mut(id) {
+        set.set_visible(false);
+    }
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.converge(SlotId::PRIMARY, &sliced, 0);
+    }
+    let bare = picture(&mut renderer, device, queue, SlotId::PRIMARY, &stage.scene);
+    assert_ne!(
+        section, bare,
+        "the polygon fill and stroke appear on their slice plane"
     );
 }

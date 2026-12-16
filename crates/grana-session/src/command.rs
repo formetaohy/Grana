@@ -438,6 +438,10 @@ pub enum Command {
         minimum: f64,
         maximum: f64,
     },
+    SetCategoryGate {
+        column: usize,
+        categories: Vec<u32>,
+    },
     ToggleSort(usize),
     SetColocPair(ColocPair),
     SetColocThresholds(ColocThresholds),
@@ -1008,6 +1012,9 @@ impl Command {
                 Nature::View(Some(Edit::targeted(Action::MeasureAxes, *column as u64)))
             }
             Self::SetGate { column, .. } => {
+                Nature::View(Some(Edit::targeted(Action::MeasureFilter, *column as u64)))
+            }
+            Self::SetCategoryGate { column, .. } => {
                 Nature::View(Some(Edit::targeted(Action::MeasureFilter, *column as u64)))
             }
             Self::ToggleSort(column) => {

@@ -461,6 +461,7 @@ fn plot_bar<'a>(
         .columns()
         .iter()
         .enumerate()
+        .filter(|(_, column)| view != MeasureView::Trend || !column.is_categorical())
         .map(|(index, column)| (index, grana_chart::describe::column(language, column)))
         .collect::<Vec<_>>();
     let labels = options
@@ -865,60 +866,133 @@ fn filters<'a>(
             .position(|(column, _)| *column == filter.column())
             .unwrap_or(0);
         let column_index = filter.column();
-        let minimum = filter.minimum();
-        let maximum = filter.maximum();
-        let speed = ((maximum - minimum).abs().max(1.0) / 200.0) as f32;
-        let minimum_value = grana_ui::widget::drag_value(&theme, minimum as f32, 4)
-            .key(Key::index("measure.filter.minimum", index))
-            .on_drag_value(speed, move |value| {
-                let low = f64::from(value).min(maximum);
-                if (low - minimum).abs() > f64::EPSILON {
-                    Message::Command(Command::SetFilter {
-                        index,
-                        filter: Filter::new(column_index, low, maximum),
-                    })
-                } else {
-                    Message::Noop
-                }
-            });
-        let maximum_value = grana_ui::widget::drag_value(&theme, maximum as f32, 4)
-            .key(Key::index("measure.filter.maximum", index))
-            .on_drag_value(speed, move |value| {
-                let high = f64::from(value).max(minimum);
-                if (high - maximum).abs() > f64::EPSILON {
-                    Message::Command(Command::SetFilter {
-                        index,
-                        filter: Filter::new(column_index, minimum, high),
-                    })
-                } else {
-                    Message::Noop
-                }
-            });
+        let categories = table
+            .columns()
+            .get(column_index)
+            .and_then(|column| column.categories())
+            .map(<[String]>::to_vec);
         let options_for_combo = options.clone();
         let combo_key = format!("measure.filter.column.{index}");
         let remove_key = format!("measure.filter.remove.{index}");
+        let column_combo =
+            combo(
+                ctx,
+                &combo_key,
+                180.0,
+                selected,
+                &labels,
+                move |choice| match options_for_combo.get(choice) {
+                    Some((column, _)) if *column != column_index => {
+                        Message::Command(Command::RetargetFilter {
+                            index,
+                            column: *column,
+                        })
+                    }
+                    _ => Message::Noop,
+                },
+            );
+        let mut items = vec![
+            field_label(ctx, grana_i18n::measure::filter(language)),
+            column_combo,
+        ];
+        let mut popup = None;
+        if let Some(categories) = categories {
+            let codes = filter
+                .codes()
+                .map(<[u32]>::to_vec)
+                .unwrap_or_else(|| (0..categories.len() as u32).collect());
+            let summary = if codes.len() == categories.len() {
+                grana_i18n::common::all(language).to_string()
+            } else if codes.is_empty() {
+                grana_i18n::common::none(language).to_string()
+            } else {
+                categories
+                    .iter()
+                    .enumerate()
+                    .filter(|(code, _)| codes.binary_search(&(*code as u32)).is_ok())
+                    .map(|(_, label)| label.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let category_key = format!("measure.filter.categories.{index}");
+            items.push(
+                view::button_with(ctx, &summary, Role::SurfaceHigh, Length::Fixed(180.0))
+                    .named(&category_key)
+                    .press(Message::Noop),
+            );
+            let mut rows = Vec::with_capacity(categories.len());
+            for (code, label) in categories.iter().enumerate() {
+                let code = code as u32;
+                let active = codes.binary_search(&code).is_ok();
+                let mut next = codes.clone();
+                match next.binary_search(&code) {
+                    Ok(slot) => {
+                        next.remove(slot);
+                    }
+                    Err(slot) => next.insert(slot, code),
+                }
+                rows.push(
+                    grana_ui::widget::menu_row(&theme, label, active)
+                        .key(Key::new(format!("measure.filter.category.{index}.{code}")))
+                        .press(Message::Command(Command::SetFilter {
+                            index,
+                            filter: Filter::categories(column_index, next),
+                        })),
+                );
+            }
+            popup = Some(grana_ui::popover::popup(
+                Key::new(&category_key),
+                (categories
+                    .iter()
+                    .map(|label| label.chars().count())
+                    .max()
+                    .unwrap_or(0) as f32
+                    * 8.0
+                    + 96.0)
+                    .clamp(180.0, 360.0),
+                rows,
+            ));
+        } else if let Some((minimum, maximum)) = filter.range() {
+            let speed = ((maximum - minimum).abs().max(1.0) / 200.0) as f32;
+            let minimum_value = grana_ui::widget::drag_value(&theme, minimum as f32, 4)
+                .key(Key::index("measure.filter.minimum", index))
+                .on_drag_value(speed, move |value| {
+                    let low = f64::from(value).min(maximum);
+                    if (low - minimum).abs() > f64::EPSILON {
+                        Message::Command(Command::SetFilter {
+                            index,
+                            filter: Filter::new(column_index, low, maximum),
+                        })
+                    } else {
+                        Message::Noop
+                    }
+                });
+            let maximum_value = grana_ui::widget::drag_value(&theme, maximum as f32, 4)
+                .key(Key::index("measure.filter.maximum", index))
+                .on_drag_value(speed, move |value| {
+                    let high = f64::from(value).max(minimum);
+                    if (high - maximum).abs() > f64::EPSILON {
+                        Message::Command(Command::SetFilter {
+                            index,
+                            filter: Filter::new(column_index, minimum, high),
+                        })
+                    } else {
+                        Message::Noop
+                    }
+                });
+            items.push(minimum_value);
+            items.push(view::caption(ctx, "–"));
+            items.push(maximum_value);
+        }
         let row = grana_ui::row()
             .gap(6.0)
             .align(Align::Center)
             .at(controls)
-            .children([
-                field_label(ctx, grana_i18n::measure::filter(language)),
-                combo(ctx, &combo_key, 180.0, selected, &labels, move |choice| {
-                    match options_for_combo.get(choice) {
-                        Some((column, _)) if *column != column_index => {
-                            Message::Command(Command::RetargetFilter {
-                                index,
-                                column: *column,
-                            })
-                        }
-                        _ => Message::Noop,
-                    }
-                }),
-                minimum_value,
-                view::caption(ctx, "–"),
-                maximum_value,
-            ]);
+            .children(items);
         elements.push(row);
+        if let Some(popup) = popup {
+            elements.push(popup);
+        }
         elements.push(
             view::icon_button(
                 ctx,

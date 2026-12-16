@@ -1,7 +1,7 @@
 use grana_measure::{COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX};
 use grana_scene::ObjectSetKey;
 
-use crate::spec::{SourceSpec, validate};
+use crate::spec::{ExternalColumnSpec, GroupSpec, SourceSpec, validate};
 use crate::{DerivedSpec, Protocol, ProtocolError};
 
 impl Protocol {
@@ -208,8 +208,31 @@ impl Protocol {
             if let Some(classifier) = &set.classifier {
                 classifier.checked(&set.name)?;
             }
+            for (index, column) in set.external.iter().enumerate() {
+                column.checked(&set.name)?;
+                if set.external[..index]
+                    .iter()
+                    .any(|other| other.key() == column.key())
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} carries the external column {} twice",
+                        set.name,
+                        column.key()
+                    )));
+                }
+            }
             if let Some(grouping) = &set.grouping {
                 grouping.checked(&set.name)?;
+                if let GroupSpec::Category { column } = grouping
+                    && !set.external.iter().any(|held| {
+                        held.key() == column && matches!(held, ExternalColumnSpec::Category { .. })
+                    })
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} groups by the external column {column}, which the protocol does not carry as categorical",
+                        set.name
+                    )));
+                }
             }
             if let Some(pair) = &set.object_coloc {
                 for name in [&pair.a, &pair.b] {
@@ -249,6 +272,18 @@ impl Protocol {
             }
             if let Some(color) = &set.color_by {
                 color.checked(&set.name)?;
+                if color.external
+                    && !color.key.as_deref().is_some_and(|key| {
+                        set.external.iter().any(|held| {
+                            held.key() == key && matches!(held, ExternalColumnSpec::Category { .. })
+                        })
+                    })
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} is colored by an external column, which the protocol does not carry as categorical",
+                        set.name
+                    )));
+                }
                 if color.key.as_deref() == Some(grana_measure::SCORE_KEY)
                     && set.classifier.is_none()
                 {
@@ -287,6 +322,12 @@ impl Protocol {
             }
             if let Some(color) = &set.track_by {
                 color.checked(&format!("the tracks of {}", set.name))?;
+                if color.external {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} colors its tracks by an external column",
+                        set.name
+                    )));
+                }
                 if color.child {
                     return Err(ProtocolError::Invalid(format!(
                         "{} colors its tracks by the children of an object",

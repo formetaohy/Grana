@@ -82,7 +82,7 @@ impl Masks {
                         .filters
                         .iter()
                         .find(|(held, _)| held == filter)
-                        .map(|(held, mask)| (*held, Arc::clone(mask)))
+                        .map(|(held, mask)| (held.clone(), Arc::clone(mask)))
                 })
                 .collect(),
             lasso: previous
@@ -130,8 +130,8 @@ impl Rows {
             .iter()
             .map(
                 |filter| match masks.filters.iter().find(|(held, _)| held == filter) {
-                    Some((held, mask)) => (*held, Arc::clone(mask)),
-                    None => (*filter, Arc::new(table.filter_mask(*filter))),
+                    Some((held, mask)) => (held.clone(), Arc::clone(mask)),
+                    None => (filter.clone(), Arc::new(table.filter_mask(filter))),
                 },
             )
             .collect::<Vec<_>>();

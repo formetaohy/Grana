@@ -1,4 +1,5 @@
 use super::bins;
+use super::category::Categories;
 use super::extent;
 use super::summary::{Moments, Summary};
 use crate::correlation::Pearson;
@@ -16,6 +17,8 @@ pub struct Scatter {
     y_high: f32,
     x_bins: usize,
     y_bins: usize,
+    x_categories: Option<Categories>,
+    y_categories: Option<Categories>,
     total: Vec<u64>,
     gated: Vec<u64>,
     peak: u64,
@@ -57,6 +60,14 @@ impl Scatter {
         self.y_bins
     }
 
+    pub fn x_categories(&self) -> Option<&Categories> {
+        self.x_categories.as_ref()
+    }
+
+    pub fn y_categories(&self) -> Option<&Categories> {
+        self.y_categories.as_ref()
+    }
+
     pub fn total_at(&self, column: usize, row: usize) -> u64 {
         self.total[row * self.x_bins + column]
     }
@@ -90,9 +101,24 @@ struct Grid {
 
 impl Grid {
     fn of(table: &Table, x: usize, y: usize) -> Self {
-        let (x_low, x_high) = extent(table, x);
-        let (y_low, y_high) = extent(table, y);
-        let (x_bins, y_bins) = bins::scatter(table, x, y, x_high - x_low, y_high - y_low);
+        let x_categories = Categories::of(table, x);
+        let y_categories = Categories::of(table, y);
+        let (x_low, x_high) = match &x_categories {
+            Some(categories) => (categories.low(), categories.high()),
+            None => extent(table, x),
+        };
+        let (y_low, y_high) = match &y_categories {
+            Some(categories) => (categories.low(), categories.high()),
+            None => extent(table, y),
+        };
+        let x_bins = match &x_categories {
+            Some(categories) => categories.len(),
+            None => bins::scatter(table, x, x_high - x_low),
+        };
+        let y_bins = match &y_categories {
+            Some(categories) => categories.len(),
+            None => bins::scatter(table, y, y_high - y_low),
+        };
         Self {
             x_low,
             x_high,
@@ -112,6 +138,8 @@ impl Grid {
 
 impl Table {
     pub(crate) fn scatter(&self, x: usize, y: usize, gated: &Mask) -> Scatter {
+        let x_categories = Categories::of(self, x);
+        let y_categories = Categories::of(self, y);
         let grid = Grid::of(self, x, y);
         let xs = self.materialize(x);
         let ys = self.materialize(y);
@@ -126,6 +154,7 @@ impl Table {
         let mut x_moments = Moments::new();
         let mut y_moments = Moments::new();
         let mut correlation = Pearson::default();
+        let correlated = x_categories.is_none() && y_categories.is_none();
         for row in gated.iter() {
             let first = xs[row];
             let second = ys[row];
@@ -134,7 +163,7 @@ impl Table {
             }
             x_moments.push(first);
             y_moments.push(second);
-            if let (Some(first), Some(second)) = (first.present(), second.present()) {
+            if correlated && let (Some(first), Some(second)) = (first.present(), second.present()) {
                 correlation.push(first, second);
             }
         }
@@ -148,6 +177,8 @@ impl Table {
             y_high: grid.y_high,
             x_bins: grid.x_bins,
             y_bins: grid.y_bins,
+            x_categories,
+            y_categories,
             total,
             gated: counts,
             peak,

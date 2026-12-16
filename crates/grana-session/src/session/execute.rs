@@ -883,6 +883,9 @@ impl Session {
                 minimum,
                 maximum,
             } => self.document.measure.set_gate(column, minimum, maximum),
+            Command::SetCategoryGate { column, categories } => {
+                self.document.measure.set_category_gate(column, categories);
+            }
             Command::ToggleSort(index) => self.document.measure.toggle_sort(index),
             Command::SetColocPair(pair) => {
                 if let Some(scene) = self.document.scene.as_mut() {

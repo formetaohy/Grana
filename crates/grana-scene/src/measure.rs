@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use grana_measure::{
-    Aggregate, ColumnValues, Filter, Group, Lasso, Mask, MeasureView, Measured, Nearest, Plot,
-    PlotAxis, Scope, Table, Window,
+    Aggregate, ColumnValues, Filter, FilterRule, Group, Lasso, Mask, MeasureView, Measured,
+    Nearest, Plot, PlotAxis, Scope, Table, Window,
 };
 
 use grana_volume::Region;
@@ -363,13 +363,21 @@ impl Measure {
     }
 
     pub fn set_gate(&mut self, column: usize, minimum: f64, maximum: f64) {
+        self.set_column_filter(Filter::new(column, minimum, maximum));
+    }
+
+    pub fn set_category_gate(&mut self, column: usize, selected: impl IntoIterator<Item = u32>) {
+        self.set_column_filter(Filter::categories(column, selected));
+    }
+
+    pub fn set_column_filter(&mut self, filter: Filter) {
         let Some(table) = self.table.as_ref() else {
             return;
         };
+        let column = filter.column();
         if column >= table.columns().len() {
             return;
         }
-        let filter = Filter::new(column, minimum, maximum);
         match self
             .filters
             .iter()
@@ -408,13 +416,13 @@ impl Measure {
         let column = (table.identity_columns()..table.columns().len())
             .find(|index| !positional(table.columns(), *index))
             .unwrap_or(table.identity_columns());
-        let Some((minimum, maximum)) = table.cached_extent(column) else {
+        let Some(filter) = default_filter(table, column) else {
             self.deferred_filter = Some(FilterIntent::Add(column));
             self.dirty = true;
             self.pin();
             return;
         };
-        self.filters.push(Filter::new(column, minimum, maximum));
+        self.filters.push(filter);
         self.relayout();
     }
 
@@ -438,7 +446,7 @@ impl Measure {
     }
 
     pub fn retarget_filter(&mut self, index: usize, column: usize) {
-        let Some(filter) = self.filters.get(index).copied() else {
+        let Some(filter) = self.filters.get(index).cloned() else {
             return;
         };
         if filter.column() == column {
@@ -450,13 +458,13 @@ impl Measure {
         if column >= table.columns().len() {
             return;
         }
-        let Some((minimum, maximum)) = table.cached_extent(column) else {
+        let Some(replacement) = default_filter(table, column) else {
             self.deferred_filter = Some(FilterIntent::Retarget { index, column });
             self.dirty = true;
             self.pin();
             return;
         };
-        self.set_filter(index, Filter::new(column, minimum, maximum));
+        self.set_filter(index, replacement);
     }
 
     pub fn visibility(&self) -> bool {
@@ -921,10 +929,9 @@ impl Measure {
             .filters
             .iter()
             .filter_map(|filter| {
-                Some(Filter::new(
+                Some(Filter::of(
                     table.column(filter.key())?,
-                    filter.minimum(),
-                    filter.maximum(),
+                    filter.rule().clone(),
                 ))
             })
             .collect();
@@ -981,8 +988,20 @@ impl Measure {
         let names = self.names();
         for filter in &names.filters {
             hash = mix_key(hash, filter.key());
-            hash = mix(hash, filter.minimum().to_bits());
-            hash = mix(hash, filter.maximum().to_bits());
+            match filter.rule() {
+                FilterRule::Range { minimum, maximum } => {
+                    hash = mix(hash, 0);
+                    hash = mix(hash, minimum.to_bits());
+                    hash = mix(hash, maximum.to_bits());
+                }
+                FilterRule::Categories(codes) => {
+                    hash = mix(hash, 1);
+                    hash = mix(hash, codes.len() as u64);
+                    for code in codes {
+                        hash = mix(hash, u64::from(*code));
+                    }
+                }
+            }
         }
         if let Some(lasso) = &names.lasso {
             hash = mix_key(hash, lasso.x());
@@ -1073,7 +1092,7 @@ impl Measure {
             self.filters
                 .retain_mut(|filter| match remap(&previous, &keys, filter.column()) {
                     Some(column) => {
-                        *filter = Filter::new(column, filter.minimum(), filter.maximum());
+                        *filter = filter.with_column(column);
                         true
                     }
                     None => false,
@@ -1214,11 +1233,10 @@ impl Measure {
             self.deferred_filter = None;
             return;
         };
-        let Some((minimum, maximum)) = table.cached_extent(intent.column()) else {
+        let Some(filter) = default_filter(table, intent.column()) else {
             return;
         };
         self.deferred_filter = None;
-        let filter = Filter::new(intent.column(), minimum, maximum);
         match intent {
             FilterIntent::Add(_) => self.filters.push(filter),
             FilterIntent::Retarget { index, .. } => {
@@ -1383,6 +1401,15 @@ impl Measure {
     }
 }
 
+fn default_filter(table: &Table, column: usize) -> Option<Filter> {
+    let meta = table.columns().get(column)?;
+    if let Some(categories) = meta.categories() {
+        return Some(Filter::categories(column, 0..categories.len() as u32));
+    }
+    let (minimum, maximum) = table.cached_extent(column)?;
+    Some(Filter::new(column, minimum, maximum))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FilterIntent {
     Add(usize),
@@ -1445,13 +1472,7 @@ impl Names {
         Self {
             filters: filters
                 .iter()
-                .filter_map(|filter| {
-                    Some(FilterRange::new(
-                        &key(filter.column())?,
-                        filter.minimum(),
-                        filter.maximum(),
-                    ))
-                })
+                .filter_map(|filter| Some(FilterRange::from_filter(&key(filter.column())?, filter)))
                 .collect(),
             lasso: lasso.and_then(|lasso| {
                 LassoPath::new(&key(lasso.x())?, &key(lasso.y())?, lasso.points().to_vec())

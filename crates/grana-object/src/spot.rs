@@ -7,6 +7,40 @@ use crate::{IntensityTable, ObjectId, ObjectIds, Polygon};
 
 pub const RADIUS_PER_SIGMA: f32 = 1.177_410_1;
 
+const OUTLINE_FRACTION: f32 = 0.04;
+
+fn push_outline_segment(
+    vertices: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    from: [f32; 2],
+    to: [f32; 2],
+    z: f32,
+    half: f32,
+    object: u32,
+) {
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let length = (dx * dx + dy * dy).sqrt();
+    if !(length.is_finite() && length > 0.0) || !(half.is_finite() && half > 0.0) {
+        return;
+    }
+    let tx = dx / length * half;
+    let ty = dy / length * half;
+    let nx = -dy / length * half;
+    let ny = dx / length * half;
+    let corners = [
+        [from[0] - tx - nx, from[1] - ty - ny],
+        [from[0] - tx + nx, from[1] - ty + ny],
+        [to[0] + tx + nx, to[1] + ty + ny],
+        [to[0] + tx - nx, to[1] + ty - ny],
+    ];
+    let base = vertices.len() as u32;
+    for [x, y] in corners {
+        vertices.push(MeshVertex::new([x, y, z], [0.0, 0.0, 1.0], object));
+    }
+    indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
     center: [f32; 3],
@@ -174,6 +208,47 @@ impl SpotSet {
                         ));
                     }
                     indices.extend([base, base + 1, base + 2]);
+                }
+            }
+            if indices.len() == before {
+                let at = spot.center();
+                let base = vertices.len() as u32;
+                for _ in 0..3 {
+                    vertices.push(MeshVertex::new(at, [0.0, 0.0, 1.0], object as u32));
+                }
+                indices.extend([base, base + 1, base + 2]);
+            }
+        }
+        (!indices.is_empty()).then(|| Arc::new(PackedMesh::new(Mesh::new(vertices, indices))))
+    }
+
+    pub fn polygon_outline_mesh(&self) -> Option<Arc<PackedMesh>> {
+        if !self.polygons.iter().any(Option::is_some) {
+            return None;
+        }
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for (object, spot) in self.spots.iter().enumerate() {
+            let before = indices.len();
+            if let Some(polygon) = self.polygon(object) {
+                let half = OUTLINE_FRACTION * spot.equivalent_radius();
+                let z = spot.center()[2];
+                for rings in polygon.parts() {
+                    for ring in rings {
+                        for index in 0..ring.len() {
+                            let from = ring[index];
+                            let to = ring[(index + 1) % ring.len()];
+                            push_outline_segment(
+                                &mut vertices,
+                                &mut indices,
+                                from,
+                                to,
+                                z,
+                                half,
+                                object as u32,
+                            );
+                        }
+                    }
                 }
             }
             if indices.len() == before {

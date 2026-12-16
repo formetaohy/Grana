@@ -203,6 +203,13 @@ impl ChannelRow {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerShape {
+    Mesh,
+    PolygonFill,
+    PolygonOutline,
+}
+
 #[derive(Clone)]
 pub struct Layer {
     pub(crate) key: LayerKey,
@@ -211,6 +218,7 @@ pub struct Layer {
     pub(crate) mesh: Arc<PackedMesh>,
     pub(crate) styles: Arc<[Style]>,
     pub(crate) pick_base: u32,
+    pub(crate) shape: LayerShape,
 }
 
 impl Layer {
@@ -238,7 +246,17 @@ impl Layer {
             mesh,
             styles,
             pick_base,
+            shape: LayerShape::Mesh,
         }
+    }
+
+    pub fn with_shape(mut self, shape: LayerShape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    pub fn shape(&self) -> LayerShape {
+        self.shape
     }
 
     pub fn objects(&self) -> usize {

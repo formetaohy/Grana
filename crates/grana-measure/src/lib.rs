@@ -39,7 +39,7 @@ pub use column::{
     Column, Dimension, Unit, area_key, diffusion_key, dimension_of, header_of, length_key,
     speed_key, volume_key,
 };
-pub use filter::Filter;
+pub use filter::{Filter, FilterRule};
 pub use format::{count, number, optional, scientific, significant, with_unit};
 pub use frame::{Frame, FrameSource, Kind};
 pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
@@ -50,8 +50,8 @@ pub use metric::{Measurement, Statistic, TrackMeasurement};
 pub use nearest::Nearest;
 pub use pair::PairExport;
 pub use plot::{
-    Distribution, DistributionGroup, DistributionSeries, Histogram, MeasureView, Plot, PlotAxis,
-    Population, Scatter, Summary, Trend, TrendPoint,
+    Categories, CategoryPlot, Distribution, DistributionGroup, DistributionSeries, Histogram,
+    MeasureView, Plot, PlotAxis, Population, Scatter, Summary, Trend, TrendPoint,
 };
 pub use points::Points;
 pub use random::SplitMix64;

@@ -1,4 +1,5 @@
 mod bins;
+mod category;
 mod distribution;
 mod histogram;
 mod scatter;
@@ -11,6 +12,7 @@ use crate::mask::Mask;
 use crate::spatial::{Enrichment, NearestNeighbour, Ripley, Window};
 use crate::table::Table;
 
+pub use category::{Categories, CategoryPlot};
 pub use distribution::{Distribution, DistributionGroup, DistributionSeries};
 pub use histogram::Histogram;
 pub use scatter::Scatter;
@@ -127,6 +129,7 @@ impl PlotAxis {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Plot {
     Histogram(Histogram),
+    Categories(CategoryPlot),
     Scatter(Scatter),
     Distribution(Distribution),
     Trend(Trend),
@@ -139,6 +142,7 @@ impl Plot {
     pub fn view(&self) -> MeasureView {
         match self {
             Self::Histogram(_) => MeasureView::Histogram,
+            Self::Categories(plot) => plot.view(),
             Self::Scatter(_) => MeasureView::Scatter,
             Self::Distribution(_) => MeasureView::Distribution,
             Self::Trend(_) => MeasureView::Trend,
@@ -170,12 +174,29 @@ impl Table {
         );
         match view {
             MeasureView::Table => None,
-            MeasureView::Histogram => Some(Plot::Histogram(self.histogram(axes[0], gated))),
+            MeasureView::Histogram => {
+                if self.columns()[axes[0]].is_categorical() {
+                    self.category_plot(axes[0], MeasureView::Histogram, gated)
+                        .map(Plot::Categories)
+                } else {
+                    Some(Plot::Histogram(self.histogram(axes[0], gated)))
+                }
+            }
             MeasureView::Scatter => Some(Plot::Scatter(self.scatter(axes[0], axes[1], gated))),
             MeasureView::Distribution => {
-                Some(Plot::Distribution(self.distribution(axes[0], gated)))
+                if self.columns()[axes[0]].is_categorical() {
+                    self.category_plot(axes[0], MeasureView::Distribution, gated)
+                        .map(Plot::Categories)
+                } else {
+                    Some(Plot::Distribution(self.distribution(axes[0], gated)))
+                }
             }
-            MeasureView::Trend => Some(Plot::Trend(self.trend(axes[0], gated))),
+            MeasureView::Trend => {
+                if self.columns()[axes[0]].is_categorical() {
+                    return None;
+                }
+                Some(Plot::Trend(self.trend(axes[0], gated)))
+            }
             MeasureView::Ripley => {
                 let source = self.gated_points(gated);
                 let target = paired.map(|table| table.gated_points(&Mask::all(table.rows())));

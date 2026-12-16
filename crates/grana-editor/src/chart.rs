@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use grana_chart::{Chart, DistributionStyle, Gates, Heading, Page, describe};
 use grana_i18n::Language;
-use grana_measure::Plot;
+use grana_measure::{Filter, Plot, Table};
 use grana_session::SessionView;
 
 use crate::state::Workspace;
@@ -69,18 +71,26 @@ fn plot_page(
         Plot::Histogram(histogram) => Gates {
             x: range(measure.filters(), histogram.column()),
             y: None,
+            ..Gates::default()
+        },
+        Plot::Categories(categories) => Gates {
+            x_categories: category_flags(table, measure.filters(), categories.column()),
+            ..Gates::default()
         },
         Plot::Scatter(scatter) => Gates {
             x: range(measure.filters(), scatter.x()),
             y: range(measure.filters(), scatter.y()),
+            x_categories: category_flags(table, measure.filters(), scatter.x()),
+            y_categories: category_flags(table, measure.filters(), scatter.y()),
         },
         Plot::Distribution(distribution) => Gates {
             x: range(measure.filters(), distribution.column()),
             y: None,
+            ..Gates::default()
         },
         Plot::Trend(trend) => Gates {
-            x: None,
             y: range(measure.filters(), trend.column()),
+            ..Gates::default()
         },
         Plot::Ripley(_) | Plot::NearestNeighbour(_) => Gates::default(),
         Plot::Enrichment(_) => Gates::default(),
@@ -97,9 +107,26 @@ fn plot_page(
     })
 }
 
-fn range(filters: &[grana_measure::Filter], column: usize) -> Option<(f32, f32)> {
+fn range(filters: &[Filter], column: usize) -> Option<(f32, f32)> {
     filters
         .iter()
         .find(|filter| filter.column() == column)
-        .map(|filter| (filter.minimum() as f32, filter.maximum() as f32))
+        .and_then(|filter| filter.range())
+        .map(|(minimum, maximum)| (minimum as f32, maximum as f32))
+}
+
+pub(crate) fn category_flags(
+    table: &Table,
+    filters: &[Filter],
+    column: usize,
+) -> Option<Arc<[bool]>> {
+    let count = table.columns().get(column)?.categories()?.len();
+    let filter = filters.iter().find(|filter| filter.column() == column)?;
+    let selected = filter.codes()?;
+    Some(
+        (0..count)
+            .map(|code| selected.binary_search(&(code as u32)).is_ok())
+            .collect::<Vec<_>>()
+            .into(),
+    )
 }

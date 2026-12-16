@@ -2,7 +2,7 @@ use grana_animation::{Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
 use grana_measure::{
-    ChildField, ChildMetric, ClassifierState, Filter, Grouping, Measurement, TrackMeasurement, Unit,
+    ChildField, ChildMetric, ClassifierState, Grouping, Measurement, TrackMeasurement, Unit,
 };
 use grana_measure::{
     ColocCell, ColocCost, ColocFrame, ColocJoint, ColocMoments, ColocPair, ColocSeries,
@@ -907,8 +907,20 @@ impl Encode for Criteria {
 impl Encode for FilterRange {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.string(self.key());
-        writer.f64(self.minimum());
-        writer.f64(self.maximum());
+        match self.rule() {
+            grana_measure::FilterRule::Range { minimum, maximum } => {
+                writer.u8(0);
+                writer.f64(*minimum);
+                writer.f64(*maximum);
+            }
+            grana_measure::FilterRule::Categories(codes) => {
+                writer.u8(1);
+                writer.count(codes.len());
+                for code in codes {
+                    writer.u32(*code);
+                }
+            }
+        }
     }
 }
 
@@ -1591,14 +1603,6 @@ impl Encode for MeasureState {
             }
             None => writer.u8(0),
         }
-    }
-}
-
-impl Encode for Filter {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.count(self.column());
-        writer.f64(self.minimum());
-        writer.f64(self.maximum());
     }
 }
 

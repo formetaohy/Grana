@@ -486,13 +486,7 @@ impl Session {
             .measure
             .filters()
             .iter()
-            .map(|filter| {
-                Ok(FilterRange::new(
-                    &key(filter.column())?,
-                    filter.minimum(),
-                    filter.maximum(),
-                ))
-            })
+            .map(|filter| Ok(FilterRange::from_filter(&key(filter.column())?, filter)))
             .collect::<Result<Vec<_>, Fault>>()?;
         let lasso = match self.document.measure.lasso() {
             Some(lasso) => Some(

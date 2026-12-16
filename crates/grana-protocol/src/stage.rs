@@ -413,6 +413,14 @@ impl Protocol {
                 set.set_visible(spec.visible);
                 set.set_labels(spec.labels);
             }
+            if !spec.external.is_empty() {
+                let columns = spec
+                    .external
+                    .iter()
+                    .map(crate::spec::ExternalColumnSpec::column)
+                    .collect();
+                builder.scene.set_external_columns(id, columns);
+            }
             if let Some(classifier) = &spec.classifier {
                 let set = builder
                     .scene
@@ -976,7 +984,14 @@ fn criteria(
         group,
         filters
             .iter()
-            .map(|filter| FilterRange::new(&filter.column, filter.minimum, filter.maximum))
+            .map(|filter| match &filter.categories {
+                Some(codes) => FilterRange::categories(&filter.column, codes.iter().copied()),
+                None => FilterRange::new(
+                    &filter.column,
+                    filter.minimum.expect("a checked filter names a minimum"),
+                    filter.maximum.expect("a checked filter names a maximum"),
+                ),
+            })
             .collect(),
         lasso.and_then(|lasso| LassoPath::new(&lasso.x, &lasso.y, lasso.points.clone())),
     ))
@@ -1011,6 +1026,28 @@ fn object_coloring(
     coloring.set_reversed(spec.reversed);
     if let Some([low, high]) = spec.range {
         coloring.set_manual(Some((low, high)));
+    }
+    if spec.external {
+        let set = scene
+            .objects
+            .get(id)
+            .ok_or_else(|| ProtocolError::Invalid("the staged object set exists".to_string()))?;
+        let key = spec
+            .key
+            .as_deref()
+            .expect("a checked color names an external column");
+        let index = set
+            .external_columns()
+            .iter()
+            .position(|column| column.key() == key && column.is_categorical())
+            .ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "the set {} carries no categorical external column {key}",
+                    set.name()
+                ))
+            })?;
+        coloring.set_metric(Some(ObjectColor::External(index as u32)));
+        return Ok(coloring);
     }
     if let Some(pair) = &spec.pair {
         let names = scene
@@ -1118,6 +1155,11 @@ fn object_coloring(
 }
 
 fn track_coloring(spec: &ColorSpec, scene: &Scene) -> Result<Coloring<TrackColor>, ProtocolError> {
+    if spec.external {
+        return Err(ProtocolError::Invalid(
+            "the tracks are colored by an external column".to_string(),
+        ));
+    }
     let mut coloring = Coloring::new();
     coloring.set_palette(spec.palette());
     coloring.set_reversed(spec.reversed);

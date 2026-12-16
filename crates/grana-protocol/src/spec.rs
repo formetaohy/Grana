@@ -163,6 +163,160 @@ pub struct ColorSpec {
     pub(crate) reversed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) range: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) external: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ExternalColumnSpec {
+    Number {
+        label: String,
+        key: String,
+        unit: grana_measure::Unit,
+        values: Vec<(u32, f64)>,
+    },
+    Category {
+        label: String,
+        key: String,
+        categories: Vec<String>,
+        codes: Vec<(u32, u32)>,
+    },
+}
+
+impl ExternalColumnSpec {
+    pub fn of(column: &grana_scene::ExternalColumn) -> Self {
+        if let Some(categories) = column.categories() {
+            Self::Category {
+                label: column.label().to_string(),
+                key: column.key().to_string(),
+                categories: categories.to_vec(),
+                codes: column
+                    .code_values()
+                    .expect("a categorical column lists its codes")
+                    .iter()
+                    .map(|(id, code)| (id.raw(), *code))
+                    .collect(),
+            }
+        } else {
+            Self::Number {
+                label: column.label().to_string(),
+                key: column.key().to_string(),
+                unit: column.unit(),
+                values: column
+                    .numbers()
+                    .expect("a numeric column lists its values")
+                    .iter()
+                    .map(|(id, value)| (id.raw(), *value))
+                    .collect(),
+            }
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Number { label, .. } | Self::Category { label, .. } => label,
+        }
+    }
+
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Number { key, .. } | Self::Category { key, .. } => key,
+        }
+    }
+
+    pub fn column(&self) -> grana_scene::ExternalColumn {
+        match self {
+            Self::Number {
+                label,
+                key,
+                unit,
+                values,
+            } => grana_scene::ExternalColumn::new(
+                label.clone(),
+                key.clone(),
+                *unit,
+                values
+                    .iter()
+                    .map(|(id, value)| (grana_object::ObjectId::new(*id), *value))
+                    .collect(),
+            ),
+            Self::Category {
+                label,
+                key,
+                categories,
+                codes,
+            } => grana_scene::ExternalColumn::categorical(
+                label.clone(),
+                key.clone(),
+                categories.clone(),
+                codes
+                    .iter()
+                    .map(|(id, code)| (grana_object::ObjectId::new(*id), *code))
+                    .collect(),
+            ),
+        }
+    }
+
+    pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
+        let invalid = |detail: String| {
+            Err(ProtocolError::Invalid(format!(
+                "the external column of {what} {detail}"
+            )))
+        };
+        if self.label().trim().is_empty() {
+            return invalid("names no label".to_string());
+        }
+        if self.key().trim().is_empty() {
+            return invalid("names no key".to_string());
+        }
+        match self {
+            Self::Number { values, .. } => {
+                let mut ids = Vec::with_capacity(values.len());
+                for (id, value) in values {
+                    if *id == 0 {
+                        return invalid("names the absent object".to_string());
+                    }
+                    if !value.is_finite() {
+                        return invalid("holds a non-finite value".to_string());
+                    }
+                    if ids.contains(id) {
+                        return invalid(format!("names the object {id} twice"));
+                    }
+                    ids.push(*id);
+                }
+            }
+            Self::Category {
+                categories, codes, ..
+            } => {
+                if categories.is_empty() {
+                    return invalid("names no category".to_string());
+                }
+                if categories.iter().any(|category| category.is_empty()) {
+                    return invalid("names an empty category".to_string());
+                }
+                for (index, category) in categories.iter().enumerate() {
+                    if categories[..index].contains(category) {
+                        return invalid(format!("names the category `{category}` twice"));
+                    }
+                }
+                let mut ids = Vec::with_capacity(codes.len());
+                for (id, code) in codes {
+                    if *id == 0 {
+                        return invalid("names the absent object".to_string());
+                    }
+                    if *code as usize >= categories.len() {
+                        return invalid(format!("names the category code {code} outside its list"));
+                    }
+                    if ids.contains(id) {
+                        return invalid(format!("names the object {id} twice"));
+                    }
+                    ids.push(*id);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1452,6 +1606,8 @@ pub struct SetSpec {
     pub(crate) classifier: Option<ClassifierSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) grouping: Option<GroupSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) external: Vec<ExternalColumnSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) object_coloc: Option<PairSpec>,
     pub(crate) source: SourceSpec,
@@ -1775,6 +1931,7 @@ pub struct ClassifierSpec {
 pub enum GroupSpec {
     Threshold { threshold: f32 },
     Quantile { column: String, classes: u32 },
+    Category { column: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1860,8 +2017,12 @@ impl SortSpec {
 #[serde(deny_unknown_fields)]
 pub struct FilterSpec {
     pub(crate) column: String,
-    pub(crate) minimum: f64,
-    pub(crate) maximum: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) minimum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) maximum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) categories: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2419,6 +2580,21 @@ impl ColorSpec {
         {
             return invalid(format!("names an unknown palette {}", self.palette));
         }
+        if self.external {
+            if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
+                return invalid("names no external column".to_string());
+            }
+            if self.target.is_some()
+                || self.field.is_some()
+                || self.aggregate.is_some()
+                || self.child
+                || self.shift != 0
+                || self.pair.is_some()
+            {
+                return invalid("combines an external column with another metric".to_string());
+            }
+            return Ok(());
+        }
         if self.child {
             let Some(target) = &self.target else {
                 return invalid("names no child set".to_string());
@@ -2618,7 +2794,9 @@ impl GroupSpec {
                 column: quantile.measurement().key(keys),
                 classes: quantile.classes(),
             },
-            Grouping::Category { .. } => return None,
+            Grouping::Category { column } => Self::Category {
+                column: column.clone(),
+            },
         })
     }
 
@@ -2643,6 +2821,20 @@ impl GroupSpec {
                 )
                 .ok_or_else(|| invalid(format!("bins into {classes} classes")))?,
             ),
+            Self::Category { column } => {
+                let held = set
+                    .external_columns()
+                    .iter()
+                    .find(|held| held.key() == column && held.is_categorical())
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "groups by the categorical column {column}, which the set does not carry"
+                        ))
+                    })?;
+                Grouping::Category {
+                    column: held.key().to_string(),
+                }
+            }
         })
     }
 
@@ -2664,6 +2856,11 @@ impl GroupSpec {
                 }
                 if !(CLASS_MINIMUM..=CLASS_MAXIMUM).contains(classes) {
                     return invalid(format!("bins into {classes} classes"));
+                }
+            }
+            Self::Category { column } => {
+                if column.trim().is_empty() {
+                    return invalid("groups by an unnamed column".to_string());
                 }
             }
         }
@@ -3546,7 +3743,26 @@ impl MeasureSpec {
                 let column = table
                     .column(&filter.column)
                     .ok_or_else(|| format!("the table has no column named {}", filter.column))?;
-                Ok(Filter::new(column, filter.minimum, filter.maximum))
+                match &filter.categories {
+                    Some(codes) => {
+                        if table.columns()[column].categories().is_none() {
+                            return Err(format!(
+                                "the table column {} is not categorical",
+                                filter.column
+                            ));
+                        }
+                        Ok(Filter::categories(column, codes.iter().copied()))
+                    }
+                    None => Ok(Filter::new(
+                        column,
+                        filter.minimum.ok_or_else(|| {
+                            format!("the filter of {} has no minimum", filter.column)
+                        })?,
+                        filter.maximum.ok_or_else(|| {
+                            format!("the filter of {} has no maximum", filter.column)
+                        })?,
+                    )),
+                }
             })
             .collect()
     }
@@ -4460,18 +4676,65 @@ impl SourceSpec {
 }
 
 impl FilterSpec {
+    pub(crate) fn of_rule(column: &str, rule: &grana_measure::FilterRule) -> Self {
+        match rule {
+            grana_measure::FilterRule::Range { minimum, maximum } => Self {
+                column: column.to_string(),
+                minimum: Some(*minimum),
+                maximum: Some(*maximum),
+                categories: None,
+            },
+            grana_measure::FilterRule::Categories(codes) => Self {
+                column: column.to_string(),
+                minimum: None,
+                maximum: None,
+                categories: Some(codes.clone()),
+            },
+        }
+    }
+
+    pub(crate) fn of_range(column: &str, filter: &grana_scene::FilterRange) -> Self {
+        Self::of_rule(column, filter.rule())
+    }
+
+    pub(crate) fn of_filter(column: &str, filter: &Filter) -> Self {
+        Self::of_rule(column, filter.rule())
+    }
+
     pub(super) fn checked(&self, set: &str) -> Result<(), ProtocolError> {
         if self.column.trim().is_empty() {
             return Err(ProtocolError::Invalid(format!(
                 "the set {set} filters an unnamed column"
             )));
         }
-        if !(self.minimum.is_finite() && self.maximum.is_finite()) {
+        if let Some(codes) = &self.categories {
+            if self.minimum.is_some() || self.maximum.is_some() {
+                return Err(ProtocolError::Invalid(format!(
+                    "the set {set} filters the column {} by both categories and a range",
+                    self.column
+                )));
+            }
+            for (index, code) in codes.iter().enumerate() {
+                if codes[..index].contains(code) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the set {set} filters the category code {code} twice"
+                    )));
+                }
+            }
+            return Ok(());
+        }
+        let (Some(minimum), Some(maximum)) = (self.minimum, self.maximum) else {
+            return Err(ProtocolError::Invalid(format!(
+                "the set {set} filters the column {} without a range or categories",
+                self.column
+            )));
+        };
+        if !(minimum.is_finite() && maximum.is_finite()) {
             return Err(ProtocolError::Invalid(format!(
                 "the set {set} filters a range that is not finite"
             )));
         }
-        if self.minimum > self.maximum {
+        if minimum > maximum {
             return Err(ProtocolError::Invalid(format!(
                 "the set {set} filters a range that is not ordered"
             )));

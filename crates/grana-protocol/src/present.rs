@@ -61,7 +61,7 @@ impl Protocol {
             }
         }
         for filter in &resolved.filters {
-            measure.set_gate(filter.column(), filter.minimum(), filter.maximum());
+            measure.set_column_filter(filter.clone());
         }
         measure.set_sort(resolved.sort);
         measure.set_scope(spec.scope());

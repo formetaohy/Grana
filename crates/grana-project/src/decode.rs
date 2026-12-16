@@ -6,8 +6,8 @@ use grana_animation::{Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
 use grana_measure::{
-    Aggregate, ChildField, ChildMetric, ClassifierState, Filter, Group, Grouping, MeasureView,
-    Measurement, Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement, Unit,
+    Aggregate, ChildField, ChildMetric, ClassifierState, Group, Grouping, MeasureView, Measurement,
+    Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement, Unit,
 };
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
@@ -1356,12 +1356,29 @@ impl Decode for FilterRange {
         if key.trim().is_empty() {
             return Err(FAULT_VALUE);
         }
-        let minimum = precise(reader)?;
-        let maximum = precise(reader)?;
-        if !(minimum.is_finite() && maximum.is_finite()) || minimum > maximum {
-            return Err(FAULT_VALUE);
+        match reader.u8()? {
+            0 => {
+                let minimum = precise(reader)?;
+                let maximum = precise(reader)?;
+                if !(minimum.is_finite() && maximum.is_finite()) || minimum > maximum {
+                    return Err(FAULT_VALUE);
+                }
+                Ok(FilterRange::new(&key, minimum, maximum))
+            }
+            1 => {
+                let count = reader.count(1)?;
+                let mut codes = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let code = reader.u32()?;
+                    if codes.contains(&code) {
+                        return Err(FAULT_VALUE);
+                    }
+                    codes.push(code);
+                }
+                Ok(FilterRange::categories(&key, codes))
+            }
+            _ => Err(FAULT_SHAPE),
         }
-        Ok(FilterRange::new(&key, minimum, maximum))
     }
 }
 
@@ -2449,18 +2466,6 @@ impl Decode for MeasureState {
     }
 }
 
-impl Decode for Filter {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let column = reader.count(1)?;
-        let minimum = stable(reader.f64()?)?;
-        let maximum = stable(reader.f64()?)?;
-        if minimum > maximum {
-            return Err(FAULT_VALUE);
-        }
-        Ok(Self::new(column, minimum, maximum))
-    }
-}
-
 impl<T: Decode> Decode for Vec<T> {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let count = reader.count(1)?;
@@ -3170,6 +3175,30 @@ mod tests {
         let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
         let restored = FilamentSet::decode(&mut reader).expect("the filament set decodes");
         assert_eq!(restored.sources(), [42]);
+    }
+
+    #[test]
+    fn filters_round_trip_ranges_and_categories() {
+        use grana_scene::FilterRange;
+        for held in [
+            FilterRange::new("area", -2.5, 8.0),
+            FilterRange::categories("kind", [4, 1, 9]),
+        ] {
+            let mut bytes = Vec::new();
+            {
+                let mut writer = Encoder::memory(&mut bytes);
+                held.encode(&mut writer);
+            }
+            let mut source = Cursor::new(bytes.clone());
+            let store = std::sync::Arc::new(
+                SpillStore::temporary(1 << 20).expect("the spill store is created"),
+            );
+            let cancel = Cancel::new();
+            let mut report = |_| {};
+            let mut read = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+            let restored = FilterRange::decode(&mut read).expect("the filter decodes");
+            assert_eq!(restored, held);
+        }
     }
 
     #[test]

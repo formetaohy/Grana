@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use grana_i18n::Fault;
-use grana_measure::{Filter, Group, Lasso, Table};
+use grana_measure::{Filter, FilterRule, Group, Lasso, Table};
 use grana_object::{MaskEdit, ObjectIds, SurfaceEdit, TrackSet};
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
@@ -15,8 +15,7 @@ use crate::segment::SegmentParams;
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterRange {
     key: String,
-    minimum: f64,
-    maximum: f64,
+    rule: FilterRule,
 }
 
 impl FilterRange {
@@ -25,15 +24,27 @@ impl FilterRange {
             !key.trim().is_empty(),
             "a filter range names a measurement column"
         );
-        assert!(
-            minimum.is_finite() && maximum.is_finite(),
-            "a filter range is finite"
-        );
-        assert!(minimum <= maximum, "a filter range is ordered");
         Self {
             key: key.to_string(),
-            minimum,
-            maximum,
+            rule: FilterRule::range(minimum, maximum),
+        }
+    }
+
+    pub fn categories(key: &str, selected: impl IntoIterator<Item = u32>) -> Self {
+        assert!(
+            !key.trim().is_empty(),
+            "a categorical filter names a measurement column"
+        );
+        Self {
+            key: key.to_string(),
+            rule: FilterRule::categories(selected),
+        }
+    }
+
+    pub fn from_filter(key: &str, filter: &Filter) -> Self {
+        Self {
+            key: key.to_string(),
+            rule: filter.rule().clone(),
         }
     }
 
@@ -41,28 +52,35 @@ impl FilterRange {
         &self.key
     }
 
-    pub fn minimum(&self) -> f64 {
-        self.minimum
+    pub fn rule(&self) -> &FilterRule {
+        &self.rule
     }
 
-    pub fn maximum(&self) -> f64 {
-        self.maximum
+    pub fn range(&self) -> Option<(f64, f64)> {
+        self.rule.range_of()
+    }
+
+    pub fn codes(&self) -> Option<&[u32]> {
+        self.rule.codes()
     }
 
     fn filter(&self, table: &Table) -> Result<Filter, Fault> {
         let column = table.column(&self.key).ok_or_else(|| Fault::FilterColumn {
             key: self.key.clone(),
         })?;
-        Ok(Filter::new(column, self.minimum, self.maximum))
+        Ok(Filter::of(column, self.rule.clone()))
     }
 
     fn migrate(&self, stretch: Stretch) -> Option<Self> {
-        let factor = factor_of(&self.key, stretch)?;
-        Some(Self::new(
-            &self.key,
-            self.minimum * factor,
-            self.maximum * factor,
-        ))
+        match &self.rule {
+            FilterRule::Range { minimum, maximum } => {
+                let factor = factor_of(&self.key, stretch)?;
+                Some(Self::new(&self.key, minimum * factor, maximum * factor))
+            }
+            FilterRule::Categories(codes) => {
+                Some(Self::categories(&self.key, codes.iter().copied()))
+            }
+        }
     }
 }
 

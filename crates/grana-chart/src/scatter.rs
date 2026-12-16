@@ -22,7 +22,57 @@ pub fn paint(
     let frame = style.metrics.frame(rect);
     let x = Axis::new(scatter.x_low(), scatter.x_high(), 5);
     let y = Axis::new(scatter.y_low(), scatter.y_high(), 4);
-    grid::grid(painter, rect, style, x, y);
+    match (scatter.x_categories(), scatter.y_categories()) {
+        (None, None) => grid::grid(painter, rect, style, x, y),
+        (Some(categories), None) => {
+            grid::category_labels(painter, rect, style, categories.labels());
+            grid::category_separators_x(painter, frame, style, categories.len());
+            grid::axis(painter, rect, style, y);
+        }
+        (None, Some(categories)) => {
+            grid::vertical(painter, rect, style, x);
+            grid::category_labels_y(painter, rect, style, categories.labels());
+            grid::category_separators_y(painter, frame, style, categories.len());
+        }
+        (Some(x_categories), Some(y_categories)) => {
+            grid::category_labels(painter, rect, style, x_categories.labels());
+            grid::category_labels_y(painter, rect, style, y_categories.labels());
+            grid::category_separators_x(painter, frame, style, x_categories.len());
+            grid::category_separators_y(painter, frame, style, y_categories.len());
+        }
+    }
+    if let Some(flags) = &decor.gates.x_categories {
+        let count = flags.len().max(1);
+        let width = frame.width() / count as f32;
+        for (index, selected) in flags.iter().enumerate() {
+            if *selected {
+                painter.rect(
+                    Rect::from_min_max(
+                        Vec2::new(frame.min.x + width * index as f32, frame.min.y),
+                        Vec2::new(frame.min.x + width * (index + 1) as f32, frame.max.y),
+                    ),
+                    Corners::ZERO,
+                    accent.with_alpha(0.05),
+                );
+            }
+        }
+    }
+    if let Some(flags) = &decor.gates.y_categories {
+        let count = flags.len().max(1);
+        let height = frame.height() / count as f32;
+        for (index, selected) in flags.iter().enumerate() {
+            if *selected {
+                painter.rect(
+                    Rect::from_min_max(
+                        Vec2::new(frame.min.x, frame.max.y - height * (index + 1) as f32),
+                        Vec2::new(frame.max.x, frame.max.y - height * index as f32),
+                    ),
+                    Corners::ZERO,
+                    accent.with_alpha(0.05),
+                );
+            }
+        }
+    }
     match (decor.gates.x, decor.gates.y) {
         (Some(first), Some(second)) => {
             let bounds = Rect::from_min_max(

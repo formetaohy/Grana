@@ -1721,7 +1721,7 @@ impl Table {
     ) -> Vec<u32> {
         let mut mask = self.frame_mask(frame);
         for filter in filters {
-            mask.intersect(&self.filter_mask(*filter));
+            mask.intersect(&self.filter_mask(filter));
         }
         if let Some(lasso) = lasso {
             mask.intersect(&self.lasso_mask(lasso));
@@ -1738,7 +1738,7 @@ impl Table {
         }
     }
 
-    pub fn filter_mask(&self, filter: Filter) -> Mask {
+    pub fn filter_mask(&self, filter: &Filter) -> Mask {
         assert!(
             filter.column() < self.columns.len(),
             "a filter names a column of its table"

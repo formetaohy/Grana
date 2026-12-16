@@ -3,6 +3,7 @@ use grana_i18n::Language;
 use grana_measure::Plot;
 use grana_ui::{Align, Corners, Mark, Painter, Rect, TextStyle, Theme};
 
+use crate::category::paint as category_paint;
 use crate::comparison::Comparison;
 use crate::decor::{Decor, Gates, Highlight};
 use crate::distribution::paint as distribution_paint;
@@ -96,6 +97,9 @@ impl View<'_> {
             Plot::Histogram(histogram) => {
                 histogram_paint(painter, rect, histogram, &style, &self.decor, empty)
             }
+            Plot::Categories(categories) => {
+                category_paint(painter, rect, categories, &style, &self.decor, empty)
+            }
             Plot::Scatter(scatter) => {
                 scatter_paint(painter, rect, scatter, &style, &self.decor, empty)
             }
@@ -158,7 +162,7 @@ impl Chart {
             plot: &self.plot,
             style,
             decor: Decor {
-                gates: self.gate,
+                gates: self.gate.clone(),
                 highlight: self.highlight,
                 ..Decor::default()
             },
@@ -207,9 +211,12 @@ impl Page {
                     plot: &chart.plot,
                     style: *style,
                     decor: Decor {
-                        gates: chart.gate,
+                        gates: chart.gate.clone(),
                         highlight: chart.highlight,
-                        ..*decor
+                        pointer: decor.pointer,
+                        lasso: decor.lasso,
+                        brush: decor.brush,
+                        sparse: decor.sparse,
                     },
                 };
                 view.paint(painter, rect);

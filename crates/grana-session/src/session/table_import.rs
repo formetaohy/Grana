@@ -1626,7 +1626,7 @@ mod tests {
             "/tables/nuclei_features/obs",
             serde_json::json!({
                 "_index": "_index",
-                "column-order": ["label", "score"],
+                "column-order": ["label", "score", "kind"],
                 "encoding-type": "dataframe",
                 "encoding-version": "0.2.0",
             }),
@@ -1654,6 +1654,14 @@ mod tests {
             float32(),
             FillValue::from(0.0f32),
             &[10.0, 99.0, 30.0],
+        );
+        fill::<String>(
+            &store,
+            "/tables/nuclei_features/obs/kind",
+            &[3],
+            string(),
+            FillValue::from(String::new()),
+            &["Beta".to_string(), "Alpha".to_string(), "Beta".to_string()],
         );
         group(
             &store,
@@ -1886,6 +1894,262 @@ mod tests {
             present,
             [20.0, 99.0],
             "track features aggregate their detections"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
+    }
+
+    #[test]
+    fn categorical_columns_drive_category_plots_and_filters_in_order() {
+        crate::test_ledger();
+        let path = spatial_fixture();
+        let mut session = Session::new();
+        session.execute(Command::OpenPath(path.clone()));
+        until(
+            &mut session,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the spatial fixture dataset",
+        );
+        let set = session
+            .scene()
+            .and_then(|scene| {
+                scene
+                    .objects
+                    .iter()
+                    .find(|held| held.name() == "circles")
+                    .map(|held| held.id())
+            })
+            .expect("the circles set imports");
+        session.execute(Command::SetMeasureSet(Some(set)));
+        until(
+            &mut session,
+            |session| {
+                session.measure().table().is_some_and(|table| {
+                    table.column("ngff_first_kind").is_some()
+                        && table.column("ngff_circles_score").is_some()
+                })
+            },
+            "a measure table holding the categorical column",
+        );
+        let table = session.measure().table().expect("the measure table builds");
+        let kind = table
+            .column("ngff_first_kind")
+            .expect("the categorical column measures");
+        let score = table
+            .column("ngff_circles_score")
+            .expect("the score column measures");
+        session.execute(Command::SetMeasureView(
+            grana_measure::MeasureView::Histogram,
+        ));
+        session.execute(Command::SetPlotAxis {
+            axis: grana_measure::PlotAxis::X,
+            column: kind,
+        });
+        until(
+            &mut session,
+            |session| session.measure().plot().is_some(),
+            "a category histogram",
+        );
+        let plot = session.measure().plot().expect("the histogram builds");
+        let grana_measure::Plot::Categories(categories) = plot else {
+            panic!("a categorical column plots as category counts");
+        };
+        assert_eq!(categories.view(), grana_measure::MeasureView::Histogram);
+        assert_eq!(
+            categories.categories().labels(),
+            ["Alpha".to_string(), "Beta".to_string()]
+        );
+        assert_eq!(categories.count(0), 1);
+        assert_eq!(categories.count(1), 1);
+        session.execute(Command::SetCategoryGate {
+            column: kind,
+            categories: vec![1],
+        });
+        until(
+            &mut session,
+            |session| session.measure().rows().len() == 1,
+            "a category filter",
+        );
+        let row = session.measure().rows()[0] as usize;
+        let table = session.measure().table().expect("the table stays");
+        assert_eq!(
+            table.materialize(kind)[row].present(),
+            Some(1.0),
+            "the filter keeps the selected category"
+        );
+        session.execute(Command::SetMeasureView(
+            grana_measure::MeasureView::Distribution,
+        ));
+        until(
+            &mut session,
+            |session| {
+                matches!(
+                    session.measure().plot(),
+                    Some(grana_measure::Plot::Categories(categories))
+                        if categories.view() == grana_measure::MeasureView::Distribution
+                )
+            },
+            "a category distribution",
+        );
+        let Some(grana_measure::Plot::Categories(categories)) = session.measure().plot() else {
+            unreachable!("the category distribution was awaited");
+        };
+        assert_eq!(categories.total(), 2);
+        assert_eq!(categories.gated_total(), 1);
+        assert_eq!(categories.gated(0), 0);
+        assert_eq!(categories.gated(1), 1);
+        session.execute(Command::SetMeasureView(grana_measure::MeasureView::Scatter));
+        session.execute(Command::SetPlotAxis {
+            axis: grana_measure::PlotAxis::X,
+            column: kind,
+        });
+        session.execute(Command::SetPlotAxis {
+            axis: grana_measure::PlotAxis::Y,
+            column: score,
+        });
+        until(
+            &mut session,
+            |session| {
+                matches!(
+                    session.measure().plot(),
+                    Some(grana_measure::Plot::Scatter(scatter))
+                        if scatter.x_categories().is_some()
+                )
+            },
+            "a categorical scatter",
+        );
+        let Some(grana_measure::Plot::Scatter(scatter)) = session.measure().plot() else {
+            unreachable!("the category scatter was awaited");
+        };
+        let labels = scatter
+            .x_categories()
+            .expect("the x axis carries its categories");
+        assert_eq!(labels.labels(), ["Alpha".to_string(), "Beta".to_string()]);
+        assert_eq!(scatter.x_bins(), 2);
+        assert_eq!(scatter.x_low(), -0.5);
+        assert_eq!(scatter.x_high(), 1.5);
+        assert_eq!(scatter.total_at(0, 0) + scatter.total_at(0, 1), 1);
+        assert_eq!(scatter.total_at(1, 0) + scatter.total_at(1, 1), 1);
+        let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
+    }
+
+    #[test]
+    fn external_columns_round_trip_through_the_protocol() {
+        crate::test_ledger();
+        let (path, geff_path) = tracking_fixture();
+        let geff_label = geff_path
+            .to_str()
+            .expect("the fixture path is utf8")
+            .to_string();
+        let key = "ngff_nuclei_features_kind";
+        let mut session = Session::new();
+        session.execute(Command::OpenPath(path.clone()));
+        until(
+            &mut session,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the tracking fixture dataset",
+        );
+        assert!(session.import_tracks(&geff_path), "the track graph imports");
+        until(
+            &mut session,
+            |session| {
+                session.scene().is_some_and(|scene| {
+                    scene.objects.iter().any(|held| {
+                        held.provenance().file() == Some(geff_label.as_str())
+                            && held
+                                .external_columns()
+                                .iter()
+                                .any(|column| column.key() == key)
+                    })
+                })
+            },
+            "the categorical feature column attaching to the track set",
+        );
+        let set = session
+            .scene()
+            .and_then(|scene| {
+                scene
+                    .objects
+                    .iter()
+                    .find(|held| held.provenance().file() == Some(geff_label.as_str()))
+                    .map(|held| {
+                        let index = held
+                            .external_columns()
+                            .iter()
+                            .position(|column| column.key() == key)
+                            .expect("the categorical column attaches")
+                            as u32;
+                        (held.id(), index)
+                    })
+            })
+            .expect("the track set imports");
+        let (set_id, column_index) = set;
+        let grouping = grana_measure::Grouping::Category {
+            column: key.to_string(),
+        };
+        session.execute(Command::SetGrouping {
+            set: set_id,
+            grouping: grouping.clone(),
+        });
+        let mut coloring = grana_display::Coloring::new();
+        coloring.set_metric(Some(grana_scene::ObjectColor::External(column_index)));
+        session.execute(Command::SetObjectColoring {
+            set: set_id,
+            coloring,
+        });
+        session.execute(Command::CaptureProtocol);
+        let protocol = session
+            .protocol()
+            .expect("the session captures its protocol")
+            .clone();
+        let text = protocol.to_toml().expect("the protocol serializes");
+        assert!(
+            text.contains(key),
+            "the protocol carries the external column"
+        );
+        assert!(
+            text.contains("external = true"),
+            "the protocol carries the external coloring"
+        );
+        assert!(
+            text.contains("kind = \"category\""),
+            "the protocol carries the category grouping"
+        );
+        let restored = grana_protocol::Protocol::from_toml(&text)
+            .expect("the protocol round-trips through TOML");
+        assert_eq!(
+            restored
+                .to_toml()
+                .expect("the restored protocol serializes"),
+            text,
+            "the protocol serialization is canonical"
+        );
+        let mut replay = Session::new();
+        replay.execute(Command::OpenPath(path.clone()));
+        until(
+            &mut replay,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the replay dataset",
+        );
+        replay.set_protocol(restored);
+        replay.execute(Command::ApplyProtocol);
+        until(
+            &mut replay,
+            |session| {
+                !session.replaying()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|held| {
+                            held.provenance().file() == Some(geff_label.as_str())
+                                && held
+                                    .external_columns()
+                                    .iter()
+                                    .any(|column| column.key() == key)
+                                && held.grouping() == &grouping
+                                && held.object_coloring().metric()
+                                    == Some(grana_scene::ObjectColor::External(column_index))
+                        })
+                    })
+            },
+            "the replayed category grouping and coloring",
         );
         let _ = std::fs::remove_dir_all(path.parent().expect("the fixture has a parent"));
     }

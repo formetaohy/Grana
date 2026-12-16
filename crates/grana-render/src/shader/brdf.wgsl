@@ -72,23 +72,3 @@ fn shade_surface(
         * (diffuse_weight * albedo * scene_environment(normal) + reflected * fresnel);
     return direct + environment;
 }
-
-const SHADE_VOLUME_ROUGHNESS: f32 = 0.42;
-
-fn project_shaded(albedo: vec3<f32>, normal: vec3<f32>, position: vec3<f32>, normal_spread: f32) -> vec3<f32> {
-    let view = view_direction(position);
-    let facing = select(normal, -normal, dot(normal, view) < 0.0);
-    return shade_surface(
-        albedo,
-        SHADE_VOLUME_ROUGHNESS,
-        0.0,
-        facing,
-        view,
-        frame.light.xyz,
-        1.0,
-        frame.shading.x,
-        frame.shading.y,
-        1.0,
-        normal_spread,
-    );
-}

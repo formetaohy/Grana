@@ -4,8 +4,8 @@ use grana_chart::{
 };
 use grana_i18n::Language;
 use grana_measure::{
-    Distribution, Enrichment, Filter, Histogram, Lasso, MeasureView, Measured, NearestNeighbour,
-    Observation, Plot, Ripley, Scatter, Table, Trend,
+    CategoryPlot, Distribution, Enrichment, Filter, Histogram, Lasso, MeasureView, Measured,
+    NearestNeighbour, Observation, Plot, Ripley, Scatter, Table, Trend,
 };
 use grana_scene::{Item, Measure, ObjectSetId, Selection};
 use grana_session::Command;
@@ -42,6 +42,7 @@ enum Readout {
         point: Option<usize>,
     },
     Enrichment(usize),
+    Category(usize),
 }
 
 struct PlotView<'a> {
@@ -75,19 +76,29 @@ impl PlotView<'_> {
         match self.plot {
             Plot::Histogram(histogram) => Gates {
                 x: range(self.filters, histogram.column()),
-                y: None,
+                ..Gates::default()
+            },
+            Plot::Categories(categories) => Gates {
+                x_categories: crate::chart::category_flags(
+                    self.table,
+                    self.filters,
+                    categories.column(),
+                ),
+                ..Gates::default()
             },
             Plot::Scatter(scatter) => Gates {
                 x: range(self.filters, scatter.x()),
                 y: range(self.filters, scatter.y()),
+                x_categories: crate::chart::category_flags(self.table, self.filters, scatter.x()),
+                y_categories: crate::chart::category_flags(self.table, self.filters, scatter.y()),
             },
             Plot::Distribution(distribution) => Gates {
                 x: range(self.filters, distribution.column()),
-                y: None,
+                ..Gates::default()
             },
             Plot::Trend(trend) => Gates {
-                x: None,
                 y: range(self.filters, trend.column()),
+                ..Gates::default()
             },
             Plot::Ripley(_) | Plot::NearestNeighbour(_) => Gates::default(),
             Plot::Enrichment(_) => Gates::default(),
@@ -102,6 +113,22 @@ impl PlotView<'_> {
                     .cached_value(row, histogram.column())?
                     .present()? as f32,
             )),
+            Plot::Categories(categories) => {
+                let code = self
+                    .table
+                    .cached_value(row, categories.column())?
+                    .present()?;
+                if !code.is_finite()
+                    || code < 0.0
+                    || code.fract() != 0.0
+                    || code > f64::from(u32::MAX)
+                {
+                    return None;
+                }
+                let index = code as usize;
+                (index < categories.categories().len())
+                    .then_some(Highlight::Group { index, value: 0.0 })
+            }
             Plot::Scatter(scatter) => Some(Highlight::Point(Vec2::new(
                 self.table.cached_value(row, scatter.x())?.present()? as f32,
                 self.table.cached_value(row, scatter.y())?.present()? as f32,
@@ -165,6 +192,7 @@ pub(crate) fn view<'a>(
     let hovering = frame.contains(pointer) && !active;
     let readout = match plot {
         Plot::Histogram(histogram) if hovering => histogram_readout(histogram, frame, pointer),
+        Plot::Categories(categories) if hovering => category_readout(categories, frame, pointer),
         Plot::Scatter(scatter) if hovering => {
             scatter_readout(scatter, table, measure, frame, pointer)
         }
@@ -176,6 +204,7 @@ pub(crate) fn view<'a>(
         Plot::NearestNeighbour(nearest) if hovering => nearest_readout(nearest, frame, pointer),
         Plot::Enrichment(enrichment) if hovering => enrichment_readout(enrichment, frame, pointer),
         Plot::Histogram(_)
+        | Plot::Categories(_)
         | Plot::Scatter(_)
         | Plot::Distribution(_)
         | Plot::Trend(_)
@@ -296,7 +325,8 @@ fn range(filters: &[Filter], column: usize) -> Option<(f32, f32)> {
     filters
         .iter()
         .find(|filter| filter.column() == column)
-        .map(|filter| (filter.minimum() as f32, filter.maximum() as f32))
+        .and_then(|filter| filter.range())
+        .map(|(minimum, maximum)| (minimum as f32, maximum as f32))
 }
 
 fn summary_text(
@@ -328,6 +358,21 @@ fn summary_text(
                 gated,
                 bin_total,
             )
+        }
+        (Plot::Categories(categories), Readout::Category(index)) => {
+            let column = &table.columns()[categories.column()];
+            let name = grana_chart::describe::column(language, column);
+            let label = categories.category(index).unwrap_or_default();
+            let total = categories.count(index);
+            let gated = categories.gated(index);
+            let mut text = format!("{name} · {label} · n={total}");
+            if gated != total {
+                text.push_str(&format!(
+                    " · {}",
+                    grana_i18n::measure::gated_count(language, gated, total)
+                ));
+            }
+            text
         }
         (Plot::Scatter(scatter), Readout::Cell { x, y, observation }) => {
             let first = &table.columns()[scatter.x()];
@@ -510,6 +555,13 @@ fn histogram_readout(histogram: &Histogram, frame: Rect, pointer: Vec2) -> Reado
     }
 }
 
+fn category_readout(categories: &CategoryPlot, frame: Rect, pointer: Vec2) -> Readout {
+    match grana_chart::group_at(frame, categories.categories().len(), pointer) {
+        Some(index) => Readout::Category(index),
+        None => Readout::None,
+    }
+}
+
 fn scatter_axes(scatter: &Scatter) -> (Axis, Axis) {
     (
         Axis::new(scatter.x_low(), scatter.x_high(), 5),
@@ -651,6 +703,28 @@ fn positive(span: f32) -> bool {
     span.partial_cmp(&0.0) == Some(std::cmp::Ordering::Greater)
 }
 
+fn probe_category(
+    categories: &CategoryPlot,
+    table: &Table,
+    measure: &Measure,
+    event: PlotEvent,
+) -> Option<u32> {
+    let (position, _) = probe_inside(event)?;
+    let count = categories.categories().len();
+    if count == 0 {
+        return None;
+    }
+    let slot = (position.x * count as f32)
+        .floor()
+        .clamp(0.0, count as f32 - 1.0) as u32;
+    measure.rows().iter().copied().find(|row| {
+        table
+            .cached_value(*row as usize, categories.column())
+            .and_then(Measured::present)
+            .is_some_and(|value| value.is_finite() && value == f64::from(slot))
+    })
+}
+
 fn probe_histogram(
     histogram: &Histogram,
     table: &Table,
@@ -776,6 +850,7 @@ fn update_preview(
 fn probe_row(plot: &Plot, table: &Table, measure: &Measure, event: PlotEvent) -> Option<u32> {
     match plot {
         Plot::Histogram(histogram) => probe_histogram(histogram, table, measure, event),
+        Plot::Categories(categories) => probe_category(categories, table, measure, event),
         Plot::Scatter(scatter) => probe_scatter(scatter, table, measure, event),
         Plot::Distribution(distribution) => probe_distribution(distribution, table, measure, event),
         Plot::Trend(trend) => probe_trend(trend, table, measure, event),
@@ -806,6 +881,9 @@ pub(crate) fn apply(
     match plot {
         Plot::Histogram(histogram) => histogram_apply(
             event, measure, table, histogram, workspace, commands, &mut focus,
+        ),
+        Plot::Categories(categories) => category_apply(
+            event, measure, table, categories, workspace, commands, &mut focus,
         ),
         Plot::Scatter(scatter) => scatter_apply(
             event, measure, table, scatter, workspace, commands, &mut focus,
@@ -898,6 +976,72 @@ fn histogram_apply(
     }
 }
 
+fn category_apply(
+    event: PlotEvent,
+    measure: &Measure,
+    table: &Table,
+    categories: &CategoryPlot,
+    workspace: &mut Workspace,
+    commands: &mut Vec<Command>,
+    focus: &mut Option<(ObjectSetId, Observation)>,
+) {
+    let view = categories.view();
+    if workspace.drag.view.is_some_and(|held| held != view) {
+        workspace.drag = PlotDrag::default();
+    }
+    let raw = event.position;
+    let position = raw.clamp(Vec2::ZERO, Vec2::ONE);
+    match event.phase {
+        Phase::Down => {
+            workspace.drag.view = Some(view);
+            workspace.drag.gate = Some(BrushKind::Rectangle);
+            workspace.drag.origin = Some(position);
+            workspace.drag.moved = false;
+            workspace.drag.vertices.clear();
+        }
+        Phase::Move => {
+            if let Some(origin) = workspace.drag.origin
+                && origin.distance(position) > BRUSH_SLOP
+            {
+                workspace.drag.moved = true;
+            }
+        }
+        Phase::Up => {
+            let Some(origin) = workspace.drag.origin else {
+                return;
+            };
+            let moved = workspace.drag.moved || origin.distance(position) > BRUSH_SLOP;
+            if moved {
+                let count = categories.categories().len();
+                if count > 0 && (position.x - origin.x).abs() >= BRUSH_SLOP {
+                    let slot = |x: f32| {
+                        (x.clamp(1.0e-6, 1.0 - 1.0e-6) * count as f32)
+                            .floor()
+                            .clamp(0.0, count as f32 - 1.0) as u32
+                    };
+                    let (from, to) = (slot(origin.x), slot(position.x));
+                    let selected = (from.min(to)..=from.max(to)).collect::<Vec<_>>();
+                    commands.push(Command::SetCategoryGate {
+                        column: categories.column(),
+                        categories: selected,
+                    });
+                }
+            } else if inside(raw)
+                && let Some(set) = measure.set()
+                && let Some(row) = probe_category(categories, table, measure, event)
+            {
+                let observation = table.observation(row as usize);
+                locate_observation(set, observation, commands);
+                *focus = Some((set, observation));
+            }
+            workspace.drag.origin = None;
+            workspace.drag.moved = false;
+            workspace.drag.vertices.clear();
+        }
+        Phase::Leave | Phase::Cancel => workspace.drag = PlotDrag::default(),
+    }
+}
+
 fn scatter_apply(
     event: PlotEvent,
     measure: &Measure,
@@ -957,18 +1101,50 @@ fn scatter_apply(
                         commands.push(Command::SetLasso(Some(lasso)));
                     }
                 } else {
-                    let from_x = scatter_x(scatter, origin.x);
-                    let to_x = scatter_x(scatter, position.x);
-                    let from_y = scatter_y(scatter, origin.y);
-                    let to_y = scatter_y(scatter, position.y);
-                    if (position.x - origin.x).abs() >= BRUSH_SLOP
-                        && (position.y - origin.y).abs() >= BRUSH_SLOP
-                    {
+                    let x_categories = scatter.x_categories().map(|categories| categories.len());
+                    let y_categories = scatter.y_categories().map(|categories| categories.len());
+                    if let Some(count) = x_categories {
+                        if (position.x - origin.x).abs() >= BRUSH_SLOP {
+                            let slot = |x: f32| {
+                                (x.clamp(1.0e-6, 1.0 - 1.0e-6) * count as f32)
+                                    .floor()
+                                    .clamp(0.0, count as f32 - 1.0)
+                                    as u32
+                            };
+                            let (from, to) = (slot(origin.x), slot(position.x));
+                            let selected = (from.min(to)..=from.max(to)).collect::<Vec<_>>();
+                            commands.push(Command::SetCategoryGate {
+                                column: scatter.x(),
+                                categories: selected,
+                            });
+                        }
+                    } else if (position.x - origin.x).abs() >= BRUSH_SLOP {
+                        let from_x = scatter_x(scatter, origin.x);
+                        let to_x = scatter_x(scatter, position.x);
                         commands.push(Command::SetGate {
                             column: scatter.x(),
                             minimum: f64::from(from_x.min(to_x)),
                             maximum: f64::from(from_x.max(to_x)),
                         });
+                    }
+                    if let Some(count) = y_categories {
+                        if (position.y - origin.y).abs() >= BRUSH_SLOP {
+                            let slot = |y: f32| {
+                                (y.clamp(1.0e-6, 1.0 - 1.0e-6) * count as f32)
+                                    .floor()
+                                    .clamp(0.0, count as f32 - 1.0)
+                                    as u32
+                            };
+                            let (from, to) = (slot(origin.y), slot(position.y));
+                            let selected = (from.min(to)..=from.max(to)).collect::<Vec<_>>();
+                            commands.push(Command::SetCategoryGate {
+                                column: scatter.y(),
+                                categories: selected,
+                            });
+                        }
+                    } else if (position.y - origin.y).abs() >= BRUSH_SLOP {
+                        let from_y = scatter_y(scatter, origin.y);
+                        let to_y = scatter_y(scatter, position.y);
                         commands.push(Command::SetGate {
                             column: scatter.y(),
                             minimum: f64::from(from_y.min(to_y)),

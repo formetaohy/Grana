@@ -1,7 +1,7 @@
 use grana_i18n::{Language, measure};
 use grana_measure::{
-    Column, Distribution, Enrichment, Histogram, NearestNeighbour, Plot, Population, Ripley,
-    Scatter, Table, Trend, Unit,
+    Column, Distribution, Enrichment, Histogram, MeasureView, NearestNeighbour, Plot, Population,
+    Ripley, Scatter, Table, Trend, Unit,
 };
 
 pub struct Description {
@@ -36,6 +36,18 @@ pub fn plot(language: Language, plot: &Plot, table: &Table, target: Option<&str>
             measure::y_objects(language).to_string(),
             format!("X: {}", column(language, &columns[histogram.column()])),
         ),
+        Plot::Categories(categories) => {
+            let name = column(language, &columns[categories.column()]);
+            let title = match categories.view() {
+                MeasureView::Distribution => measure::distribution_title(language, &name),
+                _ => measure::histogram_title(language, &name),
+            };
+            (
+                title,
+                measure::y_objects(language).to_string(),
+                format!("X: {name}"),
+            )
+        }
         Plot::Scatter(scatter) => (
             measure::scatter_title(
                 language,
@@ -85,7 +97,7 @@ pub fn plot(language: Language, plot: &Plot, table: &Table, target: Option<&str>
 
 pub fn empty(language: Language, plot: &Plot) -> &'static str {
     match plot {
-        Plot::Histogram(_) | Plot::Scatter(_) | Plot::Distribution(_) => {
+        Plot::Histogram(_) | Plot::Categories(_) | Plot::Scatter(_) | Plot::Distribution(_) => {
             measure::no_objects(language)
         }
         Plot::Trend(_) => measure::no_frames_trend(language),
@@ -107,6 +119,20 @@ pub fn caption(plot: &Plot, table: &Table, language: Language, target: Option<&s
     let total = table.rows() as u64;
     match plot {
         Plot::Histogram(histogram) => histogram_summary(histogram, table, total, language),
+        Plot::Categories(categories) => {
+            let count = measure::comparison_summary(language, categories.categories().len());
+            if categories.gated_total() < categories.total() {
+                format!(
+                    "{count} · {}",
+                    measure::gated_objects(language, categories.gated_total(), categories.total())
+                )
+            } else {
+                format!(
+                    "{count} · {}",
+                    measure::objects(language, categories.total())
+                )
+            }
+        }
         Plot::Scatter(scatter) => scatter_summary(scatter, total, language),
         Plot::Distribution(distribution) => distribution_summary(distribution, language),
         Plot::Trend(trend) => {

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use grana_display::Plane;
-use grana_geometry::{SectionCutter, SectionIndex, SectionPlane, SectionResume};
+use grana_geometry::{PackedMesh, SectionCutter, SectionIndex, SectionPlane, SectionResume};
 use grana_gpu::{Pipelines, Table};
 use grana_volume::srgb_to_linear;
 use wgpu::{
@@ -14,7 +14,7 @@ use wgpu::{
 };
 
 use crate::layout::Layouts;
-use crate::schema::{Digest, LayerKey, SceneFrame};
+use crate::schema::{Digest, LayerKey, LayerShape, SceneFrame};
 use crate::shader::Part;
 use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
 
@@ -1176,43 +1176,58 @@ impl Sections {
                             self.misses += 1;
                             let mut corners = std::mem::take(&mut self.scratch);
                             corners.clear();
-                            let retained = self
-                                .indices
-                                .get(&key)
-                                .expect("a layer index exists")
-                                .objects[object]
-                                .is_some();
-                            if !retained && ephemeral.is_none() {
-                                let fresh =
-                                    Box::new(SectionIndex::new(&layer.mesh, object, plane.normal));
-                                let bytes = fresh.bytes();
-                                if self.admit_index(bytes, &pinned_index, &pinned, encoder) {
-                                    let seq = self.touch_index(key, object as u32);
-                                    let slot = &mut self
-                                        .indices
-                                        .get_mut(&key)
-                                        .expect("a layer index exists")
-                                        .objects[object];
-                                    *slot = Some(Indexed {
-                                        index: fresh,
-                                        bytes,
-                                        seq,
-                                    });
-                                    self.index_bytes += bytes;
-                                    self.index_count += 1;
-                                    pinned_index.insert((key, object as u32));
-                                } else {
-                                    ephemeral = Some(fresh);
+                            let polygon = layer.shape != LayerShape::Mesh;
+                            let retained = if polygon {
+                                false
+                            } else {
+                                let held = self
+                                    .indices
+                                    .get(&key)
+                                    .expect("a layer index exists")
+                                    .objects[object]
+                                    .is_some();
+                                if !held && ephemeral.is_none() {
+                                    let fresh = Box::new(SectionIndex::new(
+                                        &layer.mesh,
+                                        object,
+                                        plane.normal,
+                                    ));
+                                    let bytes = fresh.bytes();
+                                    if self.admit_index(bytes, &pinned_index, &pinned, encoder) {
+                                        let seq = self.touch_index(key, object as u32);
+                                        let slot = &mut self
+                                            .indices
+                                            .get_mut(&key)
+                                            .expect("a layer index exists")
+                                            .objects[object];
+                                        *slot = Some(Indexed {
+                                            index: fresh,
+                                            bytes,
+                                            seq,
+                                        });
+                                        self.index_bytes += bytes;
+                                        self.index_count += 1;
+                                        pinned_index.insert((key, object as u32));
+                                    } else {
+                                        ephemeral = Some(fresh);
+                                    }
                                 }
-                            }
+                                self.indices
+                                    .get(&key)
+                                    .expect("a layer index exists")
+                                    .objects[object]
+                                    .is_some()
+                            };
                             let cutting = std::time::Instant::now();
-                            let retained = self
-                                .indices
-                                .get(&key)
-                                .expect("a layer index exists")
-                                .objects[object]
-                                .is_some();
-                            let cut = if retained {
+                            let cut = if polygon {
+                                polygon_section(
+                                    &layer.mesh,
+                                    object,
+                                    &plane,
+                                    layer.shape,
+                                    &mut corners,
+                                )
+                            } else if retained {
                                 let seq = self.touch_index(key, object as u32);
                                 pinned_index.insert((key, object as u32));
                                 let held = self
@@ -1376,6 +1391,164 @@ fn own_bytes(quads: u32) -> u64 {
     u64::from(quads) * (4 * size_of::<[f32; 2]>() + size_of::<u32>()) as u64
 }
 
+fn triangle_area2(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs()
+}
+
+fn polygon_section(
+    mesh: &PackedMesh,
+    object: usize,
+    plane: &SectionPlane,
+    shape: LayerShape,
+    corners: &mut Vec<[f32; 2]>,
+) -> grana_geometry::SectionCut {
+    let before = corners.len();
+    let group = &mesh.groups()[object];
+    let extent = [0, 1, 2].map(|axis| group.scale()[axis] * 65535.0);
+    let max_extent = extent.iter().copied().fold(0.0f32, f32::max);
+    let reach = (0..3)
+        .map(|axis| {
+            let low = group.min()[axis].abs();
+            let high = (group.min()[axis] + extent[axis]).abs();
+            low.max(high)
+        })
+        .fold(0.0f32, f32::max);
+    let tolerance = (max_extent.max(reach) * 1.0e-4).max(1.0e-6);
+    let mut segments: Vec<([f32; 2], [f32; 2])> = Vec::new();
+    for triangle in 0..group.index_count() as usize / 3 {
+        let points = mesh.triangle(object, triangle);
+        let distances = points.map(|point| plane.distance(point));
+        if distances.iter().all(|value| value.abs() <= tolerance) {
+            let projected = points.map(|point| plane.project(point));
+            if triangle_area2(projected[0], projected[1], projected[2])
+                > tolerance * tolerance * 0.01
+            {
+                corners.extend([projected[0], projected[1], projected[2], projected[2]]);
+            }
+            continue;
+        }
+        if shape == LayerShape::PolygonOutline {
+            continue;
+        }
+        let mut found: Vec<[f32; 3]> = Vec::with_capacity(2);
+        for edge in 0..3 {
+            let next = (edge + 1) % 3;
+            let from = points[edge];
+            let to = points[next];
+            let a = distances[edge];
+            let b = distances[next];
+            if !((a <= 0.0 && b > 0.0) || (b <= 0.0 && a > 0.0)) {
+                continue;
+            }
+            let t = a / (a - b);
+            let point = [
+                from[0] + (to[0] - from[0]) * t,
+                from[1] + (to[1] - from[1]) * t,
+                from[2] + (to[2] - from[2]) * t,
+            ];
+            if found.iter().all(|held| {
+                (0..3)
+                    .map(|axis| (held[axis] - point[axis]).powi(2))
+                    .sum::<f32>()
+                    > tolerance * tolerance
+            }) {
+                found.push(point);
+            }
+        }
+        if found.len() == 2 {
+            segments.push((plane.project(found[0]), plane.project(found[1])));
+        }
+    }
+    if !segments.is_empty() {
+        let half = (max_extent * 0.02).max(tolerance);
+        let (origin, direction) = {
+            let (first, last) = segments[0];
+            let dx = last[0] - first[0];
+            let dy = last[1] - first[1];
+            let length = dx.hypot(dy);
+            if length > tolerance {
+                (first, Some([dx / length, dy / length]))
+            } else {
+                (first, None)
+            }
+        };
+        let mut emit = |from: [f32; 2], to: [f32; 2], normal: [f32; 2]| {
+            if (to[0] - from[0]).hypot(to[1] - from[1]) <= tolerance {
+                return;
+            }
+            let offset = [normal[0] * half, normal[1] * half];
+            corners.extend([
+                [from[0] - offset[0], from[1] - offset[1]],
+                [from[0] + offset[0], from[1] + offset[1]],
+                [to[0] + offset[0], to[1] + offset[1]],
+                [to[0] - offset[0], to[1] - offset[1]],
+            ]);
+        };
+        if let Some(direction) = direction {
+            let normal = [-direction[1], direction[0]];
+            let mut intervals = Vec::with_capacity(segments.len());
+            let mut collinear = true;
+            for (from, to) in &segments {
+                let rx = from[0] - origin[0];
+                let ry = from[1] - origin[1];
+                if (rx * direction[1] - ry * direction[0]).abs() > tolerance * 4.0 {
+                    collinear = false;
+                    break;
+                }
+                let t0 = rx * direction[0] + ry * direction[1];
+                let t1 = (to[0] - origin[0]) * direction[0] + (to[1] - origin[1]) * direction[1];
+                intervals.push(if t0 <= t1 { (t0, t1) } else { (t1, t0) });
+            }
+            if collinear {
+                intervals.sort_by(|left, right| left.0.total_cmp(&right.0));
+                let mut merged: Vec<(f32, f32)> = Vec::new();
+                for (low, high) in intervals {
+                    if let Some(last) = merged.last_mut()
+                        && low <= last.1 + tolerance * 2.0
+                    {
+                        last.1 = last.1.max(high);
+                    } else {
+                        merged.push((low, high));
+                    }
+                }
+                for (low, high) in merged {
+                    let from = [
+                        origin[0] + direction[0] * low,
+                        origin[1] + direction[1] * low,
+                    ];
+                    let to = [
+                        origin[0] + direction[0] * high,
+                        origin[1] + direction[1] * high,
+                    ];
+                    emit(from, to, normal);
+                }
+            } else {
+                for (from, to) in &segments {
+                    let dx = to[0] - from[0];
+                    let dy = to[1] - from[1];
+                    let length = dx.hypot(dy);
+                    if length > tolerance {
+                        emit(*from, *to, [-dy / length, dx / length]);
+                    }
+                }
+            }
+        } else {
+            for (from, to) in &segments {
+                let dx = to[0] - from[0];
+                let dy = to[1] - from[1];
+                let length = dx.hypot(dy);
+                if length > tolerance {
+                    emit(*from, *to, [-dy / length, dx / length]);
+                }
+            }
+        }
+    }
+    grana_geometry::SectionCut {
+        quads: (corners.len() - before) / 4,
+        next: None,
+    }
+}
+
 fn group(device: &Device, layouts: &Layouts, entries: &[BindGroupEntry<'_>]) -> BindGroup {
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("grana.section.group"),
@@ -1428,4 +1601,60 @@ fn stamps(scene: &SceneFrame<'_>) -> (u64, u64) {
     style_digest.mix(versions.classification());
     style_digest.mix(versions.appearance());
     (scene_digest.finish(), style_digest.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_geometry::{Mesh, MeshVertex};
+
+    fn square() -> PackedMesh {
+        let corners = [
+            [-1.0f32, -1.0, 0.0],
+            [1.0, -1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0],
+        ];
+        let vertices = corners
+            .into_iter()
+            .map(|position| MeshVertex::new(position, [0.0, 0.0, 1.0], 0))
+            .collect();
+        PackedMesh::new(Mesh::new(vertices, vec![0, 1, 2, 0, 2, 3]))
+    }
+
+    #[test]
+    fn polygon_sections_fill_coplanar_planes_and_cut_cross_sections() {
+        let mesh = square();
+        let mut corners = Vec::new();
+        let coplanar = SectionPlane::new(Vec3::Z, Vec3::X, 0.0);
+        let cut = polygon_section(&mesh, 0, &coplanar, LayerShape::PolygonFill, &mut corners);
+        assert_eq!(
+            cut.quads, 2,
+            "the coplanar square keeps both fill triangles"
+        );
+        assert!(cut.next.is_none());
+        corners.clear();
+        let crossing = SectionPlane::new(Vec3::X, Vec3::Y, 0.0);
+        let cut = polygon_section(&mesh, 0, &crossing, LayerShape::PolygonFill, &mut corners);
+        assert_eq!(
+            cut.quads, 1,
+            "a vertical section merges the crossing triangles into one stroke"
+        );
+        assert!(corners.iter().flatten().all(|value| value.is_finite()));
+        corners.clear();
+        let outline = polygon_section(
+            &mesh,
+            0,
+            &crossing,
+            LayerShape::PolygonOutline,
+            &mut corners,
+        );
+        assert_eq!(
+            outline.quads, 0,
+            "the fill layer alone draws the zero thickness cross section"
+        );
+        let outside = SectionPlane::new(Vec3::X, Vec3::Y, 2.0);
+        let cut = polygon_section(&mesh, 0, &outside, LayerShape::PolygonFill, &mut corners);
+        assert_eq!(cut.quads, 0, "a plane beyond the square cuts nothing");
+    }
 }
