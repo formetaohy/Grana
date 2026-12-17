@@ -15,7 +15,12 @@ impl ImageBricks {
 }
 
 impl Bricks for ImageBricks {
-    fn read(&self, request: BrickRequest, warps: &grana_warp::Warps) -> Result<BrickData, String> {
+    fn read(
+        &self,
+        request: BrickRequest,
+        warps: &grana_warp::Warps,
+        cancel: &grana_sync::Cancel,
+    ) -> Result<BrickData, String> {
         self.channels
             .read_brick(
                 request.time,
@@ -23,6 +28,7 @@ impl Bricks for ImageBricks {
                 request.coord,
                 warps,
                 request.channels,
+                cancel,
             )
             .map_err(|error| error.to_string())
     }

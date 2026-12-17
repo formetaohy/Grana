@@ -49,7 +49,14 @@ impl Session {
         let floor = source_channel.intensity().value(PICK_FLOOR);
         let time = scene.time();
         let data = channels
-            .read_region(time, level, channel, &ranges, &scene.drift_warps(time))
+            .read_region(
+                time,
+                level,
+                channel,
+                &ranges,
+                &scene.drift_warps(time),
+                &grana_sync::Cancel::new(),
+            )
             .map_err(Fault::from)?;
         let mut values = vec![0.0f32; data.voxel_count()];
         data.write_values_absent_as_nan(source_channel.no_data(), &mut values);

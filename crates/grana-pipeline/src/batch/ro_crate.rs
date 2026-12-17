@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use grana_i18n::Fault;
-use grana_interop::Crate;
-use grana_interop::utc_now;
+use grana_interop::{Clock, Crate};
 
 use super::Plan;
 use super::Row;
@@ -40,6 +39,7 @@ pub(super) fn write(
     evidence: &[Evidence],
     produced: &[&str],
     digests: &super::Digests,
+    clock: &Clock,
 ) -> Result<(), Fault> {
     let name = plan.output.file_name().map_or_else(
         || "grana-batch".to_string(),
@@ -51,7 +51,7 @@ pub(super) fn write(
         "Grana",
         env!("CARGO_PKG_VERSION"),
     );
-    record.date(&utc_now());
+    record.date(&clock.now());
     for (file, media) in ROOT_PARTS {
         let path = plan.output.join(file);
         if !produced.contains(&file) || !path.exists() {

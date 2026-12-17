@@ -154,7 +154,9 @@ fn bricks_transfer_in_bounded_writes_and_round_trip() {
         label: Some("grana.transfer.test.bricks.encode"),
     });
     transfer.encode(&mut encoder);
-    let (counters, _) = transfer.submit(encoder, &queue);
+    let (counters, _) = transfer
+        .submit(encoder, &queue)
+        .expect("the transfer submits");
     assert_eq!(counters.bricks, columns as u64);
     assert_eq!(counters.copies, pending.copies);
     assert_eq!(
@@ -217,7 +219,9 @@ fn bricks_recycle_across_submissions() {
             label: Some("grana.transfer.test.recycle.encode"),
         });
         transfer.encode(&mut encoder);
-        transfer.submit(encoder, &queue);
+        transfer
+            .submit(encoder, &queue)
+            .expect("the transfer submits");
         let read = read_texture(&device, &queue, &texture, [SIDE * 2, SIDE, SIDE], TEXEL);
         let offset = (round % 2) as usize * SIDE as usize * TEXEL as usize;
         for line in 0..rows {
@@ -251,7 +255,9 @@ fn buffer_transfer_round_trips() {
         label: Some("grana.transfer.test.buffer.encode"),
     });
     transfer.buffer(&mut encoder, &target, 0, &data);
-    let (counters, _) = transfer.submit(encoder, &queue);
+    let (counters, _) = transfer
+        .submit(encoder, &queue)
+        .expect("the transfer submits");
     assert!(
         counters.copies >= 2,
         "a large run splits into bounded slabs"
@@ -296,7 +302,9 @@ fn texture_transfer_round_trips() {
         texel,
         &data,
     );
-    transfer.submit(encoder, &queue);
+    transfer
+        .submit(encoder, &queue)
+        .expect("the transfer submits");
     let read = read_texture(&device, &queue, &texture, [width, height, 1], texel);
     assert_eq!(read, data);
 }
@@ -342,7 +350,9 @@ fn padded_texture_rows_round_trip() {
         texel,
         &data,
     );
-    transfer.submit(encoder, &queue);
+    transfer
+        .submit(encoder, &queue)
+        .expect("the transfer submits");
     let read = read_texture(&device, &queue, &texture, [width, height, 1], texel);
     assert_eq!(read, data);
 }
@@ -378,7 +388,9 @@ fn discard_drops_staged_copies() {
         label: Some("grana.transfer.test.discard.encode"),
     });
     transfer.encode(&mut encoder);
-    transfer.submit(encoder, &queue);
+    transfer
+        .submit(encoder, &queue)
+        .expect("the transfer submits");
     let read = read_texture(&device, &queue, &texture, [SIDE, SIDE, SIDE], TEXEL);
     assert!(
         read.iter().all(|byte| *byte == 0),

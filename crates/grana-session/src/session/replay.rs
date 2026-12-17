@@ -1060,6 +1060,7 @@ mod tests {
             project: false,
             channels: false,
             capture: None,
+            clock: grana_pipeline::Clock::fixed("2026-01-02T03:04:05Z"),
         });
         let mut outcome = None;
         while let Some(event) = batch.wait() {
@@ -1079,6 +1080,21 @@ mod tests {
             Some(Outcome::Failed { detail }) => panic!("the batch dataset failed: {detail}"),
             None => panic!("the batch reported no dataset"),
         }
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(output.join("ro-crate-metadata.json"))
+                .expect("the batch crate metadata reads"),
+        )
+        .expect("the batch crate metadata parses");
+        let root = metadata["@graph"]
+            .as_array()
+            .expect("the batch crate holds a graph")
+            .iter()
+            .find(|entry| entry["@id"] == "./")
+            .expect("the batch crate names its root dataset");
+        assert_eq!(
+            root["datePublished"], "2026-01-02T03:04:05Z",
+            "the batch crate records the injected clock"
+        );
 
         let mut session = open(&image);
         session.set_protocol(protocol.clone());
@@ -1390,6 +1406,7 @@ mod tests {
             project: false,
             channels: false,
             capture: None,
+            clock: grana_pipeline::Clock::fixed("2026-01-02T03:04:05Z"),
         });
         let mut outcome = None;
         while let Some(event) = batch.wait() {
@@ -1530,6 +1547,7 @@ mod tests {
             project,
             channels: false,
             capture,
+            clock: grana_pipeline::Clock::fixed("2026-01-02T03:04:05Z"),
         });
         let mut outcome = None;
         let mut failure = None;
@@ -2475,6 +2493,7 @@ mod tests {
             project: true,
             channels: false,
             capture: None,
+            clock: grana_pipeline::Clock::fixed("2026-01-02T03:04:05Z"),
         });
         let mut outcome = None;
         let mut failure = None;
@@ -2543,5 +2562,349 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(image.parent().expect("the fixture has a parent"));
         let _ = std::fs::remove_dir_all(&output);
+    }
+
+    #[test]
+    fn share_package_project_labels_and_metadata_match_interactive_save() {
+        crate::test_ledger();
+        let image = write_fixture("share-parity");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.set_clock(grana_pipeline::Clock::fixed("2026-01-02T03:04:05Z"));
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        builder.export_labels(spots);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spots)
+                            .is_some_and(|object| object.label_export().is_some())
+                    })
+            },
+            "the builder exports its labels",
+        );
+        let label_path = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(spots)
+            .and_then(|object| object.label_export())
+            .map(|export| PathBuf::from(export.path()))
+            .expect("the exported labels name their file");
+        let scene = builder.scene().expect("the builder holds a scene");
+        let name = scene.dataset.name().to_string();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::new(64, 64, false),
+        };
+        builder.observe_view(view.clone());
+        builder.execute(Command::SaveView);
+        builder.execute(Command::SetTime(1));
+        builder.execute(Command::CaptureProtocol);
+        until(
+            &mut builder,
+            |session| session.fingerprint.is_some(),
+            "the builder fingerprint",
+        );
+        let interactive = root.join("interactive.grana");
+        builder.save_project(interactive.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(interactive.as_path()),
+            "the interactive project save",
+        );
+        let parent = root.join("share");
+        assert!(
+            builder.package_into(parent.clone()),
+            "the share package starts"
+        );
+        let project_root = parent.join(format!(
+            "{}.{}",
+            crate::slug(&name),
+            grana_project::PACKAGE_EXTENSION
+        ));
+        until(
+            &mut builder,
+            |session| !session.writing() && project_root.join("analysis.grana").is_file(),
+            "the share package write",
+        );
+        let stamp = "2026-01-02T03:04:05Z";
+        let report = std::fs::read_to_string(project_root.join("report.html"))
+            .expect("the share report reads");
+        assert!(
+            report.contains(stamp),
+            "the report footer carries the injected clock"
+        );
+        assert!(
+            report.contains("measurements/"),
+            "the report links the package measurements"
+        );
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(project_root.join("ro-crate-metadata.json"))
+                .expect("the crate metadata reads"),
+        )
+        .expect("the crate metadata parses");
+        let graph = metadata["@graph"]
+            .as_array()
+            .expect("the crate metadata holds a graph");
+        let root_entity = graph
+            .iter()
+            .find(|entry| entry["@id"] == "./")
+            .expect("the crate names its root dataset");
+        assert_eq!(
+            root_entity["datePublished"], stamp,
+            "the crate records the injected clock"
+        );
+        let ids = graph
+            .iter()
+            .filter_map(|entry| entry["@id"].as_str())
+            .collect::<Vec<_>>();
+        for part in ["analysis.grana", "protocol.toml", "report.html"] {
+            assert!(ids.contains(&part), "the crate lists {part}");
+        }
+        assert!(
+            ids.iter()
+                .any(|id| id.starts_with("measurements/") && id.ends_with("-objects.csv")),
+            "the crate lists the measurement table"
+        );
+        let cancel = grana_sync::Cancel::new();
+        let read_project = |path: &Path| {
+            let store =
+                grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+            grana_project::Project::read(path, store, &cancel, &mut |_, _| {})
+                .expect("the project reads")
+        };
+        let packaged = read_project(&project_root.join("analysis.grana"));
+        let interactive_project = read_project(&interactive);
+        assert_eq!(packaged.shape, interactive_project.shape);
+        assert_eq!(packaged.fingerprint, interactive_project.fingerprint);
+        assert_eq!(
+            packaged.scene, interactive_project.scene,
+            "the share package records the same scene state as the interactive project"
+        );
+        assert_eq!(packaged.measure, interactive_project.measure);
+        assert_eq!(packaged.view, interactive_project.view);
+        assert_eq!(packaged.views, interactive_project.views);
+        assert_eq!(packaged.panes, interactive_project.panes);
+        match (&packaged.source, &interactive_project.source) {
+            (
+                grana_project::Source::File {
+                    name: packaged_name,
+                    path: packaged_path,
+                    series: packaged_series,
+                },
+                grana_project::Source::File {
+                    name: interactive_name,
+                    path: interactive_path,
+                    series: interactive_series,
+                },
+            ) => {
+                assert_eq!(packaged_name, interactive_name);
+                assert_eq!(packaged_series, interactive_series);
+                assert_eq!(interactive_path, &image);
+                assert_eq!(
+                    packaged_path,
+                    &PathBuf::from("data")
+                        .join(image.file_name().expect("the fixture names its zarr"))
+                );
+            }
+            _ => panic!("both projects record file sources"),
+        }
+        let relative = label_path
+            .strip_prefix(&image)
+            .expect("the label store lies inside the dataset");
+        let package_label = project_root
+            .join("data")
+            .join(image.file_name().expect("the fixture names its zarr"))
+            .join(relative);
+        let digest = |path: &Path| {
+            grana_file::digested(path, &grana_sync::Cancel::new(), &|_| false)
+                .expect("the labels digest")
+                .expect("the labels finish digesting")
+        };
+        assert_eq!(
+            digest(&package_label),
+            digest(&label_path),
+            "the share package carries the exported labels byte for byte"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn serve_zarr(root: PathBuf) -> String {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("the fixture server binds");
+        let port = listener.local_addr().expect("the fixture port").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let mut received = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !received.ends_with(b"\r\n\r\n") && received.len() < 1 << 16 {
+                        match stream.read(&mut byte) {
+                            Ok(0) | Err(_) => return,
+                            Ok(_) => received.push(byte[0]),
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&received).into_owned();
+                    let mut parts = head.split_whitespace();
+                    let method = parts.next().unwrap_or_default();
+                    let target = parts.next().unwrap_or_default();
+                    let key = target.split('?').next().unwrap_or_default();
+                    let relative = key.trim_start_matches('/');
+                    let path = root.join(
+                        relative
+                            .split('/')
+                            .filter(|part| !part.is_empty() && *part != "..")
+                            .collect::<PathBuf>(),
+                    );
+                    let (status, body) = match std::fs::read(&path) {
+                        Ok(bytes) => ("200 OK", bytes),
+                        Err(_) => ("404 Not Found", Vec::new()),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\ncontent-length: {}\r\ncontent-type: application/octet-stream\r\netag: \"fixture\"\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    if method != "HEAD" {
+                        let _ = stream.write_all(&body);
+                    }
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}/image.ome.zarr")
+    }
+
+    #[test]
+    fn remote_dataset_project_share_package_and_batch_sources_are_consistent() {
+        crate::test_ledger();
+        let image = write_fixture("remote-source");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let url = serve_zarr(root.clone());
+        let mut session = Session::new();
+        session.set_clock(grana_pipeline::Clock::fixed("2026-01-02T03:04:05Z"));
+        assert!(
+            matches!(session.begin_remote(url.clone()), Transfer::Started),
+            "the remote dataset starts opening"
+        );
+        until(
+            &mut session,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the remote dataset",
+        );
+        assert!(session.remote(), "the session reports a remote dataset");
+        until(
+            &mut session,
+            |session| session.fingerprint.is_some(),
+            "the remote fingerprint",
+        );
+        let scene = session.scene().expect("the remote session holds a scene");
+        let name = scene.dataset.name().to_string();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::NATIVE,
+        };
+        session.observe_view(view.clone());
+        let project_path = root.join("remote.grana");
+        session.save_project(project_path.clone(), view);
+        until(
+            &mut session,
+            |session| session.project() == Some(project_path.as_path()),
+            "the remote project save",
+        );
+        let cancel = grana_sync::Cancel::new();
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        let project = grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+            .expect("the remote project reads");
+        match &project.source {
+            grana_project::Source::Remote {
+                name: recorded,
+                url: recorded_url,
+                series,
+            } => {
+                assert_eq!(recorded, &name);
+                assert_eq!(recorded_url, &url);
+                assert_eq!(*series, 0);
+            }
+            other => panic!("the project records its remote source, not {other:?}"),
+        }
+        let mut reopened = Session::new();
+        assert!(matches!(
+            reopened.begin_project(project_path.clone()),
+            Transfer::Started
+        ));
+        until(
+            &mut reopened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the remote project reopen",
+        );
+        assert!(
+            reopened.remote(),
+            "the reopened project keeps its remote source"
+        );
+        let parent = root.join("share");
+        assert!(
+            !session.package_into(parent.clone()),
+            "a remote dataset cannot become a share package"
+        );
+        let message = session
+            .message()
+            .expect("the package refusal is reported")
+            .text(grana_i18n::Language::English);
+        assert!(
+            message.contains("local dataset"),
+            "the refusal names the local-dataset requirement: {message}"
+        );
+        assert!(!parent.exists(), "the refused package leaves no folder");
+        let error = discover(std::path::Path::new(&url), None)
+            .expect_err("a remote dataset cannot become a batch input");
+        match error {
+            Fault::Read { detail, .. } => assert!(
+                detail.contains("local dataset") && detail.contains("remote"),
+                "the batch refusal names both local inputs and the remote source: {detail}"
+            ),
+            other => panic!("the batch refusal is a read fault, not {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

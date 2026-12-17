@@ -24,6 +24,7 @@ pub use event::Event;
 pub use export::{ChannelLayer, DatasetSpec, LabelLayer, Summary as ExportSummary, write_dataset};
 pub use grana_analysis::SeedPolicy;
 pub use grana_i18n::stage::Stage;
+pub use grana_interop::Clock;
 pub use grana_report::Summary as QualitySummary;
 pub use profile::ProfileSource;
 pub use run::{

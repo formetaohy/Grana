@@ -53,6 +53,7 @@ struct Field<'a> {
     channel: usize,
     no_data: Option<grana_volume::NoData>,
     warps: &'a Warps,
+    cancel: &'a Cancel,
     leveling: &'a Leveling,
 }
 
@@ -60,7 +61,14 @@ impl CellField for Field<'_> {
     fn values(&self, ranges: &[Range<u32>; 3]) -> Result<Vec<f32>, Fault> {
         let values = self
             .reader
-            .read_region(self.time, self.level, self.channel, ranges, self.warps)
+            .read_region(
+                self.time,
+                self.level,
+                self.channel,
+                ranges,
+                self.warps,
+                self.cancel,
+            )
             .map_err(Fault::from)?;
         Ok(self.leveling.apply(&values, self.no_data))
     }
@@ -147,6 +155,7 @@ pub fn grow(
             &ranges,
             mask.as_ref(),
             &warps,
+            cancel,
         )?;
         let seeds = frame
             .detections()
@@ -160,6 +169,7 @@ pub fn grow(
             channel: request.channel,
             no_data: reader.pyramid().channels()[request.channel].no_data(),
             warps: &warps,
+            cancel,
             leveling: &leveling,
         };
         let Some(mut growth) = Growth::new(
@@ -202,7 +212,7 @@ pub fn grow(
             for channel in 0..channels {
                 data.push(
                     reader
-                        .read_region(time, level, channel, &extent, &warps)
+                        .read_region(time, level, channel, &extent, &warps, cancel)
                         .map_err(Fault::from)?,
                 );
             }

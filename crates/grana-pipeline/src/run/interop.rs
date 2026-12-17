@@ -83,7 +83,7 @@ pub fn interop(
                     .map(|slot| spot(&detections[*slot]))
                     .collect::<Vec<_>>();
                 let table = intensities(
-                    reader, &request, *time, slots, detections, &objects, &samples,
+                    reader, &request, *time, slots, detections, &objects, &samples, cancel,
                 )?;
                 ObjectFrame::Spots(Arc::new(
                     SpotSet::new(0, ids, spots, table).with_sources(sources(slots, &objects)?),
@@ -92,7 +92,7 @@ pub fn interop(
             Kind::Surfaces => {
                 let (mesh, statistics) = surfaces(slots, detections, &objects)?;
                 let table = intensities(
-                    reader, &request, *time, slots, detections, &objects, &samples,
+                    reader, &request, *time, slots, detections, &objects, &samples, cancel,
                 )?;
                 ObjectFrame::Surfaces(
                     SurfaceSet::paged(0, ids, &request.store, mesh, statistics, table)
@@ -103,7 +103,7 @@ pub fn interop(
             Kind::Filaments => {
                 let (mesh, statistics) = filaments(slots, detections, &objects)?;
                 let table = intensities(
-                    reader, &request, *time, slots, detections, &objects, &samples,
+                    reader, &request, *time, slots, detections, &objects, &samples, cancel,
                 )?;
                 let skeletons = vec![Skeleton::default(); statistics.len()];
                 ObjectFrame::Filaments(
@@ -282,6 +282,7 @@ fn bounds(positions: &[[f32; 3]]) -> Bounds {
     Bounds::new(low, high)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn intensities(
     reader: &Channels,
     request: &InteropRequest,
@@ -290,6 +291,7 @@ fn intensities(
     detections: &[grana_interop::Detection],
     objects: &Objects,
     samples: &Option<HashMap<u64, Vec<SampleStatistics>>>,
+    cancel: &Cancel,
 ) -> Result<IntensityTable, Fault> {
     if let Some(samples) = samples {
         let channels = objects.channels();
@@ -315,6 +317,7 @@ fn intensities(
         time,
         &spots,
         &request.drifts.warps(time, reader.pyramid().channel_count()),
+        cancel,
     )
 }
 
@@ -324,6 +327,7 @@ fn measure(
     time: u32,
     spots: &[Spot],
     warps: &grana_warp::Warps,
+    cancel: &Cancel,
 ) -> Result<IntensityTable, Fault> {
     let channels = reader.pyramid().channel_count();
     let extent = info.extent();
@@ -355,7 +359,7 @@ fn measure(
                 low[2]..high[2] + 1,
             ];
             let data: VoxelData = reader
-                .read_region(time, 0, channel, &ranges, warps)
+                .read_region(time, 0, channel, &ranges, warps, cancel)
                 .map_err(|error| Fault::external(error.to_string()))?;
             let mut samples = vec![0.0f64; data.voxel_count()];
             data.write_wide_values_absent_as_nan(

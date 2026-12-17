@@ -147,7 +147,7 @@ pub fn localization(
         let time = frame.time();
         let rows = frame.rows();
         done += rows.len() as u64;
-        if let Some(set) = spots(reader, time, rows, &request.alignment, &request.ids)? {
+        if let Some(set) = spots(reader, time, rows, &request.alignment, &request.ids, cancel)? {
             sink(Event::Frame {
                 time,
                 frame: ObjectFrame::Spots(Arc::new(set)),
@@ -172,6 +172,7 @@ fn spots(
     entries: &[Localization],
     alignment: &Alignment,
     ids: &ObjectIdSource,
+    cancel: &Cancel,
 ) -> Result<Option<SpotSet>, Fault> {
     if entries.is_empty() {
         return Ok(None);
@@ -188,7 +189,7 @@ fn spots(
         })
         .collect::<Vec<_>>();
     let sampling = alignment.sampling(time, reader.pyramid().channel_count());
-    let intensities = intensities(reader, time, &spots, &sampling)?;
+    let intensities = intensities(reader, time, &spots, &sampling, cancel)?;
     Ok(Some(SpotSet::new(
         0,
         ids.commit(spots.len()),
@@ -202,6 +203,7 @@ fn intensities(
     time: u32,
     spots: &[Spot],
     warps: &grana_warp::Warps,
+    cancel: &Cancel,
 ) -> Result<IntensityTable, Fault> {
     let channels = reader.pyramid().channel_count();
     let level = reader.pyramid().level(SAMPLE_LEVEL);
@@ -230,7 +232,7 @@ fn intensities(
         let size = [0, 1, 2].map(|axis| (high[axis] - low[axis]) as usize);
         for channel in 0..channels {
             let data = reader
-                .read_region(time, SAMPLE_LEVEL, channel, &ranges, warps)
+                .read_region(time, SAMPLE_LEVEL, channel, &ranges, warps, cancel)
                 .map_err(|error| Fault::external(error.to_string()))?;
             if data.voxel_count() != size.iter().product::<usize>() {
                 return Err(Fault::TileExtent);

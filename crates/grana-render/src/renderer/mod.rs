@@ -444,6 +444,7 @@ pub struct Renderer {
     transferred: grana_gpu::Counters,
     cadence: Cadence,
     claim: Claim,
+    consumer: Consumer,
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
     stamps: HashMap<SlotId, u64>,
@@ -462,6 +463,7 @@ impl Renderer {
         format: TextureFormat,
         ledger: &Arc<Ledger>,
         pipelines: &Pipelines,
+        consumer: Consumer,
     ) -> Result<Self, String> {
         let total = ledger.total().max(1);
         let layouts = Layouts::new(device);
@@ -554,6 +556,7 @@ impl Renderer {
             transferred: grana_gpu::Counters::default(),
             cadence: Cadence::default(),
             claim: dummy_claim,
+            consumer,
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
             stamps: HashMap::new(),
@@ -1011,8 +1014,13 @@ impl Renderer {
                 label: Some("grana.install.flush"),
             });
             self.transfer.encode(&mut encoder);
-            let (counters, _) = self.transfer.submit(encoder, queue);
-            self.transferred += counters;
+            match self.transfer.submit(encoder, queue) {
+                Ok((counters, _)) => self.transferred += counters,
+                Err(detail) => {
+                    self.resources = held;
+                    return Err(detail);
+                }
+            }
         }
         let carried = held
             .as_ref()
@@ -1505,6 +1513,16 @@ impl Renderer {
         queue: &Queue,
         frame: Frame<'_, '_>,
     ) -> Result<FrameInfo, String> {
+        let consumer = self.consumer;
+        grana_gpu::attributed(consumer, || self.draw_frame(device, queue, frame))
+    }
+
+    fn draw_frame(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        frame: Frame<'_, '_>,
+    ) -> Result<FrameInfo, String> {
         if frame.size[0] == 0 || frame.size[1] == 0 {
             return Err("the surface is not empty".to_string());
         }
@@ -1533,12 +1551,13 @@ impl Renderer {
             true => crate::mesh::surface_bytes(frame.scene.layers),
             false => 0,
         };
-        if grana_gpu::pressure() {
-            grana_gpu::relieve();
+        if let Some(report) = grana_gpu::relieve(self.consumer) {
             self.targets.clear();
             self.ceiling = self.ceiling.min(self.budget / 2).max(self.least());
             grana_log::warn!(
                 target: "grana::render",
+                consumer = ?self.consumer,
+                detail = %report.detail,
                 ceiling = self.ceiling,
                 "the device ran short of memory, so the frame targets are dropped and the residency ceiling shrinks"
             );
@@ -1557,10 +1576,9 @@ impl Renderer {
                 size,
                 self.demand.temporal,
             );
-            if !grana_gpu::pressure() {
+            let Some(report) = grana_gpu::relieve(self.consumer) else {
                 break (target, created);
-            }
-            grana_gpu::relieve();
+            };
             drop(target);
             attempts += 1;
             if attempts > 2 {
@@ -1571,6 +1589,8 @@ impl Renderer {
             self.ceiling = self.ceiling.min(self.budget / 2).max(self.least());
             grana_log::warn!(
                 target: "grana::render",
+                consumer = ?self.consumer,
+                detail = %report.detail,
                 ceiling = self.ceiling,
                 "the device ran short of memory, so the residency ceiling shrinks and the frame target is retried"
             );
@@ -2056,7 +2076,7 @@ impl Renderer {
         );
         self.present
             .present(&mut encoder, surface, &target.present_group, viewport);
-        let (counters, _) = self.transfer.submit(encoder, queue);
+        let (counters, _) = self.transfer.submit(encoder, queue)?;
         self.transferred += counters;
         Ok(true)
     }
@@ -2087,7 +2107,7 @@ impl Renderer {
             &target.present_group,
             [0, 0, size[0], size[1]],
         );
-        let (counters, _) = self.transfer.submit(encoder, queue);
+        let (counters, _) = self.transfer.submit(encoder, queue)?;
         self.transferred += counters;
         Ok(())
     }

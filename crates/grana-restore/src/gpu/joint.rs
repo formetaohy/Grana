@@ -165,6 +165,28 @@ impl<'a> JointWorkspace<'a> {
         views: &[JointView<'_>],
         plan: &Plan,
     ) -> Result<Self, String> {
+        match grana_gpu::scoped(device, || {
+            Self::allocate(device, queue, pipelines, shared, views, plan)
+        }) {
+            Ok(outcome) => outcome,
+            Err(wgpu::Error::OutOfMemory { .. }) => Err(
+                "the multi-view deconvolution ran out of graphics memory while allocating its workspace"
+                    .to_string(),
+            ),
+            Err(error) => Err(format!(
+                "the multi-view deconvolution workspace was rejected: {error}"
+            )),
+        }
+    }
+
+    fn allocate(
+        device: &'a Device,
+        queue: &'a Queue,
+        pipelines: &'a Pipelines,
+        shared: &JointGrid,
+        views: &[JointView<'_>],
+        plan: &Plan,
+    ) -> Result<Self, String> {
         let cap = storage_limits(device);
         let bytes = |dims: [u32; 3]| voxels(dims) * 4;
         let estimate = create_storage(

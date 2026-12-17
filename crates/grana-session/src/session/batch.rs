@@ -385,6 +385,7 @@ impl Session {
             project: self.batch_project,
             channels: self.batch_channels,
             capture: self.capturer.as_ref().map(|factory| factory()),
+            clock: self.clock.clone(),
         }));
     }
 

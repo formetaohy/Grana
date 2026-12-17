@@ -376,7 +376,10 @@ impl Session {
         };
         let source = Arc::new(grana_scene::PointsSource::new(
             scene,
-            Arc::new(grana_pipeline::points::Sampler::new(channels)),
+            Arc::new(grana_pipeline::points::Sampler::new(
+                channels,
+                grana_sync::Cancel::new(),
+            )),
             scene.point_reach(),
         ));
         let interval = scene.dataset.frame_interval();

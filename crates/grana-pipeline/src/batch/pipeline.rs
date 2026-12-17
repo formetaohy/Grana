@@ -294,7 +294,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             index: task.index,
             label: Stage::MeasuringPoints(reader.name().to_string()),
         });
-        let table = crate::points::table(&scene, &channels)?;
+        let table = crate::points::table(&scene, &channels, task.cancel)?;
         let rows = (0..table.rows() as u32).collect::<Vec<_>>();
         stream(&folder.join("points-objects.csv"), &table, &rows)?;
     }

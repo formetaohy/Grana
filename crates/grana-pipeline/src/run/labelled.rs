@@ -3,6 +3,7 @@ use std::ops::Range;
 use grana_analysis::{LabelBuilder, LabelSlab, trace_halo};
 use grana_object::SurfaceSet;
 use grana_scene::Drifts;
+use grana_sync::Cancel;
 use grana_volume::{Level, NoData, VoxelData};
 
 use crate::channels::Channels;
@@ -63,6 +64,7 @@ pub(super) struct Labelled<'a> {
     pub(super) labels: &'a [u32],
     pub(super) truncated: &'a [u32],
     pub(super) drifts: &'a Drifts,
+    pub(super) cancel: &'a Cancel,
 }
 
 pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, grana_i18n::Fault> {
@@ -74,6 +76,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, gra
         labels,
         truncated,
         drifts,
+        cancel,
     } = labelled;
     let width = ranges[0].end - ranges[0].start;
     let height = ranges[1].end - ranges[1].start;
@@ -106,7 +109,7 @@ pub(super) fn surfaces(labelled: Labelled<'_>) -> Result<Option<SurfaceSet>, gra
         for channel in 0..channels {
             data.push(
                 reader
-                    .read_region(time, level, channel, &extent, &warps)
+                    .read_region(time, level, channel, &extent, &warps, cancel)
                     .map_err(grana_i18n::Fault::from)?,
             );
         }

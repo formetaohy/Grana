@@ -56,38 +56,51 @@ pub struct Offline {
 
 impl Offline {
     pub fn headless() -> Result<Self, Fault> {
-        let headless = Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
-        let pipelines = headless.pipelines().clone();
-        let ledger = Arc::clone(headless.graphics().ledger());
-        let renderer = Renderer::new(
-            &headless.device,
-            &headless.queue,
-            grana_gpu::HEADLESS_FORMAT,
-            &ledger,
-            &pipelines,
-        )
-        .map_err(Fault::external)?;
-        let composer = Composer::new(&headless.device, &pipelines);
-        Ok(Self {
-            device: headless.device,
-            queue: headless.queue,
-            format: grana_gpu::HEADLESS_FORMAT,
-            ledger,
-            renderer,
-            composer,
-            pipelines,
-            passes: None,
-            profiled: 0,
-            #[cfg(test)]
-            fail_reservation: false,
-            #[cfg(test)]
-            initial_limit: None,
-            #[cfg(test)]
-            retries: 0,
-            #[cfg(test)]
-            retry_limit: None,
-            #[cfg(test)]
-            released_claim: None,
+        grana_gpu::attributed(Consumer::Export, || {
+            let outcome = (|| {
+                let headless =
+                    Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
+                let pipelines = headless.pipelines().clone();
+                let ledger = Arc::clone(headless.graphics().ledger());
+                let renderer = Renderer::new(
+                    &headless.device,
+                    &headless.queue,
+                    grana_gpu::HEADLESS_FORMAT,
+                    &ledger,
+                    &pipelines,
+                    Consumer::Export,
+                )
+                .map_err(Fault::external)?;
+                let composer = Composer::new(&headless.device, &pipelines);
+                Ok(Self {
+                    device: headless.device,
+                    queue: headless.queue,
+                    format: grana_gpu::HEADLESS_FORMAT,
+                    ledger,
+                    renderer,
+                    composer,
+                    pipelines,
+                    passes: None,
+                    profiled: 0,
+                    #[cfg(test)]
+                    fail_reservation: false,
+                    #[cfg(test)]
+                    initial_limit: None,
+                    #[cfg(test)]
+                    retries: 0,
+                    #[cfg(test)]
+                    retry_limit: None,
+                    #[cfg(test)]
+                    released_claim: None,
+                })
+            })();
+            match grana_gpu::relieve(Consumer::Export) {
+                Some(report) => Err(Fault::external(format!(
+                    "the offline renderer ran out of graphics memory: {}",
+                    report.detail
+                ))),
+                None => outcome,
+            }
         })
     }
 
@@ -103,7 +116,17 @@ impl Offline {
         cancel: &Cancel,
         progress: &mut dyn FnMut(u32, u32),
     ) -> Outcome {
-        let outcome = self.run_inner(task, cancel, progress);
+        let outcome =
+            grana_gpu::attributed(Consumer::Export, || self.run_inner(task, cancel, progress));
+        let outcome = match grana_gpu::relieve(Consumer::Export) {
+            Some(report) if !matches!(outcome, Outcome::Failed { .. }) => Outcome::Failed {
+                detail: Fault::external(format!(
+                    "the export ran out of graphics memory: {}",
+                    report.detail
+                )),
+            },
+            _ => outcome,
+        };
         if matches!(outcome, Outcome::Failed { .. } | Outcome::Cancelled) {
             self.renderer.release();
             self.ledger.refresh();
@@ -321,6 +344,10 @@ impl Offline {
             };
             let mut ui: Ui<()> = Ui::new(&self.device, &self.queue, self.format, &self.pipelines);
             ui.resize(export.size());
+            if let Some(fault) = export_pressure() {
+                export.discard();
+                return Outcome::Failed { detail: fault };
+            }
             if traced {
                 let started = layout_started.elapsed();
                 eprintln!(
@@ -345,6 +372,10 @@ impl Offline {
                     return Outcome::Failed {
                         detail: Fault::external(report.detail),
                     };
+                }
+                if let Some(fault) = export_pressure() {
+                    export.discard();
+                    return Outcome::Failed { detail: fault };
                 }
                 let pose = export.pose();
                 scene.set_time(pose.time);
@@ -412,9 +443,17 @@ impl Offline {
                 }
                 let planned = iteration.elapsed();
                 let prepped = iteration.saturating_duration_since(wake);
-                if let Err(detail) = self.pump(&bricks, &scene, &mut bricks_held) {
+                if let Err(detail) = self.pump(&bricks, &scene, &mut bricks_held, cancel) {
                     export.discard();
-                    return Outcome::Failed { detail };
+                    return if cancel.cancelled() {
+                        Outcome::Cancelled
+                    } else {
+                        Outcome::Failed { detail }
+                    };
+                }
+                if let Some(fault) = export_pressure() {
+                    export.discard();
+                    return Outcome::Failed { detail: fault };
                 }
                 let pumped = iteration.elapsed();
                 if let Some(detail) = self.renderer.degraded() {
@@ -571,6 +610,7 @@ impl Offline {
         bricks: &Arc<dyn Bricks>,
         scene: &Scene,
         held: &mut probe::Cache,
+        cancel: &Cancel,
     ) -> Result<(), Fault> {
         let Some(requests) = self
             .renderer
@@ -615,6 +655,7 @@ impl Offline {
                         warps
                             .get(&request.time)
                             .expect("a requested time is warped"),
+                        cancel,
                     )
                     .map_err(|error| Fault::external(error.to_string()))?;
                 let read = at.elapsed();
@@ -676,6 +717,15 @@ impl Offline {
     }
 }
 
+fn export_pressure() -> Option<Fault> {
+    grana_gpu::relieve(Consumer::Export).map(|report| {
+        Fault::external(format!(
+            "the export ran out of graphics memory: {}",
+            report.detail
+        ))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
@@ -704,7 +754,7 @@ mod tests {
     struct Synthetic;
 
     impl Bricks for Synthetic {
-        fn read(&self, _: BrickRequest, _: &Warps) -> Result<BrickData, String> {
+        fn read(&self, _: BrickRequest, _: &Warps, _: &Cancel) -> Result<BrickData, String> {
             let side = PADDED_SIDE as usize;
             let mut values = vec![0u8; side * side * side];
             for z in 0..side {
@@ -728,7 +778,7 @@ mod tests {
     }
 
     impl Bricks for CancelOnRead {
-        fn read(&self, _: BrickRequest, _: &Warps) -> Result<BrickData, String> {
+        fn read(&self, _: BrickRequest, _: &Warps, _: &Cancel) -> Result<BrickData, String> {
             self.cancel.trigger();
             Ok(BrickData::new(vec![VoxelData::U8(vec![
                 32u8;

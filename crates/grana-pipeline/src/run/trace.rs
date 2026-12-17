@@ -119,6 +119,7 @@ pub fn trace(
         windows,
         level,
         hint: hint.as_deref(),
+        cancel,
     };
     let intensity_channels = (0..channels)
         .filter(|channel| *channel != request.channel)
@@ -222,6 +223,7 @@ struct Reader<'a> {
     windows: u32,
     level: Level,
     hint: Option<&'a [u8]>,
+    cancel: &'a Cancel,
 }
 
 impl Reader<'_> {
@@ -231,7 +233,7 @@ impl Reader<'_> {
             .warps(self.time, self.reader.pyramid().channel_count());
         let ranges = [0..self.dims[0], 0..self.dims[1], z];
         self.reader
-            .read_region(self.time, 0, channel, &ranges, &warps)
+            .read_region(self.time, 0, channel, &ranges, &warps, self.cancel)
             .map_err(|error| Fault::external(error.to_string()))
     }
 }

@@ -687,7 +687,7 @@ impl EditWork {
                     strokes,
                     drifts,
                 };
-                run::mask(&self.channels, &self.objects, self.voxel, &request)?
+                run::mask(&self.channels, &self.objects, self.voxel, &request, cancel)?
             }
         };
         let total = frames.len().max(1);

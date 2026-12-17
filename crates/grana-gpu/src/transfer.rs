@@ -74,6 +74,8 @@ impl Slab {
     }
 }
 
+type Drain = fn(&Device, Option<SubmissionIndex>) -> Result<(), String>;
+
 pub struct Transfer {
     device: Device,
     slab_bytes: usize,
@@ -85,6 +87,8 @@ pub struct Transfer {
     epoch_slabs: u64,
     counters: Counters,
     gather_seconds: f64,
+    drain: Drain,
+    failure: Option<String>,
 }
 
 impl Transfer {
@@ -105,6 +109,8 @@ impl Transfer {
             epoch_slabs: 0,
             counters: Counters::default(),
             gather_seconds: 0.0,
+            drain: crate::drain,
+            failure: None,
         }
     }
 
@@ -127,35 +133,51 @@ impl Transfer {
         INFLIGHT_STAGING_BYTES.saturating_sub(self.outstanding)
     }
 
-    fn throttle(&mut self) {
+    fn throttle(&mut self) -> Result<(), String> {
         self.collect();
         while self.outstanding >= INFLIGHT_STAGING_BYTES {
-            crate::drain(&self.device, None)
-                .expect("the staging transfer drains the device while throttled");
+            (self.drain)(&self.device, None)?;
             self.collect();
         }
+        Ok(())
     }
 
-    fn write(&mut self, length: usize) -> (Buffer, u64) {
+    fn abort(&mut self, detail: String) {
+        if self.failure.is_none() {
+            self.failure = Some(detail);
+        }
+        self.pending.clear();
+        self.epoch_slabs = 0;
+        self.counters = Counters::default();
+        self.gather_seconds = 0.0;
+    }
+
+    fn write(&mut self, length: usize) -> Option<(Buffer, u64)> {
         assert!(
             length <= self.slab_bytes,
             "a staged segment fits one slab: {length} bytes"
         );
+        if self.failure.is_some() {
+            return None;
+        }
         let aligned = length.next_multiple_of(ALIGNMENT);
         if let Some(slab) = self.slabs.last_mut()
             && slab.cursor + aligned <= self.slab_bytes
         {
             let offset = slab.cursor as u64;
             slab.cursor += aligned;
-            return (slab.buffer.clone(), offset);
+            return Some((slab.buffer.clone(), offset));
         }
-        self.throttle();
+        if let Err(detail) = self.throttle() {
+            self.abort(detail);
+            return None;
+        }
         let mut slab = Slab::create(&self.device, self.slab_bytes);
         slab.cursor = aligned;
         self.slabs.push(slab);
         self.epoch_slabs += 1;
         let slab = self.slabs.last().expect("a pushed slab exists");
-        (slab.buffer.clone(), 0)
+        Some((slab.buffer.clone(), 0))
     }
 
     pub fn buffer(
@@ -173,11 +195,16 @@ impl Transfer {
             target_offset.is_multiple_of(4) && bytes.len().is_multiple_of(4),
             "a transferred buffer run keeps the copy alignment"
         );
+        if self.failure.is_some() {
+            return;
+        }
         let mut start = 0usize;
         let mut copies = 0u64;
         while start < bytes.len() {
             let segment = (bytes.len() - start).min(self.slab_bytes);
-            let (buffer, offset) = self.write(segment);
+            let Some((buffer, offset)) = self.write(segment) else {
+                return;
+            };
             {
                 let mut view = buffer
                     .slice(offset..offset + segment as u64)
@@ -222,6 +249,9 @@ impl Transfer {
             row * rows,
             "a transferred texture region covers every texel of its rows"
         );
+        if self.failure.is_some() {
+            return;
+        }
         let row_bytes = row.next_multiple_of(ALIGNMENT);
         let height = extent[1] as usize;
         let mut copies = 0u64;
@@ -231,7 +261,9 @@ impl Transfer {
                 let lines = (self.slab_bytes / row_bytes).max(1).min(height - y);
                 let length = row_bytes * lines;
                 let source = (z * height + y) * row;
-                let (buffer, offset) = self.write(length);
+                let Some((buffer, offset)) = self.write(length) else {
+                    return;
+                };
                 {
                     let mut view = buffer
                         .slice(offset..offset + length as u64)
@@ -325,6 +357,9 @@ impl Transfer {
                 "a transferred brick covers every texel of its rows"
             );
         }
+        if self.failure.is_some() {
+            return;
+        }
         self.counters.columns += columns.len() as u64;
         self.counters.bricks += columns.len() as u64;
         self.counters.textures += 1;
@@ -341,7 +376,9 @@ impl Transfer {
             let run = &columns[start..start + count];
             let row_bytes = (stride * count).next_multiple_of(ALIGNMENT);
             let length = row_bytes * rows;
-            let (buffer, offset) = self.write(length);
+            let Some((buffer, offset)) = self.write(length) else {
+                return;
+            };
             {
                 let mut view = buffer
                     .slice(offset..offset + length as u64)
@@ -426,7 +463,11 @@ impl Transfer {
         &mut self,
         encoder: CommandEncoder,
         queue: &Queue,
-    ) -> (Counters, SubmissionIndex) {
+    ) -> Result<(Counters, SubmissionIndex), String> {
+        if let Some(detail) = self.failure.take() {
+            self.discard();
+            return Err(detail);
+        }
         assert!(
             self.pending.is_empty(),
             "every staged brick copy is encoded before the frame submits"
@@ -447,7 +488,7 @@ impl Transfer {
                 let _ = sender.send(staged);
             });
         }
-        (counters, submission)
+        Ok((counters, submission))
     }
 
     pub fn discard(&mut self) {
@@ -458,6 +499,7 @@ impl Transfer {
         self.epoch_slabs = 0;
         self.counters = Counters::default();
         self.gather_seconds = 0.0;
+        self.failure = None;
     }
 
     pub fn pending(&self) -> Counters {
@@ -479,4 +521,47 @@ fn split<'a>(mut rest: wgpu::WriteOnly<'a, [u8]>, task: usize) -> Vec<SendWrite<
         bands.push(SendWrite(front));
     }
     bands
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_throttled_drain_failure_propagates_instead_of_panicking() {
+        let Ok(headless) = crate::Headless::shared() else {
+            return;
+        };
+        let device = headless.device.clone();
+        let queue = headless.queue.clone();
+        let mut transfer = Transfer::new(&device);
+        let target = device.create_buffer(&BufferDescriptor {
+            label: Some("grana.transfer.test.throttle"),
+            size: 9 * transfer.slab_bytes() as u64,
+            usage: BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let data = vec![0u8; 9 * transfer.slab_bytes()];
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.transfer.test.throttle.first"),
+        });
+        transfer.buffer(&mut encoder, &target, 0, &data);
+        transfer
+            .submit(encoder, &queue)
+            .expect("the first staging epoch submits");
+        transfer.drain = |_, _| Err("the injected staging drain failure".to_string());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grana.transfer.test.throttle.second"),
+        });
+        transfer.buffer(&mut encoder, &target, 0, &[0u8; 4]);
+        let error = transfer
+            .submit(encoder, &queue)
+            .expect_err("the throttled drain failure propagates to the submit");
+        assert!(
+            error.contains("the injected staging drain failure"),
+            "the submit reports the drain failure: {error}"
+        );
+        assert_eq!(transfer.pending(), Counters::default());
+        assert!(transfer.failure.is_none());
+    }
 }

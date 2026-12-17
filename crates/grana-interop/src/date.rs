@@ -1,3 +1,5 @@
+use std::fmt;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn utc_now() -> String {
@@ -13,6 +15,40 @@ pub fn utc_now() -> String {
         day % 3_600 / 60,
         day % 60
     )
+}
+
+#[derive(Clone)]
+pub struct Clock(Arc<dyn Fn() -> String + Send + Sync>);
+
+impl Clock {
+    pub fn system() -> Self {
+        Self(Arc::new(utc_now))
+    }
+
+    pub fn fixed(stamp: impl Into<String>) -> Self {
+        let stamp = stamp.into();
+        Self(Arc::new(move || stamp.clone()))
+    }
+
+    pub fn of(now: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self(Arc::new(now))
+    }
+
+    pub fn now(&self) -> String {
+        (self.0)()
+    }
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::system()
+    }
+}
+
+impl fmt::Debug for Clock {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Clock")
+    }
 }
 
 fn civil(days: i64) -> (i64, u32, u32) {

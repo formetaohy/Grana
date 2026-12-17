@@ -208,6 +208,7 @@ pub fn batch(
         project,
         channels,
         capture: Some(Arc::new(OfflineCapture::new())),
+        clock: grana_pipeline::Clock::default(),
     });
     let language = language();
     let control = running.control();

@@ -347,7 +347,7 @@ pub fn write_dataset(
         ];
         let warps = drift[block.frame as usize].clone();
         channels
-            .read_region(block.frame, block.level, index, &ranges, &warps)
+            .read_region(block.frame, block.level, index, &ranges, &warps, cancel)
             .map_err(|error| error.to_string())
     };
     let mut image_total = 0usize;

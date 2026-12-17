@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use grana_sync::Mutex;
+use grana_sync::{Cancel, Mutex};
 
 use grana_i18n::Fault;
 use grana_image::{Format, Image, Labels, Metric};
@@ -416,6 +416,7 @@ impl Channels {
         source: usize,
         psf: Psf,
         iterations: u32,
+        cancel: &Cancel,
     ) -> Result<Intensity, ChannelsError> {
         let stored = self.stored_channels();
         if source >= stored {
@@ -436,6 +437,7 @@ impl Channels {
             time: 0,
             level: 0,
             warps: &identity,
+            cancel,
         };
         let site = Site {
             source: &reader,
@@ -444,7 +446,7 @@ impl Channels {
             info,
             warps: &identity,
         };
-        let data = restore.region(&site, &ranges)?;
+        let data = restore.region(&site, &ranges, cancel)?;
         let range = data.range();
         let fundus = self.reader.pyramid().channels()[source].intensity();
         let min = range.min().min(fundus.min());
@@ -459,6 +461,7 @@ impl Channels {
         &self,
         numerator: usize,
         denominator: usize,
+        cancel: &Cancel,
     ) -> Result<Intensity, ChannelsError> {
         let channels = self.channels();
         if numerator >= channels || denominator >= channels || numerator == denominator {
@@ -472,8 +475,8 @@ impl Channels {
             let start = (limits[axis] - window) / 2;
             start..start + window
         });
-        let up = self.read_region(0, 0, numerator, &ranges, &Warps::default())?;
-        let down = self.read_region(0, 0, denominator, &ranges, &Warps::default())?;
+        let up = self.read_region(0, 0, numerator, &ranges, &Warps::default(), cancel)?;
+        let down = self.read_region(0, 0, denominator, &ranges, &Warps::default(), cancel)?;
         let mut up_values = vec![0.0f32; up.voxel_count()];
         up.write_values(&mut up_values);
         let mut down_values = vec![0.0f32; down.voxel_count()];
@@ -487,7 +490,12 @@ impl Channels {
         Ok(Intensity::new(0.0, if max > 0.0 { max } else { 1.0 }))
     }
 
-    pub fn linear_range(&self, terms: &[Term], offset: f32) -> Result<Intensity, ChannelsError> {
+    pub fn linear_range(
+        &self,
+        terms: &[Term],
+        offset: f32,
+        cancel: &Cancel,
+    ) -> Result<Intensity, ChannelsError> {
         let channels = self.channels();
         if terms.is_empty() {
             return Err(ChannelsError::derived(Fault::LinearEmpty));
@@ -517,7 +525,8 @@ impl Channels {
                 .channels()
                 .get(term.channel())
                 .and_then(ChannelInfo::no_data);
-            let data = self.read_region(0, 0, term.channel(), &ranges, &Warps::default())?;
+            let data =
+                self.read_region(0, 0, term.channel(), &ranges, &Warps::default(), cancel)?;
             data.write_values_absent_as_nan(no_data, &mut operand);
             for (value, operand) in values.iter_mut().zip(&operand) {
                 *value = match operand.is_finite() {
@@ -561,6 +570,7 @@ impl Channels {
         channel: usize,
         ranges: &[Range<u32>; 3],
         warps: &Warps,
+        cancel: &Cancel,
     ) -> Result<VoxelData, ChannelsError> {
         let stored = self.stored_channels();
         if channel < stored {
@@ -577,6 +587,7 @@ impl Channels {
             time,
             level,
             warps,
+            cancel,
         };
         match &node.kind {
             Kind::Mask(mask_channel) => {
@@ -595,6 +606,7 @@ impl Channels {
                     warps,
                 },
                 ranges,
+                cancel,
             ),
             Kind::Operator => {
                 operator::read(&node.spec, &reader, ranges, info, self.pyramid.channels())
@@ -656,6 +668,7 @@ impl Channels {
         coord: BrickCoord,
         warps: &Warps,
         channels: ChannelSet,
+        cancel: &Cancel,
     ) -> Result<BrickData, ChannelsError> {
         assert!(
             self.metric.is_none(),
@@ -664,7 +677,7 @@ impl Channels {
         let stored = self.stored_channels();
         let placed = self.placed(warps);
         if !channels.covers(self.channels()) {
-            return self.read_brick_scope(time, level, coord, warps, channels);
+            return self.read_brick_scope(time, level, coord, warps, channels, cancel);
         }
         let data = self
             .reader
@@ -678,7 +691,7 @@ impl Channels {
         let mut channels = data.into_channels();
         for index in 0..self.derived.len() {
             let ranges = grid.padded_range(coord);
-            let region = self.read_region(time, level, stored + index, &ranges, warps)?;
+            let region = self.read_region(time, level, stored + index, &ranges, warps, cancel)?;
             let origin = [ranges[0].start, ranges[1].start, ranges[2].start];
             let covered = Extent::new(
                 ranges[0].end - ranges[0].start,
@@ -729,6 +742,7 @@ impl Channels {
         coord: BrickCoord,
         warps: &Warps,
         channels: ChannelSet,
+        cancel: &Cancel,
     ) -> Result<BrickData, ChannelsError> {
         let info = self.level(level)?;
         let grid = BrickGrid::new(info.extent());
@@ -750,7 +764,7 @@ impl Channels {
                     );
                     return Ok(blank_brick(no_data));
                 }
-                let region = self.read_region(time, level, channel, &ranges, warps)?;
+                let region = self.read_region(time, level, channel, &ranges, warps, cancel)?;
                 Ok(pad_brick(
                     &region,
                     origin,
@@ -966,12 +980,19 @@ struct ChannelSource<'a> {
     time: u32,
     level: usize,
     warps: &'a Warps,
+    cancel: &'a Cancel,
 }
 
 impl RegionSource for ChannelSource<'_> {
     fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, ChannelsError> {
-        self.channels
-            .read_region(self.time, self.level, channel, ranges, self.warps)
+        self.channels.read_region(
+            self.time,
+            self.level,
+            channel,
+            ranges,
+            self.warps,
+            self.cancel,
+        )
     }
 }
 
@@ -1014,6 +1035,7 @@ impl RestoreChannel {
         &self,
         site: &Site<'_>,
         ranges: &[Range<u32>; 3],
+        cancel: &Cancel,
     ) -> Result<VoxelData, ChannelsError> {
         let limits = {
             let extent = site.info.extent();
@@ -1056,7 +1078,7 @@ impl RestoreChannel {
                         None => {
                             pending.push(self.plan(site, &bank, coord));
                             if pending.len() == TILE_BATCH {
-                                self.flush(site, &bank, &mut pending, &mut sum)?;
+                                self.flush(site, &bank, &mut pending, &mut sum, cancel)?;
                             }
                         }
                     }
@@ -1064,7 +1086,7 @@ impl RestoreChannel {
             }
         }
         if !pending.is_empty() {
-            self.flush(site, &bank, &mut pending, &mut sum)?;
+            self.flush(site, &bank, &mut pending, &mut sum, cancel)?;
         }
         for (value, weight) in sum.values.iter_mut().zip(&sum.weights) {
             assert!(*weight > 0.0, "every restored voxel lies under a tile");
@@ -1124,6 +1146,7 @@ impl RestoreChannel {
         bank: &KernelBank,
         pending: &mut Vec<TilePlan>,
         sum: &mut Sum,
+        cancel: &Cancel,
     ) -> Result<(), ChannelsError> {
         let plans = std::mem::take(pending);
         let mut sources = Vec::with_capacity(plans.len());
@@ -1150,9 +1173,15 @@ impl RestoreChannel {
             .collect::<Vec<_>>();
         let restorer =
             Restorer::shared().map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
-        let restored = restorer
-            .restore_batch(bank, &jobs)
-            .map_err(|detail| ChannelsError::derived(Fault::external(detail)))?;
+        let restored = match restorer.restore_batch(bank, &jobs, cancel) {
+            Ok(restored) => restored,
+            Err(_) if cancel.cancelled() => {
+                return Err(ChannelsError::derived(Fault::Cancelled));
+            }
+            Err(detail) => {
+                return Err(ChannelsError::derived(Fault::external(detail)));
+            }
+        };
         let mut built: Vec<Arc<RestoredTile>> = Vec::with_capacity(plans.len());
         for (plan, values) in plans.iter().zip(&restored) {
             let covered = extent_of(&plan.ranges);

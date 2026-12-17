@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use grana_object::Mask;
+use grana_sync::Cancel;
 use grana_volume::{Intensity, NoData, VoxelData};
 use grana_warp::Warps;
 
@@ -18,6 +19,7 @@ pub(super) struct Leveling {
 }
 
 impl Leveling {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn at(
         reader: &Channels,
         time: u32,
@@ -26,10 +28,12 @@ impl Leveling {
         ranges: &[Range<u32>; 3],
         mask: Option<&Mask>,
         warps: &Warps,
+        cancel: &Cancel,
     ) -> Result<Self, Fault> {
-        Self::collect(reader, time, channel, level, ranges, mask, warps)
+        Self::collect(reader, time, channel, level, ranges, mask, warps, cancel)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn collect(
         reader: &Channels,
         time: u32,
@@ -38,6 +42,7 @@ impl Leveling {
         ranges: &[Range<u32>; 3],
         mask: Option<&Mask>,
         warps: &Warps,
+        cancel: &Cancel,
     ) -> Result<Self, Fault> {
         let intensity = reader.pyramid().channels()[channel].intensity();
         let no_data = reader.pyramid().channels()[channel].no_data();
@@ -52,7 +57,7 @@ impl Leveling {
         while z < ranges[2].end {
             let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];
             let values = reader
-                .read_region(time, level, channel, &slice, warps)
+                .read_region(time, level, channel, &slice, warps, cancel)
                 .map_err(|error| Fault::external(error.to_string()))?;
             let mut voxels = vec![0.0f32; values.voxel_count()];
             values.write_values_absent_as_nan(no_data, &mut voxels);

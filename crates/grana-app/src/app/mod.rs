@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use grana_editor::{Frame, Panes, Workspace};
 use grana_engine::Engine;
-use grana_gpu::Gpu;
+use grana_gpu::{Consumer, Gpu};
 use grana_i18n::Language;
 use grana_scene::Revision;
 use grana_session::{Access, Command, Session};
@@ -253,6 +253,10 @@ impl App {
     }
 
     pub(super) fn resume(&mut self, event_loop: &ActiveEventLoop) {
+        grana_gpu::attributed(Consumer::Render, || self.resume_window(event_loop));
+    }
+
+    fn resume_window(&mut self, event_loop: &ActiveEventLoop) {
         let icon = winit::window::Icon::from_rgba(grana_brand::icon(256), 256, 256)
             .expect("the brand mark rasterizes to a window icon");
         let initial = if self.startup.is_some() {
@@ -378,6 +382,10 @@ impl App {
     }
 
     pub(super) fn redraw(&mut self) {
+        grana_gpu::attributed(Consumer::Render, || self.redraw_frame());
+    }
+
+    fn redraw_frame(&mut self) {
         if self.fatal.is_some() {
             return;
         }

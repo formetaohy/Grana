@@ -121,16 +121,18 @@ impl Renderer {
             Ok(prepared) => prepared,
             Err(Halt::Blank) => {
                 blank(&mut encoder, frame.target);
-                self.transfer.submit(encoder, queue);
+                let (counters, _) = self.transfer.submit(encoder, queue)?;
+                self.transferred += counters;
                 return Ok(self.info());
             }
             Err(Halt::Hold(info)) => {
                 self.waits += 1;
-                self.transfer.submit(encoder, queue);
+                let (counters, _) = self.transfer.submit(encoder, queue)?;
+                self.transferred += counters;
                 return Ok(*info);
             }
             Err(Halt::Fail(detail)) => {
-                self.transfer.submit(encoder, queue);
+                self.transfer.submit(encoder, queue)?;
                 return Err(detail);
             }
         };
@@ -164,7 +166,7 @@ impl Renderer {
             self.show(device, &mut encoder, target, &frame, prepared.ready);
             self.residence.mark_shown(frame.time);
             self.info_mut().presented = Some(frame.time);
-            let (counters, submitted) = self.transfer.submit(encoder, queue);
+            let (counters, submitted) = self.transfer.submit(encoder, queue)?;
             self.transferred += counters;
             self.info_mut().submissions += 1;
             self.pending.push_back(submitted);
@@ -197,7 +199,7 @@ impl Renderer {
         let encoded = encoding.elapsed().as_secs_f64();
         self.info_mut().submissions += 1;
         let submitting = std::time::Instant::now();
-        let (counters, submitted) = self.transfer.submit(encoder, queue);
+        let (counters, submitted) = self.transfer.submit(encoder, queue)?;
         self.transferred += counters;
         let submitted_in = submitting.elapsed().as_secs_f64();
         self.pending.push_back(submitted);

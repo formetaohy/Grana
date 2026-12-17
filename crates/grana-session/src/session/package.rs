@@ -54,6 +54,7 @@ pub(super) struct Request {
     pub view: ViewState,
     pub series: (usize, usize),
     pub language: Language,
+    pub clock: grana_interop::Clock,
 }
 
 pub(super) struct Set {
@@ -161,6 +162,7 @@ fn assemble(
         view,
         series,
         language,
+        clock,
     } = request;
     let bytes = measure(&source, cancel)?;
     copy(&source, &root.join(&data), bytes, cancel, progress)?;
@@ -277,6 +279,7 @@ fn assemble(
         _ => None,
     };
     progress(TOTAL - REPORT_SHARE, TOTAL);
+    let created = clock.now();
     let document = document(ReportInput {
         scene: &scene,
         fingerprint,
@@ -295,7 +298,7 @@ fn assemble(
         steps: &document.steps,
         files: &document.files,
         version: env!("CARGO_PKG_VERSION"),
-        created: &document.created,
+        created: &created,
         language,
     })
     .map_err(Fault::external)?;
@@ -304,7 +307,7 @@ fn assemble(
         path: path.display().to_string(),
         detail: error.to_string(),
     })?;
-    record.date(&document.created);
+    record.date(&created);
     record.part(
         REPORT_FILE,
         REPORT_FILE,
@@ -358,7 +361,6 @@ struct Document<'a> {
     sections: Vec<share::Section<'a>>,
     steps: Vec<String>,
     files: Vec<String>,
-    created: String,
 }
 
 struct ReportInput<'a> {
@@ -431,7 +433,6 @@ fn document<'a>(input: ReportInput<'a>) -> Document<'a> {
         sections,
         steps,
         files,
-        created: grana_interop::utc_now(),
     }
 }
 
@@ -816,6 +817,7 @@ impl Session {
             view,
             series: (self.series_index, self.series.len()),
             language: self.language,
+            clock: self.clock.clone(),
         }));
         true
     }

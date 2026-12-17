@@ -34,7 +34,12 @@ struct ImageBricks {
 }
 
 impl Bricks for ImageBricks {
-    fn read(&self, request: BrickRequest, warps: &Warps) -> Result<BrickData, String> {
+    fn read(
+        &self,
+        request: BrickRequest,
+        warps: &Warps,
+        cancel: &Cancel,
+    ) -> Result<BrickData, String> {
         self.channels
             .read_brick(
                 request.time,
@@ -42,6 +47,7 @@ impl Bricks for ImageBricks {
                 request.coord,
                 warps,
                 request.channels,
+                cancel,
             )
             .map_err(|error| error.to_string())
     }
@@ -205,8 +211,9 @@ fn interactive_export_and_restore_share_the_device_under_pressure() {
             first_plane: 0,
             iterations: 3,
         }];
+        let cancel = Cancel::new();
         for _ in 0..4 {
-            if restorer.restore_batch(&bank, &jobs).is_err() {
+            if restorer.restore_batch(&bank, &jobs, &cancel).is_err() {
                 restore_failed_flag.store(true, Ordering::Relaxed);
             }
             if restore_ledger.claimed(Consumer::Restore) != 0 {

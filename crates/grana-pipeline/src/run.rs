@@ -350,7 +350,14 @@ pub fn coloc(
         cancel,
         &|time, channel, ranges| {
             reader
-                .read_region(time, scan_level, channel, ranges, &warps[time as usize])
+                .read_region(
+                    time,
+                    scan_level,
+                    channel,
+                    ranges,
+                    &warps[time as usize],
+                    cancel,
+                )
                 .map_err(Fault::from)
         },
         &|time| scan_domain.mask(roi.as_ref(), time),
@@ -495,7 +502,14 @@ pub fn object_coloc(
             };
             let read = |time: u32, channel: usize, ranges: &[std::ops::Range<u32>; 3]| {
                 reader
-                    .read_region(time, level_index, channel, ranges, &warps[time as usize])
+                    .read_region(
+                        time,
+                        level_index,
+                        channel,
+                        ranges,
+                        &warps[time as usize],
+                        cancel,
+                    )
                     .map_err(Fault::from)
             };
             let mut notify = |done: usize, blocks: usize| report(done, blocks);
@@ -582,7 +596,14 @@ fn spots(
             let mask = domain.mask(roi.as_ref(), time)?;
             let read = |measured: usize, ranges: &[Range<u32>; 3]| {
                 reader
-                    .read_region(time, level_index, measured, ranges, &warps[time as usize])
+                    .read_region(
+                        time,
+                        level_index,
+                        measured,
+                        ranges,
+                        &warps[time as usize],
+                        cancel,
+                    )
                     .map_err(Fault::from)
             };
             let set = scanner.frame(cancel, mask.as_ref(), &read, &mut |done, total| {
@@ -676,12 +697,26 @@ fn surfaces(
                 Sources::new(
                     &|ranges| {
                         reader
-                            .read_region(time, level_index, channel, ranges, &warps[time as usize])
+                            .read_region(
+                                time,
+                                level_index,
+                                channel,
+                                ranges,
+                                &warps[time as usize],
+                                cancel,
+                            )
                             .map_err(Fault::from)
                     },
                     &|measured, core| {
                         reader
-                            .read_region(time, level_index, measured, core, &warps[time as usize])
+                            .read_region(
+                                time,
+                                level_index,
+                                measured,
+                                core,
+                                &warps[time as usize],
+                                cancel,
+                            )
                             .map_err(Fault::from)
                     },
                     &store,
@@ -763,7 +798,7 @@ fn filaments(
         },
         |scan, time, _report| {
             let warps = &warps[time as usize];
-            let detection = full_region(reader, pyramid, time, level, channel, warps)?;
+            let detection = full_region(reader, pyramid, time, level, channel, warps, cancel)?;
             let mask = domain.mask(roi.as_ref(), time)?;
             let frame_seeds = seeds.get(time as usize).map_or(&[][..], Vec::as_slice);
             let policy = match seed_policy {
@@ -776,7 +811,7 @@ fn filaments(
                 frame_seeds,
                 policy,
                 &store,
-                |measured| full_region(reader, pyramid, time, level, measured, warps),
+                |measured| full_region(reader, pyramid, time, level, measured, warps, cancel),
             )?;
             Ok(Some(ObjectFrame::Filaments(set)))
         },
@@ -812,6 +847,7 @@ fn full_region(
     level: usize,
     channel: usize,
     warps: &grana_warp::Warps,
+    cancel: &Cancel,
 ) -> Result<VoxelData, Fault> {
     let extent = pyramid.level(level).extent();
     reader
@@ -821,6 +857,7 @@ fn full_region(
             channel,
             &[0..extent.x(), 0..extent.y(), 0..extent.z()],
             warps,
+            cancel,
         )
         .map_err(Fault::from)
 }
@@ -871,11 +908,27 @@ pub fn drift(
         done: 0,
         total,
     });
-    let anchor = drift_window(reader, reference, level, channel, &ranges, &Warp::IDENTITY)?;
+    let anchor = drift_window(
+        reader,
+        reference,
+        level,
+        channel,
+        &ranges,
+        &Warp::IDENTITY,
+        cancel,
+    )?;
     let fine = if level > 0 {
         let ranges = grana_analysis::drift_spans(pyramid, 0);
         let dims = window_dims(&ranges);
-        let window = drift_window(reader, reference, 0, channel, &ranges, &Warp::IDENTITY)?;
+        let window = drift_window(
+            reader,
+            reference,
+            0,
+            channel,
+            &ranges,
+            &Warp::IDENTITY,
+            cancel,
+        )?;
         Some((ranges, grana_analysis::Anchor::new(&window, dims)))
     } else {
         None
@@ -891,6 +944,7 @@ pub fn drift(
             channel,
             ranges,
             &Warp::IDENTITY,
+            cancel,
         )?);
         centres.push(base.corner([
             (ranges[0].start + ranges[0].end) as f32 / 2.0,
@@ -916,13 +970,22 @@ pub fn drift(
         let global = if time == reference {
             [0.0; 3]
         } else {
-            let moving = drift_window(reader, time, level, channel, &ranges, &Warp::IDENTITY)?;
+            let moving = drift_window(
+                reader,
+                time,
+                level,
+                channel,
+                &ranges,
+                &Warp::IDENTITY,
+                cancel,
+            )?;
             let shift = match &fine {
                 None => coarse.shift(&moving).map(|value| value * ratio),
                 Some((fine_ranges, fine_anchor)) => {
                     let whole = coarse.shift(&moving).map(|value| (value * ratio).round());
                     let warp = Warp::shift(base.basis().transform(whole));
-                    let moving = drift_window(reader, time, 0, channel, fine_ranges, &warp)?;
+                    let moving =
+                        drift_window(reader, time, 0, channel, fine_ranges, &warp, cancel)?;
                     let residual = fine_anchor.shift(&moving);
                     [0, 1, 2].map(|axis| whole[axis] + residual[axis])
                 }
@@ -946,7 +1009,7 @@ pub fn drift(
                 }
                 let global = globals[time as usize];
                 let placement = Warp::shift(global);
-                let moving = drift_window(reader, time, 0, channel, ranges, &placement)?;
+                let moving = drift_window(reader, time, 0, channel, ranges, &placement, cancel)?;
                 let residual = anchor.shift(&moving);
                 let local = base.basis().transform(residual);
                 let shift = [0, 1, 2].map(|axis| global[axis] + local[axis]);
@@ -1004,10 +1067,11 @@ fn drift_window(
     channel: usize,
     ranges: &[Range<u32>; 3],
     warp: &Warp,
+    cancel: &Cancel,
 ) -> Result<Vec<f32>, Fault> {
     let warps = grana_warp::Warps::pinned(channel, warp.clone());
     let data = reader
-        .read_region(time, level, channel, ranges, &warps)
+        .read_region(time, level, channel, ranges, &warps, cancel)
         .map_err(Fault::from)?;
     Ok(grana_analysis::drift_window(
         &data,

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use grana_measure::{Aggregate, FrameSource, Group, Table};
 use grana_object::{IntensityTable, SampleAccumulator};
 use grana_scene::{PointSampler, PointsSource, Scene};
+use grana_sync::Cancel;
 use grana_volume::{Level, Reach};
 
 use crate::channels::Channels;
@@ -11,11 +12,12 @@ use grana_i18n::Fault;
 
 pub struct Sampler {
     channels: Arc<Channels>,
+    cancel: Cancel,
 }
 
 impl Sampler {
-    pub fn new(channels: Arc<Channels>) -> Self {
-        Self { channels }
+    pub fn new(channels: Arc<Channels>, cancel: Cancel) -> Self {
+        Self { channels, cancel }
     }
 
     fn ranges(level: Level, point: [f32; 3], reach: Reach) -> Option<[Range<u32>; 3]> {
@@ -95,9 +97,9 @@ impl PointSampler for Sampler {
                 continue;
             }
             for channel in 0..channels {
-                let data = self
-                    .channels
-                    .read_region(time, 0, channel, &ranges, warps)?;
+                let data =
+                    self.channels
+                        .read_region(time, 0, channel, &ranges, warps, &self.cancel)?;
                 let absent = no_data[channel];
                 let mut accumulator = SampleAccumulator::new();
                 for at in &inside {
@@ -116,10 +118,10 @@ impl PointSampler for Sampler {
     }
 }
 
-pub fn table(scene: &Scene, channels: &Arc<Channels>) -> Result<Table, Fault> {
+pub fn table(scene: &Scene, channels: &Arc<Channels>, cancel: &Cancel) -> Result<Table, Fault> {
     let source = Arc::new(PointsSource::new(
         scene,
-        Arc::new(Sampler::new(Arc::clone(channels))),
+        Arc::new(Sampler::new(Arc::clone(channels), cancel.clone())),
         scene.point_reach(),
     ));
     build(source, scene.dataset.frame_interval())

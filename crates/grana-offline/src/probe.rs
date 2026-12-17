@@ -128,7 +128,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
                             .map_err(|error| grana_i18n::Fault::external(error.to_string()))?
                         else {
                             let data = bricks
-                                .read(request, &warps)
+                                .read(request, &warps, cancel)
                                 .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
                             let packed = PackedBrick::of(&data, pyramid, request.channels);
                             let empty = packed.empty();
@@ -276,7 +276,12 @@ mod tests {
     }
 
     impl Bricks for Recording {
-        fn read(&self, _: BrickRequest, _: &grana_warp::Warps) -> Result<BrickData, String> {
+        fn read(
+            &self,
+            _: BrickRequest,
+            _: &grana_warp::Warps,
+            _: &grana_sync::Cancel,
+        ) -> Result<BrickData, String> {
             unreachable!("persist never reads")
         }
 

@@ -112,6 +112,7 @@ fn the_reference_plugin_processes_a_derived_channel() {
             1,
             &ranges,
             &Warps::uniform(1, grana_warp::Warp::IDENTITY),
+            &grana_sync::Cancel::new(),
         )
         .expect("the plugin channel reads");
     assert_eq!(

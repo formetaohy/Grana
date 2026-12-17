@@ -18,6 +18,8 @@ const BATCH_VOXELS: u64 = 16 << 20;
 const BATCH_BYTES: u64 = 512 << 20;
 const POOL_SHARE: u64 = 8;
 const POOL_LIMIT: u64 = 64 << 20;
+const ITERATION_CHUNK: u32 = 8;
+const CANCELLED: &str = "the deconvolution was cancelled";
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -30,6 +32,23 @@ pub(crate) struct Dims {
 struct Pooled {
     workspace: Workspace,
     claim: Claim,
+}
+
+struct Active {
+    workspace: Workspace,
+    remaining: u32,
+    current: usize,
+    claim: Claim,
+}
+
+fn restore_pressure() -> Result<(), String> {
+    match grana_gpu::relieve(Consumer::Restore) {
+        Some(report) => Err(format!(
+            "the deconvolution ran out of graphics memory: {}",
+            report.detail
+        )),
+        None => Ok(()),
+    }
 }
 
 pub(crate) struct JointRun {
@@ -50,18 +69,35 @@ pub(crate) struct Gpu {
 
 impl Gpu {
     pub(crate) fn new() -> Result<Self, String> {
-        let headless = grana_gpu::Headless::shared()?;
-        let pipelines = Pipelines::new(&headless.device);
-        let joint = joint::Pipelines::new(&headless.device);
-        let ledger = Arc::clone(headless.ledger());
-        Ok(Self {
-            device: headless.device,
-            queue: headless.queue,
-            pipelines,
-            joint,
-            ledger,
-            workspaces: HashMap::new(),
-            pooled: 0,
+        grana_gpu::attributed(Consumer::Restore, || {
+            let headless = grana_gpu::Headless::shared()?;
+            let pipelines = match grana_gpu::scoped(&headless.device, || {
+                let pipelines = Pipelines::new(&headless.device);
+                let joint = joint::Pipelines::new(&headless.device);
+                (pipelines, joint)
+            }) {
+                Ok(pipelines) => pipelines,
+                Err(wgpu::Error::OutOfMemory { .. }) => {
+                    return Err(
+                        "the deconvolution pipelines ran out of graphics memory".to_string()
+                    );
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "the deconvolution pipelines were rejected by the device: {error}"
+                    ));
+                }
+            };
+            let ledger = Arc::clone(headless.ledger());
+            Ok(Self {
+                device: headless.device,
+                queue: headless.queue,
+                pipelines: pipelines.0,
+                joint: pipelines.1,
+                ledger,
+                workspaces: HashMap::new(),
+                pooled: 0,
+            })
         })
     }
 
@@ -95,11 +131,16 @@ impl Gpu {
         &mut self,
         bank: &KernelBank,
         jobs: &[Job<'_>],
+        cancel: &grana_exec::Cancel,
     ) -> Result<Vec<Vec<f32>>, String> {
         let kernel = bank.dims();
         let mut results = Vec::with_capacity(jobs.len());
         let mut start = 0;
         while start < jobs.len() {
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            restore_pressure()?;
             let mut end = start;
             let mut voxels = 0;
             let mut memory = 0;
@@ -122,16 +163,24 @@ impl Gpu {
                 memory += job_memory;
                 end += 1;
             }
-            results.extend(self.run(bank, &jobs[start..end])?);
+            results.extend(self.run(bank, &jobs[start..end], cancel)?);
             start = end;
         }
         Ok(results)
     }
 
-    fn run(&mut self, bank: &KernelBank, jobs: &[Job<'_>]) -> Result<Vec<Vec<f32>>, String> {
+    fn run(
+        &mut self,
+        bank: &KernelBank,
+        jobs: &[Job<'_>],
+        cancel: &grana_exec::Cancel,
+    ) -> Result<Vec<Vec<f32>>, String> {
         let kernel = bank.dims();
         let mut active = Vec::with_capacity(jobs.len());
         for job in jobs {
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
             let bases = bases(job, bank);
             let (workspace, claim) = self.take(job.dims, kernel, bank, &bases)?;
             let uniform = Dims {
@@ -146,85 +195,113 @@ impl Gpu {
             };
             workspace.write_uniforms(&self.queue, &uniform);
             workspace.write_source(&self.queue, job.source);
-            active.push((workspace, job.iterations, claim));
-        }
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("grana.restore"),
+            active.push(Active {
+                workspace,
+                remaining: job.iterations,
+                current: 0,
+                claim,
             });
-        for (workspace, _, _) in &active {
-            encoder.copy_buffer_to_buffer(
-                &workspace.measured,
-                0,
-                &workspace.estimate[0],
-                0,
-                workspace.bytes(),
-            );
         }
-        for (workspace, iterations, _) in &active {
-            let pad = pad_dispatch(workspace.padded);
-            let convolution = convolution_dispatch(workspace.dims);
-            let mut current = 0;
-            for _ in 0..*iterations {
-                for (pipeline, groups) in [
-                    (&self.pipelines.pad_estimate, pad),
-                    (&self.pipelines.blur, convolution),
-                    (&self.pipelines.pad_ratio, pad),
-                    (&self.pipelines.correct, convolution),
-                ] {
-                    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                        label: Some("grana.restore.pass"),
-                        timestamp_writes: None,
-                    });
-                    pass.set_pipeline(pipeline);
-                    pass.set_bind_group(0, workspace.group(current), &[]);
-                    pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
-                }
-                current = 1 - current;
+        let mut first = true;
+        loop {
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
             }
-            let bytes = workspace.bytes();
-            encoder.copy_buffer_to_buffer(
-                &workspace.estimate[current],
-                0,
-                &workspace.staging,
-                0,
-                bytes,
-            );
-        }
-        let submitted = self.queue.submit([encoder.finish()]);
-        let mut mapped = Vec::with_capacity(active.len());
-        for (workspace, _, _) in &active {
-            let slice = workspace.staging.slice(..workspace.bytes());
-            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-            slice.map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-            mapped.push((slice, receiver));
-        }
-        grana_gpu::drain(&self.device, Some(submitted))?;
-        let mut results = Vec::with_capacity(active.len());
-        for (index, (slice, receiver)) in mapped.into_iter().enumerate() {
-            match receiver.recv() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    return Err(format!(
-                        "the graphics device dropped the restore staging buffer: {error}"
-                    ));
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("grana.restore"),
+                });
+            if first {
+                for active in &active {
+                    encoder.copy_buffer_to_buffer(
+                        &active.workspace.measured,
+                        0,
+                        &active.workspace.estimate[0],
+                        0,
+                        active.workspace.bytes(),
+                    );
                 }
-                Err(_) => return Err("the restore mapping reported no result".to_string()),
+                first = false;
             }
-            let Ok(range) = slice.get_mapped_range() else {
-                return Err("the graphics device dropped the mapped restore buffer".to_string());
-            };
-            results.push(bytemuck::cast_slice::<u8, f32>(&range).to_vec());
-            drop(range);
-            active[index].0.staging.unmap();
+            for active in &mut active {
+                let steps = active.remaining.min(ITERATION_CHUNK);
+                let pad = pad_dispatch(active.workspace.padded);
+                let convolution = convolution_dispatch(active.workspace.dims);
+                for _ in 0..steps {
+                    for (pipeline, groups) in [
+                        (&self.pipelines.pad_estimate, pad),
+                        (&self.pipelines.blur, convolution),
+                        (&self.pipelines.pad_ratio, pad),
+                        (&self.pipelines.correct, convolution),
+                    ] {
+                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some("grana.restore.pass"),
+                            timestamp_writes: None,
+                        });
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, active.workspace.group(active.current), &[]);
+                        pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+                    }
+                    active.current = 1 - active.current;
+                }
+                active.remaining -= steps;
+            }
+            let finished = active.iter().all(|active| active.remaining == 0);
+            if finished {
+                for active in &active {
+                    encoder.copy_buffer_to_buffer(
+                        &active.workspace.estimate[active.current],
+                        0,
+                        &active.workspace.staging,
+                        0,
+                        active.workspace.bytes(),
+                    );
+                }
+            }
+            let submitted = self.queue.submit([encoder.finish()]);
+            if !finished {
+                grana_gpu::drain(&self.device, Some(submitted))?;
+                restore_pressure()?;
+                continue;
+            }
+            let mut mapped = Vec::with_capacity(active.len());
+            for active in &active {
+                let slice = active.workspace.staging.slice(..active.workspace.bytes());
+                let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+                slice.map_async(wgpu::MapMode::Read, move |result| {
+                    let _ = sender.send(result);
+                });
+                mapped.push((slice, receiver));
+            }
+            grana_gpu::drain(&self.device, Some(submitted))?;
+            restore_pressure()?;
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            let mut results = Vec::with_capacity(active.len());
+            for (index, (slice, receiver)) in mapped.into_iter().enumerate() {
+                match receiver.recv() {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        return Err(format!(
+                            "the graphics device dropped the restore staging buffer: {error}"
+                        ));
+                    }
+                    Err(_) => return Err("the restore mapping reported no result".to_string()),
+                }
+                let Ok(range) = slice.get_mapped_range() else {
+                    return Err("the graphics device dropped the mapped restore buffer".to_string());
+                };
+                results.push(bytemuck::cast_slice::<u8, f32>(&range).to_vec());
+                drop(range);
+                active[index].workspace.staging.unmap();
+            }
+            for active in active {
+                self.store(active.workspace, active.claim);
+            }
+            return Ok(results);
         }
-        for (workspace, _, claim) in active {
-            self.store(workspace, claim);
-        }
-        Ok(results)
     }
 
     pub(crate) fn joint_restore(
@@ -252,7 +329,11 @@ impl Gpu {
             workspace.run(views, initial, run.iterations, run.tikhonov, cancel)
         };
         drop(claim);
-        restored
+        let pressured = restore_pressure();
+        match (restored, pressured) {
+            (Ok(restored), Ok(())) => Ok(restored),
+            (Ok(_), Err(detail)) | (Err(detail), _) => Err(detail),
+        }
     }
 
     pub(crate) fn clear_pool(&mut self) {

@@ -159,7 +159,14 @@ impl<'a> Sampler<'a> {
             for (channel, accumulator) in accumulators.iter_mut().enumerate() {
                 let data = self
                     .channels
-                    .read_region(time, index, channel, &ranges, &warps)
+                    .read_region(
+                        time,
+                        index,
+                        channel,
+                        &ranges,
+                        &warps,
+                        &grana_sync::Cancel::new(),
+                    )
                     .map_err(grana_i18n::Fault::from)?;
                 if data.voxel_count() != mask.len() {
                     return Err(grana_i18n::Fault::SampleExtent);
@@ -181,7 +188,14 @@ impl<'a> Sampler<'a> {
             for (channel, accumulator) in accumulators.iter_mut().enumerate() {
                 let region = self
                     .channels
-                    .read_region(time, index, channel, &ranges, &warps)
+                    .read_region(
+                        time,
+                        index,
+                        channel,
+                        &ranges,
+                        &warps,
+                        &grana_sync::Cancel::new(),
+                    )
                     .map_err(grana_i18n::Fault::from)?;
                 accumulator.push(region.wide_value(0));
             }

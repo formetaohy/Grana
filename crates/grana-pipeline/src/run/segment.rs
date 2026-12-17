@@ -140,7 +140,7 @@ fn dense(
         if assembly.volume.count() == 0 {
             continue;
         }
-        if let Some(frame) = slicer.surfaces(time, &assembly)? {
+        if let Some(frame) = slicer.surfaces(time, &assembly, cancel)? {
             sink(Event::Frame { time, frame });
         }
     }
@@ -229,7 +229,7 @@ impl Slicer<'_> {
             let slice = [ranges[0].clone(), ranges[1].clone(), z..z + 1];
             let values = self
                 .reader
-                .read_region(time, 0, self.request.channel, &slice, &warps)
+                .read_region(time, 0, self.request.channel, &slice, &warps, cancel)
                 .map_err(|error| Fault::external(error.to_string()))?;
             let mut plane = vec![0.0f32; values.voxel_count()];
             values.write_values_absent_as_nan(no_data, &mut plane);
@@ -327,6 +327,7 @@ impl Slicer<'_> {
         &self,
         time: u32,
         assembly: &Assembly,
+        cancel: &Cancel,
     ) -> Result<Option<ObjectFrame>, Fault> {
         let Some(set) = labelled::surfaces(labelled::Labelled {
             reader: self.reader,
@@ -336,6 +337,7 @@ impl Slicer<'_> {
             labels: assembly.volume.labels(),
             truncated: &assembly.truncated,
             drifts: &self.request.drifts,
+            cancel,
         })?
         else {
             return Ok(None);

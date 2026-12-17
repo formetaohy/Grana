@@ -114,12 +114,12 @@ impl PendingChannel {
 
 pub(super) fn calibrate<T: Send + 'static>(
     channels: Arc<Channels>,
-    work: impl FnOnce(&Channels) -> Result<T, grana_i18n::Fault> + Send + 'static,
+    work: impl FnOnce(&Channels, &grana_exec::Cancel) -> Result<T, grana_i18n::Fault> + Send + 'static,
 ) -> Task<Result<T, grana_i18n::Fault>> {
     Task::spawn(grana_exec::Role::Compute, move |cancel, sink| {
         if cancel.cancelled() {
             return;
         }
-        sink(work(&channels));
+        sink(work(&channels, cancel));
     })
 }

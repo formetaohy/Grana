@@ -12,6 +12,25 @@ const INTEGRATED_HOST_SHARE: u64 = 4;
 
 const FLOOR: u64 = 256 << 20;
 
+impl Consumer {
+    pub(crate) const ALL: [Self; 4] = [Self::Render, Self::Inference, Self::Export, Self::Restore];
+
+    pub(crate) fn slot(self) -> usize {
+        match self {
+            Self::Render => 0,
+            Self::Inference => 1,
+            Self::Export => 2,
+            Self::Restore => 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PressureReport {
+    pub consumer: Consumer,
+    pub detail: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consumer {
     Render,

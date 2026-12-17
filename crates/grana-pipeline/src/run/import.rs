@@ -121,7 +121,7 @@ pub fn import(
             let mut channels = Vec::with_capacity(pyramid.channel_count());
             for channel in 0..pyramid.channel_count() {
                 let values: VoxelData = reader
-                    .read_region(time, image_level, channel, &ranges, &warps)
+                    .read_region(time, image_level, channel, &ranges, &warps, cancel)
                     .map_err(|error| Fault::external(error.to_string()))?;
                 channels.push(values);
             }

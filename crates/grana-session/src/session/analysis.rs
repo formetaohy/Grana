@@ -299,7 +299,8 @@ impl Session {
                 .say(Message::error(Notice::OpenDatasetSamplingProfile));
             return;
         };
-        let source = grana_pipeline::ProfileSource::new(&channels, time, warps);
+        let cancel = grana_sync::Cancel::new();
+        let source = grana_pipeline::ProfileSource::new(&channels, time, warps, &cancel);
         match source.profile(line, spacing, &names, context) {
             Ok(profile) => {
                 let samples = profile.samples().len();
@@ -372,7 +373,7 @@ impl Session {
                 .say(Message::error(Notice::OpenDatasetSamplingMeasurementPoint));
             return;
         };
-        let sampler = grana_pipeline::points::Sampler::new(channels);
+        let sampler = grana_pipeline::points::Sampler::new(channels, grana_sync::Cancel::new());
         let table = match grana_scene::PointSampler::sample(&sampler, time, &[at], reach, &warps) {
             Ok(table) => table,
             Err(detail) => {

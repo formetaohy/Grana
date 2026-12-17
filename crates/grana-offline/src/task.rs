@@ -7,7 +7,12 @@ use grana_volume::{BrickData, BrickRequest, NoData};
 use crate::plan::Plan;
 
 pub trait Bricks: Send + Sync {
-    fn read(&self, request: BrickRequest, warps: &grana_warp::Warps) -> Result<BrickData, String>;
+    fn read(
+        &self,
+        request: BrickRequest,
+        warps: &grana_warp::Warps,
+        cancel: &Cancel,
+    ) -> Result<BrickData, String>;
 
     fn empty(
         &self,

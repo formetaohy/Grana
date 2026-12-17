@@ -214,6 +214,7 @@ pub struct Session {
     traced: Surfaces,
     traced_cache: Option<Arc<grana_pipeline::surface::Cache>>,
     language: grana_i18n::Language,
+    clock: grana_interop::Clock,
 }
 
 impl Default for Session {
@@ -319,7 +320,11 @@ impl Session {
             traced_cache: None,
             language: grana_i18n::Language::from_environment()
                 .unwrap_or_else(grana_i18n::Language::system),
+            clock: grana_interop::Clock::default(),
         }
+    }
+    pub fn set_clock(&mut self, clock: grana_interop::Clock) {
+        self.clock = clock;
     }
     pub fn set_language(&mut self, language: grana_i18n::Language) {
         self.language = language;

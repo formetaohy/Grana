@@ -139,6 +139,7 @@ pub struct Plan {
     pub project: bool,
     pub channels: bool,
     pub capture: Option<Arc<dyn Capture>>,
+    pub clock: grana_interop::Clock,
 }
 
 pub enum Event {
@@ -759,7 +760,9 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         if let Err(detail) = artifact::sweep(&plan.output, &produced) {
             let _ = events.send(Event::Failed(detail));
         }
-        if let Err(detail) = ro_crate::write(&plan, &rows, &evidence, &produced, &digests) {
+        if let Err(detail) =
+            ro_crate::write(&plan, &rows, &evidence, &produced, &digests, &plan.clock)
+        {
             let _ = events.send(Event::Failed(detail));
         }
         report

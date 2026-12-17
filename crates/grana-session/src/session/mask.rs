@@ -87,9 +87,9 @@ impl Session {
             (fundus, name)
         };
         let restoring = psf.clone();
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
             channels
-                .restored_range(source, restoring, iterations)
+                .restored_range(source, restoring, iterations, cancel)
                 .map_err(grana_i18n::Fault::from)
         });
         self.notices
@@ -273,9 +273,9 @@ impl Session {
             (up, down, name)
         };
         let tint = mixed_tint(&[up.tint(), down.tint()]);
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
             channels
-                .ratio_range(numerator, denominator)
+                .ratio_range(numerator, denominator, cancel)
                 .map_err(grana_i18n::Fault::from)
         });
         self.notices
@@ -316,9 +316,9 @@ impl Session {
             return;
         };
         let requested = terms.clone();
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
             channels
-                .linear_range(&requested, offset)
+                .linear_range(&requested, offset, cancel)
                 .map_err(grana_i18n::Fault::from)
         });
         self.notices
@@ -364,12 +364,12 @@ impl Session {
             .iter()
             .map(|channel| channel.terms.clone())
             .collect::<Vec<_>>();
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
             requested
                 .iter()
                 .map(|terms| {
                     channels
-                        .linear_range(terms, 0.0)
+                        .linear_range(terms, 0.0, cancel)
                         .map_err(grana_i18n::Fault::from)
                 })
                 .collect()
@@ -415,9 +415,9 @@ impl Session {
             return;
         };
         let requested = terms.clone();
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
             channels
-                .linear_range(&requested, offset)
+                .linear_range(&requested, offset, cancel)
                 .map_err(grana_i18n::Fault::from)
         });
         self.tasks.start_channel(PendingChannel::SetArithmetic {
@@ -554,7 +554,7 @@ impl Session {
                 .say(Message::error(Notice::ChannelIntensityRangeNormalize));
             return;
         };
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, _| {
             channels
                 .bleach_range(source, &drifts)
                 .map_err(grana_i18n::Fault::from)
@@ -688,9 +688,9 @@ impl Session {
                 .say(Message::error(Notice::OpenDatasetDerivingRatioChannel));
             return;
         };
-        let task = calibrate(Arc::clone(&channels), move |channels| {
+        let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
             channels
-                .ratio_range(numerator, denominator)
+                .ratio_range(numerator, denominator, cancel)
                 .map_err(grana_i18n::Fault::from)
         });
         self.tasks.start_channel(PendingChannel::SetRatio {

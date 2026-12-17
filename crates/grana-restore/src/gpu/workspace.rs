@@ -28,6 +28,27 @@ impl Workspace {
         bases: &[u32],
         taps: &[f32],
     ) -> Result<Self, String> {
+        match grana_gpu::scoped(device, || {
+            Self::allocate(device, queue, pipelines, dims, kernel, bases, taps)
+        }) {
+            Ok(outcome) => outcome,
+            Err(wgpu::Error::OutOfMemory { .. }) => Err(
+                "the deconvolution ran out of graphics memory while allocating its workspace"
+                    .to_string(),
+            ),
+            Err(error) => Err(format!("the deconvolution workspace was rejected: {error}")),
+        }
+    }
+
+    fn allocate(
+        device: &Device,
+        queue: &Queue,
+        pipelines: &Pipelines,
+        dims: [u32; 3],
+        kernel: [u32; 3],
+        bases: &[u32],
+        taps: &[f32],
+    ) -> Result<Self, String> {
         let limits = device.limits();
         let cap = limits
             .max_buffer_size

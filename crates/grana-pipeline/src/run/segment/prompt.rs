@@ -52,7 +52,7 @@ pub(super) fn segment(
                 break;
             }
             found += components.len();
-            if let Some(frame) = slicer.surfaces(time, &assembly)? {
+            if let Some(frame) = slicer.surfaces(time, &assembly, cancel)? {
                 sink(Event::Frame { time, frame });
             }
             prompts = components

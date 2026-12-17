@@ -344,6 +344,13 @@ pub fn discover(
     root: &Path,
     stitch: Option<&StitchSpec>,
 ) -> Result<Vec<DatasetEntry>, grana_i18n::Fault> {
+    if root.to_str().is_some_and(grana_image::is_remote) {
+        return Err(grana_i18n::Fault::Read {
+            path: root.display().to_string(),
+            detail: "a batch analyses local dataset files; a remote dataset cannot be discovered as a batch input"
+                .to_string(),
+        });
+    }
     if let Some(plate) = grana_image::plate_at(root).map_err(|error| grana_i18n::Fault::Read {
         path: root.display().to_string(),
         detail: error.to_string(),

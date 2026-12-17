@@ -5,6 +5,7 @@ use grana_object::{
     Mask, MaskEdit, MaskMode, MaskTool, ObjectAnchor, Roi, Shape, SurfaceSet, assign,
 };
 use grana_scene::{Drifts, ObjectFrame, ObjectSource};
+use grana_sync::Cancel;
 use grana_volume::{Level, Spacing, VoxelData};
 
 use crate::channels::Channels;
@@ -26,6 +27,7 @@ pub fn mask(
     source: &ObjectSource,
     voxel: Spacing,
     request: &MaskRequest<'_>,
+    cancel: &Cancel,
 ) -> Result<Vec<crate::run::EditedFrame>, Fault> {
     let mut edited = Vec::new();
     for (frame, strokes) in grouped(request.strokes) {
@@ -44,7 +46,7 @@ pub fn mask(
         for (object, strokes) in targets {
             edits.push((
                 object,
-                edit_object(reader, set, object, &strokes, frame, request, level)?,
+                edit_object(reader, set, object, &strokes, frame, request, level, cancel)?,
             ));
         }
         let patches = edits
@@ -110,6 +112,7 @@ fn targets<'a>(
     Ok(targets)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn edit_object(
     reader: &Channels,
     current: &SurfaceSet,
@@ -118,6 +121,7 @@ fn edit_object(
     frame: u32,
     request: &MaskRequest<'_>,
     level: usize,
+    cancel: &Cancel,
 ) -> Result<Option<SurfaceSet>, Fault> {
     let inspected = level_of(reader, level)?;
     let roi = Roi::new(vec![Some(single_shape(current, object)?)]);
@@ -129,7 +133,9 @@ fn edit_object(
     let mut regions = Vec::with_capacity(strokes.len());
     for stroke in strokes {
         regions.push(match stroke.tool() {
-            MaskTool::Wand => Some(flood(reader, request, stroke, &window, frame, level)?),
+            MaskTool::Wand => Some(flood(
+                reader, request, stroke, &window, frame, level, cancel,
+            )?),
             MaskTool::Brush => None,
         });
     }
@@ -155,7 +161,7 @@ fn edit_object(
     if mask.count() == 0 {
         return Ok(None);
     }
-    rebuild(reader, level, &mask, frame, request).map(Some)
+    rebuild(reader, level, &mask, frame, request, cancel).map(Some)
 }
 
 fn single_shape(set: &SurfaceSet, object: usize) -> Result<Shape, Fault> {
@@ -243,6 +249,7 @@ fn flood(
     window: &Block,
     frame: u32,
     level: usize,
+    cancel: &Cancel,
 ) -> Result<Mask, Fault> {
     let inspected = level_of(reader, level)?;
     let limits = inspected.extent();
@@ -265,6 +272,7 @@ fn flood(
                 &request
                     .drifts
                     .warps(frame, reader.pyramid().channel_count()),
+                cancel,
             )
             .map_err(|error| Fault::external(error.to_string()))?;
         let region = grow(
@@ -373,6 +381,7 @@ fn rebuild(
     mask: &Mask,
     frame: u32,
     request: &MaskRequest<'_>,
+    cancel: &Cancel,
 ) -> Result<SurfaceSet, Fault> {
     let inspected = level_of(reader, level)?;
     let origin = mask.origin();
@@ -409,7 +418,7 @@ fn rebuild(
         for channel in 0..channels {
             data.push(
                 reader
-                    .read_region(frame, level, channel, &ranges, &warps)
+                    .read_region(frame, level, channel, &ranges, &warps, cancel)
                     .map_err(|error| Fault::external(error.to_string()))?,
             );
         }

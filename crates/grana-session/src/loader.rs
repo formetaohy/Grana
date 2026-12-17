@@ -571,6 +571,7 @@ fn read(
         request.coord,
         &warps,
         request.channels,
+        cancel,
     ) {
         Ok(data) => {
             if stopped() {

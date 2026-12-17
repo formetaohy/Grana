@@ -50,6 +50,7 @@ fn renderer(headless: &Headless) -> Renderer {
         headless.format(),
         headless.ledger(),
         headless.pipelines(),
+        Consumer::Render,
     )
     .expect("the shared headless allowance grants the renderer a budget")
 }

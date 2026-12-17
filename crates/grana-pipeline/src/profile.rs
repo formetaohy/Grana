@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use grana_profile::{Line, Profile, SampleContext, Source};
+use grana_sync::Cancel;
 use grana_volume::{Extent, VoxelData};
 use grana_warp::Warps;
 
@@ -10,10 +11,11 @@ pub struct ProfileSource<'a> {
     channels: &'a Channels,
     time: u32,
     warps: Warps,
+    cancel: &'a Cancel,
 }
 
 impl<'a> ProfileSource<'a> {
-    pub fn new(channels: &'a Channels, time: u32, warps: Warps) -> Self {
+    pub fn new(channels: &'a Channels, time: u32, warps: Warps, cancel: &'a Cancel) -> Self {
         assert!(
             time < channels.pyramid().frame_count(),
             "a profile samples a frame the dataset holds"
@@ -22,6 +24,7 @@ impl<'a> ProfileSource<'a> {
             channels,
             time,
             warps,
+            cancel,
         }
     }
 
@@ -57,7 +60,7 @@ impl Source for ProfileSource<'_> {
         ranges: &[Range<u32>; 3],
     ) -> Result<VoxelData, grana_i18n::Fault> {
         self.channels
-            .read_region(self.time, 0, channel, ranges, &self.warps)
+            .read_region(self.time, 0, channel, ranges, &self.warps, self.cancel)
             .map_err(grana_i18n::Fault::from)
     }
 }
