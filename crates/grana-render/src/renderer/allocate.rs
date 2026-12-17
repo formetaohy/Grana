@@ -7,14 +7,15 @@ pub(super) fn targets(
     layouts: &Layouts,
     gtao: &crate::ao::AoPipeline,
     target: &mut FrameTarget,
-    manifest: crate::budget::Manifest,
+    size: [u32; 2],
+    shot: super::render::Shot,
+    layers: u64,
 ) -> Result<(), String> {
-    let size = target.size;
-    assert_eq!(
-        size, manifest.size,
-        "an allocated frame target covers the size its manifest prices"
-    );
-    if manifest.surfaces {
+    let demand = shot.demand();
+    let surfaces = demand.surfaces && !shot.slice;
+    let volume = demand.volume && !shot.slice;
+    let translucent = demand.transparent && !shot.slice;
+    if surfaces {
         if target.normal.is_none() {
             target.normal = Some(crate::target::NormalTarget::new(device, size));
             target.ao = Some(crate::ao::Ao::new(device, layouts, gtao, size));
@@ -26,7 +27,7 @@ pub(super) fn targets(
         target.surface = None;
         target.objects = None;
     }
-    if manifest.volume {
+    if volume {
         if target.volume.is_none() {
             let volume = crate::target::Volume::new(device, layouts, size);
             target.volume = Some(volume);
@@ -34,9 +35,9 @@ pub(super) fn targets(
     } else {
         target.volume = None;
     }
-    if manifest.translucent {
-        let allowance = fragment::layered(size, manifest.layers.max(fragment::LAYER_MIN));
-        let plan = fragment::fit(size, allowance, &device.limits(), manifest.layers)?;
+    if translucent {
+        let allowance = fragment::layered(size, layers.max(fragment::LAYER_MIN));
+        let plan = fragment::fit(size, allowance, &device.limits(), layers)?;
         if target.oit.as_ref().is_none_or(|oit| !oit.fits(plan)) {
             target.oit = Some(Oit::new(device, layouts, plan));
         }

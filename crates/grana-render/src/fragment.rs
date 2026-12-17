@@ -39,11 +39,6 @@ impl Fragment {
     pub(crate) fn colors(&self) -> u64 {
         self.capacity * self.layers * COLOR_BYTES
     }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        let pixels = u64::from(self.size[0]) * u64::from(self.size[1]);
-        self.capacity * self.layers * SLOT_BYTES + pixels * RESIDUAL_BYTES
-    }
 }
 
 fn capacity(size: [u32; 2]) -> u64 {

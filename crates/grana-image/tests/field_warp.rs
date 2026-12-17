@@ -1,6 +1,6 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_image::{Image, Source};
 use grana_volume::VoxelData;
@@ -11,11 +11,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory() -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-field-warp-{}", std::process::id()));
@@ -155,7 +150,6 @@ fn write_fixture(root: &Path) {
 
 #[test]
 fn a_displacement_field_moves_the_feature_one_voxel_in_the_display() {
-    ledger();
     let root = directory();
     write_fixture(&root);
     let image = Image::open(&Source::file(root)).expect("the warped fixture opens");

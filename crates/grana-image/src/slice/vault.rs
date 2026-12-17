@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use grana_store::{Pages, Pool};
+use grana_store::Pages;
 use grana_volume::{BrickGrid, Extent, Pyramid, VoxelData};
 use rayon::prelude::*;
 
@@ -505,9 +505,11 @@ impl PlaneReuse {
     }
 }
 
+pub(crate) const PLANE_CACHE: u64 = 1 << 30;
+
 fn planes() -> &'static Pages<Key, Plane, Error> {
     static PLANES: OnceLock<Pages<Key, Plane, Error>> = OnceLock::new();
-    PLANES.get_or_init(|| Pages::pooled(Pool::Plane, Plane::bytes))
+    PLANES.get_or_init(|| Pages::new(PLANE_CACHE, Plane::bytes))
 }
 
 fn key(namespace: u64, time: u32, level: usize, channel: usize, z: u32) -> Key {

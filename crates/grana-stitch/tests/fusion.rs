@@ -1,12 +1,10 @@
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
 use grana_volume::{Extent, Level};
 
 const SIZE: [u32; 3] = [32, 20, 13];
-const LEDGER: u64 = 1 << 30;
 const DARK: f32 = 0.2;
 const BRIGHT: f32 = 0.6;
 const AMPLITUDE: f32 = 0.6;
@@ -58,11 +56,6 @@ fn tile_extent() -> Extent {
     Extent::new(SIZE[0], SIZE[1], SIZE[2])
 }
 
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(LEDGER));
-}
-
 fn read(path: &Path) -> (Level, Vec<f32>) {
     let image = Image::open(&Source::file(path.to_path_buf())).expect("the dataset opens");
     let level = image.pyramid().level(0);
@@ -97,7 +90,6 @@ fn contributors(offsets: &[[i64; 2]], x: u32, y: u32) -> Vec<usize> {
 
 #[test]
 fn stitching_one_overlapping_pair_keeps_the_shared_signal() {
-    ledger();
     let scratch = Scratch::new("overlap");
     let tiles = [scratch.tile("tile_a", 0.3), scratch.tile("tile_b", 0.3)];
     let summary = grana_stitch::stitch(
@@ -169,7 +161,6 @@ fn stitching_one_overlapping_pair_keeps_the_shared_signal() {
 
 #[test]
 fn stitching_an_overlap_of_two_gains_keeps_the_weighted_mean() {
-    ledger();
     let scratch = Scratch::new("gain");
     let tiles = [scratch.tile("tile_a", DARK), scratch.tile("tile_b", BRIGHT)];
     let summary = grana_stitch::stitch(

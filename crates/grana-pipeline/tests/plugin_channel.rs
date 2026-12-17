@@ -1,6 +1,6 @@
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_image::{Image, Source};
 use grana_pipeline::Channels;
@@ -16,11 +16,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory() -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-plugin-channel-{}", std::process::id()));
@@ -82,7 +77,6 @@ fn write_fixture(root: &std::path::Path) {
 
 #[test]
 fn the_reference_plugin_processes_a_derived_channel() {
-    ledger();
     let mut registry = Registry::default();
     registry.register(reference_manifest(), reference_wasm().to_vec());
     let digest = Digest::of(reference_wasm());

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use glam::{Vec2, Vec3};
 use grana_display::{Camera, Slice};
 use grana_engine::{Cache, Lens};
-use grana_gpu::{Consumer, Headless};
+use grana_gpu::Headless;
 use grana_image::{Image, Source};
 use grana_object::{IntensityTable, ObjectId, ObjectIds, Polygon, Spot, SpotSet};
 use grana_render::{
@@ -32,8 +32,6 @@ struct Stage {
 }
 
 fn arena() -> Option<Stage> {
-    static LEDGER: std::sync::Once = std::sync::Once::new();
-    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("assets/data/nikon_brightfield.nd2");
@@ -48,11 +46,9 @@ fn renderer(headless: &Headless) -> Renderer {
         &headless.device,
         &headless.queue,
         headless.format(),
-        headless.ledger(),
         headless.pipelines(),
-        Consumer::Render,
     )
-    .expect("the shared headless allowance grants the renderer a budget")
+    .expect("the renderer opens")
 }
 
 fn draw_texture(device: &Device, size: [u32; 2]) -> (Texture, wgpu::TextureView) {
@@ -275,7 +271,7 @@ fn two_slots_coexist_and_present_independently() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera_a = Camera::new(35.0);
     camera_a.fit(world, 1.0);
@@ -386,7 +382,7 @@ fn dropped_slot_releases_and_primary_survives() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera_a = Camera::new(35.0);
     camera_a.fit(world, 1.0);
@@ -457,7 +453,7 @@ fn unknown_slot_has_no_present_or_pick_state() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let mut renderer = renderer(&headless);
     renderer
         .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
@@ -494,7 +490,7 @@ fn declared_slots_are_charged_in_fit() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -543,7 +539,7 @@ fn residency_unions_slot_plans() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut zoomed = Camera::new(35.0);
     zoomed.fit(world, 1.0);
@@ -596,8 +592,6 @@ fn slots_stream_independent_times() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    static LEDGER: std::sync::Once = std::sync::Once::new();
-    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("assets/data/zebrafish_neuromast.ome.tif");
@@ -612,7 +606,7 @@ fn slots_stream_independent_times() {
     let stage = Stage { image, scene };
     let device = &headless.device;
     let queue = &headless.queue;
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -682,8 +676,6 @@ fn duplicate_scoped_keys_share_one_slot() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    static LEDGER: std::sync::Once = std::sync::Once::new();
-    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("assets/data/zebrafish_neuromast.ome.tif");
@@ -695,7 +687,7 @@ fn duplicate_scoped_keys_share_one_slot() {
     let stage = Stage { image, scene };
     let device = &headless.device;
     let queue = &headless.queue;
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -766,8 +758,6 @@ fn time_scrubbing_never_wedges_under_pressure() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    static LEDGER: std::sync::Once = std::sync::Once::new();
-    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("assets/data/zebrafish_neuromast.ome.tif");
@@ -827,7 +817,7 @@ fn composite_restyle_restarts_accumulation() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -937,7 +927,7 @@ fn frame_completes_and_recovers() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -999,7 +989,7 @@ fn wide_march_bands_time_and_reproduce() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -1084,7 +1074,7 @@ fn interactive_wide_march_meters_bands_without_profiling() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -1156,7 +1146,7 @@ fn rejected_negotiations_leave_the_renderer_intact() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let mut camera = Camera::new(35.0);
     camera.fit(world, 1.0);
@@ -1178,22 +1168,19 @@ fn rejected_negotiations_leave_the_renderer_intact() {
             .is_err(),
         "a dataset wider than its budget is rejected"
     );
-    assert_eq!(renderer.claimed(), before.residency());
     assert_eq!(renderer.frames(), before.frames());
     assert_eq!(renderer.statistics().residency(), before.residency());
     assert!(renderer.holds(&pyramid));
     let placement = grana_render::Placement::new(
-        budget,
+        1,
         grana_render::Detail::new(0, 1),
         grana_render::FrameBudget::new(SIZE, grana_render::Demand::full()),
         0,
-        1,
     );
     assert!(
         renderer.reserve(device, &pyramid, placement).is_err(),
         "an export ceiling below its frame footprint is rejected"
     );
-    assert_eq!(renderer.claimed(), before.residency());
     assert_eq!(renderer.frames(), before.frames());
     assert_eq!(renderer.statistics().residency(), before.residency());
     {
@@ -1208,131 +1195,6 @@ fn rejected_negotiations_leave_the_renderer_intact() {
 }
 
 #[test]
-fn interactive_fit_respects_other_consumer_claims_and_recovers() {
-    let Some(headless) = Headless::shared().ok() else {
-        return;
-    };
-    let Some(stage) = arena() else {
-        return;
-    };
-    let device = &headless.device;
-    let queue = &headless.queue;
-    let ledger = headless.ledger();
-    let pyramid = stage.image.pyramid().clone();
-    let budget = ledger.total();
-    let world = stage.scene.dataset.world_size();
-    let mut camera = Camera::new(35.0);
-    camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device, SIZE);
-    let mut renderer = renderer(&headless);
-    renderer
-        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
-        .expect("the renderer holds the fixture dataset");
-    let mut cache = Cache::new();
-    {
-        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
-        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
-    }
-    let spare = ledger.spare();
-    if spare <= (2 << 20) {
-        return;
-    }
-    let _pressure = ledger
-        .claim(Consumer::Inference, spare - (1 << 20))
-        .expect("an inference claim consumes the spare allowance");
-    let second = SlotId::new(1);
-    renderer.declare_slot(second);
-    {
-        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
-        bench.settle(second, &camera, stage.scene.time());
-    }
-    let constrained = renderer.claimed();
-    assert!(
-        constrained <= ledger.total().saturating_sub(_pressure.bytes()),
-        "the interactive renderer stays inside the allowance left by the other consumer"
-    );
-    drop(_pressure);
-    let third = SlotId::new(2);
-    renderer.declare_slot(third);
-    {
-        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
-        bench.settle(third, &camera, stage.scene.time());
-    }
-    assert!(
-        renderer.claimed() > constrained,
-        "the interactive renderer grows back after the other consumer releases its claim"
-    );
-}
-
-#[test]
-fn interactive_viewport_shrinks_and_recovers_with_another_slot_and_claim() {
-    let Some(headless) = Headless::shared().ok() else {
-        return;
-    };
-    let Some(stage) = arena() else {
-        return;
-    };
-    let device = &headless.device;
-    let queue = &headless.queue;
-    let ledger = headless.ledger();
-    let pyramid = stage.image.pyramid().clone();
-    let budget = ledger.total();
-    let world = stage.scene.dataset.world_size();
-    let mut camera = Camera::new(35.0);
-    camera.fit(world, 1.0);
-    let (_texture, view) = draw_texture(device, SIZE);
-    let mut renderer = renderer(&headless);
-    renderer
-        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
-        .expect("the renderer holds the fixture dataset");
-    let mut cache = Cache::new();
-    {
-        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
-        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
-    }
-    let baseline_budget = renderer.budget();
-    let baseline_claim = renderer.claimed();
-    let spare = ledger.spare();
-    if spare <= (2 << 20) {
-        return;
-    }
-    let _pressure = ledger
-        .claim(Consumer::Export, spare - (1 << 20))
-        .expect("an export claim consumes the spare allowance");
-    let second = SlotId::new(1);
-    renderer.declare_slot(second);
-    {
-        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
-        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
-    }
-    assert!(
-        renderer.budget() < baseline_budget,
-        "the interactive viewport shrinks its residency budget under the export and second slot claims"
-    );
-    assert!(
-        renderer.claimed() <= ledger.total().saturating_sub(_pressure.bytes()),
-        "the interactive viewport stays inside the allowance left by the other consumer"
-    );
-    renderer.drop_slot(second);
-    drop(_pressure);
-    {
-        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
-        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
-    }
-    assert_eq!(
-        renderer.budget(),
-        baseline_budget,
-        "the interactive viewport restores its residency budget after the other consumer releases"
-    );
-    assert_eq!(
-        renderer.claimed(),
-        baseline_claim,
-        "the interactive viewport restores its texture claim after the other consumer releases"
-    );
-    assert!(grana_gpu::health().is_none(), "the device stays healthy");
-}
-
-#[test]
 fn hollow_seed_extends_incrementally() {
     let Some(headless) = Headless::shared().ok() else {
         return;
@@ -1342,7 +1204,7 @@ fn hollow_seed_extends_incrementally() {
     };
     let device = &headless.device;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let mut renderer = renderer(&headless);
     let mask = |word| BrickMask::load(&pyramid, 0, |level| (level == 0).then(|| vec![word]));
     renderer
@@ -1372,8 +1234,6 @@ fn prefetch_counts_issued_and_hits() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    static LEDGER: std::sync::Once = std::sync::Once::new();
-    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join("assets/data/leica_timelapse.lif");
@@ -1468,7 +1328,7 @@ fn polygon_contours_stroke_highlight_and_slice() {
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
-    let budget = headless.ledger().total();
+    let budget = grana_render::DEFAULT_BUDGET;
     let world = stage.scene.dataset.world_size();
     let level = pyramid.level(0);
     let slice = level.slice_index(2, [0.0; 3]);

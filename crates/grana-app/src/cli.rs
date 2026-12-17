@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use grana_i18n::Language;
 use grana_i18n::console;
@@ -25,27 +25,6 @@ pub fn projection(value: &str) -> Option<Projection> {
         "shading" => Some(Projection::Shading),
         _ => None,
     }
-}
-
-pub(crate) fn configure_budget() -> Result<(), String> {
-    static STATE: OnceLock<Result<(), String>> = OnceLock::new();
-    STATE
-        .get_or_init(|| match grana_gpu::physical_memory() {
-            Some(bytes) => {
-                grana_store::Budget::shared().set_total(bytes);
-                grana_log::info!(
-                    target: "grana::cache",
-                    total = bytes,
-                    "the cache ledger reports its total"
-                );
-                Ok(())
-            }
-            None => Err(
-                "the system reports no physical memory; grana cannot size its cache ledger"
-                    .to_string(),
-            ),
-        })
-        .clone()
 }
 
 pub fn gui(capture: Option<Snapshot>, startup: Option<String>) -> ExitCode {
@@ -96,11 +75,6 @@ fn prepare_capture(capture: Option<&Path>) -> Result<(), String> {
 }
 
 fn open(capture: Option<Snapshot>, startup: Option<String>, access: Access) -> ExitCode {
-    if let Err(detail) = configure_budget() {
-        grana_log::error!(target: "grana::app", "{detail}");
-        grana_log::alert!("{detail}");
-        return ExitCode::FAILURE;
-    }
     if let Err(detail) = prepare_capture(capture.as_ref().map(Snapshot::path)) {
         grana_log::error!(target: "grana::app", "{detail}");
         grana_log::alert!("{detail}");
@@ -157,11 +131,6 @@ pub fn batch(
     project: bool,
     channels: bool,
 ) -> ExitCode {
-    if let Err(detail) = configure_budget() {
-        grana_log::error!(target: "grana::batch", "{detail}");
-        grana_log::alert!("{detail}");
-        return ExitCode::FAILURE;
-    }
     let protocol = match Protocol::read(protocol) {
         Ok(protocol) => protocol,
         Err(error) => {
@@ -342,11 +311,6 @@ pub fn session_command(arguments: &[String]) -> Option<ExitCode> {
     let [input, script] = paths.as_slice() else {
         return None;
     };
-    if let Err(detail) = configure_budget() {
-        grana_log::error!(target: "grana::session", "{detail}");
-        grana_log::alert!("{detail}");
-        return Some(ExitCode::FAILURE);
-    }
     match crate::driver::run(input, script) {
         Ok(path) => {
             grana_log::info!(target: "grana::session", report = %path.display(), "the session finished");
@@ -429,11 +393,6 @@ pub fn render(arguments: &[String]) -> Option<ExitCode> {
     let [input, output] = paths.as_slice() else {
         return None;
     };
-    if let Err(detail) = configure_budget() {
-        grana_log::error!(target: "grana::render", "{detail}");
-        grana_log::alert!("{detail}");
-        return Some(ExitCode::FAILURE);
-    }
     let request = Request {
         input: input.clone(),
         output: output.clone(),

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use grana_display::Camera;
-use grana_gpu::{Claim, Poll, Readback};
+use grana_gpu::{Poll, Readback};
 use grana_render::{Delivery, FrameInfo, Renderer};
 use grana_scene::Scene;
 use grana_ui::Ui;
@@ -101,15 +101,12 @@ pub(crate) struct Export {
     staged: VecDeque<[u32; 2]>,
     stride: u64,
     scratch: grana_figure::LabelScratch,
-    _claim: Claim,
 }
 
 pub(crate) struct Setup<'a> {
     pub(crate) device: &'a Device,
     pub(crate) format: TextureFormat,
     pub(crate) levels: Vec<usize>,
-    pub(crate) claim: Claim,
-    pub(crate) footprint: Footprint,
     pub(crate) language: grana_i18n::Language,
     pub(crate) samples: u32,
 }
@@ -120,8 +117,6 @@ impl Export {
             device,
             format,
             levels,
-            claim,
-            footprint,
             language,
             samples,
         } = setup;
@@ -207,20 +202,6 @@ impl Export {
             Destination::Picture => Sink::Picture { pixels: None },
         };
         let lens = detail_lens(&poses, viewport.size[1]);
-        let allocated = 2 * capture::bytes(format, viewport.size)
-            + grana_render::picture_bytes(viewport.size)
-            + readback.bytes()
-            + compose::bytes(viewport.size);
-        assert_eq!(
-            footprint.bytes(),
-            claim.bytes(),
-            "an export claims the footprint it measured"
-        );
-        assert_eq!(
-            allocated,
-            claim.bytes(),
-            "an export allocates exactly the texture bytes it claims"
-        );
         Ok(Self {
             sink: Some(sink),
             poses,
@@ -242,7 +223,6 @@ impl Export {
             staged: VecDeque::new(),
             stride,
             scratch: grana_figure::LabelScratch::default(),
-            _claim: claim,
         })
     }
 

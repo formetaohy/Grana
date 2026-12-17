@@ -30,11 +30,6 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
         return None;
     };
     let (rows, columns) = grid_size(grid)?;
-    if let Err(detail) = crate::cli::configure_budget() {
-        grana_log::error!(target: "grana::stitch", "{detail}");
-        grana_log::alert!("{detail}");
-        return Some(ExitCode::FAILURE);
-    }
     let language = crate::cli::language();
     let folder = match grana_stitch::folder(std::path::Path::new(folder)) {
         Ok(folder) => folder,

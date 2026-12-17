@@ -57,7 +57,6 @@ pub struct Run {
     pub pack: Quantiles,
     pub utilization: f32,
     pub saturated: f64,
-    pub cache_hit_rate: f32,
     pub decoded_bytes: u64,
     pub amplification: f32,
     pub plane_served: u64,
@@ -154,9 +153,6 @@ pub fn run(config: &Config) -> Result<Report, String> {
     if config.reads.is_empty() || config.reads.contains(&0) {
         return Err("every read lane runs at least one worker".to_string());
     }
-    grana_store::Budget::shared().set_total(
-        grana_gpu::physical_memory().ok_or("the system reports no physical memory".to_string())?,
-    );
     let opening = Instant::now();
     let image = Image::open(&grana_image::Source::file(config.dataset.clone()))
         .map_err(|error| format!("{}: {error}", config.dataset.display()))?;
@@ -240,7 +236,6 @@ pub fn run(config: &Config) -> Result<Report, String> {
                 pack: quantiles(&pack),
                 utilization: telemetry.utilization(),
                 saturated,
-                cache_hit_rate: outcome.hit_rate,
                 decoded_bytes: outcome.decoded,
                 amplification: outcome.amplification,
                 plane_served: outcome.reuse.served(),
@@ -271,7 +266,6 @@ struct Outcome {
     wall: Duration,
     decoded: u64,
     amplification: f32,
-    hit_rate: f32,
     reuse: grana_image::PlaneReuse,
     executor: Arc<Executor>,
 }
@@ -285,9 +279,6 @@ fn burst(
     workers: usize,
 ) -> Result<Outcome, String> {
     grana_format::zarr::drain_decode();
-    let meter = grana_store::Pool::Decode.meter();
-    let hits_before = meter.hits();
-    let misses_before = meter.misses();
     let executor = Arc::new(Executor::new(Role::Read, workers));
     let warps = Warps::new(
         (0..image.pyramid().channel_count())
@@ -393,20 +384,12 @@ fn burst(
         }
         _ => (0, 0.0),
     };
-    let hits = meter.hits().saturating_sub(hits_before);
-    let misses = meter.misses().saturating_sub(misses_before);
-    let hit_rate = if hits + misses == 0 {
-        0.0
-    } else {
-        hits as f32 / (hits + misses) as f32
-    };
     Ok(Outcome {
         samples: collected,
         bytes,
         wall,
         decoded,
         amplification,
-        hit_rate,
         reuse: image.plane_reuse().delta(reuse_before),
         executor,
     })

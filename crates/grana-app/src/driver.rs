@@ -240,12 +240,11 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
     let budget = script
         .budget
         .map(|budget| budget << 20)
-        .unwrap_or_else(|| headless.ledger().total());
+        .unwrap_or(grana_render::DEFAULT_BUDGET);
     let mut engine = Engine::new(
         &headless.device,
         &headless.queue,
         headless.format(),
-        headless.ledger(),
         headless.pipelines(),
     )?;
     if !matches!(script.delivery.as_deref(), None | Some("interactive")) {
@@ -568,7 +567,6 @@ impl Driver<'_> {
             if memory_reported.elapsed() >= Duration::from_secs(1) {
                 let reporting = Instant::now();
                 memory_reported = Instant::now();
-                self.headless.ledger().report();
                 let statistics = self.engine.statistics();
                 let reads = self.session.reads();
                 let cadence = self.engine.cadence();

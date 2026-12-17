@@ -1068,7 +1068,6 @@ mod tests {
 
     #[test]
     fn batch_and_interactive_replay_agree() {
-        crate::test_ledger();
         let image = write_fixture("agreement");
         let (protocol, spots_key) = captured_protocol(&image);
         let text = protocol
@@ -1244,7 +1243,6 @@ mod tests {
 
     #[test]
     fn batch_and_interactive_localization_replay_agree() {
-        crate::test_ledger();
         let image = write_fixture("localization");
         let root = image
             .parent()
@@ -1656,7 +1654,6 @@ mod tests {
 
     #[test]
     fn real_corpus_replay_matches_batch_bytes() {
-        crate::test_ledger();
         let image =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/leica_timelapse.lif");
         if !image.exists() {
@@ -1859,7 +1856,6 @@ mod tests {
 
     #[test]
     fn multi_view_snapshot_replays_named_views() {
-        crate::test_ledger();
         let image = write_fixture("views");
         let root = image
             .parent()
@@ -2160,7 +2156,6 @@ mod tests {
 
     #[test]
     fn batch_snapshot_films_require_keyframes_and_follow_protocol_toggles() {
-        crate::test_ledger();
         let image = write_fixture("batch-films");
         let root = image
             .parent()
@@ -2313,7 +2308,6 @@ mod tests {
 
     #[test]
     fn share_package_collects_external_imports_and_protocol_links() {
-        crate::test_ledger();
         let image = write_fixture("share-imports");
         let root = image
             .parent()
@@ -2623,7 +2617,6 @@ mod tests {
 
     #[test]
     fn surface_mask_and_external_import_replay_like_batch() {
-        crate::test_ledger();
         let image = write_fixture("surface-edits");
         let root = image
             .parent()
@@ -2834,7 +2827,6 @@ mod tests {
 
     #[test]
     fn batch_project_and_labels_match_interactive_save() {
-        crate::test_ledger();
         let image = write_fixture("project-parity");
         let root = image
             .parent()
@@ -2994,7 +2986,6 @@ mod tests {
 
     #[test]
     fn batch_stitched_project_matches_interactive_project_on_the_mosaic() {
-        crate::test_ledger();
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/data/signed_z_series.ome.tif");
         if !source.exists() {
@@ -3100,7 +3091,6 @@ mod tests {
 
     #[test]
     fn batch_multi_series_project_and_labels_match_interactive() {
-        crate::test_ledger();
         let image = write_collection_fixture("multi-project");
         let series = 1;
         let mut builder = open_series(&image, series);
@@ -3256,7 +3246,6 @@ mod tests {
 
     #[test]
     fn share_package_project_labels_and_metadata_match_interactive_save() {
-        crate::test_ledger();
         let image = write_fixture("share-parity");
         let root = image
             .parent()
@@ -3603,7 +3592,6 @@ mod tests {
 
     #[test]
     fn remote_dataset_project_share_package_and_batch_sources_are_consistent() {
-        crate::test_ledger();
         let image = write_fixture("remote-source");
         let root = image
             .parent()
@@ -3702,7 +3690,6 @@ mod tests {
 
     #[test]
     fn pixel_classifier_replays_and_round_trips() {
-        crate::test_ledger();
         let image = write_fixture("pixel-classifier");
         let root = image
             .parent()

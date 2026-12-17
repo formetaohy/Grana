@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use grana_store::{Pages, Pool};
+use grana_store::Pages;
 use grana_volume::{Extent, NoData, VoxelData};
 use zarrs::array::{Array, ArraySubset};
 use zarrs::storage::ReadableStorageTraits;
@@ -152,8 +152,10 @@ type Cache = Pages<Key, Block, Error>;
 
 static PAGES: OnceLock<Cache> = OnceLock::new();
 
+const DECODE_CACHE: u64 = 512 << 20;
+
 fn pages() -> &'static Cache {
-    PAGES.get_or_init(|| Pages::pooled(Pool::Decode, |block: &Block| block.data.bytes()))
+    PAGES.get_or_init(|| Pages::new(DECODE_CACHE, |block: &Block| block.data.bytes()))
 }
 
 pub fn drain() -> u64 {

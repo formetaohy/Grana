@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use grana_editor::{Frame, Panes, Workspace};
 use grana_engine::Engine;
-use grana_gpu::{Consumer, Gpu};
+use grana_gpu::Gpu;
 use grana_i18n::Language;
 use grana_scene::Revision;
 use grana_session::{Access, Command, Session};
@@ -253,7 +253,7 @@ impl App {
     }
 
     pub(super) fn resume(&mut self, event_loop: &ActiveEventLoop) {
-        grana_gpu::attributed(Consumer::Render, || self.resume_window(event_loop));
+        self.resume_window(event_loop);
     }
 
     fn resume_window(&mut self, event_loop: &ActiveEventLoop) {
@@ -310,7 +310,6 @@ impl App {
             gpu.device.clone(),
             gpu.queue.clone(),
             gpu.format(),
-            gpu.ledger().clone(),
             gpu.pipelines().clone(),
         ));
         let mut ui: Ui<grana_editor::Message> =
@@ -382,7 +381,7 @@ impl App {
     }
 
     pub(super) fn redraw(&mut self) {
-        grana_gpu::attributed(Consumer::Render, || self.redraw_frame());
+        self.redraw_frame();
     }
 
     fn redraw_frame(&mut self) {
@@ -933,18 +932,16 @@ fn spawn_engine(
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
-    ledger: std::sync::Arc<grana_gpu::Ledger>,
     pipelines: grana_gpu::Pipelines,
 ) -> Receiver<Result<Engine, grana_i18n::Fault>> {
     let (sender, receiver) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let outcome =
-            match grana_exec::contain(|| Engine::new(&device, &queue, format, &ledger, &pipelines))
-            {
-                Ok(Ok(engine)) => Ok(engine),
-                Ok(Err(detail)) => Err(grana_i18n::Fault::external(detail)),
-                Err(fault) => Err(fault.describe("the renderer")),
-            };
+        let outcome = match grana_exec::contain(|| Engine::new(&device, &queue, format, &pipelines))
+        {
+            Ok(Ok(engine)) => Ok(engine),
+            Ok(Err(detail)) => Err(grana_i18n::Fault::external(detail)),
+            Err(fault) => Err(fault.describe("the renderer")),
+        };
         let _ = sender.send(outcome);
     });
     receiver

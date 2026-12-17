@@ -872,7 +872,6 @@ impl Session {
             store_spilled = self.store.stats().spilled(),
             "the stream reports the bricks it read and the bricks it kept"
         );
-        report_pools();
     }
     pub fn take_abandoned(&mut self) -> Vec<BrickRequest> {
         std::mem::take(&mut self.abandoned)
@@ -1194,24 +1193,4 @@ fn file_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
-}
-
-fn report_pools() {
-    for pool in grana_store::Pool::all() {
-        let meter = pool.meter();
-        if meter.hits() + meter.misses() == 0 {
-            continue;
-        }
-        grana_log::info!(
-            target: "grana::cache",
-            pool = pool.name(),
-            share = pool.share(),
-            hits = meter.hits(),
-            misses = meter.misses(),
-            hit_rate = meter.hit_rate(),
-            evicted = meter.evicted(),
-            bypassed = meter.bypassed(),
-            "the cache pool reports its reuse"
-        );
-    }
 }

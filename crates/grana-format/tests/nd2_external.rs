@@ -142,14 +142,8 @@ fn xy_loop_positions_map_through_valid_mask() {
     assert_eq!(read_series(&path, 1, 1, (1, 2)), expected1);
 }
 
-fn ledger() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
-
 #[test]
 fn lossy_frames_fail_with_explicit_unsupported() {
-    ledger();
     let dir = dir("lossy");
     let mut frame = Vec::new();
     frame.extend_from_slice(&0f64.to_le_bytes());
@@ -321,7 +315,6 @@ fn legacy_detection_uses_box_map_tail_or_nd2_extension() {
 
 #[test]
 fn truncated_uncompressed_frame_is_rejected() {
-    ledger();
     let dir = dir("truncated");
     let mut frame = Vec::new();
     frame.extend_from_slice(&0f64.to_le_bytes());

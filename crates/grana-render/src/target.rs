@@ -14,7 +14,6 @@ pub(crate) struct SceneTarget {
     color: TextureView,
     depth: TextureView,
     depth_group: BindGroup,
-    bytes: u64,
 }
 
 impl SceneTarget {
@@ -52,16 +51,11 @@ impl SceneTarget {
             color,
             depth,
             depth_group,
-            bytes: Self::bytes_of(size),
         }
     }
 
     pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
         bytes(SCENE_FORMAT, size) + bytes(DEPTH_FORMAT, size)
-    }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
     }
 
     pub(crate) fn color(&self) -> &TextureView {
@@ -79,7 +73,6 @@ impl SceneTarget {
 
 pub(crate) struct NormalTarget {
     view: TextureView,
-    bytes: u64,
 }
 
 impl NormalTarget {
@@ -95,10 +88,7 @@ impl NormalTarget {
             NORMAL_FORMAT,
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         );
-        Self {
-            view,
-            bytes: Self::bytes_of(size),
-        }
+        Self { view }
     }
 
     pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
@@ -108,16 +98,11 @@ impl NormalTarget {
     pub(crate) fn view(&self) -> &TextureView {
         &self.view
     }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
-    }
 }
 
 pub(crate) struct Volume {
     group: BindGroup,
     output: BindGroup,
-    bytes: u64,
 }
 
 impl Volume {
@@ -172,19 +157,11 @@ impl Volume {
                 },
             ],
         });
-        Self {
-            group,
-            output,
-            bytes: Self::bytes_of(size),
-        }
+        Self { group, output }
     }
 
     pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
         bytes(VOLUME_DEPTH_FORMAT, size) + bytes(SCENE_FORMAT, size)
-    }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
     }
 
     pub(crate) fn group(&self) -> &BindGroup {

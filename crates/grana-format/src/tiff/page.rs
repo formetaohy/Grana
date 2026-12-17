@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use grana_store::{Pages, Pool};
+use grana_store::Pages;
 use grana_volume::{NoData, Placement, VoxelData, VoxelFormat};
 
 use crate::tiff::codec::{Block as CodecBlock, Compression, reverse_predictor, swap};
@@ -33,7 +33,7 @@ pub(crate) struct Scratch {
 
 fn blocks() -> &'static Cache {
     static BLOCKS: OnceLock<Cache> = OnceLock::new();
-    BLOCKS.get_or_init(|| Cache::pooled(Pool::Decode, VoxelData::bytes))
+    BLOCKS.get_or_init(|| Cache::new(512 << 20, VoxelData::bytes))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

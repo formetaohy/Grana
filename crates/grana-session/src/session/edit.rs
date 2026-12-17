@@ -1455,7 +1455,6 @@ mod tests {
     fn a_plugin_transform_derives_a_transformed_set() {
         use std::sync::{Arc, Once};
 
-        crate::test_ledger();
         static RUNTIME: Once = Once::new();
         RUNTIME.call_once(|| {
             let mut registry = grana_plugin_host::Registry::default();

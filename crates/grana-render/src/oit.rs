@@ -149,10 +149,6 @@ impl Oit {
         self.fragment.layers()
     }
 
-    pub(crate) fn bytes(&self) -> u64 {
-        self.fragment.bytes()
-    }
-
     pub(crate) fn write_group(&self) -> &BindGroup {
         &self.write_group
     }

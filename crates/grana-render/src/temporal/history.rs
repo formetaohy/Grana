@@ -18,7 +18,6 @@ pub(crate) struct History {
     dirty: Buffer,
     zeros: Vec<u32>,
     resolved: TextureView,
-    size: [u32; 2],
 }
 
 impl History {
@@ -63,7 +62,6 @@ impl History {
             dirty,
             zeros,
             resolved: view(&resolved),
-            size,
         }
     }
 
@@ -97,10 +95,6 @@ impl History {
         let dirty = u64::from(((tiles[0] * tiles[1]).div_ceil(32)).max(1)) * 4;
         u64::from(size[0]) * u64::from(size[1]) * (MEAN_BYTES + COUNT_BYTES + RESOLVED_BYTES)
             + dirty
-    }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        Self::size(self.size)
     }
 
     pub(crate) fn mean(&self) -> &Buffer {

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_image::{Image, Source};
 use grana_pipeline::run::RegisterRequest;
@@ -23,11 +23,6 @@ const CENTRES: [[f32; 3]; 6] = [
     [14.0, -2.0, 5.0],
     [-16.0, 2.0, -5.0],
 ];
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!("grana-register-{name}-{}", std::process::id()));
@@ -128,7 +123,6 @@ fn write_fixture(root: &std::path::Path, turn: f32) {
 }
 
 fn registration(name: &str, turn: f32) -> (grana_scene::Registration, grana_volume::Level) {
-    ledger();
     let root = directory(name);
     write_fixture(&root, turn);
     let image = Arc::new(Image::open(&Source::file(root)).expect("the fixture opens"));

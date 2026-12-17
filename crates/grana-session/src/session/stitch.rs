@@ -395,7 +395,6 @@ mod tests {
 
     #[test]
     fn a_stitched_mosaic_captures_its_registration_in_the_protocol() {
-        crate::test_ledger();
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/data/signed_z_series.ome.tif");
         if !source.exists() {

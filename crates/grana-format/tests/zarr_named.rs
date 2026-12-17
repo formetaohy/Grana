@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_format::zarr::Image;
 use serde_json::{Map, Value, json};
@@ -8,11 +8,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-zarr-named-{name}-{}", std::process::id()));
@@ -104,14 +99,12 @@ fn refusal(root: &Path, message: &str) -> String {
 }
 
 fn opened(name: &str, multiscale: Value) -> Image {
-    ledger();
     let root = directory(name);
     write_root(&root, "0.6", multiscale, &[("0", vec![1, 4, 4, 4])], &[]);
     Image::open(&root).expect("the named fixture opens")
 }
 
 fn refused(name: &str, multiscale: Value, fragment: &str) {
-    ledger();
     let root = directory(name);
     write_root(&root, "0.6", multiscale, &[("0", vec![1, 4, 4, 4])], &[]);
     let error = refusal(&root, "the malformed fixture is refused");
@@ -195,7 +188,6 @@ fn a_rotation_inside_a_dataset_is_refused() {
 
 #[test]
 fn a_future_minor_version_is_refused() {
-    ledger();
     let root = directory("future");
     write_root(
         &root,
@@ -439,7 +431,6 @@ fn write_field_image(root: &Path, discrete: Value, component_first: bool) {
 
 #[test]
 fn a_field_whose_vector_axis_is_not_discrete_is_refused() {
-    ledger();
     let root = directory("field-continuous");
     write_field_image(&root, json!(false), true);
     let error = refusal(&root, "a continuous vector axis is refused");
@@ -458,7 +449,6 @@ fn a_field_whose_vector_axis_is_not_discrete_is_refused() {
 
 #[test]
 fn a_field_whose_vector_axis_follows_the_spatial_axes_is_refused() {
-    ledger();
     let root = directory("field-last");
     write_field_image(&root, json!(true), false);
     let error = refusal(&root, "a trailing vector axis is refused");

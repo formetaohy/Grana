@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_format::zarr::Image;
 use grana_volume::VoxelData;
@@ -8,11 +8,6 @@ use zarrs::array::data_type::{complex64, complex128, float32};
 use zarrs::array::{ArrayBuilder, ArraySubset, DataType, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path =
@@ -174,7 +169,6 @@ fn expected(
 
 #[test]
 fn complex64_splits_real_and_imaginary_views() {
-    ledger();
     let root = directory("split");
     let fixture = complex_fixture(1, num_complex::Complex32::new(0.0, 0.0));
     write_wave(&root, &fixture);
@@ -192,7 +186,6 @@ fn complex64_splits_real_and_imaginary_views() {
 
 #[test]
 fn complex_channel_names_carry_real_and_imaginary_suffixes() {
-    ledger();
     let root = directory("names");
     let fixture = complex_fixture(1, num_complex::Complex32::new(0.0, 0.0));
     write_wave(&root, &fixture);
@@ -204,7 +197,6 @@ fn complex_channel_names_carry_real_and_imaginary_suffixes() {
 
 #[test]
 fn complex_channels_without_labels_use_default_names() {
-    ledger();
     let root = directory("default-names");
     let mut fixture = complex_fixture(1, num_complex::Complex32::new(0.0, 0.0));
     fixture.channels = None;
@@ -217,7 +209,6 @@ fn complex_channels_without_labels_use_default_names() {
 
 #[test]
 fn complex64_views_interleave_per_channel() {
-    ledger();
     let root = directory("paired");
     let mut fixture = complex_fixture(2, num_complex::Complex32::new(0.0, 0.0));
     fixture.channels = Some(json!([{ "label": "first" }, { "label": "second" }]));
@@ -247,7 +238,6 @@ fn complex64_views_interleave_per_channel() {
 
 #[test]
 fn complex64_partial_regions_extract_their_components() {
-    ledger();
     let root = directory("partial");
     let fixture = complex_fixture(1, num_complex::Complex32::new(0.0, 0.0));
     write_wave(&root, &fixture);
@@ -266,7 +256,6 @@ fn complex64_partial_regions_extract_their_components() {
 
 #[test]
 fn complex64_zero_fill_is_invisible_to_no_data() {
-    ledger();
     let root = directory("zero-fill");
     let fixture = complex_fixture(1, num_complex::Complex32::new(0.0, 0.0));
     write_wave(&root, &fixture);
@@ -278,7 +267,6 @@ fn complex64_zero_fill_is_invisible_to_no_data() {
 
 #[test]
 fn complex64_nan_fill_survives_as_no_data() {
-    ledger();
     let root = directory("nan-fill");
     let fixture = complex_fixture(1, num_complex::Complex32::new(f32::NAN, f32::NAN));
     write_wave(&root, &fixture);
@@ -293,7 +281,6 @@ fn complex64_nan_fill_survives_as_no_data() {
 
 #[test]
 fn complex64_diverging_fill_is_refused() {
-    ledger();
     let root = directory("diverging");
     let fixture = complex_fixture(1, num_complex::Complex32::new(1.0, 2.0));
     write_wave(&root, &fixture);
@@ -309,7 +296,6 @@ fn complex64_diverging_fill_is_refused() {
 
 #[test]
 fn complex128_splits_real_and_imaginary_views() {
-    ledger();
     let root = directory("wide");
     let fixture = Fixture {
         levels: vec![(1, 2, 3, 4)],
@@ -363,7 +349,6 @@ fn complex128_splits_real_and_imaginary_views() {
 
 #[test]
 fn multiscale_complex_levels_split_consistently() {
-    ledger();
     let root = directory("multiscale");
     let fixture = Fixture {
         levels: vec![(1, 4, 8, 8), (1, 2, 4, 4)],
@@ -418,7 +403,6 @@ fn multiscale_complex_levels_split_consistently() {
 
 #[test]
 fn multiscale_levels_of_mixed_element_types_are_refused() {
-    ledger();
     let root = directory("mixed");
     let fixture = Fixture {
         levels: vec![(1, 4, 8, 8), (1, 2, 4, 4)],

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use grana_display::CameraState;
-use grana_gpu::{Consumer, Ledger, Pipelines};
+use grana_gpu::Pipelines;
 use grana_object::ObjectId;
 use grana_render::{BrickMask, FrameInfo, PickId, Renderer, Requests, SlotId};
 use grana_scene::{Item, Scene, Selection};
@@ -108,47 +108,24 @@ impl Engine {
         device: &Device,
         queue: &Queue,
         format: TextureFormat,
-        ledger: &Arc<Ledger>,
         pipelines: &Pipelines,
     ) -> Result<Self, String> {
-        grana_gpu::attributed(Consumer::Render, || {
-            Ok(Self {
-                renderer: Renderer::new(
-                    device,
-                    queue,
-                    format,
-                    ledger,
-                    pipelines,
-                    Consumer::Render,
-                )?,
-                slots: HashMap::from([(SlotId::PRIMARY, Slot::default())]),
-                cache: Cache::new(),
-                keys: KeyCache::new(),
-                readback: None,
-                generation: 0,
-                pin: None,
-                hollow_archive: None,
-                hollow_time: None,
-                hollow_saved_known: 0,
-                hollow_saved_digest: 0,
-            })
+        Ok(Self {
+            renderer: Renderer::new(device, queue, format, pipelines)?,
+            slots: HashMap::from([(SlotId::PRIMARY, Slot::default())]),
+            cache: Cache::new(),
+            keys: KeyCache::new(),
+            readback: None,
+            generation: 0,
+            pin: None,
+            hollow_archive: None,
+            hollow_time: None,
+            hollow_saved_known: 0,
+            hollow_saved_digest: 0,
         })
     }
 
     pub fn set_dataset(
-        &mut self,
-        device: &Device,
-        scene: &Scene,
-        image: Option<Arc<grana_image::Image>>,
-        budget: u64,
-        size: [u32; 2],
-    ) -> Result<(), String> {
-        grana_gpu::attributed(Consumer::Render, || {
-            self.set_dataset_inner(device, scene, image, budget, size)
-        })
-    }
-
-    fn set_dataset_inner(
         &mut self,
         device: &Device,
         scene: &Scene,
@@ -262,14 +239,12 @@ impl Engine {
     }
 
     pub fn upload(&mut self, bricks: &[(BrickRequest, PackedBrick)]) {
-        grana_gpu::attributed(Consumer::Render, || {
-            let held = bricks
-                .iter()
-                .map(|(request, packed)| (*request, packed))
-                .collect::<Vec<_>>();
-            self.renderer.upload(&held);
-            self.generation = self.renderer.generation();
-        });
+        let held = bricks
+            .iter()
+            .map(|(request, packed)| (*request, packed))
+            .collect::<Vec<_>>();
+        self.renderer.upload(&held);
+        self.generation = self.renderer.generation();
     }
 
     pub fn abandon(&mut self, requests: &[BrickRequest]) {
@@ -294,24 +269,22 @@ impl Engine {
     }
 
     pub fn draw(&mut self, device: &Device, queue: &Queue, view: View<'_>) -> Result<(), String> {
-        grana_gpu::attributed(Consumer::Render, || {
-            let slot_id = view.slot;
-            let time = view.scene.time();
-            let unwarped = unwarped(view.scene);
-            if unwarped && self.hollow_time != Some(time) {
-                self.hollow_time = Some(time);
-                if let Some(image) = &self.hollow_archive
-                    && !self.renderer.hollow_holds_time(time)
-                {
-                    self.renderer.seed_hollow(mask(image, time));
-                }
+        let slot_id = view.slot;
+        let time = view.scene.time();
+        let unwarped = unwarped(view.scene);
+        if unwarped && self.hollow_time != Some(time) {
+            self.hollow_time = Some(time);
+            if let Some(image) = &self.hollow_archive
+                && !self.renderer.hollow_holds_time(time)
+            {
+                self.renderer.seed_hollow(mask(image, time));
             }
-            let outcome = self.draw_frame(device, queue, view);
-            if outcome.is_ok() {
-                self.archive_hollow(slot_id, unwarped);
-            }
-            outcome
-        })
+        }
+        let outcome = self.draw_frame(device, queue, view);
+        if outcome.is_ok() {
+            self.archive_hollow(slot_id, unwarped);
+        }
+        outcome
     }
 
     fn archive_hollow(&mut self, slot_id: SlotId, unwarped: bool) {

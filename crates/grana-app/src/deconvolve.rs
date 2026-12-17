@@ -63,11 +63,6 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
     let (numerical_aperture, wavelength) = (numerical_aperture?, wavelength?);
     let params = PsfParams::checked(numerical_aperture, wavelength, immersion, sample, depth);
     let language = crate::cli::language();
-    if let Err(detail) = crate::cli::configure_budget() {
-        grana_log::error!(target: "grana::deconvolve", "{detail}");
-        grana_log::alert!("{detail}");
-        return Some(ExitCode::FAILURE);
-    }
     let Some(params) = params else {
         grana_log::error!(target: "grana::deconvolve", "the optical parameters lie outside their physical ranges");
         grana_log::alert!("{}", console::deconvolve_optics(language));

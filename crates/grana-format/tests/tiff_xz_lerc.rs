@@ -3,11 +3,6 @@ use std::path::PathBuf;
 use grana_format::tiff::Image;
 use grana_volume::VoxelData;
 
-fn ledger() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
-
 fn dir(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-tiff-{name}"));
     let _ = std::fs::remove_dir_all(&path);
@@ -72,7 +67,6 @@ fn read(path: &std::path::Path, channel: usize, width: u32, height: u32) -> Voxe
 
 #[test]
 fn xz_gray16_reads() {
-    ledger();
     let path = dir("xz-gray16").join("xz.tiff");
     std::fs::write(
         &path,
@@ -95,7 +89,6 @@ fn xz_gray16_reads() {
 
 #[test]
 fn lerc_gray16_reads() {
-    ledger();
     let path = dir("lerc-gray16").join("lerc.tiff");
     std::fs::write(
         &path,
@@ -118,7 +111,6 @@ fn lerc_gray16_reads() {
 
 #[test]
 fn lerc_rgb16_reads_in_sample_order() {
-    ledger();
     let path = dir("lerc-rgb16").join("lerc.tiff");
     std::fs::write(
         &path,
@@ -147,7 +139,6 @@ fn lerc_rgb16_reads_in_sample_order() {
 
 #[test]
 fn xz_truncated_stream_fails() {
-    ledger();
     let full = include_bytes!("fixtures/tiff-xz-gray16.bin");
     let path = dir("xz-truncated").join("xz.tiff");
     std::fs::write(&path, tiff(6, 4, 16, 34925, 1, 1, &full[..full.len() / 2])).unwrap();
@@ -160,7 +151,6 @@ fn xz_truncated_stream_fails() {
 
 #[test]
 fn jbig_compression_is_refused_by_name() {
-    ledger();
     let path = dir("jbig").join("jbig.tiff");
     std::fs::write(&path, tiff(6, 4, 1, 34661, 1, 1, &[0xff; 8])).unwrap();
     let error = match Image::open(&path, 0) {

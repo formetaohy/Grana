@@ -45,10 +45,6 @@ impl Occupancy {
         }
     }
 
-    pub(crate) fn bytes(&self) -> u64 {
-        bytes(self.slots, self.channels)
-    }
-
     pub(crate) fn stride(&self) -> usize {
         stride(self.channels)
     }

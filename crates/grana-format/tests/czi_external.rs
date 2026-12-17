@@ -3,11 +3,6 @@ use std::path::{Path, PathBuf};
 use grana_format::czi::{Image, scenes};
 use grana_volume::VoxelData;
 
-fn ledger() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
-
 fn segment(out: &mut Vec<u8>, id: &[u8; 16], body: usize) {
     out.extend_from_slice(id);
     out.extend_from_slice(&(body as i64).to_le_bytes());
@@ -141,7 +136,6 @@ fn read_plane(path: &Path, channel: usize, width: u32, height: u32) -> VoxelData
 
 #[test]
 fn bgr24_views_deinterleave_in_rgb_order() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6u8 {
         payload.extend_from_slice(&[10 + index, 100 + index, 200 + index]);
@@ -164,7 +158,6 @@ fn bgr24_views_deinterleave_in_rgb_order() {
 
 #[test]
 fn bgra32_drops_alpha_and_pairs_rgb() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6u8 {
         payload.extend_from_slice(&[10 + index, 100 + index, 200 + index, 99]);
@@ -183,7 +176,6 @@ fn bgra32_drops_alpha_and_pairs_rgb() {
 
 #[test]
 fn bgr96float_views_deinterleave_in_rgb_order() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6i32 {
         for value in [
@@ -208,7 +200,6 @@ fn bgr96float_views_deinterleave_in_rgb_order() {
 
 #[test]
 fn jpeg_gray8_decodes() {
-    ledger();
     let path = write_fixture(
         "jpeg-gray",
         0,
@@ -226,7 +217,6 @@ fn jpeg_gray8_decodes() {
 
 #[test]
 fn jpeg_bgr24_decodes_in_rgb_order() {
-    ledger();
     let path = write_fixture(
         "jpeg-rgb",
         3,
@@ -251,7 +241,6 @@ fn jpeg_bgr24_decodes_in_rgb_order() {
 
 #[test]
 fn jpeg_size_mismatch_fails() {
-    ledger();
     let path = write_fixture(
         "jpeg-mismatch",
         0,
@@ -269,7 +258,6 @@ fn jpeg_size_mismatch_fails() {
 
 #[test]
 fn lzw_gray16_decodes() {
-    ledger();
     let path = write_fixture(
         "lzw-gray16",
         1,
@@ -291,7 +279,6 @@ fn lzw_gray16_decodes() {
 
 #[test]
 fn gray32_signed_reads() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6i32 {
         payload.extend_from_slice(&(-1000 + index * 37).to_le_bytes());
@@ -306,7 +293,6 @@ fn gray32_signed_reads() {
 
 #[test]
 fn gray64float_reads() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6i32 {
         payload.extend_from_slice(&(10.5 + index as f64).to_le_bytes());
@@ -321,7 +307,6 @@ fn gray64float_reads() {
 
 #[test]
 fn gray64complex_splits_real_and_imaginary_views() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6i32 {
         payload.extend_from_slice(&(10.0 + index as f32).to_le_bytes());
@@ -341,7 +326,6 @@ fn gray64complex_splits_real_and_imaginary_views() {
 
 #[test]
 fn bgr192complex_views_pair_rgb_real_and_imaginary() {
-    ledger();
     let mut payload = Vec::new();
     for index in 0..6i32 {
         for value in [10.0, 20.0, 30.0, 40.0, 50.0, 60.0] {
@@ -366,7 +350,6 @@ fn bgr192complex_views_pair_rgb_real_and_imaginary() {
 
 #[test]
 fn chunked_zstd_gray16_decodes() {
-    ledger();
     let path = write_fixture(
         "chunked-zstd",
         1,
@@ -388,7 +371,6 @@ fn chunked_zstd_gray16_decodes() {
 
 #[test]
 fn chunked_lz4_gray16_decodes() {
-    ledger();
     let path = write_fixture(
         "chunked-lz4",
         1,
@@ -410,7 +392,6 @@ fn chunked_lz4_gray16_decodes() {
 
 #[test]
 fn chunked_hilo_gray16_decodes() {
-    ledger();
     let path = write_fixture(
         "chunked-hilo",
         1,
@@ -432,7 +413,6 @@ fn chunked_hilo_gray16_decodes() {
 
 #[test]
 fn chunked_truncated_stream_fails() {
-    ledger();
     let full = include_bytes!("fixtures/czi-chunked-zstd-gray16.bin");
     let path = write_fixture("chunked-truncated", 1, 7, &full[..full.len() / 2], 6, 4);
     let failed = match Image::open(&path, 0) {
@@ -444,7 +424,6 @@ fn chunked_truncated_stream_fails() {
 
 #[test]
 fn lossless_jpeg_gray16_decodes() {
-    ledger();
     let path = write_fixture(
         "lossless-gray16",
         1,
@@ -466,7 +445,6 @@ fn lossless_jpeg_gray16_decodes() {
 
 #[test]
 fn lossless_jpeg_gray8_decodes() {
-    ledger();
     let path = write_fixture(
         "lossless-gray8",
         0,
@@ -483,7 +461,6 @@ fn lossless_jpeg_gray8_decodes() {
 
 #[test]
 fn lossless_jpeg_bgr48_decodes_in_bgr_order() {
-    ledger();
     let path = write_fixture(
         "lossless-bgr48",
         4,
@@ -509,7 +486,6 @@ fn lossless_jpeg_bgr48_decodes_in_bgr_order() {
 
 #[test]
 fn lzw_bgr24_decodes_in_bgr_order() {
-    ledger();
     let path = write_fixture(
         "lzw-bgr24",
         3,
@@ -534,7 +510,6 @@ fn lzw_bgr24_decodes_in_bgr_order() {
 
 #[test]
 fn multi_plane_jpeg_family_subblocks_are_refused_by_name() {
-    ledger();
     for (name, compression, label) in [
         ("jpeg-depth2", 1, "JPEG"),
         ("lossless-jpeg-depth2", 3, "lossless JPEG"),

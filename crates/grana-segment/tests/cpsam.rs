@@ -72,13 +72,8 @@ fn cpsam_segmentation_matches_the_upstream_masks() {
     let (reference, shape) = read_values(masks.to_str().expect("a utf8 path"), "'<i4'");
     assert_eq!(shape, vec![256, 256]);
     let settings = Settings::new(0.5, 30.0, 0.0).expect("the settings hold");
-    let graphics = grana_gpu::Headless::shared().expect("the headless graphics opens");
-    let ledger = std::sync::Arc::clone(graphics.graphics().ledger());
     let segmenter =
-        Segmenter::open(Path::new(&weights), settings, &ledger).expect("the pinned weights open");
-    let plan = segmenter
-        .plan(1 << 40)
-        .expect("the plan fits the granted spare memory");
+        Segmenter::open(Path::new(&weights), settings).expect("the pinned weights open");
     let volume = segmenter
         .segment(
             grana_segment::VolumeInput {
@@ -87,7 +82,6 @@ fn cpsam_segmentation_matches_the_upstream_masks() {
                 height: 256,
                 spacing: [1.0, 1.0, 1.0],
             },
-            plan,
             &grana_sync::Cancel::new(),
             &mut |_| {},
         )

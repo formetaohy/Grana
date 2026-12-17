@@ -306,24 +306,20 @@ impl Restorer {
                 "a restored volume holds finite nonnegative intensities"
             );
         }
-        let _ = grana_gpu::relieve(grana_gpu::Consumer::Restore);
         if cancel.cancelled() {
             return Err("the deconvolution was cancelled".to_string());
         }
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
-        let outcome = grana_gpu::attributed(grana_gpu::Consumer::Restore, || {
-            let mut graphics = self
-                .graphics
-                .lock()
-                .map_err(|_| "the restore graphics lock was poisoned".to_string())?;
-            let outcome = graphics.restore_batch(bank, jobs, cancel);
-            graphics.clear_pool();
-            outcome
-        });
-        let pressure = grana_gpu::relieve(grana_gpu::Consumer::Restore);
-        match (outcome, pressure) {
+        let mut graphics = self
+            .graphics
+            .lock()
+            .map_err(|_| "the restore graphics lock was poisoned".to_string())?;
+        let outcome = graphics.restore_batch(bank, jobs, cancel);
+        graphics.clear_pool();
+        let health = grana_gpu::health();
+        match (outcome, health) {
             (Ok(results), None) => Ok(results),
             (Ok(_), Some(report)) => Err(format!(
                 "the deconvolution ran out of graphics memory: {}",
@@ -365,25 +361,23 @@ impl Restorer {
             !views.is_empty(),
             "a joint restoration holds at least one view"
         );
-        let _ = grana_gpu::relieve(grana_gpu::Consumer::Restore);
-        let outcome = grana_gpu::attributed(grana_gpu::Consumer::Restore, || {
-            self.graphics
-                .lock()
-                .map_err(|_| "the restore graphics lock was poisoned".to_string())?
-                .joint_restore(
-                    shared,
-                    initial,
-                    views,
-                    cancel,
-                    gpu::JointRun {
-                        iterations,
-                        tikhonov,
-                        tile: None,
-                    },
-                )
-        });
-        let pressure = grana_gpu::relieve(grana_gpu::Consumer::Restore);
-        match (outcome, pressure) {
+        let outcome = self
+            .graphics
+            .lock()
+            .map_err(|_| "the restore graphics lock was poisoned".to_string())?
+            .joint_restore(
+                shared,
+                initial,
+                views,
+                cancel,
+                gpu::JointRun {
+                    iterations,
+                    tikhonov,
+                    tile: None,
+                },
+            );
+        let health = grana_gpu::health();
+        match (outcome, health) {
             (Ok(restored), None) => Ok(restored),
             (Ok(_), Some(report)) => Err(format!(
                 "the multi-view deconvolution ran out of graphics memory: {}",

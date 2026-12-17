@@ -5,14 +5,14 @@ use wgpu::{
     TextureViewDescriptor, TextureViewDimension,
 };
 
-use grana_gpu::{Claim, Transfer};
+use grana_gpu::Transfer;
 use grana_volume::CHANNEL_LIMIT;
 use grana_volume::PADDED_SIDE;
 use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, PackLayout};
 
 use crate::book::Book;
 pub(crate) use crate::book::{Journaled, ResidentBrick, Standing};
-use crate::label_store::{self, LabelStore};
+use crate::label_store::LabelStore;
 
 fn pack_format(components: usize, depth: Depth) -> TextureFormat {
     match (components, depth) {
@@ -24,19 +24,6 @@ fn pack_format(components: usize, depth: Depth) -> TextureFormat {
         (3 | 4, Depth::Word) => TextureFormat::Rgba16Unorm,
         _ => unreachable!("a channel pack holds one to four channels"),
     }
-}
-
-pub(crate) fn bytes(slots: crate::slots::Slots, channels: &[ChannelInfo]) -> u64 {
-    let capacity = slots.capacity();
-    let texels = capacity as u64 * u64::from(PADDED_SIDE).pow(3);
-    let packing = PackLayout::of(channels);
-    let scalar = packing
-        .packs()
-        .iter()
-        .filter(|spec| !spec.is_label())
-        .map(|spec| texels * spec.texel_bytes() as u64)
-        .sum::<u64>();
-    scalar + label_store::bytes(capacity, packing.has_labels(), 1)
 }
 
 pub(crate) struct AtlasBinding<'a> {
@@ -184,13 +171,10 @@ impl Atlas {
         dummy: &TextureView,
         sampler: &Sampler,
         need: usize,
-        claim: &mut Claim,
-    ) -> (bool, bool) {
-        let (changed, complete) = self.label.grow(device, need, claim);
-        if changed {
+    ) {
+        if self.label.grow(device, need) {
             self.group = atlas_group(device, layout, dummy, sampler, &self.views, &self.label);
         }
-        (changed, complete)
     }
 
     pub(crate) fn publish_labels(&mut self, transfer: &mut Transfer, encoder: &mut CommandEncoder) {

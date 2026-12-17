@@ -1,16 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 use std::time::{Duration, SystemTime};
 
 use grana_archive::{Block, Channel, Fill, ImageSpec};
 use grana_format::zarr::Image;
 use grana_volume::{Extent, Intensity, Level, Spacing, VoxelData, VoxelFormat};
-
-static ONCE: Once = Once::new();
-
-fn ledger() {
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path =
@@ -104,7 +97,6 @@ fn read_plane(image: &Image) -> Vec<u16> {
 
 #[test]
 fn rewriting_the_same_path_never_serves_stale_blocks() {
-    ledger();
     let root = directory("rewrite").join("image.ome.zarr");
     write_dataset(&root, 0);
     let first = Image::open(&root).expect("the first dataset opens");
@@ -147,7 +139,6 @@ fn rewriting_the_same_path_never_serves_stale_blocks() {
 
 #[test]
 fn parallel_datasets_in_one_process_have_distinct_identities() {
-    ledger();
     let root = directory("siblings");
     let first = root.join("first.ome.zarr");
     let second = root.join("second.ome.zarr");

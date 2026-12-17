@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_gpu::{Claim, Consumer, Headless, Pipelines};
+use grana_gpu::{Headless, Pipelines};
 use grana_render::{FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_sync::Cancel;
@@ -36,7 +36,6 @@ pub struct Offline {
     device: Device,
     queue: Queue,
     format: TextureFormat,
-    ledger: Arc<grana_gpu::Ledger>,
     renderer: Renderer,
     composer: Composer,
     pipelines: Pipelines,
@@ -50,58 +49,48 @@ pub struct Offline {
     retries: usize,
     #[cfg(test)]
     retry_limit: Option<usize>,
-    #[cfg(test)]
-    released_claim: Option<u64>,
 }
 
 impl Offline {
     pub fn headless() -> Result<Self, Fault> {
-        grana_gpu::attributed(Consumer::Export, || {
-            let outcome = (|| {
-                let headless =
-                    Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
-                let pipelines = headless.pipelines().clone();
-                let ledger = Arc::clone(headless.graphics().ledger());
-                let renderer = Renderer::new(
-                    &headless.device,
-                    &headless.queue,
-                    grana_gpu::HEADLESS_FORMAT,
-                    &ledger,
-                    &pipelines,
-                    Consumer::Export,
-                )
-                .map_err(Fault::external)?;
-                let composer = Composer::new(&headless.device, &pipelines);
-                Ok(Self {
-                    device: headless.device,
-                    queue: headless.queue,
-                    format: grana_gpu::HEADLESS_FORMAT,
-                    ledger,
-                    renderer,
-                    composer,
-                    pipelines,
-                    passes: None,
-                    profiled: 0,
-                    #[cfg(test)]
-                    fail_reservation: false,
-                    #[cfg(test)]
-                    initial_limit: None,
-                    #[cfg(test)]
-                    retries: 0,
-                    #[cfg(test)]
-                    retry_limit: None,
-                    #[cfg(test)]
-                    released_claim: None,
-                })
-            })();
-            match grana_gpu::relieve(Consumer::Export) {
-                Some(report) => Err(Fault::external(format!(
-                    "the offline renderer ran out of graphics memory: {}",
-                    report.detail
-                ))),
-                None => outcome,
-            }
-        })
+        let outcome = (|| {
+            let headless =
+                Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
+            let pipelines = headless.pipelines().clone();
+            let renderer = Renderer::new(
+                &headless.device,
+                &headless.queue,
+                grana_gpu::HEADLESS_FORMAT,
+                &pipelines,
+            )
+            .map_err(Fault::external)?;
+            let composer = Composer::new(&headless.device, &pipelines);
+            Ok(Self {
+                device: headless.device,
+                queue: headless.queue,
+                format: grana_gpu::HEADLESS_FORMAT,
+                renderer,
+                composer,
+                pipelines,
+                passes: None,
+                profiled: 0,
+                #[cfg(test)]
+                fail_reservation: false,
+                #[cfg(test)]
+                initial_limit: None,
+                #[cfg(test)]
+                retries: 0,
+                #[cfg(test)]
+                retry_limit: None,
+            })
+        })();
+        match grana_gpu::health() {
+            Some(report) => Err(Fault::external(format!(
+                "the offline renderer ran out of graphics memory: {}",
+                report.detail
+            ))),
+            None => outcome,
+        }
     }
 
     pub fn passes(&self) -> Option<(grana_render::Profile, u32)> {
@@ -116,9 +105,8 @@ impl Offline {
         cancel: &Cancel,
         progress: &mut dyn FnMut(u32, u32),
     ) -> Outcome {
-        let outcome =
-            grana_gpu::attributed(Consumer::Export, || self.run_inner(task, cancel, progress));
-        let outcome = match grana_gpu::relieve(Consumer::Export) {
+        let outcome = self.run_inner(task, cancel, progress);
+        let outcome = match grana_gpu::health() {
             Some(report) if !matches!(outcome, Outcome::Failed { .. }) => Outcome::Failed {
                 detail: Fault::external(format!(
                     "the export ran out of graphics memory: {}",
@@ -129,7 +117,6 @@ impl Offline {
         };
         if matches!(outcome, Outcome::Failed { .. } | Outcome::Cancelled) {
             self.renderer.release();
-            self.ledger.refresh();
         }
         outcome
     }
@@ -198,6 +185,10 @@ impl Offline {
             true => plan.samples().get(),
             false => 1,
         };
+        let allowance = match allowance(size, footprint) {
+            Ok(allowance) => allowance,
+            Err(detail) => return Outcome::Failed { detail },
+        };
         let mut limit = self.initial_limit();
         let mut attempts = 0usize;
         'attempt: loop {
@@ -205,17 +196,12 @@ impl Offline {
             if cancel.cancelled() {
                 return Outcome::Cancelled;
             }
-            let (claim, allowance) = match self.split(size, footprint) {
-                Ok(split) => split,
-                Err(detail) => return Outcome::Failed { detail },
-            };
-            let ceiling = allowance;
             let layout_started = std::time::Instant::now();
             let capacity_detail = grana_render::Detail::new(needed.detail.level(), usize::MAX / 4);
             let room = match self.renderer.capacity(
                 &self.device,
                 &pyramid,
-                grana_render::Placement::new(allowance, capacity_detail, frame, 0, ceiling),
+                grana_render::Placement::new(allowance, capacity_detail, frame, 0),
             ) {
                 Ok(room) => room,
                 Err(error) => {
@@ -227,9 +213,7 @@ impl Offline {
             let room = limit.map_or(room, |limit| room.min(limit));
             if std::env::var_os("GRANA_TRACE").is_some() {
                 eprintln!(
-                    "budget total={:.1}MiB spare={:.1}MiB render={:.1}MiB export={:.1}MiB limit={:?}",
-                    self.ledger.total() as f64 / (1u64 << 20) as f64,
-                    self.ledger.spare() as f64 / (1u64 << 20) as f64,
+                    "budget render={:.1}MiB export={:.1}MiB limit={:?}",
                     allowance as f64 / (1u64 << 20) as f64,
                     footprint.bytes() as f64 / (1u64 << 20) as f64,
                     limit
@@ -289,10 +273,8 @@ impl Offline {
                 detail = held.detail;
                 levels = held.levels;
             }
-            if let Err(error) = self.reserve(&pyramid, allowance, detail, frame, ceiling) {
-                drop(claim);
+            if let Err(error) = self.reserve(&pyramid, allowance, detail, frame) {
                 self.renderer.release();
-                self.ledger.refresh();
                 let next = (room / 2)
                     .min(detail.bricks().saturating_sub(1).max(2))
                     .max(2);
@@ -305,7 +287,6 @@ impl Offline {
                 {
                     self.retries += 1;
                     self.retry_limit = limit;
-                    self.released_claim = Some(self.renderer.claimed());
                 }
                 continue 'attempt;
             }
@@ -333,8 +314,6 @@ impl Offline {
                     device: &self.device,
                     format: self.format,
                     levels,
-                    claim,
-                    footprint,
                     language,
                     samples,
                 },
@@ -344,9 +323,14 @@ impl Offline {
             };
             let mut ui: Ui<()> = Ui::new(&self.device, &self.queue, self.format, &self.pipelines);
             ui.resize(export.size());
-            if let Some(fault) = export_pressure() {
+            if let Some(report) = grana_gpu::health() {
                 export.discard();
-                return Outcome::Failed { detail: fault };
+                return Outcome::Failed {
+                    detail: Fault::external(format!(
+                        "the export ran out of graphics memory: {}",
+                        report.detail
+                    )),
+                };
             }
             if traced {
                 let started = layout_started.elapsed();
@@ -372,10 +356,6 @@ impl Offline {
                     return Outcome::Failed {
                         detail: Fault::external(report.detail),
                     };
-                }
-                if let Some(fault) = export_pressure() {
-                    export.discard();
-                    return Outcome::Failed { detail: fault };
                 }
                 let pose = export.pose();
                 scene.set_time(pose.time);
@@ -451,9 +431,14 @@ impl Offline {
                         Outcome::Failed { detail }
                     };
                 }
-                if let Some(fault) = export_pressure() {
+                if let Some(report) = grana_gpu::health() {
                     export.discard();
-                    return Outcome::Failed { detail: fault };
+                    return Outcome::Failed {
+                        detail: Fault::external(format!(
+                            "the export ran out of graphics memory: {}",
+                            report.detail
+                        )),
+                    };
                 }
                 let pumped = iteration.elapsed();
                 if let Some(detail) = self.renderer.degraded() {
@@ -461,7 +446,6 @@ impl Offline {
                     let installed = self.renderer.slots();
                     export.discard();
                     self.renderer.release();
-                    self.ledger.refresh();
                     let next = installed
                         .saturating_sub(1)
                         .min(room.saturating_sub(1))
@@ -474,7 +458,6 @@ impl Offline {
                     {
                         self.retries += 1;
                         self.retry_limit = limit;
-                        self.released_claim = Some(self.renderer.claimed());
                     }
                     continue 'attempt;
                 }
@@ -551,7 +534,6 @@ impl Offline {
         allowance: u64,
         detail: grana_render::Detail,
         frame: FrameBudget,
-        ceiling: u64,
     ) -> Result<(), String> {
         #[cfg(test)]
         if self.fail_reservation {
@@ -561,48 +543,8 @@ impl Offline {
         self.renderer.reserve(
             &self.device,
             pyramid,
-            grana_render::Placement::new(allowance, detail, frame, 0, ceiling),
+            grana_render::Placement::new(allowance, detail, frame, 0),
         )
-    }
-
-    fn split(&mut self, size: [u32; 2], footprint: Footprint) -> Result<(Claim, u64), Fault> {
-        self.ledger.refresh();
-        let total = self.ledger.total();
-        let export = footprint.bytes();
-        let owned = self.renderer.claimed();
-        let others = self
-            .ledger
-            .claimed(Consumer::Render)
-            .saturating_sub(owned)
-            .saturating_add(self.ledger.claimed(Consumer::Inference))
-            .saturating_add(self.ledger.claimed(Consumer::Restore))
-            .saturating_add(self.ledger.claimed(Consumer::Export));
-        let available = total.saturating_sub(others);
-        if export >= available {
-            return Err(Fault::TextureBudget {
-                width: size[0],
-                height: size[1],
-                own: export as f64 / (1u64 << 20) as f64,
-                consumers: others as f64 / (1u64 << 20) as f64,
-                allowance: total as f64 / (1u64 << 20) as f64,
-            });
-        }
-        let allowance = available - export;
-        let claim =
-            self.ledger
-                .claim(Consumer::Export, export)
-                .ok_or_else(|| Fault::TextureBudget {
-                    width: size[0],
-                    height: size[1],
-                    own: export as f64 / (1u64 << 20) as f64,
-                    consumers: others as f64 / (1u64 << 20) as f64,
-                    allowance: total as f64 / (1u64 << 20) as f64,
-                })?;
-        if let Err(error) = self.renderer.rebudget(allowance) {
-            drop(claim);
-            return Err(Fault::external(error));
-        }
-        Ok((claim, allowance))
     }
 
     fn pump(
@@ -717,13 +659,19 @@ impl Offline {
     }
 }
 
-fn export_pressure() -> Option<Fault> {
-    grana_gpu::relieve(Consumer::Export).map(|report| {
-        Fault::external(format!(
-            "the export ran out of graphics memory: {}",
-            report.detail
-        ))
-    })
+fn allowance(size: [u32; 2], footprint: Footprint) -> Result<u64, Fault> {
+    let total = grana_render::DEFAULT_BUDGET;
+    let export = footprint.bytes();
+    if export >= total {
+        return Err(Fault::TextureBudget {
+            width: size[0],
+            height: size[1],
+            own: export as f64 / (1u64 << 20) as f64,
+            consumers: 0.0,
+            allowance: total as f64 / (1u64 << 20) as f64,
+        });
+    }
+    Ok(total - export)
 }
 
 #[cfg(test)]
@@ -874,121 +822,11 @@ mod tests {
     }
 
     #[test]
-    fn a_reused_renderer_releases_its_residency_under_other_consumer_pressure() {
+    fn a_cancelled_export_keeps_the_device_healthy() {
         let _guard = graphics_tests();
-        let size = [256, 256];
-        let Ok(headless) = Headless::shared() else {
-            return;
-        };
-        let ledger = Arc::clone(headless.ledger());
         let Ok(mut offline) = Offline::headless() else {
             return;
         };
-        let _ = picture(&mut offline, size);
-        let previous = offline.renderer.claimed();
-        assert!(previous > 1, "the first export holds a brick residency");
-        assert_eq!(
-            ledger.claimed(Consumer::Render),
-            previous,
-            "the ledger records the residency of the first export"
-        );
-        let spare = ledger.spare();
-        let leave = (spare / 4).clamp(16 << 20, 96 << 20);
-        if spare <= leave {
-            return;
-        }
-        let _pressure = ledger
-            .claim(Consumer::Render, spare - leave)
-            .expect("another renderer claims the spare allowance");
-        let available = ledger
-            .total()
-            .saturating_sub(ledger.claimed(Consumer::Render) - previous);
-        offline.fail_reservation = true;
-        offline.initial_limit = None;
-        let pixels = picture(&mut offline, size);
-        assert_eq!(offline.retries, 1, "the failed residency retried once");
-        let released = offline
-            .released_claim
-            .expect("the failed reservation released its claim");
-        assert!(
-            released < previous,
-            "the failed reservation released the old residency: {released} < {previous}"
-        );
-        let retired = offline.renderer.claimed();
-        assert!(
-            retired <= available,
-            "the retried renderer converged inside the available allowance"
-        );
-        let limit = offline
-            .retry_limit
-            .expect("the retry chose a smaller capacity");
-        drop(offline);
-        let Ok(mut direct) = Offline::headless() else {
-            return;
-        };
-        direct.initial_limit = Some(limit);
-        let expected = picture(&mut direct, size);
-        assert_eq!(direct.retries, 0, "the direct export never retried");
-        assert_eq!(
-            pixels, expected,
-            "the reused renderer matches a direct export at the same capacity byte for byte"
-        );
-        drop(direct);
-        drop(_pressure);
-    }
-
-    #[test]
-    fn a_crowded_ledger_reports_a_texture_budget_instead_of_panicking() {
-        let _guard = graphics_tests();
-        let size = [512, 512];
-        let Ok(headless) = Headless::shared() else {
-            return;
-        };
-        let ledger = Arc::clone(headless.ledger());
-        let Ok(mut offline) = Offline::headless() else {
-            return;
-        };
-        let baseline = offline.renderer.claimed();
-        let spare = ledger.spare();
-        if spare <= (1 << 20) {
-            return;
-        }
-        let _pressure = ledger
-            .claim(Consumer::Restore, spare - (1 << 10))
-            .expect("the restore claim consumes the spare allowance");
-        let cancel = Cancel::new();
-        let outcome = offline.run(task(size), &cancel, &mut |_, _| {});
-        match outcome {
-            Outcome::Failed {
-                detail: grana_i18n::Fault::TextureBudget { .. },
-            } => {}
-            Outcome::Complete { .. } => panic!("a crowded ledger cannot complete an export"),
-            Outcome::Picture { .. } => panic!("a crowded ledger cannot render a picture"),
-            Outcome::Failed { detail } => {
-                panic!("a crowded ledger reports its texture budget, not {detail}")
-            }
-            Outcome::Cancelled => panic!("an uncancelled export was cancelled"),
-        }
-        assert_eq!(offline.renderer.claimed(), baseline);
-        assert!(grana_gpu::health().is_none());
-        drop(_pressure);
-        let pixels = picture(&mut offline, size);
-        assert!(pixels.iter().any(|value| *value != 0));
-        assert_eq!(ledger.claimed(Consumer::Export), 0);
-        assert!(grana_gpu::health().is_none());
-    }
-
-    #[test]
-    fn a_cancelled_export_releases_its_claim_and_the_device_stays_healthy() {
-        let _guard = graphics_tests();
-        let Ok(headless) = Headless::shared() else {
-            return;
-        };
-        let ledger = Arc::clone(headless.ledger());
-        let Ok(mut offline) = Offline::headless() else {
-            return;
-        };
-        let baseline = offline.renderer.claimed();
         let cancel = Cancel::new();
         let task = task_with(
             [256, 256],
@@ -1001,8 +839,6 @@ mod tests {
             matches!(outcome, Outcome::Cancelled),
             "the cancelled export reports cancellation"
         );
-        assert_eq!(offline.renderer.claimed(), baseline);
-        assert_eq!(ledger.claimed(Consumer::Export), 0);
         assert!(grana_gpu::health().is_none());
         let pixels = picture(&mut offline, [256, 256]);
         assert!(pixels.iter().any(|value| *value != 0));

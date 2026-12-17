@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use grana_ome::{Image as OmeImage, TiffData};
-use grana_store::{Pages, Pool};
+use grana_store::Pages;
 use grana_sync::Mutex;
 
 use crate::tiff::directory::{self, Directory, Header};
@@ -24,7 +24,7 @@ static PROBED: OnceLock<Mutex<HashMap<MemoKey, Option<String>>>> = OnceLock::new
 
 fn pages() -> &'static PageCache {
     static PAGES: OnceLock<PageCache> = OnceLock::new();
-    PAGES.get_or_init(|| PageCache::pooled(Pool::Page, |page| page.bytes()))
+    PAGES.get_or_init(|| PageCache::new(64 << 20, |page| page.bytes()))
 }
 
 pub(crate) struct File {

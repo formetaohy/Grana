@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use grana_net::{Client, Presence, Span, Target, Transfer};
-use grana_store::{Pages, Pool};
+use grana_store::Pages;
 use grana_sync::Mutex;
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
@@ -317,7 +317,7 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
     }
     let client = Client::shared();
     let probes = Mutex::new(HashMap::new());
-    let blocks = Pages::scoped(Pool::Remote, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64);
+    let blocks = Pages::scoped(512 << 20, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64);
     let transfer = Arc::new(Transfer::default());
     let mut held = stores.lock().map_err(|_| Error::Poisoned)?;
     held.retain(|_, held| held.strong_count() > 0);

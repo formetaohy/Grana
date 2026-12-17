@@ -9,13 +9,9 @@ use wgpu::{
     TextureFormat, TextureUsages, Trace,
 };
 
-use crate::Consumer;
 use crate::OPTIONAL_FEATURES;
 use crate::Pipelines;
 use crate::REQUIRED_FEATURES;
-use crate::attribution;
-use crate::ledger::{Ledger, PressureReport};
-use crate::memory::Memory;
 
 pub const HEADLESS_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
@@ -26,8 +22,6 @@ pub struct Graphics {
     adapter: Adapter,
     device: Device,
     queue: Queue,
-    memory: Memory,
-    ledger: Arc<Ledger>,
     lost: Lost,
     pipelines: Pipelines,
 }
@@ -65,20 +59,10 @@ pub struct LostReport {
 #[derive(Clone, Default)]
 pub struct Lost(Arc<Mutex<LostState>>);
 
+#[derive(Default)]
 struct LostState {
     report: Option<LostReport>,
-    pressure: [Option<String>; 4],
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
-}
-
-impl Default for LostState {
-    fn default() -> Self {
-        Self {
-            report: None,
-            pressure: std::array::from_fn(|_| None),
-            wake: None,
-        }
-    }
 }
 
 fn shared() -> Lost {
@@ -93,7 +77,6 @@ fn poisoned(state: &mut LostState) {
             kind: LostKind::Lost,
             detail: detail.clone(),
         }),
-        pressure: std::array::from_fn(|_| Some(detail.clone())),
         wake: None,
     };
     grana_log::alert!(
@@ -122,8 +105,8 @@ impl Lost {
                 return;
             }
             match error {
-                wgpu::Error::OutOfMemory { .. } => held.press(
-                    attribution::current(),
+                wgpu::Error::OutOfMemory { .. } => held.record(
+                    LostKind::OutOfMemory,
                     format!("the graphics device ran out of memory: {error}"),
                 ),
                 wgpu::Error::Internal { .. } => held.record(
@@ -142,57 +125,6 @@ impl Lost {
     pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
         let mut state = self.0.lock_or_reset(poisoned);
         state.wake = Some(Arc::new(wake));
-    }
-
-    fn press(&self, consumer: Option<Consumer>, detail: String) {
-        let wake = {
-            let mut state = self.0.lock_or_reset(poisoned);
-            if state.report.is_some() {
-                return;
-            }
-            match consumer {
-                Some(consumer) => {
-                    grana_log::error!(
-                        target: "grana::gpu",
-                        consumer = ?consumer,
-                        %detail,
-                        "the graphics device is out of memory"
-                    );
-                    let slot = &mut state.pressure[consumer.slot()];
-                    if slot.is_none() {
-                        *slot = Some(detail);
-                    }
-                }
-                None => {
-                    grana_log::error!(
-                        target: "grana::gpu",
-                        consumer = "unattributed",
-                        %detail,
-                        "the graphics device is out of memory"
-                    );
-                    for consumer in Consumer::ALL {
-                        let slot = &mut state.pressure[consumer.slot()];
-                        if slot.is_none() {
-                            *slot = Some(detail.clone());
-                        }
-                    }
-                }
-            }
-            state.wake.clone()
-        };
-        if let Some(wake) = wake {
-            wake();
-        }
-    }
-
-    fn pressured(&self, consumer: Consumer) -> bool {
-        self.0.lock_or_reset(poisoned).pressure[consumer.slot()].is_some()
-    }
-
-    fn relieve(&self, consumer: Consumer) -> Option<PressureReport> {
-        self.0.lock_or_reset(poisoned).pressure[consumer.slot()]
-            .take()
-            .map(|detail| PressureReport { consumer, detail })
     }
 
     fn record(&self, kind: LostKind, detail: String) {
@@ -236,14 +168,6 @@ impl Graphics {
         &self.queue
     }
 
-    pub fn memory(&self) -> &Memory {
-        &self.memory
-    }
-
-    pub fn ledger(&self) -> &Arc<Ledger> {
-        &self.ledger
-    }
-
     pub fn lost(&self) -> Option<LostReport> {
         self.lost.reason()
     }
@@ -278,14 +202,6 @@ impl Headless {
 
     pub fn format(&self) -> TextureFormat {
         HEADLESS_FORMAT
-    }
-
-    pub fn memory(&self) -> &Memory {
-        self.graphics.memory()
-    }
-
-    pub fn ledger(&self) -> &Arc<Ledger> {
-        self.graphics.ledger()
     }
 
     pub fn lost(&self) -> Option<LostReport> {
@@ -361,14 +277,6 @@ impl Gpu {
 
     pub fn format(&self) -> TextureFormat {
         self.config.format
-    }
-
-    pub fn memory(&self) -> &Memory {
-        self.graphics.memory()
-    }
-
-    pub fn ledger(&self) -> &Arc<Ledger> {
-        self.graphics.ledger()
     }
 
     pub fn lost(&self) -> Option<LostReport> {
@@ -487,14 +395,6 @@ pub fn health() -> Option<LostReport> {
     shared().reason()
 }
 
-pub fn pressure(consumer: Consumer) -> bool {
-    shared().pressured(consumer)
-}
-
-pub fn relieve(consumer: Consumer) -> Option<PressureReport> {
-    shared().relieve(consumer)
-}
-
 fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Graphics, String> {
     let options = RequestAdapterOptions {
         power_preference: PowerPreference::HighPerformance,
@@ -539,9 +439,6 @@ fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Gr
     }))
     .map_err(|error| format!("failed to create a graphics device: {error}"))?;
     let info = adapter.get_info();
-    let memory = Memory::of(&info).ok_or_else(|| {
-        "the graphics adapter reports no graphics memory inventory; grana cannot size its texture budget".to_string()
-    })?;
     grana_log::info!(
         target: "grana::gpu",
         adapter = %info.name,
@@ -550,51 +447,13 @@ fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Gr
         "graphics device ready"
     );
     let lost = Lost::watch(&device);
-    let ledger = Ledger::of(&memory);
     let pipelines = Pipelines::new(&device);
     Ok(Graphics {
         instance: instance.clone(),
         adapter,
         device,
         queue,
-        memory,
-        ledger,
         lost,
         pipelines,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pressure_is_isolated_per_consumer_and_reports_its_source() {
-        let lost = Lost::default();
-        lost.press(
-            Some(Consumer::Export),
-            "the export ran out of memory".to_string(),
-        );
-        assert!(lost.pressured(Consumer::Export));
-        assert!(!lost.pressured(Consumer::Render));
-        assert!(!lost.pressured(Consumer::Inference));
-        assert!(!lost.pressured(Consumer::Restore));
-        let report = lost
-            .relieve(Consumer::Export)
-            .expect("the export pressure is attributed to the export");
-        assert_eq!(report.consumer, Consumer::Export);
-        assert_eq!(report.detail, "the export ran out of memory");
-        assert!(!lost.pressured(Consumer::Export));
-        assert!(lost.relieve(Consumer::Export).is_none());
-    }
-
-    #[test]
-    fn unattributed_pressure_falls_back_to_every_consumer() {
-        let lost = Lost::default();
-        lost.press(None, "an unknown operation ran out of memory".to_string());
-        for consumer in Consumer::ALL {
-            assert!(lost.pressured(consumer));
-            assert!(lost.relieve(consumer).is_some());
-        }
-    }
 }

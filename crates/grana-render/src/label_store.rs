@@ -1,5 +1,5 @@
 use bytemuck::cast_slice;
-use grana_gpu::{Claim, Transfer};
+use grana_gpu::Transfer;
 use grana_volume::{LABEL_MAX_WORDS, LABEL_SEGMENTS, LABEL_SLOT_WORDS, PACK_LIMIT};
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, CommandEncoder, Device, util::DeviceExt};
 
@@ -186,21 +186,17 @@ impl LabelStore {
         }
     }
 
-    pub(crate) fn grow(&mut self, device: &Device, need: usize, claim: &mut Claim) -> (bool, bool) {
+    pub(crate) fn grow(&mut self, device: &Device, need: usize) -> bool {
         if !self.enabled {
-            return (false, true);
+            return false;
         }
         assert!(need <= LABEL_SEGMENTS);
         let mut changed = false;
         while self.segments.len() < need {
-            let bytes = segment_bytes(self.slots);
-            if !claim.resize(claim.bytes() + bytes) {
-                break;
-            }
             self.segments.push(segment_buffer(device, self.slots));
             changed = true;
         }
-        (changed, self.segments.len() >= need)
+        changed
     }
 
     pub(crate) fn publish(&mut self, transfer: &mut Transfer, encoder: &mut CommandEncoder) {

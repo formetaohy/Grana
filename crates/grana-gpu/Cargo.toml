@@ -18,8 +18,5 @@ wgpu = { workspace = true }
 [dev-dependencies]
 wgpu = { workspace = true }
 
-[target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_System_SystemInformation"] }
-
 [lints]
 workspace = true

@@ -12,11 +12,6 @@ const CODESTREAM: &[u8] = &[
     130, 79, 52, 132, 45, 133, 40, 192, 0, 16, 128, 12, 255, 217,
 ];
 
-fn ledger() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
-
 fn dir(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-tiff-{name}"));
     let _ = std::fs::remove_dir_all(&path);
@@ -94,7 +89,6 @@ fn read(path: &std::path::Path, width: u32, height: u32) -> VoxelData {
 
 #[test]
 fn jpeg2000_raw_codestream_reads() {
-    ledger();
     let path = dir("jp2-raw").join("raw.tiff");
     std::fs::write(&path, tiff(4, 3, 16, 34713, 1, 1, CODESTREAM)).unwrap();
     let expected: Vec<u16> = (0..12).map(|index| 1000 + index).collect();
@@ -103,7 +97,6 @@ fn jpeg2000_raw_codestream_reads() {
 
 #[test]
 fn jpeg2000_container_reads() {
-    ledger();
     let path = dir("jp2-box").join("boxed.tiff");
     std::fs::write(&path, tiff(4, 3, 16, 34712, 1, 1, &jp2_container())).unwrap();
     let expected: Vec<u16> = (0..12).map(|index| 1000 + index).collect();
@@ -118,7 +111,6 @@ fn push_bits(bits: &mut Vec<u8>, value: u32, length: u32) {
 
 #[test]
 fn fax3_group3_reads() {
-    ledger();
     let mut bits = Vec::new();
     push_bits(&mut bits, 1, 12);
     push_bits(&mut bits, 0b10011, 5);
@@ -142,7 +134,6 @@ fn fax3_group3_reads() {
 
 #[test]
 fn fax4_group4_reads() {
-    ledger();
     let line: Vec<fax::Color> = std::iter::repeat_n(fax::Color::White, 8)
         .chain(std::iter::repeat_n(fax::Color::Black, 8))
         .collect();
@@ -188,7 +179,6 @@ fn expected_rgb(raw: &[u8], channel: usize) -> VoxelData {
 
 #[test]
 fn ojpeg_rgb_reads_like_jpeg() {
-    ledger();
     let rgb = include_bytes!("fixtures/czi-jpeg-rgb.jpg");
     let raw = include_bytes!("fixtures/czi-jpeg-rgb.raw");
     let root = dir("ojpeg-rgb");
@@ -205,7 +195,6 @@ fn ojpeg_rgb_reads_like_jpeg() {
 
 #[test]
 fn ojpeg_gray_reads() {
-    ledger();
     let gray = include_bytes!("fixtures/czi-jpeg-gray.jpg");
     let raw = include_bytes!("fixtures/czi-jpeg-gray.raw");
     let path = dir("ojpeg-gray").join("gray.tiff");
@@ -219,7 +208,6 @@ fn ojpeg_gray_reads() {
 
 #[test]
 fn jpeg_stream_components_must_match_the_declared_samples() {
-    ledger();
     let gray = include_bytes!("fixtures/czi-jpeg-gray.jpg");
     let rgb = include_bytes!("fixtures/czi-jpeg-rgb.jpg");
     let declared_rgb = dir("jpeg-components").join("rgb-gray.tiff");
@@ -268,7 +256,6 @@ fn tiff_ycbcr22(strip: &[u8]) -> Vec<u8> {
 
 #[test]
 fn ycbcr_subsampled22_reads_without_jpeg() {
-    ledger();
     let strip = [
         100, 110, 120, 130, 90, 200, 140, 150, 160, 170, 100, 190, 180, 190, 200, 210, 110, 180,
         220, 230, 240, 250, 120, 170,
@@ -287,7 +274,6 @@ fn ycbcr_subsampled22_reads_without_jpeg() {
 
 #[test]
 fn scalar_tags_must_hold_exactly_one_value() {
-    ledger();
     let mut blob = tiff(4, 3, 16, 1, 1, 1, &[0u8; 24]);
     let compression = 10 + 3 * 12;
     blob[compression + 4..compression + 8].copy_from_slice(&2u32.to_le_bytes());

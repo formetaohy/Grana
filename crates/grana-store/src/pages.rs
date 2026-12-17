@@ -7,7 +7,6 @@ use grana_sync::{Condvar, Mutex, MutexGuard};
 
 use foldhash::fast::RandomState;
 
-use crate::budget::{Meter, Pool};
 use crate::lru::Rows;
 
 const SHARDS: usize = 16;
@@ -35,7 +34,7 @@ pub struct Pages<K, V, E> {
     shards: Box<[Shard<K, V, E>]>,
     hash: RandomState,
     size: fn(&V) -> u64,
-    pool: Pool,
+    capacity: u64,
     scopes: Option<&'static AtomicUsize>,
 }
 
@@ -71,7 +70,8 @@ where
     V: Send + Sync,
     E: Clone + Send + Sync,
 {
-    pub fn pooled(pool: Pool, size: fn(&V) -> u64) -> Self {
+    pub fn new(capacity: u64, size: fn(&V) -> u64) -> Self {
+        assert!(capacity > 0, "a page cache holds at least one byte");
         Self {
             shards: (0..SHARDS)
                 .map(|_| {
@@ -83,55 +83,37 @@ where
                 .collect(),
             hash: RandomState::default(),
             size,
-            pool,
+            capacity,
             scopes: None,
         }
     }
 
-    pub fn scoped(pool: Pool, scopes: &'static AtomicUsize, size: fn(&V) -> u64) -> Self {
+    pub fn scoped(capacity: u64, scopes: &'static AtomicUsize, size: fn(&V) -> u64) -> Self {
         Self {
             scopes: Some(scopes),
-            ..Self::pooled(pool, size)
-        }
-    }
-
-    pub fn pool(&self) -> Pool {
-        self.pool
-    }
-
-    pub fn meter(&self) -> &'static Meter {
-        self.pool.meter()
-    }
-
-    pub fn share(&self) -> u64 {
-        let share = self.pool.share();
-        match self.scopes {
-            Some(scopes) => {
-                let live = scopes.load(Ordering::Relaxed).max(1) as u64;
-                (share / live).max(1)
-            }
-            None => share.max(1),
+            ..Self::new(capacity, size)
         }
     }
 
     pub fn capacity(&self) -> u64 {
-        (self.share() / SHARDS as u64).max(1)
+        let share = match self.scopes {
+            Some(scopes) => {
+                let live = scopes.load(Ordering::Relaxed).max(1) as u64;
+                (self.capacity / live).max(1)
+            }
+            None => self.capacity,
+        };
+        (share / SHARDS as u64).max(1)
     }
 
     pub fn fetch(&self, key: &K) -> Option<Arc<V>> {
-        let held = self.lock(key).rows.held(key);
-        match &held {
-            Some(_) => self.meter().hit(),
-            None => self.meter().miss(),
-        }
-        held
+        self.lock(key).rows.held(key)
     }
 
     pub fn publish(&self, key: K, value: V) -> Arc<V> {
         let value = Arc::new(value);
         let bytes = (self.size)(&value);
         if bytes > self.capacity() {
-            self.meter().bypass();
             return value;
         }
         let shard = self.index(&key);
@@ -140,13 +122,10 @@ where
             held.flights.clear();
         });
         if let Some(held) = held.rows.held(&key) {
-            self.meter().hit();
             return held;
         }
-        let budget = self.capacity();
-        let evicted = held.rows.insert(key, Arc::clone(&value), bytes, budget);
-        drop(held);
-        self.meter().evict(evicted);
+        let capacity = self.capacity();
+        held.rows.insert(key, Arc::clone(&value), bytes, capacity);
         value
     }
 
@@ -160,7 +139,6 @@ where
             bytes += held.rows.bytes();
             held.rows.clear();
         }
-        self.meter().evict(bytes);
         bytes
     }
 
@@ -168,11 +146,8 @@ where
         let board = loop {
             let mut held = self.lock(&key);
             if let Some(value) = held.rows.held(&key) {
-                drop(held);
-                self.meter().hit();
                 return Ok(value);
             }
-            self.meter().miss();
             let Some(board) = held.flights.get(&key).map(Arc::clone) else {
                 let board = Arc::new(Board::new());
                 held.flights.insert(key.clone(), Arc::clone(&board));
@@ -202,14 +177,9 @@ where
             Ok(value) => {
                 let value = Arc::new(value);
                 let bytes = (self.size)(&value);
-                let evicted = match bytes > self.capacity() {
-                    true => {
-                        self.meter().bypass();
-                        0
-                    }
-                    false => leader.embark(Arc::clone(&value), bytes),
-                };
-                self.meter().evict(evicted);
+                if bytes <= self.capacity() {
+                    leader.embark(Arc::clone(&value), bytes);
+                }
                 leader.done(Flight::Loaded(Arc::clone(&value)));
                 Ok(value)
             }
@@ -247,12 +217,11 @@ where
     V: Send + Sync,
     E: Clone + Send + Sync,
 {
-    fn embark(&self, value: Arc<V>, bytes: u64) -> u64 {
+    fn embark(&self, value: Arc<V>, bytes: u64) {
         let mut held = self.guard();
-        let budget = self.pages.capacity();
-        let evicted = held.rows.insert(self.key.clone(), value, bytes, budget);
+        let capacity = self.pages.capacity();
+        held.rows.insert(self.key.clone(), value, bytes, capacity);
         held.flights.remove(&self.key);
-        evicted
     }
 
     fn done(mut self, flight: Flight<E, V>) {

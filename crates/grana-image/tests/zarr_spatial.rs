@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use arrow_array::{ArrayRef, BinaryArray, Float32Array, Float64Array, RecordBatch, StringArray};
 use arrow_schema::{Field, Schema};
@@ -13,11 +13,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path =
@@ -372,7 +367,6 @@ fn polygon_wkb(ring: &[(f64, f64)]) -> Vec<u8> {
 
 #[test]
 fn a_spatialdata_root_opens_its_image_labels_and_tables() {
-    ledger();
     let root = directory("fixture");
     write_fixture(&root);
     let image = Image::open_with_cache(&Source::file(root), None).expect("the store opens");
@@ -499,7 +493,6 @@ fn serve(root: PathBuf) -> String {
 
 #[test]
 fn shapes_and_points_decode_and_a_remote_explicit_image_opens_alone() {
-    ledger();
     let root = directory("elements");
     write_fixture(&root);
     let image = Image::open_with_cache(&Source::file(root.clone()), None).expect("the store opens");
@@ -532,7 +525,6 @@ fn the_spatialdata_example_store_opens_when_supplied() {
     let Some(root) = std::env::var_os("GRANA_SPATIALDATA_SAMPLE") else {
         return;
     };
-    ledger();
     let image =
         Image::open_with_cache(&Source::file(PathBuf::from(root)), None).expect("the store opens");
     let level = image.pyramid().level(0);

@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use grana_store::Pool;
 use grana_volume::{
     BRICK_SIDE, BrickCoord, BrickGrid, Extent, NoData, Pyramid, Reduction, VoxelData,
 };
 use rayon::prelude::*;
 
+use super::vault::PLANE_CACHE;
 use super::{Plane, mip};
 use crate::Error;
 use crate::read::Read;
@@ -54,9 +54,7 @@ impl Sparse {
             .iter()
             .map(|level| bytes(level.extent()))
             .fold(0u64, u64::saturating_add);
-        if bytes(extent) / MIN_COMPRESSION < image.stored_bytes()
-            || footprint > Pool::Plane.share() / 2
-        {
+        if bytes(extent) / MIN_COMPRESSION < image.stored_bytes() || footprint > PLANE_CACHE / 2 {
             return Ok(None);
         }
         let channels = (0..pyramid.channel_count())

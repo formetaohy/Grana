@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_format::zarr::Image;
 use grana_volume::VoxelData;
@@ -9,11 +9,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path =
@@ -84,7 +79,6 @@ fn close(left: [f32; 3], right: [f32; 3]) -> bool {
 
 #[test]
 fn a_dataset_affine_at_a_path_places_the_level() {
-    ledger();
     let root = directory("dataset");
     let store = store(&root);
     let mut attributes = Map::new();
@@ -201,7 +195,6 @@ fn write_display_fixture(root: &Path, inline: bool) {
 
 #[test]
 fn a_display_rotation_at_a_path_matches_the_inline_rotation() {
-    ledger();
     let inline_root = directory("rotation-inline");
     write_display_fixture(&inline_root, true);
     let path_root = directory("rotation-path");
@@ -260,7 +253,6 @@ fn write_scene_member(
 
 #[test]
 fn a_scene_affine_at_a_path_places_the_member() {
-    ledger();
     let root = directory("scene");
     let store = store(&root);
     let mut attributes = Map::new();
@@ -400,7 +392,6 @@ fn write_broken_fixture(root: &Path, broken: Broken) {
 
 #[test]
 fn a_broken_path_matrix_is_refused_at_open() {
-    ledger();
     for (name, broken, named) in [
         ("missing", Broken::Missing, false),
         ("flat", Broken::Flat, true),

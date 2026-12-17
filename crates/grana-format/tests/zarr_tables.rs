@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_format::zarr::{Cell, Embed, Image, Matrix};
 use serde_json::{Map, Value, json};
@@ -10,11 +10,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path =
@@ -298,7 +293,6 @@ fn write_fixture(root: &Path) {
 
 #[test]
 fn an_anndata_table_reads_with_its_columns_and_regions() {
-    ledger();
     let root = directory("cells");
     write_fixture(&root);
     let image = Image::open(&root).expect("the table fixture opens");
@@ -347,7 +341,6 @@ fn an_anndata_table_reads_with_its_columns_and_regions() {
 
 #[test]
 fn an_image_without_tables_reads_an_empty_set() {
-    ledger();
     let root = directory("bare");
     let store: Store = Arc::new(FilesystemStore::new(&root).expect("the fixture store opens"));
     group(
@@ -388,7 +381,6 @@ fn an_image_without_tables_reads_an_empty_set() {
 
 #[test]
 fn the_plate_sample_tables_match_their_deposited_values() {
-    ledger();
     let root =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/plate_labels.ome.zarr");
     let image = Image::open_group(&root, "/B/03/0").expect("the plate field opens");
@@ -531,7 +523,6 @@ fn write_broken_fixture(root: &Path) {
 
 #[test]
 fn an_obsp_entry_with_the_wrong_extent_is_rejected() {
-    ledger();
     let root = directory("broken");
     write_broken_fixture(&root);
     let image = Image::open(&root).expect("the broken fixture opens");
@@ -641,7 +632,6 @@ fn consolidate(root: &Path) {
 
 #[test]
 fn a_remote_table_reads_every_mapping_from_consolidated_metadata() {
-    ledger();
     let root = directory("remote");
     write_fixture(&root);
     consolidate(&root);
@@ -667,7 +657,6 @@ fn a_remote_table_reads_every_mapping_from_consolidated_metadata() {
 
 #[test]
 fn a_remote_table_without_consolidated_metadata_is_refused() {
-    ledger();
     let root = directory("remote-open");
     write_fixture(&root);
     let served = root.parent().expect("the fixture parent").to_path_buf();

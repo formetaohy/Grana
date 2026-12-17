@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_format::zarr::Image;
 use grana_volume::{Reduction, VoxelSemantics};
@@ -8,11 +8,6 @@ use zarrs::array::data_type::uint8;
 use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-zarr-label-{name}-{}", std::process::id()));
@@ -101,7 +96,6 @@ fn multi_values() -> Vec<u8> {
 
 #[test]
 fn a_binary_label_image_opens_as_a_presence_domain() {
-    ledger();
     let root = directory("binary");
     write_dataset(&root, true, 1.0, &binary_values());
     let image = Image::open(&root).expect("the binary label fixture opens");
@@ -128,7 +122,6 @@ fn a_binary_label_image_opens_as_a_presence_domain() {
 
 #[test]
 fn a_multi_label_image_keeps_the_dominant_domain() {
-    ledger();
     let root = directory("multi");
     write_dataset(&root, true, 3.0, &multi_values());
     let image = Image::open(&root).expect("the multi label fixture opens");

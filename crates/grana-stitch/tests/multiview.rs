@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
@@ -8,7 +7,6 @@ use grana_volume::{Extent, Spacing};
 use grana_warp::Warp;
 
 const SIZE: [u32; 3] = [20, 16, 9];
-const LEDGER: u64 = 1 << 30;
 
 struct Scratch {
     root: PathBuf,
@@ -54,11 +52,6 @@ impl Drop for Scratch {
     }
 }
 
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(LEDGER));
-}
-
 fn read(path: &Path) -> (Extent, Vec<f32>) {
     let image = Image::open(&Source::file(path.to_path_buf())).expect("the dataset opens");
     let extent = image.pyramid().level(0).extent();
@@ -96,7 +89,6 @@ fn two_views_deconvolve_to_a_readable_volume() {
     if grana_restore::Restorer::shared().is_err() {
         return;
     }
-    ledger();
     let scratch = Scratch::new("pair");
     let first = scratch.view("view_a");
     let second = scratch.view("view_b");

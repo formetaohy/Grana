@@ -1240,7 +1240,6 @@ mod tests {
 
     #[test]
     fn shapes_and_points_import_as_spot_objects() {
-        crate::test_ledger();
         let path = spatial_fixture();
         let mut session = Session::new();
         session.execute(Command::OpenPath(path.clone()));
@@ -1740,7 +1739,6 @@ mod tests {
 
     #[test]
     fn an_roi_table_imports_as_spots_with_its_score_column() {
-        crate::test_ledger();
         let path = fixture();
         let mut session = Session::new();
         session.execute(Command::OpenPath(path.clone()));
@@ -1804,7 +1802,6 @@ mod tests {
 
     #[test]
     fn a_feature_table_attaches_to_an_imported_track_set_through_its_segmentation() {
-        crate::test_ledger();
         let (path, geff_path) = tracking_fixture();
         let mut session = Session::new();
         session.execute(Command::OpenPath(path.clone()));
@@ -1900,7 +1897,6 @@ mod tests {
 
     #[test]
     fn categorical_columns_drive_category_plots_and_filters_in_order() {
-        crate::test_ledger();
         let path = spatial_fixture();
         let mut session = Session::new();
         session.execute(Command::OpenPath(path.clone()));
@@ -2034,7 +2030,6 @@ mod tests {
 
     #[test]
     fn external_columns_round_trip_through_the_protocol() {
-        crate::test_ledger();
         let (path, geff_path) = tracking_fixture();
         let geff_label = geff_path
             .to_str()

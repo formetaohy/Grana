@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use arrow_array::{
     ArrayRef, Float32Array, Float64Array, Int64Array, ListArray, RecordBatch, StringArray,
@@ -17,11 +17,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 type Store = Arc<dyn ReadableWritableStorageTraits>;
 
@@ -610,7 +605,6 @@ fn spatial_04_fixture(tag: &str) -> PathBuf {
 
 #[test]
 fn a_storage_format_04_store_reads_raster_elements_and_tables() {
-    ledger();
     let root = spatial_04_fixture("positive");
     let image = Image::open_with_cache(&Source::file(root.clone()), None).expect("the store opens");
     assert_eq!(image.series().len(), 1);
@@ -753,7 +747,6 @@ fn rewrite_attributes(root: &Path, group: &str, edit: impl FnOnce(&mut Map<Strin
 
 #[test]
 fn storage_format_04_rejects_malformed_endpoints_tables_and_names() {
-    ledger();
     let root = spatial_04_fixture("endpoint");
     rewrite_attributes(&root, "images/raw_image", |attrs| {
         let ome = attrs.get_mut("ome").and_then(Value::as_object_mut).unwrap();

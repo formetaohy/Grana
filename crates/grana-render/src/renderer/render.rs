@@ -392,9 +392,15 @@ impl Renderer {
         }
         let table = plan::table(&resources.bricks, outlook.window);
         let march = plan::ray(frame.camera, table, view.height);
-        let manifest =
-            crate::budget::Manifest::of(frame.size, shot.demand(), shot.slice, *layer_limit);
-        if let Err(detail) = allocate::targets(device, layouts, gtao, target, manifest) {
+        if let Err(detail) = allocate::targets(
+            device,
+            layouts,
+            gtao,
+            target,
+            frame.size,
+            shot,
+            *layer_limit,
+        ) {
             return Err(Halt::Fail(detail));
         }
         if frame.delivery.holds() && !outlook.settled && !outlook.truncated {

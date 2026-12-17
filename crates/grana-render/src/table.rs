@@ -225,16 +225,6 @@ impl SceneTable {
         &self.group
     }
 
-    pub(crate) fn bytes(&self) -> u64 {
-        let stride = (size_of::<FrameData>() as u64).next_multiple_of(256);
-        stride
-            + self.neutral.size()
-            + self.channels.bytes()
-            + self.palette.bytes()
-            + self.labels.bytes()
-            + self.label_spans.bytes()
-    }
-
     pub(crate) fn publish(
         &mut self,
         device: &Device,

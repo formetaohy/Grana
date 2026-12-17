@@ -1,16 +1,10 @@
 use std::path::PathBuf;
-use std::sync::Once;
 
 use grana_archive::{Block, Channel, Fill, ImageSpec};
 use grana_format::zarr::Image;
 use grana_volume::{
     Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat, VoxelSemantics,
 };
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path =
@@ -21,7 +15,6 @@ fn directory(name: &str) -> PathBuf {
 
 #[test]
 fn a_derived_level_skips_no_data_and_reduces_by_channel_semantics() {
-    ledger();
     let path = directory("semantics");
     let levels = [
         Level::new(

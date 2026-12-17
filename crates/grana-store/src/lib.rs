@@ -1,4 +1,3 @@
-mod budget;
 mod crc;
 mod digest;
 mod disk;
@@ -9,7 +8,6 @@ mod pages;
 mod scratch;
 mod store;
 
-pub use budget::{Budget, Meter, Pool};
 pub use crc::Crc32;
 pub use digest::Digest;
 pub use disk::{DiskCache, DiskEntry};

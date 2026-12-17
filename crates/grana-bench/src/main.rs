@@ -154,10 +154,6 @@ fn render(report: &Report) -> String {
             number(f64::from(run.utilization))
         ));
         out.push_str(&format!("saturated = {}\n", number(run.saturated)));
-        out.push_str(&format!(
-            "cache_hit_rate = {}\n",
-            number(f64::from(run.cache_hit_rate))
-        ));
         out.push_str(&format!("decoded_bytes = {}\n", run.decoded_bytes));
         out.push_str(&format!(
             "amplification = {}\n",

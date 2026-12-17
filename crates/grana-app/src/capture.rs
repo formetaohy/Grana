@@ -140,7 +140,7 @@ impl Capture for OfflineCapture {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Once};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use grana_animation::{Keyframe, Timeline};
@@ -154,11 +154,6 @@ mod tests {
     use grana_sync::Cancel;
 
     use super::OfflineCapture;
-
-    fn cache_ledger() {
-        static INIT: Once = Once::new();
-        INIT.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-    }
 
     fn fixture(file: &str) -> Option<(Arc<Image>, Scene)> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -317,7 +312,6 @@ mod tests {
 
     #[test]
     fn batch_and_interactive_stills_agree_on_real_corpora() {
-        cache_ledger();
         let fixtures = [("leica_timelapse.lif", "LIF"), ("zeiss_tzyx.czi", "CZI")];
         for (file, label) in fixtures {
             let Some((image, scene)) = fixture(file) else {
@@ -371,7 +365,6 @@ mod tests {
 
     #[test]
     fn batch_and_interactive_movies_and_sequences_agree() {
-        cache_ledger();
         let Some((image, scene)) = fixture("leica_timelapse.lif") else {
             return;
         };

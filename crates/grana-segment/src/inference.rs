@@ -11,7 +11,6 @@ use crate::cache;
 use crate::error::Error;
 use crate::model::encoder::SIDE;
 use crate::normalize;
-use crate::plan::Plan;
 use crate::postprocess::{self, Prediction};
 use crate::settings::Settings;
 use crate::volume::Volume;
@@ -20,6 +19,7 @@ const STRIDE: u32 = 192;
 const CHANNELS: usize = 4;
 const PREDICTION_BYTES_PER_VOXEL: u64 = (CHANNELS * size_of::<f32>()) as u64;
 const PREDICTION_BUDGET: u64 = 2 << 30;
+const BATCH: usize = 4;
 
 pub struct VolumeInput<'a> {
     pub planes: &'a [Vec<f32>],
@@ -34,9 +34,9 @@ pub struct Segmenter {
 }
 
 impl Segmenter {
-    pub fn open(path: &Path, settings: Settings, ledger: &Arc<grana_gpu::Ledger>) -> Result<Self> {
+    pub fn open(path: &Path, settings: Settings) -> Result<Self> {
         Ok(Self {
-            resident: cache::acquire(path, ledger)?,
+            resident: cache::acquire(path)?,
             settings,
         })
     }
@@ -57,14 +57,9 @@ impl Segmenter {
         PREDICTION_BUDGET / PREDICTION_BYTES_PER_VOXEL
     }
 
-    pub fn plan(&self, spare: u64) -> Result<Plan> {
-        Plan::of(spare)
-    }
-
     pub fn segment(
         &self,
         input: VolumeInput<'_>,
-        plan: Plan,
         cancel: &grana_sync::Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
@@ -72,7 +67,7 @@ impl Segmenter {
             return Err(Error::device(report.detail));
         }
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.run(input, plan, cancel, progress)
+            self.run(input, cancel, progress)
         }));
         let cleanup = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.resident.model.device().memory_cleanup();
@@ -115,7 +110,6 @@ impl Segmenter {
     fn run(
         &self,
         input: VolumeInput<'_>,
-        plan: Plan,
         cancel: &grana_sync::Cancel,
         progress: &mut dyn FnMut(usize),
     ) -> Result<Volume> {
@@ -172,7 +166,7 @@ impl Segmenter {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
             }
-            let prediction = self.predict_plane(plane, width, height, plan, cancel)?;
+            let prediction = self.predict_plane(plane, width, height, cancel)?;
             let mut plane_labels = postprocess::labels(
                 &prediction,
                 spacing,
@@ -229,7 +223,6 @@ impl Segmenter {
         plane: &[f32],
         width: u32,
         height: u32,
-        plan: Plan,
         cancel: &grana_sync::Cancel,
     ) -> Result<Prediction> {
         let width = width as usize;
@@ -244,7 +237,7 @@ impl Segmenter {
             }
         }
         let device = self.resident.model.device().clone();
-        for chunk in origins.chunks(plan.batch()) {
+        for chunk in origins.chunks(BATCH) {
             if cancel.cancelled() {
                 return Err(Error::Cancelled);
             }

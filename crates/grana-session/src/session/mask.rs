@@ -1516,7 +1516,6 @@ mod tests {
 
     #[test]
     fn an_unmixing_installs_every_dye_in_one_undoable_edit() {
-        crate::test_ledger();
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../assets/data/tcyx.ome.zarr");
         if !path.exists() {
@@ -1613,7 +1612,6 @@ mod tests {
 
     #[test]
     fn a_plugin_channel_parameters_reedit_through_the_runtime() {
-        crate::test_ledger();
         install_reference_runtime();
         let mut session = Session::new();
         session.document.scene = Some(scene(&["chan"]));
@@ -1683,7 +1681,6 @@ mod tests {
 
     #[test]
     fn a_plugin_channel_derives_from_the_named_source() {
-        crate::test_ledger();
         let mut session = Session::new();
         session.document.scene = Some(scene(&["chan"]));
         let pinned = grana_plugin_api::Pinned::new(

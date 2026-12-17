@@ -30,7 +30,6 @@ pub(crate) struct Target {
     _texture: Texture,
     view: TextureView,
     read: BindGroup,
-    bytes: u64,
 }
 
 impl Target {
@@ -63,7 +62,6 @@ impl Target {
             _texture: texture,
             view,
             read,
-            bytes: Self::bytes_of(size),
         }
     }
 
@@ -73,10 +71,6 @@ impl Target {
 
     pub(crate) fn read(&self) -> &BindGroup {
         &self.read
-    }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
     }
 }
 

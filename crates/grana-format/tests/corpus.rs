@@ -224,8 +224,6 @@ fn read_zarr(path: &Path) -> Result<Vec<u8>, String> {
 
 #[test]
 fn corpus_digests() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let goldens = goldens();
     let mut exercised = std::collections::HashSet::new();
     let root = data_root();

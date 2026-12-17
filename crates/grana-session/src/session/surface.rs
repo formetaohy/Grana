@@ -409,7 +409,6 @@ mod tests {
 
     #[test]
     fn a_binary_label_surface_generates_frames_and_updates_the_measure_table() {
-        crate::test_ledger();
         let path = binary_fixture();
         let mut session = Session::new();
         session.execute(Command::OpenPath(path.clone()));

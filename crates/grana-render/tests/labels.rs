@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use grana_display::Camera;
 use grana_engine::{Cache, Lens};
-use grana_gpu::{Consumer, Headless};
+use grana_gpu::Headless;
 use grana_render::{BrickMask, Delivery, Frame, FrameBudget, FrameParts, PickId, Renderer, SlotId};
 use grana_scene::{Dataset, Scene};
 use grana_volume::{
@@ -41,8 +41,6 @@ fn u32_labels_past_65536_stay_distinct_and_pick_exact() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    static LEDGER: std::sync::Once = std::sync::Once::new();
-    LEDGER.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
     let extent = Extent::new(32, 32, 32);
     let side = 32usize;
     let mut values = vec![0u32; side * side * side];
@@ -93,16 +91,9 @@ fn u32_labels_past_65536_stay_distinct_and_pick_exact() {
     let mut camera = Camera::new(35.0);
     camera.fit(scene.dataset.world_size(), 1.0);
     let (_texture, view) = target(device);
-    let budget = headless.ledger().total();
-    let mut renderer = Renderer::new(
-        device,
-        queue,
-        headless.format(),
-        headless.ledger(),
-        headless.pipelines(),
-        Consumer::Render,
-    )
-    .expect("the renderer claims its budget");
+    let budget = grana_render::DEFAULT_BUDGET;
+    let mut renderer = Renderer::new(device, queue, headless.format(), headless.pipelines())
+        .expect("the renderer opens");
     renderer
         .set_dataset(
             device,

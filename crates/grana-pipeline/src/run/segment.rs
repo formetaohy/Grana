@@ -1,8 +1,6 @@
 use grana_sync::Cancel;
 use std::ops::Range;
-use std::sync::Arc;
 
-use grana_gpu::{Consumer, Ledger};
 use grana_object::{Mask, ObjectIdSource, Roi};
 use grana_scene::{Drifts, ObjectFrame, SegmentParams};
 use grana_segment::{Segmenter, Settings, Volume};
@@ -56,7 +54,6 @@ pub(super) fn segmenter(
     params: &SegmentParams,
     cancel: &Cancel,
     sink: &mut dyn FnMut(Event),
-    ledger: &Arc<Ledger>,
 ) -> Result<Option<Segmenter>, Fault> {
     let settings = Settings::new(
         params.foreground_threshold(),
@@ -75,8 +72,8 @@ pub(super) fn segmenter(
         Err(grana_weight::Error::Cancelled) => return Ok(None),
         Err(error) => return Err(Fault::external(error.to_string())),
     };
-    let segmenter = Segmenter::open(&path, settings, ledger)
-        .map_err(|error| Fault::external(error.to_string()))?;
+    let segmenter =
+        Segmenter::open(&path, settings).map_err(|error| Fault::external(error.to_string()))?;
     Ok(Some(segmenter))
 }
 
@@ -88,17 +85,14 @@ pub fn segment(
 ) -> Result<(), Fault> {
     let info = reader.pyramid().level(0);
     let bounds = request.region.voxel_range(info).ok_or(Fault::NoOverlap)?;
-    let graphics =
-        grana_gpu::Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
-    let ledger = Arc::clone(graphics.graphics().ledger());
-    let Some(segmenter) = segmenter(&request.params, cancel, sink, &ledger)? else {
+    grana_gpu::Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
+    let Some(segmenter) = segmenter(&request.params, cancel, sink)? else {
         return Ok(());
     };
     let slicer = Slicer {
         reader,
         request: &request,
         segmenter: &segmenter,
-        ledger,
         info,
         domain: Domain::new(request.region, info),
         bounds,
@@ -160,7 +154,6 @@ pub(super) struct Slicer<'a> {
     pub(super) reader: &'a Channels,
     pub(super) request: &'a SegmentRequest,
     segmenter: &'a Segmenter,
-    ledger: Arc<Ledger>,
     pub(super) info: Level,
     domain: Domain,
     bounds: [Range<u32>; 3],
@@ -193,26 +186,6 @@ impl Slicer<'_> {
             self.segmenter.voxel_budget(),
         );
         let ranges = expand(&core, margin, self.info);
-        let plan = self
-            .segmenter
-            .plan(self.ledger.spare())
-            .map_err(|error| Fault::external(error.to_string()))?;
-        let Some(_lease) = self.ledger.claim(Consumer::Inference, plan.bytes()) else {
-            return Err(Fault::SegmentMemory {
-                gibibytes: plan.bytes() as f64 / (1u64 << 30) as f64,
-            });
-        };
-        grana_log::info!(
-            target: "grana::segment",
-            resident = self.segmenter.resident_bytes(),
-            transient = plan.bytes(),
-            measured = self
-                .ledger
-                .measured()
-                .map_or(0, |usage| usage.local()),
-            allowance = self.ledger.total(),
-            "the segmentation reserves the graphics memory its block needs"
-        );
         let warps = self
             .request
             .drifts
@@ -264,7 +237,6 @@ impl Slicer<'_> {
                     height,
                     spacing,
                 },
-                plan,
                 cancel,
                 progress,
             )

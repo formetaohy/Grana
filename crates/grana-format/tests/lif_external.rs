@@ -276,11 +276,6 @@ const JPEG_P1: &[u8] = &[
     238, 86, 191, 255, 217,
 ];
 
-fn ledger() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
-
 #[test]
 fn xlif_lof_matches_inline_lif() {
     let dir = dir("xlif-lof");
@@ -314,7 +309,6 @@ fn xlif_lof_matches_inline_lif() {
 
 #[test]
 fn xlif_tiff_frames_match_inline_lif() {
-    ledger();
     let dir = dir("xlif-tiff");
     let image = image_xml(
         &[
@@ -467,7 +461,6 @@ fn xlif_jpeg_frames_decode() {
 
 #[test]
 fn xlif_rgb_tiff_remaps_by_channel_tag() {
-    ledger();
     let dir = dir("xlif-rgb");
     let image = image_xml(
         &[
@@ -521,7 +514,6 @@ fn xlif_rgb_tiff_remaps_by_channel_tag() {
 
 #[test]
 fn xlif_half_tiff_matches_inline_lif() {
-    ledger();
     let dir = dir("xlif-half");
     let image = image_xml(
         &[ChannelSpec {
@@ -550,7 +542,6 @@ fn xlif_half_tiff_matches_inline_lif() {
 
 #[test]
 fn xlif_split_tiff_matches_inline_lif() {
-    ledger();
     let dir = dir("xlif-split");
     let image = image_xml(
         &[ChannelSpec {
@@ -779,7 +770,6 @@ fn lifext_direct_inherits_parent_block() {
 
 #[test]
 fn flim_images_are_refused_by_name() {
-    ledger();
     let dir = dir("flim");
     let image = concat!(
         "<SingleMoleculeDetection IsImage=\"true\"><Dataset><RawData><Dimensions>",

@@ -621,7 +621,6 @@ mod tests {
 
     #[test]
     fn a_loader_opens_and_delivers_submitted_bricks() {
-        crate::test_ledger();
         let Some(path) = dataset() else {
             eprintln!("the zarr fixture is absent, skipping");
             return;

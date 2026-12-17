@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
@@ -10,11 +9,6 @@ use hdf5_pure::FileBuilder;
 
 const SIDE: usize = 24;
 const SCALE: f32 = 1000.0;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn truth() -> Vec<f32> {
     let blobs = [
@@ -222,7 +216,6 @@ fn rmse(values: &[f32], truth: &[f32]) -> f64 {
 
 #[test]
 fn a_bdv_dataset_deconvolves_through_its_registrations() {
-    ledger();
     let root = scratch("pair");
     write_bdv(&root, true);
     let xml = root.join("views.xml");
@@ -293,7 +286,6 @@ fn a_bdv_dataset_deconvolves_through_its_registrations() {
 
 #[test]
 fn a_view_without_registration_is_rejected() {
-    ledger();
     let root = scratch("missing");
     write_bdv(&root, false);
     let psf = Psf::measured(MeasuredPsf::new(

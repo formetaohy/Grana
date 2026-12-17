@@ -22,7 +22,7 @@ use std::sync::Arc;
 use bytemuck::cast_slice;
 use glam::Vec3;
 use grana_display::Camera;
-use grana_gpu::{Claim, Consumer, Ledger, Pipelines, Poll, Readback};
+use grana_gpu::{Pipelines, Poll, Readback};
 use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, CommandEncoder, Device, Extent3d, LoadOp,
@@ -329,54 +329,26 @@ impl<'a, 'b> Frame<'a, 'b> {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
-    pub(crate) total: u64,
+    pub(crate) budget: u64,
     pub(crate) detail: crate::Detail,
     pub(crate) frame: budget::FrameBudget,
     pub(crate) surface: u64,
-    pub(crate) ceiling: u64,
 }
 
 impl Placement {
     pub fn new(
-        total: u64,
+        budget: u64,
         detail: crate::Detail,
         frame: budget::FrameBudget,
         surface: u64,
-        ceiling: u64,
     ) -> Self {
         Self {
-            total,
+            budget,
             detail,
             frame,
             surface,
-            ceiling,
         }
     }
-}
-
-#[derive(Clone)]
-struct Transaction {
-    claim: u64,
-    budget: u64,
-    residency_target: u64,
-    total: u64,
-    limit: u64,
-    ceiling: u64,
-    frames: u64,
-    mesh_budget: u64,
-    surface_plan: u64,
-    demand: budget::Demand,
-    layers: u64,
-    export_level: Option<usize>,
-    pin: Option<usize>,
-    streaming: bool,
-    wanted: usize,
-    deficit: usize,
-    export_ceiling: u64,
-    export_surface: u64,
-    reclaim: bool,
-    degraded: Option<String>,
-    exporting: bool,
 }
 
 pub struct Renderer {
@@ -399,8 +371,6 @@ pub struct Renderer {
     budget: u64,
     residency_target: u64,
     total: u64,
-    limit: u64,
-    ceiling: u64,
     frames: u64,
     mesh_budget: u64,
     surface_plan: u64,
@@ -416,8 +386,6 @@ pub struct Renderer {
     streaming: bool,
     wanted: usize,
     deficit: usize,
-    export_ceiling: u64,
-    export_surface: u64,
     reclaim: bool,
     degraded: Option<String>,
     temporal: temporal::Resolve,
@@ -443,8 +411,6 @@ pub struct Renderer {
     transfer: grana_gpu::Transfer,
     transferred: grana_gpu::Counters,
     cadence: Cadence,
-    claim: Claim,
-    consumer: Consumer,
     pipelines: Pipelines,
     pending: VecDeque<wgpu::SubmissionIndex>,
     stamps: HashMap<SlotId, u64>,
@@ -461,11 +427,8 @@ impl Renderer {
         device: &Device,
         queue: &Queue,
         format: TextureFormat,
-        ledger: &Arc<Ledger>,
         pipelines: &Pipelines,
-        consumer: Consumer,
     ) -> Result<Self, String> {
-        let total = ledger.total().max(1);
         let layouts = Layouts::new(device);
         let dummy = dummy_texture(device, queue);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
@@ -486,13 +449,7 @@ impl Renderer {
         let volume = VolumePass::new(device, queue, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
         let overlay = Overlays::new(device, pipelines);
-        let dummy_claim = ledger.claim_up_to(Consumer::Render, 1).ok_or_else(|| {
-            format!(
-                "the renderer needs at least one byte of textures but the device allowance of {:.1} MiB is held by other consumers",
-                ledger.total() as f64 / (1u64 << 20) as f64
-            )
-        })?;
-        let mut renderer = Self {
+        let renderer = Self {
             present,
             targets: TargetCache::new(),
             resources: None,
@@ -508,11 +465,9 @@ impl Renderer {
             dummy_ao,
             atlas_sampler,
             times: HashMap::new(),
-            budget: total,
-            residency_target: total,
-            total,
-            limit: total,
-            ceiling: total,
+            budget: 0,
+            residency_target: 0,
+            total: budget::DEFAULT_BUDGET,
             frames: 0,
             mesh_budget: 0,
             surface_plan: 0,
@@ -528,8 +483,6 @@ impl Renderer {
             streaming: false,
             wanted: 0,
             deficit: 0,
-            export_ceiling: total,
-            export_surface: 0,
             reclaim: false,
             degraded: None,
             temporal,
@@ -555,8 +508,6 @@ impl Renderer {
             transfer: grana_gpu::Transfer::new(device),
             transferred: grana_gpu::Counters::default(),
             cadence: Cadence::default(),
-            claim: dummy_claim,
-            consumer,
             pipelines: pipelines.clone(),
             pending: VecDeque::new(),
             stamps: HashMap::new(),
@@ -565,13 +516,6 @@ impl Renderer {
             arrival_flood: false,
             footprint: Footprint::default(),
         };
-        let held = renderer.support();
-        if !renderer.claim.resize(held.max(1)) {
-            return Err(format!(
-                "the renderer needs {:.1} MiB of pipelines and the device cannot spare them",
-                held as f64 / (1u64 << 20) as f64
-            ));
-        }
         Ok(renderer)
     }
 
@@ -642,25 +586,6 @@ impl Renderer {
         self.streaming
     }
 
-    pub fn claimed(&self) -> u64 {
-        self.claim.bytes()
-    }
-
-    pub fn rebudget(&mut self, budget: u64) -> Result<(), String> {
-        if budget == 0 {
-            return Err("a renderer needs a positive texture budget".to_string());
-        }
-        let claim = self.claim.bytes().min(budget);
-        if !self.claim.resize(claim) {
-            return Err(unaffordable(claim));
-        }
-        self.total = budget;
-        self.limit = budget;
-        self.ceiling = budget;
-        self.export_ceiling = budget;
-        Ok(())
-    }
-
     pub fn slots(&self) -> usize {
         self.resources.as_ref().map_or(0, Resources::slots)
     }
@@ -675,104 +600,22 @@ impl Renderer {
         pyramid: &Pyramid,
         placement: Placement,
     ) -> Result<usize, String> {
-        self.claim.ledger().refresh();
         let Placement {
-            total,
+            budget,
             detail,
             frame,
             surface,
-            ceiling,
         } = placement;
-        assert!(total > 0, "a renderer needs a texture budget");
-        let plan = reserve::Plan::of(
+        let (_, _, residency) = export_budget(budget, frame, surface)?;
+        let plan = reserve::Plan::export(
             pyramid,
-            reserve::Allocation::Export {
-                slots: detail.bricks() + 1,
-                ceiling,
-                surface,
-            },
-            reserve::Footprint {
-                frames: budget::Manifest::of(
-                    frame.size,
-                    frame.demand,
-                    false,
-                    crate::fragment::LAYER_MIN,
-                )
-                .bytes(),
-                splats: budget::splat_reservation(total, frame.demand),
-                support: self.support(),
-            },
+            residency,
+            detail.bricks() + 1,
             self.labels_capacity(pyramid),
             device.limits().max_texture_dimension_3d,
             device.limits().max_buffer_size,
         )?;
         Ok(plan.slots().capacity())
-    }
-
-    fn transaction(&self) -> Transaction {
-        Transaction {
-            claim: self.claim.bytes(),
-            budget: self.budget,
-            residency_target: self.residency_target,
-            total: self.total,
-            limit: self.limit,
-            ceiling: self.ceiling,
-            frames: self.frames,
-            mesh_budget: self.mesh_budget,
-            surface_plan: self.surface_plan,
-            demand: self.demand,
-            layers: self.layers,
-            export_level: self.export_level,
-            pin: self.pin,
-            streaming: self.streaming,
-            wanted: self.wanted,
-            deficit: self.deficit,
-            export_ceiling: self.export_ceiling,
-            export_surface: self.export_surface,
-            reclaim: self.reclaim,
-            degraded: self.degraded.clone(),
-            exporting: self.exporting,
-        }
-    }
-
-    fn rollback(&mut self, held: Transaction) {
-        self.budget = held.budget;
-        self.residency_target = held.residency_target;
-        self.total = held.total;
-        self.limit = held.limit;
-        self.ceiling = held.ceiling;
-        self.frames = held.frames;
-        self.mesh_budget = held.mesh_budget;
-        self.surface_plan = held.surface_plan;
-        self.demand = held.demand;
-        self.layers = held.layers;
-        self.export_level = held.export_level;
-        self.pin = held.pin;
-        self.streaming = held.streaming;
-        self.wanted = held.wanted;
-        self.deficit = held.deficit;
-        self.export_ceiling = held.export_ceiling;
-        self.export_surface = held.export_surface;
-        self.reclaim = held.reclaim;
-        self.degraded = held.degraded;
-        self.exporting = held.exporting;
-        if !self.claim.resize(held.claim) {
-            grana_log::warn!(
-                target: "grana::render",
-                claim = held.claim,
-                "the graphics allowance could not restore the claim the renderer held before its failed transaction"
-            );
-            self.resources = None;
-            self.meshes = None;
-            self.splats = None;
-            self.targets.clear();
-            self.transfer.discard();
-            self.budget = 0;
-            self.residency_target = 0;
-            self.frames = 0;
-            let minimal = self.support().max(1);
-            let _ = self.claim.resize(minimal);
-        }
     }
 
     pub fn reserve(
@@ -781,83 +624,54 @@ impl Renderer {
         pyramid: &Pyramid,
         placement: Placement,
     ) -> Result<(), String> {
-        let held = self.transaction();
-        match self.reserve_inner(device, pyramid, placement) {
-            Ok(()) => Ok(()),
-            Err(detail) => {
-                self.rollback(held);
-                Err(detail)
-            }
-        }
-    }
-
-    fn reserve_inner(
-        &mut self,
-        device: &Device,
-        pyramid: &Pyramid,
-        placement: Placement,
-    ) -> Result<(), String> {
-        self.claim.ledger().refresh();
         let Placement {
-            total,
+            budget,
             detail,
             frame,
             surface,
-            ceiling,
         } = placement;
-        assert!(total > 0, "a renderer needs a texture budget");
-        assert!(
-            total == self.total,
-            "an export reserves inside the budget the renderer was negotiated"
-        );
-        self.exporting = false;
-        self.demand = frame.demand;
-        self.claim.ledger().refresh();
-        let labels = self.labels_capacity(pyramid);
-        let frames =
-            budget::Manifest::of(frame.size, frame.demand, false, crate::fragment::LAYER_MIN)
-                .bytes();
-        let least = reserve::Plan::of(
+        let (frames, _, residency) = export_budget(budget, frame, surface)?;
+        let requested = detail.bricks() + 1;
+        let plan = reserve::Plan::export(
             pyramid,
-            reserve::Allocation::Export {
-                slots: detail.bricks() + 1,
-                ceiling,
-                surface,
-            },
-            reserve::Footprint {
-                frames,
-                splats: self.splat_budget(),
-                support: self.support(),
-            },
-            labels,
+            residency,
+            requested,
+            self.labels_capacity(pyramid),
             device.limits().max_texture_dimension_3d,
             device.limits().max_buffer_size,
-        )?;
-        let room = least.slots().capacity();
-        let streaming = detail.bricks() + 1 > room;
-        self.ceiling = self.ceiling.min(total);
-        self.wanted = (detail.bricks() + 1).min(room);
+        )?
+        .with_surface(surface);
+        let room = plan.slots().capacity();
+        let streaming = requested > room;
+        let wanted = requested.min(room);
+        let plan = if streaming {
+            reserve::Plan::export(
+                pyramid,
+                residency,
+                wanted,
+                self.labels_capacity(pyramid),
+                device.limits().max_texture_dimension_3d,
+                device.limits().max_buffer_size,
+            )?
+            .with_surface(surface)
+        } else {
+            plan
+        };
+        let (installed, _) = self.install(device, pyramid, plan, Reset::Dataset)?;
+        self.total = budget;
+        self.demand = frame.demand;
+        self.frames = frames;
+        self.layers = crate::fragment::LAYER_MIN;
+        self.wanted = if streaming {
+            wanted.min(installed)
+        } else {
+            wanted
+        };
         self.streaming = streaming;
-        self.export_ceiling = ceiling;
-        self.export_surface = surface;
         self.deficit = 0;
         self.reclaim = false;
         self.degraded = None;
-        self.layers = crate::fragment::LAYER_MIN;
-        self.frames = frames;
-        let installed = self.install(
-            device,
-            pyramid,
-            reserve::Allocation::Export {
-                slots: self.wanted,
-                ceiling,
-                surface,
-            },
-            Reset::Dataset,
-        )?;
-        if streaming {
-            self.wanted = self.wanted.min(installed);
-        }
+        self.exporting = false;
         Ok(())
     }
 
@@ -894,14 +708,6 @@ impl Renderer {
         self.deficit = 0;
         self.reclaim = false;
         self.degraded = None;
-        let minimal = self.support().max(1);
-        if !self.claim.resize(minimal) {
-            grana_log::warn!(
-                target: "grana::render",
-                minimal,
-                "the graphics allowance could not shrink the released renderer to its support footprint"
-            );
-        }
     }
 
     pub fn seed_hollow(&mut self, mask: crate::BrickMask) {
@@ -976,17 +782,27 @@ impl Renderer {
             self.degrade(slot_bytes);
             return;
         }
-        match self.install(
-            device,
+        let residency = self
+            .total
+            .saturating_sub(self.frames)
+            .saturating_sub(self.splat_budget())
+            .saturating_sub(self.surface_plan);
+        let plan = match reserve::Plan::export(
             &pyramid,
-            reserve::Allocation::Export {
-                slots: wanted,
-                ceiling: self.export_ceiling,
-                surface: self.export_surface,
-            },
-            Reset::Residency(queue),
+            residency,
+            wanted,
+            self.labels_capacity(&pyramid),
+            device.limits().max_texture_dimension_3d,
+            device.limits().max_buffer_size,
         ) {
-            Ok(installed) if installed > slots => {}
+            Ok(plan) => plan.with_surface(self.surface_plan),
+            Err(_) => {
+                self.degrade(slot_bytes);
+                return;
+            }
+        };
+        match self.install(device, &pyramid, plan, Reset::Residency(queue)) {
+            Ok((installed, _)) if installed > slots => {}
             _ => self.degrade(slot_bytes),
         }
     }
@@ -995,20 +811,12 @@ impl Renderer {
         &mut self,
         device: &Device,
         pyramid: &Pyramid,
-        allocation: reserve::Allocation,
+        mut plan: reserve::Plan,
         reset: Reset,
-    ) -> Result<usize, String> {
-        self.claim.ledger().refresh();
+    ) -> Result<(usize, reserve::Plan), String> {
         let max_dimension = device.limits().max_texture_dimension_3d;
-        let max_allocation = device.limits().max_buffer_size;
-        let labels = self.labels_capacity(pyramid);
-        let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
-        let previous_claim = self.claim.bytes();
-        let mut allocation = allocation;
-        let mut shrunk = false;
-        let mut held = self.resources.take();
         if let Reset::Residency(queue) = reset
-            && held.is_some()
+            && self.resources.is_some()
         {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("grana.install.flush"),
@@ -1016,13 +824,11 @@ impl Renderer {
             self.transfer.encode(&mut encoder);
             match self.transfer.submit(encoder, queue) {
                 Ok((counters, _)) => self.transferred += counters,
-                Err(detail) => {
-                    self.resources = held;
-                    return Err(detail);
-                }
+                Err(detail) => return Err(detail),
             }
         }
-        let carried = held
+        let carried = self
+            .resources
             .as_ref()
             .filter(|resources| {
                 matches!(reset, Reset::Residency(_)) && same_layout(&resources.pyramid, pyramid)
@@ -1033,39 +839,8 @@ impl Renderer {
                     resources.atlas.unavailable_words(),
                 )
             });
-        let mut peak = held.as_ref().map_or(0, Resources::bytes);
-        let outcome = loop {
-            let plan = match reserve::Plan::of(
-                pyramid,
-                allocation,
-                self.footprint(),
-                labels,
-                max_dimension,
-                max_allocation,
-            ) {
-                Ok(plan) => plan,
-                Err(detail) => break Err(detail),
-            };
-            let needed = peak.saturating_add(plan.total()).max(previous_claim);
-            if !self.claim.resize(needed) {
-                if let Some(resident) = held.take() {
-                    drop(resident);
-                    peak = 0;
-                }
-                let needed = peak.saturating_add(plan.total()).max(previous_claim);
-                if !self.claim.resize(needed) {
-                    let Some(next) = allocation.shrink(least) else {
-                        break Err(unaffordable(plan.total()));
-                    };
-                    grana_log::warn!(
-                        target: "grana::render",
-                        budget = plan.residency(),
-                        "the device allowance is under pressure, so the brick residency shrinks"
-                    );
-                    allocation = next;
-                    continue;
-                }
-            }
+        let mut previous = self.resources.take();
+        loop {
             match Resources::new(
                 device,
                 &self.layouts,
@@ -1074,124 +849,88 @@ impl Renderer {
                 pyramid,
                 &plan,
             ) {
-                Ok(resources) => break Ok((plan, resources)),
+                Ok(mut resources) => {
+                    let replacing = !(matches!(reset, Reset::Residency(_))
+                        && previous
+                            .as_ref()
+                            .is_some_and(|old| same_layout(&old.pyramid, pyramid)));
+                    if let Reset::Residency(queue) = reset
+                        && let Some(old) = previous
+                            .as_ref()
+                            .filter(|resources| same_layout(&resources.pyramid, pyramid))
+                    {
+                        resources.carry(device, queue, old);
+                    }
+                    if replacing {
+                        self.residence.setup(pyramid);
+                    } else {
+                        self.residence.reinstall(pyramid);
+                    }
+                    let installed = resources.slots();
+                    self.resources = Some(resources);
+                    if let Some((hollow, unavailable)) = carried {
+                        let resources = self.resources.as_mut().expect("the dataset is installed");
+                        resources.atlas.restore_hollow(hollow);
+                        resources.atlas.restore_unavailable(unavailable);
+                    }
+                    self.budget = plan.budget();
+                    self.residency_target = plan.budget();
+                    self.mesh_budget = plan.surface();
+                    self.surface_plan = plan.surface();
+                    if let Some(meshes) = self.meshes.as_mut() {
+                        meshes.set_budget(self.mesh_budget);
+                    }
+                    drop(previous);
+                    match reset {
+                        Reset::Dataset => {
+                            self.transfer.discard();
+                            self.targets.clear();
+                            self.meshes = None;
+                            self.sections.clear();
+                        }
+                        Reset::Residency(_) => return Ok((installed, plan)),
+                    }
+                    self.times.clear();
+                    self.sliced.clear();
+                    self.viewports.clear();
+                    self.regions.clear();
+                    for pick in self.picks.values_mut() {
+                        pick.readback = None;
+                        pick.pending = false;
+                    }
+                    self.infos.clear();
+                    self.stamps.clear();
+                    return Ok((installed, plan));
+                }
                 Err(resources::Shortfall::Memory) => {
-                    let Some(next) = allocation.shrink(least) else {
-                        break Err(format!(
+                    if let Some(old) = previous.take() {
+                        drop(old);
+                        continue;
+                    }
+                    let Some(smaller) = plan.shrink(max_dimension) else {
+                        let least = reserve::least(
+                            pyramid,
+                            reserve::slot_bytes(pyramid),
+                            self.labels_capacity(pyramid),
+                        );
+                        return Err(format!(
                             "the graphics device cannot hold the smallest brick residency of {:.1} MiB",
                             least as f64 / (1u64 << 20) as f64
                         ));
                     };
                     grana_log::warn!(
                         target: "grana::render",
-                        budget = plan.residency(),
+                        budget = smaller.budget(),
                         "the graphics device is short of memory, so the brick residency shrinks"
                     );
-                    shrunk = true;
-                    allocation = next;
+                    plan = smaller;
                 }
-                Err(resources::Shortfall::Detail(detail)) => break Err(detail),
-            }
-        };
-        let (plan, mut resources) = match outcome {
-            Ok(held) => held,
-            Err(detail) => {
-                self.resources = held;
-                if !self.claim.resize(previous_claim) {
-                    self.resources = None;
-                    let minimal = self.support().max(1);
-                    let _ = self.claim.resize(minimal);
+                Err(resources::Shortfall::Detail(detail)) => {
+                    self.resources = previous;
+                    return Err(detail);
                 }
-                return Err(detail);
             }
-        };
-        let replace = !(matches!(reset, Reset::Residency(_))
-            && held
-                .as_ref()
-                .is_some_and(|old| same_layout(&old.pyramid, pyramid)));
-        if !self.claim.resize(plan.total()) {
-            self.resources = held;
-            if !self.claim.resize(previous_claim) {
-                self.resources = None;
-                let minimal = self.support().max(1);
-                let _ = self.claim.resize(minimal);
-            }
-            return Err(unaffordable(plan.total()));
         }
-        if let Reset::Residency(queue) = reset
-            && let Some(old) = held
-                .as_ref()
-                .filter(|resources| same_layout(&resources.pyramid, pyramid))
-        {
-            resources.carry(device, queue, old);
-        }
-        if replace {
-            self.residence.setup(pyramid);
-        } else {
-            self.residence.reinstall(pyramid);
-        }
-        assert_eq!(
-            resources.bytes(),
-            plan.dataset(),
-            "the renderer holds exactly the dataset bytes its plan charges"
-        );
-        let installed = resources.slots();
-        self.budget = plan.residency();
-        self.residency_target = plan.target();
-        self.mesh_budget = plan.surface();
-        self.surface_plan = plan.surface();
-        self.resources = Some(resources);
-        if let Some((hollow, unavailable)) = carried {
-            let resources = self.resources.as_mut().expect("the dataset is installed");
-            resources.atlas.restore_hollow(hollow);
-            resources.atlas.restore_unavailable(unavailable);
-        }
-        if let Some(meshes) = self.meshes.as_mut() {
-            meshes.set_budget(self.mesh_budget);
-        }
-        drop(held);
-        if shrunk {
-            self.ceiling = self.ceiling.min(self.budget);
-        }
-        match reset {
-            Reset::Dataset => {
-                self.transfer.discard();
-                self.targets.clear();
-                self.meshes = None;
-                self.sections.clear();
-            }
-            Reset::Residency(_) => return Ok(installed),
-        }
-        self.times.clear();
-        self.sliced.clear();
-        self.viewports.clear();
-        self.regions.clear();
-        for pick in self.picks.values_mut() {
-            pick.readback = None;
-            pick.pending = false;
-        }
-        self.infos.clear();
-        self.stamps.clear();
-        Ok(installed)
-    }
-
-    fn settle(&mut self, floor: u64) -> Result<(), String> {
-        let held = self
-            .budget
-            .saturating_add(self.frames)
-            .saturating_add(self.splat_budget())
-            .saturating_add(self.support());
-        let wanted = held.max(floor);
-        if wanted == self.claim.bytes() {
-            return Ok(());
-        }
-        if !self.claim.resize(wanted) {
-            return Err(format!(
-                "the renderer holds {:.1} MiB of textures and the running analyses leave no room for it",
-                held as f64 / (1u64 << 20) as f64
-            ));
-        }
-        Ok(())
     }
 
     fn fit(
@@ -1203,96 +942,49 @@ impl Renderer {
         slice: bool,
         surface: u64,
     ) -> Result<(), String> {
-        let held = self.transaction();
-        match self.fit_inner(device, queue, size, demand, slice, surface) {
-            Ok(()) => Ok(()),
-            Err(detail) => {
-                self.rollback(held);
-                Err(detail)
-            }
-        }
-    }
-
-    fn fit_inner(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        size: [u32; 2],
-        demand: budget::Demand,
-        slice: bool,
-        surface: u64,
-    ) -> Result<(), String> {
-        let claim = self.claim.bytes();
         if self.exporting {
             return Ok(());
         }
+        let Some(pyramid) = self.resources.as_ref().map(|held| held.pyramid.clone()) else {
+            self.demand = demand;
+            return Ok(());
+        };
         let enabled = demand.volume && !self.demand.volume;
-        self.demand = demand;
-        self.claim.ledger().refresh();
-        let live = self
-            .claim
-            .bytes()
-            .saturating_add(self.claim.ledger().spare());
-        let total = self.limit.min(live);
+        let total = self.total;
         if total == 0 {
-            return Err(
-                "the other graphics consumers leave no texture budget for the renderer".to_string(),
-            );
+            return Err("the renderer has no texture budget".to_string());
         }
-        self.total = total;
-        let mut held = 0u64;
-        for slot in &self.declared {
-            if *slot == self.current {
-                continue;
-            }
-            held += match self.targets.current(*slot) {
-                Some(target) => target.bytes(),
-                None => budget::Manifest::of(size, self.demand, slice, self.layers).bytes(),
-            };
-        }
-        let split = budget::split(budget::Limits {
-            total,
-            ceiling: self.ceiling.min(total),
-            size,
-            demand: self.demand,
-            slice,
-            surface,
-            held,
-            splats: self.splat_budget(),
-            least: self.least(),
-        })?;
-        self.frames = split.frames;
-        self.layers = split.layers;
-        let wanted = self
-            .budget
-            .saturating_add(self.frames)
-            .saturating_add(self.splat_budget())
-            .saturating_add(self.support());
-        let squeezed = total < self.limit && wanted > total;
-        let install = split.residency != self.residency_target
+        let labels = self.labels_capacity(&pyramid);
+        let least = reserve::least(&pyramid, reserve::slot_bytes(&pyramid), labels);
+        let slots = self.declared.len().max(1) as u64;
+        let (frames, layers, residency) =
+            split_budget(total, size, demand, slice, slots, surface, least)?;
+        let splats = budget::splat_reservation(total, demand);
+        let install = residency != self.residency_target
             || enabled
             || self.residency_target == 0
-            || self.surface_outdated(split.surface)
-            || squeezed;
-        if !squeezed {
-            self.settle(claim)?;
-        }
+            || self.surface_outdated(surface);
         if install {
-            let pyramid = self.resources.as_ref().map(|held| held.pyramid.clone());
-            if let Some(pyramid) = pyramid {
-                self.install(
-                    device,
-                    &pyramid,
-                    reserve::Allocation::Display {
-                        budget: split.residency,
-                        slots: if self.demand.volume { self.wanted } else { 0 },
-                        surface: split.surface,
-                    },
-                    Reset::Residency(queue),
-                )?;
+            let plan = reserve::Plan::display(
+                &pyramid,
+                residency,
+                if demand.volume { self.wanted } else { 0 },
+                labels,
+                device.limits().max_texture_dimension_3d,
+                device.limits().max_buffer_size,
+            )?
+            .with_surface(surface);
+            let (_, actual) = self.install(device, &pyramid, plan, Reset::Residency(queue))?;
+            if actual.budget() < residency {
+                self.total = frames
+                    .saturating_add(splats)
+                    .saturating_add(surface)
+                    .saturating_add(actual.budget());
             }
         }
-        self.settle(0)?;
+        self.demand = demand;
+        self.frames = frames;
+        self.layers = layers;
         Ok(())
     }
 
@@ -1302,25 +994,6 @@ impl Renderer {
 
     fn labels_capacity(&self, pyramid: &Pyramid) -> usize {
         crate::label::label_capacity(pyramid)
-    }
-
-    fn least(&self) -> u64 {
-        let Some(resources) = self.resources.as_ref() else {
-            return 0;
-        };
-        reserve::least(
-            &resources.pyramid,
-            reserve::slot_bytes(&resources.pyramid),
-            self.labels_capacity(&resources.pyramid),
-        )
-    }
-
-    fn footprint(&self) -> reserve::Footprint {
-        reserve::Footprint {
-            frames: self.frames,
-            splats: self.splat_budget(),
-            support: self.support(),
-        }
     }
 
     pub fn set_transparent(&mut self, transparent: bool) {
@@ -1390,90 +1063,40 @@ impl Renderer {
         frame: budget::FrameBudget,
         mask: crate::BrickMask,
     ) -> Result<(), String> {
-        let held = self.transaction();
-        let wanted = mask.capacity(pyramid);
-        match self.set_dataset_inner(device, pyramid, budget, frame, wanted) {
-            Ok(()) => {
-                self.seed_hollow(mask);
-                Ok(())
-            }
-            Err(detail) => {
-                self.rollback(held);
-                Err(detail)
-            }
-        }
-    }
-
-    fn set_dataset_inner(
-        &mut self,
-        device: &Device,
-        pyramid: &Pyramid,
-        budget: u64,
-        frame: budget::FrameBudget,
-        wanted: usize,
-    ) -> Result<(), String> {
         if budget == 0 {
             return Err("a renderer needs a positive texture budget".to_string());
         }
-        let limit = budget;
-        self.claim.ledger().refresh();
-        let budget = budget.min(
-            self.claim
-                .bytes()
-                .saturating_add(self.claim.ledger().spare()),
-        );
-        if budget == 0 {
-            return Err(
-                "the other graphics consumers leave no texture budget for the dataset".to_string(),
-            );
-        }
+        let wanted = mask.capacity(pyramid);
+        let labels = self.labels_capacity(pyramid);
+        let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
+        let (frames, layers, residency) =
+            split_budget(budget, frame.size, frame.demand, false, 1, 0, least)?;
+        let plan = reserve::Plan::display(
+            pyramid,
+            residency,
+            if frame.demand.volume { wanted } else { 0 },
+            labels,
+            device.limits().max_texture_dimension_3d,
+            device.limits().max_buffer_size,
+        )?;
+        let (_, actual) = self.install(device, pyramid, plan, Reset::Dataset)?;
+        self.total = if actual.budget() < residency {
+            frames
+                .saturating_add(budget::splat_reservation(budget, frame.demand))
+                .saturating_add(actual.budget())
+        } else {
+            budget
+        };
         self.demand = frame.demand;
-        self.ceiling = limit;
-        self.total = budget;
-        self.limit = limit;
+        self.frames = frames;
+        self.layers = layers;
         self.wanted = wanted;
         self.deficit = 0;
         self.reclaim = false;
         self.exporting = false;
         self.streaming = false;
         self.degraded = None;
-        let split = budget::split(budget::Limits {
-            total: self.total,
-            ceiling: self.ceiling,
-            size: frame.size,
-            demand: self.demand,
-            slice: false,
-            surface: 0,
-            held: 0,
-            splats: self.splat_budget(),
-            least: reserve::least(
-                pyramid,
-                reserve::slot_bytes(pyramid),
-                self.labels_capacity(pyramid),
-            ),
-        })?;
-        self.frames = split.frames;
-        self.layers = split.layers;
-        self.install(
-            device,
-            pyramid,
-            reserve::Allocation::Display {
-                budget: split.residency,
-                slots: if self.demand.volume { self.wanted } else { 0 },
-                surface: 0,
-            },
-            Reset::Dataset,
-        )?;
-        let held = self
-            .budget
-            .saturating_add(self.frames)
-            .saturating_add(self.splat_budget())
-            .saturating_add(self.support());
-        assert_eq!(
-            self.claim.bytes(),
-            held,
-            "an installed dataset charges exactly the textures it holds"
-        );
+        self.seed_hollow(mask);
         Ok(())
     }
 
@@ -1493,16 +1116,21 @@ impl Renderer {
         let Some(pyramid) = self.resources.as_ref().map(|held| held.pyramid.clone()) else {
             return Ok(());
         };
-        let installed = self.install(
-            device,
+        let residency = self
+            .total
+            .saturating_sub(self.frames)
+            .saturating_sub(self.splat_budget())
+            .saturating_sub(surface);
+        let plan = reserve::Plan::export(
             &pyramid,
-            reserve::Allocation::Export {
-                slots: self.wanted.max(1),
-                ceiling: self.export_ceiling,
-                surface,
-            },
-            Reset::Residency(queue),
-        )?;
+            residency,
+            self.wanted.max(1),
+            self.labels_capacity(&pyramid),
+            device.limits().max_texture_dimension_3d,
+            device.limits().max_buffer_size,
+        )?
+        .with_surface(surface);
+        let (installed, _) = self.install(device, &pyramid, plan, Reset::Residency(queue))?;
         self.streaming = self.wanted > installed;
         Ok(())
     }
@@ -1513,8 +1141,7 @@ impl Renderer {
         queue: &Queue,
         frame: Frame<'_, '_>,
     ) -> Result<FrameInfo, String> {
-        let consumer = self.consumer;
-        grana_gpu::attributed(consumer, || self.draw_frame(device, queue, frame))
+        self.draw_frame(device, queue, frame)
     }
 
     fn draw_frame(
@@ -1551,62 +1178,20 @@ impl Renderer {
             true => crate::mesh::surface_bytes(frame.scene.layers),
             false => 0,
         };
-        if let Some(report) = grana_gpu::relieve(self.consumer) {
-            self.targets.clear();
-            self.ceiling = self.ceiling.min(self.budget / 2).max(self.least());
-            grana_log::warn!(
-                target: "grana::render",
-                consumer = ?self.consumer,
-                detail = %report.detail,
-                ceiling = self.ceiling,
-                "the device ran short of memory, so the frame targets are dropped and the residency ceiling shrinks"
-            );
-        }
         match self.exporting {
             true => self.replan_surface(device, queue, surface)?,
             false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
         }
-        let mut attempts = 0u32;
-        let (mut target, _) = loop {
-            let (target, created) = self.targets.take(
-                self.current,
-                device,
-                &self.layouts,
-                &self.present,
-                size,
-                self.demand.temporal,
-            );
-            let Some(report) = grana_gpu::relieve(self.consumer) else {
-                break (target, created);
-            };
-            drop(target);
-            attempts += 1;
-            if attempts > 2 {
-                return Err(
-                    "the graphics device cannot hold a frame target at this size".to_string(),
-                );
-            }
-            self.ceiling = self.ceiling.min(self.budget / 2).max(self.least());
-            grana_log::warn!(
-                target: "grana::render",
-                consumer = ?self.consumer,
-                detail = %report.detail,
-                ceiling = self.ceiling,
-                "the device ran short of memory, so the residency ceiling shrinks and the frame target is retried"
-            );
-            match self.exporting {
-                true => self.replan_surface(device, queue, surface)?,
-                false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
-            }
-        };
+        let (mut target, _) = self.targets.take(
+            self.current,
+            device,
+            &self.layouts,
+            &self.present,
+            size,
+            self.demand.temporal,
+        );
         let info = self.render(device, queue, &mut target, frame, shot);
         self.targets.put(target);
-        debug_assert!(
-            self.targets.bytes() <= self.frames.max(1),
-            "the frame charge covers the frame targets the renderer holds: {} > {}",
-            self.targets.bytes(),
-            self.frames
-        );
         info
     }
 
@@ -1645,15 +1230,13 @@ impl Renderer {
         let Self {
             resources,
             transfer,
-            claim,
             residence,
             ..
         } = self;
         let Some(resources) = resources.as_mut() else {
             return;
         };
-        let uploaded = resources.upload(bricks, transfer, claim, residence);
-        self.budget = self.budget.saturating_add(uploaded.grown);
+        let uploaded = resources.upload(bricks, transfer, residence);
         if !uploaded.arrivals.is_empty() || uploaded.flood {
             self.arrivals.clear();
             self.arrivals.extend(uploaded.arrivals.iter().copied());
@@ -2141,11 +1724,106 @@ impl Renderer {
     }
 }
 
-fn unaffordable(bytes: u64) -> String {
-    format!(
-        "the graphics device cannot hold the {:.1} MiB of textures this dataset needs together with the running analyses",
-        bytes as f64 / (1u64 << 20) as f64
-    )
+fn export_budget(
+    total: u64,
+    frame: budget::FrameBudget,
+    surface: u64,
+) -> Result<(u64, u64, u64), String> {
+    if total == 0 {
+        return Err("a renderer needs a positive texture budget".to_string());
+    }
+    let frames = budget::images(frame.size, frame.demand, false).saturating_add(budget::fragments(
+        frame.size,
+        frame.demand,
+        false,
+        crate::fragment::LAYER_MIN,
+    ));
+    let splats = budget::splat_reservation(total, frame.demand);
+    if frames.saturating_add(splats).saturating_add(surface) >= total {
+        return Err(format!(
+            "a {} × {} export needs {:.1} MiB of frame targets, {:.1} MiB of splats and {:.1} MiB of surfaces, above the {:.1} MiB render budget; lower the export resolution",
+            frame.size[0],
+            frame.size[1],
+            frames as f64 / (1u64 << 20) as f64,
+            splats as f64 / (1u64 << 20) as f64,
+            surface as f64 / (1u64 << 20) as f64,
+            total as f64 / (1u64 << 20) as f64
+        ));
+    }
+    Ok((
+        frames,
+        splats,
+        total
+            .saturating_sub(frames)
+            .saturating_sub(splats)
+            .saturating_sub(surface),
+    ))
+}
+
+fn split_budget(
+    total: u64,
+    size: [u32; 2],
+    demand: budget::Demand,
+    slice: bool,
+    slots: u64,
+    surface: u64,
+    least: u64,
+) -> Result<(u64, u64, u64), String> {
+    let base = budget::images(size, demand, slice);
+    let translucent = demand.transparent && !slice;
+    let min_fragment = if translucent {
+        crate::fragment::layered(size, crate::fragment::LAYER_MIN)
+    } else {
+        0
+    };
+    let min_frames = base.saturating_add(min_fragment).saturating_mul(slots);
+    let splats = budget::splat_reservation(total, demand);
+    if min_frames.saturating_add(splats).saturating_add(surface) >= total {
+        return Err(format!(
+            "a {} × {} view needs {:.1} MiB of frame targets, {:.1} MiB of splats and {:.1} MiB of surfaces, above the {:.1} MiB render budget; shorten the window or close running analyses",
+            size[0],
+            size[1],
+            min_frames as f64 / (1u64 << 20) as f64,
+            splats as f64 / (1u64 << 20) as f64,
+            surface as f64 / (1u64 << 20) as f64,
+            total as f64 / (1u64 << 20) as f64
+        ));
+    }
+    let layers = if translucent {
+        let leftover = total
+            .saturating_sub(min_frames)
+            .saturating_sub(splats)
+            .saturating_sub(surface)
+            .saturating_sub(least);
+        crate::fragment::affordable(size, min_fragment.saturating_add(leftover))
+    } else {
+        crate::fragment::LAYER_MIN
+    };
+    let fragments = if translucent {
+        crate::fragment::layered(size, layers)
+    } else {
+        0
+    };
+    let frames = base.saturating_add(fragments).saturating_mul(slots);
+    if frames.saturating_add(splats).saturating_add(surface) >= total {
+        return Err(format!(
+            "a {} × {} view needs {:.1} MiB of frame targets, {:.1} MiB of splats and {:.1} MiB of surfaces, above the {:.1} MiB render budget; shorten the window or close running analyses",
+            size[0],
+            size[1],
+            frames as f64 / (1u64 << 20) as f64,
+            splats as f64 / (1u64 << 20) as f64,
+            surface as f64 / (1u64 << 20) as f64,
+            total as f64 / (1u64 << 20) as f64
+        ));
+    }
+    Ok((
+        frames,
+        layers,
+        total
+            .saturating_sub(frames)
+            .saturating_sub(splats)
+            .saturating_sub(surface),
+    ))
 }
 
 fn same_layout(held: &Pyramid, pyramid: &Pyramid) -> bool {

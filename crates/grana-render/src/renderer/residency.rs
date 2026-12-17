@@ -182,10 +182,6 @@ impl TargetCache {
         self.targets.get(&slot)
     }
 
-    pub(super) fn bytes(&self) -> u64 {
-        self.targets.values().map(FrameTarget::bytes).sum()
-    }
-
     pub(super) fn take(
         &mut self,
         slot: SlotId,
@@ -346,26 +342,6 @@ impl FrameTarget {
             .as_ref()
             .expect("the temporal group is ready")
             .clone()
-    }
-
-    pub(super) fn bytes(&self) -> u64 {
-        let total = self.scene.bytes()
-            + self
-                .temporal
-                .as_ref()
-                .map_or(0, crate::temporal::History::bytes);
-        total
-            + self.oit.as_ref().map_or(0, Oit::bytes)
-            + self
-                .normal
-                .as_ref()
-                .map_or(0, crate::target::NormalTarget::bytes)
-            + self.ao.as_ref().map_or(0, crate::ao::Ao::bytes)
-            + self
-                .surface
-                .as_ref()
-                .map_or(0, crate::surface::Target::bytes)
-            + self.volume.as_ref().map_or(0, crate::target::Volume::bytes)
     }
 
     pub(super) fn resolved(&self) -> &TextureView {

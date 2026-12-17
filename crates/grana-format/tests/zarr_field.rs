@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 
 use grana_format::zarr::Image;
 use grana_volume::VoxelData;
@@ -9,11 +9,6 @@ use zarrs::array::{ArrayBuilder, ArraySubset, FillValue};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::group::GroupBuilder;
 use zarrs::storage::ReadableWritableStorageTraits;
-
-fn ledger() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| grana_store::Budget::shared().set_total(1 << 30));
-}
 
 fn directory(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("grana-zarr-field-{name}-{}", std::process::id()));
@@ -173,7 +168,6 @@ fn write_fixture_transform(root: &Path, transform: Value, coordinates: bool, ram
 
 #[test]
 fn a_displacement_field_warps_the_image_by_one_voxel() {
-    ledger();
     let root = directory("displacements");
     write_fixture(&root, "displacements", "linear", false, false);
     let image = Image::open(&root).expect("the displacement fixture opens");
@@ -191,7 +185,6 @@ fn a_displacement_field_warps_the_image_by_one_voxel() {
 
 #[test]
 fn a_coordinate_field_warps_the_image_by_one_voxel() {
-    ledger();
     let root = directory("coordinates");
     write_fixture(&root, "coordinates", "linear", true, false);
     let image = Image::open(&root).expect("the coordinate fixture opens");
@@ -414,7 +407,6 @@ fn write_direct_member_fixture(root: &Path) {
 
 #[test]
 fn a_field_group_with_its_component_axis_first_warps_the_image() {
-    ledger();
     let root = directory("field06");
     let store: Arc<dyn ReadableWritableStorageTraits> =
         Arc::new(FilesystemStore::new(&root).expect("the fixture store opens"));
@@ -537,7 +529,6 @@ fn a_field_group_with_its_component_axis_first_warps_the_image() {
 
 #[test]
 fn a_scene_member_field_stays_off_its_intrinsic_placement() {
-    ledger();
     let root = directory("member");
     write_member_fixture(&root);
     let member = Image::open_group(&root, "/member").expect("the standalone member opens");
@@ -567,7 +558,6 @@ fn a_scene_member_field_stays_off_its_intrinsic_placement() {
 
 #[test]
 fn a_direct_scene_member_field_is_refused_at_open() {
-    ledger();
     let root = directory("direct-member");
     write_direct_member_fixture(&root);
     let error = match Image::open(&root) {
@@ -582,7 +572,6 @@ fn a_direct_scene_member_field_is_refused_at_open() {
 
 #[test]
 fn a_nearest_field_reads_the_closest_node() {
-    ledger();
     let root = directory("nearest");
     write_fixture(&root, "displacements", "nearest", false, true);
     let image = Image::open(&root).expect("the nearest fixture opens");
@@ -608,7 +597,6 @@ fn a_nearest_field_reads_the_closest_node() {
 
 #[test]
 fn a_cubic_bspline_field_passes_through_its_nodes() {
-    ledger();
     let root = directory("cubic-bspline");
     write_fixture(&root, "displacements", "bspline-cubic", false, true);
     let image = Image::open(&root).expect("the cubic bspline fixture opens");
@@ -626,7 +614,6 @@ fn a_cubic_bspline_field_passes_through_its_nodes() {
 
 #[test]
 fn a_windowed_sinc_field_passes_through_its_nodes() {
-    ledger();
     let root = directory("windowed-sinc");
     write_fixture(&root, "displacements", "windowed-sinc", false, true);
     let image = Image::open(&root).expect("the windowed sinc fixture opens");
@@ -644,7 +631,6 @@ fn a_windowed_sinc_field_passes_through_its_nodes() {
 
 #[test]
 fn an_unknown_field_interpolation_is_refused_at_open() {
-    ledger();
     let root = directory("quintic");
     write_fixture(&root, "displacements", "quintic", false, false);
     assert!(
@@ -655,7 +641,6 @@ fn an_unknown_field_interpolation_is_refused_at_open() {
 
 #[test]
 fn a_bijection_with_its_field_in_the_forward_direction_warps_the_image() {
-    ledger();
     let root = directory("bijection-forward");
     write_fixture_transform(
         &root,
@@ -691,7 +676,6 @@ fn a_bijection_with_its_field_in_the_forward_direction_warps_the_image() {
 
 #[test]
 fn a_bijection_with_its_field_in_the_inverse_direction_pulls_back() {
-    ledger();
     let root = directory("bijection-inverse");
     write_fixture_transform(
         &root,
@@ -732,7 +716,6 @@ fn a_bijection_with_its_field_in_the_inverse_direction_pulls_back() {
 
 #[test]
 fn a_bijection_mapped_into_the_intrinsic_system_pulls_back_by_its_forward_field() {
-    ledger();
     let root = directory("bijection-pullback");
     write_fixture_transform(
         &root,

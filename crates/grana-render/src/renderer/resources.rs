@@ -139,20 +139,7 @@ impl Resources {
             surface: plan.surface(),
             summary: None,
         };
-        assert_eq!(
-            resources.bytes(),
-            plan.dataset(),
-            "the renderer's resources hold exactly the bytes its plan charges"
-        );
         Ok(resources)
-    }
-
-    pub(super) fn bytes(&self) -> u64 {
-        self.atlas.bytes()
-            + self.arena.bytes()
-            + self.occupancy.bytes()
-            + self.shadow.bytes()
-            + self.scene.bytes()
     }
 
     pub(super) fn carry(&mut self, device: &Device, queue: &Queue, old: &Self) {
@@ -300,7 +287,6 @@ impl Resources {
         &mut self,
         bricks: &[(BrickRequest, &PackedBrick)],
         transfer: &mut grana_gpu::Transfer,
-        claim: &mut grana_gpu::Claim,
         residence: &mut Residence,
     ) -> Uploaded {
         let Self {
@@ -317,23 +303,14 @@ impl Resources {
             occupancy,
             ..
         } = self;
-        let before = atlas.bytes();
         let needed = bricks
             .iter()
             .map(|(_, packed)| packed_segments(packed))
             .max()
             .unwrap_or(0);
         if needed > atlas.label_segments() {
-            let _ = atlas.ensure_label_segments(
-                device,
-                atlas_layout,
-                dummy_view,
-                atlas_sampler,
-                needed,
-                claim,
-            );
+            atlas.ensure_label_segments(device, atlas_layout, dummy_view, atlas_sampler, needed);
         }
-        let grown = atlas.bytes().saturating_sub(before);
         let segments_available = atlas.label_segments();
         let content = residence.content();
         let mut generation = residence.generation();
@@ -592,7 +569,6 @@ impl Resources {
             churned: evicted_total,
             arrivals: footprints,
             flood,
-            grown,
         }
     }
 
@@ -717,7 +693,6 @@ pub(super) struct Uploaded {
     pub(super) churned: usize,
     pub(super) arrivals: Vec<Bounds>,
     pub(super) flood: bool,
-    pub(super) grown: u64,
 }
 
 fn packed_segments(packed: &PackedBrick) -> usize {

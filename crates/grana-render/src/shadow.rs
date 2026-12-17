@@ -131,10 +131,6 @@ impl Shadow {
         self.object_key = Some(key);
     }
 
-    pub(crate) fn bytes(&self) -> u64 {
-        bytes()
-    }
-
     pub(crate) fn group(&self) -> &BindGroup {
         &self.read
     }

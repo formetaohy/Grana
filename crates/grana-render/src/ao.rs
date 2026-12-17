@@ -82,7 +82,6 @@ pub(crate) struct Ao {
     pipeline: RenderPipeline,
     filter_pipeline: RenderPipeline,
     uniform: Buffer,
-    bytes: u64,
 }
 
 pub(crate) fn bytes_of(size: [u32; 2]) -> u64 {
@@ -196,12 +195,7 @@ impl Ao {
             pipeline: pipeline.gtao.clone(),
             filter_pipeline: pipeline.filter.clone(),
             uniform,
-            bytes: bytes_of(size),
         }
-    }
-
-    pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
     }
 
     pub(crate) fn group(&self) -> &BindGroup {
