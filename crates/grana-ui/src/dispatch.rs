@@ -146,7 +146,7 @@ impl<A: Clone> Ui<A> {
                 Interaction::Pointer { .. }
             )
         {
-            self.pointer_events(node, Phase::Move);
+            self.pointer_events(node, Phase::Hover);
         }
         if primary.released {
             let released = hit::resolve(&self.hits, release_pointer).map(|hit| hit.node);
@@ -493,11 +493,13 @@ impl<A: Clone> Ui<A> {
                         .input
                         .press_position(Button::Primary)
                         .unwrap_or(self.pointer),
-                    Phase::Move | Phase::Up | Phase::Leave | Phase::Cancel => self.pointer,
+                    Phase::Move | Phase::Hover | Phase::Up | Phase::Leave | Phase::Cancel => {
+                        self.pointer
+                    }
                 };
                 let delta = match phase {
                     Phase::Down | Phase::Cancel => Vec2::ZERO,
-                    Phase::Move | Phase::Up | Phase::Leave => self.input.delta(),
+                    Phase::Move | Phase::Hover | Phase::Up | Phase::Leave => self.input.delta(),
                 };
                 handler(Pointer {
                     position,

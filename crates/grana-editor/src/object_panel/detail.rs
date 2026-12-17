@@ -82,7 +82,7 @@ pub(super) fn curated<'a>(
 ) -> Option<Element<'a, Message>> {
     let set = state.scene.objects.get(id)?;
     let curation = set.curation();
-    if curation.is_empty() && curation.dropped() == 0 {
+    if curation.is_empty() {
         return None;
     }
     let language = ctx.language();
@@ -97,13 +97,8 @@ pub(super) fn curated<'a>(
     } else if edits > 0 {
         parts.push(grana_i18n::object::track_edits(language, edits));
     }
-    let pending = curation.pending();
-    if pending > 0 {
-        parts.push(grana_i18n::object::pending(language, pending));
-    }
-    let dropped = curation.dropped();
-    if dropped > 0 {
-        parts.push(grana_i18n::object::dropped(language, dropped));
+    if parts.is_empty() {
+        return None;
     }
     Some(view::labelled(
         ctx,
@@ -678,7 +673,7 @@ pub(super) fn clear_seeds<'a>(
 pub(super) fn summary<'a>(
     ctx: &mut BuildContext<'_, Message>,
     kind: ObjectKind,
-    current: Option<(usize, usize)>,
+    current: Option<usize>,
     mean: Option<f32>,
     detected: usize,
     frames: u32,
@@ -686,9 +681,9 @@ pub(super) fn summary<'a>(
 ) -> Option<Element<'a, Message>> {
     let language = ctx.language();
     match current {
-        Some((count, level)) => {
+        Some(count) => {
             let noun = count_noun(language, kind);
-            let mut text = grana_i18n::object::summary_count(language, count, noun, level + 1);
+            let mut text = grana_i18n::object::summary_count(language, count, noun);
             if let Some(mean) = mean {
                 let contrast = capitalized(
                     &grana_i18n::measure::term(language, "contrast")

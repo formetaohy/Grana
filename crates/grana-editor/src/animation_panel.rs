@@ -288,14 +288,20 @@ fn keyframe_track<'a>(
             let centre = |fraction: f32| bar.min.x + bar.width() * fraction;
             let t = ((pointer.position.x - bar.min.x) / bar.width().max(1.0)).clamp(0.0, 1.0);
             let time = t * duration;
-            if pointer.phase == grana_ui::Phase::Up
-                && let Some((index, _)) = markers
-                    .iter()
-                    .find(|(_, fraction)| (pointer.position.x - centre(*fraction)).abs() <= 10.0)
-            {
-                return Some(Message::SetPlaybackSelected(Some(*index)));
+            match pointer.phase {
+                grana_ui::Phase::Up => {
+                    if let Some((index, _)) = markers.iter().find(|(_, fraction)| {
+                        (pointer.position.x - centre(*fraction)).abs() <= 10.0
+                    }) {
+                        return Some(Message::SetPlaybackSelected(Some(*index)));
+                    }
+                    Some(Message::SetPlaybackPosition(time))
+                }
+                grana_ui::Phase::Down | grana_ui::Phase::Move => {
+                    Some(Message::SetPlaybackPosition(time))
+                }
+                grana_ui::Phase::Hover | grana_ui::Phase::Leave | grana_ui::Phase::Cancel => None,
             }
-            Some(Message::SetPlaybackPosition(time))
         })
 }
 
@@ -311,13 +317,7 @@ fn keyframe_list<'a>(
     let mut rows = Vec::new();
     for (index, key) in keys.iter().enumerate() {
         let active = selected == Some(index);
-        let text = format!(
-            "{:>6.2}s · F{:>2} · Yaw {:>5.2} · Dist {:>6.1}",
-            key.at,
-            key.time + 1,
-            key.camera.yaw,
-            key.camera.distance
-        );
+        let text = format!("{:>6.2}s · F{:>2}", key.at, key.time + 1);
         let body = grana_ui::canvas(Length::Fixed(420.0), 26.0)
             .view(
                 (active, text),

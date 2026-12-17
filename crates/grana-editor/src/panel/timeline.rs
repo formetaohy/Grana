@@ -202,7 +202,12 @@ fn scrub_track<'a>(
 
 fn seek(bar: Rect, frames: u32, frame: u32) -> impl Fn(Pointer) -> Option<Message> + 'static {
     move |pointer| {
-        if frames <= 1 {
+        if frames <= 1
+            || !matches!(
+                pointer.phase,
+                grana_ui::Phase::Down | grana_ui::Phase::Move | grana_ui::Phase::Up
+            )
+        {
             return None;
         }
         let value = ((pointer.position.x - bar.min.x) / bar.width().max(1.0)).clamp(0.0, 1.0);

@@ -32,9 +32,7 @@ pub(super) fn header_row<'a>(
     let hidden = set.hidden_count();
     let frames = state.scene.frame_count();
     let time = state.scene.time();
-    let current = set
-        .frame_handle(time)
-        .map(|frame| (frame.objects(), frame.level()));
+    let current = set.frame_handle(time).map(|frame| frame.objects());
     let expanded = state.workspace.expanded(id);
     let width = width();
     let language = ctx.language();
@@ -47,7 +45,7 @@ pub(super) fn header_row<'a>(
         Motion::spatial_fast(),
     );
     let subtitle = match current {
-        Some((count, _level)) => {
+        Some(count) => {
             let noun = count_noun(language, kind);
             if frames > 1 {
                 grana_i18n::object::header_frames(language, &channel_name, count, noun, detected)

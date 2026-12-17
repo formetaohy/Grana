@@ -157,6 +157,7 @@ pub(crate) struct Popup {
 pub enum Phase {
     Down,
     Move,
+    Hover,
     Up,
     Leave,
     Cancel,

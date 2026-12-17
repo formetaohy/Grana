@@ -834,7 +834,7 @@ fn update_preview(
 ) {
     match event.phase {
         Phase::Down => workspace.preview = None,
-        Phase::Move if workspace.drag.origin.is_none() => {
+        Phase::Hover if workspace.drag.origin.is_none() => {
             let next = measure.set().and_then(|set| {
                 probe_row(plot, table, measure, event)
                     .map(|row| (set, table.observation(row as usize)))
@@ -946,6 +946,7 @@ fn histogram_apply(
                 workspace.drag.moved = true;
             }
         }
+        Phase::Hover => {}
         Phase::Up => {
             let Some(origin) = workspace.drag.origin else {
                 return;
@@ -1006,6 +1007,7 @@ fn category_apply(
                 workspace.drag.moved = true;
             }
         }
+        Phase::Hover => {}
         Phase::Up => {
             let Some(origin) = workspace.drag.origin else {
                 return;
@@ -1083,6 +1085,7 @@ fn scatter_apply(
                 push_vertex(&mut workspace.drag.vertices, position);
             }
         }
+        Phase::Hover => {}
         Phase::Up => {
             let Some(origin) = workspace.drag.origin else {
                 return;
@@ -1201,6 +1204,7 @@ fn distribution_apply(
                 workspace.drag.moved = true;
             }
         }
+        Phase::Hover => {}
         Phase::Up => {
             let Some(origin) = workspace.drag.origin else {
                 return;
@@ -1270,6 +1274,7 @@ fn trend_apply(
                 workspace.drag.moved = true;
             }
         }
+        Phase::Hover => {}
         Phase::Up => {
             let Some(origin) = workspace.drag.origin else {
                 return;

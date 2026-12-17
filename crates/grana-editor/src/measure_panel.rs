@@ -1273,13 +1273,13 @@ fn table<'a>(
                             )
                             .key(Key::index("measure.row", row))
                             .on_pointer(move |pointer| match pointer.phase {
-                                grana_ui::Phase::Up if pointer.rect.contains(pointer.position) => {
-                                    Some(Message::Locate(row))
-                                }
-                                grana_ui::Phase::Move
+                                grana_ui::Phase::Hover
                                     if pointer.rect.contains(pointer.position) =>
                                 {
                                     Some(Message::Preview(Some((set, observation))))
+                                }
+                                grana_ui::Phase::Up if pointer.rect.contains(pointer.position) => {
+                                    Some(Message::Locate(row))
                                 }
                                 grana_ui::Phase::Leave => Some(Message::Preview(None)),
                                 _ => None,

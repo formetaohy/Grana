@@ -1,10 +1,7 @@
 use glam::Vec2;
 use grana_chart::{Decor, DistributionStyle, Style};
 use grana_i18n::Language;
-use grana_measure::{
-    COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocPair, ColocPrecision, ColocSettings,
-    ColocStatistics, ColocThresholds,
-};
+use grana_measure::{ColocPair, ColocPrecision, ColocStatistics, ColocThresholds};
 use grana_scene::{Job, ObjectSetId, Progress};
 use grana_session::Command;
 use grana_ui::{Align, BuildContext, Element, Icon, Key, Length, Level, Rect, Role, TextStyle};
@@ -33,7 +30,7 @@ pub(crate) fn view<'a>(
         view::empty_state(ctx, Icon::Grid, grana_i18n::coloc::no_coloc_title(language))
     } else {
         let thresholds = thresholds(ctx, state);
-        let side = diagnostics(ctx, state);
+        let statistics = statistics(ctx, state);
         let scatter = scatter(ctx, state);
         let first = grana_ui::column()
             .width(Length::Fixed(340.0))
@@ -42,7 +39,7 @@ pub(crate) fn view<'a>(
         let second = grana_ui::column()
             .width(Length::Fixed(380.0))
             .gap(8.0)
-            .children(side);
+            .children(statistics);
         let third = grana_ui::column()
             .width(Length::Fill)
             .gap(8.0)
@@ -299,7 +296,7 @@ fn thresholds<'a>(
     view::card(ctx, 7.0, children)
 }
 
-fn diagnostics<'a>(
+fn statistics<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {
@@ -460,10 +457,6 @@ fn method<'a>(
     let language = ctx.language();
     let result = state.scene.coloc.result()?;
     let settings = state.scene.coloc.settings();
-    let cost = result.cost();
-    let level = result.level();
-    let stride = result.stride();
-    let frames = result.series().frames().len();
     let mask = result
         .mask()
         .and_then(ObjectSetId::from_raw)
@@ -472,19 +465,6 @@ fn method<'a>(
             || grana_i18n::common::whole_volume(language).to_string(),
             |set| set.name().to_string(),
         );
-    let permutations = settings.permutations() as f32;
-    let block = settings.block() as f32;
-    let max_permutations = COLOC_PERMUTATIONS_MAX as f32;
-    let max_block = COLOC_BLOCK_MAX as f32;
-    let theme = *ctx.theme();
-    let sample = grana_i18n::coloc::sampling_detail(
-        language,
-        100.0 * result.coverage(),
-        cost.voxels(),
-        frames,
-        cost.blocks(),
-        stride,
-    );
     let precision = settings.precision();
     let labels = ColocPrecision::ALL.map(|value| precision_label(language, value));
     let precision_row = view::segmented(
@@ -499,52 +479,14 @@ fn method<'a>(
             _ => Message::Noop,
         },
     );
-    let permutations_value = grana_ui::widget::drag_value(&theme, permutations, 0)
-        .named("coloc.permutations")
-        .on_drag_value(0.5, move |value| {
-            let next = value.round().clamp(1.0, max_permutations) as u32;
-            if next != settings.permutations() {
-                Message::Command(Command::SetColocSettings(ColocSettings::new(
-                    next,
-                    settings.block(),
-                )))
-            } else {
-                Message::Noop
-            }
-        });
-    let block_value = grana_ui::widget::drag_value(&theme, block, 0)
-        .named("coloc.block")
-        .on_drag_value(0.1, move |value| {
-            let next = value.round().clamp(1.0, max_block) as u32;
-            if next != settings.block() {
-                Message::Command(Command::SetColocSettings(ColocSettings::new(
-                    settings.permutations(),
-                    next,
-                )))
-            } else {
-                Message::Noop
-            }
-        });
-    let shuffles = grana_ui::row().gap(8.0).align(Align::Center).children([
-        permutations_value,
-        field_label(ctx, "PSF"),
-        block_value,
-    ]);
-    let detail = format!("L{level} · s{stride} · {mask}");
     let title = view::card_title(
         ctx,
         Icon::Sparkles,
         grana_i18n::coloc::method(language),
-        Some(&detail),
+        Some(&mask),
     );
-    let sampling = view::labelled(ctx, grana_i18n::coloc::sampling(language), &sample);
-    let shuffles = view::form_row(ctx, grana_i18n::coloc::shuffles(language), shuffles);
     let precision = view::form_row(ctx, grana_i18n::coloc::precision(language), precision_row);
-    Some(view::card(
-        ctx,
-        4.0,
-        vec![title, sampling, precision, shuffles],
-    ))
+    Some(view::card(ctx, 4.0, vec![title, precision]))
 }
 
 fn precision_label(language: Language, precision: ColocPrecision) -> &'static str {

@@ -42,11 +42,7 @@ fn grid_card<'a>(
     let plate = view.plate;
     let fields = plate.len();
     let wells = plate.wells().len();
-    let previews = if view.previews == 0 || view.previews == fields {
-        grana_i18n::plate::summary(language, fields)
-    } else {
-        grana_i18n::plate::summary_previews(language, fields, view.previews)
-    };
+    let previews = grana_i18n::plate::summary(language, fields);
     let title = view::card_title(
         ctx,
         Icon::Grid,

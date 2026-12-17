@@ -126,13 +126,11 @@ messages! {
     removed(count: usize) => "{count} removed" / "{count} 移除";
     track_edit(count: usize) => "{count} edit" / "{count} 编辑";
     track_edits(count: usize) => "{count} edits" / "{count} 编辑";
-    pending(count: usize) => "{count} pending" / "{count} 待处理";
-    dropped(count: usize) => "{count} dropped" / "{count} 丢弃";
     detect_root(root: &str) => "Detect {root}" / "检测 {root}";
     from_source(name: &str) => "From {name}" / "来自 {name}";
     active_seeds_detail(count: usize, name: &str) => "{count} · {name}" / "{count} · {name}";
     placed(count: usize) => "{count}" / "{count}";
-    summary_count(count: usize, noun: &str, level: usize) => "{count} {noun} · L{level}" / "{count} 个{noun} · L{level}";
+    summary_count(count: usize, noun: &str) => "{count} {noun}" / "{count} 个{noun}";
     summary_contrast(term: &str, mean: f32) => " · {term} {mean:.2}" / " · {term} {mean:.2}";
     no_objects_frame(time: u32, frames: u32) => "0 · F{time}/{frames}" / "0 · F{time}/{frames}";
     child_inside(name: &str, count: usize) => "{name} · {count}" / "{name} · {count}";

@@ -340,9 +340,7 @@ fn object<'a>(
     let frames = state.scene.frame_count();
     let time = state.scene.time();
     let detected = set.detected();
-    let current = set
-        .frame_handle(time)
-        .map(|frame| (frame.objects(), frame.level()));
+    let current = set.frame_handle(time).map(|frame| frame.objects());
     let mean = set
         .spot_frame(time)
         .ok()
