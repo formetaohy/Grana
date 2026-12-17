@@ -204,9 +204,11 @@ impl Protocol {
                             .iter()
                             .map(|channel| operand(channel))
                             .collect::<Result<Vec<usize>, ProtocolError>>()?;
+                        let frames = scene.frame_count();
                         let strokes = classifier
                             .strokes
                             .iter()
+                            .filter(|stroke| stroke.frame < frames)
                             .map(|stroke| {
                                 grana_scene::PixelStroke::new(
                                     stroke.frame,

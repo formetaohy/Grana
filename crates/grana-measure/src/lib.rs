@@ -7,6 +7,7 @@ mod correlation;
 pub mod csv;
 mod filter;
 mod format;
+mod formula;
 mod frame;
 mod grouping;
 mod lasso;
@@ -42,6 +43,7 @@ pub use column::{
 };
 pub use filter::{Filter, FilterRule};
 pub use format::{count, number, optional, scientific, significant, with_unit};
+pub use formula::{Formula, FormulaError};
 pub use frame::{Frame, FrameSource, Kind};
 pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
 pub use lasso::Lasso;

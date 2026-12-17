@@ -40,6 +40,17 @@ pub(super) fn label_metrics(
         }
     }
     options.extend(
+        set.formula_columns()
+            .iter()
+            .enumerate()
+            .map(|(index, formula)| {
+                (
+                    Some(ObjectColor::Formula(index as u32)),
+                    grana_i18n::measure::column(language, formula.label()),
+                )
+            }),
+    );
+    options.extend(
         child_metrics(language, scene, set, &channels)
             .into_iter()
             .map(|(metric, label)| (Some(metric), label)),

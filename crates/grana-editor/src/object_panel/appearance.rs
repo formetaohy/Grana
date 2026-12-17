@@ -192,6 +192,17 @@ pub(super) fn appearance<'a>(
                     )
                 }),
         );
+        metrics.extend(
+            set.formula_columns()
+                .iter()
+                .enumerate()
+                .map(|(index, formula)| {
+                    (
+                        ObjectColor::Formula(index as u32),
+                        grana_i18n::measure::column(language, formula.label()),
+                    )
+                }),
+        );
         for relation in set.relations() {
             let target = state.scene.objects.get(relation.target()).map_or_else(
                 || grana_i18n::object::target(language).to_string(),

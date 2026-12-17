@@ -1655,6 +1655,9 @@ fn default_visibility(table: &Table) -> Vec<bool> {
         .iter()
         .enumerate()
         .map(|(index, column)| {
+            if column.is_prominent() {
+                return true;
+            }
             if index < identity {
                 return !matches!(
                     column.key(),

@@ -1702,6 +1702,42 @@ impl Scene {
             ));
         }
         let categorical = metric.categorical();
+        if let ObjectColor::Formula(index) = metric {
+            let Some((table, column)) = self.formula_column(set, index)? else {
+                return Ok(None);
+            };
+            let Some(frame) = set.frame_handle(self.time) else {
+                return Ok(None);
+            };
+            let data = table.materialize(column);
+            let mut values = vec![f32::NAN; frame.objects()];
+            for row in 0..table.rows() {
+                let observation = table.observation(row);
+                if observation.time() != Some(self.time) {
+                    continue;
+                }
+                let Some(id) = observation.object() else {
+                    continue;
+                };
+                let Some(object) = frame.index_of(id) else {
+                    continue;
+                };
+                values[object] = data[row].present().map_or(f32::NAN, |value| value as f32);
+            }
+            let extent = table
+                .extent(column)
+                .map(|(low, high)| (low as f32, high as f32));
+            let coloring = set.object_coloring();
+            return Ok(Some(
+                values
+                    .into_iter()
+                    .map(|value| match (value.is_finite(), extent) {
+                        (true, Some(extent)) => coloring.color(extent, value),
+                        _ => set.color(),
+                    })
+                    .collect(),
+            ));
+        }
         let categories: Option<Vec<String>> = match metric {
             ObjectColor::External(index) => set
                 .external_columns()
@@ -1757,6 +1793,14 @@ impl Scene {
     }
 
     pub fn object_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
+        if let Some(ObjectColor::Formula(index)) = set.object_coloring().metric() {
+            let Some((table, column)) = self.formula_column(set, index)? else {
+                return Ok(None);
+            };
+            return Ok(table
+                .extent(column)
+                .map(|(low, high)| (low as f32, high as f32)));
+        }
         self.objects.object_extent(set.id())
     }
 
@@ -1767,7 +1811,55 @@ impl Scene {
         let Some(metric) = set.label_metric() else {
             return Ok(None);
         };
+        if let ObjectColor::Formula(index) = metric {
+            return Ok(self.formula_values(set, index, self.time)?.map(Arc::new));
+        }
         self.objects.metric_values(set.id(), metric, self.time)
+    }
+
+    fn formula_column(
+        &self,
+        set: &ObjectSet,
+        index: u32,
+    ) -> Result<Option<(Table, usize)>, grana_i18n::Fault> {
+        let Some(formula) = set.formula_columns().get(index as usize) else {
+            return Ok(None);
+        };
+        let table = self.table(set.id(), Group::Object, Aggregate::MEAN)?;
+        let Some(column) = table.column(formula.key()) else {
+            return Ok(None);
+        };
+        Ok(Some((table, column)))
+    }
+
+    fn formula_values(
+        &self,
+        set: &ObjectSet,
+        index: u32,
+        time: u32,
+    ) -> Result<Option<Vec<f32>>, grana_i18n::Fault> {
+        let Some((table, column)) = self.formula_column(set, index)? else {
+            return Ok(None);
+        };
+        let Some(frame) = set.frame_handle(time) else {
+            return Ok(None);
+        };
+        let data = table.materialize(column);
+        let mut values = vec![f32::NAN; frame.objects()];
+        for row in 0..table.rows() {
+            let observation = table.observation(row);
+            if observation.time() != Some(time) {
+                continue;
+            }
+            let Some(id) = observation.object() else {
+                continue;
+            };
+            let Some(object) = frame.index_of(id) else {
+                continue;
+            };
+            values[object] = data[row].present().map_or(f32::NAN, |value| value as f32);
+        }
+        Ok(Some(values))
     }
 
     pub fn child_sets(&self, id: ObjectSetId) -> Vec<ObjectSetId> {
@@ -2401,6 +2493,58 @@ impl Scene {
 
     pub fn install_classifier(&mut self, id: ObjectSetId, classifier: Classifier) -> bool {
         self.objects.set_classifier(id, Some(classifier))
+    }
+
+    pub fn set_formula_columns(
+        &mut self,
+        id: ObjectSetId,
+        columns: Vec<crate::FormulaColumn>,
+    ) -> Result<bool, grana_i18n::Fault> {
+        let Some(set) = self.objects.get(id) else {
+            return Err(grana_i18n::Fault::SetLeft);
+        };
+        let names = self
+            .dataset
+            .channels()
+            .iter()
+            .map(|channel| channel.name().to_string())
+            .collect::<Vec<_>>();
+        let keys = grana_measure::channel_keys(&names);
+        let mut reserved = set
+            .measurements()
+            .into_iter()
+            .map(|measurement| measurement.key(&keys))
+            .collect::<Vec<_>>();
+        for fixed in [
+            "frame",
+            "time_s",
+            "object",
+            "track",
+            "objects",
+            "molecule",
+            "localizations",
+            "first_frame",
+            "last_frame",
+            "classifier_score",
+            "neighbour_um",
+        ] {
+            reserved.push(fixed.to_string());
+        }
+        for column in set.external_columns() {
+            reserved.push(column.key().to_string());
+        }
+        for (index, column) in columns.iter().enumerate() {
+            if columns[..index]
+                .iter()
+                .any(|other| other.key() == column.key())
+                || reserved.iter().any(|key| key == column.key())
+            {
+                return Err(grana_i18n::Fault::FormulaDuplicate {
+                    key: column.key().to_string(),
+                });
+            }
+        }
+        Ok(self.objects.set_formulas(id, columns))
     }
 
     pub fn set_grouping(&mut self, id: ObjectSetId, grouping: Grouping) -> bool {

@@ -488,6 +488,18 @@ impl SceneState {
 
     fn set_metrics(&self, set: &SetState) -> Result<(), SceneFault> {
         let channels = self.channels().len();
+        for (index, formula) in set.formulas().iter().enumerate() {
+            if set
+                .external()
+                .iter()
+                .any(|column| column.key() == formula.key())
+                || set.formulas()[..index]
+                    .iter()
+                    .any(|other| other.key() == formula.key())
+            {
+                return Err(fault("an object set carries two columns with the same key"));
+            }
+        }
         if let Some(classifier) = set.classifier().as_ref() {
             if classifier.features.is_empty()
                 || classifier.mean.len() != classifier.features.len()
@@ -765,6 +777,7 @@ fn color_applies(sets: &[SetState], set: &SetState, channels: usize, metric: Obj
             .external()
             .get(index as usize)
             .is_some_and(crate::ExternalColumn::is_categorical),
+        ObjectColor::Formula(index) => set.formulas().get(index as usize).is_some(),
         ObjectColor::Child { target, field } => {
             let Some(child) = sets.iter().find(|candidate| candidate.id() == target.raw()) else {
                 return false;

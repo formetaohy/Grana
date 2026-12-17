@@ -265,6 +265,7 @@ pub struct Column {
     decimals: u8,
     completeness: Completeness,
     categories: Option<Arc<[String]>>,
+    prominent: bool,
 }
 
 impl Column {
@@ -277,7 +278,17 @@ impl Column {
             decimals,
             completeness: Completeness::Always,
             categories: None,
+            prominent: false,
         }
+    }
+
+    pub fn prominent(mut self) -> Self {
+        self.prominent = true;
+        self
+    }
+
+    pub fn is_prominent(&self) -> bool {
+        self.prominent
     }
 
     pub fn categorical(
@@ -296,6 +307,7 @@ impl Column {
             decimals: 0,
             completeness: Completeness::Always,
             categories: Some(categories.into()),
+            prominent: false,
         }
     }
 

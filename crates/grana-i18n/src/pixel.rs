@@ -15,6 +15,8 @@ labels! {
     train => "Train" / "训练";
     retrain => "Retrain" / "重新训练";
     clear_strokes => "Clear Strokes" / "清除笔画";
+    export => "Export Preset" / "导出预设";
+    import => "Import Preset" / "导入预设";
     operator => "Pixel Classifier" / "像素分类器";
     invalid => "This channel cannot be annotated" / "此通道无法标注";
 }

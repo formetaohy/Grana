@@ -978,6 +978,20 @@ impl Decode for SetState {
             }
             held
         };
+        let formulas = {
+            let count = reader.count(1)?;
+            let mut held = Vec::with_capacity(reserve(count));
+            for _ in 0..count {
+                let label = reader.string()?;
+                let key = reader.string()?;
+                let expression = reader.string()?;
+                held.push(
+                    grana_scene::FormulaColumn::new(label, key, &expression)
+                        .map_err(|_| FAULT_VALUE)?,
+                );
+            }
+            held
+        };
         let state = Self::new(SetStateParts {
             id,
             key,
@@ -998,6 +1012,7 @@ impl Decode for SetState {
             track_color,
             classifier,
             external,
+            formulas,
             grouping,
             object_coloc,
             label_export,
@@ -1197,15 +1212,13 @@ fn validate_visibility(
         Visibility::All => true,
         Visibility::Objects(ids) => {
             let wanted: HashSet<ObjectId> = ids.as_slice().iter().copied().collect();
-            slots.iter().flatten().all(|frame| {
-                frame
-                    .ids()
-                    .as_slice()
-                    .iter()
-                    .filter(|id| wanted.contains(id))
-                    .count()
-                    == wanted.len()
-            })
+            let mut present = HashSet::new();
+            for frame in slots.iter().flatten() {
+                for id in frame.ids().as_slice() {
+                    present.insert(*id);
+                }
+            }
+            wanted.iter().all(|id| present.contains(id))
         }
         Visibility::Tracks(ids) => {
             tracks.is_some_and(|tracks| ids.as_slice().iter().all(|id| tracks.contains(*id)))
@@ -2157,6 +2170,7 @@ impl Decode for ObjectColor {
             }
             5 => Ok(Self::Identity),
             6 => Ok(Self::External(reader.u32()?)),
+            7 => Ok(Self::Formula(reader.u32()?)),
             _ => Err(FAULT_SHAPE),
         }
     }

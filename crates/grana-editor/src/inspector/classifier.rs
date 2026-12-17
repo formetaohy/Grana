@@ -134,6 +134,29 @@ pub(super) fn pixel_classifier_fields<'a>(
             .named(&format!("pixel.{channel}.train"))
             .press(Message::Command(Command::TrainPixelClassifier { channel })),
     );
+    let inner = ctx.theme().metrics.corner_xs();
+    let gap = ctx.theme().metrics.group_gap();
+    let transfer = [
+        view::button_shaped(
+            ctx,
+            grana_i18n::pixel::import(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+            Corners::group_horizontal(0, 2, Corners::CAPSULE, inner, false),
+        )
+        .named(&format!("pixel.{channel}.import"))
+        .press(Message::Command(Command::ImportPixelClassifier { channel })),
+        view::button_shaped(
+            ctx,
+            grana_i18n::pixel::export(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+            Corners::group_horizontal(1, 2, Corners::CAPSULE, inner, false),
+        )
+        .named(&format!("pixel.{channel}.export"))
+        .press(Message::Command(Command::ExportPixelClassifier { channel })),
+    ];
+    children.push(grana_ui::row().gap(gap).children(transfer));
     if !classifier.strokes().is_empty() {
         children.push(
             view::button_with(

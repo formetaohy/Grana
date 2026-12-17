@@ -630,6 +630,24 @@ pub enum Fault {
         points: usize,
     },
     PixelStrokeFinite,
+    PixelPreset {
+        detail: String,
+    },
+    PixelChannelMissing {
+        name: String,
+    },
+    FormulaExpression {
+        detail: String,
+    },
+    FormulaKey {
+        key: String,
+    },
+    FormulaDuplicate {
+        key: String,
+    },
+    FormulaMissing {
+        key: String,
+    },
     RescaleClassifier,
     PointSamplerChannels {
         measured: usize,
@@ -2370,6 +2388,30 @@ impl Fault {
             Self::PixelStrokeFinite => match english {
                 true => "a pixel stroke paints finite points".to_string(),
                 false => "像素笔画绘制的点必须有限".to_string(),
+            },
+            Self::PixelPreset { detail } => match english {
+                true => format!("the pixel classifier preset is malformed: {detail}"),
+                false => format!("像素分类器预设无效：{detail}"),
+            },
+            Self::PixelChannelMissing { name } => match english {
+                true => format!("the pixel classifier preset names the missing channel {name}"),
+                false => format!("像素分类器预设引用了缺失的通道 {name}"),
+            },
+            Self::FormulaExpression { detail } => match english {
+                true => format!("the formula column is invalid: {detail}"),
+                false => format!("公式列无效：{detail}"),
+            },
+            Self::FormulaKey { key } => match english {
+                true => format!("a formula column uses the invalid key {key}"),
+                false => format!("公式列使用了无效的列标识 {key}"),
+            },
+            Self::FormulaDuplicate { key } => match english {
+                true => format!("the formula column {key} repeats a column of its object set"),
+                false => format!("公式列 {key} 与对象集中的列重名"),
+            },
+            Self::FormulaMissing { key } => match english {
+                true => format!("the formula reads the missing column {key}"),
+                false => format!("公式读取了缺失的列 {key}"),
             },
             Self::PointSamplerChannels { measured, channels } => match english {
                 true => format!(

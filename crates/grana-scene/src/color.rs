@@ -27,6 +27,7 @@ pub enum ObjectColor {
     },
     Score,
     External(u32),
+    Formula(u32),
 }
 
 impl ObjectColor {
@@ -36,7 +37,7 @@ impl ObjectColor {
             Self::Measurement(measurement) => measurement.unit(),
             Self::Relation { field, .. } => field.unit(),
             Self::Child { field, .. } => field.unit(),
-            Self::Coloc { .. } | Self::Score | Self::External(_) => Unit::Count,
+            Self::Coloc { .. } | Self::Score | Self::External(_) | Self::Formula(_) => Unit::Count,
         }
     }
 
@@ -56,6 +57,7 @@ impl ObjectColor {
             Self::Coloc { .. } => 3,
             Self::Score => 3,
             Self::External(_) => 0,
+            Self::Formula(_) => 3,
         }
     }
 
@@ -66,7 +68,8 @@ impl ObjectColor {
             | Self::Child { .. }
             | Self::Coloc { .. }
             | Self::Score
-            | Self::External(_) => None,
+            | Self::External(_)
+            | Self::Formula(_) => None,
             Self::Relation { target, shift, .. } => Some((target, shift)),
         }
     }
@@ -98,6 +101,9 @@ impl ObjectColor {
             Self::External(_) => {
                 panic!("an external column color is read from the external columns of its set")
             }
+            Self::Formula(_) => {
+                panic!("a formula color is read from the measurement table of its set")
+            }
         }
     }
 
@@ -107,7 +113,10 @@ impl ObjectColor {
         relation: Option<&RelationFrame>,
         step: f32,
     ) -> Option<Extent> {
-        if matches!(self, Self::Score | Self::Coloc { .. } | Self::External(_)) {
+        if matches!(
+            self,
+            Self::Score | Self::Coloc { .. } | Self::External(_) | Self::Formula(_)
+        ) {
             return None;
         }
         let objects = frame.objects();

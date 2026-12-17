@@ -174,6 +174,7 @@ pub struct ObjectSet {
     track_coloring: Coloring<TrackColor>,
     classifier: Option<Classifier>,
     external: Vec<crate::ExternalColumn>,
+    formulas: Vec<crate::FormulaColumn>,
     grouping: Grouping,
     object_coloc: Option<Arc<ObjectColoc>>,
     label_export: Option<LabelExport>,
@@ -235,6 +236,7 @@ impl ObjectSet {
             track_coloring: Coloring::new(),
             classifier: None,
             external: Vec::new(),
+            formulas: Vec::new(),
             grouping: Grouping::default(),
             object_coloc: None,
             label_export: None,
@@ -459,6 +461,10 @@ impl ObjectSet {
 
     pub fn external_columns(&self) -> &[crate::ExternalColumn] {
         &self.external
+    }
+
+    pub fn formula_columns(&self) -> &[crate::FormulaColumn] {
+        &self.formulas
     }
 
     pub fn grouping(&self) -> &Grouping {
@@ -706,6 +712,52 @@ impl ObjectSet {
         {
             self.grouping = Grouping::default();
         }
+        self.revision = stamp;
+        self.document = Revision::mint();
+        true
+    }
+
+    pub(crate) fn set_formulas(
+        &mut self,
+        formulas: Vec<crate::FormulaColumn>,
+        stamp: Revision,
+    ) -> bool {
+        if self.formulas == formulas {
+            return false;
+        }
+        let remap = |metric: ObjectColor| -> Option<ObjectColor> {
+            let ObjectColor::Formula(index) = metric else {
+                return Some(metric);
+            };
+            let key = self.formulas.get(index as usize)?.key();
+            formulas
+                .iter()
+                .position(|formula| formula.key() == key)
+                .map(|slot| ObjectColor::Formula(slot as u32))
+        };
+        if let Some(metric) = self.object_coloring.metric()
+            && let Some(next) = remap(metric)
+            && next != metric
+        {
+            let mut coloring = self.object_coloring.clone();
+            coloring.set_metric(Some(next));
+            self.object_coloring = coloring;
+        } else if let Some(metric) = self.object_coloring.metric()
+            && remap(metric).is_none()
+        {
+            self.object_coloring.set_metric(None);
+        }
+        if let Some(metric) = self.label
+            && let Some(next) = remap(metric)
+            && next != metric
+        {
+            self.label = Some(next);
+        } else if let Some(metric) = self.label
+            && remap(metric).is_none()
+        {
+            self.label = None;
+        }
+        self.formulas = formulas;
         self.revision = stamp;
         self.document = Revision::mint();
         true
@@ -1445,6 +1497,7 @@ impl ObjectSet {
             track_color: self.track_coloring.state(),
             classifier: self.classifier.as_ref().map(Classifier::state),
             external: self.external.clone(),
+            formulas: self.formulas.clone(),
             grouping: self.grouping.clone(),
             object_coloc: self.object_coloc.clone(),
             label_export: self.label_export.clone(),
@@ -1507,6 +1560,7 @@ impl ObjectSet {
             track_color,
             classifier,
             external,
+            formulas,
             grouping,
             object_coloc,
             label_export,
@@ -1564,6 +1618,7 @@ impl ObjectSet {
                 .transpose()
                 .expect("a restored classifier keeps its coefficients"),
             external,
+            formulas,
             grouping,
             object_coloc: None,
             label_export,
@@ -2459,6 +2514,7 @@ impl ObjectSet {
             track_coloring: Coloring::new(),
             classifier: None,
             external: Vec::new(),
+            formulas: Vec::new(),
             grouping: Grouping::default(),
             object_coloc: None,
             label_export: None,
@@ -2541,6 +2597,7 @@ impl ObjectSet {
             track_coloring: self.track_coloring.clone(),
             classifier: self.classifier.clone(),
             external: self.external.clone(),
+            formulas: self.formulas.clone(),
             grouping: self.grouping.clone(),
             object_coloc: None,
             label_export: None,
@@ -2752,6 +2809,7 @@ impl ObjectSet {
             track_coloring,
             classifier: self.classifier.clone(),
             external,
+            formulas: self.formulas.clone(),
             grouping: self.grouping.clone(),
             object_coloc: None,
             label_export: None,

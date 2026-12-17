@@ -53,6 +53,10 @@ fn write_array(store: &Store, path: &str, shape: &[u64], values: &[u8]) {
 }
 
 pub(crate) fn zarr(name: &str) -> PathBuf {
+    zarr_frames(name, 2)
+}
+
+pub(crate) fn zarr_frames(name: &str, frames: usize) -> PathBuf {
     let (_, path) = root("fixture", name, "image.ome.zarr");
     std::fs::create_dir_all(&path).expect("the fixture directory is created");
     let store: Store = Arc::new(FilesystemStore::new(&path).expect("the fixture store opens"));
@@ -85,14 +89,14 @@ pub(crate) fn zarr(name: &str) -> PathBuf {
             },
         }),
     );
-    let (frames, channels, depth, height, width) = (2usize, 2usize, 8usize, 32usize, 32usize);
+    let (channels, depth, height, width) = (2usize, 8usize, 32usize, 32usize);
     let mut values = vec![0u8; frames * channels * depth * height * width];
     let blobs = [
         ([3.0f32, 10.0, 11.0], [3.0f32, 20.0, 18.0]),
         ([4.0f32, 11.0, 12.0], [4.0f32, 21.0, 19.0]),
     ];
     let channel_offsets = [0.0f32, 0.5];
-    for (frame, frame_blobs) in blobs.iter().enumerate() {
+    for (frame, frame_blobs) in blobs.iter().take(frames).enumerate() {
         for (channel, offset) in channel_offsets.iter().enumerate() {
             for centre in [frame_blobs.0, frame_blobs.1] {
                 let centre = [centre[0], centre[1] + offset, centre[2]];

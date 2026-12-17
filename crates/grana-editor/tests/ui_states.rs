@@ -79,7 +79,15 @@ fn every_export_tab_and_panel_builds_without_retained_key_collisions() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
+    let set = fixture
+        .scene
+        .objects
+        .iter()
+        .next()
+        .expect("the fixture scene holds an object set")
+        .id();
+    fixture.measure.select(set, &fixture.scene);
     let surface = SurfaceSize::new(SIZE, 1.0).expect("the test surface has a positive size");
     let mut ui = Ui::<Message>::new(
         &headless.device,
@@ -139,4 +147,15 @@ fn every_export_tab_and_panel_builds_without_retained_key_collisions() {
         workspace.panel = Some(panel);
         frame(&mut ui, Vec::new(), &mut workspace);
     }
+    frame(&mut ui, vec![Message::BeginFormula], &mut workspace);
+    frame(
+        &mut ui,
+        vec![
+            Message::SetFormulaName("work".to_string()),
+            Message::SetFormulaKey("work_time".to_string()),
+            Message::SetFormulaExpression("time_s + frame".to_string()),
+        ],
+        &mut workspace,
+    );
+    frame(&mut ui, vec![Message::ApplyFormula], &mut workspace);
 }

@@ -221,6 +221,23 @@ impl Protocol {
                     )));
                 }
             }
+            for (index, formula) in set.formulas.iter().enumerate() {
+                formula.checked(&set.name)?;
+                if set
+                    .external
+                    .iter()
+                    .any(|other| other.key() == formula.key())
+                    || set.formulas[..index]
+                        .iter()
+                        .any(|other| other.key() == formula.key())
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} carries the column {} twice",
+                        set.name,
+                        formula.key()
+                    )));
+                }
+            }
             if let Some(grouping) = &set.grouping {
                 grouping.checked(&set.name)?;
                 if let GroupSpec::Category { column } = grouping

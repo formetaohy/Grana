@@ -9,6 +9,7 @@ mod execute;
 mod export;
 mod feed;
 mod field;
+mod formula;
 mod import;
 mod input;
 mod intensity;

@@ -389,6 +389,7 @@ pub struct SetState {
     track_color: ColorState<TrackColor>,
     classifier: Option<grana_measure::ClassifierState>,
     external: Vec<crate::ExternalColumn>,
+    formulas: Vec<crate::FormulaColumn>,
     grouping: Grouping,
     object_coloc: Option<Arc<ObjectColoc>>,
     label_export: Option<LabelExport>,
@@ -425,6 +426,7 @@ pub struct SetStateParts {
     pub track_color: ColorState<TrackColor>,
     pub classifier: Option<grana_measure::ClassifierState>,
     pub external: Vec<crate::ExternalColumn>,
+    pub formulas: Vec<crate::FormulaColumn>,
     pub grouping: Grouping,
     pub object_coloc: Option<Arc<ObjectColoc>>,
     pub label_export: Option<LabelExport>,
@@ -462,6 +464,7 @@ impl SetState {
             track_color,
             classifier,
             external,
+            formulas,
             grouping,
             object_coloc,
             label_export,
@@ -496,6 +499,7 @@ impl SetState {
             track_color,
             classifier,
             external,
+            formulas,
             grouping,
             object_coloc,
             label_export,
@@ -588,6 +592,10 @@ impl SetState {
         &self.external
     }
 
+    pub fn formulas(&self) -> &[crate::FormulaColumn] {
+        &self.formulas
+    }
+
     pub fn grouping(&self) -> &Grouping {
         &self.grouping
     }
@@ -661,6 +669,7 @@ impl SetState {
             track_color: self.track_color,
             classifier: self.classifier,
             external: self.external,
+            formulas: self.formulas,
             grouping: self.grouping,
             object_coloc: self.object_coloc,
             label_export: self.label_export,

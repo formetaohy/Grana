@@ -443,6 +443,14 @@ fn columns_menu<'a>(
             })),
         );
     }
+    if state.access.author() && state.measure.set().is_some() {
+        rows.push(grana_ui::spacer(8.0));
+        rows.push(
+            grana_ui::widget::menu_row(&theme, grana_i18n::measure::add_formula(language), false)
+                .key(Key::new("measure.formula"))
+                .press(Message::BeginFormula),
+        );
+    }
     grana_ui::popover::popup(Key::new("measure.columns"), 240.0, rows)
 }
 

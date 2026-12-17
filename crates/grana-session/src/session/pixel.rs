@@ -10,6 +10,7 @@ use grana_scene::{
 
 use super::derived::{PendingChannel, calibrate};
 use super::*;
+use crate::pixel_preset::PixelPreset;
 
 impl Session {
     pub(super) fn add_pixel_classifier(&mut self, source: usize) {
@@ -230,6 +231,124 @@ impl Session {
                 spec,
                 task,
             });
+    }
+
+    pub(super) fn export_pixel_classifier(&mut self, channel: usize) {
+        let prepared = (|| -> Result<(PixelPreset, String), Fault> {
+            let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let names = scene
+                .dataset
+                .channels()
+                .iter()
+                .map(|info| info.name().to_string())
+                .collect::<Vec<_>>();
+            let preset = PixelPreset::of(&spec, &names)?;
+            let name = names
+                .get(channel)
+                .map_or_else(|| "classifier".to_string(), |name| crate::slug(name));
+            Ok((preset, format!("{name}-classifier.toml")))
+        })();
+        let (preset, suggested) = match prepared {
+            Ok(prepared) => prepared,
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.channel_name(channel),
+                    Notice::fault(detail),
+                )));
+                return;
+            }
+        };
+        self.ask(
+            Inquiry::save(
+                grana_i18n::dialog::save_pixel_preset(self.language),
+                suggested,
+            )
+            .filter(
+                grana_i18n::dialog::filter_pixel_preset(self.language),
+                &["toml"],
+            ),
+            move |session, path| {
+                let Some(path) = path else {
+                    return;
+                };
+                match preset.write(&path) {
+                    Ok(()) => session
+                        .notices
+                        .say(Message::info(Notice::PixelClassifierExported(
+                            path.display().to_string(),
+                        ))),
+                    Err(fault) => session.notices.say(Message::error(Notice::fault(fault))),
+                }
+            },
+        );
+    }
+
+    pub(super) fn import_pixel_classifier(&mut self, channel: usize) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        self.ask(
+            Inquiry::choose(grana_i18n::dialog::open_pixel_preset(self.language)).filter(
+                grana_i18n::dialog::filter_pixel_preset(self.language),
+                &["toml"],
+            ),
+            move |session, path| {
+                let Some(path) = path else {
+                    return;
+                };
+                let subject = session.channel_name(channel);
+                let outcome = (|| -> Result<(), Fault> {
+                    let preset = PixelPreset::read(&path)?;
+                    let scene = session
+                        .document
+                        .scene
+                        .as_mut()
+                        .ok_or(Fault::DatasetNotOpen)?;
+                    let names = scene
+                        .dataset
+                        .channels()
+                        .iter()
+                        .map(|info| info.name().to_string())
+                        .collect::<Vec<_>>();
+                    let spec = preset.spec(&names, channel, scene.frame_count())?;
+                    for feature in spec.channels() {
+                        let info = scene
+                            .dataset
+                            .channels()
+                            .get(*feature)
+                            .ok_or(Fault::DerivedReadsDataset)?;
+                        if info.indexed() || info.intensity().span() <= 0.0 {
+                            return Err(Fault::PixelPreset {
+                                detail: format!(
+                                    "the channel {} is not a scalar feature channel",
+                                    info.name()
+                                ),
+                            });
+                        }
+                    }
+                    scene.set_pixel_classifier(channel, spec)?;
+                    Ok(())
+                })();
+                match outcome {
+                    Ok(()) => {
+                        session.relayout_channels();
+                        session
+                            .notices
+                            .say(Message::info(Notice::PixelClassifierImported(
+                                path.display().to_string(),
+                            )));
+                    }
+                    Err(fault) => session.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        subject,
+                        Notice::fault(fault),
+                    ))),
+                }
+            },
+        );
     }
 
     pub(super) fn install_pixel_model(

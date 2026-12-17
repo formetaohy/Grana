@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 use grana_i18n::what::What;
 
 use crate::task::Task;
@@ -560,7 +560,10 @@ fn job_set(job: Job) -> Option<ObjectSetId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixture::{collection as write_collection_fixture, zarr as write_fixture};
+    use crate::fixture::{
+        collection as write_collection_fixture, zarr as write_fixture,
+        zarr_frames as write_fixture_frames,
+    };
     use grana_pipeline::{Batch, BatchEvent, Outcome, Plan, discover};
     use std::sync::Arc;
 
@@ -4639,5 +4642,453 @@ mod tests {
             "the protocol replay restores the classifier model"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn formula_columns_flow_through_table_views_protocol_project_and_batch() {
+        let image = write_fixture("formula-columns");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        let key = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(spots)
+            .expect("the spot set stays")
+            .key()
+            .as_str()
+            .to_string();
+        builder.execute(Command::SetMeasureSet(Some(spots)));
+        until(
+            &mut builder,
+            |session| session.measure().table().is_some(),
+            "the spots table",
+        );
+        builder.execute(Command::AddFormulaColumn {
+            set: spots,
+            label: "work".to_string(),
+            key: "work_time".to_string(),
+            expression: "time_s + frame".to_string(),
+        });
+        until(
+            &mut builder,
+            |session| {
+                session
+                    .measure()
+                    .table()
+                    .and_then(|table| table.column("work_time"))
+                    .is_some()
+            },
+            "the formula table",
+        );
+        let column = builder
+            .measure()
+            .table()
+            .and_then(|table| table.column("work_time"))
+            .expect("the formula column exists");
+        {
+            let table = builder
+                .measure()
+                .table()
+                .expect("the builder holds the formula table");
+            assert!(table.rows() > 0, "the formula table holds rows");
+            let times = table.column("time_s").expect("the time column exists");
+            let frames = table.column("frame").expect("the frame column exists");
+            for row in 0..table.rows() {
+                let expected = table.value(row, times).present().expect("a finite time")
+                    + table.value(row, frames).present().expect("a finite frame");
+                let actual = table
+                    .value(row, column)
+                    .present()
+                    .expect("a finite formula");
+                assert!(
+                    (actual - expected).abs() < 1.0e-9,
+                    "row {row} evaluates time_s + frame: {actual} vs {expected}"
+                );
+            }
+        }
+        builder.execute(Command::AddFilter);
+        builder.execute(Command::SetFilter {
+            index: 0,
+            filter: grana_measure::Filter::new(column, 0.0, 100.0),
+        });
+        until(
+            &mut builder,
+            |session| {
+                session
+                    .measure()
+                    .filters()
+                    .first()
+                    .is_some_and(|filter| filter.column() == column)
+            },
+            "the formula filter",
+        );
+        builder.execute(Command::SetPlotAxis {
+            axis: grana_measure::PlotAxis::X,
+            column,
+        });
+        builder.execute(Command::SetMeasureView(
+            grana_measure::MeasureView::Histogram,
+        ));
+        until(
+            &mut builder,
+            |session| session.measure().plot().is_some(),
+            "the formula histogram",
+        );
+        builder.execute(Command::SetMeasureView(grana_measure::MeasureView::Table));
+        let mut coloring = grana_display::Coloring::new();
+        coloring.set_metric(Some(grana_scene::ObjectColor::Formula(0)));
+        builder.execute(Command::SetObjectColoring {
+            set: spots,
+            coloring,
+        });
+        {
+            let scene = builder.scene().expect("the builder holds a scene");
+            let set = scene.objects.get(spots).expect("the spot set stays");
+            let colors = scene
+                .object_colors(set)
+                .expect("the formula colors evaluate")
+                .expect("the formula colors exist");
+            assert!(!colors.is_empty(), "the formula colors cover the frame");
+            assert!(
+                scene
+                    .object_extent(set)
+                    .expect("the formula extent evaluates")
+                    .is_some(),
+                "the formula colors carry an extent"
+            );
+        }
+        builder.execute(Command::SetTime(1));
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        let text = protocol.to_toml().expect("the formula protocol serializes");
+        assert!(
+            text.contains("work_time") && text.contains("time_s + frame"),
+            "the protocol carries the formula column: {text}"
+        );
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("formula.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the formula project save",
+        );
+        let cancel = grana_sync::Cancel::new();
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        if let Err(error) =
+            grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+        {
+            panic!("the formula project reads: {error}");
+        }
+        let mut reopened = Session::new();
+        reopened.execute(Command::OpenPath(project_path));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !(reopened.scene().is_some() && reopened.loading().is_none()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the formula project reopens: {:?}",
+                reopened
+                    .message()
+                    .map(|message| message.text(grana_i18n::Language::English))
+            );
+            reopened.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        {
+            let scene = reopened.scene().expect("the project opens");
+            let set = scene.objects.get(spots).expect("the spot set reopens");
+            assert_eq!(
+                set.formula_columns()
+                    .iter()
+                    .map(|formula| (
+                        formula.label().to_string(),
+                        formula.key().to_string(),
+                        formula.expression().to_string()
+                    ))
+                    .collect::<Vec<_>>(),
+                vec![(
+                    "work".to_string(),
+                    "work_time".to_string(),
+                    "time_s + frame".to_string()
+                )],
+                "the project keeps the formula column"
+            );
+            assert_eq!(
+                set.object_coloring().metric(),
+                Some(grana_scene::ObjectColor::Formula(0)),
+                "the project keeps the formula coloring"
+            );
+        }
+        reopened.execute(Command::SetMeasureSet(Some(spots)));
+        until(
+            &mut reopened,
+            |session| {
+                session
+                    .measure()
+                    .table()
+                    .and_then(|table| table.column("work_time"))
+                    .is_some()
+            },
+            "the reopened formula table",
+        );
+        let output = root.join("batch-formula");
+        let folder = run_batch_protocol(&protocol, &image, &output, None);
+        let csv = std::fs::read_to_string(folder.join(format!("{key}-objects.csv")))
+            .expect("the batch formula statistics read");
+        let header = csv.lines().next().expect("the batch csv holds a header");
+        assert!(
+            header.split(',').any(|field| field == "work_time"),
+            "the batch exports the formula column: {header}"
+        );
+        assert!(csv.lines().count() > 1, "the batch measures formula rows");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pixel_classifier_transfers_presets_and_reuses_the_model_across_images() {
+        let source = write_fixture("pixel-transfer-source");
+        let root = source
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&source);
+        builder.execute(Command::AddPixelClassifier { source: 0 });
+        let channel = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .channels
+            .len()
+            - 1;
+        builder.execute(Command::SetPixelClassifierChannels {
+            channel,
+            channels: vec![0, 1],
+        });
+        let (fg, bg) = {
+            let scene = builder.scene().expect("the builder holds a scene");
+            let level = scene.dataset.pyramid().level(0);
+            (
+                level.voxel_center([11.0, 10.0, 3.0]),
+                level.voxel_center([30.0, 30.0, 7.0]),
+            )
+        };
+        builder.execute(Command::PaintPixelStroke {
+            channel,
+            frame: 0,
+            class: grana_scene::PixelStrokeClass::Foreground,
+            radius: 1.5,
+            points: vec![fg],
+        });
+        builder.execute(Command::PaintPixelStroke {
+            channel,
+            frame: 1,
+            class: grana_scene::PixelStrokeClass::Background,
+            radius: 2.0,
+            points: vec![bg],
+        });
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the transfer source detects its spots",
+        );
+        builder.execute(Command::TrainPixelClassifier { channel });
+        until(
+            &mut builder,
+            |session| {
+                !session.deriving()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.derived().get(channel - 2))
+                        .and_then(|entry| entry.spec().pixel_classifier())
+                        .and_then(|spec| spec.model())
+                        .is_some()
+            },
+            "the transfer source trains",
+        );
+        let source_model = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .derived()[channel - 2]
+            .spec()
+            .pixel_classifier()
+            .and_then(|classifier| classifier.model())
+            .expect("the source model exists")
+            .clone();
+        builder.execute(Command::ExportPixelClassifier { channel });
+        let inquiry = builder
+            .take_inquiry()
+            .expect("the preset export asks where to save");
+        assert!(matches!(inquiry.mode(), crate::InquiryKind::Save { .. }));
+        let preset_path = root.join("transfer.toml");
+        builder.answer_inquiry(Some(preset_path.clone()));
+        until(
+            &mut builder,
+            |session| !session.writing() && preset_path.is_file(),
+            "the pixel preset export",
+        );
+        let text = std::fs::read_to_string(&preset_path).expect("the preset reads");
+        assert!(
+            text.contains("signal") && text.contains("second"),
+            "the preset names its feature channels by name: {text}"
+        );
+        let target = write_fixture("pixel-transfer-target");
+        let target_root = target
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut receiver = open(&target);
+        receiver.execute(Command::AddPixelClassifier { source: 1 });
+        let target_channel = receiver
+            .scene()
+            .expect("the receiver holds a scene")
+            .channels
+            .len()
+            - 1;
+        receiver.execute(Command::ImportPixelClassifier {
+            channel: target_channel,
+        });
+        let inquiry = receiver
+            .take_inquiry()
+            .expect("the preset import asks what to open");
+        assert!(matches!(inquiry.mode(), crate::InquiryKind::File { .. }));
+        receiver.answer_inquiry(Some(preset_path.clone()));
+        let spec = receiver
+            .scene()
+            .expect("the receiver holds a scene")
+            .derived()[target_channel - 2]
+            .spec()
+            .pixel_classifier()
+            .cloned()
+            .expect("the receiver holds the classifier");
+        assert_eq!(spec.model(), Some(&source_model));
+        assert_eq!(spec.channels(), &[0, 1]);
+        assert_eq!(spec.strokes().len(), 2);
+        let (extra, _) = {
+            let scene = receiver.scene().expect("the receiver holds a scene");
+            let level = scene.dataset.pyramid().level(0);
+            (
+                level.voxel_center([12.0, 11.0, 4.0]),
+                level.voxel_center([29.0, 29.0, 6.0]),
+            )
+        };
+        receiver.execute(Command::PaintPixelStroke {
+            channel: target_channel,
+            frame: 0,
+            class: grana_scene::PixelStrokeClass::Foreground,
+            radius: 1.5,
+            points: vec![extra],
+        });
+        receiver.execute(Command::TrainPixelClassifier {
+            channel: target_channel,
+        });
+        until(
+            &mut receiver,
+            |session| {
+                !session.deriving()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.derived().get(target_channel - 2))
+                        .and_then(|entry| entry.spec().pixel_classifier())
+                        .and_then(|classifier| classifier.model())
+                        .is_some_and(|model| model != &source_model)
+            },
+            "the transferred classifier retrains",
+        );
+        let retrained = receiver
+            .scene()
+            .expect("the receiver holds a scene")
+            .derived()[target_channel - 2]
+            .spec()
+            .pixel_classifier()
+            .expect("the receiver classifies")
+            .model()
+            .expect("the retrained model exists")
+            .clone();
+        assert!(retrained.accuracy().is_finite());
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the source captures its protocol"),
+        );
+        let one_frame = write_fixture_frames("pixel-transfer-one-frame", 1);
+        let replay = replay_session(&one_frame, &protocol);
+        let replayed = replay
+            .scene()
+            .expect("the replay holds a scene")
+            .derived()
+            .iter()
+            .find_map(|entry| entry.spec().pixel_classifier())
+            .expect("the replay stages the classifier");
+        assert_eq!(replayed.model(), Some(&source_model));
+        assert_eq!(
+            replayed.strokes().len(),
+            1,
+            "the replay drops annotations from frames the target image lacks"
+        );
+        assert_eq!(replayed.strokes()[0].frame(), 0);
+        let output = target_root.join("pixel-transfer-batch");
+        let _ = run_batch_protocol(&protocol, &one_frame, &output, None);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&target_root);
+        if let Some(parent) = one_frame.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
     }
 }

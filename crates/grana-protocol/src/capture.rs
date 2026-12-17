@@ -11,12 +11,12 @@ use grana_volume::{Fingerprint, Reach};
 use crate::{
     AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec, ChannelSpec,
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
-    DerivedSpec, DriftSpec, ExternalColumnSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec,
-    LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec,
-    MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,
-    PixelModelSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
-    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
+    DerivedSpec, DriftSpec, ExternalColumnSpec, FilterSpec, FormulaSpec, GroupSpec, LassoSpec,
+    LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec,
+    MeasuredSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassSpec,
+    PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol,
+    ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec,
+    SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
     TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
@@ -298,7 +298,7 @@ impl Protocol {
                     labels: set.labels(),
                     label: set
                         .label_metric()
-                        .and_then(|metric| MetricSpec::of(metric, scene, &keys)),
+                        .and_then(|metric| MetricSpec::of(metric, scene, set, &keys)),
                     opacity: set.opacity(),
                     material: MaterialSpec::of(set.material()),
                     color_by: object_color(
@@ -307,6 +307,7 @@ impl Protocol {
                         &channels,
                         &keys,
                         set.external_columns(),
+                        set.formula_columns(),
                     ),
                     track_by: track_color(set.track_coloring(), scene),
                     classifier: set
@@ -318,6 +319,7 @@ impl Protocol {
                         .iter()
                         .map(ExternalColumnSpec::of)
                         .collect(),
+                    formulas: set.formula_columns().iter().map(FormulaSpec::of).collect(),
                     object_coloc: set
                         .object_coloc()
                         .and_then(|coloc| channel_pair(coloc.pair(), &channels)),
@@ -979,6 +981,7 @@ fn object_color(
     channels: &[String],
     keys: &[String],
     external: &[grana_scene::ExternalColumn],
+    formulas: &[grana_scene::FormulaColumn],
 ) -> Option<ColorSpec> {
     let metric = coloring.metric()?;
     let color = ColorSpec {
@@ -1043,6 +1046,13 @@ fn object_color(
             ColorSpec {
                 key: Some(column.key().to_string()),
                 external: true,
+                ..color
+            }
+        }
+        ObjectColor::Formula(index) => {
+            let column = formulas.get(index as usize)?;
+            ColorSpec {
+                key: Some(column.key().to_string()),
                 ..color
             }
         }

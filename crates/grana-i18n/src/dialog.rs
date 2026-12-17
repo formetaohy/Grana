@@ -20,6 +20,8 @@ labels! {
     export_plate => "Export the plate montage" / "导出孔板拼图";
     open_protocol => "Open an analysis protocol" / "打开分析协议";
     save_protocol => "Save the analysis protocol" / "保存分析协议";
+    open_pixel_preset => "Open a pixel classifier preset" / "打开像素分类器预设";
+    save_pixel_preset => "Save the pixel classifier preset" / "保存像素分类器预设";
     export_dataset => "Export the dataset as an OME-Zarr or OME-TIFF archive" / "将数据集导出为 OME-Zarr 或 OME-TIFF 归档";
     export_every_mesh => "Export every surface mesh" / "导出全部表面网格";
     export_every_mesh_folders => "Export every surface mesh into folders" / "将全部表面网格导出到多个文件夹";
@@ -31,6 +33,7 @@ labels! {
     filter_ome_tiff_pyramid => "OME-TIFF pyramid" / "OME-TIFF 金字塔";
     filter_label_archive => "Grana label archive" / "Grana 标签归档";
     filter_protocol => "grana protocol" / "Grana 协议";
+    filter_pixel_preset => "Pixel classifier preset" / "像素分类器预设";
     filter_localizations => "Localization table" / "定位表";
 }
 

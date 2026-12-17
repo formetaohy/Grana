@@ -177,6 +177,13 @@ pub enum Message {
     BeginUnmix,
     CancelUnmix,
     ApplyUnmix,
+    BeginFormula,
+    CancelFormula,
+    ApplyFormula,
+    SetFormulaName(String),
+    SetFormulaKey(String),
+    SetFormulaExpression(String),
+    RemoveFormulaColumn(usize),
     SetUnmixDyeName {
         dye: usize,
         text: String,

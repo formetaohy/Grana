@@ -507,6 +507,26 @@ pub struct UnmixSheet {
     pub dyes: Vec<UnmixRow>,
 }
 
+pub struct FormulaSheet {
+    pub open: bool,
+    pub set: ObjectSetId,
+    pub label: String,
+    pub key: String,
+    pub expression: String,
+}
+
+impl FormulaSheet {
+    pub fn of(set: ObjectSetId) -> Self {
+        Self {
+            open: true,
+            set,
+            label: String::new(),
+            key: String::new(),
+            expression: String::new(),
+        }
+    }
+}
+
 impl UnmixSheet {
     pub fn of(scene: &Scene, language: grana_i18n::Language) -> Self {
         let base = scene.base_channels();
@@ -580,6 +600,7 @@ pub struct Workspace {
     pub spine: Option<SpineEditor>,
     pub calibration: Option<CalibrationSheet>,
     pub unmix: Option<UnmixSheet>,
+    pub formula: Option<FormulaSheet>,
     pub recalibration: Option<Spacing>,
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
@@ -642,6 +663,7 @@ impl Default for Workspace {
             spine: None,
             calibration: None,
             unmix: None,
+            formula: None,
             recalibration: None,
             annotation_tool: None,
             annotation_pending: None,
@@ -767,6 +789,7 @@ impl Workspace {
         self.spine = None;
         self.calibration = None;
         self.unmix = None;
+        self.formula = None;
         self.recalibration = None;
         self.annotation_tool = None;
         self.annotation_pending = None;

@@ -9,6 +9,7 @@ mod command;
 mod dialog;
 mod export_panel;
 mod fitting;
+mod formula;
 mod inspector;
 mod measure_panel;
 mod message;

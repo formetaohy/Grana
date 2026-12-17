@@ -702,6 +702,56 @@ pub fn apply(
                     sheet.open = false;
                 }
             }
+            Message::BeginFormula => {
+                if let Some(set) = view.measure.set() {
+                    workspace.formula = Some(crate::state::FormulaSheet::of(set));
+                }
+            }
+            Message::CancelFormula => {
+                if let Some(sheet) = workspace.formula.as_mut() {
+                    sheet.open = false;
+                }
+            }
+            Message::SetFormulaName(text) => {
+                if let Some(sheet) = workspace.formula.as_mut() {
+                    sheet.label = text;
+                }
+            }
+            Message::SetFormulaKey(text) => {
+                if let Some(sheet) = workspace.formula.as_mut() {
+                    sheet.key = text;
+                }
+            }
+            Message::SetFormulaExpression(text) => {
+                if let Some(sheet) = workspace.formula.as_mut() {
+                    sheet.expression = text;
+                }
+            }
+            Message::RemoveFormulaColumn(index) => {
+                if let Some(sheet) = workspace.formula.as_ref() {
+                    commands.push(Command::RemoveFormulaColumn {
+                        set: sheet.set,
+                        index,
+                    });
+                }
+            }
+            Message::ApplyFormula => {
+                let Some(sheet) = workspace.formula.as_mut() else {
+                    continue;
+                };
+                if view
+                    .scene
+                    .is_some_and(|scene| scene.objects.get(sheet.set).is_some())
+                {
+                    commands.push(Command::AddFormulaColumn {
+                        set: sheet.set,
+                        label: sheet.label.trim().to_string(),
+                        key: sheet.key.trim().to_string(),
+                        expression: sheet.expression.trim().to_string(),
+                    });
+                }
+                sheet.open = false;
+            }
             Message::BeginUnmix => {
                 workspace.unmix = view
                     .scene
@@ -793,6 +843,10 @@ pub fn apply(
                     }
                 } else if workspace.unmix.as_ref().is_some_and(|sheet| sheet.open) {
                     if let Some(sheet) = workspace.unmix.as_mut() {
+                        sheet.open = false;
+                    }
+                } else if workspace.formula.as_ref().is_some_and(|sheet| sheet.open) {
+                    if let Some(sheet) = workspace.formula.as_mut() {
                         sheet.open = false;
                     }
                 } else if workspace.remote_open {

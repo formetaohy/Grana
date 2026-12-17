@@ -167,6 +167,12 @@ pub enum Command {
     TrainPixelClassifier {
         channel: usize,
     },
+    ExportPixelClassifier {
+        channel: usize,
+    },
+    ImportPixelClassifier {
+        channel: usize,
+    },
     ApplyPluginTransform {
         set: ObjectSetId,
         pinned: grana_plugin_api::Pinned,
@@ -443,6 +449,16 @@ pub enum Command {
         set: ObjectSetId,
         grouping: Grouping,
     },
+    AddFormulaColumn {
+        set: ObjectSetId,
+        label: String,
+        key: String,
+        expression: String,
+    },
+    RemoveFormulaColumn {
+        set: ObjectSetId,
+        index: usize,
+    },
     SetMeasureGroup(Group),
     SetMeasureAggregate(Aggregate),
     SetMeasureScope(Scope),
@@ -671,6 +687,7 @@ pub enum Action {
     ResetRendering,
     Classifier,
     ClassGrouping,
+    Formula,
     MeasureGroup,
     MeasureAggregate,
     MeasureScope,
@@ -851,6 +868,10 @@ impl Command {
             | Self::TrainPixelClassifier { channel } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
+            Self::ExportPixelClassifier { .. } => Nature::View(None),
+            Self::ImportPixelClassifier { channel } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
             Self::ApplyPluginTransform { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::PluginTransform, set.raw()))
             }
@@ -948,6 +969,9 @@ impl Command {
             }
             Self::SetGrouping { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::ClassGrouping, set.raw()))
+            }
+            Self::AddFormulaColumn { set, .. } | Self::RemoveFormulaColumn { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::Formula, set.raw()))
             }
             Self::SetColocPair(_) => Nature::Edit(Edit::new(Action::ColocPair)),
             Self::SetColocThresholds(_) => Nature::Edit(Edit::new(Action::ColocThresholds)),

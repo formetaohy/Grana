@@ -554,6 +554,10 @@ fn metric_label(
             || grana_i18n::figure::object(language).to_string(),
             |column| column.label().to_string(),
         ),
+        ObjectColor::Formula(index) => set.formula_columns().get(index as usize).map_or_else(
+            || grana_i18n::figure::object(language).to_string(),
+            |formula| formula.label().to_string(),
+        ),
         ObjectColor::Relation {
             target,
             field,

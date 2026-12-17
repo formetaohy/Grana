@@ -9,6 +9,7 @@ mod derived;
 mod drift;
 mod drifts;
 mod external;
+mod formula;
 mod frame;
 mod job;
 mod key;
@@ -61,6 +62,7 @@ pub use derived::{
 pub use drift::Drift;
 pub use drifts::Drifts;
 pub use external::ExternalColumn;
+pub use formula::{FormulaColumn, valid_key};
 pub use frame::Frame;
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;

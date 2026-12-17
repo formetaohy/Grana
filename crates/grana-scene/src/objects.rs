@@ -1684,6 +1684,9 @@ impl Objects {
                         .collect(),
                 ))
             }
+            ObjectColor::Formula(_) => {
+                unreachable!("a formula color reads the measurement table of its set")
+            }
         }
     }
 
@@ -1721,6 +1724,18 @@ impl Objects {
             return false;
         };
         set.set_grouping(grouping, stamp)
+    }
+
+    pub(crate) fn set_formulas(
+        &mut self,
+        id: ObjectSetId,
+        formulas: Vec<crate::FormulaColumn>,
+    ) -> bool {
+        let stamp = self.revisions.mint();
+        let Some(set) = self.get_mut(id) else {
+            return false;
+        };
+        set.set_formulas(formulas, stamp)
     }
 
     pub(crate) fn set_object_coloc(&mut self, id: ObjectSetId, coloc: Option<ObjectColoc>) -> bool {
@@ -1808,6 +1823,10 @@ impl Objects {
                     .get(index as usize)
                     .is_some_and(|column| column.is_categorical()),
                 "an external color names a categorical external column of its set"
+            ),
+            Some(ObjectColor::Formula(index)) => assert!(
+                set.formula_columns().get(index as usize).is_some(),
+                "a formula color names a formula column of its set"
             ),
         }
     }
@@ -1922,6 +1941,9 @@ impl Objects {
                     return Ok(None);
                 };
                 Ok(extent_of(&child.values(&parents.objects(), field)))
+            }
+            ObjectColor::Formula(_) => {
+                unreachable!("a formula color reads the measurement table of its set")
             }
             ObjectColor::External(_)
             | ObjectColor::Identity

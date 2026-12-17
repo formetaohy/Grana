@@ -152,6 +152,12 @@ impl Session {
             Command::TrainPixelClassifier { channel } => {
                 self.train_pixel_classifier(channel);
             }
+            Command::ExportPixelClassifier { channel } => {
+                self.export_pixel_classifier(channel);
+            }
+            Command::ImportPixelClassifier { channel } => {
+                self.import_pixel_classifier(channel);
+            }
             Command::ApplyPluginTransform {
                 set,
                 pinned,
@@ -890,6 +896,15 @@ impl Session {
                 if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_grouping(set, grouping);
                 }
+            }
+            Command::AddFormulaColumn {
+                set,
+                label,
+                key,
+                expression,
+            } => self.add_formula_column(set, label, key, expression),
+            Command::RemoveFormulaColumn { set, index } => {
+                self.remove_formula_column(set, index);
             }
             Command::SetMeasureGroup(group) => {
                 if let Some(scene) = self.document.scene.as_mut() {

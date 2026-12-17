@@ -142,7 +142,9 @@ impl Protocol {
             }
         }
         for spec in &self.derived {
-            if let DerivedSpec::PixelClassifier(classifier) = spec {
+            if let DerivedSpec::PixelClassifier(classifier) = spec
+                && classifier.model.is_none()
+            {
                 for stroke in &classifier.strokes {
                     if stroke.frame >= scene.frame_count() {
                         return Err(ProtocolError::Invalid(format!(
@@ -465,6 +467,17 @@ impl Protocol {
                     .map(crate::spec::ExternalColumnSpec::column)
                     .collect();
                 builder.scene.set_external_columns(id, columns);
+            }
+            if !spec.formulas.is_empty() {
+                let columns = spec
+                    .formulas
+                    .iter()
+                    .map(crate::spec::FormulaSpec::column)
+                    .collect::<Result<Vec<_>, ProtocolError>>()?;
+                builder
+                    .scene
+                    .set_formula_columns(id, columns)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
             }
             if let Some(classifier) = &spec.classifier {
                 let set = builder
@@ -1212,17 +1225,25 @@ fn object_coloring(
             }
             (Some(key), _) => {
                 let set = scene.objects.get(id).expect("the staged object set exists");
-                let measurement = set
-                    .colorable_measurements()
-                    .into_iter()
-                    .find(|measurement| measurement.key(keys) == *key)
-                    .ok_or_else(|| {
-                        ProtocolError::Invalid(format!(
-                            "the set {} has no colorable measurement {key}",
-                            set.name()
-                        ))
-                    })?;
-                ObjectColor::Measurement(measurement)
+                if let Some(index) = set
+                    .formula_columns()
+                    .iter()
+                    .position(|column| column.key() == key)
+                {
+                    ObjectColor::Formula(index as u32)
+                } else {
+                    let measurement = set
+                        .colorable_measurements()
+                        .into_iter()
+                        .find(|measurement| measurement.key(keys) == *key)
+                        .ok_or_else(|| {
+                            ProtocolError::Invalid(format!(
+                                "the set {} has no colorable measurement {key}",
+                                set.name()
+                            ))
+                        })?;
+                    ObjectColor::Measurement(measurement)
+                }
             }
             (_, Some(target)) => {
                 let target = scene

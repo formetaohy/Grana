@@ -11,6 +11,7 @@ mod loader;
 mod network;
 mod notices;
 mod path_text;
+mod pixel_preset;
 mod rate;
 mod reads;
 mod recent;

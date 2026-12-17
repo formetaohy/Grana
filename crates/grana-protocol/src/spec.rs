@@ -181,6 +181,48 @@ pub struct ColorSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormulaSpec {
+    pub(crate) label: String,
+    pub(crate) key: String,
+    pub(crate) expression: String,
+}
+
+impl FormulaSpec {
+    pub fn of(column: &grana_scene::FormulaColumn) -> Self {
+        Self {
+            label: column.label().to_string(),
+            key: column.key().to_string(),
+            expression: column.expression().to_string(),
+        }
+    }
+
+    pub fn column(&self) -> Result<grana_scene::FormulaColumn, ProtocolError> {
+        grana_scene::FormulaColumn::new(&self.label, &self.key, &self.expression).map_err(|fault| {
+            ProtocolError::Invalid(format!(
+                "the formula column {} is malformed: {fault}",
+                self.key
+            ))
+        })
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
+        grana_scene::FormulaColumn::new(&self.label, &self.key, &self.expression).map_err(
+            |fault| {
+                ProtocolError::Invalid(format!(
+                    "the formula column of {what} is malformed: {fault}"
+                ))
+            },
+        )?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ExternalColumnSpec {
     Number {
@@ -1836,6 +1878,8 @@ pub struct SetSpec {
     pub(crate) grouping: Option<GroupSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) external: Vec<ExternalColumnSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) formulas: Vec<FormulaSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) object_coloc: Option<PairSpec>,
     pub(crate) source: SourceSpec,
@@ -3330,13 +3374,26 @@ impl GroupSpec {
 }
 
 impl MetricSpec {
-    pub fn of(metric: ObjectColor, scene: &Scene, keys: &[String]) -> Option<Self> {
+    pub fn of(
+        metric: ObjectColor,
+        scene: &Scene,
+        set: &grana_scene::ObjectSet,
+        keys: &[String],
+    ) -> Option<Self> {
         Some(match metric {
             ObjectColor::Identity | ObjectColor::Coloc { .. } | ObjectColor::External(_) => {
                 return None;
             }
             ObjectColor::Score => Self {
                 key: Some(grana_measure::SCORE_KEY.to_string()),
+                target: None,
+                field: None,
+                statistic: None,
+                child: false,
+                shift: 0,
+            },
+            ObjectColor::Formula(index) => Self {
+                key: Some(set.formula_columns().get(index as usize)?.key().to_string()),
                 target: None,
                 field: None,
                 statistic: None,
@@ -3436,6 +3493,20 @@ impl MetricSpec {
                 Ok(ObjectColor::Score)
             }
             (Some(key), None) if key == IDENTITY_KEY => Ok(ObjectColor::Identity),
+            (Some(key), None)
+                if set
+                    .formula_columns()
+                    .iter()
+                    .position(|column| column.key() == key)
+                    .is_some() =>
+            {
+                let index = set
+                    .formula_columns()
+                    .iter()
+                    .position(|column| column.key() == key)
+                    .expect("the formula column exists");
+                Ok(ObjectColor::Formula(index as u32))
+            }
             (Some(key), None) => {
                 let measurement = set
                     .colorable_measurements()

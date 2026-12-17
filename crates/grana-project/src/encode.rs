@@ -694,6 +694,12 @@ impl Encode for SetState {
         for column in self.external() {
             column.encode(writer);
         }
+        writer.count(self.formulas().len());
+        for formula in self.formulas() {
+            writer.string(formula.label());
+            writer.string(formula.key());
+            writer.string(formula.expression());
+        }
     }
 }
 
@@ -1405,6 +1411,10 @@ impl Encode for ObjectColor {
             Self::Identity => writer.u8(5),
             Self::External(index) => {
                 writer.u8(6);
+                writer.u32(*index);
+            }
+            Self::Formula(index) => {
+                writer.u8(7);
                 writer.u32(*index);
             }
         }

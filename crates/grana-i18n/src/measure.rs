@@ -124,6 +124,14 @@ labels! {
     remove_filter => "Remove filter" / "移除筛选";
     choose_columns => "Choose columns" / "选择列";
     show_all_columns => "Show All Columns" / "显示全部列";
+    add_formula => "Add Formula" / "添加公式";
+    formula_title => "Formula Columns" / "公式列";
+    remove_formula => "Remove formula" / "移除公式";
+    formula_name => "Name" / "名称";
+    formula_key => "Column key" / "列标识";
+    formula_expression => "Expression" / "表达式";
+    formula_columns => "Available columns" / "可用列";
+    formula_none => "No formula columns yet" / "暂无公式列";
     hide_filtered_rows => "Hide Filtered" / "隐藏已筛选";
     extract_filtered => "Extract Filtered" / "提取筛选结果";
     delete_excluded => "Delete Excluded" / "删除被排除项";
@@ -253,4 +261,6 @@ messages! {
     comparison_frames_summary(count: usize, frames: u32) => "{count} series · {frames}f · 95% CI" / "{count} 条曲线 · {frames} 帧 · 95% CI";
     trend_interaction(faster: &str, slower: &str, q: &str) => "{faster} > {slower} · q {q}" / "{faster} > {slower} · q {q}";
     trend_interaction_none(q: &str) => "min q {q}" / "最小 q {q}";
+    formula_error(detail: &str) => "Formula error: {detail}" / "公式错误：{detail}";
+    formula_example(key: &str) => "e.g. {key} / area_um2" / "例如 {key} / area_um2";
 }

@@ -181,6 +181,7 @@ pub struct TableRequest {
     frame_interval: f32,
     classifier: Option<grana_measure::Classifier>,
     external: Vec<crate::ExternalColumn>,
+    formulas: Vec<crate::FormulaColumn>,
     grouping: Grouping,
     coloc: Option<Arc<ObjectColoc>>,
     basis: Option<Arc<Table>>,
@@ -275,6 +276,7 @@ impl TableRequest {
             frame_interval: scene.dataset.frame_interval(),
             classifier: set.classifier().cloned(),
             external: set.external_columns().to_vec(),
+            formulas: set.formula_columns().to_vec(),
             grouping: set.grouping().clone(),
             coloc: set.shared_object_coloc(),
             basis: None,
@@ -310,6 +312,7 @@ impl TableRequest {
             frame_interval,
             classifier,
             external,
+            formulas,
             grouping,
             coloc,
             basis,
@@ -447,6 +450,53 @@ impl TableRequest {
             && let Some((column, classes)) = grouping.apply(&table, &keys)
         {
             table = table.with_column(column, classes);
+        }
+        for formula in &formulas {
+            let key = formula.key();
+            if table.column(key).is_some() {
+                return Err(grana_i18n::Fault::FormulaDuplicate {
+                    key: key.to_string(),
+                });
+            }
+            let dependencies = formula.formula().keys();
+            let mut columns = Vec::with_capacity(dependencies.len());
+            for dependency in dependencies {
+                let Some(column) = table.column(dependency) else {
+                    return Err(grana_i18n::Fault::FormulaMissing {
+                        key: dependency.clone(),
+                    });
+                };
+                columns.push(table.materialize(column));
+            }
+            let mut values = Vec::with_capacity(table.rows());
+            for row in 0..table.rows() {
+                let mut inputs = Vec::with_capacity(columns.len());
+                let mut support = u32::MAX;
+                let mut present = true;
+                for column in &columns {
+                    let measured = column[row];
+                    inputs.push(measured.present());
+                    match measured.present() {
+                        Some(_) => support = support.min(measured.support()),
+                        None => present = false,
+                    }
+                }
+                let measured = if present {
+                    formula
+                        .formula()
+                        .evaluate(&inputs)
+                        .map_or(Measured::ABSENT, |value| {
+                            Measured::new(value, if support == u32::MAX { 1 } else { support })
+                        })
+                } else {
+                    Measured::ABSENT
+                };
+                values.push(measured);
+            }
+            table = table.with_column(
+                Column::new(formula.label(), key, Unit::Count, 3).prominent(),
+                values,
+            );
         }
         let plugin_values = match &plugin {
             None => None,

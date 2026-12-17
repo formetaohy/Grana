@@ -31,6 +31,8 @@ pub enum Notice {
         background: usize,
         accuracy: f32,
     },
+    PixelClassifierExported(String),
+    PixelClassifierImported(String),
     BatchFolderHoldsNoNewDataset,
     BatchReaderStopped,
     BatchWorkerStopped,
@@ -458,6 +460,14 @@ impl Notice {
                     "已用 {features} 个特征和 {foreground} 个前景、{background} 个背景体素训练像素分类器 · 留出平衡准确率 {:.0}%",
                     f64::from(*accuracy) * 100.0
                 ),
+            },
+            Self::PixelClassifierExported(path) => match english {
+                true => format!("exported the pixel classifier preset to {path}"),
+                false => format!("已将像素分类器预设导出到 {path}"),
+            },
+            Self::PixelClassifierImported(path) => match english {
+                true => format!("imported the pixel classifier preset from {path}"),
+                false => format!("已从 {path} 导入像素分类器预设"),
             },
             Self::ImarisUnread(names) => {
                 let list = names
