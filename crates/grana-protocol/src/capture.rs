@@ -229,6 +229,7 @@ impl Protocol {
                 gamma: channel.gamma,
                 equalized: channel.equalized,
                 transfer: TransferSpec::of(channel.transfer()),
+                tint: Some(channel.tint()),
             })
             .collect::<Vec<_>>();
         let mask = scene

@@ -79,8 +79,16 @@ impl Session {
             .document
             .views
             .iter()
-            .map(|named| NamedViewSpec::of(named.name.clone(), ViewSpec::of(&named.view, time)))
-            .collect();
+            .map(|named| {
+                let presentation = grana_protocol::PresentationSpec::of(&named.presentation, scene)
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                Ok(NamedViewSpec::of(
+                    named.name.clone(),
+                    ViewSpec::of(&named.view, named.time),
+                    presentation,
+                ))
+            })
+            .collect::<Result<Vec<_>, Fault>>()?;
         let protocol = Protocol::capture(
             scene,
             &self.document.measure,
@@ -396,11 +404,18 @@ impl Session {
             });
         }
         if !protocol.views().is_empty() {
-            self.document.views = protocol
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            let views = protocol
                 .views()
                 .iter()
                 .map(|named| {
-                    NamedView::new(
+                    let presentation = named
+                        .presentation()
+                        .presentation(scene)
+                        .map_err(|error| error.to_string())?;
+                    Ok(NamedView::new(
                         named.name().to_string(),
                         ViewState {
                             camera: named.view().camera(),
@@ -410,9 +425,19 @@ impl Session {
                                 .unwrap_or_else(|| self.document.timeline.clone()),
                             export: named.view().export().unwrap_or(self.document.export),
                         },
-                    )
+                        named.view().time(),
+                        presentation,
+                    ))
                 })
-                .collect();
+                .collect::<Result<Vec<_>, String>>();
+            match views {
+                Ok(views) => self.document.views = views,
+                Err(detail) => {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::external(detail))));
+                    return;
+                }
+            }
         }
         let Some(scene) = self.document.scene.as_ref() else {
             return;
@@ -1769,7 +1794,14 @@ mod tests {
             .to_string()
     }
 
-    type CaptureCall = ([u32; 2], bool, grana_project::ViewState, u8);
+    type CaptureCall = (
+        [u32; 2],
+        bool,
+        grana_project::ViewState,
+        u8,
+        u32,
+        grana_scene::Presentation,
+    );
 
     struct RecordingCapture {
         calls: Arc<std::sync::Mutex<Vec<CaptureCall>>>,
@@ -1783,7 +1815,7 @@ mod tests {
         fn capture(
             &self,
             _channels: &grana_pipeline::Channels,
-            _scene: &Scene,
+            scene: &Scene,
             request: &grana_pipeline::CaptureRequest,
             _cancel: &grana_sync::Cancel,
             path: &Path,
@@ -1798,6 +1830,8 @@ mod tests {
                 request.transparent,
                 request.view.clone(),
                 kind,
+                scene.time(),
+                scene.presentation(),
             ));
             let raster =
                 grana_raster::Raster::solid(request.size[0], request.size[1], [96, 160, 200, 255]);
@@ -1842,6 +1876,34 @@ mod tests {
             .world_size();
         let mut camera = grana_display::Camera::new(35.0);
         camera.fit(world, 1.0);
+        builder.execute(Command::SetChannelOpacity {
+            channel: 0,
+            opacity: 0.25,
+        });
+        builder.execute(Command::SetChannelEnabled {
+            channel: 1,
+            enabled: false,
+        });
+        builder.execute(Command::SetChannelTint {
+            channel: 0,
+            tint: [0.2, 0.4, 0.8],
+        });
+        builder.execute(Command::SetExposure(1.5));
+        builder.execute(Command::SetShading(grana_display::Shading {
+            ambient: 0.2,
+            diffuse: 0.6,
+            shadows: 0.25,
+            azimuth: 30.0,
+            elevation: 20.0,
+        }));
+        builder.execute(Command::SetClip(grana_volume::Clip::new(
+            glam::Vec3::Z,
+            0.1,
+        )));
+        let first_presentation = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .presentation();
         let first = grana_project::ViewState {
             camera: camera.state(),
             timeline: grana_animation::Timeline::new(24, 4.0),
@@ -1849,15 +1911,70 @@ mod tests {
         };
         builder.observe_view(first);
         builder.execute(Command::SaveView);
+        builder.execute(Command::SetTime(1));
+        builder.execute(Command::SetChannelOpacity {
+            channel: 0,
+            opacity: 0.75,
+        });
+        builder.execute(Command::SetChannelEnabled {
+            channel: 1,
+            enabled: true,
+        });
+        builder.execute(Command::SetChannelTint {
+            channel: 0,
+            tint: [0.8, 0.4, 0.2],
+        });
+        builder.execute(Command::SetExposure(2.0));
+        builder.execute(Command::SetShading(grana_display::Shading {
+            ambient: 0.4,
+            diffuse: 0.8,
+            shadows: 0.1,
+            azimuth: -20.0,
+            elevation: 10.0,
+        }));
+        builder.execute(Command::SetClip(grana_volume::Clip::none()));
+        let second_presentation = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .presentation();
         camera.orbit(glam::Vec2::new(0.4, -0.2));
         let second = grana_project::ViewState {
             camera: camera.state(),
             timeline: grana_animation::Timeline::new(30, 2.0),
             export: grana_project::Export::new(128, 64, true),
         };
-        builder.observe_view(second);
+        builder.observe_view(second.clone());
         builder.execute(Command::SaveView);
         assert_eq!(builder.views().len(), 2, "the builder saved two views");
+        assert_eq!(builder.views()[0].time, 0, "the first view keeps its frame");
+        assert_eq!(
+            builder.views()[1].time,
+            1,
+            "the second view keeps its frame"
+        );
+        assert_eq!(builder.views()[0].presentation, first_presentation);
+        assert_eq!(builder.views()[1].presentation, second_presentation);
+        let project_path = root.join("views.grana");
+        until(
+            &mut builder,
+            |session| session.fingerprint.is_some(),
+            "the builder fingerprint",
+        );
+        builder.save_project(project_path.clone(), second);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the view project save",
+        );
+        let cancel = grana_sync::Cancel::new();
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        let saved = grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+            .expect("the view project reads");
+        assert_eq!(
+            saved.views,
+            builder.views().to_vec(),
+            "the project keeps every named view presentation"
+        );
         builder.execute(Command::CaptureProtocol);
         let protocol = builder
             .protocol()
@@ -1875,6 +1992,8 @@ mod tests {
             .snapshot()
             .expect("the protocol carries a snapshot");
         assert_eq!(snapshot.views(), ["View 1", "View 2"]);
+        assert_eq!(protocol.views()[0].view().time(), 0);
+        assert_eq!(protocol.views()[1].view().time(), 1);
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let capture: Arc<dyn grana_pipeline::Capture> = Arc::new(RecordingCapture {
             calls: Arc::clone(&calls),
@@ -1882,11 +2001,11 @@ mod tests {
         let output = root.join("batch-output");
         let folder = run_batch_protocol(&protocol, &image, &output, Some(capture));
         assert!(
-            folder.join("snapshot-01-view-1.png").is_file(),
+            folder.join("snapshot-01-View-1.png").is_file(),
             "the batch captures the first named view"
         );
         assert!(
-            folder.join("snapshot-02-view-2.png").is_file(),
+            folder.join("snapshot-02-View-2.png").is_file(),
             "the batch captures the second named view"
         );
         let calls = calls.lock().expect("the capture calls lock").clone();
@@ -1903,6 +2022,89 @@ mod tests {
             );
             assert_eq!(call.3, 0, "a named view captures a still image");
         }
+        assert_eq!(calls[0].4, 0);
+        assert_eq!(calls[0].5, first_presentation);
+        assert_eq!(calls[1].4, 1);
+        assert_eq!(calls[1].5, second_presentation);
+        let pages: toml::Value = toml::from_str(
+            &std::fs::read_to_string(folder.join("pages.toml")).expect("the pages record reads"),
+        )
+        .expect("the pages record parses");
+        let pages = pages["pages"]
+            .as_array()
+            .expect("the pages record lists its pages");
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0]["image"].as_str(), Some("snapshot-01-View-1.png"));
+        assert_eq!(pages[1]["image"].as_str(), Some("snapshot-02-View-2.png"));
+        let pdf = std::fs::read(output.join("report.pdf")).expect("the batch report reads");
+        assert!(
+            pdf.starts_with(b"%PDF-"),
+            "the batch report is a PDF document"
+        );
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(output.join("ro-crate-metadata.json"))
+                .expect("the batch crate metadata reads"),
+        )
+        .expect("the batch crate metadata parses");
+        let ids = metadata["@graph"]
+            .as_array()
+            .expect("the batch crate metadata holds a graph")
+            .iter()
+            .filter_map(|entry| entry["@id"].as_str())
+            .collect::<Vec<_>>();
+        let relative = folder
+            .strip_prefix(&output)
+            .expect("the dataset folder lies inside the run")
+            .to_string_lossy()
+            .replace('\\', "/");
+        for part in [
+            "report.pdf".to_string(),
+            format!("{relative}/pages.toml"),
+            format!("{relative}/snapshot-01-View-1.png"),
+            format!("{relative}/snapshot-02-View-2.png"),
+        ] {
+            assert!(ids.contains(&part.as_str()), "the batch crate lists {part}");
+        }
+        let graph = metadata["@graph"]
+            .as_array()
+            .expect("the batch crate metadata holds a graph");
+        for (part, path) in [
+            ("report.pdf".to_string(), output.join("report.pdf")),
+            (format!("{relative}/pages.toml"), folder.join("pages.toml")),
+            (
+                format!("{relative}/snapshot-01-View-1.png"),
+                folder.join("snapshot-01-View-1.png"),
+            ),
+            (
+                format!("{relative}/snapshot-02-View-2.png"),
+                folder.join("snapshot-02-View-2.png"),
+            ),
+        ] {
+            let entity = graph
+                .iter()
+                .find(|entry| entry["@id"].as_str() == Some(part.as_str()))
+                .unwrap_or_else(|| panic!("the batch crate names {part}"));
+            let digest = grana_file::digested(&path, &cancel, &|_| false)
+                .expect("the batch artifact reads")
+                .expect("the batch artifact finishes digesting");
+            let sha = digest.content.hex();
+            let size = digest.bytes.to_string();
+            assert_eq!(
+                entity["sha256"].as_str(),
+                Some(sha.as_str()),
+                "the batch crate hashes {part} like the file on disk"
+            );
+            assert_eq!(
+                entity["contentSize"].as_str(),
+                Some(size.as_str()),
+                "the batch crate sizes {part} like the file on disk"
+            );
+        }
+        let pdf_text = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf_text.matches("/Type /Page /Parent").count() >= 1,
+            "the batch report PDF holds the recorded pages"
+        );
         let mut session = replay_session(&image, &protocol);
         let views = session.views();
         assert_eq!(views.len(), protocol.views().len());
@@ -1917,7 +2119,10 @@ mod tests {
                 named.view.timeline,
                 spec.view().timeline().expect("a view keeps a timeline")
             );
+            assert_eq!(named.time, spec.view().time());
         }
+        assert_eq!(views[0].presentation, first_presentation);
+        assert_eq!(views[1].presentation, second_presentation);
         let current = session
             .take_view()
             .expect("the replay restores the current view");
@@ -1928,6 +2133,10 @@ mod tests {
             current.timeline,
             expected.timeline().expect("a view keeps a timeline")
         );
+        session.execute(Command::ApplyView(0));
+        let scene = session.scene().expect("the replayed session holds a scene");
+        assert_eq!(scene.time(), 0);
+        assert_eq!(scene.presentation(), first_presentation);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2707,14 +2916,59 @@ mod tests {
         let interactive_project = read_project(&interactive);
         assert_eq!(packaged.shape, interactive_project.shape);
         assert_eq!(packaged.fingerprint, interactive_project.fingerprint);
-        assert_eq!(
-            packaged.scene, interactive_project.scene,
-            "the share package records the same scene state as the interactive project"
-        );
         assert_eq!(packaged.measure, interactive_project.measure);
         assert_eq!(packaged.view, interactive_project.view);
         assert_eq!(packaged.views, interactive_project.views);
         assert_eq!(packaged.panes, interactive_project.panes);
+        let packaged_export = packaged
+            .scene
+            .sets()
+            .iter()
+            .find_map(|set| set.label_export().as_ref())
+            .expect("the packaged scene records the exported labels");
+        let interactive_export = interactive_project
+            .scene
+            .sets()
+            .iter()
+            .find_map(|set| set.label_export().as_ref())
+            .expect("the interactive scene records the exported labels");
+        let label_relative = label_path
+            .strip_prefix(&image)
+            .expect("the label store lies inside the dataset");
+        let expected = format!(
+            "data/{}/{}",
+            image
+                .file_name()
+                .expect("the fixture names its zarr")
+                .to_string_lossy(),
+            label_relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        assert_eq!(
+            packaged_export.path(),
+            expected,
+            "the share package stores its label export inside the package"
+        );
+        assert_eq!(
+            interactive_export.path(),
+            label_path.to_string_lossy(),
+            "the interactive project keeps the absolute label export path"
+        );
+        let directory = packaged
+            .scene
+            .sets()
+            .iter()
+            .filter_map(|set| set.label_export().as_ref())
+            .map(|export| PathBuf::from(export.path()))
+            .collect::<Vec<_>>();
+        assert_eq!(directory.len(), 1);
+        assert!(
+            !Path::new(packaged_export.path()).is_absolute(),
+            "the share package never records an absolute label path"
+        );
         match (&packaged.source, &interactive_project.source) {
             (
                 grana_project::Source::File {
@@ -2739,13 +2993,10 @@ mod tests {
             }
             _ => panic!("both projects record file sources"),
         }
-        let relative = label_path
-            .strip_prefix(&image)
-            .expect("the label store lies inside the dataset");
         let package_label = project_root
             .join("data")
             .join(image.file_name().expect("the fixture names its zarr"))
-            .join(relative);
+            .join(label_relative);
         let digest = |path: &Path| {
             grana_file::digested(path, &grana_sync::Cancel::new(), &|_| false)
                 .expect("the labels digest")
@@ -2756,6 +3007,66 @@ mod tests {
             digest(&label_path),
             "the share package carries the exported labels byte for byte"
         );
+        let mut opened = Session::new();
+        assert!(
+            matches!(
+                opened.begin_project(project_root.join("analysis.grana")),
+                Transfer::Started
+            ),
+            "the packaged project opens"
+        );
+        until(
+            &mut opened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the packaged project",
+        );
+        let resolved = opened
+            .scene()
+            .expect("the packaged session holds a scene")
+            .objects
+            .iter()
+            .find_map(|set| set.label_export().cloned())
+            .expect("the packaged scene records its label export");
+        assert_eq!(
+            Path::new(resolved.path()),
+            package_label.as_path(),
+            "opening a package resolves its label export inside the package"
+        );
+        assert!(
+            Path::new(resolved.path()).exists(),
+            "the resolved label export exists after the package moves"
+        );
+        drop(opened);
+        let moved = root.join("moved-share.granashare");
+        std::fs::rename(&project_root, &moved).expect("the share package moves");
+        let mut relocated = Session::new();
+        assert!(matches!(
+            relocated.begin_project(moved.join("analysis.grana")),
+            Transfer::Started
+        ));
+        until(
+            &mut relocated,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the moved packaged project",
+        );
+        let resolved = relocated
+            .scene()
+            .expect("the moved session holds a scene")
+            .objects
+            .iter()
+            .find_map(|set| set.label_export().cloned())
+            .expect("the moved scene records its label export");
+        assert_eq!(
+            Path::new(resolved.path()),
+            moved
+                .join("data")
+                .join(image.file_name().expect("the fixture names its zarr"))
+                .join(label_relative)
+                .as_path(),
+            "the moved package resolves its label export beside its project"
+        );
+        assert!(Path::new(resolved.path()).exists());
+        drop(relocated);
         let _ = std::fs::remove_dir_all(&root);
     }
 

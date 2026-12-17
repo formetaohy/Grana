@@ -217,7 +217,7 @@ impl SceneState {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChannelState {
     enabled: bool,
     opacity: f32,
@@ -733,7 +733,7 @@ impl Scene {
         }
     }
 
-    fn retint_dataset(&mut self, tints: Vec<[f32; 3]>) {
+    pub(crate) fn retint_dataset(&mut self, tints: Vec<[f32; 3]>) {
         if self
             .dataset
             .channels()

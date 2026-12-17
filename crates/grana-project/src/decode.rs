@@ -29,10 +29,10 @@ use grana_scene::{
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
     DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange, ItemState, LabelExport, LassoPath,
     LinearSpec, LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor,
-    ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Provenance,
-    RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState, SceneStateParts,
-    Seeds, SelectionState, SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind,
-    TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
+    ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Presentation,
+    Provenance, RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState,
+    SceneStateParts, Seeds, SelectionState, SetState, SetStateParts, SmoothSpec, SurfaceEdit,
+    SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -109,7 +109,20 @@ impl Decode for NamedView {
         Ok(Self {
             name: name.to_string(),
             view: ViewState::decode(reader)?,
+            time: reader.u32()?,
+            presentation: Presentation::decode(reader)?,
         })
+    }
+}
+
+impl Decode for Presentation {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let channels = Vec::<ChannelState>::decode(reader)?;
+        let selected = reader.count(1)?;
+        let shading = Shading::decode(reader)?;
+        let exposure = positive(reader.f32()?)?;
+        let clip = Clip::decode(reader)?;
+        Self::new(channels, selected, shading, exposure, clip).map_err(|_| FAULT_VALUE)
     }
 }
 

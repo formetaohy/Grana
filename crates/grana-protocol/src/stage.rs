@@ -71,6 +71,9 @@ impl Protocol {
         for spec in &self.channels {
             channel(&names, &spec.name)?;
         }
+        for view in &self.views {
+            view.presentation().layout(&names)?;
+        }
         let mut aligned = Vec::new();
         for drift in &self.drifts {
             let channel = channel(&names, drift.channel())?;
@@ -603,6 +606,9 @@ impl Protocol {
                 )));
             }
             scene.set_window(index, spec.window.low, spec.window.high);
+            if let Some(tint) = spec.tint {
+                scene.set_channel_tint(index, tint);
+            }
             if let Some(transfer) = &spec.transfer {
                 scene.set_transfer(index, transfer.transfer());
             }

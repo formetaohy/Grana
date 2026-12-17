@@ -712,29 +712,59 @@ impl Session {
         }
     }
     pub(super) fn save_view(&mut self) -> bool {
+        let Some(scene) = self.document.scene.as_ref() else {
+            self.notices.say(Message::info(Notice::OpenDatasetSaveView));
+            return false;
+        };
         let Some(view) = self.document.current_view.clone() else {
             self.notices.say(Message::info(Notice::OpenDatasetSaveView));
             return false;
         };
+        let time = scene.time();
+        let presentation = scene.presentation();
         let name = self.free_view_name();
-        self.document.views.push(NamedView::new(name, view));
+        self.document
+            .views
+            .push(NamedView::new(name, view, time, presentation));
         self.touch();
         true
     }
     pub(super) fn apply_view(&mut self, index: usize) -> bool {
-        let Some(named) = self
-            .document
-            .views
-            .get(index)
-            .map(|named| named.view.clone())
-        else {
+        let Some(named) = self.document.views.get(index).cloned() else {
             self.notices.say(Message::error(Notice::NoNamedView));
             return false;
         };
-        self.restore_timeline(named.timeline);
-        self.document.export = named.export;
+        let Some(frames) = self
+            .document
+            .scene
+            .as_ref()
+            .map(|scene| scene.frame_count())
+        else {
+            self.notices.say(Message::error(Notice::NoDataset));
+            return false;
+        };
+        let applied = self
+            .document
+            .scene
+            .as_mut()
+            .map(|scene| scene.apply_presentation(&named.presentation));
+        match applied {
+            Some(Ok(_)) => {}
+            Some(Err(fault)) => {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::external(
+                        fault.detail().to_string(),
+                    ))));
+                return false;
+            }
+            None => return false,
+        }
+        let time = named.time.min(frames.saturating_sub(1));
+        self.set_time(time);
+        self.restore_timeline(named.view.timeline);
+        self.document.export = named.view.export;
         self.document.view = Some(ViewState {
-            camera: named.camera,
+            camera: named.view.camera,
             timeline: self.document.timeline.clone(),
             export: self.document.export,
         });

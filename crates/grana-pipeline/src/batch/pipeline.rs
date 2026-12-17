@@ -421,11 +421,19 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             }
             .view(view, &stems[0])?;
         } else {
+            let original = scene.presentation();
             for (name, stem) in spec.views().iter().zip(&stems) {
                 let named = task
                     .protocol
                     .named_view(name)
                     .expect("a checked protocol names its views");
+                let presentation = named
+                    .presentation()
+                    .presentation(&scene)
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                scene
+                    .apply_presentation(&presentation)
+                    .map_err(|fault| Fault::external(fault.detail().to_string()))?;
                 let time = named.view().time().min(scene.frame_count() - 1);
                 scene.set_time(time);
                 let _ = task.events.send(Event::Step {
@@ -446,6 +454,9 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 }
                 .view(view, stem)?;
             }
+            scene
+                .apply_presentation(&original)
+                .map_err(|fault| Fault::external(fault.detail().to_string()))?;
             scene.set_time(time.min(scene.frame_count() - 1));
         }
     }
@@ -486,6 +497,26 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .fingerprint()
             .map_err(|error| Fault::external(error.to_string()))?;
         let project_name = scene.dataset.name().to_string();
+        let views = task
+            .protocol
+            .views()
+            .iter()
+            .map(|named| {
+                let presentation = named
+                    .presentation()
+                    .presentation(&scene)
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                Ok(NamedView::new(
+                    named.name().to_string(),
+                    view_state(Some(named.view()), &scene),
+                    named
+                        .view()
+                        .time()
+                        .min(scene.frame_count().saturating_sub(1)),
+                    presentation,
+                ))
+            })
+            .collect::<Result<Vec<_>, Fault>>()?;
         let project = Project::capture(
             &scene,
             &measure,
@@ -495,16 +526,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 series: dataset.image_scene(),
             },
             view_state(task.protocol.view(), &scene),
-            task.protocol
-                .views()
-                .iter()
-                .map(|named| {
-                    NamedView::new(
-                        named.name().to_string(),
-                        view_state(Some(named.view()), &scene),
-                    )
-                })
-                .collect(),
+            views,
             Vec::new(),
             fingerprint,
         );

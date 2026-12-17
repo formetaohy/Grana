@@ -782,8 +782,45 @@ impl Session {
             });
         }
         let data = PathBuf::from(DATA_FOLDER).join(&name);
+        let mut scene = scene.snapshot().into_scene();
+        let exports = scene
+            .objects
+            .iter()
+            .filter_map(|set| set.label_export().map(|export| (set.id(), export.clone())))
+            .collect::<Vec<_>>();
+        for (id, export) in exports {
+            let path = Path::new(export.path());
+            let relative = path.strip_prefix(&source).map_err(|_| {
+                Fault::external(format!(
+                    "the label store {} lies outside the dataset {}",
+                    path.display(),
+                    source.display()
+                ))
+            });
+            let relative = match relative {
+                Ok(relative) => relative,
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    return false;
+                }
+            };
+            let packaged = data.join(relative);
+            let text = packaged
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            scene.set_label_export(
+                id,
+                Some(grana_scene::LabelExport::new(
+                    text,
+                    export.frames(),
+                    export.labels(),
+                )),
+            );
+        }
         let package = Project::capture(
-            scene,
+            &scene,
             &self.document.measure,
             ProjectSource::File {
                 name: scene.dataset.name().to_string(),
@@ -801,7 +838,6 @@ impl Session {
             grana_project::PACKAGE_EXTENSION
         ));
         let title = scene.dataset.name().to_string();
-        let scene = scene.snapshot().into_scene();
         self.tasks.package = Some(Export::start(Request {
             root,
             name: title,

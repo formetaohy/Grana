@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use grana_animation::Timeline;
 use grana_display::CameraState;
-use grana_scene::{Dataset, Measure, MeasureState, Scene, SceneShape, SceneState};
+use grana_scene::{Dataset, Measure, MeasureState, Presentation, Scene, SceneShape, SceneState};
 use grana_store::SpillStore;
 use grana_sync::Cancel;
 use grana_volume::{Calibration, Fingerprint};
@@ -103,10 +103,17 @@ impl Pane {
 pub struct NamedView {
     pub name: String,
     pub view: ViewState,
+    pub time: u32,
+    pub presentation: Presentation,
 }
 
 impl NamedView {
-    pub fn new(name: impl Into<String>, view: ViewState) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        view: ViewState,
+        time: u32,
+        presentation: Presentation,
+    ) -> Self {
         let name = name.into();
         assert!(
             !name.trim().is_empty(),
@@ -115,6 +122,8 @@ impl NamedView {
         Self {
             name: name.trim().to_string(),
             view,
+            time,
+            presentation,
         }
     }
 
@@ -123,7 +132,9 @@ impl NamedView {
         for byte in self.name.bytes() {
             hash = mix(hash, u64::from(byte));
         }
-        mix(hash, self.view.document())
+        hash = mix(hash, self.view.document());
+        hash = mix(hash, u64::from(self.time));
+        mix(hash, self.presentation.document())
     }
 }
 

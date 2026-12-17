@@ -13,9 +13,10 @@ use grana_object::{
 use grana_optics::PsfParams;
 use grana_project::{Export, ViewState};
 use grana_scene::{
-    Annotation, ObjectColor, ObjectKind, ObjectParams, ObjectSet, Scene, SegmentParams,
+    Annotation, ChannelState, ChannelStateParts, ObjectColor, ObjectKind, ObjectParams, ObjectSet,
+    Presentation, Scene, SegmentParams,
 };
-use grana_volume::{Clip, Projection, Reach, Stop, TransferFunction};
+use grana_volume::{Clip, Intensity, Projection, Reach, Stop, TransferFunction};
 use grana_warp::{Grid, Interpolation, Warp};
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +38,8 @@ pub struct ChannelSpec {
     pub(crate) equalized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) transfer: Option<TransferSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tint: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +99,14 @@ pub struct RenderSpec {
     pub(crate) shading: ShadingSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) clip: Option<ClipSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresentationSpec {
+    pub(crate) channels: Vec<ChannelSpec>,
+    pub(crate) selected: usize,
+    pub(crate) render: RenderSpec,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -324,6 +335,7 @@ impl ExternalColumnSpec {
 pub struct NamedViewSpec {
     pub(crate) name: String,
     pub(crate) view: ViewSpec,
+    pub(crate) presentation: PresentationSpec,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3132,11 +3144,12 @@ impl ViewSpec {
 }
 
 impl NamedViewSpec {
-    pub fn of(name: impl Into<String>, view: ViewSpec) -> Self {
+    pub fn of(name: impl Into<String>, view: ViewSpec, presentation: PresentationSpec) -> Self {
         let name = name.into();
         Self {
             name: name.trim().to_string(),
             view,
+            presentation,
         }
     }
 
@@ -3148,13 +3161,151 @@ impl NamedViewSpec {
         &self.view
     }
 
+    pub fn presentation(&self) -> &PresentationSpec {
+        &self.presentation
+    }
+
     pub(super) fn checked(&self) -> Result<(), ProtocolError> {
         if self.name.trim().is_empty() {
             return Err(ProtocolError::Invalid(
                 "a named view carries a name".to_string(),
             ));
         }
-        self.view.checked()
+        self.view.checked()?;
+        self.presentation.checked()
+    }
+}
+
+impl PresentationSpec {
+    pub fn of(presentation: &Presentation, scene: &Scene) -> Result<Self, ProtocolError> {
+        let names = scene
+            .dataset
+            .channels()
+            .iter()
+            .map(|channel| channel.name().to_string())
+            .collect::<Vec<_>>();
+        if names.len() != presentation.channels().len() {
+            return Err(ProtocolError::Invalid(
+                "a presentation carries another channel layout than its scene".to_string(),
+            ));
+        }
+        let channels = presentation
+            .channels()
+            .iter()
+            .zip(&names)
+            .map(|(channel, name)| ChannelSpec::of(name, channel))
+            .collect();
+        Ok(Self {
+            channels,
+            selected: presentation.selected(),
+            render: RenderSpec::of(
+                presentation.shading(),
+                presentation.exposure(),
+                presentation.clip(),
+            ),
+        })
+    }
+
+    pub fn presentation(&self, scene: &Scene) -> Result<Presentation, ProtocolError> {
+        self.checked()?;
+        let names = scene
+            .dataset
+            .channels()
+            .iter()
+            .map(|channel| channel.name().to_string())
+            .collect::<Vec<_>>();
+        self.layout(&names)?;
+        let render = self.render;
+        let mut channels = Vec::with_capacity(self.channels.len());
+        for (index, spec) in self.channels.iter().enumerate() {
+            let info = &scene.dataset.channels()[index];
+            let transfer = match (&spec.transfer, info.indexed()) {
+                (Some(transfer), _) => Some(transfer.transfer()),
+                (None, true) => None,
+                (None, false) => {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the view presentation of the channel {} carries no transfer",
+                        spec.name
+                    )));
+                }
+            };
+            channels.push(ChannelState::new(ChannelStateParts {
+                enabled: spec.enabled,
+                opacity: spec.opacity,
+                window: Intensity::new(spec.window.low, spec.window.high),
+                projection: spec
+                    .projection
+                    .map(ProjectionSpec::projection)
+                    .unwrap_or_else(|| scene.channels[index].projection()),
+                gamma: spec.gamma,
+                equalized: spec.equalized,
+                tint: spec.tint,
+                transfer,
+            }));
+        }
+        Presentation::new(
+            channels,
+            self.selected,
+            render.shading(),
+            render.exposure,
+            render.clip(),
+        )
+        .map_err(|fault| ProtocolError::Invalid(fault.detail().to_string()))
+    }
+
+    pub(super) fn layout(&self, names: &[String]) -> Result<(), ProtocolError> {
+        if self.channels.len() != names.len() {
+            return Err(ProtocolError::Invalid(format!(
+                "the view presentation carries {} channels and the dataset holds {}",
+                self.channels.len(),
+                names.len()
+            )));
+        }
+        for (spec, name) in self.channels.iter().zip(names) {
+            if &spec.name != name {
+                return Err(ProtocolError::Invalid(format!(
+                    "the view presentation names the channel {} where the dataset holds {name}",
+                    spec.name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn checked(&self) -> Result<(), ProtocolError> {
+        if self.channels.is_empty() {
+            return Err(ProtocolError::Invalid(
+                "a view presentation carries at least one channel".to_string(),
+            ));
+        }
+        if self.selected >= self.channels.len() {
+            return Err(ProtocolError::Invalid(
+                "a view presentation selects a channel outside its channels".to_string(),
+            ));
+        }
+        for channel in &self.channels {
+            channel.checked()?;
+        }
+        self.render.checked()
+    }
+}
+
+impl ChannelSpec {
+    pub(crate) fn of(name: &str, channel: &ChannelState) -> Self {
+        Self {
+            name: name.to_string(),
+            enabled: channel.enabled(),
+            opacity: channel.opacity(),
+            window: WindowSpec {
+                low: channel.window().min(),
+                high: channel.window().max(),
+            },
+            projection: Some(ProjectionSpec::of(channel.projection())),
+            gamma: channel.gamma(),
+            equalized: channel.equalized(),
+            transfer: channel.transfer().and_then(TransferSpec::of),
+            tint: channel.tint(),
+        }
     }
 }
 
@@ -3398,6 +3549,16 @@ impl ChannelSpec {
         }
         if let Some(transfer) = &self.transfer {
             transfer.checked(&self.name)?;
+        }
+        if let Some(tint) = self.tint
+            && tint
+                .iter()
+                .any(|value| !(value.is_finite() && (0.0..=1.0).contains(value)))
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the tint of {} is an srgb triple",
+                self.name
+            )));
         }
         Ok(())
     }

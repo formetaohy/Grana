@@ -17,10 +17,11 @@ use crate::object::{ObjectFrame, ObjectKind, ObjectParams};
 use crate::object_set::{ObjectSet, ObjectSetId, Readoption};
 use crate::objects::Objects;
 use crate::overlay::Overlays;
+use crate::presentation::Presentation;
 use crate::provenance::{Criteria, Provenance};
 use crate::registration::Registration;
 use crate::segment::SegmentParams;
-use crate::state::{HASH_OFFSET, SetState, mix};
+use crate::state::{ChannelState, ChannelStateParts, HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
 use crate::track_layer::TrackLayer;
 use glam::Vec3;
@@ -788,6 +789,102 @@ impl Scene {
     pub fn select_channel(&mut self, index: usize) {
         assert!(index < self.channels.len(), "channel index out of bounds");
         self.selected = index;
+    }
+
+    pub fn presentation(&self) -> Presentation {
+        let channels = self
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(index, channel)| {
+                ChannelState::new(ChannelStateParts {
+                    enabled: channel.enabled,
+                    opacity: channel.opacity,
+                    window: channel.window,
+                    projection: channel.projection(),
+                    gamma: channel.gamma,
+                    equalized: channel.equalized,
+                    tint: Some(channel.tint()),
+                    transfer: match self.dataset.channels()[index].indexed() {
+                        true => None,
+                        false => Some(channel.transfer().clone()),
+                    },
+                })
+            })
+            .collect();
+        Presentation::new(
+            channels,
+            self.selected,
+            self.shading,
+            self.exposure,
+            self.clip,
+        )
+        .expect("a scene carries a plausible presentation")
+    }
+
+    pub fn apply_presentation(
+        &mut self,
+        presentation: &Presentation,
+    ) -> Result<bool, crate::validate::SceneFault> {
+        let checked = Presentation::new(
+            presentation.channels().to_vec(),
+            presentation.selected(),
+            presentation.shading(),
+            presentation.exposure(),
+            presentation.clip(),
+        )?;
+        if checked.channels().len() != self.channels.len() {
+            return Err(crate::validate::fault(
+                "a view presentation carries another channel layout than its dataset",
+            ));
+        }
+        if checked
+            .channels()
+            .iter()
+            .enumerate()
+            .any(|(index, channel)| {
+                !self.dataset.channels()[index].indexed() && channel.transfer().is_none()
+            })
+        {
+            return Err(crate::validate::fault(
+                "a view presentation drops the transfer of a plain channel",
+            ));
+        }
+        let before = self.presentation();
+        let mut tints = Vec::with_capacity(self.channels.len());
+        for (index, source) in checked.channels().iter().enumerate() {
+            let info = &self.dataset.channels()[index];
+            let channel = &mut self.channels[index];
+            let tint = source
+                .tint()
+                .unwrap_or_else(|| self.dataset.channels()[index].tint());
+            channel.enabled = source.enabled();
+            channel.opacity = source.opacity();
+            channel.set_projection(source.projection());
+            channel.set_tint(tint);
+            match (info.indexed(), source.transfer()) {
+                (true, _) => {
+                    channel.set_gamma(1.0);
+                    channel.equalized = false;
+                    channel.window = info.display();
+                    channel.set_transfer(initial_transfer(info));
+                }
+                (false, Some(transfer)) => {
+                    channel.set_gamma(source.gamma());
+                    channel.equalized = source.equalized() && info.histogram().is_some();
+                    channel.window = source.window();
+                    channel.set_transfer(transfer.clone());
+                }
+                (false, None) => unreachable!("the presentation validated every plain channel"),
+            }
+            tints.push(tint);
+        }
+        self.retint_dataset(tints);
+        self.selected = checked.selected();
+        self.shading = checked.shading();
+        self.exposure = checked.exposure();
+        self.clip = checked.clip();
+        Ok(self.presentation() != before)
     }
 
     pub fn set_window(&mut self, index: usize, start: f32, end: f32) {

@@ -533,7 +533,11 @@ impl Session {
                         Spacing::new(shape.spacing[0], shape.spacing[1], shape.spacing[2]),
                         shape.calibration,
                     );
-                    match scene.restore(pending.project.scene) {
+                    match scene
+                        .restore(pending.project.scene)
+                        .map_err(|fault| Fault::external(fault.detail().to_string()))
+                        .and_then(|()| resolve_label_exports(&mut scene, &pending.path))
+                    {
                         Ok(()) => {
                             scene.set_calibration_origin(CalibrationOrigin::Project);
                             grana_log::info!(
@@ -558,7 +562,7 @@ impl Session {
                             restored = Restored::Mismatch;
                             grana_log::error!(
                                 target: "grana::project",
-                                detail = fault.detail(),
+                                detail = %fault,
                                 "the project analysis does not fit the dataset"
                             );
                             self.notices
@@ -899,6 +903,40 @@ fn frame_duration(scene: &Scene) -> f32 {
 
 fn endpoint(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
+}
+
+fn resolve_label_exports(scene: &mut Scene, project: &Path) -> Result<(), Fault> {
+    let base = project.parent().unwrap_or_else(|| Path::new(""));
+    let exports = scene
+        .objects
+        .iter()
+        .filter_map(|set| set.label_export().map(|export| (set.id(), export.clone())))
+        .collect::<Vec<_>>();
+    for (id, export) in exports {
+        let path = Path::new(export.path());
+        if path.is_absolute() {
+            continue;
+        }
+        if path
+            .components()
+            .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(Fault::external(format!(
+                "the label store {} leaves the project folder",
+                path.display()
+            )));
+        }
+        let resolved = base.join(path);
+        scene.set_label_export(
+            id,
+            Some(grana_scene::LabelExport::new(
+                resolved.to_string_lossy().into_owned(),
+                export.frames(),
+                export.labels(),
+            )),
+        );
+    }
+    Ok(())
 }
 
 fn beside_project(project: &Path, data: &Path) -> PathBuf {

@@ -18,7 +18,7 @@ use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
     ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange,
     ItemState, LabelExport, LassoPath, LocalizationSource, MeasureState, ObjectColor, ObjectFrame,
-    ObjectParams, Provenance, Recipe, Registration, RelationState, SceneState, Seeds,
+    ObjectParams, Presentation, Provenance, Recipe, Registration, RelationState, SceneState, Seeds,
     SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
@@ -58,6 +58,18 @@ impl Encode for NamedView {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.string(&self.name);
         self.view.encode(writer);
+        writer.u32(self.time);
+        self.presentation.encode(writer);
+    }
+}
+
+impl Encode for Presentation {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        self.channels().to_vec().encode(writer);
+        writer.count(self.selected());
+        self.shading().encode(writer);
+        writer.f32(self.exposure());
+        self.clip().encode(writer);
     }
 }
 
