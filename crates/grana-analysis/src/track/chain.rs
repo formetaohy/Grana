@@ -2,6 +2,7 @@ use glam::Vec3;
 
 pub(super) struct Chain {
     points: Vec<usize>,
+    velocities: Vec<Vec3>,
     start: u32,
     end: u32,
     velocity: Vec3,
@@ -13,24 +14,12 @@ impl Chain {
         &self.points
     }
 
+    pub(crate) fn velocities(&self) -> &[Vec3] {
+        &self.velocities
+    }
+
     pub(crate) fn start(&self) -> u32 {
         self.start
-    }
-
-    pub(crate) fn end(&self) -> u32 {
-        self.end
-    }
-
-    pub(crate) fn velocity(&self) -> Vec3 {
-        self.velocity
-    }
-
-    pub(crate) fn outgoing(&self) -> u8 {
-        self.outgoing
-    }
-
-    pub(crate) fn last(&self) -> usize {
-        *self.points.last().expect("a chain holds a point")
     }
 }
 
@@ -64,8 +53,8 @@ impl Chains {
         self.chains[index].points()
     }
 
-    pub(crate) fn last(&self, index: usize) -> usize {
-        self.chains[index].last()
+    pub(crate) fn velocities(&self, index: usize) -> &[Vec3] {
+        self.chains[index].velocities()
     }
 
     pub(crate) fn links(&self) -> &[ChainLink] {
@@ -76,6 +65,7 @@ impl Chains {
         assert!(velocity.is_finite(), "a chain follows a finite velocity");
         self.chains.push(Chain {
             points: vec![point],
+            velocities: vec![velocity],
             start: frame,
             end: frame,
             velocity,
@@ -85,6 +75,7 @@ impl Chains {
     }
 
     pub(crate) fn extend(&mut self, index: usize, point: usize, frame: u32, velocity: Vec3) {
+        assert!(velocity.is_finite(), "a chain follows a finite velocity");
         let chain = &mut self.chains[index];
         assert_eq!(
             frame,
@@ -92,6 +83,7 @@ impl Chains {
             "a contiguous extension advances one frame"
         );
         chain.points.push(point);
+        chain.velocities.push(velocity);
         chain.end = frame;
         chain.velocity = velocity;
     }

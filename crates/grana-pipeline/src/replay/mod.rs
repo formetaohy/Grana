@@ -443,10 +443,22 @@ impl Replay {
             Work::Detect(_)
             | Work::ImportLabels(_)
             | Work::ImportLocalizations(_)
-            | Work::ImportInterop(_)
             | Work::Edit(_) => {
                 let set = work.set().expect("an installed object set names its set");
                 self.phase = Phase::Track(set);
+            }
+            Work::ImportInterop(_) => {
+                let set = work.set().expect("an installed object set names its set");
+                let carried = scene
+                    .objects
+                    .get(set)
+                    .is_some_and(|object| object.tracks().is_some());
+                if carried {
+                    self.phase = Phase::Enter;
+                    self.advance();
+                } else {
+                    self.phase = Phase::Track(set);
+                }
             }
             Work::Track(_) => {
                 self.phase = Phase::Enter;

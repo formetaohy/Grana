@@ -7,9 +7,12 @@ mod calibration;
 mod candidate;
 mod chain;
 mod detection;
+mod motion;
 mod packing;
 mod set;
 mod solve;
+#[cfg(test)]
+mod tests;
 
 pub struct TrackLinker {
     params: TrackParams,

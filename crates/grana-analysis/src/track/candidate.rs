@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use glam::Vec3;
 use grana_geometry::Ellipsoid;
 use grana_object::TrackParams;
+use grana_sync::Cancel;
 use grana_volume::Reach;
 
-use super::chain::Chains;
-use super::detection::Detections;
+use super::calibration::Hypothesis;
+use super::detection::{Detections, Grid};
+use super::motion::Motion;
 
 const DIVISION_SEPARATION: f64 = 1.0;
 const DIVISION_SPREAD: f64 = 0.9;
@@ -21,102 +23,83 @@ const EVENT_FLOOR: f64 = 0.3;
 const SCORE_CEILING: f64 = 1.0 - 1.0e-6;
 const RADIUS_FLOOR: f32 = 1.0e-6;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Choice {
-    Link {
-        source: usize,
-        target: usize,
-    },
-    Divide {
-        source: usize,
-        first: usize,
-        second: usize,
-    },
-    Merge {
-        first: usize,
-        second: usize,
-        target: usize,
-    },
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Candidate {
-    pub(super) choice: Choice,
-    pub(super) score: f64,
-    pub(super) gap: f64,
-}
-
-pub(super) fn predict(detections: &Detections, chains: &Chains, index: usize, time: u32) -> Vec3 {
-    let chain = chains.chain(index);
-    let elapsed = (time - chain.end()) as f32;
-    detections.centroid(chain.last()) + chain.velocity() * elapsed
-}
-
-pub(super) fn candidates(
+pub(super) fn build(
     detections: &Detections,
-    chains: &Chains,
+    motion: &Motion,
     params: TrackParams,
-    frame: usize,
-    open: &[usize],
-) -> Vec<Candidate> {
-    let time = frame as u32;
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(usize),
+) -> Option<Vec<Hypothesis>> {
+    let frames = detections.frame_count();
     let step = params.max_step();
-    if open.is_empty() || detections.span(frame).is_empty() {
-        return Vec::new();
-    }
-    let grid = detections.grid(frame, step);
-    let mut reachable = BTreeMap::<usize, Vec<(usize, f32)>>::new();
-    let mut found = Vec::new();
-    for &source in open {
-        let chain = chains.chain(source);
-        let reach = time - chain.end();
-        let predicted = predict(detections, chains, source, time);
-        let gate = detections.gate(chain.last(), reach, step);
-        let motion = steadiness(detections, chains.points(source));
-        grid.near(predicted, gate, |target, distance| {
-            reachable
-                .entry(target)
-                .or_default()
-                .push((source, distance));
-            let score = link_score(distance) * motion;
-            found.extend(candidate(
-                Choice::Link { source, target },
-                score,
-                gap_share(reach).ln(),
-            ));
-        });
-    }
-    if params.events().division() {
-        divisions(detections, chains, open, &grid, params, frame, &mut found);
-    }
-    if params.events().merge() {
-        merges(detections, chains, &reachable, params, time, &mut found);
-    }
-    found
-}
-
-fn divisions(
-    detections: &Detections,
-    chains: &Chains,
-    open: &[usize],
-    grid: &super::detection::Grid<'_>,
-    params: TrackParams,
-    frame: usize,
-    found: &mut Vec<Candidate>,
-) {
-    let time = frame as u32;
-    let step = params.max_step();
-    let range = params.events().division_range();
-    for &source in open {
-        let chain = chains.chain(source);
-        let reach = time - chain.end();
-        if reach > 1 {
+    let span = params.max_gap() + 1;
+    let mut generator = Generator {
+        detections,
+        motion,
+        params,
+        found: Vec::new(),
+    };
+    for frame in 0..frames {
+        progress(frame);
+        if cancel.cancelled() {
+            return None;
+        }
+        if frame == 0 {
             continue;
         }
-        let predicted = predict(detections, chains, source, time);
-        let last = chain.last();
-        let position = detections.centroid(last);
-        let gate = detections.gate(last, reach, step) + Vec3::from(range.axes());
+        let grid = detections.grid(frame, step);
+        let mut reachable = BTreeMap::<usize, Vec<(usize, f32)>>::new();
+        let first = frame.saturating_sub(span as usize);
+        for source_frame in first..frame {
+            let reach = (frame - source_frame) as u32;
+            for source in detections.span(source_frame) {
+                let predicted =
+                    detections.centroid(source) + motion.velocity(source) * reach as f32;
+                let gate = detections.gate(source, reach, step);
+                let steadiness = motion.steadiness(source);
+                let found = &mut generator.found;
+                grid.near(predicted, gate, |target, distance| {
+                    reachable
+                        .entry(target)
+                        .or_default()
+                        .push((source, distance));
+                    let score = link_score(distance) * steadiness;
+                    if score > 0.0 {
+                        found.push(Hypothesis::link(
+                            source,
+                            target,
+                            score.min(SCORE_CEILING),
+                            gap_share(reach).ln(),
+                        ));
+                    }
+                });
+                if params.events().division() {
+                    generator.divisions(&grid, source, reach, predicted);
+                }
+            }
+        }
+        if params.events().merge() {
+            generator.merges(&reachable);
+        }
+    }
+    progress(frames);
+    Some(generator.found)
+}
+
+struct Generator<'a> {
+    detections: &'a Detections,
+    motion: &'a Motion,
+    params: TrackParams,
+    found: Vec<Hypothesis>,
+}
+
+impl Generator<'_> {
+    fn divisions(&mut self, grid: &Grid<'_>, source: usize, reach: u32, predicted: Vec3) {
+        let detections = self.detections;
+        let step = self.params.max_step();
+        let range = self.params.events().division_range();
+        let position = predicted;
+        let gate = detections.gate(source, reach, step) + Vec3::from(range.axes());
         let mut nearby = Vec::new();
         grid.near(predicted, gate, |target, distance| {
             nearby.push((distance, target))
@@ -128,7 +111,7 @@ fn divisions(
             .into_iter()
             .map(|(_, target)| target)
             .collect::<Vec<_>>();
-        let motion = steadiness(detections, chains.points(source));
+        let motion_weight = self.motion.steadiness(source);
         for first in 0..nearby.len() {
             for second in first + 1..nearby.len() {
                 let daughter = nearby[first];
@@ -139,7 +122,7 @@ fn divisions(
                     continue;
                 }
                 let midpoint = (near + seat) * 0.5;
-                let middle = centred(position, midpoint, detections.radii(last));
+                let middle = centred(position, midpoint, detections.radii(source));
                 if middle <= 0.0 {
                     continue;
                 }
@@ -151,111 +134,95 @@ fn divisions(
                 }
                 let opening = separation(ratio);
                 let volume = conserved(
-                    volume(detections.radius(last)),
+                    volume(detections.radius(source)),
                     volume(detections.radius(daughter)) + volume(detections.radius(other)),
                     DIVISION_VOLUME_SPREAD,
                 );
                 let score =
-                    middle * opening * volume * motion * reached(predicted, midpoint, range);
+                    middle * opening * volume * motion_weight * reached(predicted, midpoint, range);
                 if score < EVENT_FLOOR {
                     continue;
                 }
-                found.extend(candidate(
-                    Choice::Divide {
-                        source,
-                        first: daughter,
-                        second: other,
-                    },
-                    score,
-                    0.0,
+                self.found.push(Hypothesis::divide(
+                    source,
+                    daughter,
+                    other,
+                    score.min(SCORE_CEILING),
                 ));
             }
         }
     }
-}
 
-fn merges(
-    detections: &Detections,
-    chains: &Chains,
-    reachable: &BTreeMap<usize, Vec<(usize, f32)>>,
-    params: TrackParams,
-    time: u32,
-    found: &mut Vec<Candidate>,
-) {
-    let overlap_gate = f64::from(params.events().merge_overlap());
-    let range = params.events().merge_range();
-    for (&target, sources) in reachable {
-        if sources.len() < 2 {
-            continue;
-        }
-        let mut members = sources.clone();
-        members
-            .sort_unstable_by(|left, right| left.1.total_cmp(&right.1).then(left.0.cmp(&right.0)));
-        members.truncate(PAIRS);
-        let seat = detections.centroid(target);
-        let radii = detections.radii(target);
-        for first in 0..members.len() {
-            for second in first + 1..members.len() {
-                let (left, _) = members[first];
-                let (right, _) = members[second];
-                if chains.chain(left).end() + 1 != time || chains.chain(right).end() + 1 != time {
-                    continue;
-                }
-                let left_last = chains.last(left);
-                let right_last = chains.last(right);
-                let left_position = detections.centroid(left_last);
-                let right_position = detections.centroid(right_last);
-                if !within(left_position, seat, range) || !within(right_position, seat, range) {
-                    continue;
-                }
-                let overlap = overlapping(
-                    left_position,
-                    detections.radii(left_last),
-                    right_position,
-                    detections.radii(right_last),
-                );
-                if overlap < overlap_gate {
-                    continue;
-                }
-                let fusion = fused(overlap);
-                if fusion <= 0.0 {
-                    continue;
-                }
-                let volume = conserved(
-                    volume(detections.radius(left_last)) + volume(detections.radius(right_last)),
-                    volume(detections.radius(target)),
-                    MERGE_VOLUME_SPREAD,
-                );
-                let middle = centred(seat, (left_position + right_position) * 0.5, radii);
-                if middle <= 0.0 {
-                    continue;
-                }
-                let motion = steadiness(detections, chains.points(left))
-                    .min(steadiness(detections, chains.points(right)));
-                let score = fusion * volume * middle * motion;
-                if score < EVENT_FLOOR {
-                    continue;
-                }
-                found.extend(candidate(
-                    Choice::Merge {
-                        first: left,
-                        second: right,
+    fn merges(&mut self, reachable: &BTreeMap<usize, Vec<(usize, f32)>>) {
+        let detections = self.detections;
+        let overlap_gate = f64::from(self.params.events().merge_overlap());
+        let range = self.params.events().merge_range();
+        for (&target, sources) in reachable {
+            if sources.len() < 2 {
+                continue;
+            }
+            let mut members = sources.clone();
+            members.sort_unstable_by(|left, right| {
+                left.1.total_cmp(&right.1).then(left.0.cmp(&right.0))
+            });
+            members.truncate(PAIRS);
+            let seat = detections.centroid(target);
+            let radii = detections.radii(target);
+            for first in 0..members.len() {
+                for second in first + 1..members.len() {
+                    let (left, _) = members[first];
+                    let (right, _) = members[second];
+                    if detections.frame(left) != detections.frame(right) {
+                        continue;
+                    }
+                    let reach = (detections.frame(target) - detections.frame(left)) as f32;
+                    let left_position =
+                        detections.centroid(left) + self.motion.velocity(left) * reach;
+                    let right_position =
+                        detections.centroid(right) + self.motion.velocity(right) * reach;
+                    if !within(left_position, seat, range) || !within(right_position, seat, range) {
+                        continue;
+                    }
+                    let overlap = overlapping(
+                        left_position,
+                        detections.radii(left),
+                        right_position,
+                        detections.radii(right),
+                    );
+                    if overlap < overlap_gate {
+                        continue;
+                    }
+                    let fusion = fused(overlap);
+                    if fusion <= 0.0 {
+                        continue;
+                    }
+                    let volume = conserved(
+                        volume(detections.radius(left)) + volume(detections.radius(right)),
+                        volume(detections.radius(target)),
+                        MERGE_VOLUME_SPREAD,
+                    );
+                    let middle = centred(seat, (left_position + right_position) * 0.5, radii);
+                    if middle <= 0.0 {
+                        continue;
+                    }
+                    let motion_weight = self
+                        .motion
+                        .steadiness(left)
+                        .min(self.motion.steadiness(right));
+                    let score = fusion * volume * middle * motion_weight;
+                    if score < EVENT_FLOOR {
+                        continue;
+                    }
+                    self.found.push(Hypothesis::merge(
+                        left,
+                        right,
                         target,
-                    },
-                    score,
-                    0.0,
-                ));
+                        score.min(SCORE_CEILING),
+                    ));
+                }
             }
         }
     }
-}
-
-fn candidate(choice: Choice, score: f64, gap: f64) -> Option<Candidate> {
-    (score > 0.0).then(|| Candidate {
-        choice,
-        score: score.min(SCORE_CEILING),
-        gap,
-    })
 }
 
 fn gap_share(reach: u32) -> f64 {
@@ -323,30 +290,4 @@ fn overlapping(first: Vec3, first_radii: [f32; 3], second: Vec3, second_radii: [
 
 fn fused(overlap: f64) -> f64 {
     (-0.5 * ((overlap - MERGE_OVERLAP) / MERGE_SPREAD).powi(2)).exp()
-}
-
-fn steadiness(detections: &Detections, points: &[usize]) -> f64 {
-    if points.len() < 3 {
-        return 1.0;
-    }
-    let count = points.len();
-    let first = points[count - 3];
-    let middle = points[count - 2];
-    let last = points[count - 1];
-    let span = |from: usize, to: usize| {
-        f32::max(
-            (detections.frame(to) - detections.frame(from)) as f32,
-            1.0e-6,
-        )
-    };
-    let leaving = detections.voxels(detections.centroid(middle) - detections.centroid(first))
-        / span(first, middle);
-    let arriving = detections.voxels(detections.centroid(last) - detections.centroid(middle))
-        / span(middle, last);
-    let speed = 0.5 * (leaving.length() + arriving.length());
-    if speed <= 1.0e-6 {
-        return 1.0;
-    }
-    let jerk = (arriving - leaving).length();
-    f64::from(1.0 / (1.0 + jerk / speed))
 }

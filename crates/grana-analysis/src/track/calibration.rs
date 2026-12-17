@@ -1,3 +1,9 @@
+use std::collections::BTreeMap;
+
+use grana_sync::Cancel;
+
+use super::packing;
+
 const SCORE_GAIN: f64 = 6.0;
 const SCORE_PRIOR: f64 = 0.5;
 const DIVISION_PRIOR: f64 = 3.0;
@@ -21,9 +27,28 @@ impl Family {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Choice {
+    Link {
+        source: usize,
+        target: usize,
+    },
+    Divide {
+        source: usize,
+        first: usize,
+        second: usize,
+    },
+    Merge {
+        first: usize,
+        second: usize,
+        target: usize,
+    },
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Hypothesis {
-    pub(super) nodes: [u32; 3],
+    pub(super) choice: Choice,
+    pub(super) slots: [u32; 4],
     pub(super) count: u8,
     pub(super) edges: u8,
     pub(super) family: Family,
@@ -32,64 +57,190 @@ pub(super) struct Hypothesis {
 }
 
 impl Hypothesis {
-    fn members(&self) -> &[u32] {
-        &self.nodes[..self.count as usize]
+    pub(super) fn link(source: usize, target: usize, score: f64, gap: f64) -> Self {
+        Self {
+            choice: Choice::Link { source, target },
+            slots: [slot_out(source), slot_in(target), 0, 0],
+            count: 2,
+            edges: 1,
+            family: Family::Link,
+            score,
+            gap,
+        }
     }
+
+    pub(super) fn divide(source: usize, first: usize, second: usize, score: f64) -> Self {
+        Self {
+            choice: Choice::Divide {
+                source,
+                first,
+                second,
+            },
+            slots: [
+                slot_out(source),
+                slot_in(first),
+                slot_in(second),
+                slot_event(source),
+            ],
+            count: 4,
+            edges: 2,
+            family: Family::Divide,
+            score,
+            gap: 0.0,
+        }
+    }
+
+    pub(super) fn merge(first: usize, second: usize, target: usize, score: f64) -> Self {
+        Self {
+            choice: Choice::Merge {
+                first,
+                second,
+                target,
+            },
+            slots: [
+                slot_out(first),
+                slot_out(second),
+                slot_in(target),
+                slot_event(target),
+            ],
+            count: 4,
+            edges: 2,
+            family: Family::Merge,
+            score,
+            gap: 0.0,
+        }
+    }
+
+    fn members(&self) -> &[u32] {
+        &self.slots[..self.count as usize]
+    }
+}
+
+fn slot_in(node: usize) -> u32 {
+    u32::try_from(node * 3).expect("a tracking detection fits the slot index")
+}
+
+fn slot_out(node: usize) -> u32 {
+    u32::try_from(node * 3 + 1).expect("a tracking detection fits the slot index")
+}
+
+fn slot_event(node: usize) -> u32 {
+    u32::try_from(node * 3 + 2).expect("a tracking detection fits the slot index")
 }
 
 fn log_odds(hypothesis: &Hypothesis) -> f64 {
     SCORE_GAIN * hypothesis.score - SCORE_PRIOR + hypothesis.family.offset() + hypothesis.gap
 }
 
-pub(super) fn selection(hypothesis: &Hypothesis, posterior: f64) -> f64 {
-    let posterior = posterior.clamp(1.0e-9, 1.0 - 1.0e-9);
-    let logit = (posterior / (1.0 - posterior)).ln();
-    f64::from(hypothesis.edges) * (logit + (MISSING_COST / SPURIOUS_COST).ln())
+fn selection(hypothesis: &Hypothesis) -> f64 {
+    f64::from(hypothesis.edges) * (log_odds(hypothesis) + (MISSING_COST / SPURIOUS_COST).ln())
 }
 
-pub(super) struct Marginals {
-    probability: Vec<f64>,
-}
-
-impl Marginals {
-    pub(super) fn probability(&self, index: usize) -> f64 {
-        self.probability[index]
-    }
-}
-
-pub(super) fn marginals(
+pub(super) fn resolve(
     hypotheses: &[Hypothesis],
-    incidents: &[Vec<u32>],
-    node_count: usize,
-) -> Marginals {
+    slot_count: usize,
+    cancel: &Cancel,
+) -> Option<Vec<(usize, f64)>> {
+    let mut probability = vec![0.0; hypotheses.len()];
+    let mut roots = (0..slot_count).collect::<Vec<usize>>();
+    for hypothesis in hypotheses {
+        let first = find(&mut roots, hypothesis.slots[0] as usize);
+        for &slot in hypothesis.members().iter().skip(1) {
+            let other = find(&mut roots, slot as usize);
+            if other != first {
+                roots[other] = first;
+            }
+        }
+    }
+    let mut groups = BTreeMap::<usize, Vec<usize>>::new();
+    for (index, hypothesis) in hypotheses.iter().enumerate() {
+        let root = find(&mut roots, hypothesis.slots[0] as usize);
+        groups.entry(root).or_default().push(index);
+    }
+    for group in groups.values() {
+        if cancel.cancelled() {
+            return None;
+        }
+        marginals(hypotheses, group, &mut probability);
+    }
+    let entries = hypotheses
+        .iter()
+        .map(|hypothesis| packing::Entry {
+            slots: hypothesis.slots,
+            count: hypothesis.count,
+            weight: selection(hypothesis),
+        })
+        .collect::<Vec<_>>();
+    let chosen = packing::pack(&entries, slot_count, cancel)?;
+    Some(
+        chosen
+            .into_iter()
+            .map(|index| (index, probability[index].clamp(1.0e-9, 1.0)))
+            .collect(),
+    )
+}
+
+fn marginals(hypotheses: &[Hypothesis], group: &[usize], probability: &mut [f64]) {
+    let mut slot_ids = BTreeMap::<u32, u32>::new();
+    let mut local = Vec::with_capacity(group.len());
+    for &index in group {
+        let hypothesis = hypotheses[index];
+        let mut slots = [0u32; 4];
+        for slot in 0..hypothesis.count as usize {
+            let next = slot_ids.len() as u32;
+            let mapped = *slot_ids.entry(hypothesis.slots[slot]).or_insert(next);
+            slots[slot] = mapped;
+        }
+        local.push(Hypothesis {
+            slots,
+            ..hypothesis
+        });
+    }
+    let node_count = slot_ids.len();
+    let mut incidents = vec![Vec::<u32>::new(); node_count];
+    for (position, hypothesis) in local.iter().enumerate() {
+        for &slot in hypothesis.members() {
+            incidents[slot as usize].push(position as u32);
+        }
+    }
     let mut enumeration = Enumeration {
-        hypotheses,
-        incidents,
+        hypotheses: &local,
+        incidents: &incidents,
         used: vec![false; node_count],
         taken: Vec::new(),
-        mass: vec![0.0; hypotheses.len()],
+        mass: vec![0.0; local.len()],
         total: 0.0,
         steps: 0,
         exhausted: false,
     };
     enumeration.run(0, 1.0);
-    let mut probability = vec![0.0; hypotheses.len()];
     if enumeration.exhausted || !enumeration.total.is_finite() || enumeration.total <= 0.0 {
-        return Marginals {
-            probability: mean_field(hypotheses),
-        };
+        for (position, &index) in group.iter().enumerate() {
+            probability[index] = mean_field(&local[position]);
+        }
+        return;
     }
-    for (position, mass) in enumeration.mass.iter().enumerate() {
-        probability[position] = mass / enumeration.total;
+    for (position, &index) in group.iter().enumerate() {
+        probability[index] = enumeration.mass[position] / enumeration.total;
     }
-    Marginals { probability }
 }
 
-fn mean_field(hypotheses: &[Hypothesis]) -> Vec<f64> {
-    hypotheses
-        .iter()
-        .map(|hypothesis| 1.0 / (1.0 + (-log_odds(hypothesis)).exp()))
-        .collect()
+fn mean_field(hypothesis: &Hypothesis) -> f64 {
+    1.0 / (1.0 + (-log_odds(hypothesis)).exp())
+}
+
+fn find(roots: &mut [usize], index: usize) -> usize {
+    let mut root = index;
+    while roots[root] != root {
+        root = roots[root];
+    }
+    let mut walk = index;
+    while roots[walk] != walk {
+        let next = roots[walk];
+        roots[walk] = root;
+        walk = next;
+    }
+    root
 }
 
 struct Enumeration<'a> {
@@ -169,8 +320,8 @@ impl Enumeration<'_> {
                 } else if let Some(position) = frame.held.take() {
                     self.taken.pop();
                     let hypothesis = self.hypotheses[position];
-                    for &node in hypothesis.members() {
-                        self.used[node as usize] = false;
+                    for &slot in hypothesis.members() {
+                        self.used[slot as usize] = false;
                     }
                     Act::Stay
                 } else {
@@ -182,12 +333,12 @@ impl Enumeration<'_> {
                         if hypothesis
                             .members()
                             .iter()
-                            .any(|node| self.used[*node as usize])
+                            .any(|slot| self.used[*slot as usize])
                         {
                             Act::Stay
                         } else {
-                            for &node in hypothesis.members() {
-                                self.used[node as usize] = true;
+                            for &slot in hypothesis.members() {
+                                self.used[slot as usize] = true;
                             }
                             self.taken.push(position);
                             frame.held = Some(position);

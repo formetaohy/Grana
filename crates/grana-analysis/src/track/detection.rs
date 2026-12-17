@@ -50,6 +50,10 @@ impl Detections {
         self.detections.is_empty()
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.detections.len()
+    }
+
     pub(crate) fn frame_count(&self) -> usize {
         self.spans.len()
     }
