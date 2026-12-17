@@ -292,9 +292,10 @@ impl Job<'_> {
                 ))
             }
             DestinationKind::Movie => {
-                let poses = grana_offline::poses(self.timeline);
+                let poses =
+                    grana_offline::movie_poses(self.timeline, self.scene.frame_count(), camera);
                 if poses.is_empty() {
-                    return Err(Fault::NoKeyframeFilm);
+                    return Err(Fault::DatasetNoFrames);
                 }
                 Ok(Plan::movie(
                     self.output.to_path_buf(),
@@ -310,7 +311,7 @@ impl Job<'_> {
                 if frames == 0 {
                     return Err(Fault::DatasetNoFrames);
                 }
-                let poses = (0..frames).map(|time| Pose { time, camera }).collect();
+                let poses = grana_offline::frame_poses(frames, camera);
                 Ok(Plan::sequence(
                     self.output.to_path_buf(),
                     grana_session::slug(self.scene.dataset.name()),

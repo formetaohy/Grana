@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 use grana_volume::Level;
@@ -25,6 +26,21 @@ pub struct Labels {
 impl Labels {
     pub fn empty() -> Self {
         Self { images: Vec::new() }
+    }
+
+    pub fn read_archive(path: &Path) -> Result<Self, Error> {
+        let root = Root::local(path)?;
+        let opened = Group::open(root.listable(), "/").map_err(|error| Error::Open {
+            path: root.tag("/"),
+            detail: error.to_string(),
+        })?;
+        let names = names(&root.tag("/"), opened.attributes())?;
+        let readable = root.readable();
+        let mut images = Vec::with_capacity(names.len());
+        for name in names {
+            images.push(image(&root, "/", &name, readable.clone(), None)?);
+        }
+        Ok(Self { images })
     }
 
     pub fn images(&self) -> &[Label] {
@@ -216,7 +232,13 @@ pub(crate) fn read_at(root: &Root, group: &str, frame: &Frame) -> Result<Labels,
     let names = names(&root.tag(&labels_group), opened.attributes())?;
     let mut images = Vec::with_capacity(names.len());
     for name in names {
-        images.push(image(root, &labels_group, &name, readable.clone(), frame)?);
+        images.push(image(
+            root,
+            &labels_group,
+            &name,
+            readable.clone(),
+            Some(frame),
+        )?);
     }
     Ok(Labels { images })
 }
@@ -291,12 +313,16 @@ fn names(origin: &str, attributes: &Map<String, Value>) -> Result<Vec<String>, E
     Ok(names)
 }
 
+pub fn read_archive(path: &Path) -> Result<Labels, Error> {
+    Labels::read_archive(path)
+}
+
 fn image(
     root: &Root,
     labels_group: &str,
     name: &str,
     store: Arc<dyn ReadableStorageTraits>,
-    frame: &Frame,
+    frame: Option<&Frame>,
 ) -> Result<Label, Error> {
     let group_path = crate::zarr::hcs::join(labels_group, name);
     let origin = root.tag(&group_path);
@@ -327,6 +353,10 @@ fn image(
                 }
             })?;
         if !dataset.placed {
+            let frame = frame.ok_or_else(|| Error::Unsupported {
+                path: origin.clone(),
+                detail: "a standalone label image places every resolution level".to_string(),
+            })?;
             let parent = frame
                 .parent(layout.extent)
                 .map_err(|detail| Error::Metadata {
@@ -372,17 +402,18 @@ fn image(
             detail: "the label levels are not ordered from fine to coarse".to_string(),
         });
     }
-    let geometry = frame
-        .place(
-            &levels
-                .iter()
-                .map(|level| level.layout.clone())
-                .collect::<Vec<_>>(),
-        )
-        .map_err(|detail| Error::Unsupported {
-            path: origin.clone(),
-            detail,
-        })?;
+    let layouts = levels
+        .iter()
+        .map(|level| level.layout.clone())
+        .collect::<Vec<_>>();
+    let geometry = match frame {
+        Some(frame) => frame.place(&layouts),
+        None => crate::zarr::frame::levels(&layouts).map(|(levels, _)| levels),
+    }
+    .map_err(|detail| Error::Unsupported {
+        path: origin.clone(),
+        detail,
+    })?;
     Ok(Label {
         origin,
         name: name.to_string(),
@@ -545,6 +576,7 @@ fn widen(path: &str, value: i128) -> Result<u32, Error> {
 
 #[cfg(test)]
 mod tests {
+    use grana_sync::Cancel;
     use zarrs::array::{ArrayBuilder, FillValue};
     use zarrs::filesystem::FilesystemStore;
 
@@ -596,5 +628,110 @@ mod tests {
         let array = label_array("u64-max", uint64(), FillValue::from(u64::MAX));
         assert!(background("labels", &array, Kind::U64).is_err());
         assert!(retrieve(&array, &subset(), "labels", Kind::U64).is_err());
+    }
+
+    #[test]
+    fn a_label_archive_round_trips_every_level_and_frame() {
+        let path =
+            std::env::temp_dir().join(format!("grana-zarr-label-archive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let levels = [
+            Level::new(
+                grana_volume::Extent::new(8, 6, 4),
+                grana_volume::Spacing::new(0.5, 0.25, 1.0),
+            ),
+            Level::new(
+                grana_volume::Extent::new(4, 3, 2),
+                grana_volume::Spacing::new(1.0, 0.5, 2.0),
+            ),
+        ];
+        let frames = [0, 1];
+        let cancel = Cancel::new();
+        let properties = [
+            (1, "cell 1".to_string()),
+            (2, "cell 2".to_string()),
+            (3, "cell 3".to_string()),
+        ];
+        let fill =
+            |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
+                for z in 0..extent[2] {
+                    for y in 0..extent[1] {
+                        for x in 0..extent[0] {
+                            let value = (origin[0]
+                                + x
+                                + 3 * (origin[1] + y)
+                                + 7 * (origin[2] + z)
+                                + 11 * time
+                                + 13 * level as u32)
+                                % 4;
+                            let slot = (x + extent[0] * (y + extent[1] * z)) as usize;
+                            data[slot] = value;
+                        }
+                    }
+                }
+                Ok(())
+            };
+        let mut progress = |_: usize, _: usize| {};
+        crate::zarr::label::write_archive(
+            &path,
+            crate::zarr::label::ArchiveSpec {
+                levels: &levels,
+                frames: 2,
+                interval: 1.5,
+                calibration: grana_volume::Calibration::Declared,
+                placement: [0.0; 3],
+                label: crate::zarr::label::LabelSpec {
+                    name: "cells",
+                    frames: &frames,
+                    labels: 3,
+                    color: [1.0, 0.25, 0.5],
+                    opacity: 0.75,
+                    properties: &properties,
+                    fill: &fill,
+                    cancel: &cancel,
+                    progress: &mut progress,
+                },
+            },
+        )
+        .expect("the label archive writes");
+        let labels = read_archive(&path).expect("the label archive reads");
+        assert_eq!(labels.images().len(), 1);
+        let label = &labels.images()[0];
+        assert_eq!(label.name(), "cells");
+        assert_eq!(label.frames(), 2);
+        assert_eq!(label.level_count(), levels.len());
+        for (level, expected) in levels.iter().enumerate() {
+            let geometry = label.level(level).expect("every level reads");
+            assert_eq!(geometry.extent(), expected.extent());
+            let spacing = geometry.spacing();
+            let target = expected.spacing();
+            assert!((spacing.x() - target.x()).abs() < 1.0e-4);
+            assert!((spacing.y() - target.y()).abs() < 1.0e-4);
+            assert!((spacing.z() - target.z()).abs() < 1.0e-4);
+            let extent = geometry.extent();
+            for time in frames {
+                let expected_values = (0..expected.extent().z())
+                    .flat_map(|z| {
+                        (0..expected.extent().y()).flat_map(move |y| {
+                            let time = time;
+                            let level = level;
+                            (0..expected.extent().x()).map(move |x| {
+                                (x + 3 * y + 7 * z + 11 * time + 13 * level as u32) % 4
+                            })
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let values = label
+                    .read(
+                        time,
+                        level,
+                        &[0..extent.x(), 0..extent.y(), 0..extent.z()],
+                        [0; 3],
+                    )
+                    .expect("the archived voxels read");
+                assert_eq!(values, expected_values);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&path);
     }
 }

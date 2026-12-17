@@ -63,9 +63,6 @@ pub enum Fault {
         path: String,
     },
     Cancelled,
-    TimelineEmpty {
-        path: String,
-    },
     NoFrameRender {
         path: String,
     },
@@ -854,7 +851,6 @@ pub enum Fault {
     SequenceFolderExists {
         path: String,
     },
-    NoKeyframeFilm,
     DatasetNoFrames,
     LineagePageFormat,
     RenderFormat {
@@ -1047,10 +1043,6 @@ impl Fault {
             Self::Cancelled => match english {
                 true => "the operation was cancelled".to_string(),
                 false => "操作已取消".to_string(),
-            },
-            Self::TimelineEmpty { path } => match english {
-                true => format!("the timeline of {path} holds no keyframe to film"),
-                false => format!("{path} 的时间线没有可拍摄的关键帧"),
             },
             Self::NoFrameRender { path } => match english {
                 true => format!("{path} holds no frame to render"),
@@ -1834,10 +1826,6 @@ impl Fault {
             Self::SequenceFolderExists { path } => match english {
                 true => format!("{path} already exists, and a frame sequence writes a new folder"),
                 false => format!("{path} 已存在，帧序列需要写入新文件夹"),
-            },
-            Self::NoKeyframeFilm => match english {
-                true => "the timeline holds no keyframe to film".to_string(),
-                false => "时间线没有可拍摄的关键帧".to_string(),
             },
             Self::DatasetNoFrames => match english {
                 true => "the dataset holds no frame to render".to_string(),

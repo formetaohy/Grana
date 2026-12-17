@@ -26,6 +26,7 @@ labels! {
     no_objects => "No objects to export" / "没有可导出的对象";
     mesh => "Mesh" / "网格";
     labels => "Labels" / "标签";
+    label_archive => "Label Archive" / "标签归档";
     all => "All sets" / "全部对象集";
     tracks => "Tracks" / "轨迹";
     localizations => "Localizations" / "定位表";

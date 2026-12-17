@@ -212,11 +212,31 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     .is_none_or(|position| region.contains(glam::Vec3::from(position)))
             });
         }
+        if spec
+            .measure()
+            .is_some_and(|measure| measure.scope() == grana_measure::Scope::Current)
+            && !matches!(
+                spec.group(),
+                grana_measure::Group::Track | grana_measure::Group::Molecule
+            )
+        {
+            let time = task
+                .protocol
+                .view()
+                .map_or(scene.time(), |view| view.time());
+            rows.retain(|row| table.observation(*row as usize).time() == Some(time));
+        }
         if let Some((column, descending)) = resolved.as_ref().and_then(|resolved| resolved.sort) {
             table.sort(&mut rows, column, descending);
         }
+        let columns = match &resolved {
+            Some(resolved) => (0..table.columns().len())
+                .filter(|column| resolved.shown.contains(column))
+                .collect::<Vec<_>>(),
+            None => (0..table.columns().len()).collect(),
+        };
         let file = format!("{}-{}.csv", spec.key(), spec.group().key());
-        stream(&folder.join(&file), &table, &rows)?;
+        stream(&folder.join(&file), &table, &rows, &columns)?;
         objects += rows.len();
         let curation = scene
             .objects
@@ -296,7 +316,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         });
         let table = crate::points::table(&scene, &channels, task.cancel)?;
         let rows = (0..table.rows() as u32).collect::<Vec<_>>();
-        stream(&folder.join("points-objects.csv"), &table, &rows)?;
+        let columns = (0..table.columns().len()).collect::<Vec<_>>();
+        stream(&folder.join("points-objects.csv"), &table, &rows, &columns)?;
     }
     if scene
         .annotations
@@ -871,14 +892,19 @@ fn write(path: &Path, text: &str) -> Result<(), Fault> {
     })
 }
 
-fn stream(path: &Path, table: &grana_measure::Table, rows: &[u32]) -> Result<(), Fault> {
+fn stream(
+    path: &Path,
+    table: &grana_measure::Table,
+    rows: &[u32],
+    columns: &[usize],
+) -> Result<(), Fault> {
     let fault = |error: std::io::Error| Fault::Write {
         path: path.display().to_string(),
         detail: error.to_string(),
     };
     let mut writer = std::io::BufWriter::new(std::fs::File::create(path).map_err(fault)?);
     table
-        .write_csv_rows(&mut writer, rows, &mut |_, _| {})
+        .write_csv_rows(&mut writer, rows, columns, &mut |_, _| {})
         .map_err(fault)?;
     std::io::Write::flush(&mut writer).map_err(fault)
 }

@@ -96,9 +96,11 @@ impl Capture for OfflineCapture {
                 size,
                 request.transparent,
                 &request.view.timeline,
+                scene.frame_count(),
+                camera,
                 scene.region,
             )
-            .ok_or_else(|| grana_i18n::Fault::TimelineEmpty {
+            .ok_or_else(|| grana_i18n::Fault::NoFrameRender {
                 path: path.display().to_string(),
             })?,
             CaptureKind::Sequence => crate::capture_plan::sequence(
@@ -455,6 +457,8 @@ mod tests {
                 OutputSize::of(64, 64),
                 transparent,
                 &view.timeline,
+                scene.frame_count(),
+                view.camera,
                 scene.region,
             )
             .expect("the movie timeline carries keyframes");
@@ -464,6 +468,57 @@ mod tests {
                 &interactive_path,
                 &format!("transparent={transparent} movie"),
             );
+        }
+        let mut timelapse = view.clone();
+        timelapse.timeline = Timeline::new(30, 1.0);
+        for transparent in [false, true] {
+            let extension = if transparent { "mov" } else { "mp4" };
+            let batch_path = root.join(format!("batch-timelapse-{extension}.{extension}"));
+            let interactive_path =
+                root.join(format!("interactive-timelapse-{extension}.{extension}"));
+            batch(
+                &capture,
+                &channels,
+                &scene,
+                request(&timelapse, [64, 64], transparent, CaptureKind::Movie),
+                &batch_path,
+            );
+            let plan = crate::capture_plan::movie(
+                interactive_path.clone(),
+                OutputSize::of(64, 64),
+                transparent,
+                &timelapse.timeline,
+                scene.frame_count(),
+                timelapse.camera,
+                scene.region,
+            )
+            .expect("the dataset frames carry the timelapse");
+            interactive(&mut worker, plan, &image, &scene);
+            same(
+                &batch_path,
+                &interactive_path,
+                &format!("transparent={transparent} timelapse"),
+            );
+            if !transparent {
+                let cli_path = root.join("render-timelapse.mp4");
+                let output = crate::render::run(&crate::render::Request {
+                    input: source.join("image.ome.zarr"),
+                    output: cli_path.clone(),
+                    width: Some(64),
+                    height: Some(64),
+                    time: None,
+                    view: None,
+                    lineage: None,
+                    transparent: false,
+                    projection: None,
+                })
+                .expect("the render films the timelapse without keyframes");
+                same(
+                    &batch_path,
+                    &output,
+                    "the keyless timelapse of the render, batch and interactive capture",
+                );
+            }
         }
         for transparent in [false, true] {
             let suffix = if transparent { "transparent" } else { "opaque" };

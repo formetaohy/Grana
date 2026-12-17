@@ -5,15 +5,28 @@ use grana_i18n::Fault;
 use grana_object::{LabelRaster, Shape};
 use grana_scene::{ObjectSetId, ObjectSource, Scene};
 use grana_sync::{Cancel, Mutex};
-use grana_volume::Level;
+use grana_volume::{Calibration, Level};
 
 const CACHED_FRAMES: usize = 4;
 
 const LABEL_LIMIT: usize = u32::MAX as usize;
 
+enum Destination {
+    Dataset {
+        path: PathBuf,
+        group: String,
+    },
+    Archive {
+        path: PathBuf,
+        frames: u32,
+        interval: f32,
+        calibration: Calibration,
+        placement: [f32; 3],
+    },
+}
+
 pub struct Job {
-    path: PathBuf,
-    group: String,
+    destination: Destination,
     name: String,
     frames: Vec<u32>,
     labels: usize,
@@ -30,11 +43,37 @@ pub fn prepare(
     path: Option<PathBuf>,
     group: &str,
 ) -> Result<Job, Fault> {
-    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     if scene.dataset.origin() != grana_scene::Origin::Zarr {
         return Err(Fault::LabelLocal);
     }
     let path = path.ok_or(Fault::LabelNoZarr)?;
+    prepare_job(
+        scene,
+        set,
+        Destination::Dataset {
+            path,
+            group: grana_format::zarr::group_path(Path::new(group)),
+        },
+    )
+}
+
+pub fn prepare_archive(scene: &Scene, set: ObjectSetId, path: PathBuf) -> Result<Job, Fault> {
+    let pyramid = scene.dataset.pyramid();
+    prepare_job(
+        scene,
+        set,
+        Destination::Archive {
+            path,
+            frames: scene.frame_count(),
+            interval: scene.dataset.frame_interval(),
+            calibration: pyramid.calibration(),
+            placement: pyramid.placement(),
+        },
+    )
+}
+
+fn prepare_job(scene: &Scene, set: ObjectSetId, destination: Destination) -> Result<Job, Fault> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let frames = (0..scene.frame_count())
         .filter(|time| object.frame_stamp(*time).is_some())
         .collect::<Vec<_>>();
@@ -75,8 +114,7 @@ pub fn prepare(
         return Err(Fault::NoStoredLevel);
     }
     Ok(Job {
-        path,
-        group: grana_format::zarr::group_path(Path::new(group)),
+        destination,
         name: grana_scene::slug(object.name()),
         frames,
         labels,
@@ -95,8 +133,7 @@ impl Job {
         progress: &mut dyn FnMut(usize, usize),
     ) -> Result<grana_format::zarr::Written, Fault> {
         let Job {
-            path,
-            group,
+            destination,
             name,
             frames,
             labels,
@@ -106,7 +143,7 @@ impl Job {
             levels,
             title,
         } = self;
-        let labeling = Labeling::new(objects, labels, levels, title);
+        let labeling = Labeling::new(objects, labels, levels.clone(), title);
         let properties = labeling.properties();
         let fill =
             |level: usize, time: u32, origin: [u32; 3], extent: [u32; 3], data: &mut [u32]| {
@@ -117,21 +154,39 @@ impl Job {
                     .fill(level, time, origin, extent, data)
                     .map_err(|fault| fault.to_string())
             };
-        grana_format::zarr::write_group_labels(
-            &path,
-            &group,
-            grana_format::zarr::LabelSpec {
-                name: &name,
-                frames: &frames,
-                labels,
-                color,
-                opacity,
-                properties: &properties,
-                fill: &fill,
-                cancel,
-                progress,
-            },
-        )
+        let label = grana_format::zarr::LabelSpec {
+            name: &name,
+            frames: &frames,
+            labels,
+            color,
+            opacity,
+            properties: &properties,
+            fill: &fill,
+            cancel,
+            progress,
+        };
+        match destination {
+            Destination::Dataset { path, group } => {
+                grana_format::zarr::write_group_labels(&path, &group, label)
+            }
+            Destination::Archive {
+                path,
+                frames,
+                interval,
+                calibration,
+                placement,
+            } => grana_format::zarr::write_label_archive(
+                &path,
+                grana_format::zarr::LabelArchiveSpec {
+                    levels: &levels,
+                    frames,
+                    interval,
+                    calibration,
+                    placement,
+                    label,
+                },
+            ),
+        }
         .map_err(|error| Fault::external(error.to_string()))
     }
 }

@@ -52,10 +52,9 @@ impl Protocol {
             return Ok(());
         };
         let resolved = spec.resolve(table).map_err(Fault::external)?;
-        let identity = table.identity_columns();
         let columns = table.columns().len();
         measure.show_all_columns();
-        for column in identity..columns {
+        for column in 0..columns {
             if !resolved.shown.contains(&column) {
                 measure.set_column_visible(column, false);
             }

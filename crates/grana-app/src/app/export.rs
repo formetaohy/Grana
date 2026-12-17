@@ -498,10 +498,6 @@ impl App {
         if !self.export_ready() {
             return;
         }
-        if self.session.timeline().is_empty() {
-            self.set_output_message(grana_i18n::app::set_keyframe(self.workspace.language));
-            return;
-        }
         let Some(scene) = self.session.scene() else {
             return;
         };
@@ -537,14 +533,27 @@ impl App {
         if !self.export_ready() {
             return;
         }
-        let Some(region) = self.session.scene().map(|scene| scene.region) else {
+        let Some(scene) = self.session.scene() else {
             return;
         };
+        let frames = scene.frame_count();
+        if frames == 0 {
+            self.set_output_message(grana_i18n::app::no_time_point(self.workspace.language));
+            return;
+        }
+        let region = scene.region;
+        let camera = self.panes.pane(0).camera().state();
         let size = self.output_size(width, true);
-        let Some(plan) =
-            crate::capture_plan::movie(path, size, transparent, self.session.timeline(), region)
-        else {
-            self.set_output_message(grana_i18n::app::set_keyframe(self.workspace.language));
+        let Some(plan) = crate::capture_plan::movie(
+            path,
+            size,
+            transparent,
+            self.session.timeline(),
+            frames,
+            camera,
+            region,
+        ) else {
+            self.set_output_message(grana_i18n::app::no_time_point(self.workspace.language));
             return;
         };
         self.start_export(plan);

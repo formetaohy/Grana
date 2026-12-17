@@ -18,13 +18,17 @@ fn write(
     path: &Path,
     table: &Table,
     rows: &[u32],
+    columns: &[usize],
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PathBuf, Fault> {
     let fault = |error: std::io::Error| Fault::Write {
         path: path.display().to_string(),
         detail: error.to_string(),
     };
-    stream(path, |writer| table.write_csv_rows(writer, rows, progress)).map_err(fault)?;
+    stream(path, |writer| {
+        table.write_csv_rows(writer, rows, columns, progress)
+    })
+    .map_err(fault)?;
     table.release();
     Ok(path.to_path_buf())
 }
@@ -34,7 +38,11 @@ pub(super) fn write_whole(path: &Path, table: &Table) -> Result<(), Fault> {
         path: path.display().to_string(),
         detail: error.to_string(),
     };
-    stream(path, |writer| table.write_csv(writer, &mut |_, _| {})).map_err(fault)?;
+    let columns = (0..table.columns().len()).collect::<Vec<_>>();
+    stream(path, |writer| {
+        table.write_csv(writer, &columns, &mut |_, _| {})
+    })
+    .map_err(fault)?;
     table.release();
     Ok(())
 }
@@ -388,7 +396,8 @@ impl Session {
             Writer::start(label, path, move |_, progress, path| {
                 let table = grana_pipeline::points::build(source, interval)?;
                 let rows = (0..table.rows() as u32).collect::<Vec<_>>();
-                write(path, &table, &rows, progress).map(|_| ())
+                let columns = (0..table.columns().len()).collect::<Vec<_>>();
+                write(path, &table, &rows, &columns, progress).map(|_| ())
             }),
             "measurement point".to_string(),
         ));
@@ -564,7 +573,7 @@ impl Session {
         let Some(scene) = self.document.scene.as_ref() else {
             return;
         };
-        let Some((table, rows)) = self.document.measure.export(scene) else {
+        let Some((table, rows, columns)) = self.document.measure.export(scene) else {
             self.notices
                 .say(Message::error(Notice::StatisticsUnmeasured(
                     name,
@@ -575,7 +584,7 @@ impl Session {
         let label = Label::Statistics(name.clone());
         self.tasks.csv = Some((
             Writer::start(label, path, move |_, progress, path| {
-                write(path, &table, &rows, progress).map(|_| ())
+                write(path, &table, &rows, &columns, progress).map(|_| ())
             }),
             name,
         ));

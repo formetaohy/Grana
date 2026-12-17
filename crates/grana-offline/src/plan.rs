@@ -51,6 +51,21 @@ pub fn poses(timeline: &grana_animation::Timeline) -> Vec<Pose> {
         .collect()
 }
 
+pub fn frame_poses(frames: u32, camera: CameraState) -> Vec<Pose> {
+    (0..frames).map(|time| Pose { time, camera }).collect()
+}
+
+pub fn movie_poses(
+    timeline: &grana_animation::Timeline,
+    frames: u32,
+    camera: CameraState,
+) -> Vec<Pose> {
+    match timeline.is_empty() {
+        true => frame_poses(frames, camera),
+        false => poses(timeline),
+    }
+}
+
 pub struct Plan {
     destination: Destination,
     size: OutputSize,

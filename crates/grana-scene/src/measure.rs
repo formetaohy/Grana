@@ -739,13 +739,16 @@ impl Measure {
         self.table.as_deref()
     }
 
-    pub fn export(&self, scene: &Scene) -> Option<(Arc<Table>, Vec<u32>)> {
+    pub fn export(&self, scene: &Scene) -> Option<(Arc<Table>, Vec<u32>, Vec<usize>)> {
         if !self.settled(scene) {
             return None;
         }
         let table = Arc::clone(self.table.as_ref()?);
         let rows = self.current_rows()?;
-        Some((table, rows.rows().to_vec()))
+        let columns = (0..table.columns().len())
+            .filter(|column| self.visible.get(*column).copied().unwrap_or(false))
+            .collect();
+        Some((table, rows.rows().to_vec(), columns))
     }
 
     pub fn apply(&mut self, scene: &mut Scene) -> bool {

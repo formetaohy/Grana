@@ -7,6 +7,7 @@ use grana_i18n::what::What;
 use grana_pipeline::replay::Env as ReplayEnv;
 use grana_scene::{Job, ObjectSetId};
 
+use super::export::Writer;
 use super::*;
 
 impl Session {
@@ -19,6 +20,66 @@ impl Session {
                 Notice::fault(fault),
             ))),
         }
+    }
+
+    pub(super) fn export_label_archive(&mut self, set: ObjectSetId) {
+        if self.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            self.notices.say(Message::error(Notice::NoDataset));
+            return;
+        };
+        let Some(object) = scene.objects.get(set) else {
+            return;
+        };
+        let title = grana_i18n::dialog::export_label_archive(self.language, object.name());
+        let suggested = format!(
+            "{}-{}-labels.granalabels",
+            crate::slug(scene.dataset.name()),
+            crate::slug(object.key().as_str())
+        );
+        self.ask(
+            Inquiry::save(title, suggested).filter(
+                grana_i18n::dialog::filter_label_archive(self.language),
+                &["granalabels"],
+            ),
+            move |session, path| {
+                if let Some(path) = path {
+                    session.write_label_archive(set, path);
+                }
+            },
+        );
+    }
+
+    fn write_label_archive(&mut self, set: ObjectSetId, path: PathBuf) {
+        if self.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            self.notices.say(Message::error(Notice::NoDataset));
+            return;
+        };
+        let job = match grana_pipeline::label::prepare_archive(scene, set, path.clone()) {
+            Ok(job) => job,
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Exporting,
+                    self.object_name(set),
+                    Notice::fault(fault),
+                )));
+                return;
+            }
+        };
+        let subject = path.display().to_string();
+        self.tasks.file = Some((
+            Writer::start(Label::Labels, path, move |cancel, progress, _| {
+                job.write(cancel, progress).map(|_| ())
+            }),
+            subject,
+        ));
     }
 
     pub(super) fn export_all_labels(&mut self) {

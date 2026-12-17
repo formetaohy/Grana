@@ -1130,6 +1130,14 @@ fn length(vector: &[f64; 3]) -> f64 {
     vector.iter().map(|value| value * value).sum::<f64>().sqrt()
 }
 
+pub(crate) fn standard_axes(measured: bool) -> Result<Vec<Axis>, String> {
+    axes_of(
+        "the label archive",
+        Some(&Value::Array(crate::zarr::schema::axes(measured))),
+    )
+    .map_err(|error| error.to_string())
+}
+
 pub(crate) fn coordinate_systems(path: &str, value: &Value) -> Result<Vec<System>, Error> {
     let Some(systems) = value.get("coordinateSystems").and_then(Value::as_array) else {
         return Ok(Vec::new());

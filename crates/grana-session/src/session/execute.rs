@@ -1006,6 +1006,7 @@ impl Session {
             } => self.export_relation(source, target, shift),
             Command::ExportMeshes { scope, format } => self.export_meshes(scope, format),
             Command::ExportLabels(set) => self.export_labels(set),
+            Command::ExportLabelArchive(set) => self.export_label_archive(set),
             Command::ExportAllLabels => self.export_all_labels(),
             Command::ExportDataset => self.export_dataset(),
             Command::ExportPlate => self.export_plate(),

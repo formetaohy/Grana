@@ -368,14 +368,14 @@ fn view_tab<'a>(
             );
         }
         None => {
-            let empty = state.timeline.is_empty();
+            let ready = open && state.io.frames > 0;
             let actions = vec![
                 action(
                     ctx,
                     "export.movie.mp4",
                     grana_i18n::export::export_movie(language),
                     Role::Filled,
-                    open && !empty,
+                    ready,
                     Message::Command(Command::ExportMovie { transparent: false }),
                 ),
                 action(
@@ -383,7 +383,7 @@ fn view_tab<'a>(
                     "export.movie.mov",
                     grana_i18n::export::export_transparent(language),
                     Role::SurfaceHigh,
-                    open && !empty,
+                    ready,
                     Message::Command(Command::ExportMovie { transparent: true }),
                 ),
             ];
@@ -536,6 +536,14 @@ fn objects_tab<'a>(
             Role::SurfaceHigh,
             open && all_labels_ready,
             Message::Command(Command::ExportAllLabels),
+        ),
+        action(
+            ctx,
+            "export.labels.archive",
+            grana_i18n::export::label_archive(language),
+            Role::SurfaceHigh,
+            open && set.detected() > 0,
+            Message::Command(Command::ExportLabelArchive(id)),
         ),
     ];
     let label_buttons = buttons(ctx, "export.labels.actions", label_actions);

@@ -846,9 +846,20 @@ mod tests {
         let table = scene
             .table(set.id(), spec.group(), spec.aggregate())
             .expect("the replayed set measures");
+        let columns = match spec.measure() {
+            Some(measure) => {
+                let resolved = measure
+                    .resolve(&table)
+                    .expect("the replayed measure resolves");
+                (0..table.columns().len())
+                    .filter(|column| resolved.shown.contains(column))
+                    .collect::<Vec<_>>()
+            }
+            None => (0..table.columns().len()).collect(),
+        };
         let mut writer = Vec::new();
         table
-            .write_csv(&mut writer, &mut |_, _| {})
+            .write_csv(&mut writer, &columns, &mut |_, _| {})
             .expect("the table writes its csv");
         String::from_utf8(writer).expect("the csv is utf8")
     }
@@ -1026,6 +1037,325 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(image.parent().expect("the fixture has a parent"));
+    }
+
+    #[test]
+    fn statistics_columns_export_like_batch_and_persist() {
+        let image = write_fixture("column-export");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        let key = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(spots)
+            .expect("the spot set stays")
+            .key()
+            .as_str()
+            .to_string();
+        builder.execute(Command::SetMeasureSet(Some(spots)));
+        until(
+            &mut builder,
+            |session| session.measure().table().is_some(),
+            "the spots table",
+        );
+        let total = builder
+            .measure()
+            .table()
+            .expect("the builder measures its spots")
+            .columns()
+            .len();
+        let mut selected = vec![0, total / 2, total - 1];
+        selected.sort_unstable();
+        selected.dedup();
+        assert!(total >= 4 && selected.len() >= 3);
+        builder.execute(Command::ShowAllColumns);
+        for index in 0..total {
+            builder.execute(Command::SetColumnVisible {
+                index,
+                visible: selected.contains(&index),
+            });
+        }
+        let header = {
+            let table = builder
+                .measure()
+                .table()
+                .expect("the builder measures its spots");
+            let mut writer = Vec::new();
+            table
+                .write_csv_rows(&mut writer, &[], &selected, &mut |_, _| {})
+                .expect("the selected headers write");
+            String::from_utf8(writer).expect("the headers are utf8")
+        };
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 2.0),
+            export: grana_project::Export::new(64, 64, false),
+        };
+        builder.observe_view(view.clone());
+        until(
+            &mut builder,
+            |session| session.fingerprint.is_some(),
+            "the builder fingerprint",
+        );
+        let project_path = root.join("columns.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the column project save",
+        );
+        let cancel = grana_sync::Cancel::new();
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        let saved = grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+            .expect("the column project reads");
+        let persisted = saved
+            .measure
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (_, visible))| (*visible).then_some(index))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            persisted, selected,
+            "the project keeps the selected statistics columns"
+        );
+        builder.execute(Command::SetMeasureScope(grana_measure::Scope::Current));
+        builder.execute(Command::SetTime(1));
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .unwrap_or_else(|| {
+                panic!(
+                    "the builder captures its protocol: {:?}",
+                    builder
+                        .batch_message
+                        .as_ref()
+                        .map(|notice| notice.text(grana_i18n::Language::English))
+                )
+            })
+            .clone();
+        let protocol = snapshot_free(&protocol);
+        let spec = protocol
+            .sets()
+            .iter()
+            .find(|spec| spec.key() == key)
+            .expect("the captured protocol holds the measured set");
+        assert!(
+            spec.measure().is_some(),
+            "the captured protocol keeps the statistics selection"
+        );
+        let output = root.join("batch-columns");
+        let folder = run_batch_protocol(&protocol, &image, &output, None);
+        let batch_csv = std::fs::read(folder.join(format!("{key}-objects.csv")))
+            .expect("the batch statistics read");
+        let batch_text = String::from_utf8(batch_csv.clone()).expect("the batch csv is utf8");
+        assert!(
+            batch_text.starts_with(&header),
+            "the batch exports only the selected headers {header:?}: {batch_text}"
+        );
+        assert!(
+            batch_text.lines().count() > 1,
+            "the batch statistics hold measured rows"
+        );
+        let mut session = open(&image);
+        session.set_protocol(protocol);
+        session.execute(Command::ApplyProtocol);
+        until(
+            &mut session,
+            |session| !session.replaying() && !session.running(),
+            "the column replay",
+        );
+        let restored = session
+            .measure()
+            .visible()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, visible)| (*visible).then_some(index))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            restored, selected,
+            "the replay restores the selected statistics columns"
+        );
+        session.execute(Command::ExportMeasure);
+        let inquiry = session
+            .take_inquiry()
+            .expect("the statistics export asks where to save");
+        assert!(matches!(inquiry.mode(), crate::InquiryKind::Save { .. }));
+        let interactive_csv = root.join("interactive-columns.csv");
+        session.answer_inquiry(Some(interactive_csv.clone()));
+        until(
+            &mut session,
+            |session| !session.writing() && interactive_csv.is_file(),
+            "the interactive statistics export",
+        );
+        let interactive = std::fs::read(&interactive_csv).expect("the interactive statistics read");
+        assert_eq!(
+            interactive, batch_csv,
+            "the interactive and batch exports match byte for byte on the selected columns"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn label_archive_matches_dataset_labels_and_moves_portably() {
+        let image = write_fixture("label-archive");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        builder.export_labels(spots);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spots)
+                            .is_some_and(|object| object.label_export().is_some())
+                    })
+            },
+            "the builder writes its dataset labels",
+        );
+        builder.execute(Command::ExportLabelArchive(spots));
+        let inquiry = builder
+            .take_inquiry()
+            .expect("the label archive export asks where to save");
+        assert!(matches!(inquiry.mode(), crate::InquiryKind::Save { .. }));
+        let archive = root.join("spots.granalabels");
+        builder.answer_inquiry(Some(archive.clone()));
+        until(
+            &mut builder,
+            |session| !session.writing() && archive.join("zarr.json").is_file(),
+            "the label archive export",
+        );
+        let scene = builder.scene().expect("the builder holds a scene");
+        let frames = scene.frame_count();
+        let levels = scene.dataset.stored_levels();
+        let exported =
+            grana_format::zarr::read_label_archive(&archive).expect("the label archive reads");
+        assert_eq!(exported.images().len(), 1);
+        let archived = &exported.images()[0];
+        assert_eq!(archived.frames(), frames);
+        assert_eq!(archived.level_count(), levels);
+        let dataset = grana_format::zarr::Image::open(&image).expect("the source image opens");
+        let labels = dataset.labels().expect("the source label images read");
+        let written = labels
+            .images()
+            .iter()
+            .find(|label| label.name() == archived.name())
+            .expect("the source dataset holds the exported label image");
+        assert_eq!(archived.frames(), written.frames());
+        assert_eq!(archived.level_count(), written.level_count());
+        for level in 0..levels {
+            let geometry = archived
+                .level(level)
+                .expect("the archive describes every level");
+            assert_eq!(
+                geometry.extent(),
+                written
+                    .level(level)
+                    .expect("the source describes every level")
+                    .extent()
+            );
+            for time in 0..frames {
+                let extent = geometry.extent();
+                let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
+                let values = archived
+                    .read(time, level, &ranges, [0; 3])
+                    .expect("the archived label voxels read");
+                let expected = written
+                    .read(time, level, &ranges, [0; 3])
+                    .expect("the source label voxels read");
+                assert_eq!(
+                    values, expected,
+                    "the archived label voxels match the dataset label image at frame {time} level {level}"
+                );
+            }
+        }
+        let first = {
+            let geometry = archived
+                .level(0)
+                .expect("the archive describes its first level");
+            let extent = geometry.extent();
+            let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
+            archived
+                .read(0, 0, &ranges, [0; 3])
+                .expect("the original label voxels read")
+        };
+        let moved = root.join("moved.granalabels");
+        std::fs::rename(&archive, &moved).expect("the label archive moves");
+        let relocated =
+            grana_format::zarr::read_label_archive(&moved).expect("the moved label archive reads");
+        assert_eq!(relocated.images().len(), 1);
+        assert_eq!(relocated.images()[0].frames(), frames);
+        assert_eq!(relocated.images()[0].name(), archived.name());
+        let geometry = relocated.images()[0]
+            .level(0)
+            .expect("the moved archive describes its first level");
+        let extent = geometry.extent();
+        let ranges = [0..extent.x(), 0..extent.y(), 0..extent.z()];
+        assert_eq!(
+            relocated.images()[0]
+                .read(0, 0, &ranges, [0; 3])
+                .expect("the moved label voxels read"),
+            first,
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1797,7 +2127,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_snapshot_films_require_keyframes_and_follow_protocol_toggles() {
+    fn batch_snapshot_films_follow_protocol_toggles() {
         let image = write_fixture("batch-films");
         let root = image
             .parent()
@@ -1840,18 +2170,29 @@ mod tests {
         builder.observe_view(empty);
         builder.execute(Command::SetBatchMovies(true));
         builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .unwrap_or_else(|| {
+                panic!(
+                    "a protocol films a view without keyframes: {:?}",
+                    builder
+                        .batch_message
+                        .as_ref()
+                        .map(|notice| notice.text(grana_i18n::Language::English))
+                )
+            })
+            .clone();
+        let snapshot = protocol
+            .snapshot()
+            .expect("the keyless protocol carries a snapshot");
+        assert!(snapshot.movies());
+        assert!(!snapshot.sequences());
         assert!(
-            builder.protocol().is_none(),
-            "a protocol that films a view without keyframes is rejected"
-        );
-        let message = builder
-            .batch()
-            .and_then(|batch| batch.message)
-            .map(|notice| notice.text(grana_i18n::Language::English))
-            .unwrap_or_default();
-        assert!(
-            message.contains("keyframe"),
-            "the rejection names the missing keyframe: {message}"
+            protocol
+                .view()
+                .and_then(|view| view.timeline())
+                .is_some_and(|timeline| timeline.is_empty()),
+            "the keyless snapshot keeps its empty timeline"
         );
         assert!(
             builder

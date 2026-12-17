@@ -32,9 +32,11 @@ pub(crate) fn movie(
     size: OutputSize,
     transparent: bool,
     timeline: &Timeline,
+    frames: u32,
+    camera: CameraState,
     region: Region,
 ) -> Option<Plan> {
-    let poses = grana_offline::poses(timeline);
+    let poses = grana_offline::movie_poses(timeline, frames, camera);
     (!poses.is_empty()).then(|| Plan::movie(path, size, transparent, poses, timeline.fps(), region))
 }
 
@@ -47,8 +49,6 @@ pub(crate) fn sequence(
     camera: CameraState,
     region: Region,
 ) -> Option<Plan> {
-    (frames > 0).then(|| {
-        let poses = (0..frames).map(|time| Pose { time, camera }).collect();
-        Plan::sequence(directory, stem, size, transparent, poses, region)
-    })
+    let poses = grana_offline::frame_poses(frames, camera);
+    (!poses.is_empty()).then(|| Plan::sequence(directory, stem, size, transparent, poses, region))
 }

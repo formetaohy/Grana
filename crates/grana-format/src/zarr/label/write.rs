@@ -11,9 +11,10 @@ use zarrs::group::GroupBuilder;
 use crate::zarr::GroupImage;
 use crate::zarr::chunk::Chunk;
 use crate::zarr::error::Error;
-use crate::zarr::metadata::{Axis, AxisKind};
+use crate::zarr::metadata::{Axis, AxisKind, Dataset};
 use crate::zarr::parallel;
 use crate::zarr::shape;
+use grana_volume::{Calibration, Level};
 
 const LABEL_LIMIT: usize = u32::MAX as usize;
 const CANCELLED: &str = "the write was cancelled";
@@ -97,6 +98,15 @@ impl LabelSpec<'_> {
     }
 }
 
+pub struct ArchiveSpec<'a> {
+    pub levels: &'a [Level],
+    pub frames: u32,
+    pub interval: f32,
+    pub calibration: Calibration,
+    pub placement: [f32; 3],
+    pub label: LabelSpec<'a>,
+}
+
 pub struct Written {
     path: PathBuf,
     name: String,
@@ -145,7 +155,8 @@ pub fn write_group(path: &Path, group: &str, mut spec: LabelSpec<'_>) -> Result<
         });
     }
     let image = GroupImage::open_group(path, group).map_err(|error| fail(error.to_string()))?;
-    let layout = layout(&image, &spec).map_err(&fail)?;
+    let frame = LabelFrame::of_image(&image);
+    let layout = layout(&frame, &spec).map_err(&fail)?;
     label_index(&directory, image.version()).map_err(&fail)?;
     let root = directory.join("labels").join(spec.name);
     let expected =
@@ -157,7 +168,8 @@ pub fn write_group(path: &Path, group: &str, mut spec: LabelSpec<'_>) -> Result<
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .expect("the label staging names a folder");
-    build(path, group, &temporary, &image, &layout, &mut spec).map_err(&fail)?;
+    let label_group = crate::zarr::hcs::join(&crate::zarr::hcs::join(group, "labels"), &temporary);
+    build(path, &label_group, &frame, &layout, &mut spec).map_err(&fail)?;
     let bytes = grana_file::bytes(atomic.staging())
         .map_err(|error| fail(format!("failed to measure the written labels: {error}")))?;
     if spec.cancelled() {
@@ -195,6 +207,67 @@ pub fn write_group(path: &Path, group: &str, mut spec: LabelSpec<'_>) -> Result<
     })
 }
 
+pub fn write_archive(path: &Path, archive: ArchiveSpec<'_>) -> Result<Written, Error> {
+    let ArchiveSpec {
+        levels,
+        frames,
+        interval,
+        calibration,
+        placement,
+        mut label,
+    } = archive;
+    let fail = |detail: String| Error::Write {
+        path: path.display().to_string(),
+        detail,
+    };
+    identity(&label).map_err(&fail)?;
+    if path.is_file() {
+        return Err(fail("the label archive destination is a file".to_string()));
+    }
+    let frame =
+        LabelFrame::of_archive(levels, frames, interval, calibration, placement).map_err(&fail)?;
+    let layout = layout(&frame, &label).map_err(&fail)?;
+    let expected = crate::zarr::space::label_space(&frame.levels, label.frames.len(), label.labels);
+    grana_file::require(path, expected).map_err(|error| fail(error.to_string()))?;
+    let atomic = grana_file::Atomic::directory(path).map_err(|error| fail(error.to_string()))?;
+    let staging = atomic.staging();
+    let label_group = format!("/{}", label.name);
+    build(staging, &label_group, &frame, &layout, &mut label).map_err(&fail)?;
+    if label.cancelled() {
+        return Err(fail(CANCELLED.to_string()));
+    }
+    let root = json!({
+        "zarr_format": 3,
+        "node_type": "group",
+        "attributes": {
+            "ome": {
+                "version": frame.version,
+                "labels": [label.name],
+            },
+        },
+    });
+    let root_bytes = serde_json::to_vec(&root).map_err(|error| fail(error.to_string()))?;
+    std::fs::write(staging.join("zarr.json"), root_bytes).map_err(|error| {
+        fail(format!(
+            "failed to write the label archive metadata: {error}"
+        ))
+    })?;
+    let bytes = grana_file::bytes(staging)
+        .map_err(|error| fail(format!("failed to measure the written labels: {error}")))?;
+    atomic.commit().map_err(|error| {
+        fail(format!(
+            "failed to move the label archive into place: {error}"
+        ))
+    })?;
+    Ok(Written {
+        path: path.to_path_buf(),
+        name: label.name.to_string(),
+        labels: label.labels,
+        frames: label.frames.len(),
+        bytes,
+    })
+}
+
 pub(crate) fn write_inside(
     root: &Path,
     group: &str,
@@ -206,8 +279,10 @@ pub(crate) fn write_inside(
         "a dataset holds its image before it holds its labels"
     );
     let image = GroupImage::open_group(root, group).map_err(|error| error.to_string())?;
-    let layout = layout(&image, &spec)?;
-    build(root, group, spec.name, &image, &layout, &mut spec)?;
+    let frame = LabelFrame::of_image(&image);
+    let layout = layout(&frame, &spec)?;
+    let label_group = crate::zarr::hcs::join(&crate::zarr::hcs::join(group, "labels"), spec.name);
+    build(root, &label_group, &frame, &layout, &mut spec)?;
     if spec.cancelled() {
         return Err(CANCELLED.to_string());
     }
@@ -273,28 +348,121 @@ struct Layout {
     z: Option<usize>,
 }
 
-fn layout(image: &GroupImage, spec: &LabelSpec<'_>) -> Result<Layout, String> {
-    if image.minor() < 5 {
+struct LabelFrame {
+    version: String,
+    minor: u32,
+    axes: Vec<Axis>,
+    datasets: Vec<Dataset>,
+    levels: Vec<Level>,
+    frames: u32,
+    calibration: Calibration,
+    force_display: bool,
+}
+
+impl LabelFrame {
+    fn of_image(image: &GroupImage) -> Self {
+        Self {
+            version: image.version().to_string(),
+            minor: image.minor(),
+            axes: image.axes().to_vec(),
+            datasets: image.datasets().to_vec(),
+            levels: image.pyramid().levels().to_vec(),
+            frames: image.pyramid().frame_count(),
+            calibration: image.pyramid().calibration(),
+            force_display: false,
+        }
+    }
+
+    fn of_archive(
+        levels: &[Level],
+        frames: u32,
+        interval: f32,
+        calibration: Calibration,
+        placement: [f32; 3],
+    ) -> Result<Self, String> {
+        if levels.is_empty() {
+            return Err("a label archive writes at least one resolution level".to_string());
+        }
+        if frames == 0 {
+            return Err("a label archive covers at least one frame".to_string());
+        }
+        if !(interval.is_finite() && interval > 0.0) {
+            return Err("a label archive needs a positive frame interval".to_string());
+        }
+        if placement.iter().any(|value| !value.is_finite()) {
+            return Err("a label archive needs a finite placement".to_string());
+        }
+        let measured = calibration.measured();
+        let axes = crate::zarr::metadata::standard_axes(measured)?;
+        let first = levels[0];
+        let matrix = crate::zarr::schema::placement(first, 3);
+        let inverse = crate::zarr::schema::inverse(matrix);
+        let datasets = levels
+            .iter()
+            .enumerate()
+            .map(|(level, value)| {
+                let basis = value.basis();
+                let step = [basis.step(0), basis.step(1), basis.step(2)].map(f64::from);
+                let spacing = if measured {
+                    step
+                } else {
+                    let base = first.voxel().map(f64::from);
+                    [0, 1, 2].map(|axis| step[axis] / base[axis])
+                };
+                let center = value.voxel_center([0.0, 0.0, 0.0]);
+                let point =
+                    [0, 1, 2].map(|axis| f64::from(placement[axis]) + f64::from(center[axis]));
+                let translation = [0, 1, 2].map(|row| {
+                    (0..3)
+                        .map(|column| inverse[row][column] * point[column])
+                        .sum::<f64>()
+                });
+                let scale = [f64::from(interval), 1.0, spacing[2], spacing[1], spacing[0]];
+                Dataset {
+                    path: level.to_string(),
+                    scale: scale.to_vec(),
+                    translation: vec![0.0, 0.0, translation[0], translation[1], translation[2]],
+                    columns: [[0.0; 3]; 3],
+                    origin: [0.0; 3],
+                    placed: true,
+                }
+            })
+            .collect();
+        Ok(Self {
+            version: "0.6".to_string(),
+            minor: 6,
+            axes,
+            datasets,
+            levels: levels.to_vec(),
+            frames,
+            calibration,
+            force_display: true,
+        })
+    }
+}
+
+fn layout(frame: &LabelFrame, spec: &LabelSpec<'_>) -> Result<Layout, String> {
+    if frame.minor < 5 {
         return Err(format!(
             "label images are written into OME-Zarr 0.5 or newer datasets, not {}",
-            image.version()
+            frame.version
         ));
     }
     if spec.frames.is_empty()
         || spec
             .frames
             .iter()
-            .any(|frame| *frame >= image.pyramid().frame_count())
+            .any(|frame_index| *frame_index >= frame.frames)
     {
         return Err(format!(
             "the exported frames must lie inside the {} frames of the dataset",
-            image.pyramid().frame_count()
+            frame.frames
         ));
     }
     if spec.frames.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err("the exported frames are ordered and unique".to_string());
     }
-    let axes = image.axes();
+    let axes = &frame.axes;
     let kinds = axes
         .iter()
         .map(kind)
@@ -325,10 +493,10 @@ fn layout(image: &GroupImage, spec: &LabelSpec<'_>) -> Result<Layout, String> {
                 .to_string(),
         );
     }
-    if image.datasets().len() != image.pyramid().level_count() {
+    if frame.datasets.len() != frame.levels.len() {
         return Err("the dataset does not describe the scales of its levels".to_string());
     }
-    for dataset in image.datasets() {
+    for dataset in &frame.datasets {
         if dataset.scale.len() != axes.len() || dataset.translation.len() != axes.len() {
             return Err(
                 "the level transform does not describe every axis of the dataset".to_string(),
@@ -348,19 +516,18 @@ fn layout(image: &GroupImage, spec: &LabelSpec<'_>) -> Result<Layout, String> {
 
 fn build(
     root: &Path,
-    image_group: &str,
-    dirname: &str,
-    image: &GroupImage,
+    label_group: &str,
+    frame_data: &LabelFrame,
     layout: &Layout,
     spec: &mut LabelSpec<'_>,
 ) -> Result<(), String> {
     let Layout { kinds, x, y, z } = layout;
     let (x, y, z) = (*x, *y, *z);
-    let axes = image.axes();
+    let axes = &frame_data.axes;
     let axes_json = axes.iter().map(Axis::json).collect::<Vec<_>>();
-    let schema = crate::zarr::schema::Schema::of(image.minor());
-    let datasets = image
-        .datasets()
+    let schema = crate::zarr::schema::Schema::of(frame_data.minor);
+    let datasets = frame_data
+        .datasets
         .iter()
         .enumerate()
         .map(|(level, dataset)| {
@@ -375,19 +542,21 @@ fn build(
     let display = match schema {
         crate::zarr::schema::Schema::Direct => None,
         crate::zarr::schema::Schema::Named => {
-            let level = image.pyramid().level(0);
+            let level = frame_data.levels[0];
             let spatial = kinds.iter().filter(|kind| **kind == Kind::Space).count();
             let matrix = crate::zarr::schema::placement(level, spatial);
-            crate::zarr::schema::rotated(level, spatial).then_some(crate::zarr::schema::Display {
-                matrix,
-                dropped: kinds
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, kind)| (*kind != Kind::Space).then_some(index))
-                    .collect(),
-                spatial,
-                measured: image.pyramid().calibration().measured(),
-            })
+            (frame_data.force_display || crate::zarr::schema::rotated(level, spatial)).then_some(
+                crate::zarr::schema::Display {
+                    matrix,
+                    dropped: kinds
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, kind)| (*kind != Kind::Space).then_some(index))
+                        .collect(),
+                    spatial,
+                    measured: frame_data.calibration.measured(),
+                },
+            )
         }
     };
     let multiscales =
@@ -418,13 +587,11 @@ fn build(
     });
     let label_attributes = json!({
         "ome": {
-            "version": image.version(),
+            "version": frame_data.version,
             "multiscales": multiscales,
             "image-label": image_label,
         },
     });
-    let labels_group = crate::zarr::hcs::join(image_group, "labels");
-    let label_group = crate::zarr::hcs::join(&labels_group, dirname);
     let store = Arc::new(
         FilesystemStore::new(root).map_err(|error| format!("failed to open the store: {error}"))?,
     );
@@ -436,13 +603,13 @@ fn build(
             .clone(),
     );
     let node = group_builder
-        .build(store.clone(), &label_group)
+        .build(store.clone(), label_group)
         .map_err(|error| error.to_string())?;
     node.store_metadata().map_err(|error| error.to_string())?;
-    let levels = image.pyramid().level_count();
+    let levels = frame_data.levels.len();
     let per_level = (0..levels)
         .map(|level| {
-            let extent = image.pyramid().level(level).extent();
+            let extent = frame_data.levels[level].extent();
             let chunk = chunk_shape(shape::of(extent), kinds, x, y, z);
             spatial_chunks(extent, &chunk, x, y, z)
         })
@@ -454,10 +621,10 @@ fn build(
         if spec.cancelled() {
             return Err(CANCELLED.to_string());
         }
-        let extent = image.pyramid().level(level).extent();
+        let extent = frame_data.levels[level].extent();
         let spatial = shape::of(extent);
         let chunk = chunk_shape(spatial, kinds, x, y, z);
-        let array_shape = array_shape(extent, image.pyramid().frame_count(), kinds);
+        let array_shape = array_shape(extent, frame_data.frames, kinds);
         let names = axes
             .iter()
             .map(|axis| axis.name().to_string())
@@ -468,12 +635,12 @@ fn build(
             .dimension_names(Some(names))
             .build(
                 store.clone(),
-                &crate::zarr::hcs::join(&label_group, &level.to_string()),
+                &crate::zarr::hcs::join(label_group, &level.to_string()),
             )
             .map_err(|error| error.to_string())?;
         array.store_metadata().map_err(|error| error.to_string())?;
         let slice = Slice {
-            image,
+            frame: frame_data,
             level,
             frames: spec.frames,
         };
@@ -511,7 +678,7 @@ fn build(
 
 #[derive(Clone, Copy)]
 struct Slice<'a> {
-    image: &'a GroupImage,
+    frame: &'a LabelFrame,
     level: usize,
     frames: &'a [u32],
 }
@@ -539,7 +706,7 @@ where
     T: Sample,
 {
     let Slice {
-        image,
+        frame: frame_data,
         level,
         frames,
     } = slice;
@@ -550,7 +717,7 @@ where
         z,
         chunk,
     } = geometry;
-    let extent = image.pyramid().level(level).extent();
+    let extent = frame_data.levels[level].extent();
     let spatial = [extent.x(), extent.y(), extent.z()];
     let depth = z.map_or(1, |z| chunk[z]);
     let depth_extent = if z.is_some() { spatial[2] } else { 1 };

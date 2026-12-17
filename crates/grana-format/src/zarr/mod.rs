@@ -37,7 +37,11 @@ pub use hcs::{
     Field, Kind as GroupKind, Plate, Well, group_path, kind as group_kind, open as open_plate,
 };
 pub use image::{GroupImage, Image, outlines};
-pub use label::{Label, LabelSpec, Labels, Written, write as write_labels, write_group_labels};
+pub use label::{
+    ArchiveSpec as LabelArchiveSpec, Label, LabelSpec, Labels, Written,
+    read_archive as read_label_archive, write as write_labels,
+    write_archive as write_label_archive, write_group_labels,
+};
 pub use outline::Outline;
 pub use root::Root;
 pub use space::{image_space, label_space};

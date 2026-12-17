@@ -1845,24 +1845,32 @@ impl Table {
     pub fn write_csv(
         &self,
         writer: &mut impl Write,
+        columns: &[usize],
         report: &mut dyn FnMut(usize, usize),
     ) -> io::Result<()> {
         let rows = (0..self.rows() as u32).collect::<Vec<_>>();
-        self.write_csv_rows(writer, &rows, report)
+        self.write_csv_rows(writer, &rows, columns, report)
     }
 
     pub fn write_csv_rows(
         &self,
         writer: &mut impl Write,
         rows: &[u32],
+        columns: &[usize],
         report: &mut dyn FnMut(usize, usize),
     ) -> io::Result<()> {
-        if !rows.is_empty() {
-            self.materialize_many(&(0..self.columns.len()).collect::<Vec<_>>());
+        assert!(
+            columns.iter().all(|column| *column < self.columns.len())
+                && columns.windows(2).all(|pair| pair[0] < pair[1]),
+            "a csv selection names distinct table columns in table order"
+        );
+        if !rows.is_empty() && !columns.is_empty() {
+            self.materialize_many(columns);
         }
         csv::write(
             writer,
             &self.columns,
+            columns,
             rows,
             |column| self.materialize(column),
             report,

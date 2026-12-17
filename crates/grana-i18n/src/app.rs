@@ -64,7 +64,6 @@ labels! {
     choose_plot => "choose a statistics plot before exporting its chart" / "请先选择统计图视图再导出";
     choose_condition => "choose a compared condition before exporting its comparison" / "请先选择比较条件再导出";
     open_tracked_set => "open a tracked object set before exporting its lineage" / "请先打开已追踪的对象集再导出谱系";
-    set_keyframe => "set a keyframe before exporting" / "请先设置关键帧再导出";
     no_time_point => "the dataset has no time point to export" / "数据集没有可导出的时间点";
     export_running_error => "an export is already running" / "已有导出正在运行";
 }

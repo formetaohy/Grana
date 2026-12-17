@@ -30,17 +30,23 @@ pub fn scientific(value: f64) -> String {
 pub(crate) fn write(
     writer: &mut impl Write,
     columns: &[Column],
+    selected: &[usize],
     rows: &[u32],
     values: impl Fn(usize) -> std::sync::Arc<Vec<Measured>>,
     report: &mut dyn FnMut(usize, usize),
 ) -> io::Result<()> {
+    assert!(
+        selected.iter().all(|column| *column < columns.len())
+            && selected.windows(2).all(|pair| pair[0] < pair[1]),
+        "a csv selection names distinct table columns in table order"
+    );
     let total = rows.len();
-    let mut text = String::with_capacity(BLOCK * columns.len() * FIELD);
-    for (index, column) in columns.iter().enumerate() {
+    let mut text = String::with_capacity(BLOCK * selected.len() * FIELD);
+    for (index, column) in selected.iter().enumerate() {
         if index > 0 {
             text.push(',');
         }
-        text.push_str(&escape(&column.header()));
+        text.push_str(&escape(&columns[*column].header()));
     }
     text.push('\n');
     writer.write_all(text.as_bytes())?;
@@ -50,14 +56,18 @@ pub(crate) fn write(
     let mut start = 0;
     while start < total {
         let end = (start + BLOCK).min(total);
-        let block = (0..columns.len()).map(&values).collect::<Vec<_>>();
+        let block = selected
+            .iter()
+            .map(|column| values(*column))
+            .collect::<Vec<_>>();
         text.clear();
         for row in &rows[start..end] {
             let row = *row as usize;
-            for (index, column) in columns.iter().enumerate() {
+            for (index, column) in selected.iter().enumerate() {
                 if index > 0 {
                     text.push(',');
                 }
+                let column = &columns[*column];
                 if let Some(value) = block[index][row].present() {
                     if let Some(label) = column.label_of(value) {
                         text.push_str(&escape(label));

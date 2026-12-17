@@ -29,11 +29,13 @@ labels! {
     filter_ome_tiff => "OME-TIFF" / "OME-TIFF";
     filter_ome_zarr => "OME-Zarr" / "OME-Zarr";
     filter_ome_tiff_pyramid => "OME-TIFF pyramid" / "OME-TIFF 金字塔";
+    filter_label_archive => "Grana label archive" / "Grana 标签归档";
     filter_protocol => "grana protocol" / "Grana 协议";
     filter_localizations => "Localization table" / "定位表";
 }
 
 messages! {
+    export_label_archive(name: &str) => "Export the {name} labels as an archive" / "将 {name} 标签导出为标签归档";
     export_measure(name: &str) => "Export {name} statistics" / "导出 {name} 统计";
     export_relation(name: &str) => "Export {name} pairs" / "导出 {name} 配对";
     export_mesh(name: &str) => "Export {name} mesh" / "导出 {name} 网格";
