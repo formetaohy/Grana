@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+﻿use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -834,7 +834,14 @@ mod tests {
         let camera = Camera::new(35.0).state();
         let region = scene.region;
         scene.channels[0].enabled = false;
-        let enabled = Look::new(vec![ChannelLook::new(true, 1.0)], Vec::new()).expect("a look");
+        scene.exposure = 3.0;
+        let enabled = Look::complete(
+            vec![ChannelLook::new(true, 1.0)],
+            Vec::new(),
+            Some(1.5),
+            Some(grana_volume::Clip::new([0.0, 0.0, 1.0].into(), 2.0)),
+        )
+        .expect("a look");
         let pose = Pose {
             time: 0,
             camera,
@@ -853,6 +860,10 @@ mod tests {
         assert!(
             !scene.channels[0].enabled,
             "computing the demand restores the scene look"
+        );
+        assert!(
+            (scene.exposure - 3.0).abs() < 1.0e-6 && !scene.clip.enabled(),
+            "computing the demand restores the scene presentation"
         );
     }
 

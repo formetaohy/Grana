@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 glam = { workspace = true }
 grana-display = { workspace = true }
+grana-volume = { workspace = true }
 
 [lints]
 workspace = true

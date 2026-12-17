@@ -495,7 +495,17 @@ impl Decode for Look {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let channels = Vec::<ChannelLook>::decode(reader)?;
         let sets = Vec::<SetLook>::decode(reader)?;
-        Look::new(channels, sets).map_err(|_| FAULT_VALUE)
+        let exposure = if reader.bool()? {
+            Some(positive(reader.f32()?)?)
+        } else {
+            None
+        };
+        let clip = if reader.bool()? {
+            Some(Clip::decode(reader)?)
+        } else {
+            None
+        };
+        Look::complete(channels, sets, exposure, clip).map_err(|_| FAULT_VALUE)
     }
 }
 
@@ -503,7 +513,17 @@ impl Decode for ChannelLook {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let enabled = reader.bool()?;
         let opacity = finite(reader.f32()?)?;
-        ChannelLook::checked(enabled, opacity).map_err(|_| FAULT_VALUE)
+        let gamma = if reader.bool()? {
+            Some(gamma(reader.f32()?)?)
+        } else {
+            None
+        };
+        let window = if reader.bool()? {
+            Some(Intensity::decode(reader)?)
+        } else {
+            None
+        };
+        ChannelLook::complete(enabled, opacity, gamma, window).map_err(|_| FAULT_VALUE)
     }
 }
 
@@ -3355,6 +3375,50 @@ mod tests {
         let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
         let restored =
             grana_object::SampleStatistics::decode(&mut reader).expect("the statistics decode");
+        assert_eq!(restored, held);
+    }
+
+    #[test]
+    fn a_rotating_drift_round_trips() {
+        use grana_scene::Drift;
+        use grana_warp::Warp;
+        let held = Drift::new(
+            0,
+            0,
+            vec![
+                Warp::IDENTITY,
+                Warp::rotated([0.0, 0.0, 1.0], 24.0, [3.0, -2.0, 1.5]),
+            ],
+        );
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.clone());
+        let mut report = |_| {};
+        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+        let restored = Drift::decode(&mut reader).expect("the drift decodes");
+        assert_eq!(restored, held);
+    }
+
+    #[test]
+    fn rigid_warps_round_trip() {
+        use grana_warp::Warp;
+        let held = Warp::rotated([0.0, 0.0, 1.0], 24.0, [3.0, -2.0, 1.5]);
+        let mut bytes = Vec::new();
+        {
+            let mut writer = Encoder::memory(&mut bytes);
+            held.encode(&mut writer);
+        }
+        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
+        let cancel = Cancel::new();
+        let mut source = Cursor::new(bytes.clone());
+        let mut report = |_| {};
+        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
+        let restored = Warp::decode(&mut reader).expect("the rigid warp decodes");
         assert_eq!(restored, held);
     }
 

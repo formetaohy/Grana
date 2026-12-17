@@ -1,4 +1,4 @@
-use super::*;
+﻿use super::*;
 use grana_i18n::what::What;
 
 use crate::task::Task;
@@ -2987,15 +2987,25 @@ mod tests {
             .key()
             .as_str()
             .to_string();
-        let look = |opacity: f32, visible: bool| {
-            grana_animation::Look::new(
+        let look = |opacity: f32, visible: bool, tone: f32| {
+            grana_animation::Look::complete(
                 (0..channels)
-                    .map(|channel| grana_animation::ChannelLook::new(channel == 0, opacity))
+                    .map(|channel| {
+                        grana_animation::ChannelLook::toned(
+                            channel == 0,
+                            opacity,
+                            1.0 + tone,
+                            grana_volume::Intensity::new(tone * 100.0, 100.0 + tone * 200.0),
+                        )
+                        .expect("a channel look")
+                    })
                     .collect(),
                 vec![
                     grana_animation::SetLook::checked(spot_key.clone(), visible, opacity)
                         .expect("a set look"),
                 ],
+                Some(1.0 + tone),
+                Some(grana_volume::Clip::new([0.0, 0.0, 1.0].into(), tone)),
             )
             .expect("a look")
         };
@@ -3010,13 +3020,13 @@ mod tests {
             at: 0.0,
             time: 0,
             camera: first,
-            look: look(0.0, false),
+            look: look(0.0, false, 0.0),
         });
         builder.insert_keyframe(grana_animation::Keyframe {
             at: 1.0,
             time: 1,
             camera: second,
-            look: look(1.0, true),
+            look: look(1.0, true, 0.5),
         });
         builder.execute(Command::SaveAnimation {
             name: "Orbit".to_string(),
@@ -3025,7 +3035,14 @@ mod tests {
         builder.execute(Command::SetTimelineFps(60));
         builder.execute(Command::SetTimelineDuration(2.0));
         builder.execute(Command::ClearKeyframes);
-        let zoom_look = look(0.5, true);
+        let zoom_look = look(0.5, true, 0.25);
+        assert!(
+            zoom_look.exposure().is_some()
+                && zoom_look.clip().is_some()
+                && zoom_look.channels()[0].gamma().is_some()
+                && zoom_look.channels()[0].window().is_some(),
+            "the keyframe look carries exposure, clip, gamma and window"
+        );
         builder.insert_keyframe(grana_animation::Keyframe {
             at: 0.5,
             time: 1,

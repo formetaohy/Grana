@@ -47,8 +47,7 @@ impl Alignment {
     }
 
     pub fn place(&self, time: u32, source: [f32; 3]) -> [f32; 3] {
-        let offset = self.warp(time).sample(source);
-        [0, 1, 2].map(|axis| source[axis] - offset[axis])
+        self.warp(time).unplaced(source)
     }
 
     pub fn sampling(&self, time: u32, channels: usize) -> Warps {
@@ -69,8 +68,5 @@ impl Alignment {
 }
 
 pub(crate) fn displaced(from: &Warp, to: &Warp, point: [f32; 3]) -> [f32; 3] {
-    let offset = from.sample(point);
-    let raw = [0, 1, 2].map(|axis| point[axis] + offset[axis]);
-    let offset = to.sample(raw);
-    [0, 1, 2].map(|axis| raw[axis] - offset[axis])
+    to.unplaced(from.placed(point))
 }

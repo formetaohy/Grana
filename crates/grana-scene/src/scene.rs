@@ -858,7 +858,15 @@ impl Scene {
         let channels = self
             .channels
             .iter()
-            .map(|channel| ChannelLook::new(channel.enabled, channel.opacity))
+            .map(|channel| {
+                ChannelLook::toned(
+                    channel.enabled,
+                    channel.opacity,
+                    channel.gamma,
+                    channel.window,
+                )
+                .expect("a scene channel carries a plausible look")
+            })
             .collect();
         let sets = self
             .objects
@@ -868,7 +876,8 @@ impl Scene {
                     .expect("an object set carries a plausible look")
             })
             .collect();
-        Look::new(channels, sets).expect("a scene carries a plausible look")
+        Look::complete(channels, sets, Some(self.exposure), Some(self.clip))
+            .expect("a scene carries a plausible look")
     }
 
     pub fn apply_look(&mut self, look: &Look) -> bool {
@@ -883,6 +892,21 @@ impl Scene {
             }
             if channel.opacity != source.opacity() {
                 channel.opacity = source.opacity();
+                changed = true;
+            }
+            if self.dataset.channels()[index].indexed() {
+                continue;
+            }
+            if let Some(gamma) = source.gamma()
+                && channel.gamma != gamma
+            {
+                channel.set_gamma(gamma);
+                changed = true;
+            }
+            if let Some(window) = source.window()
+                && channel.window != window
+            {
+                channel.window = window;
                 changed = true;
             }
         }
@@ -905,6 +929,18 @@ impl Scene {
             set.set_visible(source.visible());
             set.set_opacity(source.opacity());
             changed |= before != (set.visible(), set.opacity());
+        }
+        if let Some(exposure) = look.exposure()
+            && self.exposure != exposure
+        {
+            self.exposure = exposure;
+            changed = true;
+        }
+        if let Some(clip) = look.clip()
+            && self.clip != clip
+        {
+            self.clip = clip;
+            changed = true;
         }
         changed
     }

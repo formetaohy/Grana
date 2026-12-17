@@ -101,7 +101,7 @@ impl Drift {
         let warps = self
             .warps
             .iter()
-            .map(|warp| warp.relative_to(anchor))
+            .map(|warp| warp.anchored(anchor))
             .collect();
         Self::new(self.channel, reference, warps)
     }

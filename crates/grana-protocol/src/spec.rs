@@ -449,6 +449,10 @@ pub(crate) struct LookSpec {
     pub(crate) channels: Vec<ChannelLookSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sets: Vec<SetLookSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) exposure: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) clip: Option<ClipSpec>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -456,6 +460,10 @@ pub(crate) struct LookSpec {
 pub(crate) struct ChannelLookSpec {
     pub(crate) enabled: bool,
     pub(crate) opacity: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) gamma: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) window: Option<WindowSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3941,6 +3949,11 @@ impl LookSpec {
                 .map(|channel| ChannelLookSpec {
                     enabled: channel.enabled(),
                     opacity: channel.opacity(),
+                    gamma: channel.gamma(),
+                    window: channel.window().map(|window| WindowSpec {
+                        low: window.min(),
+                        high: window.max(),
+                    }),
                 })
                 .collect(),
             sets: look
@@ -3952,6 +3965,11 @@ impl LookSpec {
                     opacity: set.opacity(),
                 })
                 .collect(),
+            exposure: look.exposure(),
+            clip: look.clip().map(|clip| {
+                let (normal, offset) = clip.parts();
+                ClipSpec { normal, offset }
+            }),
         })
     }
 
@@ -3959,14 +3977,35 @@ impl LookSpec {
         let channels = self
             .channels
             .iter()
-            .map(|channel| ChannelLook::checked(channel.enabled, channel.opacity))
+            .map(|channel| {
+                let window = match channel.window {
+                    Some(window) => {
+                        if !window.low.is_finite()
+                            || !window.high.is_finite()
+                            || window.low > window.high
+                        {
+                            return Err("a channel look holds a finite ordered window");
+                        }
+                        Some(Intensity::new(window.low, window.high))
+                    }
+                    None => None,
+                };
+                ChannelLook::complete(channel.enabled, channel.opacity, channel.gamma, window)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let sets = self
             .sets
             .iter()
             .map(|set| SetLook::checked(set.key.clone(), set.visible, set.opacity))
             .collect::<Result<Vec<_>, _>>()?;
-        Look::new(channels, sets)
+        let clip = match self.clip {
+            Some(clip) => Some(
+                clip.clip()
+                    .ok_or("a look clips along a unit plane at a finite depth")?,
+            ),
+            None => None,
+        };
+        Look::complete(channels, sets, self.exposure, clip)
     }
 
     fn checked(&self, what: &str) -> Result<(), ProtocolError> {

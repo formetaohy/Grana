@@ -294,12 +294,40 @@ impl Encode for Look {
         for channel in self.channels() {
             writer.bool(channel.enabled());
             writer.f32(channel.opacity());
+            match channel.gamma() {
+                Some(gamma) => {
+                    writer.bool(true);
+                    writer.f32(gamma);
+                }
+                None => writer.bool(false),
+            }
+            match channel.window() {
+                Some(window) => {
+                    writer.bool(true);
+                    window.encode(writer);
+                }
+                None => writer.bool(false),
+            }
         }
         writer.count(self.sets().len());
         for set in self.sets() {
             writer.string(set.key());
             writer.bool(set.visible());
             writer.f32(set.opacity());
+        }
+        match self.exposure() {
+            Some(exposure) => {
+                writer.bool(true);
+                writer.f32(exposure);
+            }
+            None => writer.bool(false),
+        }
+        match self.clip() {
+            Some(clip) => {
+                writer.bool(true);
+                clip.encode(writer);
+            }
+            None => writer.bool(false),
         }
     }
 }

@@ -3828,7 +3828,7 @@ fn accumulate(accumulated: Option<Extent>, value: f64) -> Option<Extent> {
 mod tests {
     use grana_animation::{ChannelLook, Look, SetLook};
     use grana_volume::{
-        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
+        Calibration, ChannelInfo, Clip, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
         VoxelFormat,
     };
 
@@ -3864,6 +3864,10 @@ mod tests {
             .to_string();
         scene.channels[0].enabled = false;
         scene.channels[0].opacity = 0.25;
+        scene.channels[0].set_gamma(2.0);
+        scene.channels[0].window = Intensity::new(10.0, 200.0);
+        scene.exposure = 2.5;
+        scene.set_clip(Clip::new([0.0, 1.0, 0.0].into(), 3.0));
         scene
             .objects
             .get_mut(id)
@@ -3873,24 +3877,46 @@ mod tests {
         assert_eq!(captured.channels().len(), 2);
         assert!(!captured.channels()[0].enabled());
         assert!((captured.channels()[0].opacity() - 0.25).abs() < 1.0e-6);
+        assert!(
+            (captured.channels()[0]
+                .gamma()
+                .expect("the gamma is captured")
+                - 2.0)
+                .abs()
+                < 1.0e-6
+        );
+        let window = captured.channels()[0]
+            .window()
+            .expect("the window is captured");
+        assert!((window.min() - 10.0).abs() < 1.0e-6 && (window.max() - 200.0).abs() < 1.0e-6);
+        assert!((captured.exposure().expect("the exposure is captured") - 2.5).abs() < 1.0e-6);
+        let clip = captured.clip().expect("the clip is captured");
+        assert!((clip.offset() - 3.0).abs() < 1.0e-6 && clip.normal().y == 1.0);
         assert_eq!(captured.sets().len(), 1);
         assert_eq!(captured.sets()[0].key(), key);
         assert!((captured.sets()[0].opacity() - 0.4).abs() < 1.0e-6);
 
-        let target = Look::new(
+        let target = Look::complete(
             vec![
-                ChannelLook::new(true, 0.75),
-                ChannelLook::new(false, 0.5),
+                ChannelLook::toned(true, 0.75, 1.5, Intensity::new(20.0, 100.0))
+                    .expect("a channel look"),
+                ChannelLook::checked(false, 0.5).expect("a channel look"),
                 ChannelLook::new(true, 0.1),
             ],
             vec![SetLook::checked(key, false, 0.6).expect("a set look")],
+            Some(0.5),
+            Some(Clip::new([1.0, 0.0, 0.0].into(), 1.0)),
         )
         .expect("a look");
         assert!(scene.apply_look(&target));
         assert!(scene.channels[0].enabled);
         assert!((scene.channels[0].opacity - 0.75).abs() < 1.0e-6);
+        assert!((scene.channels[0].gamma - 1.5).abs() < 1.0e-6);
+        assert_eq!(scene.channels[0].window, Intensity::new(20.0, 100.0));
         assert!(!scene.channels[1].enabled);
         assert!((scene.channels[1].opacity - 0.5).abs() < 1.0e-6);
+        assert!((scene.exposure - 0.5).abs() < 1.0e-6);
+        assert_eq!(scene.clip, Clip::new([1.0, 0.0, 0.0].into(), 1.0));
         let set = scene.objects.get(id).expect("the object set exists");
         assert!(!set.visible());
         assert!((set.opacity() - 0.6).abs() < 1.0e-6);

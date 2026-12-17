@@ -178,6 +178,21 @@ impl Warp {
         [0, 1, 2].map(|axis| point[axis] + offset[axis])
     }
 
+    pub fn unplaced(&self, point: [f32; 3]) -> [f32; 3] {
+        match self {
+            Self::Shift(offset) => [0, 1, 2].map(|axis| point[axis] - offset[axis]),
+            Self::Field(_) => {
+                let offset = self.sample(point);
+                [0, 1, 2].map(|axis| point[axis] - offset[axis])
+            }
+            Self::Affine(matrix, offset) => {
+                let inverse = invert3(*matrix)
+                    .expect("a placed affine warp carries an invertible linear part");
+                apply_matrix(inverse, [0, 1, 2].map(|axis| point[axis] - offset[axis]))
+            }
+        }
+    }
+
     pub fn translation(&self) -> [f32; 3] {
         match self {
             Self::Shift(offset) => *offset,
@@ -296,6 +311,36 @@ impl Warp {
             Self::Affine(matrix, offset) => {
                 Self::affine(*matrix, [0, 1, 2].map(|axis| offset[axis] + delta[axis]))
             }
+        }
+    }
+
+    pub fn anchored(&self, anchor: &Self) -> Self {
+        if anchor.identity() {
+            return self.clone();
+        }
+        if self == anchor {
+            return Self::IDENTITY;
+        }
+        match self {
+            Self::Field(grid) => Self::Field(Arc::new(
+                Grid::sampled(grid.dims(), grid.origin(), grid.step(), |point| {
+                    let placed = self.placed(anchor.unplaced(point));
+                    [0, 1, 2].map(|axis| placed[axis] - point[axis])
+                })
+                .interpolated(grid.interpolation()),
+            )),
+            Self::Shift(_) | Self::Affine(_, _) => match anchor {
+                Self::Field(_) => self.relative_to(anchor),
+                Self::Shift(_) | Self::Affine(_, _) => {
+                    let (matrix, offset) = self.linear_parts();
+                    let (anchor_matrix, anchor_offset) = anchor.linear_parts();
+                    let inverse = invert3(anchor_matrix)
+                        .expect("an anchored affine warp carries an invertible matrix");
+                    let combined = multiply(matrix, inverse);
+                    let placed = apply_matrix(combined, anchor_offset);
+                    Self::affine(combined, [0, 1, 2].map(|axis| offset[axis] - placed[axis]))
+                }
+            },
         }
     }
 
@@ -418,6 +463,16 @@ fn combine(left: [[f32; 3]; 3], right: [[f32; 3]; 3], sign: f32) -> [[f32; 3]; 3
 
 fn apply_matrix(matrix: [[f32; 3]; 3], point: [f32; 3]) -> [f32; 3] {
     matrix.map(|row| row[0] * point[0] + row[1] * point[1] + row[2] * point[2])
+}
+
+fn multiply(left: [[f32; 3]; 3], right: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+    [0, 1, 2].map(|row| {
+        [0, 1, 2].map(|column| {
+            (0..3)
+                .map(|inner| left[row][inner] * right[inner][column])
+                .sum()
+        })
+    })
 }
 
 fn invert3(matrix: [[f32; 3]; 3]) -> Option<[[f32; 3]; 3]> {
@@ -608,6 +663,39 @@ mod tests {
             Interpolation::Nearest
         );
         assert_eq!(relative.sample([1.0, 0.0, 0.0]), [10.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn unplaced_undoes_rotated_and_shifted_placements() {
+        let rigid = Warp::rigid(rotation_z(37.0), [4.0, -5.0, 6.0]);
+        let point = [10.0, -2.0, 3.5];
+        let placed = rigid.placed(point);
+        let back = rigid.unplaced(placed);
+        assert!(
+            (0..3).all(|axis| (back[axis] - point[axis]).abs() < 1.0e-4),
+            "the unplaced point {back:?} lands on the source {point:?}"
+        );
+        let shift = Warp::shift([1.5, -2.0, 0.25]);
+        let moved = shift.placed(point);
+        assert_eq!(shift.unplaced(moved), point);
+    }
+
+    #[test]
+    fn anchored_references_follow_rotated_frames() {
+        let anchor = Warp::rigid(rotation_z(25.0), [2.0, -1.0, 0.5]);
+        let shifted = Warp::rigid(rotation_z(-15.0), [-4.0, 3.0, 1.0]);
+        let rebased = shifted.anchored(&anchor);
+        let point = [6.0, -3.0, 2.5];
+        let old = anchor.unplaced(point);
+        let expected = shifted.placed(old);
+        let actual = rebased.placed(point);
+        assert!(
+            (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 1.0e-4),
+            "the anchored warp maps new reference {point:?} to {actual:?} instead of {expected:?}"
+        );
+        assert!(anchor.anchored(&anchor).identity());
+        let shifted_back = Warp::shift([1.0, 2.0, 3.0]).anchored(&Warp::shift([0.5, -1.0, 2.0]));
+        assert_eq!(shifted_back, Warp::shift([0.5, 3.0, 1.0]));
     }
 
     #[test]

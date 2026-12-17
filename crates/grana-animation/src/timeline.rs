@@ -510,6 +510,116 @@ mod tests {
                 .expect("a look"),
         });
         assert_ne!(plain.document(), with_look.document());
+        let mut with_tone = timeline(key(0.0, camera(0.0)), key(1.0, camera(0.0)));
+        with_tone.insert(Keyframe {
+            at: 0.0,
+            time: 0,
+            camera: camera(0.0),
+            look: crate::Look::complete(
+                Vec::new(),
+                Vec::new(),
+                Some(2.0),
+                Some(grana_volume::Clip::new([0.0, 0.0, 1.0].into(), 1.0)),
+            )
+            .expect("a look"),
+        });
+        assert_ne!(plain.document(), with_tone.document());
+    }
+
+    #[test]
+    fn looks_interpolate_presentation_tones_and_clip() {
+        use grana_volume::{Clip, Intensity};
+        let from = crate::Look::complete(
+            vec![
+                crate::ChannelLook::toned(true, 0.0, 1.0, Intensity::new(0.0, 100.0))
+                    .expect("a channel look"),
+            ],
+            Vec::new(),
+            Some(1.0),
+            Some(Clip::new([1.0, 0.0, 0.0].into(), 0.0)),
+        )
+        .expect("a look");
+        let to = crate::Look::complete(
+            vec![
+                crate::ChannelLook::toned(true, 1.0, 2.0, Intensity::new(100.0, 300.0))
+                    .expect("a channel look"),
+            ],
+            Vec::new(),
+            Some(3.0),
+            Some(Clip::new([0.0, 1.0, 0.0].into(), 10.0)),
+        )
+        .expect("a look");
+        let timeline = timeline(
+            Keyframe {
+                at: 0.0,
+                time: 0,
+                camera: camera(0.0),
+                look: from,
+            },
+            Keyframe {
+                at: 1.0,
+                time: 0,
+                camera: camera(0.0),
+                look: to,
+            },
+        );
+        let sample = timeline.sample(0.5).expect("a midpoint sample exists");
+        let channel = sample.look.channels()[0];
+        assert!((channel.gamma().expect("the gamma interpolates") - 1.5).abs() < 1.0e-6);
+        let window = channel.window().expect("the window interpolates");
+        assert!((window.min() - 50.0).abs() < 1.0e-4 && (window.max() - 200.0).abs() < 1.0e-4);
+        assert!((sample.look.exposure().expect("the exposure interpolates") - 2.0).abs() < 1.0e-6);
+        let clip = sample.look.clip().expect("the clip interpolates");
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(clip.enabled());
+        assert!((clip.offset() - 5.0).abs() < 1.0e-5);
+        assert!(
+            (clip.normal().x - diagonal).abs() < 1.0e-4
+                && (clip.normal().y - diagonal).abs() < 1.0e-4
+                && clip.normal().z.abs() < 1.0e-4,
+            "the clip normal sphere-interpolates to the diagonal: {:?}",
+            clip.normal()
+        );
+    }
+
+    #[test]
+    fn clip_activity_switches_at_the_midpoint() {
+        use grana_volume::Clip;
+        let from = crate::Look::complete(Vec::new(), Vec::new(), None, Some(Clip::none()))
+            .expect("a look");
+        let to = crate::Look::complete(
+            Vec::new(),
+            Vec::new(),
+            None,
+            Some(Clip::new([0.0, 0.0, 1.0].into(), 4.0)),
+        )
+        .expect("a look");
+        let timeline = timeline(
+            Keyframe {
+                at: 0.0,
+                time: 0,
+                camera: camera(0.0),
+                look: from,
+            },
+            Keyframe {
+                at: 1.0,
+                time: 0,
+                camera: camera(0.0),
+                look: to,
+            },
+        );
+        let before = timeline.sample(0.25).expect("a quarter sample exists");
+        assert!(
+            !before.look.clip().expect("the clip look exists").enabled(),
+            "the clip stays disabled before the midpoint"
+        );
+        let after = timeline
+            .sample(0.75)
+            .expect("a three-quarter sample exists");
+        assert!(
+            after.look.clip().expect("the clip look exists").enabled(),
+            "the clip turns on after the midpoint"
+        );
     }
 
     #[test]
