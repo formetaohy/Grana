@@ -21,6 +21,9 @@ pub(super) struct ReplayTask {
 
 impl Session {
     pub(crate) fn set_protocol(&mut self, protocol: Protocol) {
+        let snapshot = protocol.snapshot();
+        self.batch_movies = snapshot.as_ref().is_some_and(SnapshotSpec::movies);
+        self.batch_sequences = snapshot.as_ref().is_some_and(SnapshotSpec::sequences);
         self.protocol_text = Some(protocol.summary());
         self.captured = Some(CapturedProtocol {
             revision: self.revision,
@@ -98,12 +101,15 @@ impl Session {
             self.protocol.as_ref(),
         )
         .map_err(|error| Fault::external(error.to_string()))?;
-        match self.stitch_spec.clone() {
+        let protocol = match self.stitch_spec.clone() {
             Some(stitch) => protocol
                 .with_stitch(stitch)
-                .map_err(|error| Fault::external(error.to_string())),
-            None => Ok(protocol),
-        }
+                .map_err(|error| Fault::external(error.to_string()))?,
+            None => protocol,
+        };
+        protocol
+            .with_snapshot_options(self.batch_movies, self.batch_sequences)
+            .map_err(|error| Fault::external(error.to_string()))
     }
 
     pub(super) fn apply_protocol(&mut self) {
@@ -1835,7 +1841,19 @@ mod tests {
             ));
             let raster =
                 grana_raster::Raster::solid(request.size[0], request.size[1], [96, 160, 200, 255]);
-            grana_raster::write(path, &raster).map_err(|error| Fault::external(error.to_string()))
+            match kind {
+                0 => grana_raster::write(path, &raster)
+                    .map_err(|error| Fault::external(error.to_string())),
+                1 => std::fs::write(path, b"grana-movie")
+                    .map_err(|error| Fault::external(error.to_string())),
+                2 => {
+                    std::fs::create_dir_all(path)
+                        .map_err(|error| Fault::external(error.to_string()))?;
+                    grana_raster::write(&path.join("frame-0000.png"), &raster)
+                        .map_err(|error| Fault::external(error.to_string()))
+                }
+                _ => unreachable!("a capture kind is a still, movie or sequence"),
+            }
         }
     }
 
@@ -2137,6 +2155,469 @@ mod tests {
         let scene = session.scene().expect("the replayed session holds a scene");
         assert_eq!(scene.time(), 0);
         assert_eq!(scene.presentation(), first_presentation);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn batch_snapshot_films_require_keyframes_and_follow_protocol_toggles() {
+        crate::test_ledger();
+        let image = write_fixture("batch-films");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        let empty = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(8, 0.25),
+            export: grana_project::Export::new(64, 64, false),
+        };
+        builder.observe_view(empty);
+        builder.execute(Command::SetBatchMovies(true));
+        builder.execute(Command::CaptureProtocol);
+        assert!(
+            builder.protocol().is_none(),
+            "a protocol that films a view without keyframes is rejected"
+        );
+        let message = builder
+            .batch()
+            .and_then(|batch| batch.message)
+            .map(|notice| notice.text(grana_i18n::Language::English))
+            .unwrap_or_default();
+        assert!(
+            message.contains("keyframe"),
+            "the rejection names the missing keyframe: {message}"
+        );
+        assert!(
+            builder
+                .batch()
+                .is_some_and(|batch| batch.movies && !batch.sequences),
+            "the batch keeps the movie toggle before a protocol exists"
+        );
+        let mut timeline = grana_animation::Timeline::new(8, 0.25);
+        timeline.insert(grana_animation::Keyframe {
+            at: 0.0,
+            time: 0,
+            camera: camera.state(),
+        });
+        let mut orbited = grana_display::Camera::new(35.0);
+        orbited.restore(camera.state());
+        orbited.orbit(glam::Vec2::new(0.35, -0.15));
+        timeline.insert(grana_animation::Keyframe {
+            at: 0.25,
+            time: 1,
+            camera: orbited.state(),
+        });
+        let keyed = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: timeline.clone(),
+            export: grana_project::Export::new(64, 64, false),
+        };
+        builder.observe_view(keyed.clone());
+        builder.execute(Command::SaveView);
+        builder.execute(Command::SetBatchSequences(true));
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .expect("the keyed protocol captures")
+            .clone();
+        let snapshot = protocol
+            .snapshot()
+            .expect("the protocol carries a snapshot");
+        assert!(snapshot.movies());
+        assert!(snapshot.sequences());
+        assert_eq!(snapshot.views(), ["View 1"]);
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let capture: Arc<dyn grana_pipeline::Capture> = Arc::new(RecordingCapture {
+            calls: Arc::clone(&calls),
+        });
+        let output = root.join("batch-films-output");
+        let folder = run_batch_protocol(&protocol, &image, &output, Some(capture));
+        let view = protocol.views()[0].view();
+        let export = view.export().expect("a view exports");
+        let stem = "-01-View-1";
+        assert!(
+            folder.join(format!("snapshot{stem}.png")).is_file(),
+            "the batch captures the still of the named view"
+        );
+        assert!(
+            folder.join(format!("movie{stem}.mp4")).is_file(),
+            "the batch films the movie of the named view"
+        );
+        assert!(
+            folder
+                .join(format!("sequence{stem}/frame-0000.png"))
+                .is_file(),
+            "the batch writes the frame sequence of the named view"
+        );
+        let calls = calls.lock().expect("the capture calls lock").clone();
+        assert_eq!(
+            calls.len(),
+            3,
+            "the batch renders one still, movie and sequence per view"
+        );
+        assert_eq!(
+            calls.iter().map(|call| call.3).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(calls[0].0, snapshot.size_for(Some(export)));
+        assert_eq!(calls[1].0, snapshot.film_size_for(Some(export)));
+        assert_eq!(calls[2].0, snapshot.size_for(Some(export)));
+        for call in &calls {
+            assert_eq!(call.1, snapshot.transparent());
+            assert_eq!(call.2.camera, view.camera());
+            assert_eq!(call.2.export, export);
+            assert_eq!(call.2.timeline, keyed.timeline);
+        }
+        builder.execute(Command::SetBatchMovies(false));
+        let updated = builder
+            .protocol()
+            .expect("the protocol stays captured")
+            .snapshot()
+            .expect("the protocol keeps its snapshot");
+        assert!(!updated.movies(), "turning movies off updates the protocol");
+        assert!(
+            updated.sequences(),
+            "the sequence option stays in the protocol"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn share_package_collects_external_imports_and_protocol_links() {
+        crate::test_ledger();
+        let image = write_fixture("share-imports");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let external = root.join("external-data");
+        std::fs::create_dir_all(&external).expect("the external folder is created");
+        let graph = external.join("tracks.geff");
+        write_geff(&graph);
+        let graph_text = graph.display().to_string();
+        let locs = external.join("locs.h5");
+        let metadata = grana_format::readout::localization::Metadata::new(
+            2,
+            64,
+            64,
+            1000.0,
+            true,
+            [-16.0, -16.0, -4.0],
+        );
+        let mut table = grana_format::readout::localization::Table::new(&locs, metadata)
+            .expect("the localization table opens");
+        for frame in 0..2u32 {
+            for (group, position) in [(-4.0f32, -4.0f32), (4.0, 4.0)].into_iter().enumerate() {
+                table
+                    .push(
+                        frame,
+                        [position.0 + frame as f32 * 0.2, position.1, 0.0],
+                        [0.15, 0.15, 0.2],
+                        0.9,
+                        Some(group as u32),
+                    )
+                    .expect("the localization row fits");
+            }
+        }
+        table.write().expect("the localization table writes");
+        let mut builder = open(&image);
+        assert!(builder.import_tracks(&graph), "the graph imports");
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            object.provenance().file() == Some(graph_text.as_str())
+                                && object.detected() > 0
+                        })
+                    })
+            },
+            "the builder imports its graph",
+        );
+        assert!(builder.import_localizations(&locs), "the table imports");
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .iter()
+                            .filter(|object| {
+                                object.localization().is_some() && object.detected() > 0
+                            })
+                            .count()
+                            == 1
+                    })
+            },
+            "the builder imports its localizations",
+        );
+        let scene = builder.scene().expect("the builder holds a scene");
+        let name = scene.dataset.name().to_string();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::new(64, 64, false),
+        };
+        builder.observe_view(view);
+        until(
+            &mut builder,
+            |session| session.fingerprint.is_some(),
+            "the builder fingerprint",
+        );
+        builder.execute(Command::CaptureProtocol);
+        assert!(
+            builder.protocol().is_some(),
+            "the builder captures its protocol"
+        );
+        let parent = root.join("share");
+        assert!(
+            builder.package_into(parent.clone()),
+            "the share package starts"
+        );
+        let project_root = parent.join(format!(
+            "{}.{}",
+            crate::slug(&name),
+            grana_project::PACKAGE_EXTENSION
+        ));
+        until(
+            &mut builder,
+            |session| {
+                !session.writing()
+                    && project_root.join("analysis.grana").is_file()
+                    && project_root.join("protocol.toml").is_file()
+                    && project_root.join("report.html").is_file()
+            },
+            "the share package write",
+        );
+        let metadata: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(project_root.join("ro-crate-metadata.json"))
+                .expect("the packaged crate metadata reads"),
+        )
+        .expect("the packaged crate metadata parses");
+        let ids = metadata["@graph"]
+            .as_array()
+            .expect("the packaged crate holds a graph")
+            .iter()
+            .filter_map(|entry| entry["@id"].as_str())
+            .collect::<Vec<_>>();
+        assert!(
+            ids.contains(&"imports"),
+            "the packaged crate lists the collected imports"
+        );
+        let report = std::fs::read_to_string(project_root.join("report.html"))
+            .expect("the share report reads");
+        assert!(
+            report.contains("imports"),
+            "the share report lists the collected imports"
+        );
+        let cancel = grana_sync::Cancel::new();
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        let packaged = grana_project::Project::read(
+            &project_root.join("analysis.grana"),
+            store,
+            &cancel,
+            &mut |_, _| {},
+        )
+        .expect("the packaged project reads");
+        let mut recorded = packaged
+            .scene
+            .sets()
+            .iter()
+            .filter_map(|set| match set.provenance() {
+                grana_scene::Provenance::Interop { file, .. } => Some(file.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        recorded.sort();
+        assert_eq!(
+            recorded,
+            vec![
+                "imports/locs.h5".to_string(),
+                "imports/tracks.geff".to_string()
+            ],
+            "the share package records its external imports inside the package"
+        );
+        let digest = |path: &Path| {
+            grana_file::digested(path, &cancel, &|_| false)
+                .expect("the import digest")
+                .expect("the import finishes digesting")
+        };
+        assert_eq!(
+            digest(&project_root.join("imports/locs.h5")),
+            digest(&locs),
+            "the share package carries the localization table byte for byte"
+        );
+        assert_eq!(
+            digest(&project_root.join("imports/tracks.geff")),
+            digest(&graph),
+            "the share package carries the track graph byte for byte"
+        );
+        let raw: toml::Value = toml::from_str(
+            &std::fs::read_to_string(project_root.join("protocol.toml"))
+                .expect("the packaged protocol reads"),
+        )
+        .expect("the packaged protocol parses");
+        let mut links = raw["sets"]
+            .as_array()
+            .expect("the protocol lists its sets")
+            .iter()
+            .filter_map(|set| set["source"]["file"].as_str())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        links.sort();
+        assert_eq!(
+            links,
+            vec![
+                "imports/locs.h5".to_string(),
+                "imports/tracks.geff".to_string()
+            ],
+            "the packaged protocol records its external links inside the package"
+        );
+        let mut expected = links
+            .iter()
+            .map(|file| project_root.join(file).to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        expected.sort();
+        let protocol = Protocol::read(&project_root.join("protocol.toml"))
+            .expect("the packaged protocol resolves");
+        let mut resolved = protocol.external_files();
+        resolved.sort();
+        assert_eq!(
+            resolved, expected,
+            "reading the packaged protocol resolves its external links beside it"
+        );
+        for file in &resolved {
+            assert!(Path::new(file).exists(), "{file} exists in the package");
+        }
+        let mut opened = Session::new();
+        assert!(matches!(
+            opened.begin_project(project_root.join("analysis.grana")),
+            Transfer::Started
+        ));
+        until(
+            &mut opened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the packaged project",
+        );
+        let mut recovered = opened
+            .scene()
+            .expect("the packaged session holds a scene")
+            .objects
+            .iter()
+            .filter_map(|set| match set.provenance() {
+                grana_scene::Provenance::Interop { file, .. } => Some(file.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        recovered.sort();
+        assert_eq!(
+            recovered, expected,
+            "opening the package resolves imported files inside the package"
+        );
+        drop(opened);
+        let moved = root.join("moved-imports.granashare");
+        std::fs::rename(&project_root, &moved).expect("the share package moves");
+        let mut relocated = Session::new();
+        assert!(matches!(
+            relocated.begin_project(moved.join("analysis.grana")),
+            Transfer::Started
+        ));
+        until(
+            &mut relocated,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the moved packaged project",
+        );
+        let moved_expected = links
+            .iter()
+            .map(|file| moved.join(file).to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let mut relocated_files = relocated
+            .scene()
+            .expect("the moved session holds a scene")
+            .objects
+            .iter()
+            .filter_map(|set| match set.provenance() {
+                grana_scene::Provenance::Interop { file, .. } => Some(file.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        relocated_files.sort();
+        assert_eq!(
+            relocated_files, moved_expected,
+            "the moved package resolves its imports beside its project"
+        );
+        for file in &relocated_files {
+            assert!(Path::new(file).exists(), "{file} exists after the move");
+        }
+        let moved_protocol =
+            Protocol::read(&moved.join("protocol.toml")).expect("the moved protocol resolves");
+        let mut moved_links = moved_protocol.external_files();
+        moved_links.sort();
+        let mut expected_moved_links = moved_expected.clone();
+        expected_moved_links.sort();
+        assert_eq!(
+            moved_links, expected_moved_links,
+            "the moved protocol resolves its links beside its file"
+        );
+        drop(relocated);
+        let dataset = moved
+            .join("data")
+            .join(image.file_name().expect("the fixture names its zarr"));
+        let mut replay = open(&dataset);
+        replay.set_protocol(moved_protocol);
+        replay.execute(Command::ApplyProtocol);
+        until(
+            &mut replay,
+            |session| !session.replaying() && !session.running(),
+            "the moved protocol replay",
+        );
+        assert_eq!(
+            replay
+                .scene()
+                .expect("the replayed session holds a scene")
+                .objects
+                .iter()
+                .filter(|object| {
+                    matches!(object.provenance(), grana_scene::Provenance::Interop { .. })
+                        && object.detected() > 0
+                })
+                .count(),
+            2,
+            "the moved package replays both external imports"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

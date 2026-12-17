@@ -2,7 +2,7 @@ use grana_measure::{COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX};
 use grana_scene::ObjectSetKey;
 
 use crate::spec::{ExternalColumnSpec, GroupSpec, SourceSpec, validate};
-use crate::{DerivedSpec, Protocol, ProtocolError};
+use crate::{DerivedSpec, NamedViewSpec, Protocol, ProtocolError, ViewSpec};
 
 impl Protocol {
     pub(crate) fn checked(mut self) -> Result<Self, ProtocolError> {
@@ -617,6 +617,32 @@ impl Protocol {
                     return Err(ProtocolError::Invalid(format!(
                         "the snapshot renders the missing view {name}"
                     )));
+                }
+            }
+            if snapshot.movies() {
+                let views: Vec<(&str, Option<&ViewSpec>)> = if snapshot.views.is_empty() {
+                    vec![("current view", self.view.as_ref())]
+                } else {
+                    snapshot
+                        .views
+                        .iter()
+                        .map(|name| {
+                            (
+                                name.as_str(),
+                                self.named_view(name).map(NamedViewSpec::view),
+                            )
+                        })
+                        .collect()
+                };
+                for (name, view) in views {
+                    let keyed = view
+                        .and_then(|view| view.timeline())
+                        .is_some_and(|timeline| !timeline.is_empty());
+                    if !keyed {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the snapshot films {name}, which has no keyframe"
+                        )));
+                    }
                 }
             }
         }

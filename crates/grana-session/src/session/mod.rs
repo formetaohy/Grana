@@ -86,7 +86,7 @@ use grana_pipeline::replay::Replay;
 use grana_pipeline::{
     Batch, BatchEvent, BatchPoll, CaptureFactory, Event, Outcome, Plan as BatchPlan,
 };
-use grana_protocol::{NamedViewSpec, Protocol, StitchSpec, ViewSpec};
+use grana_protocol::{NamedViewSpec, Protocol, SnapshotSpec, StitchSpec, ViewSpec};
 pub use localization::Localizations;
 use mesh::{Meshes, Outcome as MeshOutcome};
 pub use recover::RecoveryWrite;
@@ -178,6 +178,8 @@ pub struct Session {
     batch_jobs: usize,
     batch_project: bool,
     batch_channels: bool,
+    batch_movies: bool,
+    batch_sequences: bool,
     batch_message: Option<Notice>,
     batch_sweep: std::collections::HashMap<(PathBuf, String, usize), (Protocol, String)>,
     stamps: Revisions,
@@ -283,6 +285,8 @@ impl Session {
             batch_jobs: grana_pipeline::default_jobs(),
             batch_project: false,
             batch_channels: false,
+            batch_movies: false,
+            batch_sequences: false,
             batch_message: None,
             batch_sweep: std::collections::HashMap::new(),
             stamps: Revisions::new(),
@@ -606,6 +610,8 @@ impl Session {
             jobs: self.batch_jobs,
             project: self.batch_project,
             channels: self.batch_channels,
+            movies: self.batch_movies,
+            sequences: self.batch_sequences,
             running: self.batch_running,
             paused: self.batch_paused,
             review: self.batch_review.as_ref().map(|(index, _, _, _)| *index),

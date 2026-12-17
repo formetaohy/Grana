@@ -1027,6 +1027,8 @@ impl Session {
                 self.batch_channels = channels;
                 self.reset_batch_rows();
             }
+            Command::SetBatchMovies(movies) => self.set_batch_movies(movies),
+            Command::SetBatchSequences(sequences) => self.set_batch_sequences(sequences),
             Command::SetStitchGrid { rows, columns } => {
                 self.set_stitch_grid(rows, columns);
             }

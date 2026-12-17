@@ -3,6 +3,7 @@ use grana_i18n::report as copy;
 use grana_i18n::task::Label;
 use grana_i18n::what::What;
 use grana_sync::Cancel;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use grana_pipeline::{Capture, CaptureKind, CaptureRequest, Channels};
 use grana_project::{Project, Source as ProjectSource, ViewState};
 use grana_protocol::Protocol;
 use grana_report::share;
-use grana_scene::{Scene, TableRequest, TableRequestOutcome, Trace};
+use grana_scene::{Provenance, Scene, TableRequest, TableRequestOutcome, Trace};
 
 use super::*;
 
@@ -32,6 +33,7 @@ const REPORT_FILE: &str = "report.html";
 const THUMBNAIL_FILE: &str = "thumbnail.png";
 const METADATA_FILE: &str = "ro-crate-metadata.json";
 const DATA_FOLDER: &str = "data";
+const IMPORTS_FOLDER: &str = "imports";
 const MEASUREMENT_FOLDER: &str = "measurements";
 const THUMBNAIL_SIZE: [u32; 2] = [1440, 960];
 
@@ -48,6 +50,7 @@ pub(super) struct Request {
     pub sets: Vec<Set>,
     pub source: PathBuf,
     pub data: PathBuf,
+    pub external: Vec<(PathBuf, PathBuf)>,
     pub scene: Scene,
     pub channels: Option<Arc<Channels>>,
     pub capture: Option<Arc<dyn Capture>>,
@@ -156,6 +159,7 @@ fn assemble(
         sets,
         source,
         data,
+        external,
         scene,
         channels,
         capture,
@@ -165,7 +169,29 @@ fn assemble(
         clock,
     } = request;
     let bytes = measure(&source, cancel)?;
-    copy(&source, &root.join(&data), bytes, cancel, progress)?;
+    let extra = external.iter().try_fold(0u64, |total, (path, _)| {
+        measure(path, cancel).map(|size| total + size)
+    })?;
+    let copy_total = bytes + extra;
+    let mut copied = 0u64;
+    copy_entry(
+        &source,
+        &root.join(&data),
+        copy_total,
+        &mut copied,
+        cancel,
+        progress,
+    )?;
+    for (path, target) in &external {
+        copy_entry(
+            path,
+            &root.join(target),
+            copy_total,
+            &mut copied,
+            cancel,
+            progress,
+        )?;
+    }
     progress(COPY_SHARE, TOTAL);
     let analysis = root.join(PROJECT_FILE);
     let written = COPY_SHARE + PROJECT_SHARE;
@@ -217,6 +243,16 @@ fn assemble(
         None,
         Some(bytes),
     );
+    let imports = !external.is_empty();
+    if imports {
+        record.collection(
+            IMPORTS_FOLDER,
+            IMPORTS_FOLDER,
+            &copy::crate_imports(language),
+            None,
+            Some(extra),
+        );
+    }
     let count = sets.len().max(1);
     let mut measured = Vec::with_capacity(sets.len());
     for (index, set) in sets.into_iter().enumerate() {
@@ -286,6 +322,7 @@ fn assemble(
         measured: &measured,
         protocol: protocol.as_ref(),
         data: &entry,
+        imports,
         series,
         thumbnail: thumbnail.is_some(),
         language,
@@ -369,6 +406,7 @@ struct ReportInput<'a> {
     measured: &'a [Measured],
     protocol: Option<&'a Protocol>,
     data: &'a str,
+    imports: bool,
     series: (usize, usize),
     thumbnail: bool,
     language: Language,
@@ -381,6 +419,7 @@ fn document<'a>(input: ReportInput<'a>) -> Document<'a> {
         measured,
         protocol,
         data,
+        imports,
         series,
         thumbnail,
         language,
@@ -414,6 +453,9 @@ fn document<'a>(input: ReportInput<'a>) -> Document<'a> {
         copy::file_report(language, REPORT_FILE),
         copy::file_manifest(language, METADATA_FILE),
     ];
+    if imports {
+        files.push(copy::file_imports(language, IMPORTS_FOLDER));
+    }
     if thumbnail {
         files.push(copy::file_thumbnail(language, THUMBNAIL_FILE));
     }
@@ -590,15 +632,128 @@ fn measure(path: &Path, cancel: &Cancel) -> Result<u64, Fault> {
     Ok(total)
 }
 
-fn copy(
-    source: &Path,
-    target: &Path,
-    total: u64,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(usize, usize),
-) -> Result<(), Fault> {
-    let mut copied = 0u64;
-    copy_entry(source, target, total, &mut copied, cancel, progress)
+struct ExternalFiles {
+    source: PathBuf,
+    source_is_dir: bool,
+    data: PathBuf,
+    mapping: HashMap<PathBuf, PathBuf>,
+    imports: HashSet<PathBuf>,
+    copies: Vec<(PathBuf, PathBuf)>,
+}
+
+impl ExternalFiles {
+    fn new(source: &Path, data: &Path) -> Result<Self, Fault> {
+        let metadata = std::fs::symlink_metadata(source).map_err(|error| Fault::Read {
+            path: source.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(Fault::external(format!(
+                "the dataset {} is a symbolic link",
+                source.display()
+            )));
+        }
+        let canonical = std::fs::canonicalize(source).map_err(|error| Fault::Read {
+            path: source.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        Ok(Self {
+            source: canonical,
+            source_is_dir: metadata.is_dir(),
+            data: data.to_path_buf(),
+            mapping: HashMap::new(),
+            imports: HashSet::new(),
+            copies: Vec::new(),
+        })
+    }
+
+    fn register(&mut self, text: &str) -> Result<String, Fault> {
+        if text.trim().is_empty() {
+            return Err(Fault::external(
+                "an external file reference names no file".to_string(),
+            ));
+        }
+        let path = Path::new(text);
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::path::absolute(path).map_err(|error| Fault::Read {
+                path: text.to_string(),
+                detail: error.to_string(),
+            })?
+        };
+        let metadata = std::fs::symlink_metadata(&absolute).map_err(|error| Fault::Read {
+            path: absolute.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(Fault::external(format!(
+                "the external file {} is a symbolic link",
+                absolute.display()
+            )));
+        }
+        let canonical = std::fs::canonicalize(&absolute).map_err(|error| Fault::Read {
+            path: absolute.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        if let Some(target) = self.mapping.get(&canonical) {
+            return Ok(relative(target));
+        }
+        let target = if canonical == self.source {
+            self.data.clone()
+        } else if self.source_is_dir
+            && let Ok(inner) = canonical.strip_prefix(&self.source)
+        {
+            self.data.join(inner)
+        } else {
+            let name = canonical
+                .file_name()
+                .ok_or_else(|| {
+                    Fault::external(format!(
+                        "the external file {} names no file",
+                        canonical.display()
+                    ))
+                })?
+                .to_string_lossy()
+                .into_owned();
+            let target = self.unique_import(&name, metadata.is_dir());
+            self.imports.insert(target.clone());
+            self.copies.push((canonical.clone(), target.clone()));
+            target
+        };
+        self.mapping.insert(canonical, target.clone());
+        Ok(relative(&target))
+    }
+
+    fn unique_import(&self, name: &str, directory: bool) -> PathBuf {
+        let candidate = PathBuf::from(IMPORTS_FOLDER).join(name);
+        if !self.imports.contains(&candidate) {
+            return candidate;
+        }
+        let path = Path::new(name);
+        let (stem, extension) = match path.extension().and_then(|value| value.to_str()) {
+            Some(extension) if !directory && !extension.is_empty() => (
+                path.file_stem()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or(name)
+                    .to_string(),
+                Some(extension.to_string()),
+            ),
+            _ => (name.to_string(), None),
+        };
+        let mut ordinal = 2usize;
+        loop {
+            let candidate_name = match &extension {
+                Some(extension) => format!("{stem}-{ordinal}.{extension}"),
+                None => format!("{stem}-{ordinal}"),
+            };
+            let candidate = PathBuf::from(IMPORTS_FOLDER).join(candidate_name);
+            if !self.imports.contains(&candidate) {
+                return candidate;
+            }
+            ordinal += 1;
+        }
+    }
 }
 
 fn copy_entry(
@@ -783,6 +938,13 @@ impl Session {
         }
         let data = PathBuf::from(DATA_FOLDER).join(&name);
         let mut scene = scene.snapshot().into_scene();
+        let mut external = match ExternalFiles::new(&source, &data) {
+            Ok(external) => external,
+            Err(fault) => {
+                self.notices.say(Message::error(Notice::fault(fault)));
+                return false;
+            }
+        };
         let exports = scene
             .objects
             .iter()
@@ -819,6 +981,62 @@ impl Session {
                 )),
             );
         }
+        let mut provenances = Vec::new();
+        for set in scene.objects.iter() {
+            if let Provenance::Interop { file, related } = set.provenance() {
+                let mapped = match external.register(file) {
+                    Ok(mapped) => mapped,
+                    Err(fault) => {
+                        self.notices.say(Message::error(Notice::fault(fault)));
+                        return false;
+                    }
+                };
+                provenances.push((
+                    set.id(),
+                    Provenance::Interop {
+                        file: mapped,
+                        related: related.clone(),
+                    },
+                ));
+            }
+        }
+        for (id, provenance) in provenances {
+            scene.set_object_provenance(id, provenance);
+        }
+        let protocol = match protocol {
+            Some(protocol) => {
+                let mut mapped = HashMap::new();
+                for file in protocol.external_files() {
+                    if mapped.contains_key(&file) {
+                        continue;
+                    }
+                    let target = match external.register(&file) {
+                        Ok(target) => target,
+                        Err(fault) => {
+                            self.notices.say(Message::error(Notice::fault(fault)));
+                            return false;
+                        }
+                    };
+                    mapped.insert(file, target);
+                }
+                match protocol.with_external_files(|file| {
+                    mapped
+                        .get(file)
+                        .cloned()
+                        .unwrap_or_else(|| file.to_string())
+                }) {
+                    Ok(protocol) => Some(protocol),
+                    Err(error) => {
+                        self.notices
+                            .say(Message::error(Notice::fault(Fault::external(
+                                error.to_string(),
+                            ))));
+                        return false;
+                    }
+                }
+            }
+            None => None,
+        };
         let package = Project::capture(
             &scene,
             &self.document.measure,
@@ -847,6 +1065,7 @@ impl Session {
             sets,
             source,
             data,
+            external: external.copies,
             scene,
             channels: self.channels.clone(),
             capture: self.capturer.as_ref().map(|factory| factory()),

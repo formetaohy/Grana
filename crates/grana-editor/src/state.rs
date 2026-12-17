@@ -728,6 +728,14 @@ impl<'a> View<'a> {
         self.batch.is_some_and(|batch| batch.channels)
     }
 
+    pub fn batch_movies(&self) -> bool {
+        self.batch.is_some_and(|batch| batch.movies)
+    }
+
+    pub fn batch_sequences(&self) -> bool {
+        self.batch.is_some_and(|batch| batch.sequences)
+    }
+
     pub fn batch_message(&self) -> Option<&grana_i18n::notice::Notice> {
         self.batch.and_then(|batch| batch.message.as_ref())
     }

@@ -291,7 +291,80 @@ impl Protocol {
             path: path.display().to_string(),
             detail: error.to_string(),
         })?;
-        Self::from_toml(&text)
+        let protocol = Self::from_toml(&text)?;
+        let base = path.parent().unwrap_or_else(|| Path::new(""));
+        protocol.resolve_external_files(|file| {
+            let candidate = Path::new(file);
+            if candidate.is_absolute() {
+                return Ok(file.to_string());
+            }
+            if candidate
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the protocol names the external file {file} outside its folder"
+                )));
+            }
+            Ok(base.join(candidate).to_string_lossy().into_owned())
+        })
+    }
+
+    pub fn external_files(&self) -> Vec<String> {
+        let mut files = Vec::new();
+        for set in &self.sets {
+            collect_source_files(&set.source, &mut files);
+        }
+        for entry in &self.overrides {
+            files.extend(entry.protocol().external_files());
+        }
+        files
+    }
+
+    pub fn with_external_files(
+        self,
+        mut rewrite: impl FnMut(&str) -> String,
+    ) -> Result<Self, ProtocolError> {
+        self.resolve_external_files_in(&mut |file| Ok(rewrite(file)))
+    }
+
+    fn resolve_external_files(
+        self,
+        rewrite: impl FnMut(&str) -> Result<String, ProtocolError>,
+    ) -> Result<Self, ProtocolError> {
+        let mut rewrite = rewrite;
+        self.resolve_external_files_in(&mut rewrite)
+    }
+
+    fn resolve_external_files_in(
+        mut self,
+        rewrite: &mut dyn FnMut(&str) -> Result<String, ProtocolError>,
+    ) -> Result<Self, ProtocolError> {
+        for set in &mut self.sets {
+            rewrite_source_files(&mut set.source, rewrite)?;
+        }
+        let mut overrides = std::mem::take(&mut self.overrides);
+        for entry in &mut overrides {
+            let inner = entry
+                .protocol()
+                .clone()
+                .resolve_external_files_in(rewrite)?;
+            entry.replace_protocol(inner);
+        }
+        self.overrides = overrides;
+        self.checked()
+    }
+
+    pub fn with_snapshot_options(
+        mut self,
+        movies: bool,
+        sequences: bool,
+    ) -> Result<Self, ProtocolError> {
+        let snapshot = self.snapshot.take().ok_or_else(|| {
+            ProtocolError::Invalid("the protocol holds no snapshot to configure".to_string())
+        })?;
+        self.snapshot = Some(snapshot.with_movies(movies).with_sequences(sequences));
+        self.checked()
     }
 
     pub fn write(&self, path: &Path) -> Result<(), ProtocolError> {
@@ -615,4 +688,56 @@ impl Protocol {
         }
         summary
     }
+}
+
+fn collect_source_files(source: &SourceSpec, files: &mut Vec<String>) {
+    match source {
+        SourceSpec::External { file } | SourceSpec::Localizations { file, .. } => {
+            files.push(file.clone())
+        }
+        SourceSpec::Merged { parts } => {
+            for part in parts {
+                collect_source_files(&part.source, files);
+            }
+        }
+        SourceSpec::Spots { .. }
+        | SourceSpec::Surfaces { .. }
+        | SourceSpec::Filaments { .. }
+        | SourceSpec::Cells { .. }
+        | SourceSpec::Segments { .. }
+        | SourceSpec::Labels { .. }
+        | SourceSpec::Filtered { .. }
+        | SourceSpec::Copy { .. }
+        | SourceSpec::Edited { .. }
+        | SourceSpec::Masked { .. }
+        | SourceSpec::Transformed { .. } => {}
+    }
+}
+
+fn rewrite_source_files(
+    source: &mut SourceSpec,
+    rewrite: &mut dyn FnMut(&str) -> Result<String, ProtocolError>,
+) -> Result<(), ProtocolError> {
+    match source {
+        SourceSpec::External { file } | SourceSpec::Localizations { file, .. } => {
+            *file = rewrite(file)?;
+        }
+        SourceSpec::Merged { parts } => {
+            for part in parts {
+                rewrite_source_files(&mut part.source, rewrite)?;
+            }
+        }
+        SourceSpec::Spots { .. }
+        | SourceSpec::Surfaces { .. }
+        | SourceSpec::Filaments { .. }
+        | SourceSpec::Cells { .. }
+        | SourceSpec::Segments { .. }
+        | SourceSpec::Labels { .. }
+        | SourceSpec::Filtered { .. }
+        | SourceSpec::Copy { .. }
+        | SourceSpec::Edited { .. }
+        | SourceSpec::Masked { .. }
+        | SourceSpec::Transformed { .. } => {}
+    }
+    Ok(())
 }

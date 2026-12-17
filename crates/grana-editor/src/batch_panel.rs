@@ -521,6 +521,20 @@ fn output<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
             state.batch_channels(),
             Command::SetBatchChannels,
         ));
+        children.push(view::toggle_row(
+            ctx,
+            "batch.movies",
+            grana_i18n::batch::export_movies(language),
+            state.batch_movies(),
+            Command::SetBatchMovies,
+        ));
+        children.push(view::toggle_row(
+            ctx,
+            "batch.sequences",
+            grana_i18n::batch::export_sequences(language),
+            state.batch_sequences(),
+            Command::SetBatchSequences,
+        ));
     }
     if state.batch_running() {
         let paused = state.batch_paused();

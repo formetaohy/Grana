@@ -1447,6 +1447,16 @@ impl Scene {
             .is_some_and(|set| set.set_label_export(export))
     }
 
+    pub fn set_object_provenance(&mut self, id: ObjectSetId, provenance: Provenance) -> bool {
+        self.objects.get_mut(id).is_some_and(|set| {
+            if set.provenance() == &provenance {
+                return false;
+            }
+            set.set_provenance(provenance);
+            true
+        })
+    }
+
     pub fn object_colors(
         &self,
         set: &ObjectSet,

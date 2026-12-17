@@ -44,6 +44,7 @@ messages! {
     object_sets_value(sets: usize, objects: &str) => "{sets} · {objects} objects" / "{sets} · {objects} 个对象";
     ratio_value(part: usize, whole: usize) => "{part} of {whole}" / "{part} / {whole}";
     file_dataset(data: &str) => "{data} — the dataset this analysis reads" / "{data} — 本分析读取的数据集";
+    file_imports(file: &str) => "{file} — the external files this analysis reads" / "{file} — 本分析读取的外部文件";
     file_project(file: &str) => "{file} — the recorded analysis, opens in Grana" / "{file} — 记录的分析，可在 Grana 中打开";
     file_report(file: &str) => "{file} — this report" / "{file} — 本报告";
     file_manifest(file: &str) => "{file} — the manifest of this package" / "{file} — 本包的清单";
@@ -54,6 +55,7 @@ messages! {
     crate_project() => "the recorded analysis" / "记录的分析";
     crate_protocol() => "the protocol that reproduces the analysis" / "复现分析的协议";
     crate_dataset() => "the dataset this analysis reads" / "本分析读取的数据集";
+    crate_imports() => "the external files this analysis reads" / "本分析读取的外部文件";
     crate_objects(label: &str) => "the objects of {label} at every frame" / "{label} 每一帧的全部对象";
     crate_action(name: &str, label: &str) => "{name} of {label}" / "{label} 的 {name}";
     crate_action_description(name: &str, version: u32, objects: usize) => "{name} v{version} over {objects} objects" / "{name} v{version}，共 {objects} 个对象";

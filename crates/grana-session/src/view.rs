@@ -121,6 +121,8 @@ pub struct BatchView<'a> {
     pub jobs: usize,
     pub project: bool,
     pub channels: bool,
+    pub movies: bool,
+    pub sequences: bool,
     pub running: bool,
     pub paused: bool,
     pub review: Option<usize>,

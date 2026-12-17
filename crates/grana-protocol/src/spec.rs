@@ -3348,6 +3348,16 @@ impl SnapshotSpec {
         self.sequences
     }
 
+    pub fn with_movies(mut self, movies: bool) -> Self {
+        self.movies = movies;
+        self
+    }
+
+    pub fn with_sequences(mut self, sequences: bool) -> Self {
+        self.sequences = sequences;
+        self
+    }
+
     fn output(&self) -> OutputSize {
         OutputSize::of(self.width, self.height)
     }

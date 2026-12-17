@@ -536,7 +536,7 @@ impl Session {
                     match scene
                         .restore(pending.project.scene)
                         .map_err(|fault| Fault::external(fault.detail().to_string()))
-                        .and_then(|()| resolve_label_exports(&mut scene, &pending.path))
+                        .and_then(|()| resolve_project_paths(&mut scene, &pending.path))
                     {
                         Ok(()) => {
                             scene.set_calibration_origin(CalibrationOrigin::Project);
@@ -905,7 +905,7 @@ fn endpoint(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
 }
 
-fn resolve_label_exports(scene: &mut Scene, project: &Path) -> Result<(), Fault> {
+fn resolve_project_paths(scene: &mut Scene, project: &Path) -> Result<(), Fault> {
     let base = project.parent().unwrap_or_else(|| Path::new(""));
     let exports = scene
         .objects
@@ -917,26 +917,52 @@ fn resolve_label_exports(scene: &mut Scene, project: &Path) -> Result<(), Fault>
         if path.is_absolute() {
             continue;
         }
-        if path
-            .components()
-            .any(|component| !matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(Fault::external(format!(
-                "the label store {} leaves the project folder",
-                path.display()
-            )));
-        }
-        let resolved = base.join(path);
+        let resolved = resolve_project_file(base, export.path(), "label store")?;
         scene.set_label_export(
             id,
             Some(grana_scene::LabelExport::new(
-                resolved.to_string_lossy().into_owned(),
+                resolved,
                 export.frames(),
                 export.labels(),
             )),
         );
     }
+    let provenances = scene
+        .objects
+        .iter()
+        .filter_map(|set| match set.provenance() {
+            grana_scene::Provenance::Interop { file, related }
+                if !Path::new(file).is_absolute() =>
+            {
+                Some((set.id(), file.clone(), related.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for (id, file, related) in provenances {
+        let resolved = resolve_project_file(base, &file, "imported object file")?;
+        scene.set_object_provenance(
+            id,
+            grana_scene::Provenance::Interop {
+                file: resolved,
+                related,
+            },
+        );
+    }
     Ok(())
+}
+
+fn resolve_project_file(base: &Path, text: &str, what: &str) -> Result<String, Fault> {
+    let path = Path::new(text);
+    if path
+        .components()
+        .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(Fault::external(format!(
+            "the {what} {text} leaves the project folder"
+        )));
+    }
+    Ok(base.join(path).to_string_lossy().into_owned())
 }
 
 fn beside_project(project: &Path, data: &Path) -> PathBuf {

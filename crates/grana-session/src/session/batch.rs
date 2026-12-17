@@ -115,6 +115,9 @@ impl Session {
         self.batch_jobs = read.jobs;
         self.batch_project = read.project;
         self.batch_channels = read.channels;
+        let snapshot = read.protocol.snapshot();
+        self.batch_movies = snapshot.as_ref().is_some_and(SnapshotSpec::movies);
+        self.batch_sequences = snapshot.as_ref().is_some_and(SnapshotSpec::sequences);
         self.batch_review = None;
         self.batch_review_pending = None;
         self.batch_sweep.clear();
@@ -261,6 +264,42 @@ impl Session {
             return;
         }
         self.batch_jobs = jobs.clamp(1, grana_pipeline::MAX_JOBS as u32) as usize;
+    }
+
+    pub(super) fn set_batch_movies(&mut self, movies: bool) {
+        self.set_batch_films(movies, self.batch_sequences);
+    }
+
+    pub(super) fn set_batch_sequences(&mut self, sequences: bool) {
+        self.set_batch_films(self.batch_movies, sequences);
+    }
+
+    fn set_batch_films(&mut self, movies: bool, sequences: bool) {
+        if self.batch_running || (self.batch_movies == movies && self.batch_sequences == sequences)
+        {
+            return;
+        }
+        if let Some(protocol) = self.protocol.clone() {
+            match protocol.with_snapshot_options(movies, sequences) {
+                Ok(protocol) => {
+                    self.batch_movies = movies;
+                    self.batch_sequences = sequences;
+                    self.protocol_text = Some(protocol.summary());
+                    self.captured = Some(replay::CapturedProtocol {
+                        revision: self.revision,
+                        protocol: protocol.clone(),
+                    });
+                    self.protocol = Some(protocol);
+                    self.batch_message = None;
+                }
+                Err(error) => {
+                    self.batch_message = Some(Notice::fault(Fault::external(error.to_string())));
+                }
+            }
+        } else {
+            self.batch_movies = movies;
+            self.batch_sequences = sequences;
+        }
     }
 
     pub(super) fn sweep_batch_dataset(

@@ -75,6 +75,8 @@ labels! {
     workers => "Workers" / "工作线程";
     save_project => "Save Project per Dataset" / "为每个数据集保存项目";
     export_channels => "Export Derived Channels" / "导出派生通道";
+    export_movies => "Export Movies" / "导出影片";
+    export_sequences => "Export Frame Sequences" / "导出帧序列";
     paused => "Paused" / "已暂停";
     running_protocol => "Running…" / "运行中…";
     resume => "Resume" / "继续";
