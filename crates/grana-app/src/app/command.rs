@@ -5,7 +5,14 @@ use grana_session::{Command, Effects, Held, Inquiry, Transfer};
 use super::{App, Resume};
 
 impl App {
+    fn dialog_pending(&self) -> bool {
+        !self.awaiting.is_empty() || self.session.inquiry_pending()
+    }
+
     pub(super) fn apply(&mut self, commands: Vec<Command>) -> bool {
+        if self.dialog_pending() {
+            return false;
+        }
         if commands.is_empty() {
             self.validate_mask();
             self.validate_pixel();

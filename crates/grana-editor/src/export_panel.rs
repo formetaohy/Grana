@@ -453,7 +453,7 @@ fn objects_tab<'a>(
     let detail = format!("{} · {}", set.name(), set.detected());
     let picker = combo(
         ctx,
-        "export.set",
+        "export.set.picker",
         CONTROL_WIDTH,
         selected,
         &names,
@@ -474,7 +474,7 @@ fn objects_tab<'a>(
         Some(&detail),
         vec![picker],
     );
-    let surfaces = set.kind() != ObjectKind::Spots;
+    let surfaces = set.kind() != ObjectKind::Spots && set.detected() > 0;
     let every = state.workspace.export_panel.mesh_every;
     let exportable = sets
         .iter()
@@ -516,13 +516,17 @@ fn objects_tab<'a>(
         None,
         rows,
     );
+    let authoring = state.access.author();
+    let local_zarr = state.scene.dataset.origin() == grana_scene::Origin::Zarr;
+    let label_ready = authoring && local_zarr && set.detected() > 0;
+    let all_labels_ready = authoring && local_zarr && sets.iter().any(|set| set.detected() > 0);
     let label_actions = vec![
         action(
             ctx,
             "export.labels.set",
-            grana_i18n::export::ome_tiff(language),
+            grana_i18n::export::save_labels(language),
             Role::Filled,
-            open,
+            open && label_ready,
             Message::Command(Command::ExportLabels(id)),
         ),
         action(
@@ -530,7 +534,7 @@ fn objects_tab<'a>(
             "export.labels.all",
             grana_i18n::export::all(language),
             Role::SurfaceHigh,
-            open,
+            open && all_labels_ready,
             Message::Command(Command::ExportAllLabels),
         ),
     ];
@@ -569,6 +573,7 @@ fn objects_tab<'a>(
         vec![geff, ctc],
     );
     let localizations = set.localization().is_some();
+    let composable = state.localizations.rendered() >= 2;
     let localization_actions = vec![
         action(
             ctx,
@@ -591,7 +596,7 @@ fn objects_tab<'a>(
             "export.localizations.composite",
             grana_i18n::export::composite(language),
             Role::SurfaceHigh,
-            open,
+            open && composable,
             Message::Command(Command::ExportLocalizationComposite),
         ),
     ];

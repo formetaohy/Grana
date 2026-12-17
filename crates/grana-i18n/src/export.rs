@@ -44,7 +44,7 @@ labels! {
     save_project => "Save Project" / "保存项目";
     save_project_as => "Save Project As" / "另存为项目";
     csv => "CSV" / "CSV";
-    ome_tiff => "OME-TIFF" / "OME-TIFF";
+    save_labels => "Save Labels" / "保存标签";
     geff => "GEFF" / "GEFF";
     ctc => "Cell Tracking Challenge" / "Cell Tracking Challenge";
     ro_crate => "RO-Crate" / "RO-Crate";

@@ -680,6 +680,8 @@ pub fn apply(
             Message::DismissModal => {
                 if workspace.settings.open {
                     workspace.settings.open = false;
+                } else if workspace.export_panel.open {
+                    workspace.export_panel.open = false;
                 } else if workspace
                     .calibration
                     .as_ref()

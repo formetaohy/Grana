@@ -4,9 +4,48 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use grana_exec::{Pipe, Poll, Sender};
 use grana_session::{Inquiry, InquiryKind};
+use winit::raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
+    RawWindowHandle, WindowHandle,
+};
 use winit::window::Window;
 
 use super::App;
+
+#[derive(Clone, Copy)]
+struct Parent {
+    window: RawWindowHandle,
+    display: RawDisplayHandle,
+}
+
+unsafe impl Send for Parent {}
+
+impl Parent {
+    fn of(window: &Window) -> Self {
+        let handle = window
+            .window_handle()
+            .expect("the editor window exposes a native handle");
+        let display = window
+            .display_handle()
+            .expect("the editor window exposes a native display");
+        Self {
+            window: handle.as_raw(),
+            display: display.as_raw(),
+        }
+    }
+}
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Ok(unsafe { WindowHandle::borrow_raw(self.window) })
+    }
+}
+
+impl HasDisplayHandle for Parent {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Ok(unsafe { DisplayHandle::borrow_raw(self.display) })
+    }
+}
 
 pub(super) type Answer = Box<dyn FnOnce(&mut App, Option<PathBuf>)>;
 
@@ -39,13 +78,15 @@ pub(super) struct Service {
 
 impl Service {
     pub(super) fn spawn(window: Arc<Window>, wake: impl Fn() + Send + 'static) -> Self {
+        let parent = Parent::of(&window);
         let (requests, queue) = Pipe::new(QUEUE);
         let (sender, results) = Pipe::new(QUEUE);
         std::thread::Builder::new()
             .name("grana-dialog".to_string())
             .spawn(move || {
+                let _window = window;
                 while let Some(inquiry) = queue.receive() {
-                    let reply = match grana_exec::contain(|| ask(&inquiry, &window)) {
+                    let reply = match grana_exec::contain(|| ask(&inquiry, &parent)) {
                         Ok(reply) => reply,
                         Err(fault) => {
                             grana_log::alert!(
@@ -92,7 +133,7 @@ impl Service {
     }
 }
 
-fn ask(inquiry: &Inquiry, parent: &Window) -> Reply {
+fn ask(inquiry: &Inquiry, parent: &Parent) -> Reply {
     let mut dialog = rfd::FileDialog::new()
         .set_title(inquiry.title())
         .set_parent(parent);

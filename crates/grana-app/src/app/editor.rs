@@ -56,9 +56,13 @@ impl App {
         surface.ui.set_language(workspace.language);
         workspace.chrome = chrome.view(&surface.window);
         workspace.chrome.close_only = session.scene().is_none();
-        let actions = surface
-            .ui
-            .update(points, size.scale(), self.start.elapsed().as_secs_f64());
+        let mut actions =
+            surface
+                .ui
+                .update(points, size.scale(), self.start.elapsed().as_secs_f64());
+        if surface.ui.take_dismiss() {
+            actions.push(grana_editor::Message::DismissModal);
+        }
         let failure = engine
             .as_ref()
             .and_then(|engine| engine.failure(grana_render::SlotId::PRIMARY));
