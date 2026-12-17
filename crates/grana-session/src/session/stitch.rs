@@ -395,11 +395,7 @@ mod tests {
 
     #[test]
     fn a_stitched_mosaic_captures_its_registration_in_the_protocol() {
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/data/signed_z_series.ome.tif");
-        if !source.exists() {
-            return;
-        }
+        let source = crate::fixture::tiff("stitch-registration");
         let root =
             std::env::temp_dir().join(format!("grana-stitch-session-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

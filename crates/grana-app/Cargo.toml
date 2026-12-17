@@ -46,6 +46,8 @@ wgpu = { workspace = true }
 winit = { workspace = true }
 
 [dev-dependencies]
+grana-archive = { workspace = true }
+grana-format = { workspace = true }
 grana-restore = { workspace = true }
 
 [lints]

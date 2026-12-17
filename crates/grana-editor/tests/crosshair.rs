@@ -1,19 +1,25 @@
-use std::path::PathBuf;
-
 use glam::{Vec2, Vec3};
 use grana_editor::{
     Panes, crosshair_lines, enter_slice, ortho_slices, place_slice_at, section_frames,
 };
-use grana_image::{Image, Source};
 use grana_scene::{Dataset, Scene};
+use grana_volume::{
+    Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics, VoxelFormat,
+};
 
-fn scene() -> Option<Scene> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/data/nikon_brightfield.nd2");
-    let image = Image::open(&Source::file(path)).ok()?;
-    let pyramid = image.pyramid().clone();
-    Some(Scene::new(Dataset::nd2(image.name().to_string(), pyramid)))
+fn scene() -> Scene {
+    let levels = vec![Level::new(
+        Extent::new(64, 48, 16),
+        Spacing::new(1.0, 1.0, 1.0),
+    )];
+    let channel = ChannelInfo::new(
+        "signal",
+        [0.25, 0.55, 1.0],
+        Statistics::of(Intensity::new(0.0, 255.0), 256),
+        VoxelFormat::U8,
+    );
+    let pyramid = Pyramid::new(levels, 1, vec![channel], 1, 1.0, Calibration::Recorded);
+    Scene::new(Dataset::zarr("crosshair", pyramid))
 }
 
 fn panes() -> Panes {
@@ -37,9 +43,7 @@ fn enter(scene: &Scene, panes: &mut Panes) {
 
 #[test]
 fn ortho_slices_follow_canonical_panes() {
-    let Some(scene) = scene() else {
-        return;
-    };
+    let scene = scene();
     let mut panes = panes();
     enter(&scene, &mut panes);
     let slices = ortho_slices(&scene, &panes);
@@ -74,9 +78,7 @@ fn ortho_slices_follow_canonical_panes() {
 
 #[test]
 fn crosshair_lines_appear_in_every_ortho_pane() {
-    let Some(scene) = scene() else {
-        return;
-    };
+    let scene = scene();
     let mut panes = panes();
     enter(&scene, &mut panes);
     for pane in 1..=3 {
@@ -99,9 +101,7 @@ fn crosshair_lines_appear_in_every_ortho_pane() {
 
 #[test]
 fn section_frames_appear_in_the_free_pane() {
-    let Some(scene) = scene() else {
-        return;
-    };
+    let scene = scene();
     let mut panes = panes();
     enter(&scene, &mut panes);
     let world = scene.dataset.world_size();
@@ -125,9 +125,7 @@ fn section_frames_appear_in_the_free_pane() {
 
 #[test]
 fn crosshair_drag_moves_the_target_slice() {
-    let Some(scene) = scene() else {
-        return;
-    };
+    let scene = scene();
     let mut panes = panes();
     enter(&scene, &mut panes);
     let level = scene.dataset.pyramid().level(0);

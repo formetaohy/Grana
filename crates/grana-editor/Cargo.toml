@@ -28,7 +28,6 @@ grana-volume = { workspace = true }
 
 [dev-dependencies]
 grana-gpu = { workspace = true }
-grana-image = { workspace = true }
 
 [lints]
 workspace = true

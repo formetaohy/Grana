@@ -1516,12 +1516,11 @@ mod tests {
 
     #[test]
     fn an_unmixing_installs_every_dye_in_one_undoable_edit() {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../assets/data/tcyx.ome.zarr");
-        if !path.exists() {
-            eprintln!("the zarr fixture is absent, skipping");
-            return;
-        }
+        let path = crate::fixture::zarr("unmix");
+        let root = path
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
         let mut session = Session::new();
         session.execute(crate::Command::OpenPath(path));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -1534,10 +1533,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let base = session.scene().expect("the scene is open").base_channels();
-        if base < 2 {
-            eprintln!("the fixture holds one channel, skipping");
-            return;
-        }
+        assert!(base >= 2, "the fixture holds at least two channels");
         let spectra = |first: f32, second: f32| {
             let mut weights = vec![0.0f32; base];
             weights[0] = first;
@@ -1596,6 +1592,7 @@ mod tests {
             derived_before + 2,
             "one redo restores the whole batch of unmixed channels"
         );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn install_reference_runtime() {

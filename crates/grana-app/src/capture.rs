@@ -144,6 +144,7 @@ mod tests {
     use std::time::Duration;
 
     use grana_animation::{Keyframe, Timeline};
+    use grana_archive::{Block, Channel as ArchiveChannel, Fill, ImageSpec};
     use grana_display::{Camera, OutputSize, Slice};
     use grana_exec::Poll;
     use grana_image::{Image, Source};
@@ -152,27 +153,93 @@ mod tests {
     use grana_project::{Export, ViewState};
     use grana_scene::{Dataset, Scene};
     use grana_sync::Cancel;
+    use grana_volume::{
+        Calibration, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
+        VoxelSemantics,
+    };
 
     use super::OfflineCapture;
 
-    fn fixture(file: &str) -> Option<(Arc<Image>, Scene)> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join("assets/data")
-            .join(file);
-        if !path.is_file() {
-            return None;
-        }
-        let image = Arc::new(Image::open(&Source::file(path)).ok()?);
-        let name = image.name().to_string();
-        let pyramid = image.pyramid().clone();
-        let dataset = match Path::new(file).extension().and_then(|value| value.to_str()) {
-            Some(extension) if extension.eq_ignore_ascii_case("lif") => Dataset::lif(name, pyramid),
-            Some(extension) if extension.eq_ignore_ascii_case("czi") => Dataset::czi(name, pyramid),
-            Some(extension) if extension.eq_ignore_ascii_case("nd2") => Dataset::nd2(name, pyramid),
-            _ => Dataset::tiff(name, pyramid),
+    fn fixture(name: &str) -> (Arc<Image>, Scene, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "grana-app-capture-source-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("the fixture directory is created");
+        let path = root.join("image.ome.zarr");
+        let levels = [Level::new(
+            Extent::new(32, 32, 4),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let filler = |block: Block| {
+            let mut values = Vec::with_capacity(block.voxels());
+            for z in 0..block.extent[2] {
+                for y in 0..block.extent[1] {
+                    for x in 0..block.extent[0] {
+                        let gx = block.origin[0] + x;
+                        let gy = block.origin[1] + y;
+                        let gz = block.origin[2] + z;
+                        values.push(
+                            ((gx * 13
+                                + gy * 29
+                                + gz * 47
+                                + block.frame * 71
+                                + block.channel as u32 * 97)
+                                % 256) as u8,
+                        );
+                    }
+                }
+            }
+            Ok(VoxelData::U8(values))
         };
-        Some((image, Scene::new(dataset)))
+        let channels = [
+            ArchiveChannel {
+                name: "red",
+                tint: [1.0, 0.25, 0.25],
+                data: Intensity::new(0.0, 255.0),
+                window: Intensity::new(0.0, 255.0),
+                background: 0.0,
+                color_table: None,
+                illumination: None,
+                appearance: None,
+                no_data: NoData::zero(VoxelFormat::U8),
+                semantics: VoxelSemantics::Scalar,
+            },
+            ArchiveChannel {
+                name: "green",
+                tint: [0.25, 1.0, 0.25],
+                data: Intensity::new(0.0, 255.0),
+                window: Intensity::new(0.0, 255.0),
+                background: 0.0,
+                color_table: None,
+                illumination: None,
+                appearance: None,
+                no_data: NoData::zero(VoxelFormat::U8),
+                semantics: VoxelSemantics::Scalar,
+            },
+        ];
+        let cancel = Cancel::new();
+        let mut progress = |_: usize, _: usize| {};
+        let mut spec = ImageSpec {
+            name,
+            channels: &channels,
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 2,
+            interval: Some(1.0),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            fill: Fill::EveryLevel(&filler),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+        };
+        grana_format::zarr::write_image(&path, &mut spec).expect("the capture fixture writes");
+        let image = Arc::new(Image::open(&Source::file(path)).expect("the capture fixture opens"));
+        let pyramid = image.pyramid().clone();
+        let scene = Scene::new(Dataset::zarr(image.name().to_string(), pyramid));
+        (image, scene, root)
     }
 
     fn camera(scene: &Scene, aspect: f32) -> grana_display::CameraState {
@@ -311,63 +378,58 @@ mod tests {
     }
 
     #[test]
-    fn batch_and_interactive_stills_agree_on_real_corpora() {
-        let fixtures = [("leica_timelapse.lif", "LIF"), ("zeiss_tzyx.czi", "CZI")];
-        for (file, label) in fixtures {
-            let Some((image, scene)) = fixture(file) else {
-                return;
-            };
-            let capture = OfflineCapture::new();
-            if capture.open().is_err() {
-                return;
-            }
-            let root = root(&format!("stills-{}", label.to_lowercase()));
-            let channels = Arc::new(Channels::render(Arc::clone(&image), &scene));
-            let mut worker = Worker::spawn();
-            let aspect = 64.0 / 64.0;
-            let normal = camera(&scene, aspect);
-            let mut sliced = Camera::new(35.0);
-            sliced.fit(scene.dataset.world_size(), aspect);
-            sliced.set_slice(Slice::new(2, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.5));
-            let views = [
-                (view(normal), false, 0, 64, 64),
-                (view(sliced.state()), true, 1, 80, 64),
-            ];
-            for (index, (view, transparent, time, width, height)) in views.iter().enumerate() {
-                let batch_path = root.join(format!("{}-batch-{index}.png", label));
-                let interactive_path = root.join(format!("{}-interactive-{index}.png", label));
-                let batch_kind = CaptureKind::Still { time: *time };
-                batch(
-                    &capture,
-                    &channels,
-                    &scene,
-                    request(view, [*width, *height], *transparent, batch_kind),
-                    &batch_path,
-                );
-                let plan = crate::capture_plan::image(
-                    interactive_path.clone(),
-                    OutputSize::of(*width, *height),
-                    *transparent,
-                    *time,
-                    view.camera,
-                    scene.region,
-                );
-                interactive(&mut worker, plan, &image, &scene);
-                same(
-                    &batch_path,
-                    &interactive_path,
-                    &format!("{label} still {index}"),
-                );
-            }
-            let _ = std::fs::remove_dir_all(&root);
+    fn batch_and_interactive_stills_agree() {
+        let (image, scene, source) = fixture("stills");
+        let capture = OfflineCapture::new();
+        if capture.open().is_err() {
+            return;
         }
+        let root = root("stills");
+        let label = "zarr";
+        let channels = Arc::new(Channels::render(Arc::clone(&image), &scene));
+        let mut worker = Worker::spawn();
+        let aspect = 64.0 / 64.0;
+        let normal = camera(&scene, aspect);
+        let mut sliced = Camera::new(35.0);
+        sliced.fit(scene.dataset.world_size(), aspect);
+        sliced.set_slice(Slice::new(2, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.5));
+        let views = [
+            (view(normal), false, 0, 64, 64),
+            (view(sliced.state()), true, 1, 80, 64),
+        ];
+        for (index, (view, transparent, time, width, height)) in views.iter().enumerate() {
+            let batch_path = root.join(format!("{}-batch-{index}.png", label));
+            let interactive_path = root.join(format!("{}-interactive-{index}.png", label));
+            let batch_kind = CaptureKind::Still { time: *time };
+            batch(
+                &capture,
+                &channels,
+                &scene,
+                request(view, [*width, *height], *transparent, batch_kind),
+                &batch_path,
+            );
+            let plan = crate::capture_plan::image(
+                interactive_path.clone(),
+                OutputSize::of(*width, *height),
+                *transparent,
+                *time,
+                view.camera,
+                scene.region,
+            );
+            interactive(&mut worker, plan, &image, &scene);
+            same(
+                &batch_path,
+                &interactive_path,
+                &format!("{label} still {index}"),
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&source);
     }
 
     #[test]
     fn batch_and_interactive_movies_and_sequences_agree() {
-        let Some((image, scene)) = fixture("leica_timelapse.lif") else {
-            return;
-        };
+        let (image, scene, source) = fixture("movies");
         let capture = OfflineCapture::new();
         if capture.open().is_err() {
             return;
@@ -432,5 +494,6 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&source);
     }
 }

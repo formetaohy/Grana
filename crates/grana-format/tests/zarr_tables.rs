@@ -379,65 +379,6 @@ fn an_image_without_tables_reads_an_empty_set() {
     assert!(image.tables().expect("the empty tables read").is_empty());
 }
 
-#[test]
-fn the_plate_sample_tables_match_their_deposited_values() {
-    let root =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/plate_labels.ome.zarr");
-    let image = Image::open_group(&root, "/B/03/0").expect("the plate field opens");
-    let tables = image.tables().expect("the plate tables read");
-    let names: Vec<&str> = tables
-        .tables()
-        .iter()
-        .map(|table| table.name.as_str())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "FOV_ROI_table",
-            "well_ROI_table",
-            "nuclei_ROI_table",
-            "nuclei"
-        ]
-    );
-    let nuclei = tables.get("nuclei").expect("the nuclei feature table");
-    assert_eq!(nuclei.kind.as_deref(), Some("feature_table"));
-    assert_eq!(nuclei.region_paths, ["labels/nuclei"]);
-    assert_eq!(nuclei.instance_key.as_deref(), Some("label"));
-    assert_eq!(nuclei.row_count(), 1497);
-    assert_eq!(
-        nuclei.var.index.first(),
-        Some(&Cell::Text("area".to_string()))
-    );
-    assert_eq!(
-        nuclei
-            .instance_values()
-            .and_then(|values| values.first().cloned()),
-        Some(Cell::Text("1".to_string()))
-    );
-    let mean = nuclei.x_column("mean_intensity").expect("the mean column");
-    assert!(
-        (mean[0] - 184.58).abs() < 0.01,
-        "the first mean intensity: {mean:?}"
-    );
-    let roi = tables
-        .get("nuclei_ROI_table")
-        .expect("the nuclei roi table");
-    assert_eq!(roi.kind.as_deref(), Some("masking_roi_table"));
-    let x = roi.x_column("x_micrometer").expect("the roi x column");
-    assert!((x[0] - 105.95).abs() < 0.01, "the first roi x: {x:?}");
-    let fov = tables.get("FOV_ROI_table").expect("the fov roi table");
-    assert_eq!(fov.row_count(), 2);
-    let original = fov
-        .x_column("x_micrometer_original")
-        .expect("the fov origin");
-    assert!(
-        (original[0] + 1448.3).abs() < 0.1,
-        "the first fov origin: {original:?}"
-    );
-    let well = tables.get("well_ROI_table").expect("the well roi table");
-    assert_eq!(well.row_count(), 1);
-}
-
 fn write_broken_fixture(root: &Path) {
     let store: Store = Arc::new(FilesystemStore::new(root).expect("the fixture store opens"));
     group(

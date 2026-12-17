@@ -1,8 +1,8 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{Vec2, Vec3};
+use grana_archive::{Block, Channel as ArchiveChannel, Fill, ImageSpec};
 use grana_display::{Camera, Slice};
 use grana_engine::{Cache, Lens};
 use grana_gpu::Headless;
@@ -12,7 +12,11 @@ use grana_render::{
     BrickMask, Delivery, Frame, FrameBudget, FrameInfo, FrameParts, LayerShape, Renderer, SlotId,
 };
 use grana_scene::{Dataset, Item, ObjectFrame, ObjectKind, Scene, Selection};
-use grana_volume::{PackedBrick, RequestSet};
+use grana_sync::Cancel;
+use grana_volume::{
+    Calibration, Extent, Intensity, Level, NoData, PackedBrick, RequestSet, Spacing, VoxelData,
+    VoxelFormat, VoxelSemantics,
+};
 use grana_warp::Warps;
 use wgpu::{
     Device, Extent3d, Queue, Texture, TextureDescriptor, TextureDimension, TextureFormat,
@@ -31,14 +35,84 @@ struct Stage {
     scene: Scene,
 }
 
-fn arena() -> Option<Stage> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/data/nikon_brightfield.nd2");
-    let image = Image::open(&Source::file(path)).ok()?;
+fn stage(name: &str, extent: [u32; 3], channels: usize, frames: u32) -> Stage {
+    let root =
+        std::env::temp_dir().join(format!("grana-render-slots-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("the fixture directory is created");
+    let path = root.join("image.ome.zarr");
+    let levels = [Level::new(
+        Extent::new(extent[0], extent[1], extent[2]),
+        Spacing::new(1.0, 1.0, 1.0),
+    )];
+    let filler = |block: Block| {
+        let mut values = Vec::with_capacity(block.voxels());
+        for z in 0..block.extent[2] {
+            for y in 0..block.extent[1] {
+                for x in 0..block.extent[0] {
+                    let gx = block.origin[0] + x;
+                    let gy = block.origin[1] + y;
+                    let gz = block.origin[2] + z;
+                    values.push(
+                        ((gx * 13
+                            + gy * 29
+                            + gz * 47
+                            + block.frame * 71
+                            + block.channel as u32 * 97)
+                            % 256) as u8,
+                    );
+                }
+            }
+        }
+        Ok(VoxelData::U8(values))
+    };
+    let channels: Vec<ArchiveChannel> = (0..channels)
+        .map(|channel| ArchiveChannel {
+            name: if channel == 0 { "signal" } else { "second" },
+            tint: if channel == 0 {
+                [1.0, 0.25, 0.25]
+            } else {
+                [0.25, 1.0, 0.25]
+            },
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::zero(VoxelFormat::U8),
+            semantics: VoxelSemantics::Scalar,
+        })
+        .collect();
+    let cancel = Cancel::new();
+    let mut progress = |_: usize, _: usize| {};
+    let mut spec = ImageSpec {
+        name,
+        channels: &channels,
+        levels: &levels,
+        placement: [0.0; 3],
+        frames,
+        interval: Some(1.0),
+        sample: VoxelFormat::U8,
+        calibration: Calibration::Declared,
+        fill: Fill::EveryLevel(&filler),
+        cancel: &cancel,
+        progress: &mut progress,
+        sidecar: None,
+    };
+    grana_format::zarr::write_image(&path, &mut spec).expect("the fixture dataset writes");
+    let image = Image::open(&Source::file(path)).expect("the fixture dataset opens");
     let pyramid = image.pyramid().clone();
-    let scene = Scene::new(Dataset::nd2(image.name().to_string(), pyramid));
-    Some(Stage { image, scene })
+    let scene = Scene::new(Dataset::zarr(image.name().to_string(), pyramid));
+    Stage { image, scene }
+}
+
+fn arena(name: &str) -> Stage {
+    stage(name, [164, 156, 1], 1, 1)
+}
+
+fn series(name: &str, frames: u32) -> Stage {
+    stage(name, [96, 96, 4], 2, frames)
 }
 
 fn renderer(headless: &Headless) -> Renderer {
@@ -265,9 +339,7 @@ fn two_slots_coexist_and_present_independently() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("two-slots");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -376,9 +448,7 @@ fn dropped_slot_releases_and_primary_survives() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("dropped-slot");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -447,9 +517,7 @@ fn unknown_slot_has_no_present_or_pick_state() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("unknown-slot");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -484,9 +552,7 @@ fn declared_slots_are_charged_in_fit() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("declared-slots");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -533,9 +599,7 @@ fn residency_unions_slot_plans() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("residency-union");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -592,18 +656,8 @@ fn slots_stream_independent_times() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/data/zebrafish_neuromast.ome.tif");
-    let Ok(image) = Image::open(&Source::file(path)) else {
-        return;
-    };
-    let pyramid = image.pyramid().clone();
-    if pyramid.frame_count() < 2 {
-        return;
-    }
-    let scene = Scene::new(Dataset::tiff(image.name().to_string(), pyramid.clone()));
-    let stage = Stage { image, scene };
+    let stage = series("independent-times", 4);
+    let pyramid = stage.image.pyramid().clone();
     let device = &headless.device;
     let queue = &headless.queue;
     let budget = grana_render::DEFAULT_BUDGET;
@@ -676,15 +730,8 @@ fn duplicate_scoped_keys_share_one_slot() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/data/zebrafish_neuromast.ome.tif");
-    let Ok(image) = Image::open(&Source::file(path)) else {
-        return;
-    };
-    let pyramid = image.pyramid().clone();
-    let scene = Scene::new(Dataset::tiff(image.name().to_string(), pyramid.clone()));
-    let stage = Stage { image, scene };
+    let stage = series("scoped-keys", 4);
+    let pyramid = stage.image.pyramid().clone();
     let device = &headless.device;
     let queue = &headless.queue;
     let budget = grana_render::DEFAULT_BUDGET;
@@ -703,9 +750,7 @@ fn duplicate_scoped_keys_share_one_slot() {
         bench.draw_once(SlotId::PRIMARY, &camera, 0);
     }
     let channels = pyramid.channel_count();
-    if channels < 2 {
-        return;
-    }
+    assert!(channels >= 2, "the fixture holds two channels");
     let coarse = renderer
         .poll_requests(&RequestSet::new(), &RequestSet::new())
         .and_then(|requests| {
@@ -715,9 +760,7 @@ fn duplicate_scoped_keys_share_one_slot() {
                 .copied()
                 .find(|request| request.time == 0)
         });
-    let Some(demand) = coarse else {
-        return;
-    };
+    let demand = coarse.expect("a coarse brick is demanded");
     let before = renderer.statistics().resident();
     let data = stage
         .image
@@ -758,18 +801,8 @@ fn time_scrubbing_never_wedges_under_pressure() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/data/zebrafish_neuromast.ome.tif");
-    let Ok(image) = Image::open(&Source::file(path)) else {
-        return;
-    };
-    let pyramid = image.pyramid().clone();
-    if pyramid.frame_count() < 3 {
-        return;
-    }
-    let scene = Scene::new(Dataset::tiff(image.name().to_string(), pyramid.clone()));
-    let stage = Stage { image, scene };
+    let stage = series("time-scrub", 4);
+    let pyramid = stage.image.pyramid().clone();
     let device = &headless.device;
     let queue = &headless.queue;
     let world = stage.scene.dataset.world_size();
@@ -811,9 +844,7 @@ fn composite_restyle_restarts_accumulation() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(mut stage) = arena() else {
-        return;
-    };
+    let mut stage = arena("composite-restyle");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -921,9 +952,7 @@ fn frame_completes_and_recovers() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("frame-completes");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -983,9 +1012,7 @@ fn wide_march_bands_time_and_reproduce() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("wide-march");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -1068,9 +1095,7 @@ fn interactive_wide_march_meters_bands_without_profiling() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("interactive-wide");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -1140,9 +1165,7 @@ fn rejected_negotiations_leave_the_renderer_intact() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("rejected-negotiations");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();
@@ -1199,9 +1222,7 @@ fn hollow_seed_extends_incrementally() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(stage) = arena() else {
-        return;
-    };
+    let stage = arena("hollow-seed");
     let device = &headless.device;
     let pyramid = stage.image.pyramid().clone();
     let budget = grana_render::DEFAULT_BUDGET;
@@ -1234,18 +1255,8 @@ fn prefetch_counts_issued_and_hits() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("assets/data/leica_timelapse.lif");
-    let Ok(image) = Image::open(&Source::file(path)) else {
-        return;
-    };
-    let pyramid = image.pyramid().clone();
-    if pyramid.frame_count() < 2 {
-        return;
-    }
-    let scene = Scene::new(Dataset::lif(image.name().to_string(), pyramid.clone()));
-    let mut stage = Stage { image, scene };
+    let mut stage = series("prefetch", 4);
+    let pyramid = stage.image.pyramid().clone();
     let device = &headless.device;
     let queue = &headless.queue;
     let size = [64u32, 64];
@@ -1322,9 +1333,7 @@ fn polygon_contours_stroke_highlight_and_slice() {
     let Some(headless) = Headless::shared().ok() else {
         return;
     };
-    let Some(mut stage) = arena() else {
-        return;
-    };
+    let mut stage = arena("polygon-contours");
     let device = &headless.device;
     let queue = &headless.queue;
     let pyramid = stage.image.pyramid().clone();

@@ -613,18 +613,13 @@ mod tests {
 
     const TIMEOUT: Duration = Duration::from_secs(60);
 
-    fn dataset() -> Option<PathBuf> {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/tcyx.ome.zarr");
-        path.exists().then_some(path)
-    }
-
     #[test]
     fn a_loader_opens_and_delivers_submitted_bricks() {
-        let Some(path) = dataset() else {
-            eprintln!("the zarr fixture is absent, skipping");
-            return;
-        };
+        let path = crate::fixture::zarr("loader");
+        let root = path
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
         let loader = Loader::file(path);
         let mut pyramid = None;
         let deadline = Instant::now() + TIMEOUT;
@@ -684,5 +679,6 @@ mod tests {
         }
         assert!(delivered, "the submitted brick arrived");
         let _ = channels;
+        let _ = std::fs::remove_dir_all(root);
     }
 }

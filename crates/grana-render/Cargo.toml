@@ -21,7 +21,9 @@ rayon = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
+grana-archive = { workspace = true }
 grana-engine = { workspace = true }
+grana-format = { workspace = true }
 grana-image = { workspace = true }
 grana-object = { workspace = true }
 grana-scene = { workspace = true }
