@@ -416,6 +416,7 @@ pub(crate) struct Book {
     now: u32,
     identity: HashMap<(u32, usize, usize), u32>,
     pins: Vec<(u32, usize)>,
+    freed: Vec<u32>,
 }
 
 impl Book {
@@ -438,7 +439,12 @@ impl Book {
             now: 0,
             identity: HashMap::new(),
             pins: Vec::new(),
+            freed: Vec::new(),
         }
+    }
+
+    pub(crate) fn take_freed(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.freed)
     }
 
     fn protected(&self, brick: ResidentBrick) -> bool {
@@ -710,6 +716,7 @@ impl Book {
         self.hold_epoch = 1;
         self.identity.clear();
         self.pins.clear();
+        self.freed.clear();
     }
 
     pub(crate) fn hollow_words(&self) -> Vec<(u32, usize, Vec<u64>)> {
@@ -917,6 +924,7 @@ impl Book {
         } = self;
         self.evictions += 1;
         self.epoch = self.epoch.wrapping_add(1);
+        self.freed.push(slot);
         let key = (brick.time, brick.level);
         let (previous, next) = (held.previous, held.next);
         slots[slot as usize] = Slot::EMPTY;

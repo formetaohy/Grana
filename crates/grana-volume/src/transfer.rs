@@ -69,6 +69,7 @@ impl Stop {
 pub enum TransferFunction {
     Ramp { stops: Vec<Stop> },
     Table { colors: Vec<[f32; 3]> },
+    Identity,
 }
 
 impl TransferFunction {
@@ -174,6 +175,14 @@ impl TransferFunction {
         Self::Table { colors }
     }
 
+    pub fn identity() -> Self {
+        Self::Identity
+    }
+
+    pub fn is_identity(&self) -> bool {
+        matches!(self, Self::Identity)
+    }
+
     pub fn digest(&self) -> u64 {
         let mut value = 0x6a09_e667_f3bc_c909u64;
         let mut mix = |word: u64| {
@@ -202,6 +211,7 @@ impl TransferFunction {
                     }
                 }
             }
+            Self::Identity => mix(3),
         }
         value ^ (value >> 31)
     }
@@ -209,13 +219,13 @@ impl TransferFunction {
     pub fn stops(&self) -> Option<&[Stop]> {
         match self {
             Self::Ramp { stops } => Some(stops),
-            Self::Table { .. } => None,
+            Self::Table { .. } | Self::Identity => None,
         }
     }
 
     pub fn colors(&self) -> &[[f32; 3]] {
         match self {
-            Self::Ramp { .. } => &[],
+            Self::Ramp { .. } | Self::Identity => &[],
             Self::Table { colors } => colors,
         }
     }
@@ -223,7 +233,7 @@ impl TransferFunction {
     pub(crate) fn ramp_mut(&mut self) -> Option<&mut Vec<Stop>> {
         match self {
             Self::Ramp { stops } => Some(stops),
-            Self::Table { .. } => None,
+            Self::Table { .. } | Self::Identity => None,
         }
     }
 
@@ -263,12 +273,18 @@ impl TransferFunction {
                     [red, green, blue, f32::from(u8::from(entry > 0))]
                 })
                 .collect(),
+            Self::Identity => (0..size)
+                .map(|index| {
+                    let [red, green, blue] = srgb_to_linear(identity_color(index as u32));
+                    [red, green, blue, f32::from(u8::from(index > 0))]
+                })
+                .collect(),
         }
     }
 
     pub fn table_len(&self) -> Option<usize> {
         match self {
-            Self::Ramp { .. } => None,
+            Self::Ramp { .. } | Self::Identity => None,
             Self::Table { colors } => Some(colors.len()),
         }
     }
@@ -276,7 +292,7 @@ impl TransferFunction {
     pub fn lut_mapped(&self, size: usize, curve: &DisplayCurve) -> Vec<[f32; 4]> {
         assert!(size > 0, "a mapped lookup table holds at least one entry");
         let lut = self.lut(size);
-        if curve.identity() || matches!(self, Self::Table { .. }) {
+        if curve.identity() || matches!(self, Self::Table { .. } | Self::Identity) {
             return lut;
         }
         let last = (size - 1) as f32;
@@ -427,6 +443,46 @@ fn sort(stops: &mut [Stop]) {
 
 fn lerp(from: f32, to: f32, t: f32) -> f32 {
     (from + (to - from) * t).clamp(0.0, 1.0)
+}
+
+const IDENTITY_STEP: u64 = 0x9E37_79B9_7F4A_7C15;
+
+pub fn identity_color(identity: u32) -> [f32; 3] {
+    assert!(identity != 0, "an object identity is positive");
+    let mixed = identity_mix(u64::from(identity));
+    let hue = (u64::from(identity).wrapping_mul(IDENTITY_STEP) >> 40) as f32 / 16_777_216.0;
+    let band = (mixed >> 40) as u8 as f32 / 255.0;
+    let saturation = (0.58 + 0.26 * band).min(1.0);
+    let lightness = 0.46 + 0.20 * band;
+    hsl(hue, saturation, lightness)
+}
+
+fn identity_mix(value: u64) -> u64 {
+    let value = value.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+fn hsl(hue: f32, saturation: f32, lightness: f32) -> [f32; 3] {
+    let high = match lightness < 0.5 {
+        true => lightness * (1.0 + saturation),
+        false => lightness + saturation - lightness * saturation,
+    };
+    let low = 2.0 * lightness - high;
+    let channel = |offset: f32| {
+        let position = (hue + offset).rem_euclid(1.0);
+        if position < 1.0 / 6.0 {
+            low + (high - low) * 6.0 * position
+        } else if position < 0.5 {
+            high
+        } else if position < 2.0 / 3.0 {
+            low + (high - low) * (2.0 / 3.0 - position) * 6.0
+        } else {
+            low
+        }
+    };
+    [channel(1.0 / 3.0), channel(0.0), channel(-1.0 / 3.0)]
 }
 
 pub fn srgb_to_linear(srgb: [f32; 3]) -> [f32; 3] {

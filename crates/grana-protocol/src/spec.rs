@@ -82,6 +82,8 @@ pub struct TransferSpec {
     pub(crate) stops: Vec<StopSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) table: Option<Vec<[f32; 3]>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) identity: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -3733,15 +3735,25 @@ impl TransferSpec {
                     })
                     .collect(),
                 table: None,
+                identity: false,
             }),
             TransferFunction::Table { colors } => Some(Self {
                 stops: Vec::new(),
                 table: Some(colors.clone()),
+                identity: false,
+            }),
+            TransferFunction::Identity => Some(Self {
+                stops: Vec::new(),
+                table: None,
+                identity: true,
             }),
         }
     }
 
     pub fn transfer(&self) -> TransferFunction {
+        if self.identity {
+            return TransferFunction::identity();
+        }
         match &self.table {
             Some(colors) => TransferFunction::indexed(colors.clone()),
             None => TransferFunction::new(
@@ -3759,6 +3771,12 @@ impl TransferSpec {
                 "the transfer of the channel {channel} {detail}"
             )))
         };
+        if self.identity {
+            if !self.stops.is_empty() || self.table.is_some() {
+                return invalid("holds an identity palette and other colours at once".to_string());
+            }
+            return Ok(());
+        }
         if let Some(table) = &self.table {
             if !self.stops.is_empty() {
                 return invalid("holds stops and a colour table at once".to_string());

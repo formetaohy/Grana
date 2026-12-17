@@ -757,6 +757,7 @@ impl Decode for TransferFunction {
                 }
                 Ok(Self::indexed(colors))
             }
+            2 => Ok(Self::identity()),
             _ => Err(FAULT_TAG),
         }
     }

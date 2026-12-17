@@ -141,6 +141,7 @@ impl Presentation {
                 Some(transfer) => {
                     mix(1);
                     mix(u64::from(transfer.stops().is_some()));
+                    mix(u64::from(transfer.is_identity()));
                     for stop in transfer.stops().unwrap_or_default() {
                         mix(u64::from(stop.position().to_bits()));
                         mix(u64::from(stop.opacity().to_bits()));

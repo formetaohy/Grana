@@ -24,15 +24,28 @@ fn texels(components: usize) -> usize {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackKind {
+    Scalar(Depth),
+    Label,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackSpec {
-    depth: Depth,
+    kind: PackKind,
     channels: Vec<usize>,
 }
 
 impl PackSpec {
     pub fn depth(&self) -> Depth {
-        self.depth
+        match self.kind {
+            PackKind::Scalar(depth) => depth,
+            PackKind::Label => panic!("a label pack carries no scalar texel depth"),
+        }
+    }
+
+    pub fn is_label(&self) -> bool {
+        matches!(self.kind, PackKind::Label)
     }
 
     pub fn channels(&self) -> &[usize] {
@@ -40,7 +53,10 @@ impl PackSpec {
     }
 
     pub fn texel_bytes(&self) -> usize {
-        texels(self.channels.len()) * self.depth.bytes()
+        match self.kind {
+            PackKind::Scalar(depth) => texels(self.channels.len()) * depth.bytes(),
+            PackKind::Label => 0,
+        }
     }
 
     pub fn covers(&self, scope: ChannelSet) -> bool {
@@ -59,15 +75,26 @@ impl PackLayout {
             channels.len() <= CHANNEL_LIMIT,
             "a layout packs at most {CHANNEL_LIMIT} channels"
         );
+        let mut labels = Vec::new();
         let mut byte = Vec::new();
         let mut word = Vec::new();
         for (channel, info) in channels.iter().enumerate() {
+            if info.indexed() {
+                labels.push(channel);
+                continue;
+            }
             match Depth::of(info.format()) {
                 Depth::Byte => byte.push(channel),
                 Depth::Word => word.push(channel),
             }
         }
-        let mut packs = Vec::new();
+        let mut packs = labels
+            .into_iter()
+            .map(|channel| PackSpec {
+                kind: PackKind::Label,
+                channels: vec![channel],
+            })
+            .collect::<Vec<_>>();
         let rest_byte = full(&byte, Depth::Byte, &mut packs);
         let rest_word = full(&word, Depth::Word, &mut packs);
         remainders(rest_byte, rest_word, &mut packs);
@@ -85,11 +112,15 @@ impl PackLayout {
     pub fn pack_count(&self) -> usize {
         self.packs.len()
     }
+
+    pub fn has_labels(&self) -> bool {
+        self.packs.iter().any(PackSpec::is_label)
+    }
 }
 
 fn spec(depth: Depth, channels: &[usize]) -> PackSpec {
     PackSpec {
-        depth,
+        kind: PackKind::Scalar(depth),
         channels: channels.to_vec(),
     }
 }
@@ -170,10 +201,49 @@ fn remainders(byte: &[usize], word: &[usize], packs: &mut Vec<PackSpec>) {
         members.extend(word[word.len() - taken_word..].iter().copied());
         members.sort_unstable();
         packs.push(PackSpec {
-            depth: Depth::Word,
+            kind: PackKind::Scalar(Depth::Word),
             channels: members,
         });
     }
+}
+
+pub const LABEL_RAW_FLAG: u32 = 0x8000_0000;
+
+pub const LABEL_VOXELS: usize = PADDED * PADDED * PADDED;
+
+pub const LABEL_MAX_WORDS: usize = LABEL_VOXELS + 1;
+
+pub const LABEL_SEGMENTS: usize = 4;
+
+pub const LABEL_SLOT_WORDS: u32 = (LABEL_VOXELS + 1).div_ceil(LABEL_SEGMENTS) as u32;
+
+pub fn label_value(words: &[u32], index: usize) -> u32 {
+    assert!(
+        index < LABEL_VOXELS,
+        "a label voxel lies inside the padded brick"
+    );
+    let header = words[0];
+    if header & LABEL_RAW_FLAG != 0 {
+        return words[1 + index];
+    }
+    let palette_len = (header & 0xffff) as usize;
+    let bits = (header >> 16) & 0xff;
+    if bits == 0 {
+        return words[1];
+    }
+    let base = 1 + palette_len;
+    let bit = index * bits as usize;
+    let word = bit / 32;
+    let shift = bit % 32;
+    let low = words[base + word] >> shift;
+    let high = if shift == 0 {
+        0
+    } else {
+        words[base + word + 1] << (32 - shift)
+    };
+    let mask = (1u32 << bits) - 1;
+    let entry = ((low | high) & mask) as usize;
+    words[1 + entry]
 }
 
 pub fn packed_bytes(channels: &[ChannelInfo], scope: ChannelSet) -> u64 {
@@ -182,8 +252,12 @@ pub fn packed_bytes(channels: &[ChannelInfo], scope: ChannelSet) -> u64 {
         .packs()
         .iter()
         .filter(|spec| spec.covers(scope))
-        .map(|spec| {
-            side.pow(3) * spec.texel_bytes() as u64 + CELL_COUNT as u64 * size_of::<f32>() as u64
+        .map(|spec| match spec.is_label() {
+            true => LABEL_VOXELS as u64 + (1 + CELL_COUNT) as u64 * size_of::<u32>() as u64,
+            false => {
+                side.pow(3) * spec.texel_bytes() as u64
+                    + CELL_COUNT as u64 * size_of::<f32>() as u64
+            }
         })
         .sum()
 }
@@ -194,15 +268,16 @@ pub fn fill_is_background(pyramid: &Pyramid, fill: NoData, scope: ChannelSet) ->
         .packs()
         .iter()
         .filter(|spec| spec.covers(scope))
-        .flat_map(|spec| {
-            spec.channels()
-                .iter()
-                .map(move |channel| (spec.depth(), *channel))
-        })
-        .all(|(depth, channel)| {
-            let info = &pyramid.channels()[channel];
-            let background = fill_unit(info.intensity(), info.no_data(), info.fill(), depth);
-            fill_unit(info.intensity(), info.no_data(), fill, depth) == background
+        .all(|spec| {
+            if spec.is_label() {
+                return fill.value() == 0.0;
+            }
+            spec.channels().iter().all(|channel| {
+                let info = &pyramid.channels()[*channel];
+                let depth = spec.depth();
+                let background = fill_unit(info.intensity(), info.no_data(), info.fill(), depth);
+                fill_unit(info.intensity(), info.no_data(), fill, depth) == background
+            })
         })
 }
 
@@ -210,6 +285,7 @@ pub fn fill_is_background(pyramid: &Pyramid, fill: NoData, scope: ChannelSet) ->
 enum Rows {
     Byte(Arc<Vec<u8>>),
     Word(Arc<Vec<u16>>),
+    Label(Arc<Vec<u32>>),
 }
 
 impl Rows {
@@ -217,6 +293,7 @@ impl Rows {
         match self {
             Self::Byte(rows) => rows.as_slice(),
             Self::Word(rows) => bytemuck::cast_slice(rows.as_slice()),
+            Self::Label(rows) => bytemuck::cast_slice(rows.as_slice()),
         }
     }
 }
@@ -232,7 +309,10 @@ pub struct Pack {
 
 impl Pack {
     pub fn texel_bytes(&self) -> u32 {
-        (texels(self.components) * self.depth.bytes()) as u32
+        match &self.rows {
+            Rows::Label(_) => 0,
+            _ => (texels(self.components) * self.depth.bytes()) as u32,
+        }
     }
 
     pub fn empty(&self) -> bool {
@@ -244,7 +324,21 @@ impl Pack {
     }
 
     pub fn rows(&self) -> &[u8] {
-        self.rows.bytes()
+        match &self.rows {
+            Rows::Label(_) => panic!("a label pack holds bit packed words instead of texel rows"),
+            _ => self.rows.bytes(),
+        }
+    }
+
+    pub fn label_words(&self) -> &[u32] {
+        match &self.rows {
+            Rows::Label(words) => words.as_slice(),
+            _ => panic!("a scalar pack holds texel rows instead of label words"),
+        }
+    }
+
+    pub fn is_label(&self) -> bool {
+        matches!(self.rows, Rows::Label(_))
     }
 
     pub fn components(&self) -> usize {
@@ -252,13 +346,102 @@ impl Pack {
     }
 
     pub fn depth(&self) -> Depth {
-        self.depth
+        match &self.rows {
+            Rows::Label(_) => panic!("a label pack carries no scalar texel depth"),
+            _ => self.depth,
+        }
     }
 
     fn of(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> Self {
+        if spec.is_label() {
+            return Self::assemble_label(pyramid, data, spec);
+        }
         match spec.depth() {
             Depth::Byte => Self::assemble_byte(pyramid, data, spec),
             Depth::Word => Self::assemble_word(pyramid, data, spec),
+        }
+    }
+
+    fn assemble_label(pyramid: &Pyramid, data: &BrickData, spec: &PackSpec) -> Self {
+        let channel = spec.channels()[0];
+        let info = &pyramid.channels()[channel];
+        let values = data.channels()[channel].labels(info.no_data());
+        assert_eq!(
+            values.len(),
+            LABEL_VOXELS,
+            "a label pack covers every voxel of its padded brick"
+        );
+        let mut palette = values.clone();
+        palette.sort_unstable();
+        palette.dedup();
+        let palette_len = palette.len();
+        let bits = if palette_len <= 1 {
+            0u8
+        } else {
+            (u32::BITS - (palette_len as u32 - 1).leading_zeros()) as u8
+        };
+        let raw_words = 1 + LABEL_VOXELS;
+        let palette_words = if bits == 0 {
+            1 + palette_len
+        } else {
+            let data_words = (LABEL_VOXELS * bits as usize).div_ceil(32);
+            1 + palette_len + data_words + 1
+        };
+        let words = if palette_words >= raw_words {
+            let mut words = Vec::with_capacity(raw_words);
+            words.push(LABEL_RAW_FLAG);
+            words.extend_from_slice(&values);
+            words
+        } else {
+            let mut words = Vec::with_capacity(palette_words);
+            words.push(palette_len as u32 | (u32::from(bits) << 16));
+            words.extend_from_slice(&palette);
+            if bits == 0 {
+                words.push(0);
+            } else {
+                let lookup = palette
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| (*value, index as u32))
+                    .collect::<std::collections::HashMap<_, _>>();
+                let data_words = (LABEL_VOXELS * bits as usize).div_ceil(32);
+                let start = words.len();
+                words.resize(start + data_words + 1, 0);
+                for (at, value) in values.iter().enumerate() {
+                    let entry = lookup[value];
+                    let bit = at * bits as usize;
+                    let word = start + bit / 32;
+                    let shift = bit % 32;
+                    words[word] |= entry << shift;
+                    if shift + bits as usize > 32 {
+                        words[word + 1] |= entry >> (32 - shift);
+                    }
+                }
+            }
+            words
+        };
+        let mut ranges = vec![(u16::MAX, 0u16); 1 + CELL_COUNT];
+        let slice = PADDED * PADDED;
+        let mut lane = vec![0u16; slice];
+        let mut fold = vec![(u16::MAX, 0u16); slice];
+        for z in 0..PADDED {
+            let first = z * slice;
+            for (slot, value) in lane.iter_mut().zip(&values[first..first + slice]) {
+                *slot = match *value != 0 {
+                    true => u16::MAX,
+                    false => 0,
+                };
+            }
+            fold_occupancy(&lane, 1, z, &mut ranges, &mut fold);
+        }
+        finish_ranges(&mut ranges, 1);
+        let empty = palette_len == 1 && palette[0] == 0;
+        Self {
+            components: 1,
+            depth: Depth::Byte,
+            ranges,
+            empty,
+            rows: Rows::Label(Arc::new(words)),
         }
     }
 
@@ -285,7 +468,7 @@ impl Pack {
     }
 
     pub fn bytes(&self) -> u64 {
-        (self.rows.bytes().len() + size_of_val(&self.ranges)) as u64
+        (self.rows.bytes().len() + self.ranges.len() * size_of::<(u16, u16)>()) as u64
     }
 }
 

@@ -9,7 +9,7 @@ fn occupancy_pair(slot: u32, channel: u32, word: u32) -> vec2<u32> {
 fn channel_empty_range(channel: u32, range: vec2<u32>) -> bool {
     let row = channels[channel];
     if (row.categorical > 0.5) {
-        return channel_present(channel, f32(range.y) * OCCUPANCY_UNIT) == 0.0;
+        return range.y == 0u;
     }
     if (row.inverse <= 0.0 || row.opacity <= 0.0) {
         return false;
@@ -20,7 +20,7 @@ fn channel_empty_range(channel: u32, range: vec2<u32>) -> bool {
     if (low >= high) {
         return false;
     }
-    return low >= row.reserved_a && high <= row.reserved_b;
+    return low >= row.zone_start && high <= row.zone_end;
 }
 
 fn spot_empty_range(spot: Spot, word: u32) -> bool {

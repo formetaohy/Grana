@@ -827,6 +827,18 @@ pub(super) fn transfer_colors(transfer: &TransferFunction) -> Vec<Color> {
                 Color::rgba(red, green, blue, 1.0)
             })
             .collect(),
+        None if transfer.is_identity() => transfer
+            .lut(64)
+            .iter()
+            .map(|[red, green, blue, _]| {
+                Color::rgba(
+                    grana_volume::linear_to_srgb(*red),
+                    grana_volume::linear_to_srgb(*green),
+                    grana_volume::linear_to_srgb(*blue),
+                    1.0,
+                )
+            })
+            .collect(),
         None => transfer
             .colors()
             .iter()

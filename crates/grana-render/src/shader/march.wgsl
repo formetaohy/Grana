@@ -25,6 +25,7 @@ const PICK_LABEL: u32 = 3u;
 struct March {
     depth: f32,
     row: u32,
+    channel: u32,
 }
 
 struct PickOutput {
@@ -79,16 +80,6 @@ fn component_field(c: Corners, i: u32) -> Field {
     );
 }
 
-fn presence_plane(channel: u32, v: vec4<f32>) -> vec4<f32> {
-    let row = channels[channel];
-    let label = round(v * row.value_span + vec4<f32>(row.value_min));
-    return select(vec4<f32>(0.0), vec4<f32>(1.0), label > vec4<f32>(0.0));
-}
-
-fn presence(channel: u32, field: Field) -> Field {
-    return Field(presence_plane(channel, field.front), presence_plane(channel, field.back), field.weight);
-}
-
 fn interpolate(plane: vec4<f32>, weight: vec2<f32>) -> f32 {
     let rows = mix(plane.xz, plane.yw, weight.x);
     return mix(rows.x, rows.y, weight.y);
@@ -99,20 +90,62 @@ fn coverage(field: Field) -> f32 {
     return mix(interpolate(field.front, w.xy), interpolate(field.back, w.xy), w.z);
 }
 
-fn strongest(values: vec4<f32>, weights: vec4<f32>) -> vec2<f32> {
-    let best = max(max(weights.x, weights.y), max(weights.z, weights.w));
-    let left = select(values.y, values.x, weights.x == best);
-    let right = select(values.w, values.z, weights.z == best);
-    return vec2<f32>(select(right, left, max(weights.x, weights.y) == best), best);
+struct StrongestLabel {
+    label: u32,
+    weight: f32,
 }
 
-fn winning_label(values: Field, mask: Field) -> f32 {
+fn strongest_label(values: vec4<u32>, weights: vec4<f32>) -> StrongestLabel {
+    let best = max(max(weights.x, weights.y), max(weights.z, weights.w));
+    if (best <= 0.0) {
+        return StrongestLabel(0u, 0.0);
+    }
+    if (weights.x == best) {
+        return StrongestLabel(values.x, best);
+    }
+    if (weights.y == best) {
+        return StrongestLabel(values.y, best);
+    }
+    if (weights.z == best) {
+        return StrongestLabel(values.z, best);
+    }
+    return StrongestLabel(values.w, best);
+}
+
+fn label_presence(values: LabelCorners) -> Field {
+    let w = values.weight;
+    return Field(
+        vec4<f32>(
+            f32(values.x00 != 0u),
+            f32(values.x10 != 0u),
+            f32(values.x01 != 0u),
+            f32(values.x11 != 0u),
+        ),
+        vec4<f32>(
+            f32(values.y00 != 0u),
+            f32(values.y10 != 0u),
+            f32(values.y01 != 0u),
+            f32(values.y11 != 0u),
+        ),
+        w,
+    );
+}
+
+fn winning_label(values: LabelCorners, mask: Field) -> StrongestLabel {
     let w = values.weight;
     let xy = vec4<f32>(1.0 - w.x, w.x, 1.0 - w.x, w.x) * vec4<f32>(1.0 - w.y, 1.0 - w.y, w.y, w.y);
-    let front = strongest(values.front, xy * (1.0 - w.z) * mask.front);
-    let back = strongest(values.back, xy * w.z * mask.back);
-    let winner = select(front, back, back.y > front.y);
-    return select(-1.0, winner.x, winner.y > 0.0);
+    let front = strongest_label(
+        vec4<u32>(values.x00, values.x10, values.x01, values.x11),
+        xy * (1.0 - w.z) * mask.front,
+    );
+    let back = strongest_label(
+        vec4<u32>(values.y00, values.y10, values.y01, values.y11),
+        xy * w.z * mask.back,
+    );
+    if (back.weight > front.weight) {
+        return back;
+    }
+    return front;
 }
 
 fn field_normal(field: Field, scale: vec3<f32>) -> vec3<f32> {
@@ -183,8 +216,8 @@ fn walk_blend(walk: Walk, pack: u32, voxel: vec3<f32>) -> vec4<f32> {
 
 fn field_at(walk: Walk, pack: u32, channel: u32, component: u32, voxel: vec3<f32>) -> f32 {
     if (channel_categorical(channel)) {
-        let corners = spot_corners(pack, walk.spot, voxel);
-        return label_field(coverage(presence(channel, component_field(corners, component))));
+        let corners = spot_label_corners(pack, walk.spot, voxel);
+        return label_field(coverage(label_presence(corners)));
     }
     return scalar_field(channel, walk_blend(walk, pack, voxel)[component]);
 }
@@ -218,20 +251,19 @@ fn surface_hit(
 fn project_label(
     march: ptr<function, March>,
     channel: u32,
-    component: u32,
-    corners: Corners,
+    corners: LabelCorners,
     advance: f32,
 ) -> bool {
-    let values = component_field(corners, component);
-    let mask = presence(channel, values);
+    let mask = label_presence(corners);
     let amount = coverage(mask);
     if (amount <= 0.0) {
         return false;
     }
-    let label = winning_label(values, mask);
-    if (label < 0.0) {
+    let winner = winning_label(corners, mask);
+    if (winner.label == 0u || winner.weight <= 0.0) {
         return false;
     }
+    let label = winner.label;
     let held = lane_state[channel];
     let mode = channel_projection(channel);
     if (mode == PROJECTION_MAXIMUM) {
@@ -239,18 +271,19 @@ fn project_label(
         if (weighted <= held.a) {
             return false;
         }
-        lane_state[channel] = vec4<f32>(project_colour(channel, label), weighted);
+        lane_state[channel] = vec4<f32>(categorical_colour(channel, label), weighted);
         if ((*march).row == NO_ROW) {
-            (*march).row = label_index(channel, label);
+            (*march).row = label;
+            (*march).channel = channel;
         }
         return true;
     }
     if (mode == PROJECTION_BLEND) {
-        let alpha = project_step_alpha(channel, label, advance) * amount;
+        let alpha = categorical_step_alpha(channel, label, advance) * amount;
         if (alpha <= 0.0) {
             return false;
         }
-        let colour = project_colour(channel, label) * label_alpha(channel, label);
+        let colour = categorical_colour(channel, label) * label_alpha(channel, label);
         lane_state[channel] = vec4<f32>(held.rgb + held.a * alpha * colour, held.a * (1.0 - alpha));
         return true;
     }
@@ -276,16 +309,16 @@ fn surface_label(
     }
     let hit = surface_hit(walk, pack, channel, component, cursor, stride, begin);
     let voxel = voxel_at(walk.ray, hit);
-    let corners = spot_corners(pack, walk.spot, voxel);
-    let values = component_field(corners, component);
-    let mask = presence(channel, values);
+    let corners = spot_label_corners(pack, walk.spot, voxel);
+    let mask = label_presence(corners);
     if (coverage(mask) < LABEL_ISOVALUE) {
         return -1.0;
     }
-    let label = winning_label(values, mask);
-    if (label < 0.0) {
+    let winner = winning_label(corners, mask);
+    if (winner.label == 0u || winner.weight <= 0.0) {
         return -1.0;
     }
+    let label = winner.label;
     let alpha = label_alpha(channel, label) * channel_opacity(channel);
     if (alpha <= 0.0) {
         return -1.0;
@@ -293,7 +326,7 @@ fn surface_label(
     let position = origin + direction * hit;
     let gradient = field_normal(mask, walk.spot.scale);
     lane_state[channel] = shaded_lane(
-        project_colour(channel, label),
+        categorical_colour(channel, label),
         alpha,
         gradient,
         position,
@@ -303,7 +336,8 @@ fn surface_label(
         return -1.0;
     }
     if ((*march).row == NO_ROW) {
-        (*march).row = label_index(channel, label);
+        (*march).row = label;
+        (*march).channel = channel;
     }
     return hit;
 }
@@ -321,7 +355,6 @@ fn project_scalar(
             return false;
         }
         lane_state[channel] = vec4<f32>(0.0, 0.0, 0.0, value);
-        (*march).row = label_index(channel, value);
         return true;
     }
     if (channel_empty(channel, value)) {
@@ -399,6 +432,36 @@ fn march_step_at(
     var nearest = walk.exit;
     for (var packs = frame.packs.y; packs != 0u; packs &= packs - 1u) {
         let pack = firstTrailingBit(packs);
+        let first = pack_channel(pack, 0u);
+        if (first != CHANNEL_NONE && channel_categorical(first)) {
+            if (!channel_active(first)) {
+                continue;
+            }
+            let corners = spot_label_corners(pack, walk.spot, voxel);
+            if (channel_projection(first) == PROJECTION_SHADING) {
+                let amount = coverage(label_presence(corners));
+                let hit = surface_label(
+                    march,
+                    first,
+                    0u,
+                    pack,
+                    walk,
+                    origin,
+                    direction,
+                    cursor,
+                    stride,
+                    begin,
+                    amount,
+                );
+                if (hit >= 0.0) {
+                    grew = true;
+                    nearest = min(nearest, hit);
+                }
+            } else if (project_label(march, first, corners, advance)) {
+                grew = true;
+            }
+            continue;
+        }
         let corners = spot_corners(pack, walk.spot, voxel);
         let values = corners_blend(corners);
         for (var component = 0u; component < min(PACK, MARCH_LANES); component += 1u) {
@@ -408,39 +471,20 @@ fn march_step_at(
             }
             var grown = false;
             if (channel_projection(channel) == PROJECTION_SHADING) {
-                var hit = -1.0;
-                if (channel_categorical(channel)) {
-                    hit = surface_label(
-                        march,
-                        channel,
-                        component,
-                        pack,
-                        walk,
-                        origin,
-                        direction,
-                        cursor,
-                        stride,
-                        begin,
-                        coverage(presence(channel, component_field(corners, component))),
-                    );
-                } else {
-                    hit = surface_scalar(
-                        channel,
-                        component,
-                        pack,
-                        walk,
-                        origin,
-                        direction,
-                        cursor,
-                        stride,
-                        begin,
-                        values[component],
-                    );
-                }
+                let hit = surface_scalar(
+                    channel,
+                    component,
+                    pack,
+                    walk,
+                    origin,
+                    direction,
+                    cursor,
+                    stride,
+                    begin,
+                    values[component],
+                );
                 grown = hit >= 0.0;
                 nearest = min(nearest, select(walk.exit, hit, hit >= 0.0));
-            } else if (channel_categorical(channel)) {
-                grown = project_label(march, channel, component, corners, advance);
             } else {
                 grown = project_scalar(march, channel, values[component], advance);
             }
@@ -456,6 +500,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var march: March;
     march.depth = UNREACHED_DEPTH;
     march.row = NO_ROW;
+    march.channel = NO_ROW;
     let begin = resolution.start;
     let finish = resolution.exit;
     if (finish <= begin) {

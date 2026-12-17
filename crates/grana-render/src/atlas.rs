@@ -1,17 +1,18 @@
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindingResource,
-    CommandEncoder, Device, Extent3d, Sampler, TexelCopyTextureInfo, Texture, TextureAspect,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    BufferBinding, CommandEncoder, Device, Extent3d, Sampler, TexelCopyTextureInfo, Texture,
+    TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
     TextureViewDescriptor, TextureViewDimension,
 };
 
+use grana_gpu::{Claim, Transfer};
 use grana_volume::CHANNEL_LIMIT;
 use grana_volume::PADDED_SIDE;
 use grana_volume::{ChannelInfo, Depth, PACK_LIMIT, PackLayout};
 
-pub(crate) use crate::book::{Journaled, ResidentBrick, Standing};
-
 use crate::book::Book;
+pub(crate) use crate::book::{Journaled, ResidentBrick, Standing};
+use crate::label_store::{self, LabelStore};
 
 fn pack_format(components: usize, depth: Depth) -> TextureFormat {
     match (components, depth) {
@@ -26,14 +27,16 @@ fn pack_format(components: usize, depth: Depth) -> TextureFormat {
 }
 
 pub(crate) fn bytes(slots: crate::slots::Slots, channels: &[ChannelInfo]) -> u64 {
-    let texels = slots.grid().iter().fold(1u64, |held, count| {
-        held * u64::from(*count) * u64::from(PADDED_SIDE)
-    });
-    PackLayout::of(channels)
+    let capacity = slots.capacity();
+    let texels = capacity as u64 * u64::from(PADDED_SIDE).pow(3);
+    let packing = PackLayout::of(channels);
+    let scalar = packing
         .packs()
         .iter()
+        .filter(|spec| !spec.is_label())
         .map(|spec| texels * spec.texel_bytes() as u64)
-        .sum()
+        .sum::<u64>();
+    scalar + label_store::bytes(capacity, packing.has_labels(), 1)
 }
 
 pub(crate) struct AtlasBinding<'a> {
@@ -43,12 +46,14 @@ pub(crate) struct AtlasBinding<'a> {
 }
 
 pub(crate) struct Atlas {
-    textures: Vec<Texture>,
+    textures: Vec<Option<Texture>>,
+    views: Vec<Option<TextureView>>,
     group: BindGroup,
     slot_grid: [u32; 3],
-    bytes: u64,
+    scalar_bytes: u64,
     texel_bytes: [u32; PACK_LIMIT],
     book: Book,
+    label: LabelStore,
 }
 
 impl std::ops::Deref for Atlas {
@@ -89,68 +94,62 @@ impl Atlas {
         let dims = slot_grid.map(|count| count * slot_side);
         let packing = PackLayout::of(channels);
         let packs = packing.pack_count();
-        let widths = packing
+        let mut textures = Vec::with_capacity(packs);
+        let mut views = Vec::with_capacity(packs);
+        for spec in packing.packs() {
+            if spec.is_label() {
+                textures.push(None);
+                views.push(None);
+                continue;
+            }
+            let texture = device.create_texture(&TextureDescriptor {
+                label: Some("grana.atlas"),
+                size: wgpu::Extent3d {
+                    width: dims[0],
+                    height: dims[1],
+                    depth_or_array_layers: dims[2],
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D3,
+                format: pack_format(spec.channels().len(), spec.depth()),
+                usage: TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST
+                    | TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&TextureViewDescriptor {
+                label: Some("grana.atlas.view"),
+                dimension: Some(TextureViewDimension::D3),
+                ..Default::default()
+            });
+            textures.push(Some(texture));
+            views.push(Some(view));
+        }
+        let label = LabelStore::new(device, capacity, packing.has_labels(), 1);
+        let group = atlas_group(device, layout, dummy, sampler, &views, &label);
+        let texels = capacity as u64 * u64::from(PADDED_SIDE).pow(3);
+        let scalar_bytes = packing
             .packs()
             .iter()
-            .map(|spec| (spec.channels().len(), spec.depth()))
-            .collect::<Vec<_>>();
-        let textures = widths
-            .iter()
-            .map(|(width, depth)| {
-                device.create_texture(&TextureDescriptor {
-                    label: Some("grana.atlas"),
-                    size: wgpu::Extent3d {
-                        width: dims[0],
-                        height: dims[1],
-                        depth_or_array_layers: dims[2],
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D3,
-                    format: pack_format(*width, *depth),
-                    usage: TextureUsages::TEXTURE_BINDING
-                        | TextureUsages::COPY_DST
-                        | TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                })
-            })
-            .collect::<Vec<_>>();
-        let views = textures
-            .iter()
-            .map(|texture| {
-                texture.create_view(&TextureViewDescriptor {
-                    label: Some("grana.atlas.view"),
-                    dimension: Some(TextureViewDimension::D3),
-                    ..Default::default()
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut bindings = views.iter().collect::<Vec<&TextureView>>();
-        bindings.resize(PACK_LIMIT, dummy);
-        let group = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.atlas.group"),
-            layout,
-            entries: &[
-                BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureViewArray(&bindings),
-                },
-                BindGroupEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(sampler),
-                },
-            ],
-        });
+            .filter(|spec| !spec.is_label())
+            .map(|spec| texels * spec.texel_bytes() as u64)
+            .sum::<u64>();
         Self {
             textures,
+            views,
             group,
             slot_grid,
-            bytes: bytes(slots, channels),
+            scalar_bytes,
             texel_bytes: std::array::from_fn(|pack| {
                 let spec = &packing.packs()[pack.min(packs - 1)];
-                spec.texel_bytes() as u32
+                match spec.is_label() {
+                    true => 0,
+                    false => spec.texel_bytes() as u32,
+                }
             }),
             book: Book::new(capacity),
+            label,
         }
     }
 
@@ -159,11 +158,48 @@ impl Atlas {
     }
 
     pub(crate) fn bytes(&self) -> u64 {
-        self.bytes
+        self.scalar_bytes + self.label.bytes()
     }
 
     pub(crate) fn group(&self) -> &BindGroup {
         &self.group
+    }
+
+    pub(crate) fn label(&self) -> &LabelStore {
+        &self.label
+    }
+
+    pub(crate) fn label_mut(&mut self) -> &mut LabelStore {
+        &mut self.label
+    }
+
+    pub(crate) fn label_segments(&self) -> usize {
+        self.label.segments()
+    }
+
+    pub(crate) fn ensure_label_segments(
+        &mut self,
+        device: &Device,
+        layout: &BindGroupLayout,
+        dummy: &TextureView,
+        sampler: &Sampler,
+        need: usize,
+        claim: &mut Claim,
+    ) -> (bool, bool) {
+        let (changed, complete) = self.label.grow(device, need, claim);
+        if changed {
+            self.group = atlas_group(device, layout, dummy, sampler, &self.views, &self.label);
+        }
+        (changed, complete)
+    }
+
+    pub(crate) fn publish_labels(&mut self, transfer: &mut Transfer, encoder: &mut CommandEncoder) {
+        self.label.publish(transfer, encoder);
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.book.reset();
+        self.label.clear();
     }
 
     pub(crate) fn slot_grid(&self) -> [u32; 3] {
@@ -184,21 +220,23 @@ impl Atlas {
             depth_or_array_layers: PADDED_SIDE,
         };
         for (texture, held) in self.textures.iter().zip(&target.textures) {
-            encoder.copy_texture_to_texture(
-                TexelCopyTextureInfo {
-                    texture,
-                    mip_level: 0,
-                    origin: source,
-                    aspect: TextureAspect::All,
-                },
-                TexelCopyTextureInfo {
-                    texture: held,
-                    mip_level: 0,
-                    origin: destination,
-                    aspect: TextureAspect::All,
-                },
-                extent,
-            );
+            if let (Some(texture), Some(held)) = (texture, held) {
+                encoder.copy_texture_to_texture(
+                    TexelCopyTextureInfo {
+                        texture,
+                        mip_level: 0,
+                        origin: source,
+                        aspect: TextureAspect::All,
+                    },
+                    TexelCopyTextureInfo {
+                        texture: held,
+                        mip_level: 0,
+                        origin: destination,
+                        aspect: TextureAspect::All,
+                    },
+                    extent,
+                );
+            }
         }
     }
 
@@ -207,7 +245,9 @@ impl Atlas {
             pack < self.textures.len(),
             "a brick pack names one of the atlas textures"
         );
-        &self.textures[pack]
+        self.textures[pack]
+            .as_ref()
+            .expect("a scalar brick pack names a scalar atlas texture")
     }
 
     pub(crate) fn origin(&self, slot: u32) -> wgpu::Origin3d {
@@ -222,6 +262,65 @@ impl Atlas {
             z: origin[2],
         }
     }
+}
+
+fn atlas_group(
+    device: &Device,
+    layout: &BindGroupLayout,
+    dummy: &TextureView,
+    sampler: &Sampler,
+    views: &[Option<TextureView>],
+    label: &LabelStore,
+) -> BindGroup {
+    let mut bindings = Vec::with_capacity(PACK_LIMIT);
+    for view in views {
+        bindings.push(view.as_ref().unwrap_or(dummy));
+    }
+    bindings.resize(PACK_LIMIT, dummy);
+    let descriptor = wgpu::BufferBinding {
+        buffer: label.descriptor_buffer(),
+        offset: 0,
+        size: None,
+    };
+    let segment = |index: usize| BufferBinding {
+        buffer: label.segment_buffer(index),
+        offset: 0,
+        size: None,
+    };
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some("grana.atlas.group"),
+        layout,
+        entries: &[
+            BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureViewArray(&bindings),
+            },
+            BindGroupEntry {
+                binding: 1,
+                resource: BindingResource::Sampler(sampler),
+            },
+            BindGroupEntry {
+                binding: 2,
+                resource: BindingResource::Buffer(descriptor),
+            },
+            BindGroupEntry {
+                binding: 3,
+                resource: BindingResource::Buffer(segment(0)),
+            },
+            BindGroupEntry {
+                binding: 4,
+                resource: BindingResource::Buffer(segment(1)),
+            },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::Buffer(segment(2)),
+            },
+            BindGroupEntry {
+                binding: 6,
+                resource: BindingResource::Buffer(segment(3)),
+            },
+        ],
+    })
 }
 
 fn slot_origin(slot: u32, slot_grid: [u32; 3]) -> [u32; 3] {

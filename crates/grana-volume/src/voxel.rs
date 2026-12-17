@@ -165,6 +165,15 @@ pub trait VoxelValue: Copy + 'static {
     fn from_f32(value: f32) -> Self;
     fn from_f64(value: f64) -> Self;
     fn is_no_data(self, no_data: NoData) -> bool;
+
+    fn to_label(self) -> u32 {
+        let value = self.to_f64().round();
+        assert!(
+            value.is_finite() && (0.0..=f64::from(u32::MAX)).contains(&value),
+            "a label voxel holds a non negative value inside the u32 label space"
+        );
+        value as u32
+    }
 }
 
 impl VoxelFormat {
@@ -708,6 +717,23 @@ impl VoxelData {
             };
         }
         present!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
+    }
+
+    pub(crate) fn labels(&self, no_data: Option<NoData>) -> Vec<u32> {
+        macro_rules! held {
+            ($($variant:ident),*) => {
+                match self {
+                    $(Self::$variant(data) => data
+                        .iter()
+                        .map(|value| match no_data {
+                            Some(no_data) if value.is_no_data(no_data) => 0,
+                            _ => value.to_label(),
+                        })
+                        .collect(),)*
+                }
+            };
+        }
+        held!(U8, U16, U32, U64, I8, I16, I32, I64, F32, F64)
     }
 
     pub fn sample(

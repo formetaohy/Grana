@@ -28,6 +28,8 @@ const STOPS: &str = "stops";
 
 const TABLE: &str = "table";
 
+const IDENTITY: &str = "identity";
+
 const OPACITY: &str = "opacity";
 
 const ENABLED: &str = "enabled";
@@ -178,6 +180,9 @@ pub fn appearance_values(appearances: &[Option<&Appearance>]) -> Value {
                             }).collect::<Vec<_>>() }),
                         );
                     }
+                    Some(TransferFunction::Identity) => {
+                        entry.insert(TRANSFER.to_string(), json!({ IDENTITY: true }));
+                    }
                     None => {}
                 }
                 Some(Value::Object(entry))
@@ -256,6 +261,13 @@ fn stop_values(stops: &[Stop]) -> Value {
 }
 
 fn transfer_of(value: &Value, channel: usize) -> Result<TransferFunction, String> {
+    if value
+        .get(IDENTITY)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Ok(TransferFunction::identity());
+    }
     if let Some(table) = value.get(TABLE).and_then(Value::as_array) {
         if table.len() < 2 {
             return Err(format!(

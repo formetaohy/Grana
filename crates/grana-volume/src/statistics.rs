@@ -12,7 +12,7 @@ const ADJACENCY_FLOOR: u64 = 64;
 
 const NAMED_EVERY: u32 = 2;
 
-pub(crate) const LABEL_LIMIT: u32 = 65535;
+pub(crate) const LABEL_LIMIT: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Evidence {
@@ -185,10 +185,7 @@ impl Statistics {
     }
 
     pub fn labelled(labels: u32) -> Self {
-        assert!(
-            (1..=LABEL_LIMIT).contains(&labels),
-            "a label domain names between one and {LABEL_LIMIT} labels"
-        );
+        assert!(labels >= 1, "a label domain names at least one label");
         Self {
             intensity: Intensity::new(-0.5, labels as f32 + 0.5),
             distinct: 0,
@@ -386,8 +383,8 @@ mod tests {
         );
         assert_eq!(
             held.domain(0.0, 70_000.0, 70_001),
-            None,
-            "an id past the unit space holds no label table"
+            Some(70_000),
+            "an id past the legacy unit space still names a u32 label domain"
         );
         assert_eq!(
             plateaus(&[0.0, 0.0, 1.0, 1.0, 999.0, 999.0]).domain(0.0, 999.0, 3),

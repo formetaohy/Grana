@@ -3,12 +3,11 @@ use grana_volume::{
     CHANNEL_LIMIT, ChannelInfo, DisplayCurve, Intensity, PACK_LIMIT, PackLayout, Pyramid,
 };
 use wgpu::{
-    BindGroup, BindGroupDescriptor, BindGroupEntry, Buffer, BufferUsages, CommandEncoder, Device,
-    util::DeviceExt,
+    BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, Buffer, BufferUsages,
+    CommandEncoder, Device, util::DeviceExt,
 };
 
 use crate::frame::FrameData;
-use crate::label::Labels;
 use crate::layout::Layouts;
 use crate::schema::ChannelRow;
 use grana_volume::TransferFunction;
@@ -30,16 +29,13 @@ struct ChannelData {
     threshold: f32,
     projection: f32,
     categorical: f32,
-    value_min: f32,
-    value_span: f32,
-    label_base: f32,
-    label_span: f32,
+    label_identity: f32,
     palette_base: f32,
     palette_width: f32,
     noise_value: f32,
     noise_gradient: f32,
-    reserved_a: f32,
-    reserved_b: f32,
+    zone_start: f32,
+    zone_end: f32,
 }
 
 #[repr(C)]
@@ -49,7 +45,7 @@ struct NeutralData {
 }
 
 const _: () = {
-    assert!(size_of::<ChannelData>() == 64);
+    assert!(size_of::<ChannelData>() == 52);
     assert!(size_of::<NeutralData>() == size_of::<FrameData>());
 };
 
@@ -101,9 +97,11 @@ impl Coverage {
 }
 
 fn width_of(channel: &ChannelInfo) -> usize {
-    channel
-        .labels()
-        .map_or(RAMP_ENTRIES, |labels| labels as usize + 1)
+    match (channel.indexed(), channel.color_table()) {
+        (false, _) => RAMP_ENTRIES,
+        (true, Some(table)) => table.colors().len(),
+        (true, None) => 1,
+    }
 }
 
 pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
@@ -113,28 +111,31 @@ pub(crate) fn bytes(labels: usize, palette: usize) -> u64 {
     let rows = (CHANNEL_LIMIT * size_of::<ChannelData>()) as u64;
     let palette = palette as u64 * size_of::<[f32; 4]>() as u64;
     let labels = labels_bytes(labels) as u64;
-    frames + neutral + rows + palette + labels
+    let spans = (CHANNEL_LIMIT * 2 * size_of::<u32>()) as u64;
+    frames + neutral + rows + palette + labels + spans
 }
 
 pub(crate) fn labels_bytes(capacity: usize) -> usize {
-    capacity * size_of::<[f32; 2]>()
+    capacity * 3 * size_of::<u32>()
 }
 
 pub(crate) struct SceneTable {
     frame: Buffer,
+    neutral: Buffer,
     channels: Table<ChannelData>,
     palette: Table<[f32; 4]>,
-    labels: Table<[f32; 2]>,
+    labels: Table<u32>,
+    label_spans: Table<u32>,
+    layout: BindGroupLayout,
     palettes: Vec<Option<PaletteCache>>,
     thresholds: Vec<Option<f32>>,
     written_channels: Vec<Option<ChannelData>>,
-    written_labels: Vec<Option<Vec<[f32; 2]>>>,
+    written_labels: Vec<Option<(u32, Vec<u32>)>>,
     written_spans: Vec<u32>,
     coverage: Coverage,
     packs: [u32; 4],
     pack_channels: [[u32; 4]; PACK_LIMIT],
     group: BindGroup,
-    labels_capacity: usize,
 }
 
 struct PaletteCache {
@@ -184,8 +185,9 @@ impl SceneTable {
             usage: BufferUsages::UNIFORM,
         });
         let table = Table::with_capacity(device, "grana.channels", CHANNEL_LIMIT);
-        let palette_table = Table::with_capacity(device, "grana.palette", palette);
-        let labels_table = Table::with_capacity(device, "grana.labels", labels);
+        let palette_table = Table::with_capacity(device, "grana.palette", palette.max(1));
+        let labels_table = Table::with_capacity(device, "grana.labels", labels * 3);
+        let spans_table = Table::with_capacity(device, "grana.label.spans", CHANNEL_LIMIT * 2);
         let binding = SceneBinding {
             frame: wgpu::BufferBinding {
                 buffer: &frame,
@@ -196,13 +198,17 @@ impl SceneTable {
             channels: table.buffer().as_entire_binding(),
             palette: palette_table.buffer().as_entire_binding(),
             labels: labels_table.buffer().as_entire_binding(),
+            label_spans: spans_table.buffer().as_entire_binding(),
         };
-        let group = scene_group(device, layouts, &binding);
+        let group = scene_group(device, &layouts.scene, &binding);
         Self {
             frame,
+            neutral,
             channels: table,
             palette: palette_table,
             labels: labels_table,
+            label_spans: spans_table,
+            layout: layouts.scene.clone(),
             palettes: (0..channels).map(|_| None).collect(),
             thresholds: vec![None; channels],
             written_channels: vec![None; channels],
@@ -212,7 +218,6 @@ impl SceneTable {
             packs: [0; 4],
             pack_channels: [[u32::MAX; 4]; PACK_LIMIT],
             group,
-            labels_capacity: labels,
         }
     }
 
@@ -221,12 +226,18 @@ impl SceneTable {
     }
 
     pub(crate) fn bytes(&self) -> u64 {
-        bytes(self.labels_capacity, self.coverage.entries())
+        let stride = (size_of::<FrameData>() as u64).next_multiple_of(256);
+        stride
+            + self.neutral.size()
+            + self.channels.bytes()
+            + self.palette.bytes()
+            + self.labels.bytes()
+            + self.label_spans.bytes()
     }
 
     pub(crate) fn publish(
         &mut self,
-        _device: &Device,
+        device: &Device,
         transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
         pyramid: &Pyramid,
@@ -265,43 +276,68 @@ impl SceneTable {
             self.palette
                 .write_at(transfer, encoder, self.coverage.base(index), &cache.entries);
         }
-        let spans: Vec<u32> = rows
-            .iter()
-            .map(|row| row.labels.as_ref().map_or(0, Labels::span))
-            .collect();
-        assert!(
-            spans.iter().map(|span| *span as usize).sum::<usize>() <= self.labels_capacity,
-            "the label table holds every label of the scene"
-        );
-        if spans != self.written_spans {
-            self.written_labels.fill(None);
-            self.written_spans = spans.clone();
-        }
-        let mut base = 0usize;
+        let mut spans = vec![0u32; CHANNEL_LIMIT * 2];
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut total = 0usize;
         for (index, row) in rows.iter().enumerate() {
-            let span = spans[index] as usize;
-            if span > 0 {
-                let entries: Vec<[f32; 2]> = row
-                    .labels
-                    .as_ref()
-                    .expect("a spanned channel carries labels")
-                    .rows()
-                    .iter()
-                    .map(|label| [label.alpha(), f32::from(u8::from(label.selected()))])
-                    .collect();
-                assert_eq!(entries.len(), span, "a label table names every label");
-                let unchanged = self.written_labels[index]
-                    .as_ref()
-                    .is_some_and(|written| written == &entries);
-                if !unchanged {
-                    self.labels.write_at(transfer, encoder, base, &entries);
-                    self.written_labels[index] = Some(entries);
+            let start = total;
+            let mut words = Vec::new();
+            if let Some(labels) = row.labels.as_ref() {
+                for (label, label_row) in labels.overrides() {
+                    words.push(*label);
+                    words.push(label_row.alpha().to_bits());
+                    words.push(u32::from(label_row.selected()));
                 }
+                total += words.len() / 3;
             }
-            base += span;
+            spans[index * 2] = start as u32;
+            spans[index * 2 + 1] = (total - start) as u32;
+            entries.push(words);
+        }
+        if self.labels.capacity() < total * 3 {
+            self.labels.reserve(device, total * 3);
+            self.rebuild(device);
+        }
+        if spans != self.written_spans {
+            self.label_spans.write_at(transfer, encoder, 0, &spans);
+            self.written_spans = spans;
+        }
+        let mut base = 0u32;
+        for (index, words) in entries.into_iter().enumerate() {
+            let count = (words.len() / 3) as u32;
+            let unchanged = self.written_labels[index]
+                .as_ref()
+                .is_some_and(|(written_base, written)| *written_base == base && written == &words);
+            if !unchanged {
+                if !words.is_empty() {
+                    self.labels
+                        .write_at(transfer, encoder, base as usize * 3, &words);
+                }
+                self.written_labels[index] = Some((base, words));
+            }
+            base += count;
         }
         self.packs = data.packs;
         self.pack_channels = data.pack_channels;
+    }
+
+    fn rebuild(&mut self, device: &Device) {
+        let group = {
+            let binding = SceneBinding {
+                frame: wgpu::BufferBinding {
+                    buffer: &self.frame,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(size_of::<FrameData>() as u64),
+                },
+                neutral: self.neutral.as_entire_binding(),
+                channels: self.channels.buffer().as_entire_binding(),
+                palette: self.palette.buffer().as_entire_binding(),
+                labels: self.labels.buffer().as_entire_binding(),
+                label_spans: self.label_spans.buffer().as_entire_binding(),
+            };
+            scene_group(device, &self.layout, &binding)
+        };
+        self.group = group;
     }
 
     pub(crate) fn packs(&self) -> [u32; 4] {
@@ -336,6 +372,19 @@ impl SceneTable {
         };
         if !stale {
             return false;
+        }
+        if row.transfer.is_identity() {
+            self.thresholds[index] = Some(0.0);
+            self.palettes[index] = Some(PaletteCache {
+                transfer: row.transfer.clone(),
+                gamma: row.gamma,
+                equalized: row.equalized,
+                window: row.intensity,
+                histogram,
+                entries: vec![[0.0, 0.0, 0.0, 0.0]],
+                zone: (0.0, 0.0),
+            });
+            return true;
         }
         assert!(
             row.transfer.table_len().is_none_or(|len| len <= width),
@@ -388,12 +437,13 @@ struct SceneBinding<'a> {
     channels: wgpu::BindingResource<'a>,
     palette: wgpu::BindingResource<'a>,
     labels: wgpu::BindingResource<'a>,
+    label_spans: wgpu::BindingResource<'a>,
 }
 
-fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -> BindGroup {
+fn scene_group(device: &Device, layout: &BindGroupLayout, binding: &SceneBinding<'_>) -> BindGroup {
     device.create_bind_group(&BindGroupDescriptor {
         label: Some("grana.scene.group"),
-        layout: &layouts.scene,
+        layout,
         entries: &[
             BindGroupEntry {
                 binding: 0,
@@ -414,6 +464,10 @@ fn scene_group(device: &Device, layouts: &Layouts, binding: &SceneBinding<'_>) -
             BindGroupEntry {
                 binding: 6,
                 resource: binding.labels.clone(),
+            },
+            BindGroupEntry {
+                binding: 7,
+                resource: binding.label_spans.clone(),
             },
         ],
     })
@@ -444,7 +498,6 @@ fn channel_data(
     let mut channels = 0u32;
     let mut categorical_mask = 0u32;
     let mut shading_mask = 0u32;
-    let mut label_base = 0u32;
     let rows = rows
         .iter()
         .enumerate()
@@ -457,10 +510,7 @@ fn channel_data(
             let range = info.intensity();
             let (start, inverse) = window(range, row.intensity);
             let opaque = thresholds[index];
-            let span = row.labels.as_ref().map_or(0, Labels::span);
-            let base = label_base;
-            label_base += span;
-            let categorical = if row.labels.is_some() { 1.0 } else { 0.0 };
+            let categorical = if info.indexed() { 1.0 } else { 0.0 };
             let visible =
                 opaque.map_or(f32::INFINITY, |position| unit_at(start, inverse, position));
             let threshold = match opaque {
@@ -471,7 +521,7 @@ fn channel_data(
             let opacity = if row.visible { row.opacity } else { 0.0 };
             if opacity > 0.0 {
                 channels |= 1 << index;
-                if row.labels.is_some() {
+                if info.indexed() {
                     categorical_mask |= 1 << index;
                 }
                 if row.projection == grana_volume::Projection::Shading {
@@ -489,16 +539,13 @@ fn channel_data(
                 threshold,
                 projection: row.projection.code(),
                 categorical,
-                value_min: range.min(),
-                value_span: range.span(),
-                label_base: base as f32,
-                label_span: span as f32,
+                label_identity: f32::from(u8::from(row.transfer.is_identity())),
                 palette_base: coverage.base(index) as f32,
                 palette_width: coverage.width(index) as f32,
                 noise_value: noise.value(),
                 noise_gradient: noise.gradient(),
-                reserved_a: zone_start,
-                reserved_b: zone_end,
+                zone_start,
+                zone_end,
             }
         })
         .collect();

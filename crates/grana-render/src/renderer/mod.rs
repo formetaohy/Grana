@@ -1642,10 +1642,18 @@ impl Renderer {
     }
 
     pub fn upload(&mut self, bricks: &[(BrickRequest, &PackedBrick)]) {
-        let Some(resources) = self.resources.as_mut() else {
+        let Self {
+            resources,
+            transfer,
+            claim,
+            residence,
+            ..
+        } = self;
+        let Some(resources) = resources.as_mut() else {
             return;
         };
-        let uploaded = resources.upload(bricks, &mut self.transfer, &mut self.residence);
+        let uploaded = resources.upload(bricks, transfer, claim, residence);
+        self.budget = self.budget.saturating_add(uploaded.grown);
         if !uploaded.arrivals.is_empty() || uploaded.flood {
             self.arrivals.clear();
             self.arrivals.extend(uploaded.arrivals.iter().copied());
@@ -2023,7 +2031,7 @@ impl Renderer {
         Ok(Some(match raw {
             pick::Raw::None => PickId::None,
             pick::Raw::Style(index) => PickId::Style(index),
-            pick::Raw::Label(index) => PickId::Label(index),
+            pick::Raw::Label { channel, label } => PickId::Label { channel, label },
             pick::Raw::Splat(index) => match pick.ranges.take().as_deref() {
                 Some(ranges) => match SplatPasses::resolve(ranges, index) {
                     Some((key, level, index)) => PickId::Splat { key, level, index },

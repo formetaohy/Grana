@@ -983,6 +983,7 @@ impl Scene {
             hash = mix(hash, u64::from(channel.gamma.to_bits()));
             hash = mix(hash, u64::from(u8::from(channel.equalized)));
             hash = mix(hash, u64::from(channel.transfer().stops().is_some()));
+            hash = mix(hash, u64::from(channel.transfer().is_identity()));
             for stop in channel.transfer().stops().unwrap_or_default() {
                 hash = mix(hash, u64::from(stop.position().to_bits()));
                 hash = mix(hash, u64::from(stop.opacity().to_bits()));

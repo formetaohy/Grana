@@ -651,10 +651,10 @@ impl Engine {
                 .iter()
                 .find_map(|rows| rows.resolve(index))
                 .map_or(Picked::Miss, Picked::Hit),
-            PickId::Label(index) => identities
+            PickId::Label { channel, label } => identities
                 .labels
                 .iter()
-                .find_map(|rows| rows.resolve(index))
+                .find_map(|rows| rows.resolve(channel, label))
                 .map_or(Picked::Miss, Picked::Hit),
             PickId::Splat { key, level, index } => {
                 let members = identities

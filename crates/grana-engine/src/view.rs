@@ -47,7 +47,7 @@ pub struct Cache {
 struct LabelEntry {
     key: u64,
     labels: Labels,
-    ids: Arc<[Option<Selection>]>,
+    ids: Arc<[(u32, Selection)]>,
 }
 
 impl Default for Cache {
@@ -134,14 +134,19 @@ impl PickRows {
 
 #[derive(Clone)]
 pub(crate) struct LabelRows {
-    base: u32,
-    ids: Arc<[Option<Selection>]>,
+    channel: u32,
+    ids: Arc<[(u32, Selection)]>,
 }
 
 impl LabelRows {
-    pub(crate) fn resolve(&self, index: u32) -> Option<Selection> {
-        let offset = index.checked_sub(self.base)?;
-        self.ids.get(offset as usize).copied().flatten()
+    pub(crate) fn resolve(&self, channel: u32, label: u32) -> Option<Selection> {
+        if self.channel != channel {
+            return None;
+        }
+        self.ids
+            .binary_search_by_key(&label, |(held, _)| *held)
+            .ok()
+            .map(|index| self.ids[index].1)
     }
 }
 
@@ -184,8 +189,10 @@ impl RenderedScene {
         &self.picks
     }
 
-    pub fn label(&self, index: u32) -> Option<Selection> {
-        self.labels.iter().find_map(|rows| rows.resolve(index))
+    pub fn label(&self, channel: u32, label: u32) -> Option<Selection> {
+        self.labels
+            .iter()
+            .find_map(|rows| rows.resolve(channel, label))
     }
 
     pub(crate) fn label_rows(&self) -> &[LabelRows] {
@@ -1018,7 +1025,6 @@ fn label_tables(
     let mut tables = (0..scene.channels.len()).map(|_| None).collect::<Vec<_>>();
     cache.labels.resize_with(scene.channels.len(), || None);
     let mut rows = Vec::new();
-    let mut base = 0u32;
     for (channel, table) in tables.iter_mut().enumerate() {
         let Some(set) = scene
             .traced_object(channel)
@@ -1034,7 +1040,7 @@ fn label_tables(
         let (labels, ids) = match held {
             Some((labels, ids)) => (labels, ids),
             None => {
-                let (labels, picks) = label_table(scene, index, set, base)?;
+                let (labels, picks) = label_table(scene, index, set)?;
                 cache.labels[channel] = Some(LabelEntry {
                     key,
                     labels: labels.clone(),
@@ -1043,10 +1049,11 @@ fn label_tables(
                 (labels, picks.ids)
             }
         };
-        let at = base;
-        base += labels.span();
         *table = Some(labels);
-        rows.push(LabelRows { base: at, ids });
+        rows.push(LabelRows {
+            channel: channel as u32,
+            ids,
+        });
     }
     Ok((tables, rows))
 }
@@ -1073,13 +1080,11 @@ fn label_table(
     scene: &Scene,
     index: &SelectionIndex,
     set: &ObjectSet,
-    base: u32,
 ) -> Result<(Labels, LabelRows), String> {
     let span = label_span(scene.channel(set.channel()));
-    let width = span as usize;
-    let mut rows = vec![Label::new(1.0, false); width];
-    rows[0] = Label::hidden();
-    let mut ids = vec![None; width];
+    let default = Label::new(1.0, false);
+    let mut overrides = Vec::new();
+    let mut ids = Vec::new();
     if scene.channels[set.channel()].enabled {
         let time = scene.time();
         let opacity = set.opacity();
@@ -1092,14 +1097,14 @@ fn label_table(
             .iter()
             .enumerate()
         {
-            let label = id.raw() as usize;
-            if label == 0 || label + 1 >= width {
+            let label = id.raw();
+            if label == 0 {
                 continue;
             }
             let visible = set
                 .visible_object(time, object)
                 .map_err(|error| error.to_string())?;
-            rows[label] = Label::new(
+            let row = Label::new(
                 match visible {
                     true => opacity,
                     false => 0.0,
@@ -1109,18 +1114,29 @@ fn label_table(
                     item: Item::Object(*id),
                 }),
             );
-            ids[label] = Some(Selection {
-                set: set.id(),
-                item: Item::Object(*id),
-            });
+            if row != default {
+                overrides.push((label, row));
+            }
+            ids.push((
+                label,
+                Selection {
+                    set: set.id(),
+                    item: Item::Object(*id),
+                },
+            ));
         }
-    } else {
-        rows.fill(Label::hidden());
+    }
+    ids.sort_unstable_by_key(|(label, _)| *label);
+    for pair in ids.windows(2) {
+        assert!(
+            pair[0].0 < pair[1].0,
+            "an object frame names each label at most once"
+        );
     }
     Ok((
-        Labels::new(span, rows.into()),
+        Labels::sparse(span, overrides),
         LabelRows {
-            base,
+            channel: set.channel() as u32,
             ids: ids.into(),
         },
     ))

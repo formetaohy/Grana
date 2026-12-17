@@ -52,22 +52,20 @@ struct ChannelData {
     threshold: f32,
     projection: f32,
     categorical: f32,
-    value_min: f32,
-    value_span: f32,
-    label_base: f32,
-    label_span: f32,
+    label_identity: f32,
     palette_base: f32,
     palette_width: f32,
     noise_value: f32,
     noise_gradient: f32,
-    reserved_a: f32,
-    reserved_b: f32,
+    zone_start: f32,
+    zone_end: f32,
 }
 
 @group(0) @binding(0) var<uniform> frame: FrameData;
 @group(0) @binding(2) var<storage, read> channels: array<ChannelData>;
 @group(0) @binding(4) var<storage, read> palette: array<vec4<f32>>;
-@group(0) @binding(6) var<storage, read> labels: array<vec2<f32>>;
+@group(0) @binding(6) var<storage, read> labels: array<u32>;
+@group(0) @binding(7) var<storage, read> label_spans: array<vec2<u32>>;
 
 const MINIMUM_TRANSMITTANCE: f32 = 0.003;
 
@@ -299,25 +297,120 @@ fn pack_active(pack: u32) -> bool {
     return (frame.packs.y & (1u << pack)) != 0u;
 }
 
-fn channel_present(index: u32, unit: f32) -> f32 {
-    let background = u32(channels[index].label_base);
-    return select(1.0, 0.0, label_index(index, unit) == background);
+fn label_mul32(a: u32, b: u32) -> vec2<u32> {
+    let a0 = a & 0xffffu;
+    let a1 = a >> 16u;
+    let b0 = b & 0xffffu;
+    let b1 = b >> 16u;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let mid = (p00 >> 16u) + (p01 & 0xffffu) + (p10 & 0xffffu);
+    let lo = (p00 & 0xffffu) | ((mid & 0xffffu) << 16u);
+    let hi = p11 + (p01 >> 16u) + (p10 >> 16u) + (mid >> 16u);
+    return vec2<u32>(lo, hi);
 }
 
-fn label_index(index: u32, unit: f32) -> u32 {
+fn label_mul64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
+    let p00 = label_mul32(a.x, b.x);
+    let p01 = label_mul32(a.x, b.y);
+    let p10 = label_mul32(a.y, b.x);
+    return vec2<u32>(p00.x, p00.y + p01.x + p10.x);
+}
+
+fn label_add64(a: vec2<u32>, b: vec2<u32>) -> vec2<u32> {
+    let lo = a.x + b.x;
+    let carry = select(0u, 1u, lo < a.x);
+    return vec2<u32>(lo, a.y + b.y + carry);
+}
+
+fn label_shr64(a: vec2<u32>, count: u32) -> vec2<u32> {
+    return vec2<u32>((a.x >> count) | (a.y << (32u - count)), a.y >> count);
+}
+
+fn label_identity_mix(value: vec2<u32>) -> vec2<u32> {
+    var v = label_add64(value, vec2<u32>(0x7f4a7c15u, 0x9e3779b9u));
+    v = label_mul64(v ^ label_shr64(v, 30u), vec2<u32>(0x1ce4e5b9u, 0xbf58476du));
+    v = label_mul64(v ^ label_shr64(v, 27u), vec2<u32>(0x133111ebu, 0x94d049bbu));
+    return v ^ label_shr64(v, 31u);
+}
+
+fn label_identity_srgb(identity: u32) -> vec3<f32> {
+    let value = vec2<u32>(identity, 0u);
+    let mixed = label_identity_mix(value);
+    let stepped = label_mul64(value, vec2<u32>(0x7f4a7c15u, 0x9e3779b9u));
+    let hue = f32((stepped.y >> 8u) & 0xffffffu) / 16777216.0;
+    let band = f32((mixed.y >> 8u) & 0xffu) / 255.0;
+    let saturation = min(0.58 + 0.26 * band, 1.0);
+    let lightness = 0.46 + 0.20 * band;
+    let high = select(lightness + saturation - lightness * saturation, lightness * (1.0 + saturation), lightness < 0.5);
+    let low = 2.0 * lightness - high;
+    let offsets = vec3<f32>(1.0 / 3.0, 0.0, -1.0 / 3.0);
+    var colour = vec3<f32>(0.0);
+    for (var axis = 0u; axis < 3u; axis += 1u) {
+        let position = fract(hue + offsets[axis]);
+        if (position < 1.0 / 6.0) {
+            colour[axis] = low + (high - low) * 6.0 * position;
+        } else if (position < 0.5) {
+            colour[axis] = high;
+        } else if (position < 2.0 / 3.0) {
+            colour[axis] = low + (high - low) * (2.0 / 3.0 - position) * 6.0;
+        } else {
+            colour[axis] = low;
+        }
+    }
+    return colour;
+}
+
+fn label_linear(encoded: vec3<f32>) -> vec3<f32> {
+    let low = encoded / 12.92;
+    let high = pow((encoded + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(high, low, encoded <= vec3<f32>(0.04045));
+}
+
+fn label_override(index: u32, label: u32) -> vec2<f32> {
+    if (label == 0u) {
+        return vec2<f32>(0.0, 0.0);
+    }
+    let span = label_spans[index];
+    var low = span.x;
+    var high = span.x + span.y;
+    while (low < high) {
+        let middle = low + (high - low) / 2u;
+        let entry = labels[middle * 3u];
+        if (entry == label) {
+            return vec2<f32>(bitcast<f32>(labels[middle * 3u + 1u]), f32(labels[middle * 3u + 2u]));
+        }
+        if (entry < label) {
+            low = middle + 1u;
+        } else {
+            high = middle;
+        }
+    }
+    return vec2<f32>(1.0, 0.0);
+}
+
+fn label_alpha(index: u32, label: u32) -> f32 {
+    return label_override(index, label).x;
+}
+
+fn label_selected(index: u32, label: u32) -> f32 {
+    return label_override(index, label).y;
+}
+
+fn label_tau(label: u32) -> f32 {
+    return select(0.0, 6.907755, label != 0u);
+}
+
+fn label_colour(index: u32, label: u32) -> vec3<f32> {
     let channel = channels[index];
-    let value = round(unit * channel.value_span + channel.value_min);
-    let span = u32(channel.label_span);
-    let base = u32(channel.label_base);
-    return base + u32(clamp(value, 0.0, f32(span - 1u)));
-}
-
-fn label_alpha(index: u32, unit: f32) -> f32 {
-    return labels[label_index(index, unit)].x;
-}
-
-fn label_selected(index: u32, unit: f32) -> f32 {
-    return labels[label_index(index, unit)].y;
+    if (channel.label_identity > 0.5) {
+        return label_linear(label_identity_srgb(label));
+    }
+    let width = max(u32(channel.palette_width), 1u);
+    let at = u32(channel.palette_base) + min(label, width - 1u);
+    return palette[at].rgb;
 }
 
 fn channel_categorical(index: u32) -> bool {

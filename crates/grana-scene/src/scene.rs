@@ -2864,7 +2864,7 @@ fn filter_stamp(filter: Option<MaskFilter>) -> u64 {
 pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
     match (info.color_table(), info.labels()) {
         (Some(color_table), _) => TransferFunction::indexed(color_table.colors()),
-        (None, Some(labels)) => TransferFunction::indexed(grana_display::label_colors(labels)),
+        (None, Some(_)) => TransferFunction::identity(),
         (None, None) => {
             let background = info.display().unit(info.statistics().background());
             TransferFunction::anchored(info.tint(), background, info.ramp())

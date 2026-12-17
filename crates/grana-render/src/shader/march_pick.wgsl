@@ -7,5 +7,5 @@ fn fs_pick(input: VertexOutput) -> PickOutput {
     if (march.row == NO_ROW) {
         discard;
     }
-    return PickOutput(vec2<u32>(PICK_LABEL, march.row + 1u), march.depth);
+    return PickOutput(vec2<u32>(PICK_LABEL + march.channel, march.row), march.depth);
 }

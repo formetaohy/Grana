@@ -58,7 +58,9 @@ pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{OCCUPANCY_COLUMN, occupancy_shader};
 pub use pack::{
-    PACK, PACK_LIMIT, Pack, PackLayout, PackSpec, PackedBrick, fill_is_background, packed_bytes,
+    LABEL_MAX_WORDS, LABEL_RAW_FLAG, LABEL_SEGMENTS, LABEL_SLOT_WORDS, LABEL_VOXELS, PACK,
+    PACK_LIMIT, Pack, PackKind, PackLayout, PackSpec, PackedBrick, fill_is_background, label_value,
+    packed_bytes,
 };
 pub use prior::Illumination;
 pub(crate) use prior::Prior;
@@ -75,8 +77,8 @@ pub use spacing::Spacing;
 pub use statistics::{Measured, Statistics};
 pub use stretch::Stretch;
 pub use transfer::{
-    DisplayCurve, GAMMA_MAXIMUM, GAMMA_MINIMUM, Stop, TransferFunction, linear_to_srgb,
-    srgb_component_to_linear, srgb_to_linear,
+    DisplayCurve, GAMMA_MAXIMUM, GAMMA_MINIMUM, Stop, TransferFunction, identity_color,
+    linear_to_srgb, srgb_component_to_linear, srgb_to_linear,
 };
 pub use volume::{Channel, Volume};
 pub use voxel::{Depth, Placement, VoxelData, VoxelFormat, VoxelValue};

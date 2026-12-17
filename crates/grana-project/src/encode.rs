@@ -512,6 +512,7 @@ impl Encode for TransferFunction {
                     }
                 }
             }
+            Self::Identity => writer.u8(2),
         }
     }
 }
