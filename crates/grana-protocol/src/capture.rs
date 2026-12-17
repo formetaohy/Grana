@@ -12,10 +12,11 @@ use crate::{
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
     DerivedSpec, DriftSpec, ExternalColumnSpec, FilterSpec, GroupSpec, LassoSpec, LatticeSpec,
     LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec,
-    MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, PluginSpec, ProjectionSpec,
-    Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec,
-    RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec,
-    TermSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,
+    PixelModelSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
+    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
+    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -208,6 +209,52 @@ impl Protocol {
                             plugin: plugin.pinned().name().to_string(),
                             sha256: plugin.pinned().digest(),
                             params: plugin.params().to_vec(),
+                        })
+                    }
+                    grana_scene::Operation::PixelClassifier(classifier) => {
+                        let channels = classifier
+                            .channels()
+                            .iter()
+                            .map(|operand| {
+                                scene
+                                    .dataset
+                                    .channels()
+                                    .get(*operand)
+                                    .ok_or_else(|| {
+                                        ProtocolError::Invalid(format!(
+                                            "the pixel classifier {} reads a channel of the dataset that left the scene",
+                                            spec.name()
+                                        ))
+                                    })
+                                    .map(|channel| channel.name().to_string())
+                            })
+                            .collect::<Result<Vec<String>, ProtocolError>>()?;
+                        let strokes = classifier
+                            .strokes()
+                            .iter()
+                            .map(|stroke| PixelStrokeSpec {
+                                frame: stroke.frame(),
+                                class: pixel_class(stroke.class()),
+                                radius: stroke.radius(),
+                                points: stroke.points().to_vec(),
+                            })
+                            .collect();
+                        let model = classifier.model().map(|model| PixelModelSpec {
+                            mean: model.mean().to_vec(),
+                            scale: model.scale().to_vec(),
+                            weights: model.weights().to_vec(),
+                            bias: model.bias(),
+                            positives: model.positives() as u32,
+                            negatives: model.negatives() as u32,
+                            accuracy: model.accuracy(),
+                        });
+                        DerivedSpec::PixelClassifier(PixelClassifierSpec {
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            channels,
+                            sigma: classifier.sigma(),
+                            strokes,
+                            model,
                         })
                     }
                 })
@@ -1095,6 +1142,14 @@ fn lattice(warps: &[grana_warp::Warp]) -> Result<Option<LatticeSpec>, ProtocolEr
         step: grid.step(),
         interpolation: grid.interpolation(),
     }))
+}
+
+fn pixel_class(class: grana_scene::PixelStrokeClass) -> PixelClassSpec {
+    match class {
+        grana_scene::PixelStrokeClass::Foreground => PixelClassSpec::Foreground,
+        grana_scene::PixelStrokeClass::Background => PixelClassSpec::Background,
+        grana_scene::PixelStrokeClass::Erase => PixelClassSpec::Erase,
+    }
 }
 
 fn operator(operator: grana_scene::BooleanOperator) -> BooleanOperator {

@@ -134,6 +134,48 @@ pub struct MaskBrush {
     pub tolerance: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelBrushClass {
+    Foreground,
+    Background,
+    Erase,
+}
+
+impl PixelBrushClass {
+    pub const ALL: [Self; 3] = [Self::Foreground, Self::Background, Self::Erase];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::Foreground => grana_i18n::pixel::foreground(language),
+            Self::Background => grana_i18n::pixel::background(language),
+            Self::Erase => grana_i18n::pixel::erase(language),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Foreground => 0,
+            Self::Background => 1,
+            Self::Erase => 2,
+        }
+    }
+
+    pub fn stroke(self) -> grana_scene::PixelStrokeClass {
+        match self {
+            Self::Foreground => grana_scene::PixelStrokeClass::Foreground,
+            Self::Background => grana_scene::PixelStrokeClass::Background,
+            Self::Erase => grana_scene::PixelStrokeClass::Erase,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct PixelBrush {
+    pub channel: usize,
+    pub class: PixelBrushClass,
+    pub radius: f32,
+}
+
 pub use grana_measure::RelationMetric;
 
 pub(crate) use grana_chart::DistributionStyle;
@@ -442,6 +484,7 @@ pub struct Workspace {
     pub reparent: Option<(u32, ObjectId)>,
     pub seed: Option<ObjectSetId>,
     pub mask: Option<MaskBrush>,
+    pub pixel: Option<PixelBrush>,
     pub calibration: Option<CalibrationSheet>,
     pub unmix: Option<UnmixSheet>,
     pub recalibration: Option<Spacing>,
@@ -500,6 +543,7 @@ impl Default for Workspace {
             reparent: None,
             seed: None,
             mask: None,
+            pixel: None,
             calibration: None,
             unmix: None,
             recalibration: None,
@@ -621,6 +665,7 @@ impl Workspace {
         self.export_panel.set = None;
         self.seed = None;
         self.mask = None;
+        self.pixel = None;
         self.calibration = None;
         self.unmix = None;
         self.recalibration = None;

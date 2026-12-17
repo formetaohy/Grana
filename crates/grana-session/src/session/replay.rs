@@ -3699,4 +3699,227 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn pixel_classifier_replays_and_round_trips() {
+        crate::test_ledger();
+        let image = write_fixture("pixel-classifier");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddPixelClassifier { source: 0 });
+        let channel = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .channels
+            .len()
+            - 1;
+        assert_eq!(channel, 2, "the classifier closes the channel list");
+        builder.execute(Command::SetPixelClassifierSigma {
+            channel,
+            sigma: Some(1.0),
+        });
+        assert_eq!(
+            builder
+                .scene()
+                .expect("the builder holds a scene")
+                .derived()[channel - 2]
+                .spec()
+                .pixel_classifier()
+                .expect("the derived channel classifies")
+                .feature_count(),
+            4,
+            "smoothing doubles the multi-channel feature set"
+        );
+        let (fg, bg) = {
+            let scene = builder.scene().expect("the builder holds a scene");
+            let level = scene.dataset.pyramid().level(0);
+            (
+                level.voxel_center([11.0, 10.0, 3.0]),
+                level.voxel_center([30.0, 30.0, 7.0]),
+            )
+        };
+        builder.execute(Command::PaintPixelStroke {
+            channel,
+            frame: 0,
+            class: grana_scene::PixelStrokeClass::Foreground,
+            radius: 1.5,
+            points: vec![fg],
+        });
+        builder.execute(Command::PaintPixelStroke {
+            channel,
+            frame: 0,
+            class: grana_scene::PixelStrokeClass::Background,
+            radius: 2.0,
+            points: vec![bg],
+        });
+        builder.execute(Command::TrainPixelClassifier { channel });
+        until(
+            &mut builder,
+            |session| {
+                !session.deriving()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.derived().get(channel - 2))
+                        .and_then(|entry| entry.spec().pixel_classifier())
+                        .and_then(|spec| spec.model())
+                        .is_some()
+            },
+            "the pixel classifier trains",
+        );
+        let model = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .derived()[channel - 2]
+            .spec()
+            .pixel_classifier()
+            .expect("the derived channel classifies")
+            .model()
+            .expect("the classifier is trained")
+            .clone();
+        assert!(
+            model.accuracy() > 0.9,
+            "the classifier separates the annotated voxels: {}",
+            model.accuracy()
+        );
+        assert!(model.positives() >= 2 && model.negatives() >= 2);
+        let channels = builder.analysis_channels().expect("the channels are ready");
+        let ranges = [0..32, 0..32, 0..8];
+        let data = channels
+            .read_region(
+                0,
+                0,
+                channel,
+                &ranges,
+                &grana_warp::Warps::default(),
+                &grana_sync::Cancel::new(),
+            )
+            .expect("the classifier infers");
+        let mut values = vec![0.0f32; data.voxel_count()];
+        data.write_values(&mut values);
+        let value = |x: usize, y: usize, z: usize| values[x + 32 * (y + 32 * z)];
+        assert!(
+            value(11, 10, 3) > 0.5,
+            "the foreground voxel classifies as foreground: {}",
+            value(11, 10, 3)
+        );
+        assert!(
+            value(30, 30, 7) < 0.5,
+            "the background voxel classifies as background: {}",
+            value(30, 30, 7)
+        );
+        builder.execute(Command::SelectChannel(channel));
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Surfaces));
+        let surfaces = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a surface set")
+            .id();
+        assert_eq!(
+            builder
+                .scene()
+                .expect("the builder holds a scene")
+                .objects
+                .get(surfaces)
+                .expect("the surface set exists")
+                .channel(),
+            channel,
+            "the surface set detects on the classifier channel"
+        );
+        builder.execute(Command::Detect(surfaces));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(surfaces))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the classifier surfaces detect",
+        );
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        let text = protocol
+            .to_toml()
+            .expect("the captured protocol serializes");
+        assert!(
+            text.contains("pixel_classifier"),
+            "the protocol carries the classifier channel: {text}"
+        );
+        let protocol = Protocol::from_toml(&text).expect("the captured protocol round-trips");
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("classifier.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the classifier project save",
+        );
+        let cancel = grana_sync::Cancel::new();
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the spill store opens");
+        let saved = grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+            .expect("the classifier project reads");
+        let saved_model = saved
+            .scene
+            .derived()
+            .iter()
+            .find_map(|spec| {
+                spec.pixel_classifier()
+                    .and_then(|classifier| classifier.model().cloned())
+            })
+            .expect("the project keeps the classifier model");
+        assert_eq!(
+            saved_model, model,
+            "the project keeps the classifier coefficients"
+        );
+        let mut reopened = Session::new();
+        reopened.execute(Command::OpenPath(project_path));
+        until(
+            &mut reopened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the classifier project reopens",
+        );
+        assert_eq!(
+            reopened.scene().expect("the project opens").derived()[channel - 2]
+                .spec()
+                .pixel_classifier()
+                .and_then(|classifier| classifier.model()),
+            Some(&model),
+            "the reopened project binds the classifier model"
+        );
+        let output = root.join("classifier-batch");
+        let _folder = run_batch_protocol(&protocol, &image, &output, None);
+        let replay = replay_session(&image, &protocol);
+        assert_eq!(
+            replay.scene().expect("the replay holds a scene").derived()[channel - 2]
+                .spec()
+                .pixel_classifier()
+                .and_then(|classifier| classifier.model()),
+            Some(&model),
+            "the protocol replay restores the classifier model"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -931,6 +931,47 @@ impl Scene {
                         hash = mix(hash, u64::from(param.to_bits()));
                     }
                 }
+                Operation::PixelClassifier(classifier) => {
+                    hash = mix(hash, classifier.channels().len() as u64);
+                    for channel in classifier.channels() {
+                        hash = mix(hash, *channel as u64);
+                    }
+                    match classifier.sigma() {
+                        Some(sigma) => {
+                            hash = mix(hash, 1);
+                            hash = mix(hash, u64::from(sigma.to_bits()));
+                        }
+                        None => hash = mix(hash, 0),
+                    }
+                    hash = mix(hash, classifier.strokes().len() as u64);
+                    for stroke in classifier.strokes() {
+                        hash = mix(hash, u64::from(stroke.frame()));
+                        hash = mix(hash, u64::from(stroke.class().code()));
+                        hash = mix(hash, u64::from(stroke.radius().to_bits()));
+                        hash = mix(hash, stroke.points().len() as u64);
+                        for point in stroke.points() {
+                            for value in point {
+                                hash = mix(hash, u64::from(value.to_bits()));
+                            }
+                        }
+                    }
+                    match classifier.model() {
+                        Some(model) => {
+                            hash = mix(hash, 1);
+                            for values in [model.mean(), model.scale(), model.weights()] {
+                                hash = mix(hash, values.len() as u64);
+                                for value in values {
+                                    hash = mix(hash, value.to_bits());
+                                }
+                            }
+                            hash = mix(hash, model.bias().to_bits());
+                            hash = mix(hash, model.positives() as u64);
+                            hash = mix(hash, model.negatives() as u64);
+                            hash = mix(hash, u64::from(model.accuracy().to_bits()));
+                        }
+                        None => hash = mix(hash, 0),
+                    }
+                }
             }
         }
         for channel in &self.channels {

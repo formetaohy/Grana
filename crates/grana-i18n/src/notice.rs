@@ -21,6 +21,16 @@ pub enum Notice {
         measurements: usize,
         accuracy: f32,
     },
+    PixelClassifierAdded {
+        name: String,
+    },
+    PixelClassifierNeedsChannel,
+    PixelClassifierTrained {
+        features: usize,
+        foreground: usize,
+        background: usize,
+        accuracy: f32,
+    },
     BatchFolderHoldsNoNewDataset,
     BatchReaderStopped,
     BatchWorkerStopped,
@@ -410,6 +420,29 @@ impl Notice {
                 ),
                 false => format!(
                     "已用 {measurements} 个测量项训练分类器 · 留出平衡准确率 {:.0}%",
+                    f64::from(*accuracy) * 100.0
+                ),
+            },
+            Self::PixelClassifierAdded { name } => match english {
+                true => format!("added the pixel classifier {name}"),
+                false => format!("已添加像素分类器 {name}"),
+            },
+            Self::PixelClassifierNeedsChannel => match english {
+                true => "choose a scalar channel before adding a pixel classifier".to_string(),
+                false => "添加像素分类器前请选择一个标量通道".to_string(),
+            },
+            Self::PixelClassifierTrained {
+                features,
+                foreground,
+                background,
+                accuracy,
+            } => match english {
+                true => format!(
+                    "trained a pixel classifier on {features} features from {foreground} foreground and {background} background voxels · {:.0}% held-out balanced accuracy",
+                    f64::from(*accuracy) * 100.0
+                ),
+                false => format!(
+                    "已用 {features} 个特征和 {foreground} 个前景、{background} 个背景体素训练像素分类器 · 留出平衡准确率 {:.0}%",
                     f64::from(*accuracy) * 100.0
                 ),
             },

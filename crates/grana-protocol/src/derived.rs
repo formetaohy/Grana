@@ -1,13 +1,14 @@
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_scene::{
     DerivedSpec as SceneDerivedSpec, Scene, Term as SceneTerm, mask_info, mask_intensity,
-    presence_info,
+    pixel_classifier_info, presence_info,
 };
 use grana_volume::{ChannelInfo, Intensity, Spacing};
 
 use crate::stage::Staged;
 use crate::{
-    BooleanOperator, DerivedSpec, Protocol, ProtocolError, RestoreSpec as ProtocolRestoreSpec,
+    BooleanOperator, DerivedSpec, PixelClassSpec, Protocol, ProtocolError,
+    RestoreSpec as ProtocolRestoreSpec,
 };
 
 impl Protocol {
@@ -60,6 +61,9 @@ impl Protocol {
                 DerivedSpec::Boolean(boolean) => presence_info(&boolean.name, boolean.tint),
                 DerivedSpec::Plugin(plugin) => {
                     operator_info(&plugin.name, plugin.tint, plugin.intensity)
+                }
+                DerivedSpec::PixelClassifier(classifier) => {
+                    pixel_classifier_info(&classifier.name, classifier.tint)
                 }
             };
             channels.push(info.clone());
@@ -194,6 +198,74 @@ impl Protocol {
                         grana_plugin_api::Pinned::new(plugin.plugin.clone(), plugin.sha256),
                         plugin.params.clone(),
                     ),
+                    DerivedSpec::PixelClassifier(classifier) => {
+                        let channels = classifier
+                            .channels
+                            .iter()
+                            .map(|channel| operand(channel))
+                            .collect::<Result<Vec<usize>, ProtocolError>>()?;
+                        let strokes = classifier
+                            .strokes
+                            .iter()
+                            .map(|stroke| {
+                                grana_scene::PixelStroke::new(
+                                    stroke.frame,
+                                    class(stroke.class),
+                                    stroke.radius,
+                                    stroke.points.clone(),
+                                )
+                                .map_err(|fault| {
+                                    ProtocolError::Invalid(format!(
+                                        "the pixel classifier {} carries a malformed stroke: {fault}",
+                                        classifier.name
+                                    ))
+                                })
+                            })
+                            .collect::<Result<Vec<grana_scene::PixelStroke>, ProtocolError>>()?;
+                        let model = classifier
+                            .model
+                            .as_ref()
+                            .map(|model| {
+                                let features = channels.len()
+                                    * if classifier.sigma.is_some() { 2 } else { 1 };
+                                grana_scene::PixelModel::restore(
+                                    features,
+                                    grana_scene::PixelModelState {
+                                        mean: model.mean.clone(),
+                                        scale: model.scale.clone(),
+                                        weights: model.weights.clone(),
+                                        bias: model.bias,
+                                        positives: model.positives as usize,
+                                        negatives: model.negatives as usize,
+                                        accuracy: model.accuracy,
+                                    },
+                                )
+                                .map_err(|fault| {
+                                    ProtocolError::Invalid(format!(
+                                        "the pixel classifier {} carries a malformed model: {fault}",
+                                        classifier.name
+                                    ))
+                                })
+                            })
+                            .transpose()?;
+                        let spec = grana_scene::PixelClassifierSpec::new(
+                            channels,
+                            classifier.sigma,
+                            strokes,
+                            model,
+                        )
+                        .map_err(|fault| {
+                            ProtocolError::Invalid(format!(
+                                "the pixel classifier {} is malformed: {fault}",
+                                classifier.name
+                            ))
+                        })?;
+                        SceneDerivedSpec::pixel_classified(
+                            spec,
+                            classifier.name.clone(),
+                            classifier.tint,
+                        )
+                    }
                 })
             })
             .collect()
@@ -204,6 +276,14 @@ fn operator(operator: BooleanOperator) -> grana_scene::BooleanOperator {
     match operator {
         BooleanOperator::And => grana_scene::BooleanOperator::And,
         BooleanOperator::Or => grana_scene::BooleanOperator::Or,
+    }
+}
+
+fn class(class: PixelClassSpec) -> grana_scene::PixelStrokeClass {
+    match class {
+        PixelClassSpec::Foreground => grana_scene::PixelStrokeClass::Foreground,
+        PixelClassSpec::Background => grana_scene::PixelStrokeClass::Background,
+        PixelClassSpec::Erase => grana_scene::PixelStrokeClass::Erase,
     }
 }
 

@@ -27,6 +27,20 @@ pub fn apply(
             Message::Noop => {}
             Message::Copy(text) => ui.copy(&text),
             Message::Command(command) => {
+                if matches!(&command, Command::AddPixelClassifier { .. })
+                    && let Some(scene) = view.scene
+                {
+                    let radius = (3.0 * scene.dataset.voxel_size().min_element()).max(0.1);
+                    workspace.pixel = Some(crate::state::PixelBrush {
+                        channel: scene.channels.len(),
+                        class: crate::state::PixelBrushClass::Foreground,
+                        radius,
+                    });
+                    workspace.mask = None;
+                    workspace.seed = None;
+                    workspace.annotation_tool = None;
+                    workspace.annotation_pending = None;
+                }
                 let busy = view.io.loading.is_some()
                     && matches!(
                         command,
@@ -314,6 +328,7 @@ pub fn apply(
                     workspace.annotation_tool = None;
                     workspace.annotation_pending = None;
                     workspace.mask = None;
+                    workspace.pixel = None;
                 }
             }
             Message::ArmMask(set) => {
@@ -326,6 +341,7 @@ pub fn apply(
                     radius,
                     tolerance: 0.05,
                 });
+                workspace.pixel = None;
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
@@ -348,6 +364,33 @@ pub fn apply(
                     brush.tolerance = value.clamp(0.0, 1.0);
                 }
             }
+            Message::ArmPixel { channel } => {
+                let radius = view.scene.map_or(1.0, |scene| {
+                    (3.0 * scene.dataset.voxel_size().min_element()).max(0.1)
+                });
+                workspace.pixel = Some(crate::state::PixelBrush {
+                    channel,
+                    class: crate::state::PixelBrushClass::Foreground,
+                    radius,
+                });
+                workspace.mask = None;
+                workspace.seed = None;
+                workspace.annotation_tool = None;
+                workspace.annotation_pending = None;
+            }
+            Message::DisarmPixel => workspace.pixel = None,
+            Message::SetPixelClass(index) => {
+                if let Some(brush) = workspace.pixel.as_mut()
+                    && let Some(class) = crate::state::PixelBrushClass::ALL.get(index).copied()
+                {
+                    brush.class = class;
+                }
+            }
+            Message::SetPixelRadius(value) => {
+                if let Some(brush) = workspace.pixel.as_mut() {
+                    brush.radius = value.clamp(0.05, 50.0);
+                }
+            }
             Message::SetAnnotationTool(tool) => {
                 if workspace.annotation_tool != tool {
                     workspace.annotation_tool = tool;
@@ -355,6 +398,7 @@ pub fn apply(
                     if tool.is_some() {
                         workspace.seed = None;
                         workspace.mask = None;
+                        workspace.pixel = None;
                     }
                 }
             }

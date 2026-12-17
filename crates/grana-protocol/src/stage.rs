@@ -11,7 +11,7 @@ use grana_volume::Region;
 use grana_warp::Warp;
 
 use crate::step::Step;
-use crate::{ColorSpec, FilterSpec, LassoSpec, Protocol, ProtocolError, SourceSpec};
+use crate::{ColorSpec, DerivedSpec, FilterSpec, LassoSpec, Protocol, ProtocolError, SourceSpec};
 
 pub struct Staged {
     sets: Vec<ObjectSetId>,
@@ -139,6 +139,18 @@ impl Protocol {
                     "the channel registration holds still on a channel other than its reference"
                         .to_string(),
                 ));
+            }
+        }
+        for spec in &self.derived {
+            if let DerivedSpec::PixelClassifier(classifier) = spec {
+                for stroke in &classifier.strokes {
+                    if stroke.frame >= scene.frame_count() {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the pixel classifier {} annotates frame {}, which the dataset does not hold",
+                            classifier.name, stroke.frame
+                        )));
+                    }
+                }
             }
         }
         for spec in &self.sets {

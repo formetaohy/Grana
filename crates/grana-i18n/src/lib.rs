@@ -18,6 +18,7 @@ pub mod measure;
 pub mod notice;
 pub mod object;
 pub mod panel;
+pub mod pixel;
 pub mod plate;
 pub mod relation;
 pub mod report;

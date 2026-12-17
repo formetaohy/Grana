@@ -449,6 +449,11 @@ pub(super) fn display<'a>(
             }
             grana_scene::Operation::Mask { .. } => {}
             grana_scene::Operation::Bleach => {}
+            grana_scene::Operation::PixelClassifier(classifier) => {
+                children.extend(super::classifier::pixel_classifier_fields(
+                    ctx, state, index, classifier, width,
+                ));
+            }
             grana_scene::Operation::Plugin(plugin) => {
                 children.push(view::weak(
                     ctx,
@@ -623,6 +628,19 @@ pub(super) fn display<'a>(
                             .named("display.boolean")
                             .press(Message::Noop),
                         ]),
+                    grana_ui::row()
+                        .gap(group_gap)
+                        .align(Align::Center)
+                        .children([view::button_with(
+                            ctx,
+                            grana_i18n::pixel::operator(language),
+                            Role::SurfaceHigh,
+                            Length::Fixed(width),
+                        )
+                        .named("display.classifier")
+                        .press(Message::Command(
+                            Command::AddPixelClassifier { source: index },
+                        ))]),
                 ]),
             );
             let ratio_edit = matches!(

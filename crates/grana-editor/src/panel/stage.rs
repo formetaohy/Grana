@@ -69,6 +69,7 @@ pub(super) fn view<'a>(
     elements.extend(recording_chip(ctx, layout, state));
     elements.extend(viewer_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
+    elements.extend(pixel_bar(ctx, state, layout));
     elements
 }
 
@@ -249,6 +250,141 @@ fn mask_bar<'a>(
     );
     let width = 264.0;
     let height = 152.0;
+    let safe = layout.safe.shrink(STAGE_INSET);
+    let rect = Rect::from_min_size(
+        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
+        Vec2::new(width, height),
+    );
+    let surface = ctx
+        .theme()
+        .surface(Role::Menu, State::Rest)
+        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
+    vec![
+        grana_ui::column()
+            .padding(Edges::all(12.0))
+            .gap(8.0)
+            .background(surface)
+            .children(rows)
+            .at(rect)
+            .layer(Layer::Popup),
+    ]
+}
+
+fn pixel_bar<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    layout: &Layout,
+) -> Vec<Element<'a, Message>> {
+    let Some(brush) = state.workspace.pixel else {
+        return Vec::new();
+    };
+    let Some(classifier) = state
+        .scene
+        .derived()
+        .get(
+            brush
+                .channel
+                .checked_sub(state.scene.base_channels())
+                .unwrap_or(usize::MAX),
+        )
+        .and_then(|entry| entry.spec().operation().pixel_classifier())
+    else {
+        return Vec::new();
+    };
+    let language = ctx.language();
+    let name = state
+        .scene
+        .dataset
+        .channels()
+        .get(brush.channel)
+        .map_or("", |info| info.name());
+    let names = crate::state::PixelBrushClass::ALL.map(|class| class.name(language));
+    let tools = crate::view::segmented_fill(
+        ctx,
+        "pixel.class",
+        &names,
+        brush.class.index(),
+        Message::SetPixelClass,
+    );
+    let title = crate::view::card_title(
+        ctx,
+        Icon::Pencil,
+        grana_i18n::pixel::annotations(language),
+        Some(name),
+    );
+    let radius = crate::view::slider_event(
+        ctx,
+        "pixel.radius",
+        Some(grana_i18n::annotation::radius(language)),
+        brush.radius,
+        0.1..=20.0,
+        &grana_figure::value(
+            brush.radius,
+            grana_measure::Unit::length(state.scene.space()),
+            2,
+        ),
+        Message::SetPixelRadius,
+    );
+    let detail = match classifier.model() {
+        Some(model) => grana_i18n::pixel::fit(
+            language,
+            classifier.feature_count(),
+            model.positives(),
+            model.negatives(),
+            model.accuracy() * 100.0,
+        ),
+        None => grana_i18n::pixel::untrained(language).to_string(),
+    };
+    let detail = format!(
+        "{} · {}",
+        detail,
+        grana_i18n::pixel::strokes(language, classifier.strokes().len())
+    );
+    let inner = ctx.theme().metrics.corner_xs();
+    let gap = ctx.theme().metrics.group_gap();
+    let mut button = |position: usize, label: &str, role: Role, message: Message| {
+        crate::view::button_shaped(
+            ctx,
+            label,
+            role,
+            Length::Fill,
+            Corners::group_horizontal(position, 3, Corners::CAPSULE, inner, false),
+        )
+        .press(message)
+    };
+    let actions = grana_ui::row().gap(gap).children([
+        button(
+            0,
+            grana_i18n::pixel::clear_strokes(language),
+            Role::SurfaceHigh,
+            Message::Command(grana_session::Command::ClearPixelStrokes {
+                channel: brush.channel,
+            }),
+        ),
+        button(
+            1,
+            grana_i18n::pixel::train(language),
+            Role::Filled,
+            Message::Command(grana_session::Command::TrainPixelClassifier {
+                channel: brush.channel,
+            }),
+        ),
+        button(
+            2,
+            grana_i18n::common::done(language),
+            Role::SurfaceHigh,
+            Message::DisarmPixel,
+        ),
+    ]);
+    let rows = vec![
+        title,
+        tools,
+        radius,
+        crate::view::caption(ctx, &detail),
+        actions,
+    ];
+    let width = 264.0;
+    let height = 190.0;
     let safe = layout.safe.shrink(STAGE_INSET);
     let rect = Rect::from_min_size(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),

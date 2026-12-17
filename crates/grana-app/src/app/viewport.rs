@@ -40,10 +40,10 @@ impl App {
             let Some(surface) = surface.as_mut() else {
                 return;
             };
-            let tool = workspace
-                .annotation_tool
-                .filter(|_| workspace.seed.is_none() && workspace.mask.is_none());
-            let paint = workspace.mask.is_some();
+            let tool = workspace.annotation_tool.filter(|_| {
+                workspace.seed.is_none() && workspace.mask.is_none() && workspace.pixel.is_none()
+            });
+            let paint = workspace.mask.is_some() || workspace.pixel.is_some();
             let blocked = surface.ui.pointer_over_chrome()
                 || surface.ui.pointer_over_widget()
                 || surface.ui.pointer_captured();
@@ -63,6 +63,7 @@ impl App {
                         || tool.is_some()
                         || workspace.seed.is_some()
                         || workspace.mask.is_some()
+                        || workspace.pixel.is_some()
                         || !panes.gallery()
                         || pane.camera().slice().is_none()
                     {
@@ -83,9 +84,12 @@ impl App {
                 if !pane.stage().laid_out() {
                     continue;
                 }
-                let hovered = (!blocked && tool.is_none() && workspace.seed.is_none())
-                    .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
-                    .flatten();
+                let hovered = (!blocked
+                    && tool.is_none()
+                    && workspace.seed.is_none()
+                    && workspace.pixel.is_none())
+                .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
+                .flatten();
                 let grabbed = hovered.is_some() && pressed;
                 let crosshair = crosshairs.get(index).copied().unwrap_or(0);
                 let (stage, camera) = pane.interact();
@@ -187,7 +191,11 @@ impl App {
                 self.workspace.annotation_drag = None;
             }
             if let Some(drag) = interaction.paint {
-                self.paint_mask(pane, drag);
+                if self.workspace.pixel.is_some() {
+                    self.paint_pixel(pane, drag);
+                } else {
+                    self.paint_mask(pane, drag);
+                }
             }
             if let Some(point) = interaction.pick {
                 match self.workspace.seed {
@@ -434,6 +442,42 @@ impl App {
             points,
         }]);
         self.retarget_mask();
+    }
+
+    pub(super) fn paint_pixel(&mut self, pane: usize, drag: PaintDrag) {
+        let Some(brush) = self.workspace.pixel else {
+            return;
+        };
+        let Some(point) = self.annotation_point(pane, drag.position) else {
+            self.mask_path.clear();
+            return;
+        };
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let voxel = scene.dataset.voxel_size().min_element();
+        let moved = self
+            .mask_path
+            .last()
+            .is_some_and(|last| (Vec3::from(point) - Vec3::from(*last)).length() > 0.5 * voxel);
+        if moved || self.mask_path.is_empty() {
+            self.mask_path.push(point);
+        }
+        if !drag.finished {
+            return;
+        }
+        let points = std::mem::take(&mut self.mask_path);
+        if points.is_empty() {
+            return;
+        }
+        let time = scene.time();
+        self.apply(vec![Command::PaintPixelStroke {
+            channel: brush.channel,
+            frame: time,
+            class: brush.class.stroke(),
+            radius: brush.radius,
+            points,
+        }]);
     }
 
     pub(super) fn mask_anchor(

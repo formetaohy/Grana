@@ -132,6 +132,30 @@ pub enum Command {
         pinned: grana_plugin_api::Pinned,
         params: Vec<f32>,
     },
+    AddPixelClassifier {
+        source: usize,
+    },
+    PaintPixelStroke {
+        channel: usize,
+        frame: u32,
+        class: grana_scene::PixelStrokeClass,
+        radius: f32,
+        points: Vec<[f32; 3]>,
+    },
+    ClearPixelStrokes {
+        channel: usize,
+    },
+    SetPixelClassifierChannels {
+        channel: usize,
+        channels: Vec<usize>,
+    },
+    SetPixelClassifierSigma {
+        channel: usize,
+        sigma: Option<f32>,
+    },
+    TrainPixelClassifier {
+        channel: usize,
+    },
     ApplyPluginTransform {
         set: ObjectSetId,
         pinned: grana_plugin_api::Pinned,
@@ -790,6 +814,14 @@ impl Command {
             Self::AddBooleanChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBleachChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddPluginChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddPixelClassifier { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::PaintPixelStroke { channel, .. }
+            | Self::ClearPixelStrokes { channel }
+            | Self::SetPixelClassifierChannels { channel, .. }
+            | Self::SetPixelClassifierSigma { channel, .. }
+            | Self::TrainPixelClassifier { channel } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
             Self::ApplyPluginTransform { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::PluginTransform, set.raw()))
             }

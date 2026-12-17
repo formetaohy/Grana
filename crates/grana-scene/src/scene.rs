@@ -327,6 +327,25 @@ impl Scene {
                     name: spec.name().to_string(),
                 });
             }
+            if spec
+                .operation()
+                .operands()
+                .into_iter()
+                .any(|operand| operand >= channel)
+            {
+                return Err(grana_i18n::Fault::DerivedReadsForward {
+                    name: spec.name().to_string(),
+                });
+            }
+            if let Some(classifier) = spec.pixel_classifier() {
+                for stroke in classifier.strokes() {
+                    if stroke.frame() >= self.frame_count() {
+                        return Err(grana_i18n::Fault::PixelStrokeFrame {
+                            frame: stroke.frame(),
+                        });
+                    }
+                }
+            }
             if let Some(denominator) = spec.ratio_denominator() {
                 if denominator >= channel {
                     return Err(grana_i18n::Fault::RatioReadsForward {
@@ -400,6 +419,23 @@ impl Scene {
         }
         if spec.source() >= self.channels.len() {
             return Err(grana_i18n::Fault::DerivedReadsDataset);
+        }
+        if spec
+            .operation()
+            .operands()
+            .into_iter()
+            .any(|operand| operand >= self.channels.len())
+        {
+            return Err(grana_i18n::Fault::DerivedReadsDataset);
+        }
+        if let Some(classifier) = spec.pixel_classifier() {
+            for stroke in classifier.strokes() {
+                if stroke.frame() >= self.frame_count() {
+                    return Err(grana_i18n::Fault::PixelStrokeFrame {
+                        frame: stroke.frame(),
+                    });
+                }
+            }
         }
         if let Some(denominator) = spec.ratio_denominator() {
             if denominator >= self.channels.len() {
@@ -560,6 +596,32 @@ impl Scene {
         ));
         self.replace_operation(channel, operation, None, |operation| {
             operation.plugin().is_some()
+        })
+    }
+
+    pub fn set_pixel_classifier(
+        &mut self,
+        channel: usize,
+        classifier: crate::derived::PixelClassifierSpec,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels
+            || channel >= self.channels.len()
+            || classifier
+                .channels()
+                .iter()
+                .any(|feature| *feature >= channel)
+        {
+            return Err(grana_i18n::Fault::DerivedReadsForward {
+                name: self
+                    .dataset
+                    .channels()
+                    .get(channel)
+                    .map_or_else(String::new, |info| info.name().to_string()),
+            });
+        }
+        let operation = Operation::PixelClassifier(classifier);
+        self.replace_operation(channel, operation, None, |operation| {
+            operation.pixel_classifier().is_some()
         })
     }
 
@@ -1728,6 +1790,13 @@ impl Scene {
             .any(|entry| entry.spec().smooth().is_some() || entry.spec().background().is_some())
         {
             blocked.push(grana_i18n::Fault::RescaleScalarLength);
+        }
+        if self
+            .derived
+            .iter()
+            .any(|entry| entry.spec().pixel_classifier().is_some())
+        {
+            blocked.push(grana_i18n::Fault::RescaleClassifier);
         }
         if self.mask_radius > 0.0 {
             blocked.push(grana_i18n::Fault::RescaleMaskRadius);

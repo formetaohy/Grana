@@ -226,6 +226,69 @@ impl Decode for DerivedSpec {
                     params,
                 ))
             }
+            9 => {
+                let count = reader.count(4)?;
+                let mut channels = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    channels.push(reader.u32()? as usize);
+                }
+                if channels.first() != Some(&source) {
+                    return Err(FAULT_VALUE);
+                }
+                let sigma = Option::<f32>::decode(reader)?;
+                let count = reader.count(13)?;
+                let mut strokes = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    let frame = reader.u32()?;
+                    let class =
+                        grana_scene::PixelStrokeClass::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
+                    let radius = finite(reader.f32()?)?;
+                    let count = reader.count(12)?;
+                    let mut points = Vec::with_capacity(reserve(count));
+                    for _ in 0..count {
+                        points.push([
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                        ]);
+                    }
+                    strokes.push(
+                        grana_scene::PixelStroke::new(frame, class, radius, points)
+                            .map_err(|_| FAULT_VALUE)?,
+                    );
+                }
+                let model = if reader.bool()? {
+                    let mean = Vec::<f64>::decode(reader)?;
+                    let scale = Vec::<f64>::decode(reader)?;
+                    let weights = Vec::<f64>::decode(reader)?;
+                    let bias = reader.f64()?;
+                    let positives = reader.u32()? as usize;
+                    let negatives = reader.u32()? as usize;
+                    let accuracy = reader.f32()?;
+                    let features = channels.len() * if sigma.is_some() { 2 } else { 1 };
+                    Some(
+                        grana_scene::PixelModel::restore(
+                            features,
+                            grana_scene::PixelModelState {
+                                mean,
+                                scale,
+                                weights,
+                                bias,
+                                positives,
+                                negatives,
+                                accuracy,
+                            },
+                        )
+                        .map_err(|_| FAULT_VALUE)?,
+                    )
+                } else {
+                    None
+                };
+                Operation::PixelClassifier(
+                    grana_scene::PixelClassifierSpec::new(channels, sigma, strokes, model)
+                        .map_err(|_| FAULT_VALUE)?,
+                )
+            }
             _ => return Err(FAULT_TAG),
         };
         Ok(Self::new(

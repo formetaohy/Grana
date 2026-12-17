@@ -1,3 +1,4 @@
+mod classifier;
 mod operator;
 
 use std::collections::HashMap;
@@ -196,6 +197,28 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                 plugin.pinned().digest().bytes().hash(&mut hasher);
                 for param in plugin.params() {
                     param.to_bits().hash(&mut hasher);
+                }
+            }
+            Operation::PixelClassifier(classifier) => {
+                for channel in classifier.channels() {
+                    channel.hash(&mut hasher);
+                }
+                classifier.sigma().map(f32::to_bits).hash(&mut hasher);
+                match classifier.model() {
+                    Some(model) => {
+                        true.hash(&mut hasher);
+                        for value in model.mean() {
+                            value.to_bits().hash(&mut hasher);
+                        }
+                        for value in model.scale() {
+                            value.to_bits().hash(&mut hasher);
+                        }
+                        for value in model.weights() {
+                            value.to_bits().hash(&mut hasher);
+                        }
+                        model.bias().to_bits().hash(&mut hasher);
+                    }
+                    None => false.hash(&mut hasher),
                 }
             }
         }
@@ -854,7 +877,8 @@ impl Channels {
                     | Operation::Background(_)
                     | Operation::Ratio(_)
                     | Operation::Linear(_)
-                    | Operation::Boolean(_) => Kind::Operator,
+                    | Operation::Boolean(_)
+                    | Operation::PixelClassifier(_) => Kind::Operator,
                     Operation::Plugin(plugin) => Kind::Plugin {
                         pinned: plugin.pinned().clone(),
                         params: Arc::from(plugin.params()),

@@ -1,0 +1,26 @@
+use crate::labels;
+use crate::messages;
+
+labels! {
+    classifier => "Pixel Classifier" / "像素分类器";
+    annotate => "Annotate" / "标注";
+    annotations => "Pixel Annotations" / "像素标注";
+    foreground => "Foreground" / "前景";
+    background => "Background" / "背景";
+    erase => "Erase" / "橡皮擦";
+    features => "Features" / "特征";
+    smoothing => "Smoothing" / "平滑";
+    smoothing_off => "Off" / "关闭";
+    untrained => "not trained" / "未训练";
+    train => "Train" / "训练";
+    retrain => "Retrain" / "重新训练";
+    clear_strokes => "Clear Strokes" / "清除笔画";
+    operator => "Pixel Classifier" / "像素分类器";
+    invalid => "This channel cannot be annotated" / "此通道无法标注";
+}
+
+messages! {
+    fit(features: usize, foreground: usize, background: usize, percent: f32) => "{features}F · +{foreground}/−{background} · {percent:.0}%" / "{features} 特征 · +{foreground}/−{background} · {percent:.0}%";
+    smoothing_value(sigma: f32, unit: &str) => "σ {sigma:.2} {unit}" / "σ {sigma:.2} {unit}";
+    strokes(count: usize) => "{count} strokes" / "{count} 笔画";
+}

@@ -88,6 +88,12 @@ pub enum Message {
     SetMaskTool(usize),
     SetMaskRadius(f32),
     SetMaskTolerance(f32),
+    ArmPixel {
+        channel: usize,
+    },
+    DisarmPixel,
+    SetPixelClass(usize),
+    SetPixelRadius(f32),
     SetAnnotationTool(Option<AnnotationTool>),
     SetRelation {
         source: ObjectSetId,

@@ -227,6 +227,351 @@ impl RestoreSpec {
     }
 }
 
+pub const PIXEL_STROKE_LIMIT: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelStrokeClass {
+    Foreground,
+    Background,
+    Erase,
+}
+
+impl PixelStrokeClass {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Foreground => 0,
+            Self::Background => 1,
+            Self::Erase => 2,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Foreground),
+            1 => Some(Self::Background),
+            2 => Some(Self::Erase),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelStroke {
+    frame: u32,
+    class: PixelStrokeClass,
+    radius: f32,
+    points: Vec<[f32; 3]>,
+}
+
+impl PixelStroke {
+    pub fn new(
+        frame: u32,
+        class: PixelStrokeClass,
+        radius: f32,
+        points: Vec<[f32; 3]>,
+    ) -> Result<Self, grana_i18n::Fault> {
+        if !(radius.is_finite() && radius > 0.0) {
+            return Err(grana_i18n::Fault::BrushRadius);
+        }
+        if points.is_empty() {
+            return Err(grana_i18n::Fault::BrushPoints);
+        }
+        if points.len() > PIXEL_STROKE_LIMIT {
+            return Err(grana_i18n::Fault::PixelStrokeLimit {
+                limit: PIXEL_STROKE_LIMIT,
+                points: points.len(),
+            });
+        }
+        if points.iter().flatten().any(|value| !value.is_finite()) {
+            return Err(grana_i18n::Fault::PixelStrokeFinite);
+        }
+        Ok(Self {
+            frame,
+            class,
+            radius,
+            points,
+        })
+    }
+
+    pub fn frame(&self) -> u32 {
+        self.frame
+    }
+
+    pub fn class(&self) -> PixelStrokeClass {
+        self.class
+    }
+
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    pub fn points(&self) -> &[[f32; 3]] {
+        &self.points
+    }
+
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let radius = self.radius * stretch.scalar().unwrap_or(1.0);
+        Self {
+            frame: self.frame,
+            class: self.class,
+            radius,
+            points: self
+                .points
+                .iter()
+                .map(|point| stretch.dot(*point))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelModelState {
+    pub mean: Vec<f64>,
+    pub scale: Vec<f64>,
+    pub weights: Vec<f64>,
+    pub bias: f64,
+    pub positives: usize,
+    pub negatives: usize,
+    pub accuracy: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelModel {
+    mean: Vec<f64>,
+    scale: Vec<f64>,
+    weights: Vec<f64>,
+    bias: f64,
+    positives: usize,
+    negatives: usize,
+    accuracy: f32,
+}
+
+impl PixelModel {
+    pub fn restore(features: usize, state: PixelModelState) -> Result<Self, grana_i18n::Fault> {
+        let PixelModelState {
+            mean,
+            scale,
+            weights,
+            bias,
+            positives,
+            negatives,
+            accuracy,
+        } = state;
+        if features == 0
+            || mean.len() != features
+            || scale.len() != features
+            || weights.len() != features
+        {
+            return Err(grana_i18n::Fault::PixelWeights);
+        }
+        if !mean
+            .iter()
+            .chain(&scale)
+            .chain(&weights)
+            .chain([&bias])
+            .all(|value| value.is_finite())
+        {
+            return Err(grana_i18n::Fault::PixelFinite);
+        }
+        if scale.iter().any(|value| *value <= 0.0) {
+            return Err(grana_i18n::Fault::PixelPositiveScale);
+        }
+        if !accuracy.is_finite() {
+            return Err(grana_i18n::Fault::PixelAccuracy);
+        }
+        Ok(Self {
+            mean,
+            scale,
+            weights,
+            bias,
+            positives,
+            negatives,
+            accuracy,
+        })
+    }
+
+    pub fn fit(
+        features: usize,
+        samples: &[Vec<f64>],
+        labels: &[bool],
+    ) -> Result<Self, grana_i18n::Fault> {
+        let positives = labels.iter().filter(|label| **label).count();
+        let negatives = labels.len() - positives;
+        let model = grana_measure::train_logistic(samples, labels).ok_or(
+            grana_i18n::Fault::PixelSamples {
+                minimum: 2,
+                positives,
+                negatives,
+            },
+        )?;
+        Self::restore(
+            features,
+            PixelModelState {
+                mean: model.mean,
+                scale: model.scale,
+                weights: model.weights,
+                bias: model.bias,
+                positives,
+                negatives,
+                accuracy: model.accuracy,
+            },
+        )
+    }
+
+    pub fn mean(&self) -> &[f64] {
+        &self.mean
+    }
+
+    pub fn scale(&self) -> &[f64] {
+        &self.scale
+    }
+
+    pub fn weights(&self) -> &[f64] {
+        &self.weights
+    }
+
+    pub fn bias(&self) -> f64 {
+        self.bias
+    }
+
+    pub fn positives(&self) -> usize {
+        self.positives
+    }
+
+    pub fn negatives(&self) -> usize {
+        self.negatives
+    }
+
+    pub fn accuracy(&self) -> f32 {
+        self.accuracy
+    }
+
+    pub fn probability(&self, values: &[f32]) -> Option<f32> {
+        if values.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        let logit = self.weights.iter().zip(values).enumerate().fold(
+            self.bias,
+            |total, (slot, (weight, value))| {
+                total + weight * (f64::from(*value) - self.mean[slot]) / self.scale[slot]
+            },
+        );
+        Some(grana_measure::sigmoid(logit) as f32)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelClassifierSpec {
+    channels: Vec<usize>,
+    sigma: Option<f32>,
+    strokes: Vec<PixelStroke>,
+    model: Option<PixelModel>,
+}
+
+impl PixelClassifierSpec {
+    pub fn new(
+        channels: Vec<usize>,
+        sigma: Option<f32>,
+        strokes: Vec<PixelStroke>,
+        model: Option<PixelModel>,
+    ) -> Result<Self, grana_i18n::Fault> {
+        if channels.is_empty() {
+            return Err(grana_i18n::Fault::PixelFeatures);
+        }
+        for (index, channel) in channels.iter().enumerate() {
+            if channels[..index].contains(channel) {
+                return Err(grana_i18n::Fault::PixelFeatureRepeat);
+            }
+        }
+        if let Some(sigma) = sigma
+            && !(sigma.is_finite() && sigma > 0.0)
+        {
+            return Err(grana_i18n::Fault::PixelSmoothSigma);
+        }
+        let spec = Self {
+            channels,
+            sigma,
+            strokes,
+            model,
+        };
+        if let Some(model) = &spec.model
+            && model.weights.len() != spec.feature_count()
+        {
+            return Err(grana_i18n::Fault::PixelWeights);
+        }
+        Ok(spec)
+    }
+
+    pub fn channels(&self) -> &[usize] {
+        &self.channels
+    }
+
+    pub fn sigma(&self) -> Option<f32> {
+        self.sigma
+    }
+
+    pub fn strokes(&self) -> &[PixelStroke] {
+        &self.strokes
+    }
+
+    pub fn model(&self) -> Option<&PixelModel> {
+        self.model.as_ref()
+    }
+
+    pub fn feature_count(&self) -> usize {
+        self.channels.len() * if self.sigma.is_some() { 2 } else { 1 }
+    }
+
+    pub fn features(&self) -> impl Iterator<Item = (usize, Option<f32>)> + '_ {
+        self.channels.iter().flat_map(move |channel| {
+            [
+                Some((*channel, None)),
+                self.sigma.map(|sigma| (*channel, Some(sigma))),
+            ]
+            .into_iter()
+            .flatten()
+        })
+    }
+
+    pub fn with_strokes(&self, strokes: Vec<PixelStroke>) -> Result<Self, grana_i18n::Fault> {
+        Self::new(
+            self.channels.clone(),
+            self.sigma,
+            strokes,
+            self.model.clone(),
+        )
+    }
+
+    pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_i18n::Fault> {
+        Self::new(channels, self.sigma, self.strokes.clone(), None)
+    }
+
+    pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_i18n::Fault> {
+        Self::new(self.channels.clone(), sigma, self.strokes.clone(), None)
+    }
+
+    pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_i18n::Fault> {
+        Self::new(
+            self.channels.clone(),
+            self.sigma,
+            self.strokes.clone(),
+            model,
+        )
+    }
+
+    fn scaled(&self, stretch: Stretch) -> Self {
+        let length = stretch.scalar().unwrap_or(1.0);
+        let sigma = self.sigma.map(|sigma| sigma * length);
+        let strokes = self
+            .strokes
+            .iter()
+            .map(|stroke| stroke.scaled(stretch))
+            .collect();
+        Self::new(self.channels.clone(), sigma, strokes, self.model.clone())
+            .expect("a scaled pixel classifier keeps its features")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operation {
     Mask { set: ObjectSetId },
@@ -238,6 +583,7 @@ pub enum Operation {
     Linear(LinearSpec),
     Boolean(BooleanSpec),
     Plugin(PluginSpec),
+    PixelClassifier(PixelClassifierSpec),
 }
 
 impl Operation {
@@ -251,7 +597,8 @@ impl Operation {
             | Self::Bleach
             | Self::Linear(_)
             | Self::Boolean(_)
-            | Self::Plugin(_) => None,
+            | Self::Plugin(_)
+            | Self::PixelClassifier(_) => None,
         }
     }
 
@@ -265,7 +612,8 @@ impl Operation {
             | Self::Bleach
             | Self::Linear(_)
             | Self::Boolean(_)
-            | Self::Plugin(_) => None,
+            | Self::Plugin(_)
+            | Self::PixelClassifier(_) => None,
         }
     }
 
@@ -311,11 +659,19 @@ impl Operation {
         }
     }
 
+    pub fn pixel_classifier(&self) -> Option<&PixelClassifierSpec> {
+        match self {
+            Self::PixelClassifier(spec) => Some(spec),
+            _ => None,
+        }
+    }
+
     pub fn operands(&self) -> Vec<usize> {
         match self {
             Self::Ratio(spec) => vec![spec.denominator()],
             Self::Linear(spec) => spec.terms().iter().map(|term| term.channel()).collect(),
             Self::Boolean(spec) => spec.channels().to_vec(),
+            Self::PixelClassifier(spec) => spec.channels().to_vec(),
             Self::Mask { .. }
             | Self::Restore(_)
             | Self::Smooth(_)
@@ -334,6 +690,7 @@ impl Operation {
         match self {
             Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
             Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
+            Self::PixelClassifier(spec) => Self::PixelClassifier(spec.scaled(stretch)),
             Self::Mask { .. }
             | Self::Restore(_)
             | Self::Ratio(_)
@@ -353,7 +710,8 @@ impl Operation {
             | Self::Bleach
             | Self::Linear(_)
             | Self::Boolean(_)
-            | Self::Plugin(_) => Some(0.0),
+            | Self::Plugin(_)
+            | Self::PixelClassifier(_) => Some(0.0),
             Self::Restore(_) => None,
         }
     }
@@ -543,6 +901,21 @@ impl DerivedSpec {
         )
     }
 
+    pub fn pixel_classified(
+        spec: PixelClassifierSpec,
+        name: impl Into<String>,
+        tint: [f32; 3],
+    ) -> Self {
+        let source = spec.channels()[0];
+        Self::new(
+            source,
+            name,
+            tint,
+            Intensity::new(0.0, 1.0),
+            Operation::PixelClassifier(spec),
+        )
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -576,6 +949,7 @@ impl DerivedSpec {
                 .first()
                 .copied()
                 .expect("a boolean combination carries the channels it combines"),
+            Operation::PixelClassifier(spec) => spec.channels()[0],
             _ => self.source,
         };
         Self::new(source, self.name.clone(), self.tint, intensity, operation)
@@ -603,6 +977,22 @@ impl DerivedSpec {
                     .map(|channel| rebased(*channel, removed))
                     .collect::<Option<Vec<usize>>>()?,
             )),
+            Operation::PixelClassifier(spec) => {
+                let channels = spec
+                    .channels()
+                    .iter()
+                    .map(|channel| rebased(*channel, removed))
+                    .collect::<Option<Vec<usize>>>()?;
+                Operation::PixelClassifier(
+                    PixelClassifierSpec::new(
+                        channels,
+                        spec.sigma(),
+                        spec.strokes().to_vec(),
+                        spec.model().cloned(),
+                    )
+                    .expect("a rebased pixel classifier keeps its features"),
+                )
+            }
             Operation::Mask { .. }
             | Operation::Restore(_)
             | Operation::Smooth(_)
@@ -610,11 +1000,15 @@ impl DerivedSpec {
             | Operation::Bleach
             | Operation::Plugin(_) => self.operation.clone(),
         };
+        let source = match &operation {
+            Operation::PixelClassifier(spec) => spec.channels()[0],
+            _ => rebased(self.source, removed)?,
+        };
         Some(Self {
             name: self.name.clone(),
             tint: self.tint,
             intensity: self.intensity,
-            source: rebased(self.source, removed)?,
+            source,
             operation,
         })
     }
@@ -633,6 +1027,10 @@ impl DerivedSpec {
 
     pub fn background(&self) -> Option<f32> {
         self.operation.background()
+    }
+
+    pub fn pixel_classifier(&self) -> Option<&PixelClassifierSpec> {
+        self.operation.pixel_classifier()
     }
 
     pub fn scaled(&self, stretch: Stretch) -> Self {
@@ -686,6 +1084,7 @@ impl DerivedSpec {
                 VoxelFormat::F32,
             )
             .with_no_data(NoData::F32(f32::NAN)),
+            Operation::PixelClassifier(_) => pixel_classifier_info(&self.name, self.tint),
         }
     }
 }
@@ -814,6 +1213,16 @@ pub fn presence_info(name: &str, tint: [f32; 3]) -> ChannelInfo {
         Statistics::declared(presence_intensity(), VoxelSemantics::Presence),
         VoxelFormat::F32,
     )
+}
+
+pub fn pixel_classifier_info(name: &str, tint: [f32; 3]) -> ChannelInfo {
+    ChannelInfo::new(
+        name.to_string(),
+        tint,
+        Statistics::declared(Intensity::new(0.0, 1.0), VoxelSemantics::Scalar),
+        VoxelFormat::F32,
+    )
+    .with_no_data(NoData::F32(f32::NAN))
 }
 
 pub fn mask_intensity(source: &ChannelInfo) -> Intensity {

@@ -8,6 +8,7 @@ impl App {
     pub(super) fn apply(&mut self, commands: Vec<Command>) -> bool {
         if commands.is_empty() {
             self.validate_mask();
+            self.validate_pixel();
             return false;
         }
         let view = self.view_state();
@@ -27,6 +28,7 @@ impl App {
             }
         }
         self.validate_mask();
+        self.validate_pixel();
         false
     }
 
@@ -136,6 +138,23 @@ impl App {
             .is_some_and(|scene| scene.objects.get(brush.set).is_some());
         if !held {
             self.workspace.mask = None;
+            self.mask_path.clear();
+        }
+    }
+
+    pub(super) fn validate_pixel(&mut self) {
+        let Some(brush) = self.workspace.pixel else {
+            return;
+        };
+        let held = self.session.scene().is_some_and(|scene| {
+            brush.channel >= scene.base_channels()
+                && scene
+                    .derived()
+                    .get(brush.channel - scene.base_channels())
+                    .is_some_and(|entry| entry.spec().operation().pixel_classifier().is_some())
+        });
+        if !held {
+            self.workspace.pixel = None;
             self.mask_path.clear();
         }
     }

@@ -14,6 +14,7 @@ use crate::state::View;
 use crate::view;
 
 mod channel;
+mod classifier;
 mod display;
 mod render;
 mod scene;

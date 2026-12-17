@@ -903,11 +903,22 @@ impl Session {
 
     fn install_channel(&mut self, pending: PendingChannel, outcome: ChannelOutcome) -> bool {
         let (pending, intensity) = match (pending, outcome) {
+            (
+                PendingChannel::TrainPixelClassifier {
+                    channel,
+                    name,
+                    spec,
+                    ..
+                },
+                ChannelOutcome::Model(model),
+            ) => {
+                return self.install_pixel_model(channel, name, &spec, model);
+            }
             (PendingChannel::AddUnmix { rows, .. }, ChannelOutcome::Intensities(intensities)) => {
                 return self.install_unmixed(rows, intensities);
             }
             (pending, ChannelOutcome::Intensity(intensity)) => (pending, intensity),
-            (_, ChannelOutcome::Intensities(_)) => {
+            (_, ChannelOutcome::Intensities(_)) | (_, ChannelOutcome::Model(_)) => {
                 unreachable!("a calibration answers in the shape its pending channel requested")
             }
         };
@@ -1131,6 +1142,9 @@ impl Session {
             }
             PendingChannel::AddUnmix { .. } => {
                 unreachable!("an unmixing installs its rows before this match")
+            }
+            PendingChannel::TrainPixelClassifier { .. } => {
+                unreachable!("a pixel classifier installs its model before this match")
             }
         }
         true

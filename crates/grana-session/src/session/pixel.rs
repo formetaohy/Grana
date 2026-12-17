@@ -1,0 +1,311 @@
+use std::sync::Arc;
+
+use crate::task::Task;
+use grana_i18n::Fault;
+use grana_i18n::notice::Notice;
+use grana_i18n::what::What;
+use grana_scene::{
+    DerivedSpec, Drifts, Operation, PixelClassifierSpec, PixelModel, PixelStroke, PixelStrokeClass,
+};
+
+use super::derived::{PendingChannel, calibrate};
+use super::*;
+
+impl Session {
+    pub(super) fn add_pixel_classifier(&mut self, source: usize) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let installed = {
+            let Some(scene) = self.document.scene.as_mut() else {
+                return;
+            };
+            let channels = scene.dataset.channels();
+            let scalar = |channel: usize| {
+                channels
+                    .get(channel)
+                    .is_some_and(|info| !info.indexed() && info.intensity().span() > 0.0)
+            };
+            let mut features = (0..scene.channels.len())
+                .filter(|channel| {
+                    scene.channels[*channel].enabled
+                        && *channel < channels.len()
+                        && scalar(*channel)
+                })
+                .collect::<Vec<_>>();
+            if source < channels.len() && scalar(source) && !features.contains(&source) {
+                features.push(source);
+                features.sort_unstable();
+            }
+            if features.is_empty() {
+                None
+            } else {
+                let primary = if features.contains(&source) {
+                    source
+                } else {
+                    features[0]
+                };
+                let base = channels[primary].name().to_string();
+                let tint = channels[primary].tint();
+                let name = scene.unique_channel_name(&format!("{base} classifier"));
+                let spec = PixelClassifierSpec::new(features, None, Vec::new(), None)
+                    .expect("a pixel classifier reads at least one scalar channel");
+                match scene.add_derived(DerivedSpec::pixel_classified(spec, name.clone(), tint)) {
+                    Ok(channel) => {
+                        scene.select_channel(channel);
+                        Some(name)
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::context(
+                            What::Applying,
+                            name,
+                            Notice::fault(detail),
+                        )));
+                        None
+                    }
+                }
+            }
+        };
+        match installed {
+            Some(name) => {
+                self.relayout_channels();
+                self.notices
+                    .say(Message::info(Notice::PixelClassifierAdded { name }));
+            }
+            None => self
+                .notices
+                .say(Message::error(Notice::PixelClassifierNeedsChannel)),
+        }
+    }
+
+    pub(super) fn paint_pixel_stroke(
+        &mut self,
+        channel: usize,
+        frame: u32,
+        class: PixelStrokeClass,
+        radius: f32,
+        points: Vec<[f32; 3]>,
+    ) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<(), Fault> {
+            let stroke = PixelStroke::new(frame, class, radius, points)?;
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            if frame >= scene.frame_count() {
+                return Err(Fault::PixelStrokeFrame { frame });
+            }
+            let spec = pixel_spec(scene, channel)?;
+            let mut strokes = spec.strokes().to_vec();
+            strokes.push(stroke);
+            let next = spec.with_strokes(strokes)?;
+            scene.set_pixel_classifier(channel, next)?;
+            Ok(())
+        })();
+        if let Err(detail) = outcome {
+            self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            )));
+        }
+    }
+
+    pub(super) fn clear_pixel_strokes(&mut self, channel: usize) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<(), Fault> {
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let next = spec.with_strokes(Vec::new())?;
+            scene.set_pixel_classifier(channel, next)?;
+            Ok(())
+        })();
+        if let Err(detail) = outcome {
+            self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            )));
+        }
+    }
+
+    pub(super) fn set_pixel_classifier_channels(&mut self, channel: usize, channels: Vec<usize>) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<bool, Fault> {
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            if channels.iter().any(|feature| *feature >= channel) {
+                return Err(Fault::DerivedReadsForward {
+                    name: scene
+                        .dataset
+                        .channels()
+                        .get(channel)
+                        .map_or_else(String::new, |info| info.name().to_string()),
+                });
+            }
+            let spec = pixel_spec(scene, channel)?;
+            let next = spec.with_channels(channels)?;
+            scene.set_pixel_classifier(channel, next)
+        })();
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn set_pixel_classifier_sigma(&mut self, channel: usize, sigma: Option<f32>) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<bool, Fault> {
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let next = spec.with_sigma(sigma)?;
+            scene.set_pixel_classifier(channel, next)
+        })();
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn train_pixel_classifier(&mut self, channel: usize) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let Some(channels) = self.analysis_channels() else {
+            self.notices.say(Message::error(Notice::DatasetOpening));
+            return;
+        };
+        let prepared = (|| -> Result<(String, PixelClassifierSpec, Drifts), Fault> {
+            let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let name = scene
+                .dataset
+                .channels()
+                .get(channel)
+                .map_or_else(String::new, |info| info.name().to_string());
+            Ok((name, spec, scene.drifts().clone()))
+        })();
+        let (name, spec, drifts) = match prepared {
+            Ok(prepared) => prepared,
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    self.channel_name(channel),
+                    Notice::fault(detail),
+                )));
+                return;
+            }
+        };
+        let training = spec.clone();
+        let task: Task<Result<PixelModel, Fault>> =
+            calibrate(Arc::clone(&channels), move |channels, cancel| {
+                channels.train_pixel_classifier(&drifts, &training, cancel)
+            });
+        self.tasks
+            .start_channel(PendingChannel::TrainPixelClassifier {
+                channels,
+                channel,
+                name,
+                spec,
+                task,
+            });
+    }
+
+    pub(super) fn install_pixel_model(
+        &mut self,
+        channel: usize,
+        name: String,
+        expected: &PixelClassifierSpec,
+        model: PixelModel,
+    ) -> bool {
+        let Some(scene) = self.document.scene.as_mut() else {
+            return false;
+        };
+        let current = match pixel_spec(scene, channel) {
+            Ok(spec) => spec,
+            Err(_) => return false,
+        };
+        if current.channels() != expected.channels()
+            || current.sigma() != expected.sigma()
+            || current.strokes() != expected.strokes()
+        {
+            self.notices
+                .say(Message::info(Notice::DerivedChannelFinishedAfterChannels));
+            return false;
+        }
+        let next = match current.with_model(Some(model.clone())) {
+            Ok(next) => next,
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    name,
+                    Notice::fault(detail),
+                )));
+                return false;
+            }
+        };
+        match scene.set_pixel_classifier(channel, next) {
+            Ok(true) => {
+                self.relayout_channels();
+                self.notices
+                    .say(Message::info(Notice::PixelClassifierTrained {
+                        features: model.weights().len(),
+                        foreground: model.positives(),
+                        background: model.negatives(),
+                        accuracy: model.accuracy(),
+                    }));
+                true
+            }
+            Ok(false) => false,
+            Err(detail) => {
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    name,
+                    Notice::fault(detail),
+                )));
+                false
+            }
+        }
+    }
+}
+
+fn pixel_spec(scene: &Scene, channel: usize) -> Result<PixelClassifierSpec, Fault> {
+    let name = scene
+        .dataset
+        .channels()
+        .get(channel)
+        .map_or_else(String::new, |info| info.name().to_string());
+    scene
+        .derived()
+        .get(
+            channel
+                .checked_sub(scene.base_channels())
+                .ok_or(Fault::OperatorDerivedOnly)?,
+        )
+        .and_then(|entry| match entry.spec().operation() {
+            Operation::PixelClassifier(spec) => Some(spec.clone()),
+            _ => None,
+        })
+        .ok_or(Fault::OperatorKind { name })
+}

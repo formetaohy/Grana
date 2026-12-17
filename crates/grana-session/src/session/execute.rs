@@ -134,6 +134,24 @@ impl Session {
                 pinned,
                 params,
             } => self.add_plugin_channel(source, pinned, params),
+            Command::AddPixelClassifier { source } => self.add_pixel_classifier(source),
+            Command::PaintPixelStroke {
+                channel,
+                frame,
+                class,
+                radius,
+                points,
+            } => self.paint_pixel_stroke(channel, frame, class, radius, points),
+            Command::ClearPixelStrokes { channel } => self.clear_pixel_strokes(channel),
+            Command::SetPixelClassifierChannels { channel, channels } => {
+                self.set_pixel_classifier_channels(channel, channels);
+            }
+            Command::SetPixelClassifierSigma { channel, sigma } => {
+                self.set_pixel_classifier_sigma(channel, sigma);
+            }
+            Command::TrainPixelClassifier { channel } => {
+                self.train_pixel_classifier(channel);
+            }
             Command::ApplyPluginTransform {
                 set,
                 pinned,

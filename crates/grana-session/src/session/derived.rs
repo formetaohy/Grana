@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grana_optics::Psf;
 use grana_pipeline::Channels;
-use grana_scene::Term;
+use grana_scene::{PixelModel, Term};
 use grana_volume::Intensity;
 
 use crate::task::Task;
@@ -66,11 +66,19 @@ pub(super) enum PendingChannel {
         rows: Vec<UnmixedChannel>,
         task: Task<Result<Vec<Intensity>, grana_i18n::Fault>>,
     },
+    TrainPixelClassifier {
+        channels: Arc<Channels>,
+        channel: usize,
+        name: String,
+        spec: grana_scene::PixelClassifierSpec,
+        task: Task<Result<PixelModel, grana_i18n::Fault>>,
+    },
 }
 
 pub(super) enum ChannelOutcome {
     Intensity(Intensity),
     Intensities(Vec<Intensity>),
+    Model(PixelModel),
 }
 
 impl PendingChannel {
@@ -80,6 +88,13 @@ impl PendingChannel {
             Self::AddUnmix { task, .. } => {
                 match crate::task::folded(task.poll(), "unmixed channels") {
                     Poll::Event(outcome) => Poll::Event(outcome.map(ChannelOutcome::Intensities)),
+                    Poll::Empty => Poll::Empty,
+                    Poll::Closed => Poll::Closed,
+                }
+            }
+            Self::TrainPixelClassifier { task, .. } => {
+                match crate::task::folded(task.poll(), "a pixel classifier") {
+                    Poll::Event(outcome) => Poll::Event(outcome.map(ChannelOutcome::Model)),
                     Poll::Empty => Poll::Empty,
                     Poll::Closed => Poll::Closed,
                 }
@@ -108,6 +123,7 @@ impl PendingChannel {
             Self::SetArithmetic { channels, .. } => channels,
             Self::AddBleach { channels, .. } => channels,
             Self::AddUnmix { channels, .. } => channels,
+            Self::TrainPixelClassifier { channels, .. } => channels,
         }
     }
 }

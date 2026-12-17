@@ -20,6 +20,7 @@ mod mesh;
 mod montage;
 mod open;
 mod package;
+mod pixel;
 mod plate;
 mod preview;
 mod provenance;

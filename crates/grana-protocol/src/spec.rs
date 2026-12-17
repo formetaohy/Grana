@@ -808,6 +808,7 @@ pub enum DerivedSpec {
     Linear(LinearSpec),
     Boolean(BooleanSpec),
     Plugin(PluginSpec),
+    PixelClassifier(PixelClassifierSpec),
 }
 
 impl DerivedSpec {
@@ -822,6 +823,7 @@ impl DerivedSpec {
             Self::Linear(spec) => &spec.name,
             Self::Boolean(spec) => &spec.name,
             Self::Plugin(spec) => &spec.name,
+            Self::PixelClassifier(spec) => &spec.name,
         }
     }
 
@@ -836,6 +838,7 @@ impl DerivedSpec {
             Self::Linear(spec) => spec.terms.first().map_or("", |term| term.channel.as_str()),
             Self::Boolean(spec) => spec.channels.first().map_or("", String::as_str),
             Self::Plugin(spec) => &spec.channel,
+            Self::PixelClassifier(spec) => spec.channels.first().map_or("", String::as_str),
         }
     }
 
@@ -848,6 +851,7 @@ impl DerivedSpec {
                 .map(|term| term.channel.as_str())
                 .collect(),
             Self::Boolean(spec) => spec.channels.iter().map(String::as_str).collect(),
+            Self::PixelClassifier(spec) => spec.channels.iter().map(String::as_str).collect(),
             Self::Mask(_)
             | Self::Restore(_)
             | Self::Smooth(_)
@@ -868,6 +872,7 @@ impl DerivedSpec {
             Self::Linear(spec) => spec.checked(),
             Self::Boolean(spec) => spec.checked(),
             Self::Plugin(spec) => spec.checked(),
+            Self::PixelClassifier(spec) => spec.checked(),
         }
     }
 }
@@ -1101,6 +1106,145 @@ impl PluginSpec {
                 "the plugin-processed channel {} carries a non-finite parameter",
                 self.name
             )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PixelClassSpec {
+    Foreground,
+    Background,
+    Erase,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelStrokeSpec {
+    pub(crate) frame: u32,
+    pub(crate) class: PixelClassSpec,
+    pub(crate) radius: f32,
+    pub(crate) points: Vec<[f32; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelModelSpec {
+    pub(crate) mean: Vec<f64>,
+    pub(crate) scale: Vec<f64>,
+    pub(crate) weights: Vec<f64>,
+    pub(crate) bias: f64,
+    pub(crate) positives: u32,
+    pub(crate) negatives: u32,
+    pub(crate) accuracy: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelClassifierSpec {
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) channels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sigma: Option<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) strokes: Vec<PixelStrokeSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<PixelModelSpec>,
+}
+
+impl PixelClassifierSpec {
+    fn feature_count(&self) -> usize {
+        self.channels.len() * if self.sigma.is_some() { 2 } else { 1 }
+    }
+
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_named(
+            self.channels.first().map_or("", String::as_str),
+            &self.name,
+            self.tint,
+            "pixel classifier",
+        )?;
+        if self.channels.is_empty() {
+            return Err(ProtocolError::Invalid(format!(
+                "the pixel classifier {} reads at least one channel",
+                self.name
+            )));
+        }
+        for (index, channel) in self.channels.iter().enumerate() {
+            if self.channels[..index].contains(channel) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} lists the channel {channel} twice",
+                    self.name
+                )));
+            }
+        }
+        if let Some(sigma) = self.sigma
+            && !(sigma.is_finite() && sigma > 0.0)
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the pixel classifier {} blurs by a positive distance",
+                self.name
+            )));
+        }
+        for stroke in &self.strokes {
+            if !(stroke.radius.is_finite() && stroke.radius > 0.0) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} carries a stroke without a positive radius",
+                    self.name
+                )));
+            }
+            if stroke.points.is_empty()
+                || stroke.points.len() > grana_scene::PIXEL_STROKE_LIMIT
+                || stroke
+                    .points
+                    .iter()
+                    .flatten()
+                    .any(|value| !value.is_finite())
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} carries a malformed stroke",
+                    self.name
+                )));
+            }
+        }
+        if let Some(model) = &self.model {
+            let features = self.feature_count();
+            if model.mean.len() != features
+                || model.scale.len() != features
+                || model.weights.len() != features
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} keeps one coefficient per feature",
+                    self.name
+                )));
+            }
+            if !model
+                .mean
+                .iter()
+                .chain(&model.scale)
+                .chain(&model.weights)
+                .chain([&model.bias])
+                .all(|value| value.is_finite())
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} keeps finite coefficients",
+                    self.name
+                )));
+            }
+            if model.scale.iter().any(|value| *value <= 0.0) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} scales its features by positive factors",
+                    self.name
+                )));
+            }
+            if !model.accuracy.is_finite() {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} records a finite accuracy",
+                    self.name
+                )));
+            }
         }
         Ok(())
     }

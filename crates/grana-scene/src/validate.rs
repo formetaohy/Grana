@@ -135,6 +135,18 @@ impl SceneState {
                 "an annotation names a frame the dataset does not hold",
             ));
         }
+        if self.derived().iter().any(|spec| {
+            spec.pixel_classifier().is_some_and(|classifier| {
+                classifier
+                    .strokes()
+                    .iter()
+                    .any(|stroke| stroke.frame() >= shape.frame_count)
+            })
+        }) {
+            return Err(fault(
+                "a pixel annotation names a frame the dataset does not hold",
+            ));
+        }
         Ok(())
     }
 
@@ -181,6 +193,30 @@ impl SceneState {
             }
             if spec.name().trim().is_empty() {
                 return Err(fault("a derived channel carries a name of its own"));
+            }
+            if let Some(classifier) = spec.pixel_classifier() {
+                if classifier.channels().is_empty()
+                    || classifier
+                        .channels()
+                        .iter()
+                        .any(|feature| *feature >= channel)
+                {
+                    return Err(fault("a pixel classifier reads a channel it cannot see"));
+                }
+                if classifier.model().is_some_and(|model| {
+                    model.weights().len() != classifier.feature_count()
+                        || model
+                            .mean()
+                            .iter()
+                            .chain(model.scale())
+                            .chain(model.weights())
+                            .chain([&model.bias()])
+                            .any(|value| !value.is_finite())
+                        || model.scale().iter().any(|value| *value <= 0.0)
+                        || !model.accuracy().is_finite()
+                }) {
+                    return Err(fault("a pixel classifier carries malformed coefficients"));
+                }
             }
             if self.derived()[..index]
                 .iter()

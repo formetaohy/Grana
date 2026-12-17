@@ -613,6 +613,27 @@ pub enum Fault {
     ClassifierFinite,
     ClassifierPositiveScale,
     ClassifierAccuracy,
+    PixelFeatures,
+    PixelFeatureRepeat,
+    PixelSmoothSigma,
+    PixelSamples {
+        minimum: usize,
+        positives: usize,
+        negatives: usize,
+    },
+    PixelWeights,
+    PixelFinite,
+    PixelPositiveScale,
+    PixelAccuracy,
+    PixelStrokeFrame {
+        frame: u32,
+    },
+    PixelStrokeLimit {
+        limit: usize,
+        points: usize,
+    },
+    PixelStrokeFinite,
+    RescaleClassifier,
     PointSamplerChannels {
         measured: usize,
         channels: usize,
@@ -2182,6 +2203,10 @@ impl Fault {
                     .to_string(),
                 false => "精度或聚类半径为标量的定位对象集".to_string(),
             },
+            Self::RescaleClassifier => match english {
+                true => "a pixel classifier with scalar annotations or smoothing".to_string(),
+                false => "带标量标注或平滑的像素分类器".to_string(),
+            },
             Self::MaskRadiusAxis => match english {
                 true => {
                     "the analysis mask radius is one length for every axis, and a per-axis voxel size cannot carry it; set the mask radius to 0 or change the axes together"
@@ -2275,6 +2300,58 @@ impl Fault {
             Self::ClassifierAccuracy => match english {
                 true => "a classifier records a finite accuracy".to_string(),
                 false => "分类器记录的准确度必须有限".to_string(),
+            },
+            Self::PixelFeatures => match english {
+                true => "a pixel classifier reads at least one feature channel".to_string(),
+                false => "像素分类器至少需要一个特征通道".to_string(),
+            },
+            Self::PixelFeatureRepeat => match english {
+                true => "a pixel classifier lists each feature channel once".to_string(),
+                false => "像素分类器每个特征通道只能列出一次".to_string(),
+            },
+            Self::PixelSmoothSigma => match english {
+                true => "a smoothed pixel feature blurs by a positive distance".to_string(),
+                false => "平滑像素特征需要正模糊距离".to_string(),
+            },
+            Self::PixelSamples {
+                minimum,
+                positives,
+                negatives,
+            } => match english {
+                true => format!(
+                    "a pixel classifier needs at least {minimum} foreground and {minimum} background voxels with finite features, and the annotations keep {positives} foreground and {negatives} background"
+                ),
+                false => format!(
+                    "像素分类器需要至少 {minimum} 个前景与 {minimum} 个背景且特征有限的体素，而标注保留了 {positives} 个前景与 {negatives} 个背景"
+                ),
+            },
+            Self::PixelWeights => match english {
+                true => "a pixel classifier keeps one coefficient per feature".to_string(),
+                false => "像素分类器为每个特征保留一个系数".to_string(),
+            },
+            Self::PixelFinite => match english {
+                true => "a pixel classifier keeps finite coefficients".to_string(),
+                false => "像素分类器的系数必须有限".to_string(),
+            },
+            Self::PixelPositiveScale => match english {
+                true => "a pixel classifier scales its features by positive factors".to_string(),
+                false => "像素分类器以正因子缩放特征".to_string(),
+            },
+            Self::PixelAccuracy => match english {
+                true => "a pixel classifier records a finite accuracy".to_string(),
+                false => "像素分类器记录的准确度必须有限".to_string(),
+            },
+            Self::PixelStrokeFrame { frame } => match english {
+                true => format!("a pixel annotation names frame {frame} of the dataset"),
+                false => format!("像素标注指定的帧 {frame} 不在数据集中"),
+            },
+            Self::PixelStrokeLimit { limit, points } => match english {
+                true => format!("a pixel stroke reaches {limit} points and names {points}"),
+                false => format!("像素笔画最多允许 {limit} 个点，却指定了 {points} 个"),
+            },
+            Self::PixelStrokeFinite => match english {
+                true => "a pixel stroke paints finite points".to_string(),
+                false => "像素笔画绘制的点必须有限".to_string(),
             },
             Self::PointSamplerChannels { measured, channels } => match english {
                 true => format!(

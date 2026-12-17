@@ -4,6 +4,7 @@ use rayon::prelude::*;
 
 use grana_scene::{
     BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, Operation,
+    PixelClassifierSpec,
 };
 use grana_volume::{ChannelInfo, Level, Spacing, VoxelData};
 
@@ -21,14 +22,15 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
     let limits = [extent.x(), extent.y(), extent.z()];
     let spacing = info.spacing();
     let result = match spec.operation() {
-        Operation::Smooth(smooth) => smooth
-            .sigma()
-            .map_axis(spacing, |sigma, step| GAUSSIAN_REACH * sigma / step)
-            .map(|radius| radius.ceil() as u32),
+        Operation::Smooth(smooth) => smooth_reach(spacing, smooth.sigma()),
         Operation::Background(background) => background
             .radius()
             .map_axis(spacing, |radius, step| radius / step)
             .map(|radius| (radius.round() as u32).max(1)),
+        Operation::PixelClassifier(classifier) => match classifier.sigma() {
+            Some(sigma) => smooth_reach(spacing, sigma),
+            None => [0; 3],
+        },
         Operation::Ratio(_)
         | Operation::Mask { .. }
         | Operation::Restore(_)
@@ -37,14 +39,25 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
         | Operation::Boolean(_)
         | Operation::Plugin(_) => [0; 3],
     };
+    check_halo(spec.name(), result, &limits)?;
+    Ok(result)
+}
+
+fn smooth_reach(spacing: Spacing, sigma: f32) -> [u32; 3] {
+    sigma
+        .map_axis(spacing, |sigma, step| GAUSSIAN_REACH * sigma / step)
+        .map(|radius| radius.ceil() as u32)
+}
+
+fn check_halo(name: &str, halo: [u32; 3], limits: &[u32; 3]) -> Result<(), ChannelsError> {
     for axis in 0..3 {
-        if result[axis] > HALO_LIMIT || result[axis] >= limits[axis] {
+        if halo[axis] > HALO_LIMIT || halo[axis] >= limits[axis] {
             return Err(ChannelsError::derived(Fault::OperatorHalo {
-                name: spec.name().to_string(),
+                name: name.to_string(),
             }));
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 pub(super) fn read(
@@ -64,6 +77,9 @@ pub(super) fn read(
         }
         Operation::Linear(linear) => linear_channel(spec, reader, ranges, channels, linear),
         Operation::Boolean(boolean) => boolean_channel(spec, reader, ranges, channels, boolean),
+        Operation::PixelClassifier(classifier) => {
+            pixel_classifier_channel(spec, reader, ranges, info, channels, classifier)
+        }
         Operation::Mask { .. }
         | Operation::Restore(_)
         | Operation::Bleach
@@ -93,15 +109,36 @@ fn smooth_channel(
     sigma: f32,
     channels: &[ChannelInfo],
 ) -> Result<VoxelData, ChannelsError> {
-    let halo = halo(spec, info)?;
+    let source = channel_info(channels, spec, spec.source())?;
+    smooth_field(
+        spec.name(),
+        reader,
+        ranges,
+        info,
+        spec.source(),
+        sigma,
+        source,
+    )
+}
+
+pub(super) fn smooth_field(
+    name: &str,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    info: Level,
+    channel: usize,
+    sigma: f32,
+    source: &ChannelInfo,
+) -> Result<VoxelData, ChannelsError> {
     let extent = info.extent();
     let limits = [extent.x(), extent.y(), extent.z()];
+    let halo = smooth_reach(info.spacing(), sigma);
+    check_halo(name, halo, &limits)?;
     let expanded = expand(ranges, &halo, &limits);
-    let data = reader.read(spec.source(), &expanded)?;
+    let data = reader.read(channel, &expanded)?;
     let dims = dims(&expanded);
     let sigmas = sigma.map_axis(info.spacing(), |sigma, step| sigma / step);
     let kernels = [0, 1, 2].map(|axis| gaussian(sigmas[axis]));
-    let source = channel_info(channels, spec, spec.source())?;
     let mut values = vec![0.0f32; dims[0] * dims[1] * dims[2]];
     data.write_values_absent_as_nan(source.no_data(), &mut values);
     let present = values
@@ -123,6 +160,54 @@ fn smooth_channel(
         }
     }
     Ok(crop(&values, &expanded, ranges))
+}
+
+fn pixel_classifier_channel(
+    spec: &DerivedSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    info: Level,
+    channels: &[ChannelInfo],
+    classifier: &PixelClassifierSpec,
+) -> Result<VoxelData, ChannelsError> {
+    let dims = dims(ranges);
+    let count = dims[0] * dims[1] * dims[2];
+    let Some(model) = classifier.model() else {
+        return Ok(VoxelData::F32(vec![f32::NAN; count]));
+    };
+    let mut logits = vec![model.bias(); count];
+    let mut valid = vec![true; count];
+    let mut scratch = vec![0.0f32; count];
+    for (slot, (channel, smooth)) in classifier.features().enumerate() {
+        let source = channel_info(channels, spec, channel)?;
+        let data = match smooth {
+            None => reader.read(channel, ranges)?,
+            Some(sigma) => smooth_field(spec.name(), reader, ranges, info, channel, sigma, source)?,
+        };
+        data.write_values_absent_as_nan(source.no_data(), &mut scratch);
+        let mean = model.mean()[slot];
+        let scale = model.scale()[slot];
+        let weight = model.weights()[slot];
+        for index in 0..count {
+            if valid[index] && scratch[index].is_finite() {
+                logits[index] += weight * (f64::from(scratch[index]) - mean) / scale;
+            } else {
+                valid[index] = false;
+            }
+        }
+    }
+    let values = logits
+        .into_iter()
+        .zip(valid)
+        .map(|(logit, valid)| {
+            if valid {
+                grana_measure::sigmoid(logit) as f32
+            } else {
+                f32::NAN
+            }
+        })
+        .collect();
+    Ok(VoxelData::F32(values))
 }
 
 fn background_channel(

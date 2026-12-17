@@ -169,6 +169,39 @@ impl Encode for DerivedSpec {
                     writer.f32(*param);
                 }
             }
+            grana_scene::Operation::PixelClassifier(classifier) => {
+                writer.u8(9);
+                writer.u32(classifier.channels().len() as u32);
+                for channel in classifier.channels() {
+                    writer.u32(*channel as u32);
+                }
+                classifier.sigma().encode(writer);
+                writer.u32(classifier.strokes().len() as u32);
+                for stroke in classifier.strokes() {
+                    writer.u32(stroke.frame());
+                    writer.u8(stroke.class().code());
+                    writer.f32(stroke.radius());
+                    writer.u32(stroke.points().len() as u32);
+                    for point in stroke.points() {
+                        for value in point {
+                            writer.f32(*value);
+                        }
+                    }
+                }
+                match classifier.model() {
+                    Some(model) => {
+                        writer.bool(true);
+                        model.mean().to_vec().encode(writer);
+                        model.scale().to_vec().encode(writer);
+                        model.weights().to_vec().encode(writer);
+                        writer.f64(model.bias());
+                        writer.count(model.positives());
+                        writer.count(model.negatives());
+                        writer.f32(model.accuracy());
+                    }
+                    None => writer.bool(false),
+                }
+            }
         }
     }
 }
