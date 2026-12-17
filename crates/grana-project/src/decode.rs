@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_animation::{Animations, Keyframe, Timeline};
+use grana_animation::{Animations, ChannelLook, Keyframe, Look, SetLook, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
 use grana_measure::{
@@ -480,11 +480,39 @@ impl Decode for Keyframe {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
         let at = finite(reader.f32()?)?;
         let time = reader.u32()?;
+        let camera = CameraState::decode(reader)?;
+        let look = Look::decode(reader)?;
         Ok(Self {
             at,
             time,
-            camera: CameraState::decode(reader)?,
+            camera,
+            look,
         })
+    }
+}
+
+impl Decode for Look {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let channels = Vec::<ChannelLook>::decode(reader)?;
+        let sets = Vec::<SetLook>::decode(reader)?;
+        Look::new(channels, sets).map_err(|_| FAULT_VALUE)
+    }
+}
+
+impl Decode for ChannelLook {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let enabled = reader.bool()?;
+        let opacity = finite(reader.f32()?)?;
+        ChannelLook::checked(enabled, opacity).map_err(|_| FAULT_VALUE)
+    }
+}
+
+impl Decode for SetLook {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let key = reader.string()?;
+        let visible = reader.bool()?;
+        let opacity = finite(reader.f32()?)?;
+        SetLook::checked(key, visible, opacity).map_err(|_| FAULT_VALUE)
     }
 }
 
@@ -1035,6 +1063,8 @@ fn unit_of(tag: u8) -> Result<Unit, &'static str> {
         12 => Unit::SquareVoxelPerSecond,
         13 => Unit::MicrometerInverse,
         14 => Unit::VoxelInverse,
+        15 => Unit::MicrometerPerSecondSquared,
+        16 => Unit::VoxelPerSecondSquared,
         _ => return Err(FAULT_TAG),
     })
 }

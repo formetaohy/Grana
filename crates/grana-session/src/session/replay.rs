@@ -2213,6 +2213,7 @@ mod tests {
             at: 0.0,
             time: 0,
             camera: camera.state(),
+            look: grana_animation::Look::empty(),
         });
         let mut orbited = grana_display::Camera::new(35.0);
         orbited.restore(camera.state());
@@ -2221,6 +2222,7 @@ mod tests {
             at: 0.25,
             time: 1,
             camera: orbited.state(),
+            look: grana_animation::Look::empty(),
         });
         let keyed = grana_project::ViewState {
             camera: camera.state(),
@@ -2975,11 +2977,28 @@ mod tests {
             },
             "the builder detects its spots",
         );
-        let world = builder
-            .scene()
-            .expect("the builder holds a scene")
-            .dataset
-            .world_size();
+        let scene = builder.scene().expect("the builder holds a scene");
+        let world = scene.dataset.world_size();
+        let channels = scene.channels.len();
+        let spot_key = scene
+            .objects
+            .get(spots)
+            .expect("the spot set exists")
+            .key()
+            .as_str()
+            .to_string();
+        let look = |opacity: f32, visible: bool| {
+            grana_animation::Look::new(
+                (0..channels)
+                    .map(|channel| grana_animation::ChannelLook::new(channel == 0, opacity))
+                    .collect(),
+                vec![
+                    grana_animation::SetLook::checked(spot_key.clone(), visible, opacity)
+                        .expect("a set look"),
+                ],
+            )
+            .expect("a look")
+        };
         let mut camera = grana_display::Camera::new(35.0);
         camera.fit(world, 1.0);
         let first = camera.state();
@@ -2991,11 +3010,13 @@ mod tests {
             at: 0.0,
             time: 0,
             camera: first,
+            look: look(0.0, false),
         });
         builder.insert_keyframe(grana_animation::Keyframe {
             at: 1.0,
             time: 1,
             camera: second,
+            look: look(1.0, true),
         });
         builder.execute(Command::SaveAnimation {
             name: "Orbit".to_string(),
@@ -3004,10 +3025,12 @@ mod tests {
         builder.execute(Command::SetTimelineFps(60));
         builder.execute(Command::SetTimelineDuration(2.0));
         builder.execute(Command::ClearKeyframes);
+        let zoom_look = look(0.5, true);
         builder.insert_keyframe(grana_animation::Keyframe {
             at: 0.5,
             time: 1,
             camera: first,
+            look: zoom_look.clone(),
         });
         builder.execute(Command::SaveAnimation {
             name: "Zoom".to_string(),
@@ -3046,6 +3069,11 @@ mod tests {
             .selected_timeline()
             .expect("Zoom carries its timeline");
         assert_eq!(zoom.fps(), 60);
+        assert_eq!(
+            zoom.key(0).expect("Zoom holds its keyframe").look,
+            zoom_look,
+            "the animation carries its keyframe look through the protocol"
+        );
         let view = grana_project::ViewState {
             camera: camera.state(),
             timeline: builder.timeline().clone(),
@@ -3074,6 +3102,15 @@ mod tests {
         assert_eq!(names, ["Animation 1", "Orbit", "Zoom"]);
         assert_eq!(replayed.animations().current_name(), "Zoom");
         assert_eq!(replayed.timeline(), &zoom);
+        assert_eq!(
+            replayed
+                .timeline()
+                .key(0)
+                .expect("the replayed timeline holds its key")
+                .look,
+            zoom_look,
+            "the project and protocol keep the keyframe look"
+        );
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let capture = Arc::new(RecordingCapture {
             calls: Arc::clone(&calls),

@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-plugin-api = { workspace = true }
+grana-animation = { workspace = true }
 grana-warp = { workspace = true }
 glam = { workspace = true }
 grana-display = { workspace = true }

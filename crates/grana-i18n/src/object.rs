@@ -188,6 +188,8 @@ pub fn property(language: Language, english: &str) -> String {
         "spine type" => "棘突类型",
         "Spine type" => "棘突类型",
         "Spine" => "棘突",
+        "peak speed" => "峰值速度",
+        "acceleration" => "加速度",
         _ => english,
     };
     chinese.to_string()

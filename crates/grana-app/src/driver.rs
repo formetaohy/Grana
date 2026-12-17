@@ -482,6 +482,7 @@ fn apply(
             }
             session.execute(Command::SetTime(sample.time));
         }
+        session.apply_look(&sample.look);
     }
     if let Some(at) = step.keyframe {
         let duration = session.timeline().duration();
@@ -490,11 +491,16 @@ fn apply(
                 "a keyframe position lies on the timeline's {duration:.1} seconds, not {at}"
             ));
         }
-        let time = session.scene().map_or(0, |scene| scene.time());
+        let (time, look) = session
+            .scene()
+            .map_or((0, grana_animation::Look::empty()), |scene| {
+                (scene.time(), scene.look())
+            });
         session.insert_keyframe(grana_animation::Keyframe {
             at,
             time,
             camera: camera.state(),
+            look,
         });
     }
     Ok(())

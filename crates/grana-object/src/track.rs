@@ -210,6 +210,14 @@ impl TrackStatistics {
     pub fn dynamics(self) -> Dynamics {
         self.dynamics
     }
+
+    pub fn peak_speed(self) -> Option<f64> {
+        self.dynamics.peak_speed()
+    }
+
+    pub fn acceleration(self) -> Option<f64> {
+        self.dynamics.acceleration()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

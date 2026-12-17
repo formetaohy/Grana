@@ -1,5 +1,5 @@
 use glam::Vec3;
-use grana_animation::{Keyframe, Timeline};
+use grana_animation::{ChannelLook, Keyframe, Look, SetLook, Timeline};
 use grana_display::{CameraState, Material, OutputSize, Palette, Shading};
 use grana_measure::{
     Aggregate, CLASS_MAXIMUM, CLASS_MINIMUM, ChildField, ColocMetric, Filter, Group, Grouping,
@@ -438,6 +438,32 @@ pub struct KeySpec {
     pub(crate) at: f32,
     pub(crate) time: u32,
     pub(crate) camera: CameraSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) look: Option<LookSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LookSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) channels: Vec<ChannelLookSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sets: Vec<SetLookSpec>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChannelLookSpec {
+    pub(crate) enabled: bool,
+    pub(crate) opacity: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetLookSpec {
+    pub(crate) key: String,
+    pub(crate) visible: bool,
+    pub(crate) opacity: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3906,6 +3932,50 @@ impl SliceSpec {
     }
 }
 
+impl LookSpec {
+    pub(crate) fn of(look: &Look) -> Option<Self> {
+        (!look.is_empty()).then(|| Self {
+            channels: look
+                .channels()
+                .iter()
+                .map(|channel| ChannelLookSpec {
+                    enabled: channel.enabled(),
+                    opacity: channel.opacity(),
+                })
+                .collect(),
+            sets: look
+                .sets()
+                .iter()
+                .map(|set| SetLookSpec {
+                    key: set.key().to_string(),
+                    visible: set.visible(),
+                    opacity: set.opacity(),
+                })
+                .collect(),
+        })
+    }
+
+    pub(crate) fn look(&self) -> Result<Look, &'static str> {
+        let channels = self
+            .channels
+            .iter()
+            .map(|channel| ChannelLook::checked(channel.enabled, channel.opacity))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sets = self
+            .sets
+            .iter()
+            .map(|set| SetLook::checked(set.key.clone(), set.visible, set.opacity))
+            .collect::<Result<Vec<_>, _>>()?;
+        Look::new(channels, sets)
+    }
+
+    fn checked(&self, what: &str) -> Result<(), ProtocolError> {
+        self.look()
+            .map(|_| ())
+            .map_err(|detail| ProtocolError::Invalid(format!("{what} {detail}")))
+    }
+}
+
 impl TimelineSpec {
     pub fn of(timeline: &Timeline) -> Self {
         Self {
@@ -3918,29 +3988,38 @@ impl TimelineSpec {
                     at: key.at,
                     time: key.time,
                     camera: CameraSpec::of(key.camera),
+                    look: LookSpec::of(&key.look),
                 })
                 .collect(),
         }
     }
 
     pub fn timeline(&self) -> Result<Timeline, &'static str> {
-        Timeline::from_parts(
-            self.fps,
-            self.duration,
-            self.keys
-                .iter()
-                .map(|key| Keyframe {
+        let keys = self
+            .keys
+            .iter()
+            .map(|key| {
+                let look = match &key.look {
+                    Some(look) => look.look()?,
+                    None => Look::empty(),
+                };
+                Ok(Keyframe {
                     at: key.at,
                     time: key.time,
                     camera: key.camera.camera(),
+                    look,
                 })
-                .collect(),
-        )
+            })
+            .collect::<Result<Vec<_>, &'static str>>()?;
+        Timeline::from_parts(self.fps, self.duration, keys)
     }
 
     pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
         for key in &self.keys {
             key.camera.checked()?;
+            if let Some(look) = &key.look {
+                look.checked(what)?;
+            }
         }
         if !(1..=Timeline::MAX_FPS).contains(&self.fps) {
             return Err(ProtocolError::Invalid(format!(

@@ -3826,11 +3826,79 @@ fn accumulate(accumulated: Option<Extent>, value: f64) -> Option<Extent> {
 
 #[cfg(test)]
 mod tests {
+    use grana_animation::{ChannelLook, Look, SetLook};
     use grana_volume::{
-        Calibration, ChannelInfo, Extent, Level, Pyramid, Spacing, Statistics, VoxelFormat,
+        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
+        VoxelFormat,
     };
 
-    use crate::{Dataset, Objects};
+    use crate::{Dataset, ObjectKind, Objects, Scene};
+
+    fn scalar_dataset(channels: usize) -> Dataset {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channels = (0..channels)
+            .map(|index| {
+                ChannelInfo::new(
+                    format!("channel {index}"),
+                    [1.0, 1.0, 1.0],
+                    Statistics::of(Intensity::new(0.0, 255.0), 256),
+                    VoxelFormat::U8,
+                )
+                .with_window(Intensity::new(0.0, 255.0))
+            })
+            .collect();
+        let pyramid = Pyramid::new(vec![level], 1, channels, 1, 1.0, Calibration::Recorded);
+        Dataset::tiff("look", pyramid)
+    }
+
+    #[test]
+    fn a_scene_look_round_trips_channels_and_sets() {
+        let mut scene = Scene::new(scalar_dataset(2));
+        let id = scene.add_object(ObjectKind::Spots, 0);
+        let key = scene
+            .objects
+            .get(id)
+            .expect("the object set exists")
+            .key()
+            .as_str()
+            .to_string();
+        scene.channels[0].enabled = false;
+        scene.channels[0].opacity = 0.25;
+        scene
+            .objects
+            .get_mut(id)
+            .expect("the object set exists")
+            .set_opacity(0.4);
+        let captured = scene.look();
+        assert_eq!(captured.channels().len(), 2);
+        assert!(!captured.channels()[0].enabled());
+        assert!((captured.channels()[0].opacity() - 0.25).abs() < 1.0e-6);
+        assert_eq!(captured.sets().len(), 1);
+        assert_eq!(captured.sets()[0].key(), key);
+        assert!((captured.sets()[0].opacity() - 0.4).abs() < 1.0e-6);
+
+        let target = Look::new(
+            vec![
+                ChannelLook::new(true, 0.75),
+                ChannelLook::new(false, 0.5),
+                ChannelLook::new(true, 0.1),
+            ],
+            vec![SetLook::checked(key, false, 0.6).expect("a set look")],
+        )
+        .expect("a look");
+        assert!(scene.apply_look(&target));
+        assert!(scene.channels[0].enabled);
+        assert!((scene.channels[0].opacity - 0.75).abs() < 1.0e-6);
+        assert!(!scene.channels[1].enabled);
+        assert!((scene.channels[1].opacity - 0.5).abs() < 1.0e-6);
+        let set = scene.objects.get(id).expect("the object set exists");
+        assert!(!set.visible());
+        assert!((set.opacity() - 0.6).abs() < 1.0e-6);
+        assert!(
+            !scene.apply_look(&target),
+            "a second application holds still"
+        );
+    }
 
     fn labelled_dataset() -> Dataset {
         let level = Level::new(Extent::new(64, 64, 8), Spacing::new(1.0, 1.0, 1.0));

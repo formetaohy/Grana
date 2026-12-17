@@ -177,6 +177,7 @@ impl App {
         Pose {
             time: self.session.scene().map_or(0, |scene| scene.time()),
             camera: self.panes.pane(0).camera().state(),
+            look: None,
         }
     }
 

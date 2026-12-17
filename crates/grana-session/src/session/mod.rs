@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use grana_animation::{Animations, Keyframe, Timeline};
+use grana_animation::{Animations, Keyframe, Look, Timeline};
 use grana_display::Shading;
 use grana_image::Format;
 use grana_image::Plate;
@@ -342,6 +342,16 @@ impl Session {
         }
         self.touch();
         index
+    }
+    pub fn apply_look(&mut self, look: &Look) {
+        if self
+            .document
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.apply_look(look))
+        {
+            self.touch();
+        }
     }
     pub fn scene(&self) -> Option<&Scene> {
         self.document.scene.as_ref()

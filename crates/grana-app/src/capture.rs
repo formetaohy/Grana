@@ -256,6 +256,7 @@ mod tests {
             at: 0.0,
             time: 0,
             camera: key_camera,
+            look: grana_animation::Look::empty(),
         });
         let mut second = Camera::new(35.0);
         second.restore(key_camera);
@@ -264,6 +265,7 @@ mod tests {
             at: 0.25,
             time: 1,
             camera: second.state(),
+            look: grana_animation::Look::empty(),
         });
         timeline
     }

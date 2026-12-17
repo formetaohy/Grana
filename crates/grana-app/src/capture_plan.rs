@@ -13,7 +13,17 @@ pub(crate) fn image(
     camera: CameraState,
     region: Region,
 ) -> Plan {
-    Plan::image(path, size, transparent, Pose { time, camera }, region)
+    Plan::image(
+        path,
+        size,
+        transparent,
+        Pose {
+            time,
+            camera,
+            look: None,
+        },
+        region,
+    )
 }
 
 pub(crate) fn figure(
@@ -24,7 +34,17 @@ pub(crate) fn figure(
     camera: CameraState,
     region: Region,
 ) -> Plan {
-    Plan::figure(path, size, transparent, Pose { time, camera }, region)
+    Plan::figure(
+        path,
+        size,
+        transparent,
+        Pose {
+            time,
+            camera,
+            look: None,
+        },
+        region,
+    )
 }
 
 pub(crate) fn movie(

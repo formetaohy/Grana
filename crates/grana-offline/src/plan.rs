@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
+use grana_animation::Look;
 use grana_display::{Camera, CameraState, OutputSize};
 use grana_i18n::Fault;
 use grana_volume::{Pyramid, Region};
@@ -10,10 +11,11 @@ const WIDE_CEILING: u64 = 1 << 30;
 pub const SAMPLES: NonZeroU32 =
     NonZeroU32::new(32).expect("an export draws a positive number of samples");
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Pose {
     pub time: u32,
     pub camera: CameraState,
+    pub look: Option<Look>,
 }
 
 pub(crate) enum Destination {
@@ -47,12 +49,19 @@ pub fn poses(timeline: &grana_animation::Timeline) -> Vec<Pose> {
         .map(|sample| Pose {
             time: sample.time,
             camera: sample.camera,
+            look: (!sample.look.is_empty()).then_some(sample.look),
         })
         .collect()
 }
 
 pub fn frame_poses(frames: u32, camera: CameraState) -> Vec<Pose> {
-    (0..frames).map(|time| Pose { time, camera }).collect()
+    (0..frames)
+        .map(|time| Pose {
+            time,
+            camera,
+            look: None,
+        })
+        .collect()
 }
 
 pub fn movie_poses(

@@ -1,22 +1,26 @@
 use grana_display::{APERTURE_LIMIT, CameraState, FOCUS_LIMIT};
 
+use crate::Look;
+
 const KEY_EPSILON: f32 = 1.0e-3;
 const MAX_FPS: u32 = 240;
 const MAX_DURATION: f32 = 3600.0;
 const HASH_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const HASH_PRIME: u64 = 0x0000_0100_0000_01b3;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Keyframe {
     pub at: f32,
     pub time: u32,
     pub camera: CameraState,
+    pub look: Look,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     pub time: u32,
     pub camera: CameraState,
+    pub look: Look,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,13 +170,13 @@ impl Timeline {
         let first = self.keys.first()?;
         let last = self.keys.last()?;
         if at <= first.at {
-            return Some(held(*first));
+            return Some(held(first));
         }
         if at >= last.at {
-            return Some(held(*last));
+            return Some(held(last));
         }
         let index = self.keys.partition_point(|key| key.at <= at);
-        Some(blended(self.keys[index - 1], self.keys[index], at))
+        Some(blended(&self.keys[index - 1], &self.keys[index], at))
     }
 
     pub fn sample_frame(&self, index: u32) -> Option<Sample> {
@@ -213,19 +217,21 @@ impl Timeline {
                 }
                 None => hash = mix(hash, 0),
             }
+            key.look.hash_into(|value| hash = mix(hash, value));
         }
         hash
     }
 }
 
-fn held(key: Keyframe) -> Sample {
+fn held(key: &Keyframe) -> Sample {
     Sample {
         time: key.time,
         camera: key.camera,
+        look: key.look.clone(),
     }
 }
 
-fn blended(from: Keyframe, to: Keyframe, at: f32) -> Sample {
+fn blended(from: &Keyframe, to: &Keyframe, at: f32) -> Sample {
     let span = to.at - from.at;
     assert!(span > 0.0, "a blended segment spans a positive moment");
     let t = ((at - from.at) / span).clamp(0.0, 1.0);
@@ -284,7 +290,11 @@ fn blended(from: Keyframe, to: Keyframe, at: f32) -> Sample {
     let time = lerp(from.time as f32, to.time as f32)
         .round()
         .clamp(from.time.min(to.time) as f32, from.time.max(to.time) as f32) as u32;
-    Sample { time, camera }
+    Sample {
+        time,
+        camera,
+        look: Look::blended(&from.look, &to.look, eased),
+    }
 }
 
 fn plausible_camera(camera: &CameraState) -> bool {
@@ -330,6 +340,7 @@ mod tests {
             at,
             time: 0,
             camera,
+            look: Look::empty(),
         }
     }
 
@@ -434,6 +445,92 @@ mod tests {
         let index = timeline.insert(key(1.0 + 0.0011, camera(1.0)));
         assert_eq!(timeline.keys().len(), 2);
         assert_eq!(index, 1);
+    }
+
+    #[test]
+    fn looks_interpolate_channels_and_object_sets() {
+        let from = crate::Look::new(
+            vec![
+                crate::ChannelLook::new(true, 0.0),
+                crate::ChannelLook::new(true, 1.0),
+            ],
+            vec![
+                crate::SetLook::checked("b", true, 0.0).expect("a set look"),
+                crate::SetLook::checked("a", true, 1.0).expect("a set look"),
+            ],
+        )
+        .expect("a look");
+        let to = crate::Look::new(
+            vec![
+                crate::ChannelLook::new(false, 1.0),
+                crate::ChannelLook::new(false, 0.0),
+            ],
+            vec![
+                crate::SetLook::checked("a", false, 0.0).expect("a set look"),
+                crate::SetLook::checked("b", false, 1.0).expect("a set look"),
+            ],
+        )
+        .expect("a look");
+        let timeline = timeline(
+            Keyframe {
+                at: 0.0,
+                time: 0,
+                camera: camera(0.0),
+                look: from,
+            },
+            Keyframe {
+                at: 1.0,
+                time: 0,
+                camera: camera(0.0),
+                look: to,
+            },
+        );
+        let sample = timeline.sample(0.5).expect("a midpoint sample exists");
+        assert_eq!(sample.look.channels().len(), 2);
+        assert!(!sample.look.channels()[0].enabled());
+        assert!((sample.look.channels()[0].opacity() - 0.5).abs() < 1.0e-6);
+        assert!((sample.look.channels()[1].opacity() - 0.5).abs() < 1.0e-6);
+        assert_eq!(sample.look.sets().len(), 2);
+        assert_eq!(sample.look.sets()[0].key(), "a");
+        assert!(!sample.look.sets()[0].visible());
+        assert!((sample.look.sets()[0].opacity() - 0.5).abs() < 1.0e-6);
+        assert_eq!(sample.look.sets()[1].key(), "b");
+        assert!((sample.look.sets()[1].opacity() - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn keyframe_looks_change_the_timeline_digest() {
+        let plain = timeline(key(0.0, camera(0.0)), key(1.0, camera(0.0)));
+        let mut with_look = timeline(key(0.0, camera(0.0)), key(1.0, camera(0.0)));
+        with_look.insert(Keyframe {
+            at: 0.0,
+            time: 0,
+            camera: camera(0.0),
+            look: crate::Look::new(vec![crate::ChannelLook::new(true, 0.5)], Vec::new())
+                .expect("a look"),
+        });
+        assert_ne!(plain.document(), with_look.document());
+    }
+
+    #[test]
+    fn looks_reject_duplicate_sets_and_invalid_opacity() {
+        assert!(
+            crate::ChannelLook::checked(true, 1.5).is_err()
+                && crate::ChannelLook::checked(true, f32::NAN).is_err()
+        );
+        assert!(
+            crate::SetLook::checked("a", true, 0.5).is_ok()
+                && crate::SetLook::checked(" ", true, 0.5).is_err()
+                && crate::SetLook::checked("a", true, -0.1).is_err()
+        );
+        let duplicate = crate::Look::new(
+            Vec::new(),
+            vec![
+                crate::SetLook::checked("a", true, 0.5).expect("a set look"),
+                crate::SetLook::checked("a", false, 0.5).expect("a set look"),
+            ],
+        );
+        assert!(duplicate.is_err());
     }
 
     #[test]

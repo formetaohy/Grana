@@ -51,6 +51,8 @@ pub fn term(language: Language, english: &str) -> Option<String> {
         "diffusion" => "扩散系数",
         "anomalous exponent" => "异常指数",
         "radius of gyration" => "回旋半径",
+        "peak speed" => "峰值速度",
+        "acceleration" => "加速度",
         "confidence" => "置信度",
         "mean" => "均值",
         "minimum" => "最小值",

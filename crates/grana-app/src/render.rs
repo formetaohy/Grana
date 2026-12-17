@@ -117,6 +117,7 @@ pub fn run(request: &Request) -> Result<PathBuf, Fault> {
             Pose {
                 time,
                 camera: camera.state(),
+                look: None,
             },
             scene.region,
         )
@@ -270,7 +271,11 @@ impl Job<'_> {
                     self.output.to_path_buf(),
                     self.size,
                     self.request.transparent,
-                    Pose { time, camera },
+                    Pose {
+                        time,
+                        camera,
+                        look: None,
+                    },
                     region,
                 ))
             }
@@ -287,7 +292,11 @@ impl Job<'_> {
                     self.output.to_path_buf(),
                     self.size,
                     self.request.transparent,
-                    Pose { time, camera },
+                    Pose {
+                        time,
+                        camera,
+                        look: None,
+                    },
                     region,
                 ))
             }

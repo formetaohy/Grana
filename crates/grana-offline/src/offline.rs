@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grana_gpu::{Headless, Pipelines};
-use grana_render::{FrameBudget, Renderer};
+use grana_render::{Demand, FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_sync::Cancel;
 use grana_ui::Ui;
@@ -170,7 +170,7 @@ impl Offline {
         let traced = std::env::var_os("GRANA_TRACE").is_some();
         let pyramid = scene.dataset.pyramid().clone();
         let size = plan.size().to_array();
-        let mut demand = grana_engine::demand(&scene);
+        let mut demand = plan_demand(&plan, &mut scene);
         demand.set_transparent(demand.transparent() || plan.transparent());
         let needed = match plan::residency(&plan, &pyramid, demand.volume()) {
             Ok(needed) => needed,
@@ -342,7 +342,7 @@ impl Offline {
             }
             progress(0, export.progress().1);
             let mut frames = grana_engine::SceneCache::new();
-            let mut shown: Option<u32> = None;
+            let mut shown: Option<(u32, Vec<bool>)> = None;
             let mut cache = grana_engine::Cache::new();
             let mut keys = grana_engine::KeyCache::new();
             loop {
@@ -358,8 +358,20 @@ impl Offline {
                     };
                 }
                 let pose = export.pose();
+                if let Some(look) = &pose.look {
+                    scene.apply_look(look);
+                }
                 scene.set_time(pose.time);
-                if shown != Some(pose.time) {
+                let visible = (0..scene.channels.len())
+                    .map(|channel| {
+                        scene
+                            .traced_object(channel)
+                            .and_then(|set| scene.objects.get(set))
+                            .is_some_and(|set| scene.shown(set))
+                    })
+                    .collect::<Vec<_>>();
+                let marker = (pose.time, visible);
+                if shown.as_ref() != Some(&marker) {
                     match surfaces.frame(&scene, pose.time, cancel) {
                         Ok(held) => {
                             let mut installed = vec![false; scene.channels.len()];
@@ -397,7 +409,7 @@ impl Offline {
                                 export.discard();
                                 return Outcome::Failed { detail: fault };
                             }
-                            shown = Some(pose.time);
+                            shown = Some(marker);
                         }
                         Err(fault) => {
                             export.discard();
@@ -659,6 +671,34 @@ impl Offline {
     }
 }
 
+fn plan_demand(plan: &plan::Plan, scene: &mut Scene) -> Demand {
+    let base = scene.look();
+    let mut total = Demand::none();
+    let mut absorb = |held: Demand| {
+        total.set_surfaces(total.surfaces() || held.surfaces());
+        total.set_volume(total.volume() || held.volume());
+        total.set_transparent(total.transparent() || held.transparent());
+        total.set_splats(total.splats() || held.splats());
+        total.set_temporal(total.temporal() || held.temporal());
+    };
+    let mut animated = false;
+    for pose in plan.poses() {
+        if let Some(look) = &pose.look {
+            animated = true;
+            scene.apply_look(&base);
+            scene.apply_look(look);
+        }
+        absorb(grana_engine::demand(scene));
+        if pose.look.is_some() {
+            scene.apply_look(&base);
+        }
+    }
+    if animated {
+        scene.apply_look(&base);
+    }
+    total
+}
+
 fn allowance(size: [u32; 2], footprint: Footprint) -> Result<u64, Fault> {
     let total = grana_render::DEFAULT_BUDGET;
     let export = footprint.bytes();
@@ -677,8 +717,10 @@ fn allowance(size: [u32; 2], footprint: Footprint) -> Result<u64, Fault> {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
+    use std::path::PathBuf;
     use std::sync::Arc;
 
+    use grana_animation::{ChannelLook, Look};
     use grana_display::{Camera, OutputSize};
     use grana_scene::{Dataset, Scene};
     use grana_volume::{
@@ -764,6 +806,7 @@ mod tests {
             Pose {
                 time: 0,
                 camera: camera.state(),
+                look: None,
             },
             scene.region,
             NonZeroU32::new(1).expect("a picture draws one sample"),
@@ -779,6 +822,38 @@ mod tests {
 
     fn task(size: [u32; 2]) -> Task {
         task_with(size, Arc::new(Synthetic))
+    }
+
+    #[test]
+    fn an_animated_look_contributes_to_the_export_demand() {
+        let Task {
+            mut scene,
+            plan: picture_plan,
+            ..
+        } = task_with([16, 16], Arc::new(Synthetic));
+        let camera = Camera::new(35.0).state();
+        let region = scene.region;
+        scene.channels[0].enabled = false;
+        let enabled = Look::new(vec![ChannelLook::new(true, 1.0)], Vec::new()).expect("a look");
+        let pose = Pose {
+            time: 0,
+            camera,
+            look: Some(enabled),
+        };
+        let plan = crate::plan::Plan::movie(
+            PathBuf::new(),
+            picture_plan.size(),
+            false,
+            vec![pose],
+            1,
+            region,
+        );
+        let demand = plan_demand(&plan, &mut scene);
+        assert!(demand.volume());
+        assert!(
+            !scene.channels[0].enabled,
+            "computing the demand restores the scene look"
+        );
     }
 
     fn picture(offline: &mut Offline, size: [u32; 2]) -> Vec<u8> {
@@ -819,6 +894,53 @@ mod tests {
             pixels, expected,
             "a retried export renders the detail the available memory fits"
         );
+    }
+
+    #[test]
+    fn a_pose_look_overrides_the_scene_display_during_an_export() {
+        let _guard = graphics_tests();
+        let Ok(mut offline) = Offline::headless() else {
+            return;
+        };
+        let Task {
+            mut scene,
+            bricks,
+            surfaces,
+            language,
+            ..
+        } = task_with([64, 64], Arc::new(Synthetic));
+        let mut camera = Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        scene.channels[0].enabled = false;
+        let look = Look::new(vec![ChannelLook::new(true, 1.0)], Vec::new()).expect("a look");
+        let plan = crate::plan::Plan::picture(
+            OutputSize::of(64, 64),
+            Pose {
+                time: 0,
+                camera: camera.state(),
+                look: Some(look),
+            },
+            scene.region,
+            NonZeroU32::new(1).expect("a picture draws one sample"),
+        );
+        let task = Task {
+            plan,
+            scene,
+            bricks,
+            surfaces,
+            language,
+        };
+        match offline.run(task, &Cancel::new(), &mut |_, _| {}) {
+            Outcome::Picture { pixels, .. } => {
+                assert!(
+                    pixels.iter().any(|value| *value != 0),
+                    "the pose look enables the rendered channel"
+                );
+            }
+            Outcome::Complete { .. } => panic!("a picture destination completes a bare picture"),
+            Outcome::Failed { detail } => panic!("the looked export failed: {detail}"),
+            Outcome::Cancelled => panic!("the looked export was not cancelled"),
+        }
     }
 
     #[test]

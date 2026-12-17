@@ -8,6 +8,8 @@ pub struct Dynamics {
     gyration: f64,
     diffusion: Option<f64>,
     anomalous: Option<f64>,
+    peak_speed: Option<f64>,
+    acceleration: Option<f64>,
 }
 
 impl Dynamics {
@@ -17,11 +19,31 @@ impl Dynamics {
             "the dynamics of a track read a positive frame interval"
         );
         let gyration = Self::gyration_of(positions);
+        let velocities = Self::velocities(positions, interval);
+        let peak_speed = (!velocities.is_empty()).then(|| {
+            velocities
+                .iter()
+                .map(|velocity| Self::norm(*velocity))
+                .fold(0.0, f64::max)
+        });
+        let acceleration = (velocities.len() >= 2).then(|| {
+            let count = (velocities.len() - 1) as f64;
+            velocities
+                .windows(2)
+                .map(|pair| {
+                    let change = Self::difference(pair[1], pair[0]);
+                    Self::norm(change) / interval
+                })
+                .sum::<f64>()
+                / count
+        });
         let Some(squares) = Self::mean_squared(positions) else {
             return Self {
                 gyration,
                 diffusion: None,
                 anomalous: None,
+                peak_speed,
+                acceleration,
             };
         };
         let Some((diffusion, anomalous)) = Self::fit(&squares, interval) else {
@@ -29,12 +51,16 @@ impl Dynamics {
                 gyration,
                 diffusion: None,
                 anomalous: None,
+                peak_speed,
+                acceleration,
             };
         };
         Self {
             gyration,
             diffusion: Some(diffusion),
             anomalous: Some(anomalous),
+            peak_speed,
+            acceleration,
         }
     }
 
@@ -48,6 +74,32 @@ impl Dynamics {
 
     pub fn anomalous(self) -> Option<f64> {
         self.anomalous
+    }
+
+    pub fn peak_speed(self) -> Option<f64> {
+        self.peak_speed
+    }
+
+    pub fn acceleration(self) -> Option<f64> {
+        self.acceleration
+    }
+
+    fn velocities(positions: &[[f32; 3]], interval: f64) -> Vec<[f64; 3]> {
+        positions
+            .windows(2)
+            .map(|pair| {
+                [0, 1, 2]
+                    .map(|axis| (f64::from(pair[1][axis]) - f64::from(pair[0][axis])) / interval)
+            })
+            .collect()
+    }
+
+    fn difference(second: [f64; 3], first: [f64; 3]) -> [f64; 3] {
+        [0, 1, 2].map(|axis| second[axis] - first[axis])
+    }
+
+    fn norm(vector: [f64; 3]) -> f64 {
+        vector.iter().map(|value| value * value).sum::<f64>().sqrt()
     }
 
     fn gyration_of(positions: &[[f32; 3]]) -> f64 {

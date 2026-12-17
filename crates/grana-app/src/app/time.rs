@@ -37,6 +37,7 @@ impl App {
             at,
             time: scene.time(),
             camera: self.panes.pane(0).camera().state(),
+            look: scene.look(),
         };
         let index = self.session.insert_keyframe(key);
         self.workspace.playback.position = at;
@@ -127,6 +128,7 @@ impl App {
         if let Some(sample) = self.session.timeline().sample(position) {
             self.panes.primary_mut().camera_mut().restore(sample.camera);
             self.session.set_time(sample.time);
+            self.session.apply_look(&sample.look);
         }
     }
 

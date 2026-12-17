@@ -218,6 +218,7 @@ mod tests {
                 focus: 10.0,
                 slice: None,
             },
+            look: crate::Look::empty(),
         });
         timeline
     }

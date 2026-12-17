@@ -1,4 +1,4 @@
-use grana_animation::{Animations, Keyframe, Timeline};
+use grana_animation::{Animations, Keyframe, Look, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
 use grana_measure::{
@@ -284,6 +284,23 @@ impl Encode for Keyframe {
         writer.f32(self.at);
         writer.u32(self.time);
         self.camera.encode(writer);
+        self.look.encode(writer);
+    }
+}
+
+impl Encode for Look {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.count(self.channels().len());
+        for channel in self.channels() {
+            writer.bool(channel.enabled());
+            writer.f32(channel.opacity());
+        }
+        writer.count(self.sets().len());
+        for set in self.sets() {
+            writer.string(set.key());
+            writer.bool(set.visible());
+            writer.f32(set.opacity());
+        }
     }
 }
 
@@ -700,6 +717,8 @@ fn unit_tag(unit: Unit) -> u8 {
         Unit::SquareVoxelPerSecond => 12,
         Unit::MicrometerInverse => 13,
         Unit::VoxelInverse => 14,
+        Unit::MicrometerPerSecondSquared => 15,
+        Unit::VoxelPerSecondSquared => 16,
     }
 }
 

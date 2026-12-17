@@ -236,7 +236,7 @@ impl Export {
     }
 
     pub(crate) fn pose(&self) -> Pose {
-        self.poses[self.frame.min(self.poses.len() - 1)]
+        self.poses[self.frame.min(self.poses.len() - 1)].clone()
     }
 
     pub(crate) fn next_surface_time(&self) -> Option<u32> {
@@ -277,7 +277,7 @@ impl Export {
                 .harvest(device, scene, Poll::Await)
                 .unwrap_or(Step::Running);
         }
-        let pose = self.poses[self.frame];
+        let pose = self.poses[self.frame].clone();
         if self.attempts == 0 {
             renderer.restart();
         }
@@ -368,7 +368,7 @@ impl Export {
             Ok(false) => return None,
             Err(error) => return Some(self.fail(Fault::external(error.to_string()))),
         }
-        let pose = self.poses[self.written.min(self.poses.len() - 1)];
+        let pose = self.poses[self.written.min(self.poses.len() - 1)].clone();
         let camera = camera(&pose.camera);
         let physical = camera.world_per_point(self.viewport.size[1] as f32, camera.distance());
         let transparent = self.transparent;

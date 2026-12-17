@@ -2,7 +2,9 @@ use grana_object::{
     IntensityTable, Polygon, SampleStatistics, SpineKind, SurfaceStatistics, TrackId, TrackSet,
 };
 
-use crate::column::{Column, Unit, area_key, diffusion_key, length_key, speed_key, volume_key};
+use crate::column::{
+    Column, Unit, acceleration_key, area_key, diffusion_key, length_key, speed_key, volume_key,
+};
 use crate::table::Objects;
 
 const FRACTIONAL_DECIMALS: u8 = 3;
@@ -622,10 +624,12 @@ pub enum TrackMeasurement {
     Diffusion,
     Anomalous,
     Gyration,
+    PeakSpeed,
+    Acceleration,
 }
 
 impl TrackMeasurement {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Track,
         Self::Parent,
         Self::Daughters,
@@ -642,6 +646,8 @@ impl TrackMeasurement {
         Self::Diffusion,
         Self::Anomalous,
         Self::Gyration,
+        Self::PeakSpeed,
+        Self::Acceleration,
     ];
 
     pub fn index(self) -> u8 {
@@ -662,6 +668,8 @@ impl TrackMeasurement {
             Self::Diffusion => 13,
             Self::Anomalous => 14,
             Self::Gyration => 15,
+            Self::PeakSpeed => 16,
+            Self::Acceleration => 17,
         }
     }
 
@@ -687,6 +695,8 @@ impl TrackMeasurement {
             Self::Diffusion => "diffusion",
             Self::Anomalous => "anomalous exponent",
             Self::Gyration => "radius of gyration",
+            Self::PeakSpeed => "peak speed",
+            Self::Acceleration => "acceleration",
         }
     }
 
@@ -729,6 +739,12 @@ impl TrackMeasurement {
             ),
             Self::Anomalous => ("anomalous".to_string(), Unit::Count, 3),
             Self::Gyration => (length_key("gyration"), Unit::Micrometer, 3),
+            Self::PeakSpeed => (speed_key("peak_speed"), Unit::MicrometerPerSecond, 4),
+            Self::Acceleration => (
+                acceleration_key("acceleration"),
+                Unit::MicrometerPerSecondSquared,
+                4,
+            ),
         }
     }
 
@@ -752,6 +768,8 @@ impl TrackMeasurement {
             Self::Diffusion => statistics.dynamics().diffusion().unwrap_or(f64::NAN),
             Self::Anomalous => statistics.dynamics().anomalous().unwrap_or(f64::NAN),
             Self::Gyration => statistics.dynamics().gyration(),
+            Self::PeakSpeed => statistics.peak_speed().unwrap_or(f64::NAN),
+            Self::Acceleration => statistics.acceleration().unwrap_or(f64::NAN),
         }
     }
 }
@@ -781,12 +799,22 @@ mod tests {
         assert_eq!(TrackMeasurement::Diffusion.index(), 13);
         assert_eq!(TrackMeasurement::Anomalous.index(), 14);
         assert_eq!(TrackMeasurement::Gyration.index(), 15);
+        assert_eq!(TrackMeasurement::PeakSpeed.index(), 16);
+        assert_eq!(TrackMeasurement::Acceleration.index(), 17);
         for measurement in TrackMeasurement::ALL {
             assert_eq!(
                 TrackMeasurement::from_index(measurement.index()),
                 Some(measurement)
             );
         }
+    }
+
+    #[test]
+    fn a_single_step_track_has_no_acceleration() {
+        let set = walk(2, 0.4);
+        let track = TrackId::new(1);
+        assert!(TrackMeasurement::Acceleration.value(track, &set).is_nan());
+        assert!((TrackMeasurement::PeakSpeed.value(track, &set) - 0.8).abs() < 1.0e-5);
     }
 
     #[test]
@@ -802,7 +830,39 @@ mod tests {
         assert!(keys.contains(&"diffusion_um2_s"), "{keys:?}");
         assert!(keys.contains(&"anomalous"), "{keys:?}");
         assert!(keys.contains(&"gyration_um"), "{keys:?}");
-        assert_eq!(TrackMeasurement::ALL.len(), 16);
+        assert!(keys.contains(&"peak_speed_um_s"), "{keys:?}");
+        assert!(keys.contains(&"acceleration_um_s2"), "{keys:?}");
+        assert_eq!(TrackMeasurement::ALL.len(), 18);
+    }
+
+    #[test]
+    fn a_walk_reports_peak_speed_and_acceleration() {
+        let set = walk(24, 0.4);
+        let track = TrackId::new(1);
+        let peak = TrackMeasurement::PeakSpeed.value(track, &set);
+        assert!((peak - 0.8).abs() < 1.0e-5, "{peak}");
+        let acceleration = TrackMeasurement::Acceleration.value(track, &set);
+        assert!(acceleration.abs() < 1.0e-6, "{acceleration}");
+        let turning = TrackSet::try_with_links(
+            0.5,
+            vec![Track::new(
+                TrackId::new(2),
+                vec![
+                    TrackNode::new(0, ObjectId::new(1), [0.0, 0.0, 0.0]),
+                    TrackNode::new(1, ObjectId::new(2), [1.0, 0.0, 0.0]),
+                    TrackNode::new(2, ObjectId::new(3), [1.0, 1.0, 0.0]),
+                ],
+            )],
+            Vec::new(),
+        )
+        .expect("the turn forms a track set");
+        let turning_peak = TrackMeasurement::PeakSpeed.value(TrackId::new(2), &turning);
+        let turning_acceleration = TrackMeasurement::Acceleration.value(TrackId::new(2), &turning);
+        assert!((turning_peak - 2.0).abs() < 1.0e-5, "{turning_peak}");
+        assert!(
+            (turning_acceleration - 2.0_f64.sqrt() * 2.0 / 0.5).abs() < 1.0e-5,
+            "{turning_acceleration}"
+        );
     }
 
     #[test]
@@ -838,6 +898,8 @@ mod tests {
         assert!(TrackMeasurement::Diffusion.value(track, &set).is_nan());
         assert!(TrackMeasurement::Anomalous.value(track, &set).is_nan());
         assert_eq!(TrackMeasurement::Gyration.value(track, &set), 0.0);
+        assert_eq!(TrackMeasurement::PeakSpeed.value(track, &set), 0.0);
+        assert_eq!(TrackMeasurement::Acceleration.value(track, &set), 0.0);
     }
 
     #[test]

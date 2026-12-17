@@ -25,6 +25,7 @@ use crate::state::{ChannelState, ChannelStateParts, HASH_OFFSET, SetState, mix};
 use crate::table_request::TableRequest;
 use crate::track_layer::TrackLayer;
 use glam::Vec3;
+use grana_animation::{ChannelLook, Look, SetLook};
 use grana_display::{Coloring, Extent, Material, Shading, identity};
 use grana_geometry::ray_hit;
 use grana_measure::{Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, Table};
@@ -851,6 +852,61 @@ impl Scene {
     pub fn select_channel(&mut self, index: usize) {
         assert!(index < self.channels.len(), "channel index out of bounds");
         self.selected = index;
+    }
+
+    pub fn look(&self) -> Look {
+        let channels = self
+            .channels
+            .iter()
+            .map(|channel| ChannelLook::new(channel.enabled, channel.opacity))
+            .collect();
+        let sets = self
+            .objects
+            .iter()
+            .map(|set| {
+                SetLook::checked(set.key().as_str(), set.visible(), set.opacity())
+                    .expect("an object set carries a plausible look")
+            })
+            .collect();
+        Look::new(channels, sets).expect("a scene carries a plausible look")
+    }
+
+    pub fn apply_look(&mut self, look: &Look) -> bool {
+        let mut changed = false;
+        for (index, source) in look.channels().iter().enumerate() {
+            let Some(channel) = self.channels.get_mut(index) else {
+                break;
+            };
+            if channel.enabled != source.enabled() {
+                channel.enabled = source.enabled();
+                changed = true;
+            }
+            if channel.opacity != source.opacity() {
+                channel.opacity = source.opacity();
+                changed = true;
+            }
+        }
+        let targets = look
+            .sets()
+            .iter()
+            .filter_map(|source| {
+                self.objects
+                    .iter()
+                    .find(|set| set.key().as_str() == source.key())
+                    .map(|set| (set.id(), source))
+            })
+            .collect::<Vec<_>>();
+        for (id, source) in targets {
+            let set = self
+                .objects
+                .get_mut(id)
+                .expect("the matched object set remains in the scene");
+            let before = (set.visible(), set.opacity());
+            set.set_visible(source.visible());
+            set.set_opacity(source.opacity());
+            changed |= before != (set.visible(), set.opacity());
+        }
+        changed
     }
 
     pub fn presentation(&self) -> Presentation {
