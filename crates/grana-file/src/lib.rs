@@ -247,6 +247,30 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic.commit()
 }
 
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = segment(path)?;
+    for attempt in 0..3 {
+        let staging = path.with_file_name(format!(
+            "{HIDDEN}{name}.{}-{}{STAGING_SUFFIX}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Err(error) = fs::write(&staging, bytes) {
+            let _ = remove_if_present(&staging);
+            return Err(error);
+        }
+        match rename_replace(&staging, path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && attempt < 2 => {}
+            Err(error) => {
+                let _ = remove_if_present(&staging);
+                return Err(error);
+            }
+        }
+    }
+    unreachable!("a replace retries a staging file removed by a concurrent recovery")
+}
+
 pub fn bytes(path: &Path) -> io::Result<u64> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() {
@@ -337,32 +361,31 @@ fn sync_parent(target: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
 
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+#[cfg(windows)]
+fn move_file(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
-    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
     }
 
-    let from = from
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<u16>>();
-    let to = to
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect::<Vec<u16>>();
+    let from = wide(from);
+    let to = wide(to);
     let moved = unsafe {
         MoveFileExW(
             from.as_ptr(),
             to.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            flags | MOVEFILE_REPLACE_EXISTING,
         )
     };
     if moved == 0 {
@@ -371,8 +394,24 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    move_file(from, to, MOVEFILE_WRITE_THROUGH)
+}
+
+#[cfg(windows)]
+fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
+    move_file(from, to, 0)
+}
+
 #[cfg(not(windows))]
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+#[cfg(not(windows))]
+fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 

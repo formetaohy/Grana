@@ -105,14 +105,7 @@ impl DiskCache {
             Ok(metadata) if metadata.is_file() => metadata.len(),
             _ => 0,
         };
-        if replaced == payload.len() as u64
-            && replaced > 0
-            && std::fs::read(&path).is_ok_and(|held| held == payload)
-        {
-            self.touch(&path);
-            return Ok(());
-        }
-        grana_file::write(&path, payload).map_err(|error| cache_error(&path, error))?;
+        grana_file::replace(&path, payload).map_err(|error| cache_error(&path, error))?;
         self.touch(&path);
         self.grow(payload.len() as u64, replaced);
         Ok(())

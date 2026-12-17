@@ -443,8 +443,13 @@ impl VoxelData {
 
     pub fn to_le_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.bytes() as usize);
-        self.for_each_le_bytes(&mut |bytes| out.extend_from_slice(bytes));
+        self.encode_le_bytes(&mut out);
         out
+    }
+
+    pub fn encode_le_bytes(&self, out: &mut Vec<u8>) {
+        out.reserve(self.bytes() as usize);
+        self.for_each_le_bytes(&mut |bytes| out.extend_from_slice(bytes));
     }
 
     pub fn for_each_le_bytes(&self, visit: &mut impl FnMut(&[u8])) {

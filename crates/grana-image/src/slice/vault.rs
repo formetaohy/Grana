@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use grana_store::Pages;
@@ -15,11 +15,6 @@ use crate::region;
 use crate::slice::sparse::Sparse;
 use crate::slice::store::{Shape, Store};
 use crate::slice::{Key, Plane, mip, mix};
-
-enum Control {
-    Interrupted,
-    Failed(Error),
-}
 
 enum Storage {
     Sparse(Sparse),
@@ -38,7 +33,7 @@ impl Storage {
 pub(crate) struct Vault {
     reader: Reader,
     storage: Storage,
-    identity: Arc<crate::identity::IdentityCell>,
+    namespace: u64,
     stamps: StampMemo,
     reuse: Reuse,
 }
@@ -46,7 +41,7 @@ pub(crate) struct Vault {
 impl Vault {
     pub(crate) fn new(
         reader: Reader,
-        identity: Arc<crate::identity::IdentityCell>,
+        namespace: u64,
         cache: Option<&Path>,
         pyramid: &Pyramid,
     ) -> Result<Self, Error> {
@@ -57,7 +52,7 @@ impl Vault {
         Ok(Self {
             reader,
             storage,
-            identity,
+            namespace,
             stamps: StampMemo::default(),
             reuse: Reuse::default(),
         })
@@ -104,7 +99,7 @@ impl Vault {
         }
         let mut out = region::allocate(fill, ranges)?;
         let rows = clipped[2].clone();
-        let namespace = self.identity.namespace();
+        let namespace = self.namespace;
         if rows.len() == 1 {
             let plane = self.plane(pyramid, key(namespace, time, level, channel, rows.start))?;
             region::copy_plane(
@@ -136,66 +131,21 @@ impl Vault {
             self.reuse.reused();
             return Ok(held);
         }
-        let built = self.derive(pyramid, key)?;
-        self.reuse.built();
-        Ok(planes().publish(key, built))
+        let built = AtomicBool::new(false);
+        let held = planes().load(key, || {
+            built.store(true, Ordering::Relaxed);
+            self.derive(pyramid, key)
+        })?;
+        if built.load(Ordering::Relaxed) {
+            self.reuse.built();
+        } else {
+            self.reuse.reused();
+        }
+        Ok(held)
     }
 
     pub(crate) fn reuse(&self) -> PlaneReuse {
         self.reuse.snapshot()
-    }
-
-    pub(crate) fn materialize(
-        &self,
-        pyramid: &Pyramid,
-        mut time: u32,
-        target: &(dyn Fn() -> u32 + Send + Sync),
-        stop: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<bool, Error> {
-        if matches!(self.storage, Storage::Sparse(_)) {
-            return Ok(true);
-        }
-        let namespace = self.identity.namespace();
-        let count = pyramid.channel_count();
-        loop {
-            let mut fresh = false;
-            'pass: for level in pyramid.stored()..pyramid.level_count() {
-                let depth = pyramid.level(level).extent().z();
-                for channel in 0..count {
-                    if stop() {
-                        return Ok(false);
-                    }
-                    let outcome = (0..depth).into_par_iter().try_for_each(|z| {
-                        if stop() || target() != time {
-                            return Err(Control::Interrupted);
-                        }
-                        self.plane(pyramid, key(namespace, time, level, channel, z))
-                            .map(|_| ())
-                            .map_err(Control::Failed)
-                    });
-                    match outcome {
-                        Ok(()) => {}
-                        Err(Control::Interrupted) => {
-                            if stop() {
-                                return Ok(false);
-                            }
-                            time = target();
-                            fresh = true;
-                            break 'pass;
-                        }
-                        Err(Control::Failed(error)) => return Err(error),
-                    }
-                }
-            }
-            if fresh {
-                continue;
-            }
-            let desired = target();
-            if desired == time {
-                return Ok(true);
-            }
-            time = desired;
-        }
     }
 
     fn derive(&self, pyramid: &Pyramid, key: Key) -> Result<Plane, Error> {
@@ -236,17 +186,14 @@ impl Vault {
         let lowered =
             key.with_level(key.level - 1)
                 .with_z(if halved_z { 2 * key.z } else { key.z });
-        let (lower, upper) = if halved_z {
+        let lower = self.plane(pyramid, lowered)?;
+        let upper = if halved_z {
             let uppered = key
                 .with_level(key.level - 1)
                 .with_z((2 * key.z + 1).min(child.z() - 1));
-            let (lower, upper) = rayon::join(
-                || self.plane(pyramid, lowered),
-                || self.plane(pyramid, uppered),
-            );
-            (lower?, Some(upper?))
+            Some(self.plane(pyramid, uppered)?)
         } else {
-            (self.plane(pyramid, lowered)?, None)
+            None
         };
         let held = mip::reduce(
             &lower,
@@ -330,7 +277,7 @@ impl Vault {
         let Some(store) = self.storage.disk() else {
             return Ok(None);
         };
-        let namespace = self.identity.namespace();
+        let namespace = self.namespace;
         let level_key = level_key(level);
         if !store.has_hollow(namespace, level_key, time) {
             return Ok(None);
@@ -373,7 +320,7 @@ impl Vault {
             *last &= (1u64 << (64 - excess)) - 1;
         }
         store.save_hollow(
-            self.identity.namespace(),
+            self.namespace,
             level_key(level),
             time,
             stamp,

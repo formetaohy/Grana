@@ -4,20 +4,28 @@ use weezl::decode::Decoder;
 pub(crate) fn decode(input: &[u8], expected: usize, kind: &str) -> Result<Vec<u8>, String> {
     use weezl::LzwStatus;
     let mut decoder = Decoder::with_tiff_size_switch(BitOrder::Msb, 8);
-    let mut decoded = Vec::with_capacity(expected);
-    let mut chunk = [0u8; 8192];
+    let mut decoded = vec![0u8; expected];
+    let mut filled = 0usize;
     let mut rest = input;
     loop {
-        let result = decoder.decode_bytes(rest, &mut chunk);
+        if filled == decoded.len() {
+            let mut probe = [0u8; 1];
+            let result = decoder.decode_bytes(rest, &mut probe);
+            result
+                .status
+                .map_err(|error| format!("the {kind} LZW stream is invalid: {error}"))?;
+            if result.consumed_out > 0 {
+                return Err(format!(
+                    "the {kind} LZW stream decodes past its declared block"
+                ));
+            }
+            break;
+        }
+        let result = decoder.decode_bytes(rest, &mut decoded[filled..]);
         let status = result
             .status
             .map_err(|error| format!("the {kind} LZW stream is invalid: {error}"))?;
-        decoded.extend_from_slice(&chunk[..result.consumed_out]);
-        if decoded.len() > expected {
-            return Err(format!(
-                "the {kind} LZW stream decodes past its declared block"
-            ));
-        }
+        filled += result.consumed_out;
         rest = &rest[result.consumed_in..];
         match status {
             LzwStatus::Done => break,
@@ -34,5 +42,6 @@ pub(crate) fn decode(input: &[u8], expected: usize, kind: &str) -> Result<Vec<u8
             }
         }
     }
+    decoded.truncate(filled);
     Ok(decoded)
 }

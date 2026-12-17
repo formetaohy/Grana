@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use grana_volume::{
     BRICK_SIDE, BrickCoord, BrickGrid, Extent, NoData, Pyramid, Reduction, VoxelData,
@@ -14,6 +15,8 @@ use crate::reader::Reader;
 use crate::region;
 
 const MIN_COMPRESSION: u64 = 32;
+
+const TILE_BUDGET: u64 = PLANE_CACHE / 2;
 
 type Tiles = BTreeMap<[u32; 2], Plane>;
 
@@ -48,26 +51,44 @@ impl Sparse {
             .iter()
             .map(|channel| channel.format().bytes() as u64)
             .sum::<u64>();
-        let bytes = |extent: Extent| extent.voxel_count().saturating_mul(stride);
-        let footprint = pyramid
-            .levels()
-            .iter()
-            .map(|level| bytes(level.extent()))
-            .fold(0u64, u64::saturating_add);
-        if bytes(extent) / MIN_COMPRESSION < image.stored_bytes() || footprint > PLANE_CACHE / 2 {
+        let dense = extent.voxel_count().saturating_mul(stride);
+        if dense / MIN_COMPRESSION < image.stored_bytes() {
             return Ok(None);
         }
-        let channels = (0..pyramid.channel_count())
-            .map(|channel| {
-                (0..extent.z())
-                    .into_par_iter()
-                    .map(|z| {
-                        let data = image.scan_plane(0, channel as u32, z)?;
-                        Ok(split(extent, &data))
-                    })
-                    .collect::<Result<Vec<_>, Error>>()
+        let depth = extent.z() as usize;
+        let count = pyramid.channel_count();
+        let occupied = AtomicU64::new(0);
+        let overflow = AtomicBool::new(false);
+        let scanned = (0..count * depth)
+            .into_par_iter()
+            .map(|job| -> Result<Option<(usize, u32, Tiles)>, Error> {
+                if overflow.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let channel = job / depth;
+                let z = (job % depth) as u32;
+                let data = image.scan_plane(0, channel as u32, z)?;
+                let tiles = split(extent, &data);
+                let held = tiles.values().map(Plane::bytes).sum::<u64>();
+                let total = occupied
+                    .fetch_add(held, Ordering::Relaxed)
+                    .saturating_add(held);
+                if total > TILE_BUDGET {
+                    overflow.store(true, Ordering::Relaxed);
+                    return Ok(None);
+                }
+                Ok(Some((channel, z, tiles)))
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        if overflow.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let mut channels: Vec<Vec<Tiles>> = (0..count)
+            .map(|_| (0..depth).map(|_| Tiles::new()).collect())
+            .collect();
+        for (channel, z, tiles) in scanned.into_iter().flatten() {
+            channels[channel][z as usize] = tiles;
+        }
         let mut levels = vec![Level::new(extent, channels)];
         for level in &pyramid.levels()[1..] {
             let source = levels.last().unwrap();
@@ -85,7 +106,19 @@ impl Sparse {
                         info.semantics().reduction(),
                     )
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            let held = channels
+                .iter()
+                .flat_map(|planes| planes.iter())
+                .flat_map(|tiles| tiles.values())
+                .map(Plane::bytes)
+                .sum::<u64>();
+            let total = occupied
+                .fetch_add(held, Ordering::Relaxed)
+                .saturating_add(held);
+            if total > TILE_BUDGET {
+                return Ok(None);
+            }
             levels.push(Level::new(target, channels));
         }
         Ok(Some(Self { levels }))

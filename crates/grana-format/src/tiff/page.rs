@@ -718,6 +718,29 @@ impl Page {
         })
     }
 
+    pub(crate) fn scan_whole(
+        &self,
+        source: &Source<'_>,
+        scratch: &mut Scratch,
+    ) -> Result<Option<VoxelData>, Error> {
+        if self.samples != 1
+            || self.components != 1
+            || self.channels() != 1
+            || self.layout.per_plane() != 1
+        {
+            return Ok(None);
+        }
+        let block = self.layout.block(0, 0, self.width, self.height);
+        if block.origin != (0, 0) || block.width != self.width || block.rows != self.height {
+            return Ok(None);
+        }
+        let mut data = self.decode(source, &block, &mut scratch.raw, &mut scratch.codec)?;
+        if self.color.inverted() {
+            self.invert(&mut data);
+        }
+        Ok(Some(data))
+    }
+
     pub(crate) fn blank(&self) -> NoData {
         if !(self.color.inverted() && self.components == 1) {
             return NoData::zero(self.format);

@@ -532,7 +532,24 @@ impl Image {
     }
 
     pub fn scan_plane(&self, time: u32, channel: u32, z: u32) -> Result<VoxelData, Error> {
-        let extent = self.levels[0].extent;
+        let level = &self.levels[0];
+        let extent = level.extent;
+        if time < level.planes.frames() && channel < level.planes.channels() && z < extent.z() {
+            let raster = level.planes.index(time, channel, z);
+            if let Some(slot) = level.slots.get(raster).copied() {
+                let volume = self.files.file(slot.file);
+                let page = volume.page(slot.page, level.depth)?;
+                let source = PageSource {
+                    store: &volume.store,
+                    path: &volume.path,
+                    identity: volume.identity(),
+                };
+                let mut scratch = Scratch::default();
+                if let Some(data) = page.scan_whole(&source, &mut scratch)? {
+                    return Ok(data);
+                }
+            }
+        }
         region(
             &self.files,
             &self.levels,

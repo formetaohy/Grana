@@ -46,7 +46,7 @@ impl Store {
     }
 
     pub(crate) fn save(&self, key: Key, shape: Shape, stamp: u64, data: &VoxelData) {
-        let payload = data.to_le_bytes();
+        let length = data.bytes() as usize;
         let mut head = [0u8; HEADER];
         head[0..8].copy_from_slice(&MAGIC);
         write_u32(&mut head, 8, VERSION);
@@ -59,11 +59,11 @@ impl Store {
         write_u32(&mut head, 40, shape.height);
         head[44] = shape.format.code();
         write_u64(&mut head, 48, stamp);
-        write_u64(&mut head, 56, payload.len() as u64);
-        let stored = crc(&head, &payload);
-        let mut bytes = Vec::with_capacity(HEADER + payload.len() + TRAILER);
+        write_u64(&mut head, 56, length as u64);
+        let mut bytes = Vec::with_capacity(HEADER + length + TRAILER);
         bytes.extend_from_slice(&head);
-        bytes.extend_from_slice(&payload);
+        data.encode_le_bytes(&mut bytes);
+        let stored = crc(&head, &bytes[HEADER..]);
         bytes.extend_from_slice(&stored.to_le_bytes());
         if let Err(error) = self.disk.save(&entry(key), &bytes) {
             grana_log::error!(target: "grana::image", %error, "failed to write the pyramid slice cache");
@@ -123,14 +123,12 @@ impl Store {
         write_u64(&mut head, 24, namespace);
         write_u64(&mut head, 32, stamp);
         write_u64(&mut head, 40, bricks);
-        let mut payload = Vec::with_capacity(words.len() * 8);
-        for word in words {
-            payload.extend_from_slice(&word.to_le_bytes());
-        }
-        let stored = crc(&head, &payload);
-        let mut bytes = Vec::with_capacity(HOLLOW_HEADER + payload.len() + TRAILER);
+        let mut bytes = Vec::with_capacity(HOLLOW_HEADER + words.len() * 8 + TRAILER);
         bytes.extend_from_slice(&head);
-        bytes.extend_from_slice(&payload);
+        for word in words {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        let stored = crc(&head, &bytes[HOLLOW_HEADER..]);
         bytes.extend_from_slice(&stored.to_le_bytes());
         if let Err(error) = self
             .disk

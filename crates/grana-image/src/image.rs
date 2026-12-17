@@ -73,7 +73,7 @@ impl Image {
         let cell = Arc::new(crate::identity::IdentityCell::new(weak, spares));
         let vault = Vault::new(
             reader,
-            Arc::clone(&cell),
+            cell.namespace(),
             weak.and(cache.as_deref()),
             &pyramid,
         )?;
@@ -175,15 +175,6 @@ impl Image {
         self.vault
             .save_hollow(&self.pyramid, level, time, words)
             .expect("a hollow grid saves for a level inside the pyramid");
-    }
-
-    pub fn materialize(
-        &self,
-        time: u32,
-        target: &(dyn Fn() -> u32 + Send + Sync),
-        stop: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<bool, Error> {
-        self.vault.materialize(&self.pyramid, time, target, stop)
     }
 
     pub fn plane_reuse(&self) -> PlaneReuse {
