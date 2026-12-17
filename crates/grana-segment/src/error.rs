@@ -42,8 +42,20 @@ impl Error {
     }
 
     pub(crate) fn device_lost(detail: impl Into<String>) -> Self {
-        let detail = detail.into();
-        grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
-        Self::device(detail)
+        Self::device(detail.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn losing_the_segmentation_device_is_not_a_shared_device_loss() {
+        let error = super::Error::device_lost("the segmentation device was lost");
+        assert!(
+            error
+                .to_string()
+                .contains("segmentation device is unusable")
+        );
+        assert!(grana_gpu::health().is_none());
     }
 }

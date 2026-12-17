@@ -25,7 +25,7 @@ pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};
 pub use device::{
     Gpu, Graphics, HEADLESS_FORMAT, Headless, Lost, LostKind, LostReport, health, persist,
-    pressure, relieve, report,
+    pressure, relieve,
 };
 pub use ledger::{Claim, Consumer, Ledger};
 pub use memory::{CAP, Memory, Pool, cap};

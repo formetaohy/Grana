@@ -307,10 +307,13 @@ impl Restorer {
         if jobs.is_empty() {
             return Ok(Vec::new());
         }
-        self.graphics
+        let mut graphics = self
+            .graphics
             .lock()
-            .map_err(|_| "the restore graphics lock was poisoned".to_string())?
-            .restore_batch(bank, jobs)
+            .map_err(|_| "the restore graphics lock was poisoned".to_string())?;
+        let outcome = graphics.restore_batch(bank, jobs);
+        graphics.clear_pool();
+        outcome
     }
 
     pub fn joint_restore(

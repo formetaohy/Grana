@@ -16,5 +16,8 @@ pollster = { workspace = true }
 rayon = { workspace = true }
 wgpu = { workspace = true }
 
+[dev-dependencies]
+grana-volume = { workspace = true }
+
 [lints]
 workspace = true

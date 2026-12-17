@@ -266,11 +266,12 @@ impl App {
         };
         let size = self.output_size(width, false);
         let pose = self.pose();
-        self.start_export(Plan::image(
+        self.start_export(crate::capture_plan::image(
             path,
             size,
             self.session.export().transparent,
-            pose,
+            pose.time,
+            pose.camera,
             scene.region,
         ));
     }
@@ -310,11 +311,12 @@ impl App {
         };
         let size = self.output_size(width, false);
         let pose = self.pose();
-        self.start_export(Plan::figure(
+        self.start_export(crate::capture_plan::figure(
             path,
             size,
             self.session.export().transparent,
-            pose,
+            pose.time,
+            pose.camera,
             scene.region,
         ));
     }
@@ -538,10 +540,14 @@ impl App {
         let Some(region) = self.session.scene().map(|scene| scene.region) else {
             return;
         };
-        let poses = grana_offline::poses(self.session.timeline());
-        let fps = self.session.timeline().fps();
         let size = self.output_size(width, true);
-        self.start_export(Plan::movie(path, size, transparent, poses, fps, region));
+        let Some(plan) =
+            crate::capture_plan::movie(path, size, transparent, self.session.timeline(), region)
+        else {
+            self.set_output_message(grana_i18n::app::set_keyframe(self.workspace.language));
+            return;
+        };
+        self.start_export(plan);
     }
 
     pub(super) fn begin_sequence(&mut self) {
@@ -586,17 +592,21 @@ impl App {
         };
         let directory = parent.join(format!("{stem}-sequence"));
         let camera = self.panes.pane(0).camera().state();
-        let poses = (0..frames).map(|time| Pose { time, camera }).collect();
         let size = self.output_size(width, false);
         let transparent = self.session.export().transparent;
-        self.start_export(Plan::sequence(
+        let Some(plan) = crate::capture_plan::sequence(
             directory,
             stem,
             size,
             transparent,
-            poses,
+            frames,
+            camera,
             region,
-        ));
+        ) else {
+            self.set_output_message(grana_i18n::app::no_time_point(self.workspace.language));
+            return;
+        };
+        self.start_export(plan);
     }
 
     pub(super) fn cancel_export(&mut self) {

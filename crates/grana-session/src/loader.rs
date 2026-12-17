@@ -77,6 +77,7 @@ struct Shared {
     frames: AtomicU32,
     drifts: RwLock<Drifts>,
     channels: RwLock<Option<Arc<Channels>>>,
+    group: RwLock<Option<String>>,
     building: RwLock<Option<Job>>,
     generation: AtomicU64,
     closed: AtomicBool,
@@ -158,6 +159,7 @@ impl Loader {
             frames: AtomicU32::new(0),
             drifts: RwLock::new(Drifts::new()),
             channels: RwLock::new(None),
+            group: RwLock::new(None),
             building: RwLock::new(None),
             generation: AtomicU64::new(0),
             closed: AtomicBool::new(false),
@@ -282,6 +284,13 @@ impl Loader {
         self.source.clone()
     }
 
+    pub fn group(&self) -> Option<String> {
+        self.shared
+            .group
+            .read_or_reset(|group| *group = None)
+            .clone()
+    }
+
     pub(crate) fn set_channels(&self, channels: Channels) {
         let frames = channels.pyramid().frame_count();
         *self.shared.channels.write_or_reset(|channels| {
@@ -328,6 +337,7 @@ fn open(
         Ok(source) => source,
         Err(detail) => return fail(grana_i18n::Fault::external(detail.to_string())),
     };
+    *shared.group.write_or_reset(|group| *group = None) = source.group().map(str::to_string);
     let field = plate.as_ref().map_or(0, |plate| {
         source
             .group()

@@ -829,7 +829,6 @@ impl Decode for SetState {
         let provenance = Provenance::decode(reader)?;
         let version = reader.u32()?;
         let curation = Arc::<Curation>::decode(reader)?;
-        let document = grana_scene::Revision::from_raw(reader.u64()?);
         let visibility = Visibility::decode(reader)?;
         let external = {
             let count = reader.count(1)?;
@@ -871,7 +870,7 @@ impl Decode for SetState {
             provenance,
             version,
             curation,
-            document,
+            document: grana_scene::Revision::FIRST,
         });
         validate_visibility(state.visibility(), state.frames(), state.tracks())?;
         Ok(state)
@@ -2614,11 +2613,8 @@ impl Decode for ColocState {
             pair: Option::<ColocPair>::decode(reader)?,
             results: Vec::<ColocResult>::decode(reader)?,
             settings: ColocSettings::decode(reader)?,
-            revision: grana_scene::Revision::from_raw(reader.u64()?),
+            revision: grana_scene::Revision::FIRST,
         };
-        if state.revision.is_zero() {
-            return Err(FAULT_VALUE);
-        }
         let mut pairs = HashSet::with_capacity(state.results.len());
         for result in &state.results {
             if !pairs.insert((result.pair().a(), result.pair().b())) {

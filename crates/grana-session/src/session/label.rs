@@ -113,8 +113,7 @@ impl Session {
         let group = self
             .source
             .as_ref()
-            .map(|loader| loader.source())
-            .and_then(|source| source.group().map(str::to_string))
+            .and_then(Loader::group)
             .unwrap_or_else(|| "/".to_string());
         let Some(channels) = self.analysis_channels() else {
             return Err(Fault::DatasetNotOpen);

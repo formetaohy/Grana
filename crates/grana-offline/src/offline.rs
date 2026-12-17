@@ -103,6 +103,20 @@ impl Offline {
         cancel: &Cancel,
         progress: &mut dyn FnMut(u32, u32),
     ) -> Outcome {
+        let outcome = self.run_inner(task, cancel, progress);
+        if matches!(outcome, Outcome::Failed { .. } | Outcome::Cancelled) {
+            self.renderer.release();
+            self.ledger.refresh();
+        }
+        outcome
+    }
+
+    fn run_inner(
+        &mut self,
+        task: Task,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(u32, u32),
+    ) -> Outcome {
         let Task {
             plan,
             mut scene,
@@ -535,9 +549,6 @@ impl Offline {
             });
         }
         let allowance = available - export;
-        self.renderer
-            .rebudget(allowance)
-            .map_err(|error| Fault::external(error.to_string()))?;
         let claim =
             self.ledger
                 .claim(Consumer::Export, export)
@@ -548,6 +559,10 @@ impl Offline {
                     consumers: others as f64 / (1u64 << 20) as f64,
                     allowance: total as f64 / (1u64 << 20) as f64,
                 })?;
+        if let Err(error) = self.renderer.rebudget(allowance) {
+            drop(claim);
+            return Err(Fault::external(error));
+        }
         Ok((claim, allowance))
     }
 
@@ -708,7 +723,27 @@ mod tests {
         }
     }
 
-    fn task(size: [u32; 2]) -> Task {
+    struct CancelOnRead {
+        cancel: Cancel,
+    }
+
+    impl Bricks for CancelOnRead {
+        fn read(&self, _: BrickRequest, _: &Warps) -> Result<BrickData, String> {
+            self.cancel.trigger();
+            Ok(BrickData::new(vec![VoxelData::U8(vec![
+                32u8;
+                (PADDED_SIDE
+                    as usize)
+                    .pow(3)
+            ])]))
+        }
+
+        fn empty(&self, _: BrickRequest, _: &Warps) -> Result<Option<NoData>, String> {
+            Ok(None)
+        }
+    }
+
+    fn task_with(size: [u32; 2], bricks: Arc<dyn Bricks>) -> Task {
         let levels = vec![
             Level::new(Extent::new(256, 256, 64), Spacing::new(1.0, 1.0, 1.0)),
             Level::new(Extent::new(128, 128, 32), Spacing::new(2.0, 2.0, 2.0)),
@@ -738,10 +773,14 @@ mod tests {
         Task {
             plan,
             scene,
-            bricks: Arc::new(Synthetic),
+            bricks,
             surfaces: Arc::new(NoSurfaces),
             language: grana_i18n::Language::English,
         }
+    }
+
+    fn task(size: [u32; 2]) -> Task {
+        task_with(size, Arc::new(Synthetic))
     }
 
     fn picture(offline: &mut Offline, size: [u32; 2]) -> Vec<u8> {
@@ -859,6 +898,7 @@ mod tests {
         let Ok(mut offline) = Offline::headless() else {
             return;
         };
+        let baseline = offline.renderer.claimed();
         let spare = ledger.spare();
         if spare <= (1 << 20) {
             return;
@@ -879,6 +919,42 @@ mod tests {
             }
             Outcome::Cancelled => panic!("an uncancelled export was cancelled"),
         }
+        assert_eq!(offline.renderer.claimed(), baseline);
+        assert!(grana_gpu::health().is_none());
         drop(_pressure);
+        let pixels = picture(&mut offline, size);
+        assert!(pixels.iter().any(|value| *value != 0));
+        assert_eq!(ledger.claimed(Consumer::Export), 0);
+        assert!(grana_gpu::health().is_none());
+    }
+
+    #[test]
+    fn a_cancelled_export_releases_its_claim_and_the_device_stays_healthy() {
+        let _guard = graphics_tests();
+        let Ok(headless) = Headless::shared() else {
+            return;
+        };
+        let ledger = Arc::clone(headless.ledger());
+        let Ok(mut offline) = Offline::headless() else {
+            return;
+        };
+        let baseline = offline.renderer.claimed();
+        let cancel = Cancel::new();
+        let task = task_with(
+            [256, 256],
+            Arc::new(CancelOnRead {
+                cancel: cancel.clone(),
+            }),
+        );
+        let outcome = offline.run(task, &cancel, &mut |_, _| {});
+        assert!(
+            matches!(outcome, Outcome::Cancelled),
+            "the cancelled export reports cancellation"
+        );
+        assert_eq!(offline.renderer.claimed(), baseline);
+        assert_eq!(ledger.claimed(Consumer::Export), 0);
+        assert!(grana_gpu::health().is_none());
+        let pixels = picture(&mut offline, [256, 256]);
+        assert!(pixels.iter().any(|value| *value != 0));
     }
 }

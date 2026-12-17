@@ -289,6 +289,18 @@ impl SlotPlan {
         self.planned && (!self.verified || self.absent > 0)
     }
 
+    fn reset_mirrors(&mut self) {
+        for words in &mut self.absent_bits {
+            words.clear();
+        }
+        for words in &mut self.unfetch_bits {
+            words.clear();
+        }
+        self.resident_slots.clear();
+        self.slot_pos.fill(u32::MAX);
+        self.mirrors_stale = false;
+    }
+
     fn demanded(&self, level: usize, index: usize) -> bool {
         self.visible
             .get(level)
@@ -415,6 +427,25 @@ impl Residence {
         self.forget();
     }
 
+    pub(crate) fn reinstall(&mut self, pyramid: &Pyramid) {
+        let active_slot = self.active_slot;
+        let active = std::mem::take(&mut self.active);
+        let saved = std::mem::take(&mut self.saved);
+        self.setup(pyramid);
+        self.active_slot = active_slot;
+        self.active = active;
+        self.saved = saved;
+        for plan in std::iter::once(&mut self.active).chain(self.saved.values_mut()) {
+            plan.reset_mirrors();
+            plan.mirrors_stale = true;
+            plan.replayed = None;
+            plan.verified = false;
+            plan.absent = 0;
+            plan.unfetchable = 0;
+            plan.paced.restart();
+        }
+    }
+
     pub(crate) fn forget(&mut self) {
         self.saved.clear();
         self.active_slot = None;
@@ -439,15 +470,7 @@ impl Residence {
     }
 
     fn clear_mirrors(&mut self) {
-        for words in &mut self.absent_bits {
-            words.clear();
-        }
-        for words in &mut self.unfetch_bits {
-            words.clear();
-        }
-        self.resident_slots.clear();
-        self.slot_pos.fill(u32::MAX);
-        self.mirrors_stale = false;
+        self.active.reset_mirrors();
     }
 
     pub(crate) fn invalidate(&mut self) {

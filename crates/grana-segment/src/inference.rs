@@ -80,12 +80,10 @@ impl Segmenter {
         let mut cleanup_lost: Option<String> = None;
         if let Err(payload) = cleanup {
             if crate::device::dead(self.resident.model.device()) {
-                let detail = format!(
+                cleanup_lost = Some(format!(
                     "the segmentation device was lost: {}",
                     crate::device::describe(payload.as_ref())
-                );
-                grana_gpu::report(grana_gpu::LostKind::Lost, detail.clone());
-                cleanup_lost = Some(detail);
+                ));
             } else {
                 if let Err(predicted) = &caught {
                     grana_log::error!(

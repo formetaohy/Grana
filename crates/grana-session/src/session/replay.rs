@@ -176,10 +176,10 @@ impl Session {
                 .as_ref()
                 .and_then(|source| source.path())
                 .map(PathBuf::from);
-            let group = source
+            let group = self
+                .source
                 .as_ref()
-                .and_then(|source| source.group())
-                .map(str::to_string)
+                .and_then(Loader::group)
                 .unwrap_or_else(|| "/".to_string());
             let env = ReplayEnv {
                 channels: &channels,
@@ -530,6 +530,102 @@ mod tests {
     use zarrs::storage::ReadableWritableStorageTraits;
 
     type Store = Arc<dyn ReadableWritableStorageTraits>;
+
+    fn write_collection_fixture(name: &str) -> PathBuf {
+        let root = std::env::temp_dir()
+            .join(format!(
+                "grana-session-collection-{name}-{}",
+                std::process::id()
+            ))
+            .join("image.ome.zarr");
+        let _ = std::fs::remove_dir_all(root.parent().expect("the fixture has a parent"));
+        std::fs::create_dir_all(&root).expect("the fixture directory is created");
+        let store: Store = Arc::new(FilesystemStore::new(&root).expect("the fixture store opens"));
+        write_group(
+            &store,
+            "/",
+            serde_json::json!({ "bioformats2raw.layout": 3 }),
+        );
+        let (frames, channels, depth, height, width) = (2usize, 2usize, 8usize, 32usize, 32usize);
+        for series in 0..2usize {
+            let group = format!("/{series}");
+            write_group(
+                &store,
+                &group,
+                serde_json::json!({
+                    "ome": {
+                        "version": "0.5",
+                        "multiscales": [{
+                            "name": format!("series-{}", series + 1),
+                            "axes": [
+                                { "name": "t", "type": "time" },
+                                { "name": "c", "type": "channel" },
+                                { "name": "z", "type": "space", "unit": "micrometer" },
+                                { "name": "y", "type": "space", "unit": "micrometer" },
+                                { "name": "x", "type": "space", "unit": "micrometer" },
+                            ],
+                            "datasets": [{
+                                "path": "0",
+                                "coordinateTransformations": [
+                                    { "type": "scale", "scale": [1.0, 1.0, 1.0, 1.0, 1.0] }
+                                ],
+                            }],
+                        }],
+                        "omero": { "channels": [
+                            { "label": "signal", "color": "FF0000", "window": { "min": 0, "max": 255 } },
+                            { "label": "second", "color": "00FF00", "window": { "min": 0, "max": 255 } },
+                        ] },
+                    },
+                }),
+            );
+            let mut values = vec![0u8; frames * channels * depth * height * width];
+            let blobs = [
+                (
+                    [3.0f32, 10.0 + series as f32 * 2.0, 11.0],
+                    [3.0f32, 20.0, 18.0],
+                ),
+                (
+                    [4.0f32, 11.0 + series as f32 * 2.0, 12.0],
+                    [4.0f32, 21.0, 19.0],
+                ),
+            ];
+            for (frame, frame_blobs) in blobs.iter().enumerate() {
+                for (channel, offset) in [0.0f32, 0.5].into_iter().enumerate() {
+                    for centre in [frame_blobs.0, frame_blobs.1] {
+                        let centre = [centre[0], centre[1] + offset, centre[2]];
+                        for z in 0..depth {
+                            for y in 0..height {
+                                for x in 0..width {
+                                    let distance = (z as f32 - centre[0]).powi(2)
+                                        + (y as f32 - centre[1]).powi(2)
+                                        + (x as f32 - centre[2]).powi(2);
+                                    let value = (255.0 * (-distance / 2.0).exp()).round() as u8;
+                                    let index =
+                                        (((frame * channels + channel) * depth + z) * height + y)
+                                            * width
+                                            + x;
+                                    values[index] = values[index].saturating_add(value);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            write_array(
+                &store,
+                &format!("{group}/0"),
+                &[
+                    frames as u64,
+                    channels as u64,
+                    depth as u64,
+                    height as u64,
+                    width as u64,
+                ],
+                &values,
+            );
+        }
+        root
+    }
 
     fn write_group(store: &Store, path: &str, attributes: serde_json::Value) {
         let mut builder = GroupBuilder::new();
@@ -1412,6 +1508,16 @@ mod tests {
         output: &Path,
         capture: Option<Arc<dyn grana_pipeline::Capture>>,
     ) -> PathBuf {
+        run_batch_with(protocol, image, output, false, capture)
+    }
+
+    fn run_batch_with(
+        protocol: &Protocol,
+        image: &Path,
+        output: &Path,
+        project: bool,
+        capture: Option<Arc<dyn grana_pipeline::Capture>>,
+    ) -> PathBuf {
         let _ = std::fs::remove_dir_all(output);
         let datasets = discover(image, protocol.stitch()).expect("the dataset is discovered");
         assert_eq!(datasets.len(), 1, "the fixture holds one dataset");
@@ -1421,7 +1527,7 @@ mod tests {
             datasets,
             output: output.to_path_buf(),
             jobs: 1,
-            project: false,
+            project,
             channels: false,
             capture,
         });
@@ -2016,5 +2122,426 @@ mod tests {
             "the interactive label export matches the batch byte for byte"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn batch_project_and_labels_match_interactive_save() {
+        crate::test_ledger();
+        let image = write_fixture("project-parity");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        builder.export_labels(spots);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spots)
+                            .is_some_and(|object| object.label_export().is_some())
+                    })
+            },
+            "the builder exports its labels",
+        );
+        let label_path = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(spots)
+            .and_then(|object| object.label_export())
+            .map(|export| PathBuf::from(export.path()))
+            .expect("the exported labels name their file");
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        builder.observe_view(grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(24, 4.0),
+            export: grana_project::Export::new(64, 64, false),
+        });
+        builder.execute(Command::SaveView);
+        camera.orbit(glam::Vec2::new(0.4, -0.2));
+        builder.observe_view(grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(30, 2.0),
+            export: grana_project::Export::new(128, 64, true),
+        });
+        builder.execute(Command::SaveView);
+        builder.execute(Command::SetTime(1));
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        until(
+            &mut builder,
+            |session| session.fingerprint.is_some(),
+            "the builder fingerprint",
+        );
+        let output = root.join("batch-project");
+        let folder = run_batch_with(&protocol, &image, &output, true, None);
+        let batch_project = std::fs::read_dir(&folder)
+            .expect("the batch dataset folder reads")
+            .map(|entry| entry.expect("the batch entry reads").path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "grana")
+            })
+            .expect("the batch writes its project");
+        let batch_bytes = std::fs::read(&batch_project).expect("the batch project reads");
+        let batch_labels =
+            grana_file::digested(&label_path, &grana_sync::Cancel::new(), &|_| false)
+                .expect("the batch labels digest")
+                .expect("the batch labels finish digesting");
+        let mut session = replay_session(&image, &protocol);
+        until(
+            &mut session,
+            |session| session.fingerprint.is_some(),
+            "the replay fingerprint",
+        );
+        let view = session
+            .take_view()
+            .expect("the replay restores the current view");
+        let interactive = root.join("interactive.grana");
+        session.save_project(interactive.clone(), view);
+        until(
+            &mut session,
+            |session| session.project() == Some(interactive.as_path()),
+            "the interactive project save",
+        );
+        let interactive_bytes = std::fs::read(&interactive).expect("the interactive project reads");
+        assert_eq!(
+            interactive_bytes, batch_bytes,
+            "the interactive project matches the batch project byte for byte"
+        );
+        let interactive_labels =
+            grana_file::digested(&label_path, &grana_sync::Cancel::new(), &|_| false)
+                .expect("the interactive labels digest")
+                .expect("the interactive labels finish digesting");
+        assert_eq!(
+            interactive_labels, batch_labels,
+            "the interactive labels match the batch labels byte for byte"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn project_in(folder: &Path) -> Vec<u8> {
+        let path = std::fs::read_dir(folder)
+            .expect("the batch dataset folder reads")
+            .map(|entry| entry.expect("the batch entry reads").path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "grana")
+            })
+            .expect("the batch writes its project");
+        std::fs::read(path).expect("the batch project reads")
+    }
+
+    fn open_series(image: &Path, series: usize) -> Session {
+        let mut session = open(image);
+        if series != 0 {
+            assert!(matches!(session.select_series(series), Transfer::Started));
+            until(
+                &mut session,
+                |session| {
+                    session.loading().is_none()
+                        && session.series_index == series
+                        && session.scene().is_some()
+                },
+                "the selected series",
+            );
+        }
+        session
+    }
+
+    #[test]
+    fn batch_stitched_project_matches_interactive_project_on_the_mosaic() {
+        crate::test_ledger();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/data/signed_z_series.ome.tif");
+        if !source.exists() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "grana-session-stitch-project-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let tiles = root.join("tiles");
+        std::fs::create_dir_all(&tiles).expect("the tile folder is created");
+        std::fs::copy(&source, tiles.join("tile-1.tif")).expect("the first tile copies");
+        std::fs::copy(&source, tiles.join("tile-2.tif")).expect("the second tile copies");
+        let mut builder = open(&tiles.join("tile-1.tif"));
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        let channel = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .channels()[0]
+            .name()
+            .to_string();
+        let scene = builder.scene().expect("the builder holds a scene");
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        let duration = (scene.frame_count() as f32 * scene.dataset.frame_interval())
+            .clamp(1.0, grana_animation::Timeline::MAX_DURATION);
+        builder.observe_view(grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(30, duration),
+            export: grana_project::Export::NATIVE,
+        });
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        let protocol = protocol
+            .with_stitch(grana_protocol::StitchSpec::new(1, 2, channel, 0))
+            .expect("the stitch spec fits the protocol");
+        let output = root.join("batch-output");
+        let folder = run_batch_with(&protocol, &tiles, &output, true, None);
+        let batch_bytes = project_in(&folder);
+        let mosaic = std::fs::read_dir(output.join(".stitch"))
+            .expect("the stitch folder reads")
+            .flat_map(|entry| {
+                let key = entry.expect("the stitch key reads").path();
+                std::fs::read_dir(key)
+                    .expect("the key folder reads")
+                    .map(|entry| entry.expect("the mosaic reads").path())
+            })
+            .find(|path| path.is_dir())
+            .expect("the batch writes its stitched mosaic");
+        let mut session = replay_session(&mosaic, &protocol);
+        until(
+            &mut session,
+            |session| session.fingerprint.is_some(),
+            "the stitched replay fingerprint",
+        );
+        let view = session.take_view().unwrap_or_else(|| {
+            let notice = session
+                .message()
+                .map(|message| message.text(grana_i18n::Language::English));
+            panic!("the replay restores the current view: {notice:?}");
+        });
+        let interactive = root.join("interactive.grana");
+        session.save_project(interactive.clone(), view);
+        until(
+            &mut session,
+            |session| session.project() == Some(interactive.as_path()),
+            "the interactive stitched project save",
+        );
+        let interactive_bytes =
+            std::fs::read(&interactive).expect("the interactive stitched project reads");
+        assert_eq!(
+            interactive_bytes, batch_bytes,
+            "the interactive project matches the batch project for a stitched dataset byte for byte"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn batch_multi_series_project_and_labels_match_interactive() {
+        crate::test_ledger();
+        let image = write_collection_fixture("multi-project");
+        let series = 1;
+        let mut builder = open_series(&image, series);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        builder.export_labels(spots);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spots)
+                            .is_some_and(|object| object.label_export().is_some())
+                    })
+            },
+            "the builder exports its labels",
+        );
+        let label_path = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(spots)
+            .and_then(|object| object.label_export())
+            .map(|export| PathBuf::from(export.path()))
+            .expect("the exported labels name their file");
+        let scene = builder.scene().expect("the builder holds a scene");
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(scene.dataset.world_size(), 1.0);
+        let duration = (scene.frame_count() as f32 * scene.dataset.frame_interval())
+            .clamp(1.0, grana_animation::Timeline::MAX_DURATION);
+        builder.observe_view(grana_project::ViewState {
+            camera: camera.state(),
+            timeline: grana_animation::Timeline::new(30, duration),
+            export: grana_project::Export::NATIVE,
+        });
+        builder.execute(Command::CaptureProtocol);
+        let protocol = snapshot_free(
+            builder
+                .protocol()
+                .expect("the builder captures its protocol"),
+        );
+        let output = std::env::temp_dir().join(format!(
+            "grana-session-multiseries-project-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&output);
+        let datasets = discover(&image, protocol.stitch()).expect("the series are discovered");
+        assert!(datasets.len() > 1, "the fixture holds several series");
+        let entry = datasets
+            .into_iter()
+            .find(|dataset| dataset.scene() == series)
+            .expect("the selected series is discovered");
+        let folder = output.join(entry.folder());
+        let batch = Batch::start(Plan {
+            protocol: protocol.clone(),
+            datasets: vec![entry],
+            output: output.clone(),
+            jobs: 1,
+            project: true,
+            channels: false,
+            capture: None,
+        });
+        let mut outcome = None;
+        let mut failure = None;
+        while let Some(event) = batch.wait() {
+            match event {
+                BatchEvent::Failed(fault) => failure = Some(fault.to_string()),
+                BatchEvent::Dataset { outcome: held, .. } => outcome = Some(held),
+                BatchEvent::Done { .. } => break,
+                _ => {}
+            }
+        }
+        assert!(failure.is_none(), "the batch failed: {failure:?}");
+        assert!(
+            matches!(&outcome, Some(Outcome::Complete { objects, .. }) if *objects > 0),
+            "the batch measured the selected series: {outcome:?}",
+            outcome = outcome.as_ref().map(|outcome| match outcome {
+                Outcome::Complete {
+                    objects, detail, ..
+                } => {
+                    format!("{objects} objects: {detail}")
+                }
+                Outcome::Failed { detail } => format!("failed: {detail}"),
+            })
+        );
+        let batch_bytes = project_in(&folder);
+        let batch_labels =
+            grana_file::digested(&label_path, &grana_sync::Cancel::new(), &|_| false)
+                .expect("the batch labels digest")
+                .expect("the batch labels finish digesting");
+        let mut session = open_series(&image, series);
+        session.set_protocol(protocol);
+        session.execute(Command::ApplyProtocol);
+        until(
+            &mut session,
+            |session| !session.replaying() && !session.running(),
+            "the interactive multi-series replay",
+        );
+        until(
+            &mut session,
+            |session| session.fingerprint.is_some(),
+            "the interactive multi-series fingerprint",
+        );
+        let view = session
+            .take_view()
+            .expect("the replay restores the current view");
+        let interactive = output.join("interactive.grana");
+        session.save_project(interactive.clone(), view);
+        until(
+            &mut session,
+            |session| session.project() == Some(interactive.as_path()),
+            "the interactive multi-series project save",
+        );
+        let interactive_bytes =
+            std::fs::read(&interactive).expect("the interactive multi-series project reads");
+        assert_eq!(
+            interactive_bytes, batch_bytes,
+            "the interactive project matches the batch project for a multi-series dataset byte for byte"
+        );
+        let interactive_labels =
+            grana_file::digested(&label_path, &grana_sync::Cancel::new(), &|_| false)
+                .expect("the interactive labels digest")
+                .expect("the interactive labels finish digesting");
+        assert_eq!(
+            interactive_labels, batch_labels,
+            "the interactive labels match the batch labels for a multi-series dataset byte for byte"
+        );
+        let _ = std::fs::remove_dir_all(image.parent().expect("the fixture has a parent"));
+        let _ = std::fs::remove_dir_all(&output);
     }
 }

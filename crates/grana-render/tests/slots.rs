@@ -1264,6 +1264,74 @@ fn interactive_fit_respects_other_consumer_claims_and_recovers() {
 }
 
 #[test]
+fn interactive_viewport_shrinks_and_recovers_with_another_slot_and_claim() {
+    let Some(headless) = Headless::shared().ok() else {
+        return;
+    };
+    let Some(stage) = arena() else {
+        return;
+    };
+    let device = &headless.device;
+    let queue = &headless.queue;
+    let ledger = headless.ledger();
+    let pyramid = stage.image.pyramid().clone();
+    let budget = ledger.total();
+    let world = stage.scene.dataset.world_size();
+    let mut camera = Camera::new(35.0);
+    camera.fit(world, 1.0);
+    let (_texture, view) = draw_texture(device, SIZE);
+    let mut renderer = renderer(&headless);
+    renderer
+        .set_dataset(device, &pyramid, budget, full(SIZE), BrickMask::default())
+        .expect("the renderer holds the fixture dataset");
+    let mut cache = Cache::new();
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
+    }
+    let baseline_budget = renderer.budget();
+    let baseline_claim = renderer.claimed();
+    let spare = ledger.spare();
+    if spare <= (2 << 20) {
+        return;
+    }
+    let _pressure = ledger
+        .claim(Consumer::Export, spare - (1 << 20))
+        .expect("an export claim consumes the spare allowance");
+    let second = SlotId::new(1);
+    renderer.declare_slot(second);
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
+    }
+    assert!(
+        renderer.budget() < baseline_budget,
+        "the interactive viewport shrinks its residency budget under the export and second slot claims"
+    );
+    assert!(
+        renderer.claimed() <= ledger.total().saturating_sub(_pressure.bytes()),
+        "the interactive viewport stays inside the allowance left by the other consumer"
+    );
+    renderer.drop_slot(second);
+    drop(_pressure);
+    {
+        let mut bench = Bench::new(&mut renderer, device, queue, &stage, &mut cache, &view);
+        bench.settle(SlotId::PRIMARY, &camera, stage.scene.time());
+    }
+    assert_eq!(
+        renderer.budget(),
+        baseline_budget,
+        "the interactive viewport restores its residency budget after the other consumer releases"
+    );
+    assert_eq!(
+        renderer.claimed(),
+        baseline_claim,
+        "the interactive viewport restores its texture claim after the other consumer releases"
+    );
+    assert!(grana_gpu::health().is_none(), "the device stays healthy");
+}
+
+#[test]
 fn hollow_seed_extends_incrementally() {
     let Some(headless) = Headless::shared().ok() else {
         return;

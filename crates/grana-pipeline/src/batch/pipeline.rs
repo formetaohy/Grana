@@ -98,8 +98,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             channels: &channels,
             store: &store,
             workers: task.workers,
-            path: Some(dataset.path()),
-            group: Some(dataset.group()),
+            path: source.path(),
+            group: source.group(),
         };
         let next = replay.next(&mut scene, &env);
         match next {
@@ -476,6 +476,11 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             index: task.index,
             label: Stage::Project(reader.name().to_string()),
         });
+        let time = task
+            .protocol
+            .view()
+            .map_or(scene.time(), |view| view.time());
+        scene.set_time(time.min(scene.frame_count().saturating_sub(1)));
         let fingerprint = channels
             .image()
             .fingerprint()
@@ -486,8 +491,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             &measure,
             ProjectSource::File {
                 name: project_name.clone(),
-                path: dataset.path().to_path_buf(),
-                series: dataset.scene(),
+                path: dataset.image_path().to_path_buf(),
+                series: dataset.image_scene(),
             },
             view_state(task.protocol.view(), &scene),
             task.protocol
@@ -772,10 +777,11 @@ fn view_state(view: Option<&ViewSpec>, scene: &Scene) -> ViewState {
     let duration = (scene.frame_count() as f32 * scene.dataset.frame_interval())
         .clamp(1.0, Timeline::MAX_DURATION);
     let fitted = || Timeline::new(30, duration);
+    let frames = scene.frame_count();
     match view {
         Some(view) => ViewState {
             camera: view.camera(),
-            timeline: view.timeline().unwrap_or_else(fitted),
+            timeline: view.timeline().unwrap_or_else(fitted).clamped(frames),
             export: view.export().unwrap_or(Export::NATIVE),
         },
         None => {

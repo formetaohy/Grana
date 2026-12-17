@@ -240,17 +240,24 @@ impl Gpu {
             None => crate::tile::choose(shared, views, self.ledger.spare())?,
         };
         let claim = self.claim(plan.bytes)?;
-        let workspace = joint::JointWorkspace::new(
-            &self.device,
-            &self.queue,
-            &self.joint,
-            shared,
-            views,
-            &plan,
-        )?;
-        let restored = workspace.run(views, initial, run.iterations, run.tikhonov, cancel);
+        let restored = {
+            let workspace = joint::JointWorkspace::new(
+                &self.device,
+                &self.queue,
+                &self.joint,
+                shared,
+                views,
+                &plan,
+            )?;
+            workspace.run(views, initial, run.iterations, run.tikhonov, cancel)
+        };
         drop(claim);
         restored
+    }
+
+    pub(crate) fn clear_pool(&mut self) {
+        self.workspaces.clear();
+        self.pooled = 0;
     }
 
     fn take(

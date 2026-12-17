@@ -1,6 +1,7 @@
 mod app;
 mod bricks;
 mod capture;
+mod capture_plan;
 mod cli;
 mod clipboard;
 mod deconvolve;

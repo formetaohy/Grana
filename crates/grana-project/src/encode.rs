@@ -584,7 +584,6 @@ impl Encode for SetState {
         self.provenance().encode(writer);
         writer.u32(self.version());
         self.curation().encode(writer);
-        writer.u64(self.document().raw());
         self.visibility().encode(writer);
         writer.count(self.external().len());
         for column in self.external() {
@@ -1611,7 +1610,6 @@ impl Encode for ColocState {
         self.pair.encode(writer);
         self.results.encode(writer);
         self.settings.encode(writer);
-        writer.u64(self.revision.raw());
     }
 }
 

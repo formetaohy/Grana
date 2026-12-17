@@ -75,10 +75,6 @@ fn shared() -> Lost {
     SHARED.get_or_init(Lost::default).clone()
 }
 
-pub fn report(kind: LostKind, detail: String) {
-    shared().record(kind, detail);
-}
-
 fn poisoned(state: &mut LostState) {
     *state = LostState {
         report: Some(LostReport {

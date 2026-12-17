@@ -644,14 +644,16 @@ impl Renderer {
     }
 
     pub fn rebudget(&mut self, budget: u64) -> Result<(), String> {
-        assert!(budget > 0, "a renderer needs a positive texture budget");
+        if budget == 0 {
+            return Err("a renderer needs a positive texture budget".to_string());
+        }
         let claim = self.claim.bytes().min(budget);
         if !self.claim.resize(claim) {
             return Err(unaffordable(claim));
         }
         self.total = budget;
         self.limit = budget;
-        self.ceiling = self.ceiling.min(budget);
+        self.ceiling = budget;
         self.export_ceiling = budget;
         Ok(())
     }
@@ -751,10 +753,23 @@ impl Renderer {
         self.reclaim = held.reclaim;
         self.degraded = held.degraded;
         self.exporting = held.exporting;
-        assert!(
-            self.claim.resize(held.claim),
-            "a rolled back renderer restores the claim it started with"
-        );
+        if !self.claim.resize(held.claim) {
+            grana_log::warn!(
+                target: "grana::render",
+                claim = held.claim,
+                "the graphics allowance could not restore the claim the renderer held before its failed transaction"
+            );
+            self.resources = None;
+            self.meshes = None;
+            self.splats = None;
+            self.targets.clear();
+            self.transfer.discard();
+            self.budget = 0;
+            self.residency_target = 0;
+            self.frames = 0;
+            let minimal = self.support().max(1);
+            let _ = self.claim.resize(minimal);
+        }
     }
 
     pub fn reserve(
@@ -877,10 +892,13 @@ impl Renderer {
         self.reclaim = false;
         self.degraded = None;
         let minimal = self.support().max(1);
-        assert!(
-            self.claim.resize(minimal),
-            "releasing the renderer resources always lowers its claim"
-        );
+        if !self.claim.resize(minimal) {
+            grana_log::warn!(
+                target: "grana::render",
+                minimal,
+                "the graphics allowance could not shrink the released renderer to its support footprint"
+            );
+        }
     }
 
     pub fn seed_hollow(&mut self, mask: crate::BrickMask) {
@@ -1036,7 +1054,6 @@ impl Renderer {
                         budget = plan.residency(),
                         "the device allowance is under pressure, so the brick residency shrinks"
                     );
-                    shrunk = true;
                     allocation = next;
                     continue;
                 }
@@ -1073,14 +1090,24 @@ impl Renderer {
             Err(detail) => {
                 self.resources = held;
                 if !self.claim.resize(previous_claim) {
-                    return Err(unaffordable(previous_claim));
+                    self.resources = None;
+                    let minimal = self.support().max(1);
+                    let _ = self.claim.resize(minimal);
                 }
                 return Err(detail);
             }
         };
+        let replace = !(matches!(reset, Reset::Residency(_))
+            && held
+                .as_ref()
+                .is_some_and(|old| same_layout(&old.pyramid, pyramid)));
         if !self.claim.resize(plan.total()) {
             self.resources = held;
-            let _ = self.claim.resize(previous_claim);
+            if !self.claim.resize(previous_claim) {
+                self.resources = None;
+                let minimal = self.support().max(1);
+                let _ = self.claim.resize(minimal);
+            }
             return Err(unaffordable(plan.total()));
         }
         if let Reset::Residency(queue) = reset
@@ -1090,7 +1117,11 @@ impl Renderer {
         {
             resources.carry(device, queue, old);
         }
-        self.residence.setup(pyramid);
+        if replace {
+            self.residence.setup(pyramid);
+        } else {
+            self.residence.reinstall(pyramid);
+        }
         assert_eq!(
             resources.bytes(),
             plan.dataset(),
@@ -1195,6 +1226,11 @@ impl Renderer {
             .bytes()
             .saturating_add(self.claim.ledger().spare());
         let total = self.limit.min(live);
+        if total == 0 {
+            return Err(
+                "the other graphics consumers leave no texture budget for the renderer".to_string(),
+            );
+        }
         self.total = total;
         let mut held = 0u64;
         for slot in &self.declared {
@@ -1225,11 +1261,7 @@ impl Renderer {
             .saturating_add(self.splat_budget())
             .saturating_add(self.support());
         let squeezed = total < self.limit && wanted > total;
-        let install = split
-            .residency
-            .abs_diff(self.residency_target)
-            .saturating_mul(4)
-            > self.total
+        let install = split.residency != self.residency_target
             || enabled
             || self.residency_target == 0
             || self.surface_outdated(split.surface)
@@ -1372,22 +1404,25 @@ impl Renderer {
         frame: budget::FrameBudget,
         wanted: usize,
     ) -> Result<(), String> {
-        assert!(budget > 0, "a renderer needs a texture budget");
+        if budget == 0 {
+            return Err("a renderer needs a positive texture budget".to_string());
+        }
+        let limit = budget;
         self.claim.ledger().refresh();
         let budget = budget.min(
             self.claim
                 .bytes()
                 .saturating_add(self.claim.ledger().spare()),
         );
-        assert!(budget > 0, "a renderer needs a texture budget");
+        if budget == 0 {
+            return Err(
+                "the other graphics consumers leave no texture budget for the dataset".to_string(),
+            );
+        }
         self.demand = frame.demand;
-        self.ceiling = if budget > self.total {
-            budget
-        } else {
-            self.ceiling.min(budget)
-        };
+        self.ceiling = limit;
         self.total = budget;
-        self.limit = budget;
+        self.limit = limit;
         self.wanted = wanted;
         self.deficit = 0;
         self.reclaim = false;
