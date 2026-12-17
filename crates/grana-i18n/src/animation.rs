@@ -4,6 +4,9 @@ use crate::messages;
 
 labels! {
     timeline => "Timeline" / "时间轴";
+    animations => "Animations" / "动画";
+    save_animation => "Save animation" / "保存动画";
+    delete_animation => "Delete animation" / "删除动画";
     preview => "Preview" / "预览";
     pause => "Pause" / "暂停";
     keyframe => "Keyframe" / "关键帧";

@@ -1,4 +1,4 @@
-use grana_animation::{Keyframe, Timeline};
+use grana_animation::{Animations, Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
 use grana_measure::{
@@ -43,8 +43,20 @@ impl Encode for Project {
         self.scene.encode(writer);
         self.measure.encode(writer);
         self.view.encode(writer);
+        self.animations.encode(writer);
         self.views.encode(writer);
         self.panes.encode(writer);
+    }
+}
+
+impl Encode for Animations {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.count(self.len());
+        for entry in self.entries() {
+            writer.string(entry.name());
+            entry.timeline().encode(writer);
+        }
+        writer.count(self.current_index());
     }
 }
 
@@ -684,6 +696,8 @@ fn unit_tag(unit: Unit) -> u8 {
         Unit::CubicVoxel => 10,
         Unit::VoxelPerSecond => 11,
         Unit::SquareVoxelPerSecond => 12,
+        Unit::MicrometerInverse => 13,
+        Unit::VoxelInverse => 14,
     }
 }
 
@@ -934,6 +948,35 @@ impl Encode for Provenance {
                         for value in point {
                             writer.f32(*value);
                         }
+                    }
+                }
+            }
+            Self::FilamentEdited { source, edits } => {
+                writer.u8(12);
+                writer.u64(source.raw());
+                writer.count(edits.len());
+                for edit in edits {
+                    writer.u32(edit.frame());
+                    writer.u8(edit.kind().index() as u8);
+                    encode_anchors(std::slice::from_ref(&edit.object()), writer);
+                    for value in edit.at() {
+                        writer.f32(value);
+                    }
+                    match edit.target() {
+                        Some(target) => {
+                            writer.bool(true);
+                            for value in target {
+                                writer.f32(value);
+                            }
+                        }
+                        None => writer.bool(false),
+                    }
+                    match edit.radius() {
+                        Some(radius) => {
+                            writer.bool(true);
+                            writer.f32(radius);
+                        }
+                        None => writer.bool(false),
                     }
                 }
             }
@@ -1221,6 +1264,11 @@ impl Encode for Measurement {
             Self::Strahler => writer.u8(24),
             Self::ShollPeakRadius => writer.u8(25),
             Self::ShollPeakIntersections => writer.u8(26),
+            Self::Spines => writer.u8(28),
+            Self::SpineDensity => writer.u8(29),
+            Self::SpineLength => writer.u8(30),
+            Self::SpineHeadDiameter => writer.u8(31),
+            Self::SpineNeckDiameter => writer.u8(32),
             Self::Perimeter => writer.u8(27),
         }
     }

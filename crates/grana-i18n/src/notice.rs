@@ -59,6 +59,9 @@ pub enum Notice {
     NoDataset,
     NoPlate,
     NoNamedView,
+    NoAnimation,
+    AnimationNameRequired,
+    LastAnimationKept,
     RatioChannelsMissing,
     NoDetectedObjects,
     MeasureRelationExportingPairs,
@@ -186,6 +189,8 @@ pub enum Notice {
     ObjectSetHoldsMeasurementTable,
     ObjectSetHoldsObjectsRelate,
     ObjectSetHoldsSurfaceEdits,
+    ObjectSetHoldsFilamentEdits,
+    ProtocolReplayEditsFilaments,
     ObjectSetsBeingDetectedThey,
     PlateSourceRead,
     PointSamplerMeasuredAnotherChannel,
@@ -221,6 +226,7 @@ pub enum Notice {
     SuperResolutionImageFinishedAfter,
     SuperResolutionImageCleared,
     SurfaceEditsDeriveObjectSet,
+    FilamentEditsDeriveObjectSet,
     TileFolderCouldBeScanned,
     TrackEndsAtFrameBe,
     TrackStartsLineageParent,
@@ -293,6 +299,7 @@ pub enum Notice {
     PairChannelsBeyond(String, usize),
     PaintedStrokes(usize),
     EditedSurfaces(usize),
+    EditedFilaments(usize),
     NoFilamentForSholl(String),
     NoWellCacheAnalysis(usize),
     NoLabelImage(String),
@@ -566,6 +573,18 @@ impl Notice {
             Self::NoNamedView => match english {
                 true => "the document holds no such named view".to_string(),
                 false => "文档中没有该命名视图".to_string(),
+            },
+            Self::NoAnimation => match english {
+                true => "the document holds no such animation".to_string(),
+                false => "文档中没有该动画".to_string(),
+            },
+            Self::AnimationNameRequired => match english {
+                true => "name the animation before saving it".to_string(),
+                false => "保存动画前请先为它命名".to_string(),
+            },
+            Self::LastAnimationKept => match english {
+                true => "the last animation stays in the document".to_string(),
+                false => "文档至少保留一套动画".to_string(),
             },
             Self::RatioChannelsMissing => match english {
                 true => "the ratio channels are missing".to_string(),
@@ -1103,6 +1122,14 @@ impl Notice {
                 true => "the object set holds no surface edits".to_string(),
                 false => "对象集没有表面编辑".to_string(),
             },
+            Self::ObjectSetHoldsFilamentEdits => match english {
+                true => "the object set holds no filament edits".to_string(),
+                false => "对象集没有丝状体编辑".to_string(),
+            },
+            Self::ProtocolReplayEditsFilaments => match english {
+                true => "the protocol replay edits the filaments".to_string(),
+                false => "协议回放正在编辑丝状体".to_string(),
+            },
             Self::ObjectSetsBeingDetectedThey => match english {
                 true => "the object sets are being detected before they relate".to_string(),
                 false => "对象集正在检测，之后才能关联".to_string(),
@@ -1242,6 +1269,10 @@ impl Notice {
             Self::SurfaceEditsDeriveObjectSet => match english {
                 true => "the surface edits derive no object set".to_string(),
                 false => "表面编辑没有派生对象集".to_string(),
+            },
+            Self::FilamentEditsDeriveObjectSet => match english {
+                true => "the filament edits derive no object set".to_string(),
+                false => "丝状体编辑没有派生对象集".to_string(),
             },
             Self::TileFolderCouldBeScanned => match english {
                 true => "the tile folder could not be scanned".to_string(),
@@ -1516,6 +1547,10 @@ impl Notice {
             Self::EditedSurfaces(edited) => match english {
                 true => format!("edited the surfaces of {edited} frames into a derived object set"),
                 false => format!("已把 {edited} 帧的表面编辑写进派生对象集"),
+            },
+            Self::EditedFilaments(edited) => match english {
+                true => format!("edited the filaments of {edited} frames into a derived object set"),
+                false => format!("已把 {edited} 帧的丝状体编辑写进派生对象集"),
             },
             Self::NoFilamentForSholl(name) => match english {
                 true => format!("{name} holds no filament to analyse with Sholl"),

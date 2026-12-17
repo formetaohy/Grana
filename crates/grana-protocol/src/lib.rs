@@ -16,18 +16,18 @@ use thiserror::Error;
 pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
 
 pub use spec::{
-    AnchorSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec,
-    CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec,
-    ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec, ExportSpec,
-    ExternalColumnSpec, FilterSpec, GroupSpec, HiddenSpec, KeySpec, LassoSpec, LatticeSpec,
-    LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec,
-    MetricSpec, MoleculesSpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec,
-    PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec,
-    PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec,
-    RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetSpec,
-    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
-    WindowSpec,
+    AnchorSpec, AnimationSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator,
+    BooleanSpec, CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec,
+    ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec,
+    ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec, GroupSpec, HiddenSpec, KeySpec,
+    LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
+    MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec, NamedViewSpec, NodeSpec, OverrideParts,
+    OverrideSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec,
+    PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
+    ResolvedMeasure, RestoreSpec, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec,
+    SortSpec, SourceSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec,
+    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -68,6 +68,10 @@ pub struct Protocol {
     label_images: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<ViewSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    animations: Vec<AnimationSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_animation: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     views: Vec<NamedViewSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,6 +225,59 @@ impl Protocol {
 
     pub fn view(&self) -> Option<&ViewSpec> {
         self.view.as_ref()
+    }
+
+    pub fn animations(&self) -> &[AnimationSpec] {
+        &self.animations
+    }
+
+    pub fn selected_animation(&self) -> Option<&str> {
+        self.selected_animation.as_deref()
+    }
+
+    pub fn for_animation(&self, name: &str) -> Result<Self, ProtocolError> {
+        if !self.animations.iter().any(|entry| entry.name == name) {
+            return Err(ProtocolError::Invalid(format!(
+                "the protocol holds no animation named {name}"
+            )));
+        }
+        let mut selected = self.clone();
+        selected.selected_animation = Some(name.to_string());
+        selected.checked()
+    }
+
+    pub fn animation_library(&self) -> Option<grana_animation::Animations> {
+        if self.animations.is_empty() {
+            return None;
+        }
+        let entries = self
+            .animations
+            .iter()
+            .map(|entry| (entry.name.clone(), entry.timeline()))
+            .collect();
+        let current = self
+            .selected_animation
+            .as_ref()
+            .and_then(|name| self.animations.iter().position(|entry| entry.name == *name))
+            .unwrap_or(0);
+        Some(
+            grana_animation::Animations::from_parts(entries, current)
+                .expect("a checked protocol holds a valid animation library"),
+        )
+    }
+
+    pub fn selected_timeline(&self) -> Option<grana_animation::Timeline> {
+        if self.animations.is_empty() {
+            return None;
+        }
+        let name = self.selected_animation.as_deref();
+        name.and_then(|name| {
+            self.animations
+                .iter()
+                .find(|entry| entry.name == name)
+                .map(AnimationSpec::timeline)
+        })
+        .or_else(|| self.animations.first().map(AnimationSpec::timeline))
     }
 
     pub fn views(&self) -> &[NamedViewSpec] {
@@ -424,6 +481,9 @@ impl Protocol {
                     SourceSpec::Edited { source, edits } => {
                         text = format!("{text} · {} surface edits of {source}", edits.len());
                     }
+                    SourceSpec::FilamentEdited { source, edits } => {
+                        text = format!("{text} · {} filament edits of {source}", edits.len());
+                    }
                     SourceSpec::Masked { source, edits } => {
                         text = format!("{text} · {} mask strokes of {source}", edits.len());
                     }
@@ -603,6 +663,18 @@ impl Protocol {
                 timeline.fps, timeline.duration
             ));
         }
+        if !self.animations.is_empty() {
+            let names = self
+                .animations
+                .iter()
+                .map(|animation| animation.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            summary.push_str(&format!(" · animations {names}"));
+            if let Some(selected) = &self.selected_animation {
+                summary.push_str(&format!(" on {selected}"));
+            }
+        }
         if !self.views.is_empty() {
             let names = self
                 .views
@@ -710,6 +782,7 @@ fn collect_source_files(source: &SourceSpec, files: &mut Vec<String>) {
         | SourceSpec::Filtered { .. }
         | SourceSpec::Copy { .. }
         | SourceSpec::Edited { .. }
+        | SourceSpec::FilamentEdited { .. }
         | SourceSpec::Masked { .. }
         | SourceSpec::Transformed { .. } => {}
     }
@@ -737,6 +810,7 @@ fn rewrite_source_files(
         | SourceSpec::Filtered { .. }
         | SourceSpec::Copy { .. }
         | SourceSpec::Edited { .. }
+        | SourceSpec::FilamentEdited { .. }
         | SourceSpec::Masked { .. }
         | SourceSpec::Transformed { .. } => {}
     }

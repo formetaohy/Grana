@@ -6,7 +6,9 @@ use grana_measure::{
     MeasureView, Measurement, PlotAxis, Scope,
 };
 use grana_mesh::Format as MeshFormat;
-use grana_object::{MaskMode, MaskTool, ObjectAnchor, ObjectId, TrackId, TrackParams};
+use grana_object::{
+    FilamentEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, TrackId, TrackParams,
+};
 use grana_optics::Psf;
 
 use grana_scene::{
@@ -78,6 +80,10 @@ pub enum Command {
         set: ObjectSetId,
         time: u32,
         object: ObjectId,
+    },
+    EditFilament {
+        set: ObjectSetId,
+        edit: FilamentEdit,
     },
     PaintMask {
         set: ObjectSetId,
@@ -580,6 +586,11 @@ pub enum Command {
     DeleteKeyframe(usize),
     SetTimelineFps(u32),
     SetTimelineDuration(f32),
+    SaveAnimation {
+        name: String,
+    },
+    SelectAnimation(usize),
+    RemoveAnimation(usize),
     ExportMovie {
         transparent: bool,
     },
@@ -603,6 +614,7 @@ pub enum Action {
     DuplicateObject,
     MergeObjects,
     EditObjects,
+    FilamentEdit,
     MaskEdit,
     ClearMask,
     ClearObject,
@@ -676,6 +688,7 @@ pub enum Action {
     Drift,
     Registration,
     Keyframe,
+    Animation,
     NamedView,
     Export,
     TimelineFps,
@@ -796,6 +809,9 @@ impl Command {
             }
             Self::SplitSurface { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::EditObjects, set.raw()))
+            }
+            Self::EditFilament { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::FilamentEdit, set.raw()))
             }
             Self::PaintMask { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::MaskEdit, set.raw()))
@@ -949,6 +965,9 @@ impl Command {
             Self::DeleteKeyframe(_) => Nature::Edit(Edit::new(Action::Keyframe)),
             Self::SetTimelineFps(_) => Nature::Edit(Edit::new(Action::TimelineFps)),
             Self::SetTimelineDuration(_) => Nature::Edit(Edit::new(Action::TimelineDuration)),
+            Self::SaveAnimation { .. } => Nature::Edit(Edit::new(Action::Animation)),
+            Self::SelectAnimation(_) => Nature::Edit(Edit::new(Action::Animation)),
+            Self::RemoveAnimation(_) => Nature::Edit(Edit::new(Action::Animation)),
             Self::SetChannelEnabled { channel, .. } => Nature::View(Some(Edit::targeted(
                 Action::ChannelEnabled,
                 *channel as u64,

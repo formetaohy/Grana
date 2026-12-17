@@ -159,6 +159,11 @@ pub fn property(language: Language, english: &str) -> String {
         "Nucleus sphericity" => "细胞核球形度",
         "Cytoplasm volume" => "细胞质体积",
         "Nuclear ratio" => "核质比",
+        "spines" => "棘突数",
+        "spine density" => "棘突密度",
+        "spine length" => "棘突长度",
+        "spine head diameter" => "棘突头直径",
+        "spine neck diameter" => "棘突颈直径",
         _ => english,
     };
     chinese.to_string()

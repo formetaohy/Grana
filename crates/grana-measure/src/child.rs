@@ -49,6 +49,11 @@ impl ChildMetric {
             | Measurement::Strahler
             | Measurement::ShollPeakRadius
             | Measurement::ShollPeakIntersections
+            | Measurement::Spines
+            | Measurement::SpineDensity
+            | Measurement::SpineLength
+            | Measurement::SpineHeadDiameter
+            | Measurement::SpineNeckDiameter
             | Measurement::NucleusVolume
             | Measurement::NucleusArea
             | Measurement::NucleusSphericity

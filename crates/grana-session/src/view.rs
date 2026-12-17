@@ -240,6 +240,7 @@ pub struct SessionView<'a> {
     pub measure: &'a Measure,
     pub measuring: bool,
     pub timeline: &'a Timeline,
+    pub animations: &'a grana_animation::Animations,
     pub jobs: &'a [Progress],
     pub localizations: &'a Localizations,
     pub io: IoView<'a>,

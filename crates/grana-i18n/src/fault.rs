@@ -709,6 +709,7 @@ pub enum Fault {
     EditSceneLeft,
     ObjectSetEditsMissing,
     SurfaceEditedSet,
+    FilamentEditedSet,
     EditSurfaceTwice,
     MergeTwoSurfaces,
     EditNoSurface,
@@ -716,6 +717,22 @@ pub enum Fault {
     SurfaceEditMissing {
         time: u32,
         surfaces: usize,
+    },
+    FilamentEditKindOnly,
+    FilamentEditMissing {
+        time: u32,
+        filaments: usize,
+    },
+    FilamentEditValue {
+        verb: String,
+    },
+    FilamentEditBranch {
+        verb: String,
+        frame: u32,
+    },
+    FilamentEditEmpty {
+        verb: String,
+        frame: u32,
     },
     EditSurfacesFrame,
     FilterObjectSet,
@@ -2560,6 +2577,10 @@ impl Fault {
                 true => "the object set carries surface edits".to_string(),
                 false => "对象集带有表面编辑".to_string(),
             },
+            Self::FilamentEditedSet => match english {
+                true => "the object set carries filament edits".to_string(),
+                false => "对象集带有丝状体编辑".to_string(),
+            },
             Self::EditSurfaceTwice => match english {
                 true => "the surface edit names one surface twice".to_string(),
                 false => "表面编辑重复指定了同一表面".to_string(),
@@ -2581,6 +2602,28 @@ impl Fault {
                     "the frame {time} holds {surfaces} surfaces but not the one it edits"
                 ),
                 false => format!("第 {time} 帧有 {surfaces} 个表面，但没有被编辑的那个"),
+            },
+            Self::FilamentEditKindOnly => match english {
+                true => "only a filament set can be trimmed, extended or branched".to_string(),
+                false => "只有丝状体对象集可以裁剪、延长或增删分支".to_string(),
+            },
+            Self::FilamentEditMissing { time, filaments } => match english {
+                true => format!(
+                    "the frame {time} holds {filaments} filaments but not the one it edits"
+                ),
+                false => format!("第 {time} 帧有 {filaments} 个丝状体，但没有被编辑的那个"),
+            },
+            Self::FilamentEditValue { verb } => match english {
+                true => format!("the filament {verb} carries a point or radius outside its domain"),
+                false => format!("丝状体{verb}携带了超出定义域的点或半径"),
+            },
+            Self::FilamentEditBranch { verb, frame } => match english {
+                true => format!("the filament {verb} of frame {frame} finds no branch at the point"),
+                false => format!("第 {frame} 帧的丝状体{verb}在该点找不到分支"),
+            },
+            Self::FilamentEditEmpty { verb, frame } => match english {
+                true => format!("the filament {verb} of frame {frame} leaves no filament behind"),
+                false => format!("第 {frame} 帧的丝状体{verb}之后不剩任何丝状体"),
             },
             Self::FilterObjectSet => match english {
                 true => "choose an object set before filtering objects".to_string(),

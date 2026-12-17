@@ -41,7 +41,7 @@ mod trace;
 
 pub use self::calibration::calibrate;
 use self::domain::Domain;
-pub use self::edit::edit;
+pub use self::edit::{edit, filament_edit};
 pub use self::fiducial::{FiducialChannel, FiducialRequest, fiducial};
 use self::frames::Notice;
 use self::frames::frames as pipeline;

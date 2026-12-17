@@ -6,7 +6,7 @@ use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 use grana_image::Image;
 use grana_measure::{ColocPair, ColocThresholds};
-use grana_object::{ObjectIdSource, SurfaceCut, SurfaceEdit, SurfaceSet};
+use grana_object::{FilamentEdit, ObjectIdSource, SurfaceCut, SurfaceEdit, SurfaceSet};
 use grana_scene::{
     Drifts, Job, LabelExport, LocalizationSource, ObjectFrame, ObjectSetId, ObjectSource, Revision,
     Scene,
@@ -625,6 +625,9 @@ enum EditKind {
     Edited {
         edits: Vec<SurfaceEdit>,
     },
+    FilamentEdited {
+        edits: Vec<FilamentEdit>,
+    },
     Masked {
         channel: usize,
         strokes: Vec<grana_object::MaskEdit>,
@@ -643,6 +646,19 @@ impl EditWork {
             voxel: target.voxel,
             ids: target.ids,
             kind: EditKind::Edited { edits },
+        }
+    }
+
+    pub(super) fn filament_edited(target: EditTarget, edits: Vec<FilamentEdit>) -> Self {
+        Self {
+            set: target.set,
+            stage: Stage::Editing(target.name),
+            channels: target.channels,
+            store: target.store,
+            objects: target.objects,
+            voxel: target.voxel,
+            ids: target.ids,
+            kind: EditKind::FilamentEdited { edits },
         }
     }
 
@@ -677,6 +693,9 @@ impl EditWork {
                 Some(&self.store),
                 &self.ids,
             )?,
+            EditKind::FilamentEdited { edits } => {
+                run::filament_edit(&self.objects, edits, self.voxel, &self.ids)?
+            }
             EditKind::Masked {
                 channel,
                 strokes,

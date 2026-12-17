@@ -202,6 +202,7 @@ pub(super) fn measure<'a>(
         None,
     )];
     let mut sholl = None;
+    let mut spines = None;
     let rows = match frame.as_ref() {
         ObjectFrame::Spots(spots) => {
             let Some(spot) = spots.spots().get(index).copied() else {
@@ -346,6 +347,32 @@ pub(super) fn measure<'a>(
             let skeleton = &filaments.skeletons()[index];
             let branching = skeleton.branching();
             sholl = skeleton.sholl(step);
+            spines = skeleton.spines();
+            let spine_count = spines
+                .as_ref()
+                .map_or_else(|| "—".to_string(), |held| held.count().to_string());
+            let spine_density = spines.as_ref().map_or_else(
+                || "—".to_string(),
+                |held| {
+                    format!(
+                        "{:.4} {}",
+                        held.density(),
+                        grana_measure::Unit::density(state.scene.space()).suffix()
+                    )
+                },
+            );
+            let spine_length = spines
+                .as_ref()
+                .and_then(grana_object::SpineAnalysis::mean_length)
+                .map_or_else(|| "—".to_string(), |value| format!("{value:.2} {length}"));
+            let spine_head = spines
+                .as_ref()
+                .and_then(grana_object::SpineAnalysis::mean_head_diameter)
+                .map_or_else(|| "—".to_string(), |value| format!("{value:.2} {length}"));
+            let spine_neck = spines
+                .as_ref()
+                .and_then(grana_object::SpineAnalysis::mean_neck_diameter)
+                .map_or_else(|| "—".to_string(), |value| format!("{value:.2} {length}"));
             vec![
                 (property("Object"), format!("#{}", object_id.raw())),
                 (
@@ -372,6 +399,11 @@ pub(super) fn measure<'a>(
                     property("Strahler"),
                     branching.map_or_else(|| "—".to_string(), |held| held.strahler().to_string()),
                 ),
+                (property("Spines"), spine_count),
+                (property("Spine density"), spine_density),
+                (property("Spine length"), spine_length),
+                (property("Spine head diameter"), spine_head),
+                (property("Spine neck diameter"), spine_neck),
                 (
                     property("Centroid"),
                     format!(
@@ -392,6 +424,19 @@ pub(super) fn measure<'a>(
     }
     if let Some(sholl) = sholl {
         children.push(sholl_chart(ctx, state, &sholl));
+    }
+    if let Some(analysis) = spines
+        && !analysis.spines().is_empty()
+    {
+        children.push(view::labelled(
+            ctx,
+            &property("Spine types"),
+            &grana_object::SpineKind::ALL
+                .into_iter()
+                .map(|kind| format!("{} {}", analysis.count_of(kind), kind.label()))
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ));
     }
     if matches!(frame.as_ref(), ObjectFrame::Filaments(_)) {
         children.push(

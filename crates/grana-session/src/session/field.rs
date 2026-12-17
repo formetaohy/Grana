@@ -118,7 +118,7 @@ impl Session {
         let name = scene.dataset.name().to_string();
         let source = self.source_of(&scene.dataset, self.series_index);
         let view = self.document.current_view.take().map(|mut view| {
-            view.timeline = self.document.timeline.clone();
+            view.timeline = self.document.animations.current().clone();
             view.export = self.document.export;
             view
         });
@@ -205,7 +205,8 @@ impl Session {
             field.document.views.clone(),
             field.document.panes.clone(),
             field.fingerprint,
-        );
+        )
+        .with_animations(field.document.animations.clone());
         let hash = field.document.hash();
         self.tasks.document = Some(ProjectTransfer::save_field(project, path, hash, series));
         true
@@ -243,7 +244,7 @@ fn field_view(field: &Field) -> ViewState {
             );
             ViewState {
                 camera: camera.state(),
-                timeline: field.document.timeline.clone(),
+                timeline: field.document.animations.current().clone(),
                 export: field.document.export,
             }
         }

@@ -260,6 +260,7 @@ impl Session {
             ));
             return;
         };
+        let animations = self.document.animations.clone();
         let project = Project::capture(
             scene,
             &self.document.measure,
@@ -268,7 +269,8 @@ impl Session {
             self.document.views.clone(),
             self.document.panes.clone(),
             fingerprint,
-        );
+        )
+        .with_animations(animations);
         let hash = self.document_hash();
         self.tasks.document = Some(ProjectTransfer::save(project, path, hash));
     }
@@ -485,7 +487,7 @@ impl Session {
         self.inquiry = None;
         self.answer = None;
         self.discard_streamed();
-        self.document.timeline = Timeline::new(30, 1.0);
+        self.document.animations = Animations::new(Timeline::new(30, 1.0));
         self.document.view = None;
         self.document.current_view = None;
         self.document.views.clear();
@@ -517,7 +519,7 @@ impl Session {
         self.progress.clear();
         self.document.measure.reset();
         self.discard_streamed();
-        self.document.timeline = Timeline::new(30, frame_duration(&scene));
+        self.document.animations = Animations::new(Timeline::new(30, frame_duration(&scene)));
         self.document.history.clear();
         let mut imports = true;
         let mut restored = Restored::Fresh;
@@ -549,10 +551,12 @@ impl Session {
                             self.document
                                 .measure
                                 .restore(pending.project.measure, &scene);
-                            let view = pending.project.view;
+                            let mut view = pending.project.view;
+                            let frames = scene.frame_count();
+                            self.document.animations = pending.project.animations.clamped(frames);
+                            view.timeline = self.document.animations.current().clone();
                             self.document.views = pending.project.views;
                             self.document.panes = pending.project.panes;
-                            self.document.timeline = view.timeline.clone();
                             self.document.export = view.export;
                             self.document.view = Some(view);
                             self.document.project = Some(pending.path);

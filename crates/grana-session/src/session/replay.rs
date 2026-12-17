@@ -96,6 +96,7 @@ impl Session {
             scene,
             &self.document.measure,
             protocol,
+            &self.document.animations,
             views,
             self.fingerprint,
             self.protocol.as_ref(),
@@ -387,6 +388,16 @@ impl Session {
         let Some(protocol) = self.protocol.clone() else {
             return;
         };
+        let frames = self
+            .document
+            .scene
+            .as_ref()
+            .map_or(1, |scene| scene.frame_count());
+        if let Some(library) = protocol.animation_library() {
+            self.document.animations = library.clamped(frames);
+        } else if let Some(timeline) = protocol.view().and_then(ViewSpec::timeline) {
+            self.document.animations = Animations::new(timeline.clamped(frames));
+        }
         if let Some(view) = protocol.view() {
             if let Some(scene) = self.document.scene.as_mut() {
                 let time = view.time().min(scene.frame_count().saturating_sub(1));
@@ -397,15 +408,12 @@ impl Session {
                     source.set_time(time);
                 }
             }
-            if let Some(timeline) = view.timeline() {
-                self.restore_timeline(timeline);
-            }
             if let Some(export) = view.export() {
                 self.document.export = export;
             }
             self.document.view = Some(ViewState {
                 camera: view.camera(),
-                timeline: self.document.timeline.clone(),
+                timeline: self.document.animations.current().clone(),
                 export: self.document.export,
             });
         }
@@ -428,7 +436,7 @@ impl Session {
                             timeline: named
                                 .view()
                                 .timeline()
-                                .unwrap_or_else(|| self.document.timeline.clone()),
+                                .unwrap_or_else(|| self.document.animations.current().clone()),
                             export: named.view().export().unwrap_or(self.document.export),
                         },
                         named.view().time(),
@@ -2935,6 +2943,369 @@ mod tests {
             interactive_labels, batch_labels,
             "the interactive labels match the batch labels byte for byte"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn named_animations_round_trip_through_project_protocol_and_batch() {
+        let image = write_fixture("animations");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the builder detects its spots",
+        );
+        let world = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .world_size();
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(world, 1.0);
+        let first = camera.state();
+        camera.orbit(glam::Vec2::new(0.5, 0.2));
+        let second = camera.state();
+        builder.execute(Command::SetTimelineFps(24));
+        builder.execute(Command::SetTimelineDuration(4.0));
+        builder.insert_keyframe(grana_animation::Keyframe {
+            at: 0.0,
+            time: 0,
+            camera: first,
+        });
+        builder.insert_keyframe(grana_animation::Keyframe {
+            at: 1.0,
+            time: 1,
+            camera: second,
+        });
+        builder.execute(Command::SaveAnimation {
+            name: "Orbit".to_string(),
+        });
+        assert_eq!(builder.animations().current_name(), "Orbit");
+        builder.execute(Command::SetTimelineFps(60));
+        builder.execute(Command::SetTimelineDuration(2.0));
+        builder.execute(Command::ClearKeyframes);
+        builder.insert_keyframe(grana_animation::Keyframe {
+            at: 0.5,
+            time: 1,
+            camera: first,
+        });
+        builder.execute(Command::SaveAnimation {
+            name: "Zoom".to_string(),
+        });
+        assert_eq!(builder.animations().len(), 3);
+        builder.execute(Command::SelectAnimation(1));
+        assert_eq!(builder.animations().current_name(), "Orbit");
+        builder.execute(Command::Undo);
+        assert_eq!(builder.animations().current_name(), "Zoom");
+        builder.execute(Command::Redo);
+        assert_eq!(builder.animations().current_name(), "Orbit");
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .expect("the builder captures its protocol")
+            .clone();
+        assert_eq!(protocol.animations().len(), 3);
+        assert_eq!(protocol.selected_animation(), Some("Orbit"));
+        let orbit = protocol.animations()[1].timeline();
+        assert_eq!(
+            orbit,
+            *builder
+                .animations()
+                .animation(1)
+                .expect("the Orbit animation exists")
+                .timeline()
+        );
+        let text = protocol.to_toml().expect("the protocol serializes");
+        let parsed = Protocol::from_toml(&text).expect("the protocol parses");
+        assert_eq!(parsed, protocol);
+        let zoom_protocol = protocol
+            .for_animation("Zoom")
+            .expect("the protocol selects Zoom");
+        assert_eq!(zoom_protocol.selected_animation(), Some("Zoom"));
+        let zoom = zoom_protocol
+            .selected_timeline()
+            .expect("Zoom carries its timeline");
+        assert_eq!(zoom.fps(), 60);
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: builder.timeline().clone(),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("animations.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the animation project save",
+        );
+        let store = grana_store::SpillStore::temporary(64 << 20).expect("the project store opens");
+        let cancel = grana_sync::Cancel::new();
+        let project = grana_project::Project::read(&project_path, store, &cancel, &mut |_, _| {})
+            .expect("the animation project reads");
+        assert_eq!(project.animations, *builder.animations());
+        let replayed = replay_session(&image, &zoom_protocol);
+        let names = replayed
+            .animations()
+            .entries()
+            .iter()
+            .map(|entry| entry.name().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Animation 1", "Orbit", "Zoom"]);
+        assert_eq!(replayed.animations().current_name(), "Zoom");
+        assert_eq!(replayed.timeline(), &zoom);
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let capture = Arc::new(RecordingCapture {
+            calls: Arc::clone(&calls),
+        });
+        let movie_protocol = zoom_protocol
+            .with_snapshot_options(true, false)
+            .expect("the protocol enables movies");
+        let output = root.join("batch-animations");
+        run_batch_with(&movie_protocol, &image, &output, false, Some(capture));
+        let recorded = calls.lock().expect("the capture calls lock");
+        let still = recorded
+            .iter()
+            .find(|call| call.3 == 0)
+            .expect("the batch captures a still");
+        assert_eq!(
+            still.2.timeline, zoom,
+            "the batch still uses the selected animation"
+        );
+        let movie = recorded
+            .iter()
+            .find(|call| call.3 == 1)
+            .expect("the batch exports a movie");
+        assert_eq!(
+            movie.2.timeline, zoom,
+            "the batch movie uses the selected animation"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn filament_fixture() -> grana_object::FilamentSet {
+        use grana_geometry::{Mesh, MeshVertex};
+        let skeleton = grana_object::Skeleton::new(
+            vec![
+                [0.0, 0.0, 0.0, 0.5],
+                [5.0, 0.0, 0.0, 0.5],
+                [10.0, 0.0, 0.0, 0.5],
+            ],
+            vec![[0, 1], [1, 2]],
+        );
+        let statistics = grana_object::FilamentStatistics::new(
+            10.0,
+            1.0,
+            2.0,
+            grana_object::FilamentTopology::new(1, 2, 0, 3),
+            [5.0, 0.0, 0.0],
+            grana_geometry::Bounds::new([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]),
+        );
+        let vertices = vec![
+            MeshVertex::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+            MeshVertex::new([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+            MeshVertex::new([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 0),
+        ];
+        grana_object::FilamentSet::new(
+            0,
+            grana_object::ObjectIds::placeholder(1),
+            Mesh::new(vertices, vec![0, 1, 2]),
+            vec![statistics],
+            vec![skeleton],
+            grana_object::IntensityTable::new(1, vec![None]),
+        )
+    }
+
+    #[test]
+    fn filament_edit_round_trips_through_undo_protocol_and_project() {
+        let image = write_fixture("filament-edit");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Filaments));
+        let source = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a filament set")
+            .id();
+        let fixture = filament_fixture();
+        let object = grana_object::ObjectAnchor::new(
+            fixture.objects()[0].centroid(),
+            fixture.objects()[0].bounds(),
+        );
+        builder
+            .document
+            .scene
+            .as_mut()
+            .expect("the builder holds a scene")
+            .install(source, 0, grana_scene::ObjectFrame::Filaments(fixture))
+            .expect("the filament frame installs");
+        let edit = grana_object::FilamentEdit::add_branch(
+            0,
+            object,
+            [5.0, 0.0, 0.0],
+            [5.0, 4.0, 0.0],
+            0.5,
+        );
+        builder.execute(Command::EditFilament { set: source, edit });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            matches!(
+                                object.provenance(),
+                                grana_scene::Provenance::FilamentEdited { .. }
+                            ) && object.detected() > 0
+                        })
+                    })
+            },
+            "the filament edit",
+        );
+        let edited = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| {
+                matches!(
+                    object.provenance(),
+                    grana_scene::Provenance::FilamentEdited { .. }
+                )
+            })
+            .expect("the edited filament set exists")
+            .id();
+        let check = |session: &Session, id| {
+            let scene = session.scene().expect("the scene stays");
+            let frame = scene
+                .objects
+                .get(id)
+                .expect("the edited set stays")
+                .frame_shared(0)
+                .expect("the frame reads")
+                .expect("the frame exists");
+            let grana_scene::ObjectFrame::Filaments(filaments) = frame.as_ref() else {
+                panic!("the edited frame holds filaments");
+            };
+            assert_eq!(filaments.skeletons()[0].nodes().len(), 4);
+            assert_eq!(filaments.objects()[0].branches(), 2);
+        };
+        check(&builder, edited);
+        builder.execute(Command::Undo);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.get(edited).is_none() && scene.objects.get(source).is_some()
+                    })
+            },
+            "the filament edit undo",
+        );
+        builder.execute(Command::Redo);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .is_some_and(|scene| scene.objects.get(edited).is_some())
+            },
+            "the filament edit redo",
+        );
+        check(&builder, edited);
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .expect("the builder captures its protocol")
+            .clone();
+        let text = protocol.to_toml().expect("the protocol serializes");
+        assert!(
+            text.contains("filamentedited"),
+            "the protocol records the filament edit source: {text}"
+        );
+        let parsed = Protocol::from_toml(&text).expect("the protocol parses");
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(builder.scene().expect("scene").dataset.clone());
+        let _ = protocol
+            .stage(&mut staged)
+            .expect("the protocol stages its filament edit");
+        assert!(
+            staged.objects.iter().any(|object| matches!(
+                object.provenance(),
+                grana_scene::Provenance::FilamentEdited { .. }
+            )),
+            "the staged scene derives the edited filament set"
+        );
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(
+            builder
+                .scene()
+                .expect("the builder holds a scene")
+                .dataset
+                .world_size(),
+            1.6,
+        );
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: builder.timeline().clone(),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("filament-edit.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the filament project save",
+        );
+        let mut reopened = Session::new();
+        reopened.execute(Command::OpenPath(project_path));
+        until(
+            &mut reopened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the filament project reopen",
+        );
+        let reopened_id = reopened
+            .scene()
+            .expect("the reopened scene holds")
+            .objects
+            .iter()
+            .find(|object| {
+                matches!(
+                    object.provenance(),
+                    grana_scene::Provenance::FilamentEdited { .. }
+                )
+            })
+            .expect("the reopened project keeps the filament edit")
+            .id();
+        check(&reopened, reopened_id);
         let _ = std::fs::remove_dir_all(&root);
     }
 

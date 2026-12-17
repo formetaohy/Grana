@@ -27,7 +27,10 @@ pub use algorithm::Algorithm;
 pub use anchor::{ObjectAnchor, assign, match_anchor};
 pub use cell::CellSet;
 pub use dynamics::Dynamics;
-pub use filament::{FilamentSet, FilamentStatistics, FilamentTopology, Skeleton, SkeletonMeasures};
+pub use filament::{
+    FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology, Skeleton,
+    SkeletonMeasures,
+};
 pub use identity::{ObjectId, ObjectIdSource, ObjectIds, TrackId, TrackIdSource, TrackIds};
 pub use intensity::{IntensityTable, SampleAccumulator, SampleShape, SampleStatistics};
 pub use label::LabelRaster;
@@ -42,7 +45,7 @@ pub use params::{
 pub use polygon::Polygon;
 pub use relation::{RelationFrame, RelationPair, RelationReading};
 pub use shape::Shape;
-pub use skeleton::{Branching, Sholl};
+pub use skeleton::{Branching, Sholl, Spine, SpineAnalysis, SpineKind};
 pub use spot::{RADIUS_PER_SIGMA, Spot, SpotSet};
 pub use spot_page::SpotPage;
 pub use surface::{

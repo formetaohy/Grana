@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_animation::{Keyframe, Timeline};
+use grana_animation::{Animations, Keyframe, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
 use grana_measure::{
@@ -16,11 +16,11 @@ use grana_measure::{
     ObjectColoc, ObjectColocValue,
 };
 use grana_object::{
-    CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
-    LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds, Occupancy, RelationFrame,
-    RelationPair, RelationReading, SampleStatistics, Skeleton, SolvedConfidence, SurfaceMeasure,
-    SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, Track, TrackId, TrackIds,
-    TrackLink, TrackNode, TrackSet, Truncation,
+    CellSet, FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
+    IntensityTable, Link, LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds,
+    Occupancy, RelationFrame, RelationPair, RelationReading, SampleStatistics, Skeleton,
+    SolvedConfidence, SurfaceMeasure, SurfaceSet, SurfaceStatistics, SurfaceTopology,
+    TopologyGeometry, Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -62,9 +62,10 @@ impl Decode for Project {
         let scene = SceneState::decode(reader)?;
         let measure = MeasureState::decode(reader)?;
         let view = ViewState::decode(reader)?;
+        let animations = Animations::decode(reader)?;
         let views = Vec::<NamedView>::decode(reader)?;
         let panes = Vec::<Pane>::decode(reader)?;
-        if panes.is_empty() {
+        if panes.is_empty() || view.timeline != *animations.current() {
             return Err(FAULT_SHAPE);
         }
         let project = Self {
@@ -74,6 +75,7 @@ impl Decode for Project {
             scene,
             measure,
             view,
+            animations,
             views,
             panes,
         };
@@ -447,6 +449,20 @@ impl Decode for Export {
             movie: reader.u32()?,
             transparent: reader.bool()?,
         })
+    }
+}
+
+impl Decode for Animations {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let count = reader.count(1)?;
+        let mut entries = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            let name = reader.string()?;
+            let timeline = Timeline::decode(reader)?;
+            entries.push((name, timeline));
+        }
+        let current = reader.count(0)?;
+        Animations::from_parts(entries, current).map_err(|_| FAULT_VALUE)
     }
 }
 
@@ -1015,6 +1031,8 @@ fn unit_of(tag: u8) -> Result<Unit, &'static str> {
         10 => Unit::CubicVoxel,
         11 => Unit::VoxelPerSecond,
         12 => Unit::SquareVoxelPerSecond,
+        13 => Unit::MicrometerInverse,
+        14 => Unit::VoxelInverse,
         _ => return Err(FAULT_TAG),
     })
 }
@@ -1300,6 +1318,46 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 return Err(FAULT_VALUE);
             }
             Ok(Provenance::Masked { source, strokes })
+        }
+        12 => {
+            let source = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+            let count = reader.count(32)?;
+            let mut edits = Vec::with_capacity(reserve(count));
+            for _ in 0..count {
+                let frame = reader.u32()?;
+                let kind = FilamentEditKind::parse(reader.u8()? as usize).ok_or(FAULT_TAG)?;
+                let anchors = decode_anchors(reader)?;
+                if anchors.len() != 1 {
+                    return Err(FAULT_VALUE);
+                }
+                let at = [
+                    finite(reader.f32()?)?,
+                    finite(reader.f32()?)?,
+                    finite(reader.f32()?)?,
+                ];
+                let target = if reader.bool()? {
+                    Some([
+                        finite(reader.f32()?)?,
+                        finite(reader.f32()?)?,
+                        finite(reader.f32()?)?,
+                    ])
+                } else {
+                    None
+                };
+                let radius = if reader.bool()? {
+                    Some(finite(reader.f32()?)?)
+                } else {
+                    None
+                };
+                edits.push(
+                    FilamentEdit::restored(frame, kind, anchors[0], at, target, radius)
+                        .map_err(|_| FAULT_VALUE)?,
+                );
+            }
+            if edits.is_empty() {
+                return Err(FAULT_VALUE);
+            }
+            Ok(Provenance::FilamentEdited { source, edits })
         }
         3 => {
             let count = reader.count(1)?;
@@ -1903,6 +1961,11 @@ impl Decode for Measurement {
             25 => Self::ShollPeakRadius,
             26 => Self::ShollPeakIntersections,
             27 => Self::Perimeter,
+            28 => Self::Spines,
+            29 => Self::SpineDensity,
+            30 => Self::SpineLength,
+            31 => Self::SpineHeadDiameter,
+            32 => Self::SpineNeckDiameter,
             _ => return Err(FAULT_SHAPE),
         };
         if let Self::Position(axis) = measurement

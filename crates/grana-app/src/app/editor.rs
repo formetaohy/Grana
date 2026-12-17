@@ -19,6 +19,7 @@ pub(super) fn session_view<'a>(
         measure: session.measure(),
         measuring: session.measuring(),
         timeline: session.timeline(),
+        animations: session.animations(),
         jobs: session.progress(),
         localizations: session.localizations(),
         io: session.io(export, export_message.map(str::to_owned), failure),

@@ -32,6 +32,7 @@ struct Fixture {
     scene: Scene,
     measure: Measure,
     timeline: Timeline,
+    animations: grana_animation::Animations,
     localizations: Localizations,
 }
 
@@ -41,6 +42,7 @@ impl Fixture {
             scene: scene(),
             measure: Measure::new(),
             timeline: Timeline::default(),
+            animations: grana_animation::Animations::default(),
             localizations: Localizations::default(),
         }
     }
@@ -53,6 +55,7 @@ impl Fixture {
             measure: &self.measure,
             measuring: false,
             timeline: &self.timeline,
+            animations: &self.animations,
             jobs: &[],
             localizations: &self.localizations,
             io,

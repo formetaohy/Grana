@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use grana_animation::{Keyframe, Timeline};
+use grana_animation::{Animations, Keyframe, Timeline};
 use grana_display::Shading;
 use grana_image::Format;
 use grana_image::Plate;
@@ -336,7 +336,7 @@ impl Session {
     }
     pub fn insert_keyframe(&mut self, key: Keyframe) -> usize {
         let recording = self.begin_change(Edit::new(Action::Keyframe));
-        let index = self.document.timeline.insert(key);
+        let index = self.document.animations.current_mut().insert(key);
         if let Some(recording) = recording {
             self.commit_edit(recording);
         }
@@ -368,7 +368,38 @@ impl Session {
         self.protocol.as_ref()
     }
     pub fn timeline(&self) -> &Timeline {
-        &self.document.timeline
+        self.document.animations.current()
+    }
+    pub fn animations(&self) -> &Animations {
+        &self.document.animations
+    }
+    pub(crate) fn save_animation(&mut self, name: &str) -> bool {
+        match self.document.animations.save(name) {
+            Ok(_) => true,
+            Err(_) => {
+                self.notices
+                    .say(Message::error(Notice::AnimationNameRequired));
+                false
+            }
+        }
+    }
+    pub(crate) fn select_animation(&mut self, index: usize) -> bool {
+        if index >= self.document.animations.len() {
+            self.notices.say(Message::error(Notice::NoAnimation));
+            return false;
+        }
+        self.document.animations.select(index)
+    }
+    pub(crate) fn remove_animation(&mut self, index: usize) -> bool {
+        if index >= self.document.animations.len() {
+            self.notices.say(Message::error(Notice::NoAnimation));
+            return false;
+        }
+        if !self.document.animations.remove(index) {
+            self.notices.say(Message::error(Notice::LastAnimationKept));
+            return false;
+        }
+        true
     }
     pub fn export(&self) -> Export {
         self.document.export
@@ -688,7 +719,7 @@ impl Session {
             .scene
             .as_ref()
             .map_or(1, |scene| scene.frame_count());
-        self.document.timeline = timeline.clamped(frames);
+        *self.document.animations.current_mut() = timeline.clamped(frames);
     }
     pub fn take_view(&mut self) -> Option<ViewState> {
         self.document.view.take()
@@ -772,7 +803,7 @@ impl Session {
         self.document.export = named.view.export;
         self.document.view = Some(ViewState {
             camera: named.view.camera,
-            timeline: self.document.timeline.clone(),
+            timeline: self.document.animations.current().clone(),
             export: self.document.export,
         });
         self.touch();

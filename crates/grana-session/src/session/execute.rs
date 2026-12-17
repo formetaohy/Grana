@@ -262,6 +262,9 @@ impl Session {
             Command::SplitSurface { set, time, object } => {
                 self.edit_surfaces(set, time, SurfaceEditRequest::Split(object));
             }
+            Command::EditFilament { set, edit } => {
+                self.edit_filament(set, edit);
+            }
             Command::PaintMask {
                 set,
                 frame,
@@ -1082,12 +1085,26 @@ impl Session {
             Command::RemoveView(index) => {
                 self.remove_view(index);
             }
-            Command::ClearKeyframes => self.document.timeline.clear(),
+            Command::ClearKeyframes => self.document.animations.current_mut().clear(),
             Command::DeleteKeyframe(index) => {
-                self.document.timeline.remove(index);
+                self.document.animations.current_mut().remove(index);
             }
-            Command::SetTimelineFps(fps) => self.document.timeline.set_fps(fps),
-            Command::SetTimelineDuration(duration) => self.document.timeline.set_duration(duration),
+            Command::SetTimelineFps(fps) => self.document.animations.current_mut().set_fps(fps),
+            Command::SetTimelineDuration(duration) => {
+                self.document
+                    .animations
+                    .current_mut()
+                    .set_duration(duration);
+            }
+            Command::SaveAnimation { name } => {
+                self.save_animation(&name);
+            }
+            Command::SelectAnimation(index) => {
+                self.select_animation(index);
+            }
+            Command::RemoveAnimation(index) => {
+                self.remove_animation(index);
+            }
             Command::ExportMovie { transparent } => effects.movie = Some(transparent),
             Command::SetExport(export) => self.document.export = export,
             Command::ExportSequence => effects.sequence = true,
@@ -1144,7 +1161,7 @@ impl Session {
         Some(Snapshot::capture(
             scene,
             &self.document.measure,
-            &self.document.timeline,
+            &self.document.animations,
             self.document.export,
             &self.document.views,
             self.document.current_view.as_ref().map(|view| view.camera),
@@ -1248,7 +1265,7 @@ impl Session {
         let Snapshot {
             scene: state,
             measure,
-            timeline,
+            animations,
             export,
             views,
             camera,
@@ -1273,7 +1290,7 @@ impl Session {
         let derived = scene.derived_shared() != derived;
         self.document.measure.restore(measure, scene);
         self.document.measure.set_roi(scene.region_scope());
-        self.document.timeline = timeline.clamped(scene.frame_count());
+        self.document.animations = animations.clamped(scene.frame_count());
         self.document.export = export;
         self.document.views = views;
         let placed = camera.filter(|camera| {
@@ -1285,7 +1302,7 @@ impl Session {
         if let Some(camera) = placed {
             self.document.view = Some(ViewState {
                 camera,
-                timeline: self.document.timeline.clone(),
+                timeline: self.document.animations.current().clone(),
                 export: self.document.export,
             });
         }

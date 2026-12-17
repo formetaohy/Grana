@@ -598,6 +598,28 @@ impl Protocol {
         if let Some(view) = &self.view {
             view.checked()?;
         }
+        for (index, animation) in self.animations.iter().enumerate() {
+            animation.checked()?;
+            if self.animations[..index]
+                .iter()
+                .any(|other| other.name == animation.name)
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the animation {} appears twice",
+                    animation.name
+                )));
+            }
+        }
+        if let Some(selected) = &self.selected_animation
+            && !self
+                .animations
+                .iter()
+                .any(|animation| animation.name == *selected)
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the selected animation {selected} is not listed"
+            )));
+        }
         for (index, view) in self.views.iter().enumerate() {
             view.checked()?;
             if self.views[..index]
@@ -723,6 +745,7 @@ impl Protocol {
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
+            | SourceSpec::FilamentEdited { source, .. }
             | SourceSpec::Masked { source, .. }
             | SourceSpec::Transformed { source, .. } => {
                 if !earlier.contains(source) {

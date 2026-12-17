@@ -1241,6 +1241,7 @@ impl Scene {
             match set.provenance() {
                 Provenance::Filtered { source, .. }
                 | Provenance::Edited { source, .. }
+                | Provenance::FilamentEdited { source, .. }
                 | Provenance::Masked { source, .. }
                 | Provenance::Transformed { source, .. } => {
                     current = *source;
@@ -1387,6 +1388,30 @@ impl Scene {
 
     pub fn replan_object(&mut self, id: ObjectSetId, edits: Vec<SurfaceEdit>) -> bool {
         self.objects.replan(id, edits)
+    }
+
+    pub fn edited_filament_object(
+        &mut self,
+        source: ObjectSetId,
+        suffix: &str,
+        edits: Vec<grana_object::FilamentEdit>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(edited) = self.objects.filament_edited(source, suffix, edits)? else {
+            return Ok(None);
+        };
+        self.selections.clear();
+        self.bump_selections();
+        self.sync_coloc_mask();
+        self.sync_masks();
+        Ok(Some(edited))
+    }
+
+    pub fn replan_filament_object(
+        &mut self,
+        id: ObjectSetId,
+        edits: Vec<grana_object::FilamentEdit>,
+    ) -> bool {
+        self.objects.replan_filament(id, edits)
     }
 
     pub fn duplicate_object(

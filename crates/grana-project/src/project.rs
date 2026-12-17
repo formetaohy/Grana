@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use grana_animation::Timeline;
+use grana_animation::{Animations, Timeline};
 use grana_display::CameraState;
 use grana_scene::{Dataset, Measure, MeasureState, Presentation, Scene, SceneShape, SceneState};
 use grana_store::SpillStore;
@@ -16,7 +16,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -80,6 +80,7 @@ pub struct Project {
     pub scene: SceneState,
     pub measure: MeasureState,
     pub view: ViewState,
+    pub animations: Animations,
     pub views: Vec<NamedView>,
     pub panes: Vec<Pane>,
 }
@@ -263,6 +264,7 @@ impl Project {
             true => vec![Pane::new(view.clone())],
             false => panes,
         };
+        let animations = Animations::new(view.timeline.clone());
         let extent = scene.dataset.extent();
         let spacing = scene.dataset.spacing();
         Self {
@@ -276,9 +278,17 @@ impl Project {
             scene: scene.state(),
             measure: measure.state(scene),
             view,
+            animations,
             views,
             panes,
         }
+    }
+
+    #[must_use]
+    pub fn with_animations(mut self, animations: Animations) -> Self {
+        self.view.timeline = animations.current().clone();
+        self.animations = animations;
+        self
     }
 
     pub fn matches(&self, dataset: &Dataset, fingerprint: Fingerprint) -> Result<(), Mismatch> {

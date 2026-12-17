@@ -1,3 +1,5 @@
+use grana_animation::Animations;
+
 use super::*;
 
 pub(crate) struct Document {
@@ -8,7 +10,7 @@ pub(crate) struct Document {
     pub(super) panes: Vec<Pane>,
     pub(super) view: Option<ViewState>,
     pub(super) current_view: Option<ViewState>,
-    pub(super) timeline: Timeline,
+    pub(super) animations: Animations,
     pub(super) export: Export,
     pub(super) mask_stamps: Vec<u64>,
     pub(super) project: Option<PathBuf>,
@@ -25,7 +27,7 @@ impl Default for Document {
             panes: Vec::new(),
             view: None,
             current_view: None,
-            timeline: Timeline::new(30, 1.0),
+            animations: Animations::new(Timeline::new(30, 1.0)),
             export: Export::NATIVE,
             mask_stamps: Vec::new(),
             project: None,
@@ -48,7 +50,7 @@ impl Document {
         Some(
             scene.document_hash()
                 ^ self.measure.state_hash()
-                ^ self.timeline.document()
+                ^ self.animations.document()
                 ^ views
                 ^ panes
                 ^ self.export.document(),

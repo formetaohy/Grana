@@ -288,6 +288,21 @@ impl Protocol {
                     }
                 }
             }
+            SourceSpec::FilamentEdited { source, edits } => {
+                if !self.sets.iter().any(|set| set.key == *source) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{source} is not an object set of the protocol"
+                    )));
+                }
+                for edit in edits {
+                    if edit.frame() >= frames {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the filament edits name frame {} of {frames}",
+                            edit.frame()
+                        )));
+                    }
+                }
+            }
             SourceSpec::Masked { source, edits } => {
                 if !self.sets.iter().any(|set| set.key == *source) {
                     return Err(ProtocolError::Invalid(format!(
@@ -733,6 +748,30 @@ impl Builder<'_> {
                 let id = self
                     .scene
                     .edited_object(source, "edited", plan)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "{name} edits an object set that left the scene"
+                        ))
+                    })?;
+                self.rename(id, name, named)?;
+                self.apply_track(id, track);
+                self.steps.push(Step::Edit { set: id, source });
+                Ok(id)
+            }
+            SourceSpec::FilamentEdited {
+                source: reference,
+                edits,
+            } => {
+                let source = self.reference(reference)?;
+                let plan = edits
+                    .iter()
+                    .map(|edit| edit.clone().edit())
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+                let id = self
+                    .scene
+                    .edited_filament_object(source, "edited", plan)
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
                     .ok_or_else(|| {
                         ProtocolError::Invalid(format!(

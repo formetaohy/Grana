@@ -389,6 +389,42 @@ impl SnapshotSpec {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AnimationSpec {
+    pub(crate) name: String,
+    pub(crate) timeline: TimelineSpec,
+}
+
+impl AnimationSpec {
+    pub fn of(name: &str, timeline: &Timeline) -> Self {
+        Self {
+            name: name.to_string(),
+            timeline: TimelineSpec::of(timeline),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn timeline(&self) -> Timeline {
+        self.timeline
+            .timeline()
+            .expect("a checked animation timeline is plausible")
+    }
+
+    pub(super) fn checked(&self) -> Result<(), ProtocolError> {
+        if self.name.trim().is_empty() {
+            return Err(ProtocolError::Invalid(
+                "an animation names no label".to_string(),
+            ));
+        }
+        self.timeline.checked("an animation")?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TimelineSpec {
     pub(crate) fps: u32,
     pub(crate) duration: f32,
@@ -2043,6 +2079,10 @@ pub enum SourceSpec {
         source: String,
         edits: Vec<SurfaceEditSpec>,
     },
+    FilamentEdited {
+        source: String,
+        edits: Vec<FilamentEditSpec>,
+    },
     Masked {
         source: String,
         edits: Vec<MaskEditSpec>,
@@ -2494,6 +2534,134 @@ impl SurfaceEditSpec {
                 frame,
                 grana_scene::SurfaceEditKind::Split,
                 vec![anchor.anchor()],
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FilamentEditSpec {
+    TrimRoot {
+        frame: u32,
+        anchor: AnchorSpec,
+        at: [f32; 3],
+    },
+    TrimBranch {
+        frame: u32,
+        anchor: AnchorSpec,
+        at: [f32; 3],
+    },
+    Extend {
+        frame: u32,
+        anchor: AnchorSpec,
+        at: [f32; 3],
+        to: [f32; 3],
+    },
+    AddBranch {
+        frame: u32,
+        anchor: AnchorSpec,
+        at: [f32; 3],
+        to: [f32; 3],
+        radius: f32,
+    },
+    RemoveBranch {
+        frame: u32,
+        anchor: AnchorSpec,
+        at: [f32; 3],
+    },
+}
+
+impl FilamentEditSpec {
+    pub fn frame(&self) -> u32 {
+        match self {
+            Self::TrimRoot { frame, .. }
+            | Self::TrimBranch { frame, .. }
+            | Self::Extend { frame, .. }
+            | Self::AddBranch { frame, .. }
+            | Self::RemoveBranch { frame, .. } => *frame,
+        }
+    }
+
+    pub(super) fn of(edit: &grana_scene::FilamentEdit) -> Self {
+        let frame = edit.frame();
+        let anchor = AnchorSpec::of(edit.object());
+        let at = edit.at();
+        match edit.kind() {
+            grana_scene::FilamentEditKind::TrimRoot => Self::TrimRoot { frame, anchor, at },
+            grana_scene::FilamentEditKind::TrimBranch => Self::TrimBranch { frame, anchor, at },
+            grana_scene::FilamentEditKind::Extend => Self::Extend {
+                frame,
+                anchor,
+                at,
+                to: edit.target().expect("an extension carries a target"),
+            },
+            grana_scene::FilamentEditKind::AddBranch => Self::AddBranch {
+                frame,
+                anchor,
+                at,
+                to: edit.target().expect("a branch addition carries a target"),
+                radius: edit.radius().expect("a branch addition carries a radius"),
+            },
+            grana_scene::FilamentEditKind::RemoveBranch => Self::RemoveBranch { frame, anchor, at },
+        }
+    }
+
+    pub(super) fn edit(self) -> Result<grana_scene::FilamentEdit, grana_i18n::Fault> {
+        let restored = |kind, frame, anchor: AnchorSpec, at, target, radius| {
+            grana_scene::FilamentEdit::restored(frame, kind, anchor.anchor(), at, target, radius)
+        };
+        match self {
+            Self::TrimRoot { frame, anchor, at } => restored(
+                grana_scene::FilamentEditKind::TrimRoot,
+                frame,
+                anchor,
+                at,
+                None,
+                None,
+            ),
+            Self::TrimBranch { frame, anchor, at } => restored(
+                grana_scene::FilamentEditKind::TrimBranch,
+                frame,
+                anchor,
+                at,
+                None,
+                None,
+            ),
+            Self::Extend {
+                frame,
+                anchor,
+                at,
+                to,
+            } => restored(
+                grana_scene::FilamentEditKind::Extend,
+                frame,
+                anchor,
+                at,
+                Some(to),
+                None,
+            ),
+            Self::AddBranch {
+                frame,
+                anchor,
+                at,
+                to,
+                radius,
+            } => restored(
+                grana_scene::FilamentEditKind::AddBranch,
+                frame,
+                anchor,
+                at,
+                Some(to),
+                Some(radius),
+            ),
+            Self::RemoveBranch { frame, anchor, at } => restored(
+                grana_scene::FilamentEditKind::RemoveBranch,
+                frame,
+                anchor,
+                at,
+                None,
+                None,
             ),
         }
     }
@@ -3271,12 +3439,7 @@ impl ViewSpec {
     pub(super) fn checked(&self) -> Result<(), ProtocolError> {
         self.camera.checked()?;
         if let Some(timeline) = &self.timeline {
-            for key in &timeline.keys {
-                key.camera.checked()?;
-            }
-            timeline
-                .timeline()
-                .map_err(|detail| ProtocolError::Invalid(format!("a view {detail}")))?;
+            timeline.checked("a view")?;
         }
         if let Some(export) = &self.export
             && !export.export().matches()
@@ -3672,6 +3835,40 @@ impl TimelineSpec {
                 })
                 .collect(),
         )
+    }
+
+    pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
+        for key in &self.keys {
+            key.camera.checked()?;
+        }
+        if !(1..=Timeline::MAX_FPS).contains(&self.fps) {
+            return Err(ProtocolError::Invalid(format!(
+                "{what} declares an impossible frame rate"
+            )));
+        }
+        if !self.duration.is_finite()
+            || self.duration <= 0.0
+            || self.duration > Timeline::MAX_DURATION
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "{what} declares an impossible duration"
+            )));
+        }
+        for key in &self.keys {
+            if !key.at.is_finite() || !(0.0..=Timeline::MAX_DURATION).contains(&key.at) {
+                return Err(ProtocolError::Invalid(format!(
+                    "{what} places a keyframe outside its timeline"
+                )));
+            }
+        }
+        if self.keys.windows(2).any(|pair| pair[0].at >= pair[1].at) {
+            return Err(ProtocolError::Invalid(format!(
+                "{what} lists its keyframes out of order"
+            )));
+        }
+        self.timeline()
+            .map_err(|detail| ProtocolError::Invalid(format!("{what} {detail}")))?;
+        Ok(())
     }
 }
 
@@ -4243,6 +4440,7 @@ impl SourceSpec {
             Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4262,6 +4460,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4281,6 +4480,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4299,6 +4499,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4371,6 +4572,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => {
@@ -4499,6 +4701,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => {}
@@ -4668,6 +4871,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => return Err(invalid()),
@@ -4688,6 +4892,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => &[],
@@ -4707,6 +4912,7 @@ impl SourceSpec {
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4965,6 +5171,17 @@ impl SourceSpec {
                     })?;
                 }
             }
+            Self::FilamentEdited { source, edits } => {
+                validate(source, &format!("the source of {set}"))?;
+                if edits.is_empty() {
+                    return invalid("edits at least one filament".to_string());
+                }
+                for edit in edits {
+                    edit.clone().edit().map_err(|detail| {
+                        ProtocolError::Invalid(format!("the set {set} {detail}"))
+                    })?;
+                }
+            }
             Self::Masked { source, edits } => {
                 validate(source, &format!("the source of {set}"))?;
                 if source == set {
@@ -5136,6 +5353,7 @@ impl Protocol {
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
+            | SourceSpec::FilamentEdited { source, .. }
             | SourceSpec::Masked { source, .. }
             | SourceSpec::Transformed { source, .. } => self.kind_of_key(source, depth + 1),
             SourceSpec::Merged { parts } => {
@@ -5168,6 +5386,7 @@ impl Protocol {
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
+            | SourceSpec::FilamentEdited { source, .. }
             | SourceSpec::Masked { source, .. }
             | SourceSpec::Transformed { source, .. } => self.channel_of_key(source, depth + 1),
             SourceSpec::Merged { parts } => {

@@ -126,6 +126,7 @@ impl Session {
         };
         let scene = self.document.scene.as_ref()?;
         let name = scene.dataset.name().to_string();
+        let animations = self.document.animations.clone();
         let project = Project::capture(
             scene,
             &self.document.measure,
@@ -134,7 +135,8 @@ impl Session {
             self.document.views.clone(),
             self.document.panes.clone(),
             fingerprint,
-        );
+        )
+        .with_animations(animations);
         let entry = RecoveryEntry::new(
             &name,
             target,

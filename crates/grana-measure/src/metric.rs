@@ -127,6 +127,11 @@ pub enum Measurement {
     Strahler,
     ShollPeakRadius,
     ShollPeakIntersections,
+    Spines,
+    SpineDensity,
+    SpineLength,
+    SpineHeadDiameter,
+    SpineNeckDiameter,
     NucleusVolume,
     NucleusArea,
     NucleusSphericity,
@@ -187,6 +192,11 @@ impl Measurement {
                 Self::Strahler,
                 Self::ShollPeakRadius,
                 Self::ShollPeakIntersections,
+                Self::Spines,
+                Self::SpineDensity,
+                Self::SpineLength,
+                Self::SpineHeadDiameter,
+                Self::SpineNeckDiameter,
             ],
         )
     }
@@ -242,6 +252,11 @@ impl Measurement {
             Self::Strahler => "Strahler".to_string(),
             Self::ShollPeakRadius => "Sholl peak radius".to_string(),
             Self::ShollPeakIntersections => "Sholl peak intersections".to_string(),
+            Self::Spines => "spines".to_string(),
+            Self::SpineDensity => "spine density".to_string(),
+            Self::SpineLength => "spine length".to_string(),
+            Self::SpineHeadDiameter => "spine head diameter".to_string(),
+            Self::SpineNeckDiameter => "spine neck diameter".to_string(),
             Self::NucleusVolume => "nucleus volume".to_string(),
             Self::NucleusArea => "nucleus area".to_string(),
             Self::NucleusSphericity => "nucleus sphericity".to_string(),
@@ -277,6 +292,11 @@ impl Measurement {
             Self::Strahler => "strahler".to_string(),
             Self::ShollPeakRadius => length_key("sholl_peak_radius"),
             Self::ShollPeakIntersections => "sholl_peak_intersections".to_string(),
+            Self::Spines => "spines".to_string(),
+            Self::SpineDensity => "spine_density_um_inv".to_string(),
+            Self::SpineLength => length_key("spine_length"),
+            Self::SpineHeadDiameter => length_key("spine_head_diameter"),
+            Self::SpineNeckDiameter => length_key("spine_neck_diameter"),
             Self::NucleusVolume => volume_key("nucleus_volume"),
             Self::NucleusArea => area_key("nucleus_area"),
             Self::NucleusSphericity => "nucleus_sphericity".to_string(),
@@ -297,11 +317,15 @@ impl Measurement {
             | Self::Ellipsoid(_)
             | Self::Precision(_)
             | Self::Perimeter
-            | Self::ShollPeakRadius => Unit::Micrometer,
+            | Self::ShollPeakRadius
+            | Self::SpineLength
+            | Self::SpineHeadDiameter
+            | Self::SpineNeckDiameter => Unit::Micrometer,
             Self::Volume | Self::HullVolume | Self::NucleusVolume | Self::CytoplasmVolume => {
                 Unit::CubicMicrometer
             }
             Self::Area | Self::NucleusArea => Unit::SquareMicrometer,
+            Self::SpineDensity => Unit::MicrometerInverse,
             Self::Contrast
             | Self::Sphericity
             | Self::NucleusSphericity
@@ -315,16 +339,23 @@ impl Measurement {
             | Self::BranchDepth
             | Self::Strahler
             | Self::ShollPeakIntersections
+            | Self::Spines
             | Self::Intensity { .. } => Unit::Count,
         }
     }
 
     pub fn decimals(self) -> u8 {
         match self {
-            Self::Position(_) | Self::Diameter | Self::Length | Self::ShollPeakRadius => 3,
+            Self::Position(_)
+            | Self::Diameter
+            | Self::Length
+            | Self::ShollPeakRadius
+            | Self::SpineLength
+            | Self::SpineHeadDiameter
+            | Self::SpineNeckDiameter => 3,
             Self::Perimeter | Self::MaxDiameter | Self::Ellipsoid(_) | Self::HullVolume => 3,
             Self::Precision(_) => 4,
-            Self::Contrast | Self::Sphericity | Self::NucleusSphericity => 4,
+            Self::Contrast | Self::Sphericity | Self::NucleusSphericity | Self::SpineDensity => 4,
             Self::NuclearRatio => 3,
             Self::Volume | Self::Area | Self::NucleusVolume | Self::NucleusArea => 3,
             Self::CytoplasmVolume => 3,
@@ -333,7 +364,8 @@ impl Measurement {
             | Self::Terminals
             | Self::Junctions
             | Self::Nodes
-            | Self::ShollPeakIntersections => 0,
+            | Self::ShollPeakIntersections
+            | Self::Spines => 0,
             Self::BranchDepth | Self::Strahler => 0,
             Self::Truncated => 0,
             Self::Intensity { .. } => 2,
@@ -412,6 +444,33 @@ impl Measurement {
                             Self::ShollPeakRadius => f64::from(radius),
                             _ => intersections as f64,
                         }),
+                    Self::Spines
+                    | Self::SpineDensity
+                    | Self::SpineLength
+                    | Self::SpineHeadDiameter
+                    | Self::SpineNeckDiameter => {
+                        let analysis = set.skeletons()[object].spines();
+                        match self {
+                            Self::Spines => analysis
+                                .as_ref()
+                                .map_or(f64::NAN, |held| held.count() as f64),
+                            Self::SpineDensity => {
+                                analysis.as_ref().map_or(f64::NAN, |held| held.density())
+                            }
+                            Self::SpineLength => analysis
+                                .as_ref()
+                                .and_then(grana_object::SpineAnalysis::mean_length)
+                                .unwrap_or(f64::NAN),
+                            Self::SpineHeadDiameter => analysis
+                                .as_ref()
+                                .and_then(grana_object::SpineAnalysis::mean_head_diameter)
+                                .map_or(f64::NAN, f64::from),
+                            _ => analysis
+                                .as_ref()
+                                .and_then(grana_object::SpineAnalysis::mean_neck_diameter)
+                                .map_or(f64::NAN, f64::from),
+                        }
+                    }
                     Self::Intensity { channel, statistic } => {
                         statistic.value(intensities.object(object, channel))
                     }

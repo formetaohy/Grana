@@ -1,8 +1,152 @@
 use glam::Vec3;
 
 use crate::filament::Skeleton;
+use crate::filament::tree::Tree as GraphTree;
 
 const SHOLL_STEPS: usize = 128;
+
+fn reach(
+    nodes: &[[f32; 4]],
+    degrees: &[u32],
+    children: &[Vec<usize>],
+    parent: usize,
+    start: usize,
+) -> f64 {
+    let first = &nodes[parent];
+    let next = &nodes[start];
+    let initial =
+        f64::from(Vec3::new(next[0] - first[0], next[1] - first[1], next[2] - first[2]).length());
+    let mut stack = vec![(start, initial)];
+    let mut best = 0.0f64;
+    while let Some((node, distance)) = stack.pop() {
+        if degrees[node] <= 1 && distance > best {
+            best = distance;
+        }
+        for child in &children[node] {
+            let a = &nodes[node];
+            let b = &nodes[*child];
+            let step = f64::from(Vec3::new(b[0] - a[0], b[1] - a[1], b[2] - a[2]).length());
+            stack.push((*child, distance + step));
+        }
+    }
+    best
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpineKind {
+    Stubby,
+    Thin,
+    Mushroom,
+    Filopodium,
+}
+
+impl SpineKind {
+    pub const ALL: [Self; 4] = [Self::Stubby, Self::Thin, Self::Mushroom, Self::Filopodium];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stubby => "stubby",
+            Self::Thin => "thin",
+            Self::Mushroom => "mushroom",
+            Self::Filopodium => "filopodium",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spine {
+    kind: SpineKind,
+    length: f64,
+    head_diameter: f32,
+    neck_diameter: f32,
+    position: [f32; 3],
+}
+
+impl Spine {
+    pub fn kind(self) -> SpineKind {
+        self.kind
+    }
+
+    pub fn length(self) -> f64 {
+        self.length
+    }
+
+    pub fn head_diameter(self) -> f32 {
+        self.head_diameter
+    }
+
+    pub fn neck_diameter(self) -> f32 {
+        self.neck_diameter
+    }
+
+    pub fn position(self) -> [f32; 3] {
+        self.position
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpineAnalysis {
+    spines: Vec<Spine>,
+    length: f64,
+}
+
+impl SpineAnalysis {
+    pub fn spines(&self) -> &[Spine] {
+        &self.spines
+    }
+
+    pub fn count(&self) -> usize {
+        self.spines.len()
+    }
+
+    pub fn density(&self) -> f64 {
+        match self.length > 0.0 {
+            true => self.spines.len() as f64 / self.length,
+            false => 0.0,
+        }
+    }
+
+    pub fn mean_length(&self) -> Option<f64> {
+        mean(self.spines.iter().map(|spine| spine.length))
+    }
+
+    pub fn mean_head_diameter(&self) -> Option<f32> {
+        mean(
+            self.spines
+                .iter()
+                .map(|spine| f64::from(spine.head_diameter)),
+        )
+        .map(|value| value as f32)
+    }
+
+    pub fn mean_neck_diameter(&self) -> Option<f32> {
+        mean(
+            self.spines
+                .iter()
+                .map(|spine| f64::from(spine.neck_diameter)),
+        )
+        .map(|value| value as f32)
+    }
+
+    pub fn count_of(&self, kind: SpineKind) -> usize {
+        self.spines
+            .iter()
+            .filter(|spine| spine.kind == kind)
+            .count()
+    }
+}
+
+fn mean(values: impl Iterator<Item = f64> + Clone) -> Option<f64> {
+    let mut count = 0usize;
+    let mut total = 0.0f64;
+    for value in values.clone() {
+        if value.is_finite() {
+            count += 1;
+            total += value;
+        }
+    }
+    (count > 0).then_some(total / count as f64)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sholl {
@@ -55,6 +199,104 @@ impl Skeleton {
         Some(Branching {
             depth: tree.depth(),
             strahler: tree.strahler(),
+        })
+    }
+
+    pub fn spines(&self) -> Option<SpineAnalysis> {
+        let tree = GraphTree::from_skeleton(self)?;
+        let root = tree.root();
+        let degrees = tree.degrees();
+        let parents = tree.parents(root);
+        let mut children = vec![Vec::new(); tree.nodes.len()];
+        for (node, parent) in parents.iter().enumerate() {
+            if *parent != usize::MAX {
+                children[*parent].push(node);
+            }
+        }
+        let edge_length = |first: usize, second: usize| -> f64 {
+            let a = &tree.nodes[first];
+            let b = &tree.nodes[second];
+            f64::from(Vec3::new(b[0] - a[0], b[1] - a[1], b[2] - a[2]).length())
+        };
+        let mut spines = Vec::new();
+        for (junction, degree) in degrees.iter().enumerate() {
+            if *degree < 3 {
+                continue;
+            }
+            let mut branches = Vec::new();
+            for child in &children[junction] {
+                let mut chain = vec![junction, *child];
+                let mut current = *child;
+                while degrees[current] == 2 {
+                    let Some(next) = children[current].first().copied() else {
+                        break;
+                    };
+                    chain.push(next);
+                    current = next;
+                }
+                let terminal = degrees[current] == 1;
+                let reach = reach(&tree.nodes, &degrees, &children, junction, *child);
+                let length = chain
+                    .windows(2)
+                    .map(|pair| edge_length(pair[0], pair[1]))
+                    .sum::<f64>();
+                branches.push((chain, terminal, reach, length));
+            }
+            let continuation = branches
+                .iter()
+                .enumerate()
+                .max_by(|(left_index, left), (right_index, right)| {
+                    left.2.total_cmp(&right.2).then(right_index.cmp(left_index))
+                })
+                .map(|(index, _)| index);
+            for (index, (chain, terminal, _, length)) in branches.iter().enumerate() {
+                if Some(index) == continuation || !*terminal {
+                    continue;
+                }
+                if !(length.is_finite() && *length > 0.0) {
+                    continue;
+                }
+                let mid = (chain.len() / 2).max(1).min(chain.len() - 1);
+                let neck_radius = chain[..mid]
+                    .iter()
+                    .map(|node| tree.nodes[*node][3])
+                    .fold(f32::INFINITY, f32::min);
+                let head_radius = chain[mid..]
+                    .iter()
+                    .map(|node| tree.nodes[*node][3])
+                    .fold(0.0f32, f32::max);
+                let head_diameter = 2.0 * head_radius;
+                let neck_diameter = 2.0 * neck_radius;
+                if !(head_diameter.is_finite()
+                    && head_diameter > 0.0
+                    && neck_diameter.is_finite()
+                    && neck_diameter > 0.0)
+                {
+                    continue;
+                }
+                let ratio = *length / f64::from(head_diameter);
+                let kind = if ratio <= 1.5 {
+                    SpineKind::Stubby
+                } else if head_diameter >= 1.3 * neck_diameter && ratio <= 4.0 {
+                    SpineKind::Mushroom
+                } else if ratio <= 4.0 {
+                    SpineKind::Thin
+                } else {
+                    SpineKind::Filopodium
+                };
+                let tip = &tree.nodes[*chain.last().expect("a spine branch ends at its tip")];
+                spines.push(Spine {
+                    kind,
+                    length: *length,
+                    head_diameter,
+                    neck_diameter,
+                    position: [tip[0], tip[1], tip[2]],
+                });
+            }
+        }
+        Some(SpineAnalysis {
+            spines,
+            length: self.measures().length(),
         })
     }
 
@@ -281,5 +523,44 @@ impl Tree {
             }
         }
         value[self.root]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spines_detected_on_lateral_branches_report_their_shape() {
+        let skeleton = Skeleton::new(
+            vec![
+                [0.0, 0.0, 0.0, 0.4],
+                [10.0, 0.0, 0.0, 0.4],
+                [20.0, 0.0, 0.0, 0.4],
+                [10.0, 1.5, 0.0, 0.3],
+                [10.0, 3.0, 0.0, 0.9],
+            ],
+            vec![[0, 1], [1, 2], [1, 3], [3, 4]],
+        );
+        let analysis = skeleton.spines().expect("the skeleton analyses spines");
+        assert_eq!(analysis.count(), 1);
+        assert_eq!(analysis.count_of(SpineKind::Mushroom), 1);
+        let spine = analysis.spines()[0];
+        assert!((spine.length() - 3.0).abs() < 1.0e-4);
+        assert!((spine.neck_diameter() - 0.8).abs() < 1.0e-4);
+        assert!((spine.head_diameter() - 1.8).abs() < 1.0e-4);
+        assert!(analysis.density() > 0.0);
+        assert!(analysis.mean_length().is_some_and(|length| length > 0.0));
+    }
+
+    #[test]
+    fn a_unbranched_path_holds_no_spines() {
+        let skeleton = Skeleton::new(
+            vec![[0.0, 0.0, 0.0, 0.4], [4.0, 0.0, 0.0, 0.4]],
+            vec![[0, 1]],
+        );
+        let analysis = skeleton.spines().expect("the path analyses spines");
+        assert_eq!(analysis.count(), 0);
+        assert!(analysis.mean_length().is_none());
     }
 }

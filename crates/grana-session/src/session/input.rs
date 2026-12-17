@@ -67,6 +67,7 @@ impl Session {
             | grana_scene::Provenance::Filtered { .. }
             | grana_scene::Provenance::Copied { .. }
             | grana_scene::Provenance::Edited { .. }
+            | grana_scene::Provenance::FilamentEdited { .. }
             | grana_scene::Provenance::Masked { .. }
             | grana_scene::Provenance::Transformed { .. }
             | grana_scene::Provenance::Merged { .. } => return None,

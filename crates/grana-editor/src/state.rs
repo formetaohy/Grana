@@ -702,6 +702,7 @@ pub struct View<'a> {
     pub measure: &'a Measure,
     pub measuring: bool,
     pub timeline: &'a Timeline,
+    pub animations: &'a grana_animation::Animations,
     pub jobs: &'a [Progress],
     pub localizations: &'a grana_session::Localizations,
     pub io: &'a IoView<'a>,

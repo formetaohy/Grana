@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use super::*;
 
 use crate::task::{Poll, Task};
-use grana_object::{MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId};
+use grana_object::{FilamentEdit, MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId};
 use grana_pipeline::Event as PipelineEvent;
 use grana_pipeline::replay::{Env as ReplayEnv, ReplayError, Work};
 use grana_scene::{ObjectKind, ObjectSet, Provenance, SurfaceEdit, SurfaceEditKind};
@@ -46,10 +46,12 @@ pub(super) enum Rollback {
     Remove,
     Mask(Vec<MaskEdit>),
     Surface(Vec<SurfaceEdit>),
+    Filament(Vec<FilamentEdit>),
 }
 pub(super) enum Follow {
     Mask { source: ObjectSetId },
     Surface { source: ObjectSetId },
+    Filament { source: ObjectSetId },
     Refresh,
 }
 
@@ -692,9 +694,9 @@ impl Session {
         Some(match object.provenance() {
             grana_scene::Provenance::Filtered { .. } => Refresh::Filter,
             grana_scene::Provenance::Transformed { .. } => Refresh::Transform,
-            grana_scene::Provenance::Edited { .. } | grana_scene::Provenance::Masked { .. } => {
-                Refresh::Edit
-            }
+            grana_scene::Provenance::Edited { .. }
+            | grana_scene::Provenance::FilamentEdited { .. }
+            | grana_scene::Provenance::Masked { .. } => Refresh::Edit,
             grana_scene::Provenance::Detection
             | grana_scene::Provenance::Segmented { .. }
             | grana_scene::Provenance::Copied { .. } => {
@@ -888,6 +890,20 @@ impl Session {
                 self.notices
                     .say(Message::info(Notice::EditedSurfaces(edited)));
             }
+            Follow::Filament { source } => {
+                if let Some(source) = self.object_mut(source) {
+                    source.set_visible(false);
+                }
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.select(None);
+                }
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.measure.select(queued.set, scene);
+                }
+                let edited = self.filament_edit_frames(queued.set);
+                self.notices
+                    .say(Message::info(Notice::EditedFilaments(edited)));
+            }
             Follow::Refresh => {}
         }
         self.defer_relations(queued.set);
@@ -912,6 +928,11 @@ impl Session {
                     scene.replan_object(queued.set, edits.clone());
                 }
             }
+            Rollback::Filament(edits) => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.replan_filament_object(queued.set, edits.clone());
+                }
+            }
         }
     }
 
@@ -932,6 +953,24 @@ impl Session {
                 let mut frames = object
                     .provenance()
                     .edits()
+                    .iter()
+                    .map(|edit| edit.frame())
+                    .collect::<Vec<_>>();
+                frames.sort_unstable();
+                frames.dedup();
+                frames.len()
+            })
+    }
+
+    fn filament_edit_frames(&self, set: ObjectSetId) -> usize {
+        self.document
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.objects.get(set))
+            .map_or(0, |object| {
+                let mut frames = object
+                    .provenance()
+                    .filament_edits()
                     .iter()
                     .map(|edit| edit.frame())
                     .collect::<Vec<_>>();
@@ -1044,6 +1083,7 @@ impl Session {
         match object.provenance() {
             Provenance::Masked { .. } => Ok(Some(set)),
             Provenance::Edited { .. } => Err(Fault::SurfaceEditedSet),
+            Provenance::FilamentEdited { .. } => Err(Fault::FilamentEditedSet),
             _ => Ok(None),
         }
     }
@@ -1177,6 +1217,107 @@ impl Session {
             Rollback::Surface(previous.unwrap_or_default())
         };
         self.enqueue_edit(target, rollback, Follow::Surface { source });
+        true
+    }
+
+    pub(super) fn edit_filament(&mut self, set: ObjectSetId, edit: FilamentEdit) -> bool {
+        if self.replay.is_some() {
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayEditsFilaments));
+            return false;
+        }
+        if self.busy(set) {
+            self.notices.say(Message::error(Notice::AnalysisBusy));
+            return false;
+        }
+        let existing = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return false;
+            };
+            let Some(object) = scene.objects.get(set) else {
+                return false;
+            };
+            let time = edit.frame();
+            let frame = match object.frame_shared(time) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::FilamentEditMissing {
+                            time,
+                            filaments: object.object_count(time),
+                        })));
+                    return false;
+                }
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::fault(detail)));
+                    return false;
+                }
+            };
+            if frame.kind() != ObjectKind::Filaments {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::FilamentEditKindOnly)));
+                return false;
+            }
+            let resolved = grana_object::assign(&[edit.object()], &frame.anchors(), object.voxel());
+            if !matches!(resolved.first(), Some(Some(_))) {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::FilamentEditMissing {
+                        time,
+                        filaments: frame.object_count(),
+                    })));
+                return false;
+            }
+            object
+                .provenance()
+                .filament_editing()
+                .map(|(source, edits)| (source, edits.to_vec()))
+        };
+        let mut created = false;
+        let mut previous = Vec::new();
+        let (source, target) = match existing {
+            Some((source, mut edits)) => {
+                let held = edits.clone();
+                edits.push(edit);
+                let replanned = self
+                    .document
+                    .scene
+                    .as_mut()
+                    .is_some_and(|scene| scene.replan_filament_object(set, edits));
+                if !replanned {
+                    self.notices
+                        .say(Message::error(Notice::ObjectSetHoldsFilamentEdits));
+                    return false;
+                }
+                previous = held;
+                (source, set)
+            }
+            None => {
+                let outcome = match self.document.scene.as_mut() {
+                    Some(scene) => scene.edited_filament_object(set, "edited", vec![edit]),
+                    None => Ok(None),
+                };
+                let edited = match outcome {
+                    Ok(Some(edited)) => edited,
+                    Ok(None) => {
+                        self.notices
+                            .say(Message::error(Notice::FilamentEditsDeriveObjectSet));
+                        return false;
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                        return false;
+                    }
+                };
+                created = true;
+                (set, edited)
+            }
+        };
+        let rollback = if created {
+            Rollback::Remove
+        } else {
+            Rollback::Filament(previous)
+        };
+        self.enqueue_edit(target, rollback, Follow::Filament { source });
         true
     }
 

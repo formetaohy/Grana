@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use grana_animation::Timeline;
+use grana_animation::{Animations, Timeline};
 use grana_display::Camera;
 use grana_exec::Cancel;
 use grana_image::{Format, Image, Source};
@@ -417,6 +417,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         voxel: scene.dataset.voxel_size().to_array(),
         calibration: scene.dataset.pyramid().calibration(),
     };
+    let animation = task.protocol.selected_timeline();
     if let Some(spec) = task.protocol.snapshot() {
         let capture = task.capture.ok_or(Fault::NoRenderer)?;
         let render = Channels::render(Arc::clone(&reader), &scene);
@@ -431,7 +432,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 index: task.index,
                 label: Stage::Captures(reader.name().to_string()),
             });
-            let view = view_state(task.protocol.view(), &scene);
+            let view = view_state(task.protocol.view(), animation.as_ref(), &scene);
             ViewCapture {
                 capture,
                 render: &render,
@@ -464,7 +465,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                         dataset: reader.name().to_string(),
                     },
                 });
-                let view = view_state(Some(named.view()), &scene);
+                let view = view_state(Some(named.view()), None, &scene);
                 ViewCapture {
                     capture,
                     render: &render,
@@ -529,7 +530,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     .map_err(|error| Fault::external(error.to_string()))?;
                 Ok(NamedView::new(
                     named.name().to_string(),
-                    view_state(Some(named.view()), &scene),
+                    view_state(Some(named.view()), None, &scene),
                     named
                         .view()
                         .time()
@@ -538,6 +539,11 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 ))
             })
             .collect::<Result<Vec<_>, Fault>>()?;
+        let main_view = view_state(task.protocol.view(), animation.as_ref(), &scene);
+        let animations = match task.protocol.animation_library() {
+            Some(library) => library.clamped(scene.frame_count()),
+            None => Animations::new(main_view.timeline.clone().clamped(scene.frame_count())),
+        };
         let project = Project::capture(
             &scene,
             &measure,
@@ -546,11 +552,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 path: dataset.image_path().to_path_buf(),
                 series: dataset.image_scene(),
             },
-            view_state(task.protocol.view(), &scene),
+            main_view,
             views,
             Vec::new(),
             fingerprint,
-        );
+        )
+        .with_animations(animations);
         let file = format!("{}.grana", slug(&project_name));
         let mut progress = |done: usize, total: usize| {
             let _ = task.events.send(Event::Progress {
@@ -816,7 +823,7 @@ fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset 
     }
 }
 
-fn view_state(view: Option<&ViewSpec>, scene: &Scene) -> ViewState {
+fn view_state(view: Option<&ViewSpec>, animation: Option<&Timeline>, scene: &Scene) -> ViewState {
     let duration = (scene.frame_count() as f32 * scene.dataset.frame_interval())
         .clamp(1.0, Timeline::MAX_DURATION);
     let fitted = || Timeline::new(30, duration);
@@ -824,7 +831,11 @@ fn view_state(view: Option<&ViewSpec>, scene: &Scene) -> ViewState {
     match view {
         Some(view) => ViewState {
             camera: view.camera(),
-            timeline: view.timeline().unwrap_or_else(fitted).clamped(frames),
+            timeline: animation
+                .cloned()
+                .or_else(|| view.timeline())
+                .unwrap_or_else(fitted)
+                .clamped(frames),
             export: view.export().unwrap_or(Export::NATIVE),
         },
         None => {
@@ -832,7 +843,7 @@ fn view_state(view: Option<&ViewSpec>, scene: &Scene) -> ViewState {
             camera.fit(scene.dataset.world_size(), 1.6);
             ViewState {
                 camera: camera.state(),
-                timeline: fitted(),
+                timeline: animation.cloned().unwrap_or_else(fitted).clamped(frames),
                 export: Export::NATIVE,
             }
         }

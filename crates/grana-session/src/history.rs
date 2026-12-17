@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use grana_animation::Timeline;
+use grana_animation::Animations;
 use grana_display::CameraState;
 use grana_project::{Export, NamedView};
 use grana_scene::{Measure, MeasureState, Scene, SceneState};
@@ -14,7 +14,7 @@ const COALESCE: Duration = Duration::from_millis(600);
 pub(crate) struct Snapshot {
     pub(crate) scene: SceneState,
     pub(crate) measure: MeasureState,
-    pub(crate) timeline: Timeline,
+    pub(crate) animations: Animations,
     pub(crate) export: Export,
     pub(crate) views: Vec<NamedView>,
     pub(crate) camera: Option<CameraState>,
@@ -25,7 +25,7 @@ impl Snapshot {
     pub(crate) fn capture(
         scene: &Scene,
         measure: &Measure,
-        timeline: &Timeline,
+        animations: &Animations,
         export: Export,
         views: &[NamedView],
         camera: Option<CameraState>,
@@ -33,7 +33,7 @@ impl Snapshot {
         Self {
             scene: scene.state(),
             measure: measure.state(scene),
-            timeline: timeline.clone(),
+            animations: animations.clone(),
             export,
             views: views.to_vec(),
             camera,

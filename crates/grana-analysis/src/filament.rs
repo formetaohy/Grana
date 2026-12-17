@@ -1,8 +1,11 @@
+mod edit;
 mod graph;
 mod neighbour;
 mod skeleton;
 mod spanning;
 mod volume;
+
+pub use edit::apply as apply_filament;
 
 use std::sync::Arc;
 

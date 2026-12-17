@@ -1,8 +1,8 @@
 use glam::Vec2;
 use grana_session::Command;
 use grana_ui::{
-    Align, Axis, BuildContext, Color, Corners, Cursor, Element, Icon, Length, Level, Rect, Role,
-    TextStyle,
+    Align, Axis, BuildContext, Color, Corners, Cursor, Element, Icon, Key, Length, Level, Rect,
+    Role, TextStyle,
 };
 
 use crate::message::Message;
@@ -122,6 +122,7 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             grana_i18n::animation::timeline(language),
             Some(&key_subtitle),
         ),
+        animations(ctx, state, language),
         grana_ui::row()
             .gap(6.0)
             .align(Align::Center)
@@ -134,6 +135,76 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         children.push(keyframe_list(ctx, &keys, selected, state.access.author()));
     }
     view::card(ctx, 8.0, children)
+}
+
+fn animations<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    language: grana_i18n::Language,
+) -> Element<'a, Message> {
+    let theme = *ctx.theme();
+    let palette = theme.palette;
+    let library = state.animations;
+    let current = library.current_index();
+    let authoring = state.access.author();
+    let mut rows = Vec::new();
+    for (index, entry) in library.entries().iter().enumerate() {
+        let active = index == current;
+        let role = if active { Role::Tonal } else { Role::Standard };
+        let mut row = vec![
+            view::button(ctx, entry.name(), role)
+                .press(Message::Command(Command::SelectAnimation(index))),
+        ];
+        if authoring && library.len() > 1 {
+            row.push(view::icon_button(
+                ctx,
+                &format!("animation.delete.{index}"),
+                Icon::Trash,
+                24.0,
+                Role::Standard,
+                grana_i18n::animation::delete_animation(language),
+                Message::Command(Command::RemoveAnimation(index)),
+            ));
+        }
+        rows.push(grana_ui::row().gap(4.0).align(Align::Center).children(row));
+    }
+    if authoring {
+        let mut ordinal = library.len() + 1;
+        let suggested = loop {
+            let candidate = format!("Animation {ordinal}");
+            if library.index_of(&candidate).is_none() {
+                break candidate;
+            }
+            ordinal += 1;
+        };
+        let style = TextStyle::new(theme.font(Level::Body), palette.on_surface());
+        let field = grana_ui::widget::text_field(&suggested, style, 190.0, false)
+            .key(
+                Key::new("animation.save.name")
+                    .with(current as u64)
+                    .with(library.len() as u64),
+            )
+            .on_submit(|text: &str| {
+                Message::Command(Command::SaveAnimation {
+                    name: text.to_string(),
+                })
+            });
+        rows.push(
+            grana_ui::row().gap(6.0).align(Align::Center).children([
+                field,
+                view::button(
+                    ctx,
+                    grana_i18n::animation::save_animation(language),
+                    Role::Filled,
+                )
+                .press(Message::Command(Command::SaveAnimation { name: suggested })),
+            ]),
+        );
+    }
+    grana_ui::column()
+        .width(Length::Fill)
+        .gap(4.0)
+        .children(rows)
 }
 
 fn form<'a>(

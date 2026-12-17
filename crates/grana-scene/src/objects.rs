@@ -5,7 +5,9 @@ use grana_sync::{Mutex, MutexGuard};
 
 use grana_display::{CATEGORICAL as PALETTE, Extent};
 use grana_measure::{Child, ObjectColoc, RelationField};
-use grana_object::{MaskEdit, ObjectId, RelationFrame, Spot, SpotSet, SurfaceEdit, TrackSet};
+use grana_object::{
+    FilamentEdit, MaskEdit, ObjectId, RelationFrame, Spot, SpotSet, SurfaceEdit, TrackSet,
+};
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
@@ -681,6 +683,38 @@ impl Objects {
         })
     }
 
+    pub fn filament_edited(
+        &mut self,
+        id: ObjectSetId,
+        suffix: &str,
+        edits: Vec<FilamentEdit>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        self.derive(id, suffix, || Provenance::FilamentEdited {
+            source: id,
+            edits,
+        })
+    }
+
+    pub(crate) fn replan_filament(&mut self, id: ObjectSetId, edits: Vec<FilamentEdit>) -> bool {
+        if edits.is_empty() {
+            return false;
+        }
+        let Some(source) = self
+            .get(id)
+            .and_then(|set| set.provenance().filament_editing())
+            .map(|(source, _)| source)
+        else {
+            return false;
+        };
+        self.get_mut(id).is_some_and(|set| {
+            set.set_provenance(Provenance::FilamentEdited { source, edits });
+            true
+        })
+    }
+
     pub fn masked(
         &mut self,
         id: ObjectSetId,
@@ -783,6 +817,7 @@ impl Objects {
             | Provenance::Filtered { .. }
             | Provenance::Copied { .. }
             | Provenance::Edited { .. }
+            | Provenance::FilamentEdited { .. }
             | Provenance::Masked { .. }
             | Provenance::Transformed { .. } => {
                 vec![self.sets[target_index].recipe()]

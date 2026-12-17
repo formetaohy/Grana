@@ -12,6 +12,7 @@ pub enum Dimension {
     Volume,
     Speed,
     Diffusion,
+    Density,
 }
 
 impl Dimension {
@@ -22,6 +23,7 @@ impl Dimension {
             Self::Volume => Some(f64::from(stretch.volume())),
             Self::Length | Self::Speed => stretch.is_uniform().then_some(factor),
             Self::Area | Self::Diffusion => stretch.is_uniform().then_some(factor * factor),
+            Self::Density => stretch.is_uniform().then_some(1.0 / factor),
         }
     }
 
@@ -34,6 +36,7 @@ impl Dimension {
             Self::Volume => format!(" {}", Unit::volume(space).suffix()),
             Self::Speed => format!(" {}", Unit::speed(space).suffix()),
             Self::Diffusion => format!(" {}", Unit::diffusion(space).suffix()),
+            Self::Density => format!(" {}", Unit::density(space).suffix()),
         }
     }
 }
@@ -54,6 +57,8 @@ pub enum Unit {
     CubicVoxel,
     VoxelPerSecond,
     SquareVoxelPerSecond,
+    MicrometerInverse,
+    VoxelInverse,
 }
 
 impl Unit {
@@ -77,6 +82,10 @@ impl Unit {
         Self::SquareMicrometerPerSecond.in_space(space)
     }
 
+    pub fn density(space: Space) -> Self {
+        Self::MicrometerInverse.in_space(space)
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Self::Micrometer => "um",
@@ -89,6 +98,8 @@ impl Unit {
             Self::CubicVoxel => "vx3",
             Self::VoxelPerSecond => "vx_s",
             Self::SquareVoxelPerSecond => "vx2_s",
+            Self::MicrometerInverse => "um_inv",
+            Self::VoxelInverse => "vx_inv",
             Self::Count | Self::Percent | Self::Second => {
                 panic!("only a spatial unit names a column key")
             }
@@ -102,6 +113,7 @@ impl Unit {
             (Space::Voxel, Self::CubicMicrometer) => Self::CubicVoxel,
             (Space::Voxel, Self::MicrometerPerSecond) => Self::VoxelPerSecond,
             (Space::Voxel, Self::SquareMicrometerPerSecond) => Self::SquareVoxelPerSecond,
+            (Space::Voxel, Self::MicrometerInverse) => Self::VoxelInverse,
             (Space::Physical | Space::Voxel, unit) => unit,
         }
     }
@@ -121,6 +133,8 @@ impl Unit {
             Self::CubicVoxel => "vx³",
             Self::VoxelPerSecond => "vx/s",
             Self::SquareVoxelPerSecond => "vx²/s",
+            Self::MicrometerInverse => "µm⁻¹",
+            Self::VoxelInverse => "vx⁻¹",
         }
     }
 
@@ -137,6 +151,8 @@ impl Unit {
                 | Self::CubicVoxel
                 | Self::VoxelPerSecond
                 | Self::SquareVoxelPerSecond
+                | Self::MicrometerInverse
+                | Self::VoxelInverse
         )
     }
 
@@ -149,6 +165,7 @@ impl Unit {
             Self::CubicMicrometer | Self::CubicVoxel => Dimension::Volume,
             Self::MicrometerPerSecond | Self::VoxelPerSecond => Dimension::Speed,
             Self::SquareMicrometerPerSecond | Self::SquareVoxelPerSecond => Dimension::Diffusion,
+            Self::MicrometerInverse | Self::VoxelInverse => Dimension::Density,
         }
     }
 }
@@ -182,6 +199,8 @@ pub fn dimension_of(key: &str) -> Dimension {
         Dimension::Diffusion
     } else if key.ends_with("_um_s") {
         Dimension::Speed
+    } else if key.ends_with("_um_inv") || key.ends_with("_vx_inv") {
+        Dimension::Density
     } else if key.ends_with("_um") {
         Dimension::Length
     } else {
@@ -196,6 +215,7 @@ pub fn header_of(key: &str, unit: Unit) -> String {
         Unit::CubicVoxel => "_um3",
         Unit::VoxelPerSecond => "_um_s",
         Unit::SquareVoxelPerSecond => "_um2_s",
+        Unit::VoxelInverse => "_um_inv",
         _ => return key.to_string(),
     };
     match key.strip_suffix(physical) {

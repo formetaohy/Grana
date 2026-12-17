@@ -1,3 +1,4 @@
+use grana_animation::Animations;
 use grana_display::Coloring;
 use grana_measure::{Aggregate, Group, channel_keys};
 use grana_optics::{Psf, PsfParams};
@@ -24,6 +25,7 @@ impl Protocol {
         scene: &Scene,
         measure: &Measure,
         view: Option<ViewSpec>,
+        animations: &Animations,
         views: Vec<NamedViewSpec>,
         fingerprint: Option<Fingerprint>,
         carried: Option<&Protocol>,
@@ -461,6 +463,12 @@ impl Protocol {
             .filter(|set| set.label_export().is_some())
             .map(|set| set.key().as_str().to_string())
             .collect::<Vec<_>>();
+        let animation_specs = animations
+            .entries()
+            .iter()
+            .map(|entry| crate::AnimationSpec::of(entry.name(), entry.timeline()))
+            .collect::<Vec<_>>();
+        let selected_animation = Some(animations.current_name().to_string());
         Protocol {
             origin: Some(OriginSpec::of(scene, fingerprint)),
             stitch: carried.and_then(|protocol| protocol.stitch.clone()),
@@ -479,6 +487,8 @@ impl Protocol {
             composition: carried.and_then(|protocol| protocol.composition.clone()),
             label_images,
             view,
+            animations: animation_specs,
+            selected_animation,
             views,
             snapshot,
             overrides: carried.map_or_else(Vec::new, |protocol| protocol.overrides.clone()),
@@ -580,6 +590,18 @@ fn source(
             Ok(SourceSpec::Edited {
                 source: reference.key().as_str().to_string(),
                 edits: edits.iter().map(SurfaceEditSpec::of).collect(),
+            })
+        }
+        Provenance::FilamentEdited { source, edits } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} edits an object set that left the scene",
+                    set.name()
+                ))
+            })?;
+            Ok(SourceSpec::FilamentEdited {
+                source: reference.key().as_str().to_string(),
+                edits: edits.iter().map(crate::FilamentEditSpec::of).collect(),
             })
         }
         Provenance::Masked { source, strokes } => {
@@ -685,6 +707,18 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
             SourceSpec::Edited {
                 source: reference.key().as_str().to_string(),
                 edits: edits.iter().map(SurfaceEditSpec::of).collect(),
+            }
+        }
+        Provenance::FilamentEdited { source, edits } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} edits an object set that left the scene",
+                    part.name()
+                ))
+            })?;
+            SourceSpec::FilamentEdited {
+                source: reference.key().as_str().to_string(),
+                edits: edits.iter().map(crate::FilamentEditSpec::of).collect(),
             }
         }
         Provenance::Masked { source, strokes } => {
@@ -879,6 +913,7 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
         SourceSpec::Filtered { source, .. }
         | SourceSpec::Copy { source }
         | SourceSpec::Edited { source, .. }
+        | SourceSpec::FilamentEdited { source, .. }
         | SourceSpec::Masked { source, .. }
         | SourceSpec::Transformed { source, .. } => {
             names.push(source.clone());

@@ -64,7 +64,9 @@ pub use external::ExternalColumn;
 pub use frame::Frame;
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;
-pub use grana_object::{ObjectAnchor, SurfaceEdit, SurfaceEditKind};
+pub use grana_object::{
+    FilamentEdit, FilamentEditKind, ObjectAnchor, SurfaceEdit, SurfaceEditKind,
+};
 pub use grana_profile::SampleContext;
 pub use job::{Job, Progress};
 pub use key::ObjectSetKey;

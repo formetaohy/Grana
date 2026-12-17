@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_object::{ObjectIdSource, SurfaceEdit, SurfaceSet};
+use grana_object::{FilamentEdit, ObjectIdSource, SurfaceEdit, SurfaceSet};
 use grana_scene::{ObjectFrame, ObjectSource};
 use grana_store::SpillStore;
 use grana_volume::Spacing;
@@ -13,7 +13,7 @@ pub fn edit(
     ids: &ObjectIdSource,
 ) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
     let mut edited = Vec::new();
-    for (frame, edits) in grouped(edits) {
+    for (frame, edits) in grouped(edits, SurfaceEdit::frame) {
         if frame >= source.frames() {
             return Err(grana_i18n::Fault::EditFrame { frame });
         }
@@ -36,12 +36,43 @@ pub fn edit(
     Ok(edited)
 }
 
-fn grouped(edits: &[SurfaceEdit]) -> Vec<(u32, Vec<&SurfaceEdit>)> {
-    let mut frames: Vec<(u32, Vec<&SurfaceEdit>)> = Vec::new();
+pub fn filament_edit(
+    source: &ObjectSource,
+    edits: &[FilamentEdit],
+    voxel: Spacing,
+    ids: &ObjectIdSource,
+) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+    let mut edited = Vec::new();
+    for (frame, edits) in grouped(edits, FilamentEdit::frame) {
+        if frame >= source.frames() {
+            return Err(grana_i18n::Fault::EditFrame { frame });
+        }
+        let Some(current) = source.frame(frame)? else {
+            return Err(grana_i18n::Fault::EditNoObjects { frame });
+        };
+        let ObjectFrame::Filaments(set) = current.as_ref() else {
+            return Err(grana_i18n::Fault::FilamentEditKindOnly);
+        };
+        let mut next = None;
+        for edit in edits {
+            let base = next.as_ref().unwrap_or(set);
+            next = Some(grana_analysis::apply_filament(base, edit, voxel)?);
+        }
+        edited.push((
+            frame,
+            next.map(|set| Arc::new(ObjectFrame::Filaments(set).committed(ids))),
+        ));
+    }
+    Ok(edited)
+}
+
+fn grouped<'a, T: 'a>(edits: &'a [T], frame: impl Fn(&T) -> u32) -> Vec<(u32, Vec<&'a T>)> {
+    let mut frames: Vec<(u32, Vec<&T>)> = Vec::new();
     for edit in edits {
-        match frames.iter_mut().find(|(frame, _)| *frame == edit.frame()) {
+        let at = frame(edit);
+        match frames.iter_mut().find(|(held, _)| *held == at) {
             Some((_, held)) => held.push(edit),
-            None => frames.push((edit.frame(), vec![edit])),
+            None => frames.push((at, vec![edit])),
         }
     }
     frames.sort_unstable_by_key(|(frame, _)| *frame);

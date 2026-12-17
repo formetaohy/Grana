@@ -1,12 +1,17 @@
+mod edit;
+pub(crate) mod tree;
+
 use std::sync::Arc;
 
 use crate::{IntensityTable, ObjectId, ObjectIds};
 use glam::Vec3;
 use grana_codec::Encoder;
-use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, PackedMesh, Reframe};
+use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, MeshVertex, PackedMesh, Reframe};
 use grana_i18n::Fault;
 use grana_store::SpillStore;
 use grana_volume::Stretch;
+
+pub use edit::{FilamentEdit, FilamentEditKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FilamentTopology {
@@ -558,6 +563,36 @@ impl FilamentSet {
             self.sources.clone(),
             self.intensities.clone(),
         ))
+    }
+
+    pub fn replace_object(
+        &self,
+        object: usize,
+        skeleton: Skeleton,
+        statistics: FilamentStatistics,
+        vertices: Vec<MeshVertex>,
+        indices: Vec<u32>,
+    ) -> Result<Self, grana_geometry::Error> {
+        assert!(
+            object < self.objects.len(),
+            "a replaced filament names an object of its set"
+        );
+        let replacement = MeshGeometry::resident(PackedMesh::new(Mesh::new(vertices, indices)));
+        let geometry = self.geometry.edited(&[(object, Some(&replacement))])?;
+        let mut objects = self.objects.clone();
+        objects[object] = statistics;
+        let mut skeletons = self.skeletons.clone();
+        skeletons[object] = skeleton;
+        let replaced = Self::from_geometry(
+            self.level,
+            self.ids.clone(),
+            geometry,
+            objects,
+            skeletons,
+            self.intensities.clone(),
+        )?
+        .expect("the replaced geometry names the same filament objects");
+        Ok(replaced.with_sources(self.sources.clone()))
     }
 
     pub fn bytes(&self) -> Result<u64, grana_store::Error> {

@@ -201,6 +201,7 @@ pub fn build(
         measure: view.measure,
         measuring: view.measuring,
         timeline: view.timeline,
+        animations: view.animations,
         jobs: view.jobs,
         localizations: view.localizations,
         io: &view.io,
