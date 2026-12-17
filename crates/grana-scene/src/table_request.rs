@@ -872,6 +872,7 @@ fn kind_of(kind: ObjectKind) -> Kind {
         ObjectKind::Spots => Kind::Spots,
         ObjectKind::Surfaces => Kind::Surfaces,
         ObjectKind::Filaments => Kind::Filaments,
+        ObjectKind::Spines => Kind::Spines,
         ObjectKind::Cells => Kind::Cells,
     }
 }

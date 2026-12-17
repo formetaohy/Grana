@@ -3309,6 +3309,333 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn spine_filament_fixture() -> grana_object::FilamentSet {
+        use grana_geometry::{Mesh, MeshVertex};
+        let skeleton = grana_object::Skeleton::new(
+            vec![
+                [0.0, 0.0, 0.0, 0.4],
+                [10.0, 0.0, 0.0, 0.4],
+                [20.0, 0.0, 0.0, 0.4],
+                [10.0, 1.5, 0.0, 0.3],
+                [10.0, 3.0, 0.0, 0.9],
+            ],
+            vec![[0, 1], [1, 2], [1, 3], [3, 4]],
+        );
+        let statistics = grana_object::FilamentStatistics::new(
+            23.0,
+            0.8,
+            1.5,
+            grana_object::FilamentTopology::new(2, 3, 1, 5),
+            [10.0, 1.0, 0.0],
+            grana_geometry::Bounds::new([0.0, 0.0, 0.0], [20.0, 3.0, 0.0]),
+        );
+        let vertices = vec![
+            MeshVertex::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+            MeshVertex::new([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
+            MeshVertex::new([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 0),
+        ];
+        grana_object::FilamentSet::new(
+            0,
+            grana_object::ObjectIds::placeholder(1),
+            Mesh::new(vertices, vec![0, 1, 2]),
+            vec![statistics],
+            vec![skeleton],
+            grana_object::IntensityTable::new(1, vec![None]),
+        )
+    }
+
+    #[test]
+    fn spine_detection_edits_measurements_protocol_and_project_round_trip() {
+        let image = write_fixture("spine-edit");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Filaments));
+        let source = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a filament set")
+            .id();
+        let fixture = spine_filament_fixture();
+        builder
+            .document
+            .scene
+            .as_mut()
+            .expect("the builder holds a scene")
+            .install(source, 0, grana_scene::ObjectFrame::Filaments(fixture))
+            .expect("the filament frame installs");
+        builder.execute(Command::DetectSpines(source));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            object.kind() == grana_scene::ObjectKind::Spines
+                                && object.detected() > 0
+                        })
+                    })
+            },
+            "the spine detection",
+        );
+        let spines = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| object.kind() == grana_scene::ObjectKind::Spines)
+            .expect("the spine set exists")
+            .id();
+        let first = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .get(spines)
+            .and_then(|object| object.frame_shared(0).ok().flatten())
+            .and_then(|frame| match frame.as_ref() {
+                grana_scene::ObjectFrame::Spines(spines) => Some((
+                    spines.id(0).expect("the spine has an id"),
+                    spines.object(0).expect("the spine exists"),
+                )),
+                _ => None,
+            })
+            .expect("the spine frame holds one spine");
+        assert_eq!(first.1.kind(), grana_object::SpineKind::Mushroom);
+        let anchor = grana_object::ObjectAnchor::new(first.1.centroid(), first.1.bounds());
+        builder.execute(Command::Select(Some(grana_scene::Selection {
+            set: spines,
+            item: grana_scene::Item::Object(first.0),
+        })));
+        builder.execute(Command::EditSpine {
+            set: spines,
+            edit: grana_object::SpineEdit::classify(0, anchor, grana_object::SpineKind::Thin),
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spines)
+                            .and_then(|object| object.frame_shared(0).ok().flatten())
+                            .is_some_and(|frame| match frame.as_ref() {
+                                grana_scene::ObjectFrame::Spines(spines) => {
+                                    spines.object(0).is_some_and(|spine| {
+                                        spine.kind() == grana_object::SpineKind::Thin
+                                    })
+                                }
+                                _ => false,
+                            })
+                    })
+            },
+            "the spine classification",
+        );
+        {
+            let scene = builder.scene().expect("the builder keeps its scene");
+            let selection = scene.selection().expect("the spine stays selected");
+            assert_eq!(selection.set, spines);
+            let grana_scene::Item::Object(id) = selection.item else {
+                panic!("the selection names a spine");
+            };
+            let frame = scene
+                .objects
+                .get(spines)
+                .expect("the spine set stays")
+                .frame_shared(0)
+                .expect("the spine frame reads")
+                .expect("the spine frame exists");
+            assert_eq!(frame.index_of(id), Some(0));
+            let table = scene
+                .table(
+                    spines,
+                    grana_measure::Group::Object,
+                    grana_measure::Aggregate::MEAN,
+                )
+                .expect("the spine table builds");
+            let column = table
+                .column("spine_type")
+                .expect("the spine table carries the type column");
+            let categories = table.columns()[column].categories();
+            assert!(
+                categories.is_some_and(|labels| labels.len() == grana_object::SpineKind::ALL.len())
+            );
+        }
+        {
+            let scene = builder
+                .document
+                .scene
+                .as_ref()
+                .expect("the builder holds a scene");
+            let colors = scene
+                .object_colors(scene.objects.get(spines).expect("the spine set exists"))
+                .expect("the spine colors compute")
+                .expect("the spine set colors categorically");
+            assert_eq!(colors[0], grana_display::categorical(1));
+        }
+        builder.execute(Command::Undo);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spines)
+                            .and_then(|object| object.frame_shared(0).ok().flatten())
+                            .is_some_and(|frame| match frame.as_ref() {
+                                grana_scene::ObjectFrame::Spines(spines) => {
+                                    spines.object(0).is_some_and(|spine| {
+                                        spine.kind() == grana_object::SpineKind::Mushroom
+                                    })
+                                }
+                                _ => false,
+                            })
+                    })
+            },
+            "the spine classification undo",
+        );
+        builder.execute(Command::Redo);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene
+                            .objects
+                            .get(spines)
+                            .and_then(|object| object.frame_shared(0).ok().flatten())
+                            .is_some_and(|frame| match frame.as_ref() {
+                                grana_scene::ObjectFrame::Spines(spines) => {
+                                    spines.object(0).is_some_and(|spine| {
+                                        spine.kind() == grana_object::SpineKind::Thin
+                                    })
+                                }
+                                _ => false,
+                            })
+                    })
+            },
+            "the spine classification redo",
+        );
+        builder.execute(Command::EditSpine {
+            set: spines,
+            edit: grana_object::SpineEdit::add(0, [0.0, 0.0, 0.0], [0.0, 3.0, 0.0], 0.6, 1.2),
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spines))
+                        .is_some_and(|object| object.object_count(0) == 2)
+            },
+            "the spine addition",
+        );
+        let second_id = {
+            let scene = builder.scene().expect("the builder keeps its scene");
+            let frame = scene
+                .objects
+                .get(spines)
+                .expect("the spine set stays")
+                .frame_shared(0)
+                .expect("the spine frame reads")
+                .expect("the spine frame exists");
+            frame.id_of(1).expect("the added spine has an id")
+        };
+        builder.execute(Command::DeleteObject {
+            set: spines,
+            time: 0,
+            object: second_id,
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spines))
+                        .is_some_and(|object| object.object_count(0) == 1)
+            },
+            "the spine removal",
+        );
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .expect("the builder captures its protocol")
+            .clone();
+        let text = protocol.to_toml().expect("the protocol serializes");
+        assert!(
+            text.contains("spines"),
+            "the protocol records the spine source: {text}"
+        );
+        let parsed = Protocol::from_toml(&text).expect("the protocol parses");
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(builder.scene().expect("scene").dataset.clone());
+        let _ = protocol
+            .stage(&mut staged)
+            .expect("the protocol stages its spine edits");
+        assert!(staged.objects.iter().any(|object| {
+            matches!(object.provenance(), grana_scene::Provenance::Spines { .. })
+        }));
+        let replay_protocol = snapshot_free(&protocol);
+        let replayed = replay_session(&image, &replay_protocol);
+        assert!(replayed.scene().is_some_and(|scene| {
+            scene
+                .objects
+                .iter()
+                .any(|object| object.kind() == grana_scene::ObjectKind::Spines)
+        }));
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(
+            builder
+                .scene()
+                .expect("the builder holds a scene")
+                .dataset
+                .world_size(),
+            1.6,
+        );
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: builder.timeline().clone(),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("spine-edit.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the spine project save",
+        );
+        let mut reopened = Session::new();
+        reopened.execute(Command::OpenPath(project_path));
+        until(
+            &mut reopened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the spine project reopen",
+        );
+        {
+            let scene = reopened.scene().expect("the reopened scene holds");
+            let set = scene
+                .objects
+                .iter()
+                .find(|object| object.kind() == grana_scene::ObjectKind::Spines)
+                .expect("the reopened project keeps the spine set");
+            assert_eq!(
+                set.provenance().spines().map(|(_, edits)| edits.len()),
+                Some(3)
+            );
+            assert_eq!(set.object_count(0), 1);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn project_in(folder: &Path) -> Vec<u8> {
         let path = std::fs::read_dir(folder)
             .expect("the batch dataset folder reads")

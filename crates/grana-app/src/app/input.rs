@@ -120,10 +120,28 @@ impl App {
             }
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => return,
             Key::Named(NamedKey::Escape) => {
-                if self.workspace.annotation_pending.take().is_none()
-                    && self.workspace.annotation_tool.take().is_none()
-                    && self.workspace.seed.take().is_none()
-                {
+                let mut handled = self.workspace.annotation_pending.take().is_some();
+                handled |= self.workspace.annotation_tool.take().is_some();
+                handled |= self.workspace.seed.take().is_some();
+                if let Some(editor) = self.workspace.filament.as_mut() {
+                    if editor.pending.take().is_some() {
+                        handled = true;
+                    } else {
+                        self.workspace.filament = None;
+                        self.workspace.filament_branch = None;
+                        handled = true;
+                    }
+                }
+                if let Some(editor) = self.workspace.spine.as_mut() {
+                    if editor.base.take().is_some() {
+                        editor.target = None;
+                        handled = true;
+                    } else {
+                        self.workspace.spine = None;
+                        handled = true;
+                    }
+                }
+                if !handled {
                     return;
                 }
             }

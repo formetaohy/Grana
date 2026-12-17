@@ -755,6 +755,19 @@ impl Protocol {
                 }
                 Ok(())
             }
+            SourceSpec::Spines { source, .. } => {
+                if !earlier.contains(source) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{set} detects spines from {source}, which does not run before it"
+                    )));
+                }
+                if self.kind_of(source) != Some(grana_scene::ObjectKind::Filaments) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{set} detects spines from {source}, which holds no filaments"
+                    )));
+                }
+                Ok(())
+            }
             SourceSpec::Merged { parts } => {
                 for part in parts {
                     self.dependencies(&part.source, earlier, set)?;

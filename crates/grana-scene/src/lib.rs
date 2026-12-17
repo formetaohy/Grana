@@ -65,7 +65,8 @@ pub use frame::Frame;
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;
 pub use grana_object::{
-    FilamentEdit, FilamentEditKind, ObjectAnchor, SurfaceEdit, SurfaceEditKind,
+    FilamentEdit, FilamentEditKind, ObjectAnchor, SpineEdit, SpineEditKind, SpineKind, SurfaceEdit,
+    SurfaceEditKind,
 };
 pub use grana_profile::SampleContext;
 pub use job::{Job, Progress};

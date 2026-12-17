@@ -19,8 +19,9 @@ use grana_object::{
     CellSet, FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
     IntensityTable, Link, LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds,
     Occupancy, RelationFrame, RelationPair, RelationReading, SampleStatistics, Skeleton,
-    SolvedConfidence, SurfaceMeasure, SurfaceSet, SurfaceStatistics, SurfaceTopology,
-    TopologyGeometry, Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
+    SolvedConfidence, SpineEdit, SpineEditKind, SpineKind, SpineSet, SpineStatistics,
+    SurfaceMeasure, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, Track,
+    TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -41,7 +42,7 @@ use grana_volume::{
 use grana_warp::{Grid, Warp};
 
 use crate::codec::{Decode, Reader, reserve};
-use crate::encode::{TAG_CELLS, TAG_FILAMENTS, TAG_SPOTS, TAG_SURFACES};
+use crate::encode::{TAG_CELLS, TAG_FILAMENTS, TAG_SPINES, TAG_SPOTS, TAG_SURFACES};
 use crate::project::{
     Export, GEOMETRY_LIMIT, NamedView, Pane, Project, SPOT_LIMIT, Shape, Source, TOPOLOGY_LIMIT,
     ViewState,
@@ -877,6 +878,7 @@ impl Decode for SetState {
             1 => ObjectKind::Surfaces,
             2 => ObjectKind::Filaments,
             3 => ObjectKind::Cells,
+            4 => ObjectKind::Spines,
             _ => return Err(FAULT_SHAPE),
         };
         let key = ObjectSetKey::parse(&reader.string()?).ok_or(FAULT_VALUE)?;
@@ -1121,6 +1123,14 @@ fn decode_frames(
                 }
                 grana_scene::Frame::resident(Arc::new(ObjectFrame::Cells(CellSet::decode(reader)?)))
             }
+            TAG_SPINES => {
+                if kind != ObjectKind::Spines {
+                    return Err(FAULT_SHAPE);
+                }
+                grana_scene::Frame::resident(Arc::new(ObjectFrame::Spines(SpineSet::decode(
+                    reader,
+                )?)))
+            }
             _ => return Err(FAULT_SHAPE),
         };
         decoded.push(Some(frame));
@@ -1358,6 +1368,81 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 return Err(FAULT_VALUE);
             }
             Ok(Provenance::FilamentEdited { source, edits })
+        }
+        13 => {
+            let source = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+            let count = reader.count(24)?;
+            let mut edits = Vec::with_capacity(reserve(count));
+            for _ in 0..count {
+                let frame = reader.u32()?;
+                let kind = SpineEditKind::parse(reader.u8()? as usize).ok_or(FAULT_TAG)?;
+                let edit = match kind {
+                    SpineEditKind::Add => {
+                        let base = [
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                        ];
+                        let tip = [
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                        ];
+                        let neck = finite(reader.f32()?)?;
+                        let head = finite(reader.f32()?)?;
+                        SpineEdit::restored(
+                            frame,
+                            kind,
+                            None,
+                            Some(base),
+                            Some(tip),
+                            Some(neck),
+                            Some(head),
+                            None,
+                        )
+                    }
+                    SpineEditKind::Remove => {
+                        let anchors = decode_anchors(reader)?;
+                        if anchors.len() != 1 {
+                            return Err(FAULT_VALUE);
+                        }
+                        SpineEdit::restored(
+                            frame,
+                            kind,
+                            Some(anchors[0]),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                    }
+                    SpineEditKind::Classify => {
+                        let anchors = decode_anchors(reader)?;
+                        if anchors.len() != 1 {
+                            return Err(FAULT_VALUE);
+                        }
+                        let class =
+                            SpineKind::from_index(reader.u8()? as usize).ok_or(FAULT_TAG)?;
+                        SpineEdit::restored(
+                            frame,
+                            kind,
+                            Some(anchors[0]),
+                            None,
+                            None,
+                            None,
+                            None,
+                            Some(class),
+                        )
+                    }
+                }
+                .map_err(|_| FAULT_VALUE)?;
+                edits.push(edit);
+            }
+            if edits.is_empty() {
+                return Err(FAULT_VALUE);
+            }
+            Ok(Provenance::Spines { source, edits })
         }
         3 => {
             let count = reader.count(1)?;
@@ -1712,10 +1797,12 @@ impl Decode for ObjectParams {
             1 => ObjectKind::Surfaces,
             2 => ObjectKind::Filaments,
             3 => ObjectKind::Cells,
+            4 => ObjectKind::Spines,
             _ => return Err(FAULT_SHAPE),
         };
 
         match kind {
+            ObjectKind::Spines => Ok(Self::Spines(grana_object::SpineParams)),
             ObjectKind::Spots => {
                 let diameter = reach(reader)?;
                 if !diameter.positive() {
@@ -1966,6 +2053,7 @@ impl Decode for Measurement {
             30 => Self::SpineLength,
             31 => Self::SpineHeadDiameter,
             32 => Self::SpineNeckDiameter,
+            33 => Self::SpineType,
             _ => return Err(FAULT_SHAPE),
         };
         if let Self::Position(axis) = measurement
@@ -2367,6 +2455,64 @@ impl Decode for FilamentSet {
             }
             _ => Err(FAULT_TAG),
         }
+    }
+}
+
+impl Decode for SpineSet {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let level = reader.count(1)?;
+        let ids = decode_ids(reader)?;
+        let objects = Vec::<SpineStatistics>::decode(reader)?;
+        let geometry = decode_geometry(reader)?;
+        let intensities = IntensityTable::decode(reader)?;
+        let set = match Self::from_geometry(level, ids, geometry, objects, intensities) {
+            Ok(Some(set)) => set,
+            Ok(None) => return Err(FAULT_SHAPE),
+            Err(_) => return Err(FAULT_SPILL),
+        };
+        match reader.u8()? {
+            0 => Ok(set),
+            1 => {
+                let count = reader.count(size_of::<u32>())?;
+                if count != set.objects().len() {
+                    return Err(FAULT_SHAPE);
+                }
+                let mut sources = Vec::with_capacity(reserve(count));
+                for _ in 0..count {
+                    sources.push(reader.u32()?);
+                }
+                Ok(set.with_sources(sources))
+            }
+            _ => Err(FAULT_TAG),
+        }
+    }
+}
+
+impl Decode for SpineStatistics {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let kind = SpineKind::from_index(reader.u8()? as usize).ok_or(FAULT_TAG)?;
+        let length = reader.f64()?;
+        let head_diameter = reader.f32()?;
+        let neck_diameter = reader.f32()?;
+        if !(length.is_finite() && length > 0.0)
+            || !(head_diameter.is_finite() && head_diameter > 0.0)
+            || !(neck_diameter.is_finite() && neck_diameter > 0.0)
+        {
+            return Err(FAULT_VALUE);
+        }
+        let mut centroid = [0.0; 3];
+        for value in &mut centroid {
+            *value = finite(reader.f32()?)?;
+        }
+        let bounds = Bounds::decode(reader)?;
+        Ok(Self::new(
+            kind,
+            length,
+            head_diameter,
+            neck_diameter,
+            centroid,
+            bounds,
+        ))
     }
 }
 

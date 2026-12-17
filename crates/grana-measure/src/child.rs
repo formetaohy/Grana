@@ -54,6 +54,7 @@ impl ChildMetric {
             | Measurement::SpineLength
             | Measurement::SpineHeadDiameter
             | Measurement::SpineNeckDiameter
+            | Measurement::SpineType
             | Measurement::NucleusVolume
             | Measurement::NucleusArea
             | Measurement::NucleusSphericity
@@ -239,6 +240,28 @@ impl ChildMetric {
                     | Self::Sphericity
                     | Self::Voxels => {
                         panic!("the filament child metric {self:?} is read from filaments")
+                    }
+                }
+            }
+            Objects::Spines(set) => {
+                let statistics = set.objects()[object];
+                match self {
+                    Self::Length => statistics.length(),
+                    Self::Intensity(channel) => intensities
+                        .object(object, channel)
+                        .map_or(f64::NAN, |statistics| statistics.mean()),
+                    Self::Diameter
+                    | Self::Contrast
+                    | Self::Volume
+                    | Self::Area
+                    | Self::Perimeter
+                    | Self::Sphericity
+                    | Self::Voxels
+                    | Self::Branches
+                    | Self::Terminals
+                    | Self::Junctions
+                    | Self::Nodes => {
+                        panic!("the spine child metric {self:?} is read from spines")
                     }
                 }
             }

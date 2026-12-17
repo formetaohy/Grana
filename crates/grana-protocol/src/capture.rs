@@ -604,6 +604,18 @@ fn source(
                 edits: edits.iter().map(crate::FilamentEditSpec::of).collect(),
             })
         }
+        Provenance::Spines { source, edits } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} detects spines from an object set that left the scene",
+                    set.name()
+                ))
+            })?;
+            Ok(SourceSpec::Spines {
+                source: reference.key().as_str().to_string(),
+                edits: edits.iter().map(crate::SpineEditSpec::of).collect(),
+            })
+        }
         Provenance::Masked { source, strokes } => {
             let reference = scene.objects.get(*source).ok_or_else(|| {
                 ProtocolError::Invalid(format!(
@@ -721,6 +733,18 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
                 edits: edits.iter().map(crate::FilamentEditSpec::of).collect(),
             }
         }
+        Provenance::Spines { source, edits } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} detects spines from an object set that left the scene",
+                    part.name()
+                ))
+            })?;
+            SourceSpec::Spines {
+                source: reference.key().as_str().to_string(),
+                edits: edits.iter().map(crate::SpineEditSpec::of).collect(),
+            }
+        }
         Provenance::Masked { source, strokes } => {
             let reference = scene.objects.get(*source).ok_or_else(|| {
                 ProtocolError::Invalid(format!(
@@ -816,6 +840,9 @@ fn detection(
                 seed_source: source.key().as_str().to_string(),
             })
         }
+        ObjectParams::Spines(_) => Err(ProtocolError::Invalid(
+            "spines are detected from a filament object set".to_string(),
+        )),
     }
 }
 
@@ -914,6 +941,7 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
         | SourceSpec::Copy { source }
         | SourceSpec::Edited { source, .. }
         | SourceSpec::FilamentEdited { source, .. }
+        | SourceSpec::Spines { source, .. }
         | SourceSpec::Masked { source, .. }
         | SourceSpec::Transformed { source, .. } => {
             names.push(source.clone());

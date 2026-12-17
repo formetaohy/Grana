@@ -684,6 +684,13 @@ impl TrackEvents {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SpineParams;
+
+impl SpineParams {
+    pub const FIELD_COUNT: usize = 0;
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrackParams {
     max_step: Reach,

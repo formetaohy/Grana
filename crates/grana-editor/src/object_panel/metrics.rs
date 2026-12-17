@@ -337,6 +337,45 @@ pub(super) fn measure<'a>(
                 (property("Intensity"), intensity_text(intensity)),
             ]
         }
+        ObjectFrame::Spines(spines) => {
+            let Some(object) = spines.object(index) else {
+                return children;
+            };
+            let intensity = spines.intensities().object(index, channel);
+            let centroid = object.centroid();
+            let size = object.bounds().size();
+            vec![
+                (property("Object"), format!("#{}", object_id.raw())),
+                (
+                    property("Spine type"),
+                    spine_kind_name(language, object.kind()).to_string(),
+                ),
+                (
+                    property("Spine length"),
+                    format!("{:.2} {length}", object.length()),
+                ),
+                (
+                    property("Spine head diameter"),
+                    format!("{:.2} {length}", object.head_diameter()),
+                ),
+                (
+                    property("Spine neck diameter"),
+                    format!("{:.2} {length}", object.neck_diameter()),
+                ),
+                (
+                    property("Centroid"),
+                    format!(
+                        "{:.2}, {:.2}, {:.2} {length}",
+                        centroid[0], centroid[1], centroid[2]
+                    ),
+                ),
+                (
+                    property("Extent"),
+                    format!("{:.2} × {:.2} × {:.2} {length}", size[0], size[1], size[2]),
+                ),
+                (property("Intensity"), intensity_text(intensity)),
+            ]
+        }
         ObjectFrame::Filaments(filaments) => {
             let Some(object) = filaments.object(index) else {
                 return children;
@@ -515,6 +554,15 @@ fn sholl_chart<'a>(
     grana_ui::canvas(Length::Fill, 148.0).view(digest, move |_, painter, info| {
         page.paint(painter, info.rect, &style, &grana_chart::Decor::default());
     })
+}
+
+pub(super) fn spine_kind_name(language: Language, kind: grana_object::SpineKind) -> &'static str {
+    match kind {
+        grana_object::SpineKind::Stubby => grana_i18n::object::spine_stubby(language),
+        grana_object::SpineKind::Thin => grana_i18n::object::spine_thin(language),
+        grana_object::SpineKind::Mushroom => grana_i18n::object::spine_mushroom(language),
+        grana_object::SpineKind::Filopodium => grana_i18n::object::spine_filopodium(language),
+    }
 }
 
 pub(super) fn intensity_text(intensity: Option<grana_object::SampleStatistics>) -> String {

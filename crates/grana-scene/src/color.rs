@@ -41,7 +41,10 @@ impl ObjectColor {
     }
 
     pub fn categorical(self) -> bool {
-        matches!(self, Self::Identity | Self::External(_))
+        matches!(
+            self,
+            Self::Identity | Self::External(_) | Self::Measurement(Measurement::SpineType)
+        )
     }
 
     pub fn decimals(self) -> u8 {

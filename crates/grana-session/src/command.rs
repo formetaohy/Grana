@@ -7,7 +7,7 @@ use grana_measure::{
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::{
-    FilamentEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, TrackId, TrackParams,
+    FilamentEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, SpineEdit, TrackId, TrackParams,
 };
 use grana_optics::Psf;
 
@@ -84,6 +84,11 @@ pub enum Command {
     EditFilament {
         set: ObjectSetId,
         edit: FilamentEdit,
+    },
+    DetectSpines(ObjectSetId),
+    EditSpine {
+        set: ObjectSetId,
+        edit: SpineEdit,
     },
     PaintMask {
         set: ObjectSetId,
@@ -615,6 +620,7 @@ pub enum Action {
     MergeObjects,
     EditObjects,
     FilamentEdit,
+    SpineEdit,
     MaskEdit,
     ClearMask,
     ClearObject,
@@ -812,6 +818,12 @@ impl Command {
             }
             Self::EditFilament { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::FilamentEdit, set.raw()))
+            }
+            Self::DetectSpines(source) => {
+                Nature::Edit(Edit::targeted(Action::SpineEdit, source.raw()))
+            }
+            Self::EditSpine { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::SpineEdit, set.raw()))
             }
             Self::PaintMask { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::MaskEdit, set.raw()))

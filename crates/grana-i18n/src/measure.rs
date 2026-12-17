@@ -37,6 +37,7 @@ pub fn term(language: Language, english: &str) -> Option<String> {
         "spine length" => "棘突长度",
         "spine head diameter" => "棘突头直径",
         "spine neck diameter" => "棘突颈直径",
+        "spine type" => "棘突类型",
         "spine types" => "棘突类型",
         "first frame" => "首帧",
         "last frame" => "末帧",

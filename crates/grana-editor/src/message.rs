@@ -95,6 +95,17 @@ pub enum Message {
     SetPixelClass(usize),
     SetPixelRadius(f32),
     SetAnnotationTool(Option<AnnotationTool>),
+    ArmFilament(ObjectSetId),
+    DisarmFilament,
+    SetFilamentTool(usize),
+    SelectFilamentBranch {
+        set: ObjectSetId,
+        object: ObjectId,
+        branch: usize,
+    },
+    CancelFilamentPending,
+    ArmSpine(ObjectSetId),
+    DisarmSpine,
     SetRelation {
         source: ObjectSetId,
         target: ObjectSetId,

@@ -11,8 +11,8 @@ use grana_measure::{
 use grana_object::TrackParams;
 use grana_object::match_anchor;
 use grana_object::{
-    ObjectId, ObjectIdSource, ObjectIds, RelationFrame, SpotSet, SurfaceStatistics, TrackId,
-    TrackIds, TrackSet,
+    ObjectId, ObjectIdSource, ObjectIds, RelationFrame, SpineParams, SpotSet, SurfaceStatistics,
+    TrackId, TrackIds, TrackSet,
 };
 use grana_store::SpillStore;
 use grana_volume::{Spacing, Stretch};
@@ -2424,6 +2424,62 @@ impl ObjectSet {
         self.recount_hidden();
     }
 
+    pub(crate) fn spined(
+        &self,
+        id: ObjectSetId,
+        key: ObjectSetKey,
+        name: String,
+        color: [f32; 3],
+        provenance: Provenance,
+    ) -> Self {
+        let mut object_coloring = Coloring::new();
+        object_coloring.set_metric(Some(ObjectColor::Measurement(Measurement::SpineType)));
+        Self {
+            id,
+            key,
+            kind: ObjectKind::Spines,
+            name,
+            channel: self.channel,
+            channels: self.channels,
+            color,
+            visible: self.visible,
+            labels: self.labels,
+            label: None,
+            hidden: Arc::new(Vec::new()),
+            hidden_total: 0,
+            opacity: self.opacity,
+            material: self.material,
+            voxel: self.voxel,
+            params: ObjectParams::Spines(SpineParams),
+            track_style: None,
+            frames: (0..self.frames.len()).map(|_| FrameSlot::new()).collect(),
+            store: None,
+            installed_spots: 0,
+            object_coloring,
+            track_coloring: Coloring::new(),
+            classifier: None,
+            external: Vec::new(),
+            grouping: Grouping::default(),
+            object_coloc: None,
+            label_export: None,
+            localization: None,
+            alignment: Alignment::identity(self.channel),
+            track_bounds: Mutex::new(None),
+            revision: Revision::FIRST,
+            shape: Revision::FIRST,
+            document: Revision::FIRST,
+            visibility: Visibility::All,
+            seeds: Seeds::points(self.frames.len()),
+            tracks: None,
+            relations: Vec::new(),
+            version: provenance.algorithm().version(),
+            provenance,
+            curation: Arc::new(Curation::default()),
+            source: ObjectIdSource::new(),
+            replaced: None,
+        }
+    }
+
     pub(crate) fn duplicate(
         &self,
         id: ObjectSetId,
@@ -2939,6 +2995,10 @@ impl ObjectSet {
                     set.rebased(&reframe)
                         .expect("a realigned cell set rebases its geometry"),
                 ),
+                ObjectFrame::Spines(set) => ObjectFrame::Spines(
+                    set.rebased(&reframe)
+                        .expect("a realigned spine set rebases its geometry"),
+                ),
             };
             track_frames[time] = Some((rebased.ids().clone(), rebased.centroids()));
             planned.push((time, place(store.as_ref(), Arc::new(rebased))?));
@@ -3173,7 +3233,10 @@ impl ObjectSet {
     fn manage(&mut self, frame: Arc<ObjectFrame>) -> Result<Frame, grana_i18n::Fault> {
         let spots = match frame.as_ref() {
             ObjectFrame::Spots(spots) => spots.len(),
-            ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => 0,
+            ObjectFrame::Surfaces(_)
+            | ObjectFrame::Filaments(_)
+            | ObjectFrame::Cells(_)
+            | ObjectFrame::Spines(_) => 0,
         };
         self.installed_spots += spots;
         if self.store.is_none() && self.installed_spots <= SPOT_PAGE_THRESHOLD {

@@ -176,6 +176,96 @@ pub struct PixelBrush {
     pub radius: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilamentTool {
+    TrimRoot,
+    TrimBranch,
+    Extend,
+    AddBranch,
+    RemoveBranch,
+}
+
+impl FilamentTool {
+    pub const ALL: [Self; 5] = [
+        Self::TrimRoot,
+        Self::TrimBranch,
+        Self::Extend,
+        Self::AddBranch,
+        Self::RemoveBranch,
+    ];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::TrimRoot => grana_i18n::object::trim_root(language),
+            Self::TrimBranch => grana_i18n::object::trim_branch(language),
+            Self::Extend => grana_i18n::object::extend(language),
+            Self::AddBranch => grana_i18n::object::add_branch(language),
+            Self::RemoveBranch => grana_i18n::object::remove_branch(language),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::TrimRoot => 0,
+            Self::TrimBranch => 1,
+            Self::Extend => 2,
+            Self::AddBranch => 3,
+            Self::RemoveBranch => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FilamentHover {
+    pub object: Option<usize>,
+    pub branch: Option<usize>,
+    pub point: Option<[f32; 3]>,
+    pub radius: Option<f32>,
+    pub target: Option<[f32; 3]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpineEditor {
+    pub set: ObjectSetId,
+    pub base: Option<([f32; 3], f32)>,
+    pub target: Option<[f32; 3]>,
+}
+
+impl SpineEditor {
+    pub fn new(set: ObjectSetId) -> Self {
+        Self {
+            set,
+            base: None,
+            target: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FilamentEditor {
+    pub set: ObjectSetId,
+    pub tool: FilamentTool,
+    pub object: Option<usize>,
+    pub pending: Option<([f32; 3], f32)>,
+    pub hover: Option<FilamentHover>,
+}
+
+impl FilamentEditor {
+    pub fn new(set: ObjectSetId, object: Option<usize>) -> Self {
+        Self {
+            set,
+            tool: FilamentTool::TrimBranch,
+            object,
+            pending: None,
+            hover: None,
+        }
+    }
+
+    pub fn cancel_pending(&mut self) {
+        self.pending = None;
+    }
+}
+
 pub use grana_measure::RelationMetric;
 
 pub(crate) use grana_chart::DistributionStyle;
@@ -485,6 +575,9 @@ pub struct Workspace {
     pub seed: Option<ObjectSetId>,
     pub mask: Option<MaskBrush>,
     pub pixel: Option<PixelBrush>,
+    pub filament: Option<FilamentEditor>,
+    pub filament_branch: Option<(ObjectSetId, ObjectId, usize)>,
+    pub spine: Option<SpineEditor>,
     pub calibration: Option<CalibrationSheet>,
     pub unmix: Option<UnmixSheet>,
     pub recalibration: Option<Spacing>,
@@ -544,6 +637,9 @@ impl Default for Workspace {
             seed: None,
             mask: None,
             pixel: None,
+            filament: None,
+            filament_branch: None,
+            spine: None,
             calibration: None,
             unmix: None,
             recalibration: None,
@@ -666,6 +762,9 @@ impl Workspace {
         self.seed = None;
         self.mask = None;
         self.pixel = None;
+        self.filament = None;
+        self.filament_branch = None;
+        self.spine = None;
         self.calibration = None;
         self.unmix = None;
         self.recalibration = None;

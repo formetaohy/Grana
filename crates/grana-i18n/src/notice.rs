@@ -191,6 +191,7 @@ pub enum Notice {
     ObjectSetHoldsSurfaceEdits,
     ObjectSetHoldsFilamentEdits,
     ProtocolReplayEditsFilaments,
+    ProtocolReplayEditsSpines,
     ObjectSetsBeingDetectedThey,
     PlateSourceRead,
     PointSamplerMeasuredAnotherChannel,
@@ -300,6 +301,11 @@ pub enum Notice {
     PaintedStrokes(usize),
     EditedSurfaces(usize),
     EditedFilaments(usize),
+    DetectedSpines {
+        spines: usize,
+        frames: usize,
+    },
+    EditedSpines(usize),
     NoFilamentForSholl(String),
     NoWellCacheAnalysis(usize),
     NoLabelImage(String),
@@ -1126,6 +1132,10 @@ impl Notice {
                 true => "the object set holds no filament edits".to_string(),
                 false => "对象集没有丝状体编辑".to_string(),
             },
+            Self::ProtocolReplayEditsSpines => match english {
+                true => "a protocol replay owns the spine edits of its object sets".to_string(),
+                false => "协议回放会重建棘突对象集，不能在此编辑棘突".to_string(),
+            },
             Self::ProtocolReplayEditsFilaments => match english {
                 true => "the protocol replay edits the filaments".to_string(),
                 false => "协议回放正在编辑丝状体".to_string(),
@@ -1551,6 +1561,14 @@ impl Notice {
             Self::EditedFilaments(edited) => match english {
                 true => format!("edited the filaments of {edited} frames into a derived object set"),
                 false => format!("已把 {edited} 帧的丝状体编辑写进派生对象集"),
+            },
+            Self::DetectedSpines { spines, frames } => match english {
+                true => format!("detected {spines} spines in {frames} frames into an object set"),
+                false => format!("已在 {frames} 帧中检测到 {spines} 个棘突并生成对象集"),
+            },
+            Self::EditedSpines(edited) => match english {
+                true => format!("applied {edited} spine edits into the spine object set"),
+                false => format!("已把 {edited} 次棘突编辑写入棘突对象集"),
             },
             Self::NoFilamentForSholl(name) => match english {
                 true => format!("{name} holds no filament to analyse with Sholl"),

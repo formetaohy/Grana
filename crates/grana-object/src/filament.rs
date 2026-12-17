@@ -1,3 +1,4 @@
+mod branch;
 mod edit;
 pub(crate) mod tree;
 
@@ -11,6 +12,7 @@ use grana_i18n::Fault;
 use grana_store::SpillStore;
 use grana_volume::Stretch;
 
+pub use branch::{FilamentBranches, SkeletonBranch};
 pub use edit::{FilamentEdit, FilamentEditKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

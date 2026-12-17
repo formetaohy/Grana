@@ -210,23 +210,37 @@ impl Session {
                 }
             }
             Command::DeleteObject { set, time, object } => {
-                let removed = self
-                    .document
-                    .scene
-                    .as_mut()
-                    .map(|scene| scene.delete_object(set, time, object));
-                match removed {
-                    Some(Ok(true)) => {
-                        self.defer_relations(set);
-                        self.refresh_dependents(set);
-                        self.resume_relations(set);
+                let spine = self.document.scene.as_ref().and_then(|scene| {
+                    let target = scene.objects.get(set)?;
+                    if target.kind() != grana_scene::ObjectKind::Spines {
+                        return None;
                     }
-                    Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
-                        What::Applying,
-                        self.object_name(set),
-                        Notice::fault(detail),
-                    ))),
-                    Some(Ok(false)) | None => {}
+                    let frame = target.frame_shared(time).ok().flatten()?;
+                    let index = frame.index_of(object)?;
+                    let anchor = frame.anchors().get(index).copied()?;
+                    Some(grana_object::SpineEdit::remove(time, anchor))
+                });
+                if let Some(edit) = spine {
+                    self.edit_spine(set, edit);
+                } else {
+                    let removed = self
+                        .document
+                        .scene
+                        .as_mut()
+                        .map(|scene| scene.delete_object(set, time, object));
+                    match removed {
+                        Some(Ok(true)) => {
+                            self.defer_relations(set);
+                            self.refresh_dependents(set);
+                            self.resume_relations(set);
+                        }
+                        Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
+                            What::Applying,
+                            self.object_name(set),
+                            Notice::fault(detail),
+                        ))),
+                        Some(Ok(false)) | None => {}
+                    }
                 }
             }
             Command::DeleteFiltered => {
@@ -264,6 +278,12 @@ impl Session {
             }
             Command::EditFilament { set, edit } => {
                 self.edit_filament(set, edit);
+            }
+            Command::DetectSpines(source) => {
+                self.detect_spines(source);
+            }
+            Command::EditSpine { set, edit } => {
+                self.edit_spine(set, edit);
             }
             Command::PaintMask {
                 set,

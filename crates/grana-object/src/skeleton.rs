@@ -51,36 +51,67 @@ impl SpineKind {
             Self::Filopodium => "filopodium",
         }
     }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Stubby => 0,
+            Self::Thin => 1,
+            Self::Mushroom => 2,
+            Self::Filopodium => 3,
+        }
+    }
+
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
+
+    pub fn classify(length: f64, head_diameter: f32, neck_diameter: f32) -> Self {
+        let ratio = length / f64::from(head_diameter);
+        if ratio <= 1.5 {
+            Self::Stubby
+        } else if head_diameter >= 1.3 * neck_diameter && ratio <= 4.0 {
+            Self::Mushroom
+        } else if ratio <= 4.0 {
+            Self::Thin
+        } else {
+            Self::Filopodium
+        }
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Spine {
     kind: SpineKind,
     length: f64,
     head_diameter: f32,
     neck_diameter: f32,
     position: [f32; 3],
+    points: Vec<[f32; 4]>,
 }
 
 impl Spine {
-    pub fn kind(self) -> SpineKind {
+    pub fn kind(&self) -> SpineKind {
         self.kind
     }
 
-    pub fn length(self) -> f64 {
+    pub fn length(&self) -> f64 {
         self.length
     }
 
-    pub fn head_diameter(self) -> f32 {
+    pub fn head_diameter(&self) -> f32 {
         self.head_diameter
     }
 
-    pub fn neck_diameter(self) -> f32 {
+    pub fn neck_diameter(&self) -> f32 {
         self.neck_diameter
     }
 
-    pub fn position(self) -> [f32; 3] {
+    pub fn position(&self) -> [f32; 3] {
         self.position
+    }
+
+    pub fn points(&self) -> &[[f32; 4]] {
+        &self.points
     }
 }
 
@@ -274,23 +305,16 @@ impl Skeleton {
                 {
                     continue;
                 }
-                let ratio = *length / f64::from(head_diameter);
-                let kind = if ratio <= 1.5 {
-                    SpineKind::Stubby
-                } else if head_diameter >= 1.3 * neck_diameter && ratio <= 4.0 {
-                    SpineKind::Mushroom
-                } else if ratio <= 4.0 {
-                    SpineKind::Thin
-                } else {
-                    SpineKind::Filopodium
-                };
+                let kind = SpineKind::classify(*length, head_diameter, neck_diameter);
                 let tip = &tree.nodes[*chain.last().expect("a spine branch ends at its tip")];
+                let points = chain.iter().map(|node| tree.nodes[*node]).collect();
                 spines.push(Spine {
                     kind,
                     length: *length,
                     head_diameter,
                     neck_diameter,
                     position: [tip[0], tip[1], tip[2]],
+                    points,
                 });
             }
         }
@@ -545,7 +569,7 @@ mod tests {
         let analysis = skeleton.spines().expect("the skeleton analyses spines");
         assert_eq!(analysis.count(), 1);
         assert_eq!(analysis.count_of(SpineKind::Mushroom), 1);
-        let spine = analysis.spines()[0];
+        let spine = &analysis.spines()[0];
         assert!((spine.length() - 3.0).abs() < 1.0e-4);
         assert!((spine.neck_diameter() - 0.8).abs() < 1.0e-4);
         assert!((spine.head_diameter() - 1.8).abs() < 1.0e-4);

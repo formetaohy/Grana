@@ -628,6 +628,9 @@ enum EditKind {
     FilamentEdited {
         edits: Vec<FilamentEdit>,
     },
+    Spined {
+        edits: Vec<grana_object::SpineEdit>,
+    },
     Masked {
         channel: usize,
         strokes: Vec<grana_object::MaskEdit>,
@@ -659,6 +662,19 @@ impl EditWork {
             voxel: target.voxel,
             ids: target.ids,
             kind: EditKind::FilamentEdited { edits },
+        }
+    }
+
+    pub(super) fn spined(target: EditTarget, edits: Vec<grana_object::SpineEdit>) -> Self {
+        Self {
+            set: target.set,
+            stage: Stage::Editing(target.name),
+            channels: target.channels,
+            store: target.store,
+            objects: target.objects,
+            voxel: target.voxel,
+            ids: target.ids,
+            kind: EditKind::Spined { edits },
         }
     }
 
@@ -695,6 +711,9 @@ impl EditWork {
             )?,
             EditKind::FilamentEdited { edits } => {
                 run::filament_edit(&self.objects, edits, self.voxel, &self.ids)?
+            }
+            EditKind::Spined { edits } => {
+                run::spine_edit(&self.objects, edits, self.voxel, &self.ids)?
             }
             EditKind::Masked {
                 channel,

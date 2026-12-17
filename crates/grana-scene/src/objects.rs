@@ -6,7 +6,8 @@ use grana_sync::{Mutex, MutexGuard};
 use grana_display::{CATEGORICAL as PALETTE, Extent};
 use grana_measure::{Child, ObjectColoc, RelationField};
 use grana_object::{
-    FilamentEdit, MaskEdit, ObjectId, RelationFrame, Spot, SpotSet, SurfaceEdit, TrackSet,
+    FilamentEdit, MaskEdit, ObjectId, RelationFrame, SpineEdit, Spot, SpotSet, SurfaceEdit,
+    TrackSet,
 };
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
@@ -715,6 +716,60 @@ impl Objects {
         })
     }
 
+    pub fn spined(
+        &mut self,
+        id: ObjectSetId,
+        suffix: &str,
+        edits: Vec<SpineEdit>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(source) = self.get(id) else {
+            return Ok(None);
+        };
+        if source.kind() != ObjectKind::Filaments {
+            return Err(grana_i18n::Fault::SpineSourceOnly);
+        }
+        let derived = ObjectSetId::new(self.next_id);
+        let base = format!("{} {suffix}", source.name());
+        let mut name = base.clone();
+        let mut ordinal = 2;
+        while self.occupied(&name, None) {
+            name = format!("{base} {ordinal}");
+            ordinal += 1;
+        }
+        let color = source.color();
+        let key = self.key_for(&name, None);
+        let copy = source.spined(
+            derived,
+            key,
+            name,
+            color,
+            Provenance::Spines { source: id, edits },
+        );
+        let position = self
+            .sets
+            .iter()
+            .position(|set| set.id() == id)
+            .expect("the source object set exists");
+        self.next_id += 1;
+        self.sets.insert(position + 1, copy);
+        self.prune_children();
+        Ok(Some(derived))
+    }
+
+    pub(crate) fn replan_spines(&mut self, id: ObjectSetId, edits: Vec<SpineEdit>) -> bool {
+        let Some(source) = self
+            .get(id)
+            .and_then(|set| set.provenance().spines())
+            .map(|(source, _)| source)
+        else {
+            return false;
+        };
+        self.get_mut(id).is_some_and(|set| {
+            set.set_provenance(Provenance::Spines { source, edits });
+            true
+        })
+    }
+
     pub fn masked(
         &mut self,
         id: ObjectSetId,
@@ -818,6 +873,7 @@ impl Objects {
             | Provenance::Copied { .. }
             | Provenance::Edited { .. }
             | Provenance::FilamentEdited { .. }
+            | Provenance::Spines { .. }
             | Provenance::Masked { .. }
             | Provenance::Transformed { .. } => {
                 vec![self.sets[target_index].recipe()]
@@ -1867,7 +1923,9 @@ impl Objects {
                 };
                 Ok(extent_of(&child.values(&parents.objects(), field)))
             }
-            ObjectColor::External(_) => Ok(None),
+            ObjectColor::External(_)
+            | ObjectColor::Identity
+            | ObjectColor::Measurement(grana_measure::Measurement::SpineType) => Ok(None),
             ObjectColor::Coloc { .. } | ObjectColor::Score => {
                 let Some(values) = self.metric_values(id, metric, time)? else {
                     return Ok(None);

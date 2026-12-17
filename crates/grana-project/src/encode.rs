@@ -11,8 +11,9 @@ use grana_measure::{
 };
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
-    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, SurfaceSet,
-    SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode, TrackSet,
+    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, SpineEditKind, SpineSet,
+    SpineStatistics, SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode,
+    TrackSet,
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
@@ -34,6 +35,7 @@ pub(crate) const TAG_SPOTS: u8 = 0;
 pub(crate) const TAG_SURFACES: u8 = 1;
 pub(crate) const TAG_FILAMENTS: u8 = 2;
 pub(crate) const TAG_CELLS: u8 = 3;
+pub(crate) const TAG_SPINES: u8 = 4;
 
 impl Encode for Project {
     fn encode(&self, writer: &mut Encoder<'_>) {
@@ -980,6 +982,55 @@ impl Encode for Provenance {
                     }
                 }
             }
+            Self::Spines { source, edits } => {
+                writer.u8(13);
+                writer.u64(source.raw());
+                writer.count(edits.len());
+                for edit in edits {
+                    writer.u32(edit.frame());
+                    writer.u8(edit.kind().index() as u8);
+                    match edit.kind() {
+                        SpineEditKind::Add => {
+                            for value in edit.base().expect("a spine addition carries a base") {
+                                writer.f32(value);
+                            }
+                            for value in edit.tip().expect("a spine addition carries a tip") {
+                                writer.f32(value);
+                            }
+                            writer.f32(
+                                edit.neck_diameter()
+                                    .expect("a spine addition carries a neck diameter"),
+                            );
+                            writer.f32(
+                                edit.head_diameter()
+                                    .expect("a spine addition carries a head diameter"),
+                            );
+                        }
+                        SpineEditKind::Remove => {
+                            encode_anchors(
+                                std::slice::from_ref(
+                                    &edit.anchor().expect("a spine removal carries an anchor"),
+                                ),
+                                writer,
+                            );
+                        }
+                        SpineEditKind::Classify => {
+                            encode_anchors(
+                                std::slice::from_ref(
+                                    &edit
+                                        .anchor()
+                                        .expect("a spine classification carries an anchor"),
+                                ),
+                                writer,
+                            );
+                            writer.u8(edit
+                                .class()
+                                .expect("a spine classification carries a class")
+                                .index() as u8);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1130,6 +1181,7 @@ impl Encode for ObjectParams {
                     writer.f32(value);
                 }
             }
+            Self::Spines(_) => {}
         }
     }
 }
@@ -1269,6 +1321,7 @@ impl Encode for Measurement {
             Self::SpineLength => writer.u8(30),
             Self::SpineHeadDiameter => writer.u8(31),
             Self::SpineNeckDiameter => writer.u8(32),
+            Self::SpineType => writer.u8(33),
             Self::Perimeter => writer.u8(27),
         }
     }
@@ -1446,8 +1499,43 @@ impl Encode for grana_scene::Frame {
                     writer.u8(TAG_CELLS);
                     set.encode(writer);
                 }
+                ObjectFrame::Spines(set) => {
+                    writer.u8(TAG_SPINES);
+                    set.encode(writer);
+                }
             },
         }
+    }
+}
+
+impl Encode for SpineSet {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.count(self.level());
+        self.ids().encode(writer);
+        self.objects().encode(writer);
+        writer.step();
+        self.write_geometry_blob(writer);
+        self.intensities().encode(writer);
+        writer.u8(u8::from(!self.sources().is_empty()));
+        if !self.sources().is_empty() {
+            writer.count(self.sources().len());
+            for source in self.sources() {
+                writer.u32(*source);
+            }
+        }
+    }
+}
+
+impl Encode for SpineStatistics {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u8(self.kind().index() as u8);
+        writer.f64(self.length());
+        writer.f32(self.head_diameter());
+        writer.f32(self.neck_diameter());
+        for value in self.centroid() {
+            writer.f32(value);
+        }
+        self.bounds().encode(writer);
     }
 }
 

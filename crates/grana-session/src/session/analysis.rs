@@ -260,6 +260,7 @@ impl Session {
             ObjectFrame::Filaments(filaments) => {
                 Some((filaments.sources().to_vec(), filaments.ids().clone()))
             }
+            ObjectFrame::Spines(spines) => Some((spines.sources().to_vec(), spines.ids().clone())),
             ObjectFrame::Cells(_) => None,
         }
     }
@@ -502,7 +503,8 @@ impl Session {
                                     ObjectParams::Surfaces(params) => Some(params.cut()),
                                     ObjectParams::Spots(_)
                                     | ObjectParams::Filaments(_)
-                                    | ObjectParams::Cells(_) => None,
+                                    | ObjectParams::Cells(_)
+                                    | ObjectParams::Spines(_) => None,
                                 });
                             match restart {
                                 Some(cut) => {

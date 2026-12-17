@@ -2083,6 +2083,11 @@ pub enum SourceSpec {
         source: String,
         edits: Vec<FilamentEditSpec>,
     },
+    Spines {
+        source: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        edits: Vec<SpineEditSpec>,
+    },
     Masked {
         source: String,
         edits: Vec<MaskEditSpec>,
@@ -2570,6 +2575,102 @@ pub enum FilamentEditSpec {
         anchor: AnchorSpec,
         at: [f32; 3],
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum SpineEditSpec {
+    Add {
+        frame: u32,
+        base: [f32; 3],
+        tip: [f32; 3],
+        neck: f32,
+        head: f32,
+    },
+    Remove {
+        frame: u32,
+        anchor: AnchorSpec,
+    },
+    Classify {
+        frame: u32,
+        anchor: AnchorSpec,
+        class: String,
+    },
+}
+
+impl SpineEditSpec {
+    pub fn frame(&self) -> u32 {
+        match self {
+            Self::Add { frame, .. } | Self::Remove { frame, .. } | Self::Classify { frame, .. } => {
+                *frame
+            }
+        }
+    }
+
+    pub(super) fn of(edit: &grana_scene::SpineEdit) -> Self {
+        let frame = edit.frame();
+        match edit.kind() {
+            grana_scene::SpineEditKind::Add => Self::Add {
+                frame,
+                base: edit.base().expect("a spine addition carries a base"),
+                tip: edit.tip().expect("a spine addition carries a tip"),
+                neck: edit
+                    .neck_diameter()
+                    .expect("a spine addition carries a neck diameter"),
+                head: edit
+                    .head_diameter()
+                    .expect("a spine addition carries a head diameter"),
+            },
+            grana_scene::SpineEditKind::Remove => Self::Remove {
+                frame,
+                anchor: AnchorSpec::of(edit.anchor().expect("a spine removal carries an anchor")),
+            },
+            grana_scene::SpineEditKind::Classify => Self::Classify {
+                frame,
+                anchor: AnchorSpec::of(
+                    edit.anchor()
+                        .expect("a spine classification carries an anchor"),
+                ),
+                class: edit
+                    .class()
+                    .expect("a spine classification carries a class")
+                    .label()
+                    .to_string(),
+            },
+        }
+    }
+
+    pub(super) fn edit(self) -> Result<grana_scene::SpineEdit, grana_i18n::Fault> {
+        match self {
+            Self::Add {
+                frame,
+                base,
+                tip,
+                neck,
+                head,
+            } => Ok(grana_scene::SpineEdit::add(frame, base, tip, neck, head)),
+            Self::Remove { frame, anchor } => {
+                Ok(grana_scene::SpineEdit::remove(frame, anchor.anchor()))
+            }
+            Self::Classify {
+                frame,
+                anchor,
+                class,
+            } => {
+                let parsed = grana_scene::SpineKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.label().eq_ignore_ascii_case(&class))
+                    .ok_or_else(|| grana_i18n::Fault::SpineEditValue {
+                        verb: "classification".to_string(),
+                    })?;
+                Ok(grana_scene::SpineEdit::classify(
+                    frame,
+                    anchor.anchor(),
+                    parsed,
+                ))
+            }
+        }
+    }
 }
 
 impl FilamentEditSpec {
@@ -4437,6 +4538,7 @@ impl SourceSpec {
             }
             Self::Filaments { .. } => Some(ObjectKind::Filaments),
             Self::Cells { .. } => Some(ObjectKind::Cells),
+            Self::Spines { .. } => Some(ObjectKind::Spines),
             Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4457,6 +4559,7 @@ impl SourceSpec {
             | Self::Localizations { channel, .. } => Some(channel),
             Self::Labels { .. }
             | Self::External { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4477,6 +4580,7 @@ impl SourceSpec {
             | Self::Filaments { .. }
             | Self::Cells { .. }
             | Self::Segments { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4496,6 +4600,7 @@ impl SourceSpec {
             | Self::Cells { .. }
             | Self::Segments { .. }
             | Self::Labels { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4569,6 +4674,7 @@ impl SourceSpec {
             | Self::Segments { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4698,6 +4804,7 @@ impl SourceSpec {
             }
             Self::Labels { .. }
             | Self::External { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4868,6 +4975,7 @@ impl SourceSpec {
             }
             Self::Labels { .. }
             | Self::External { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4889,6 +4997,7 @@ impl SourceSpec {
             | Self::Labels { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -4909,6 +5018,7 @@ impl SourceSpec {
             | Self::Labels { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5182,6 +5292,17 @@ impl SourceSpec {
                     })?;
                 }
             }
+            Self::Spines { source, edits } => {
+                validate(source, &format!("the source of {set}"))?;
+                if source == set {
+                    return invalid("detects spines from itself".to_string());
+                }
+                for edit in edits {
+                    edit.clone().edit().map_err(|detail| {
+                        ProtocolError::Invalid(format!("the set {set} {detail}"))
+                    })?;
+                }
+            }
             Self::Masked { source, edits } => {
                 validate(source, &format!("the source of {set}"))?;
                 if source == set {
@@ -5349,7 +5470,8 @@ impl Protocol {
             | SourceSpec::Segments { .. }
             | SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
-            | SourceSpec::Localizations { .. } => source.kind(),
+            | SourceSpec::Localizations { .. }
+            | SourceSpec::Spines { .. } => source.kind(),
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
@@ -5383,6 +5505,7 @@ impl Protocol {
             SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
             | SourceSpec::Localizations { .. } => None,
+            SourceSpec::Spines { .. } => source.channel(),
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }

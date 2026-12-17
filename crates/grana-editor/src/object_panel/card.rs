@@ -333,6 +333,15 @@ pub(super) fn object_menu<'a>(
             Message::Command(Command::ClearObjectColoc(id)),
         ));
     }
+    if authoring && kind == ObjectKind::Filaments && set.detected() > 0 {
+        rows.push(action_row(
+            ctx,
+            &format!("object.{}.menu.filament", id.raw()),
+            Icon::Pencil,
+            grana_i18n::object::edit_filaments(language),
+            Message::ArmFilament(id),
+        ));
+    }
     if authoring
         && kind == ObjectKind::Surfaces
         && set.detected() > 0

@@ -4,7 +4,9 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use super::*;
 
 use crate::task::{Poll, Task};
-use grana_object::{FilamentEdit, MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId};
+use grana_object::{
+    FilamentEdit, MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, SpineEdit, SpineEditKind,
+};
 use grana_pipeline::Event as PipelineEvent;
 use grana_pipeline::replay::{Env as ReplayEnv, ReplayError, Work};
 use grana_scene::{ObjectKind, ObjectSet, Provenance, SurfaceEdit, SurfaceEditKind};
@@ -47,11 +49,23 @@ pub(super) enum Rollback {
     Mask(Vec<MaskEdit>),
     Surface(Vec<SurfaceEdit>),
     Filament(Vec<FilamentEdit>),
+    Spine(Vec<SpineEdit>),
 }
 pub(super) enum Follow {
-    Mask { source: ObjectSetId },
-    Surface { source: ObjectSetId },
-    Filament { source: ObjectSetId },
+    Mask {
+        source: ObjectSetId,
+    },
+    Surface {
+        source: ObjectSetId,
+    },
+    Filament {
+        source: ObjectSetId,
+    },
+    Spines {
+        source: ObjectSetId,
+        created: bool,
+        selected: Option<usize>,
+    },
     Refresh,
 }
 
@@ -696,6 +710,7 @@ impl Session {
             grana_scene::Provenance::Transformed { .. } => Refresh::Transform,
             grana_scene::Provenance::Edited { .. }
             | grana_scene::Provenance::FilamentEdited { .. }
+            | grana_scene::Provenance::Spines { .. }
             | grana_scene::Provenance::Masked { .. } => Refresh::Edit,
             grana_scene::Provenance::Detection
             | grana_scene::Provenance::Segmented { .. }
@@ -904,6 +919,37 @@ impl Session {
                 self.notices
                     .say(Message::info(Notice::EditedFilaments(edited)));
             }
+            Follow::Spines {
+                source,
+                created,
+                selected,
+            } => {
+                if !created && let Some(scene) = self.document.scene.as_mut() {
+                    let chosen = selected.and_then(|index| {
+                        let object = scene.objects.get(queued.set)?;
+                        let time = scene.time();
+                        let frame = object.frame_handle(time)?;
+                        frame.id_of(index)
+                    });
+                    scene.select(chosen.map(|id| grana_scene::Selection {
+                        set: queued.set,
+                        item: grana_scene::Item::Object(id),
+                    }));
+                }
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.measure.select(queued.set, scene);
+                }
+                let _ = source;
+                if created {
+                    let (spines, frames) = self.spine_counts(queued.set);
+                    self.notices
+                        .say(Message::info(Notice::DetectedSpines { spines, frames }));
+                } else {
+                    let edited = self.spine_edit_count(queued.set);
+                    self.notices
+                        .say(Message::info(Notice::EditedSpines(edited)));
+                }
+            }
             Follow::Refresh => {}
         }
         self.defer_relations(queued.set);
@@ -933,7 +979,37 @@ impl Session {
                     scene.replan_filament_object(queued.set, edits.clone());
                 }
             }
+            Rollback::Spine(edits) => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.replan_spines_object(queued.set, edits.clone());
+                }
+            }
         }
+    }
+
+    fn spine_counts(&self, set: ObjectSetId) -> (usize, usize) {
+        self.document
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.objects.get(set))
+            .map_or((0, 0), |object| {
+                let frames = (0..object.frame_count())
+                    .filter(|time| object.frame_stamp(*time).is_some())
+                    .count();
+                let spines = (0..object.frame_count())
+                    .map(|time| object.object_count(time))
+                    .sum();
+                (spines, frames)
+            })
+    }
+
+    fn spine_edit_count(&self, set: ObjectSetId) -> usize {
+        self.document
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.objects.get(set))
+            .and_then(|object| object.provenance().spines())
+            .map_or(0, |(_, edits)| edits.len())
     }
 
     fn edit_strokes(&self, set: ObjectSetId) -> usize {
@@ -1084,6 +1160,7 @@ impl Session {
             Provenance::Masked { .. } => Ok(Some(set)),
             Provenance::Edited { .. } => Err(Fault::SurfaceEditedSet),
             Provenance::FilamentEdited { .. } => Err(Fault::FilamentEditedSet),
+            Provenance::Spines { .. } => Err(Fault::SpineEditedSet),
             _ => Ok(None),
         }
     }
@@ -1318,6 +1395,155 @@ impl Session {
             Rollback::Filament(previous)
         };
         self.enqueue_edit(target, rollback, Follow::Filament { source });
+        true
+    }
+
+    pub(super) fn detect_spines(&mut self, source: ObjectSetId) -> bool {
+        if self.replay.is_some() {
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayEditsSpines));
+            return false;
+        }
+        if self.busy(source) {
+            self.notices.say(Message::error(Notice::AnalysisBusy));
+            return false;
+        }
+        let derived = {
+            let Some(scene) = self.document.scene.as_mut() else {
+                return false;
+            };
+            let Some(object) = scene.objects.get(source) else {
+                return false;
+            };
+            if object.kind() != ObjectKind::Filaments {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::SpineSourceOnly)));
+                return false;
+            }
+            match scene.spined_object(source, "spines", Vec::new()) {
+                Ok(Some(derived)) => derived,
+                Ok(None) => return false,
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::fault(detail)));
+                    return false;
+                }
+            }
+        };
+        self.enqueue_edit(
+            derived,
+            Rollback::Remove,
+            Follow::Spines {
+                source,
+                created: true,
+                selected: None,
+            },
+        );
+        true
+    }
+
+    pub(super) fn edit_spine(&mut self, set: ObjectSetId, edit: SpineEdit) -> bool {
+        if self.replay.is_some() {
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayEditsSpines));
+            return false;
+        }
+        if self.busy(set) {
+            self.notices.say(Message::error(Notice::AnalysisBusy));
+            return false;
+        }
+        let existing = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return false;
+            };
+            let Some(object) = scene.objects.get(set) else {
+                return false;
+            };
+            if object.kind() != ObjectKind::Spines {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::SpineEditKindOnly)));
+                return false;
+            }
+            let time = edit.frame();
+            let frame = match object.frame_shared(time) {
+                Ok(Some(frame)) => frame,
+                Ok(None) => {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::SpineEditMissing {
+                            time,
+                            spines: object.object_count(time),
+                        })));
+                    return false;
+                }
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::fault(detail)));
+                    return false;
+                }
+            };
+            if frame.kind() != ObjectKind::Spines {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::SpineEditKindOnly)));
+                return false;
+            }
+            if matches!(edit.kind(), SpineEditKind::Remove | SpineEditKind::Classify) {
+                let resolved = grana_object::assign(
+                    &[edit.anchor().expect("a spine edit carries an anchor")],
+                    &frame.anchors(),
+                    object.voxel(),
+                );
+                if !matches!(resolved.first(), Some(Some(_))) {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::SpineEditMissing {
+                            time,
+                            spines: frame.object_count(),
+                        })));
+                    return false;
+                }
+            }
+            let Some((source, edits)) = object.provenance().spines() else {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::SpineEditedSet)));
+                return false;
+            };
+            (source, edits.to_vec())
+        };
+        let (source, previous) = existing;
+        let selected = if edit.kind() == SpineEditKind::Remove {
+            None
+        } else {
+            self.document.scene.as_ref().and_then(|scene| {
+                let selection = scene.selection()?;
+                if selection.set != set {
+                    return None;
+                }
+                let grana_scene::Item::Object(id) = selection.item else {
+                    return None;
+                };
+                let object = scene.objects.get(set)?;
+                let frame = object.frame_handle(scene.time())?;
+                frame.index_of(id)
+            })
+        };
+        let mut edits = previous.clone();
+        edits.push(edit);
+        let replanned = self
+            .document
+            .scene
+            .as_mut()
+            .is_some_and(|scene| scene.replan_spines_object(set, edits));
+        if !replanned {
+            self.notices
+                .say(Message::error(Notice::fault(Fault::SpineEditedSet)));
+            return false;
+        }
+        self.enqueue_edit(
+            set,
+            Rollback::Spine(previous),
+            Follow::Spines {
+                source,
+                created: false,
+                selected,
+            },
+        );
         true
     }
 

@@ -1253,6 +1253,7 @@ impl Scene {
                 | Provenance::Interop { .. }
                 | Provenance::Attached { .. }
                 | Provenance::Copied { .. }
+                | Provenance::Spines { .. }
                 | Provenance::Merged { .. } => {
                     return Some(current);
                 }
@@ -1412,6 +1413,30 @@ impl Scene {
         edits: Vec<grana_object::FilamentEdit>,
     ) -> bool {
         self.objects.replan_filament(id, edits)
+    }
+
+    pub fn spined_object(
+        &mut self,
+        source: ObjectSetId,
+        suffix: &str,
+        edits: Vec<grana_object::SpineEdit>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(spines) = self.objects.spined(source, suffix, edits)? else {
+            return Ok(None);
+        };
+        self.selections.clear();
+        self.bump_selections();
+        self.sync_coloc_mask();
+        self.sync_masks();
+        Ok(Some(spines))
+    }
+
+    pub fn replan_spines_object(
+        &mut self,
+        id: ObjectSetId,
+        edits: Vec<grana_object::SpineEdit>,
+    ) -> bool {
+        self.objects.replan_spines(id, edits)
     }
 
     pub fn duplicate_object(
@@ -1584,15 +1609,22 @@ impl Scene {
                     .collect(),
             ));
         }
-        let external = matches!(metric, ObjectColor::External(_));
-        let categories = match metric {
+        let categorical = metric.categorical();
+        let categories: Option<Vec<String>> = match metric {
             ObjectColor::External(index) => set
                 .external_columns()
                 .get(index as usize)
-                .and_then(|column| column.categories()),
+                .and_then(|column| column.categories())
+                .map(<[String]>::to_vec),
+            ObjectColor::Measurement(grana_measure::Measurement::SpineType) => Some(
+                grana_object::SpineKind::ALL
+                    .into_iter()
+                    .map(|kind| kind.label().to_string())
+                    .collect(),
+            ),
             _ => None,
         };
-        let extent = if external {
+        let extent = if categorical {
             None
         } else {
             match self.objects.object_extent(set.id())? {
@@ -1608,8 +1640,8 @@ impl Scene {
             values
                 .iter()
                 .map(|value| {
-                    if external {
-                        if let Some(categories) = categories
+                    if categorical {
+                        if let Some(categories) = categories.as_deref()
                             && value.is_finite()
                             && *value >= 0.0
                         {

@@ -16,6 +16,8 @@ impl App {
         if commands.is_empty() {
             self.validate_mask();
             self.validate_pixel();
+            self.validate_filament();
+            self.validate_spine();
             return false;
         }
         let view = self.view_state();
@@ -36,6 +38,8 @@ impl App {
         }
         self.validate_mask();
         self.validate_pixel();
+        self.validate_filament();
+        self.validate_spine();
         false
     }
 

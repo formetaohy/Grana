@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_object::{FilamentEdit, ObjectIdSource, SurfaceEdit, SurfaceSet};
+use grana_object::{FilamentEdit, ObjectIdSource, SpineEdit, SurfaceEdit, SurfaceSet};
 use grana_scene::{ObjectFrame, ObjectSource};
 use grana_store::SpillStore;
 use grana_volume::Spacing;
@@ -62,6 +62,31 @@ pub fn filament_edit(
             frame,
             next.map(|set| Arc::new(ObjectFrame::Filaments(set).committed(ids))),
         ));
+    }
+    Ok(edited)
+}
+
+pub fn spine_edit(
+    source: &ObjectSource,
+    edits: &[SpineEdit],
+    voxel: Spacing,
+    ids: &ObjectIdSource,
+) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+    let mut edited = Vec::new();
+    for frame in 0..source.frames() {
+        let Some(current) = source.frame(frame)? else {
+            edited.push((frame, None));
+            continue;
+        };
+        let ObjectFrame::Filaments(filaments) = current.as_ref() else {
+            return Err(grana_i18n::Fault::SpineSourceOnly);
+        };
+        let mut next = grana_analysis::detect_spines(filaments);
+        for edit in edits.iter().filter(|edit| edit.frame() == frame) {
+            next = grana_analysis::apply_spine_edit(&next, edit, voxel)?;
+        }
+        let committed = Arc::new(ObjectFrame::Spines(next).committed(ids));
+        edited.push((frame, Some(committed)));
     }
     Ok(edited)
 }

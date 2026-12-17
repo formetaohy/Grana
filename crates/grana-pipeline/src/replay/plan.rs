@@ -419,6 +419,7 @@ pub fn edit(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Repl
         Provenance::FilamentEdited { edits, .. } => {
             Ok(Work::Edit(EditWork::filament_edited(target, edits)))
         }
+        Provenance::Spines { edits, .. } => Ok(Work::Edit(EditWork::spined(target, edits))),
         Provenance::Masked { strokes, .. } => {
             let drifts = scene.drifts().clone();
             Ok(Work::Edit(EditWork::masked(

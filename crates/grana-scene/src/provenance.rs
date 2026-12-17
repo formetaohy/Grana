@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use grana_i18n::Fault;
 use grana_measure::{Filter, FilterRule, Group, Lasso, Table};
-use grana_object::{FilamentEdit, MaskEdit, ObjectIds, SurfaceEdit, TrackSet};
+use grana_object::{FilamentEdit, MaskEdit, ObjectIds, SpineEdit, SurfaceEdit, TrackSet};
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
@@ -322,6 +322,10 @@ pub enum Provenance {
         source: ObjectSetId,
         edits: Vec<FilamentEdit>,
     },
+    Spines {
+        source: ObjectSetId,
+        edits: Vec<SpineEdit>,
+    },
     Masked {
         source: ObjectSetId,
         strokes: Vec<MaskEdit>,
@@ -347,7 +351,9 @@ impl Provenance {
             Self::Attached { .. } => grana_object::Algorithm::Attachment,
             Self::Filtered { .. } => grana_object::Algorithm::Filter,
             Self::Copied { .. } => grana_object::Algorithm::Copy,
-            Self::Edited { .. } | Self::FilamentEdited { .. } => grana_object::Algorithm::Edit,
+            Self::Edited { .. } | Self::FilamentEdited { .. } | Self::Spines { .. } => {
+                grana_object::Algorithm::Edit
+            }
             Self::Masked { .. } => grana_object::Algorithm::Mask,
             Self::Merged { .. } => grana_object::Algorithm::Merge,
             Self::Transformed { .. } => grana_object::Algorithm::Plugin,
@@ -468,6 +474,7 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => &[],
@@ -486,6 +493,7 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => &[],
@@ -505,6 +513,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => &[],
         }
@@ -522,6 +531,7 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
@@ -540,10 +550,34 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
         }
+    }
+
+    pub fn spines(&self) -> Option<(ObjectSetId, &[SpineEdit])> {
+        match self {
+            Self::Spines { source, edits } => Some((*source, edits)),
+            Self::Detection
+            | Self::Traced { .. }
+            | Self::Segmented { .. }
+            | Self::Imported { .. }
+            | Self::Interop { .. }
+            | Self::Attached { .. }
+            | Self::Filtered { .. }
+            | Self::Copied { .. }
+            | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
+            | Self::Masked { .. }
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => None,
+        }
+    }
+
+    pub fn is_spines(&self) -> bool {
+        matches!(self, Self::Spines { .. })
     }
 
     pub fn masking(&self) -> Option<(ObjectSetId, &[MaskEdit])> {
@@ -559,6 +593,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
         }
@@ -588,6 +623,7 @@ impl Provenance {
             | Self::Copied { source }
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
+            | Self::Spines { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => Some(*source),
             Self::Detection
@@ -612,6 +648,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
@@ -631,6 +668,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. } => &[],
         }
@@ -662,6 +700,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. } => self.clone(),
         })
@@ -679,6 +718,7 @@ impl Provenance {
             | Self::Copied { source }
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
+            | Self::Spines { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => *source == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().references(set)),
@@ -697,6 +737,7 @@ impl Provenance {
             Self::Filtered { source, .. }
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
+            | Self::Spines { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => *source == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().depends_on(set)),
@@ -710,6 +751,7 @@ impl Provenance {
             Self::FilamentEdited { source, .. } if removed.contains(source) => {
                 *self = Self::Detection
             }
+            Self::Spines { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Masked { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Transformed { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Merged { parts } => {
@@ -727,6 +769,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. } => {}
         }
@@ -750,6 +793,7 @@ impl Provenance {
             | Self::Copied { source }
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
+            | Self::Spines { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => sources.push(*source),
             Self::Merged { parts } => {

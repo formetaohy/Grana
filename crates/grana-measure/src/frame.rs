@@ -10,6 +10,7 @@ pub enum Kind {
     Spots,
     Surfaces,
     Filaments,
+    Spines,
     Cells,
     Points,
 }
@@ -20,6 +21,7 @@ impl Kind {
             Self::Spots => Measurement::spots(channels),
             Self::Surfaces => Measurement::surfaces(channels),
             Self::Filaments => Measurement::filaments(channels),
+            Self::Spines => Measurement::spines(channels),
             Self::Cells => Measurement::cells(channels),
             Self::Points => Measurement::points(channels),
         }

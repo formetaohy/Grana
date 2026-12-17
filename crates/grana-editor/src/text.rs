@@ -15,6 +15,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::MergeObjects => ("merge object sets", "合并对象集"),
         Action::EditObjects => ("edit surfaces", "编辑表面"),
         Action::FilamentEdit => ("edit filaments", "编辑丝状体"),
+        Action::SpineEdit => ("edit spines", "编辑棘突"),
         Action::MaskEdit => ("mask painting", "掩膜绘制"),
         Action::ClearMask => ("mask clearing", "清除掩膜"),
         Action::ClearObject => ("clear objects", "清空对象"),

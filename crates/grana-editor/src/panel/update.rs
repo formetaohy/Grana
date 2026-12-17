@@ -329,8 +329,103 @@ pub fn apply(
                     workspace.annotation_pending = None;
                     workspace.mask = None;
                     workspace.pixel = None;
+                    workspace.filament = None;
+                    workspace.spine = None;
                 }
             }
+            Message::ArmFilament(set) => {
+                let object = view.scene.and_then(|scene| {
+                    scene.selection().and_then(|selection| {
+                        (selection.set == set)
+                            .then_some(selection.item)
+                            .and_then(|item| match item {
+                                grana_scene::Item::Object(id) => scene
+                                    .objects
+                                    .get(set)
+                                    .and_then(|object| object.frame_handle(scene.time()))
+                                    .and_then(|frame| frame.index_of(id)),
+                                grana_scene::Item::Track(_) => None,
+                            })
+                    })
+                });
+                workspace.filament = Some(crate::state::FilamentEditor::new(set, object));
+                workspace.spine = None;
+                workspace.mask = None;
+                workspace.pixel = None;
+                workspace.seed = None;
+                workspace.annotation_tool = None;
+                workspace.annotation_pending = None;
+            }
+            Message::DisarmFilament => {
+                workspace.filament = None;
+                workspace.filament_branch = None;
+            }
+            Message::SetFilamentTool(index) => {
+                if let Some(editor) = workspace.filament.as_mut()
+                    && let Some(tool) = crate::state::FilamentTool::ALL.get(index).copied()
+                    && editor.tool != tool
+                {
+                    editor.tool = tool;
+                    editor.cancel_pending();
+                }
+            }
+            Message::SelectFilamentBranch {
+                set,
+                object,
+                branch,
+            } => {
+                let index = view.scene.and_then(|scene| {
+                    scene
+                        .objects
+                        .get(set)
+                        .and_then(|held| held.frame_handle(scene.time()))
+                        .and_then(|frame| frame.index_of(object))
+                });
+                match workspace.filament.as_mut() {
+                    Some(editor) if editor.set == set => {
+                        editor.object = index;
+                        editor.cancel_pending();
+                        editor.hover = None;
+                    }
+                    _ => {
+                        workspace.filament = Some(crate::state::FilamentEditor::new(set, index));
+                        workspace.mask = None;
+                        workspace.pixel = None;
+                        workspace.seed = None;
+                        workspace.annotation_tool = None;
+                        workspace.annotation_pending = None;
+                    }
+                }
+                workspace.filament_branch = Some((set, object, branch));
+                if view.scene.is_some_and(|scene| {
+                    scene.selection()
+                        != Some(grana_scene::Selection {
+                            set,
+                            item: grana_scene::Item::Object(object),
+                        })
+                }) {
+                    commands.push(Command::Select(Some(grana_scene::Selection {
+                        set,
+                        item: grana_scene::Item::Object(object),
+                    })));
+                }
+            }
+            Message::CancelFilamentPending => {
+                if let Some(editor) = workspace.filament.as_mut() {
+                    editor.cancel_pending();
+                }
+            }
+            Message::ArmSpine(set) => {
+                workspace.spine = Some(crate::state::SpineEditor::new(set));
+                workspace.filament = None;
+                workspace.filament_branch = None;
+                workspace.mask = None;
+                workspace.pixel = None;
+                workspace.seed = None;
+                workspace.annotation_tool = None;
+                workspace.annotation_pending = None;
+            }
+            Message::DisarmSpine => workspace.spine = None,
             Message::ArmMask(set) => {
                 let radius = view.scene.map_or(1.0, |scene| {
                     (3.0 * scene.dataset.voxel_size().min_element()).max(0.1)
@@ -345,6 +440,8 @@ pub fn apply(
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
+                workspace.filament = None;
+                workspace.spine = None;
             }
             Message::DisarmMask => workspace.mask = None,
             Message::SetMaskTool(index) => {
@@ -377,6 +474,8 @@ pub fn apply(
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
+                workspace.filament = None;
+                workspace.spine = None;
             }
             Message::DisarmPixel => workspace.pixel = None,
             Message::SetPixelClass(index) => {
@@ -399,6 +498,8 @@ pub fn apply(
                         workspace.seed = None;
                         workspace.mask = None;
                         workspace.pixel = None;
+                        workspace.filament = None;
+                        workspace.spine = None;
                     }
                 }
             }

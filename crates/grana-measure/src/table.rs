@@ -5,8 +5,8 @@ use std::sync::Arc;
 use grana_sync::RwLock;
 
 use grana_object::{
-    CellSet, FilamentSet, IntensityTable, ObjectId, ObjectIds, SpotSet, SurfaceSet, TrackId,
-    TrackSet,
+    CellSet, FilamentSet, IntensityTable, ObjectId, ObjectIds, SpineSet, SpotSet, SurfaceSet,
+    TrackId, TrackSet,
 };
 
 use crate::child::Child;
@@ -311,6 +311,7 @@ pub enum Objects<'a> {
     Surfaces(&'a SurfaceSet),
     Cells(&'a CellSet),
     Filaments(&'a FilamentSet),
+    Spines(&'a SpineSet),
     Points(&'a Points),
 }
 
@@ -321,6 +322,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.object_count(),
             Self::Cells(set) => set.object_count(),
             Self::Filaments(set) => set.object_count(),
+            Self::Spines(set) => set.object_count(),
             Self::Points(points) => points.len(),
         }
     }
@@ -332,14 +334,22 @@ impl<'a> Objects<'a> {
     pub fn spots(self) -> Option<&'a SpotSet> {
         match self {
             Self::Spots(set) => Some(set),
-            Self::Surfaces(_) | Self::Cells(_) | Self::Filaments(_) | Self::Points(_) => None,
+            Self::Surfaces(_)
+            | Self::Cells(_)
+            | Self::Filaments(_)
+            | Self::Spines(_)
+            | Self::Points(_) => None,
         }
     }
 
     pub fn molecule(self, object: usize) -> Option<u32> {
         match self {
             Self::Spots(set) => set.spots()[object].group(),
-            Self::Surfaces(_) | Self::Cells(_) | Self::Filaments(_) | Self::Points(_) => None,
+            Self::Surfaces(_)
+            | Self::Cells(_)
+            | Self::Filaments(_)
+            | Self::Spines(_)
+            | Self::Points(_) => None,
         }
     }
 
@@ -349,6 +359,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.id(object),
             Self::Cells(set) => set.id(object),
             Self::Filaments(set) => set.id(object),
+            Self::Spines(set) => set.id(object),
             Self::Points(points) => points.ids().get(object),
         }
         .expect("every object of a frame carries its id")
@@ -360,6 +371,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.ids(),
             Self::Cells(set) => set.ids(),
             Self::Filaments(set) => set.ids(),
+            Self::Spines(set) => set.ids(),
             Self::Points(points) => points.ids(),
         }
     }
@@ -370,6 +382,7 @@ impl<'a> Objects<'a> {
             Self::Surfaces(set) => set.intensities(),
             Self::Cells(set) => set.intensities(),
             Self::Filaments(set) => set.intensities(),
+            Self::Spines(set) => set.intensities(),
             Self::Points(points) => points.intensities(),
         }
     }

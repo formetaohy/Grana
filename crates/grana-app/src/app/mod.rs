@@ -440,6 +440,7 @@ impl App {
         if self.apply(frame.commands) {
             return;
         }
+        self.sync_filament_selection();
         self.perform_window(frame.window);
         self.session.apply_measure();
         self.sync_title();

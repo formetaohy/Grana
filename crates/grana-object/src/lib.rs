@@ -16,6 +16,7 @@ mod polygon;
 mod relation;
 mod shape;
 mod skeleton;
+mod spine;
 mod spot;
 mod spot_page;
 mod surface;
@@ -28,8 +29,8 @@ pub use anchor::{ObjectAnchor, assign, match_anchor};
 pub use cell::CellSet;
 pub use dynamics::Dynamics;
 pub use filament::{
-    FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology, Skeleton,
-    SkeletonMeasures,
+    FilamentBranches, FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics,
+    FilamentTopology, Skeleton, SkeletonBranch, SkeletonMeasures,
 };
 pub use identity::{ObjectId, ObjectIdSource, ObjectIds, TrackId, TrackIdSource, TrackIds};
 pub use intensity::{IntensityTable, SampleAccumulator, SampleShape, SampleStatistics};
@@ -39,13 +40,14 @@ pub use localization::{ClusterSpec, LocalizationFilter, LocalizationSpec};
 pub use mask::{Mask, Roi, rasterize};
 pub use mask_edit::{MaskEdit, MaskMode, MaskTool};
 pub use params::{
-    CellParams, FilamentParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams, Threshold,
-    TrackEvents, TrackParams,
+    CellParams, FilamentParams, SpineParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams,
+    Threshold, TrackEvents, TrackParams,
 };
 pub use polygon::Polygon;
 pub use relation::{RelationFrame, RelationPair, RelationReading};
 pub use shape::Shape;
 pub use skeleton::{Branching, Sholl, Spine, SpineAnalysis, SpineKind};
+pub use spine::{SpineEdit, SpineEditKind, SpineSet, SpineStatistics, spine_bounds, spine_mesh};
 pub use spot::{RADIUS_PER_SIGMA, Spot, SpotSet};
 pub use spot_page::SpotPage;
 pub use surface::{

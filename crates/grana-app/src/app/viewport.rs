@@ -1,7 +1,11 @@
 use glam::{Vec2, Vec3};
-use grana_editor::{AnnotationTool, GrabDrag, MaskBrush, PaintDrag, ToolDrag};
+use grana_editor::{
+    AnnotationTool, FilamentEditor, FilamentHover, FilamentTool, GrabDrag, MaskBrush, PaintDrag,
+    ToolDrag,
+};
 use grana_engine::Picked;
-use grana_scene::{AnnotationId, ObjectFrame, ObjectSetId};
+use grana_object::{FilamentEdit, ObjectId, SpineEdit};
+use grana_scene::{AnnotationId, Item, ObjectFrame, ObjectSetId, Selection};
 use grana_session::{Command, MaskMode, MaskTool, ObjectAnchor, Session};
 use grana_ui::Button as UiButton;
 use winit::window::CursorIcon;
@@ -41,7 +45,11 @@ impl App {
                 return;
             };
             let tool = workspace.annotation_tool.filter(|_| {
-                workspace.seed.is_none() && workspace.mask.is_none() && workspace.pixel.is_none()
+                workspace.seed.is_none()
+                    && workspace.mask.is_none()
+                    && workspace.pixel.is_none()
+                    && workspace.filament.is_none()
+                    && workspace.spine.is_none()
             });
             let paint = workspace.mask.is_some() || workspace.pixel.is_some();
             let blocked = surface.ui.pointer_over_chrome()
@@ -64,6 +72,8 @@ impl App {
                         || workspace.seed.is_some()
                         || workspace.mask.is_some()
                         || workspace.pixel.is_some()
+                        || workspace.filament.is_some()
+                        || workspace.spine.is_some()
                         || !panes.gallery()
                         || pane.camera().slice().is_none()
                     {
@@ -80,6 +90,9 @@ impl App {
                 })
                 .collect();
             let mut interactions = Vec::new();
+            let pointer = surface.ui.input().position();
+            let mut next_filament_hover = None;
+            let mut next_spine_target = None;
             for (index, pane) in panes.iter_active_mut() {
                 if !pane.stage().laid_out() {
                     continue;
@@ -87,7 +100,9 @@ impl App {
                 let hovered = (!blocked
                     && tool.is_none()
                     && workspace.seed.is_none()
-                    && workspace.pixel.is_none())
+                    && workspace.pixel.is_none()
+                    && workspace.filament.is_none()
+                    && workspace.spine.is_none())
                 .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
                 .flatten();
                 let grabbed = hovered.is_some() && pressed;
@@ -115,12 +130,53 @@ impl App {
                     grana_editor::slice_step(scene, camera, steps);
                     surface.window.request_redraw();
                 }
+                if stage.contains(pointer) {
+                    if let Some(editor) = workspace.filament {
+                        next_filament_hover = Some(if blocked {
+                            None
+                        } else {
+                            session.scene().and_then(|scene| {
+                                filament_hover(scene, editor, camera, stage.viewport(), pointer)
+                            })
+                        });
+                    }
+                    if let Some(spine) = workspace.spine {
+                        next_spine_target = Some(if blocked {
+                            None
+                        } else {
+                            session.scene().and_then(|scene| {
+                                let (base, _) = spine.base?;
+                                grana_figure::plane_point(
+                                    scene,
+                                    camera,
+                                    stage.viewport(),
+                                    pointer,
+                                    base,
+                                )
+                            })
+                        });
+                    }
+                }
                 interactions.push(PaneInteraction {
                     pane: index,
                     interaction,
                     hovered,
                     crosshair,
                 });
+            }
+            if let Some(editor) = workspace.filament.as_mut() {
+                let hover = next_filament_hover.flatten();
+                if editor.hover != hover {
+                    editor.hover = hover;
+                    surface.window.request_redraw();
+                }
+            }
+            if let Some(spine) = workspace.spine.as_mut() {
+                let target = next_spine_target.flatten();
+                if spine.target != target {
+                    spine.target = target;
+                    surface.window.request_redraw();
+                }
             }
             let mut cursor = interactions
                 .iter()
@@ -136,7 +192,12 @@ impl App {
                     })
                     .map(|_| CursorIcon::Move);
             }
-            let cursor = match (paint, workspace.seed.is_some(), tool.is_some(), cursor) {
+            let cursor = match (
+                paint,
+                workspace.seed.is_some(),
+                tool.is_some() || workspace.filament.is_some() || workspace.spine.is_some(),
+                cursor,
+            ) {
                 (true, _, _, _) | (_, true, _, _) | (_, _, true, _) => CursorIcon::Crosshair,
                 (_, _, _, Some(icon)) => icon,
                 _ => interface_cursor(surface.ui.cursor()),
@@ -198,11 +259,18 @@ impl App {
                 }
             }
             if let Some(point) = interaction.pick {
-                match self.workspace.seed {
-                    Some(set) => self.place_seed(pane, set, point, interaction.modifiers.alt),
-                    None => {
-                        let toggle = interaction.modifiers.shift || interaction.modifiers.control;
-                        self.pick(pane, point, toggle);
+                if self.workspace.spine.is_some() {
+                    self.spine_click(pane, point);
+                } else if self.workspace.filament.is_some() {
+                    self.filament_click(pane, point);
+                } else {
+                    match self.workspace.seed {
+                        Some(set) => self.place_seed(pane, set, point, interaction.modifiers.alt),
+                        None => {
+                            let toggle =
+                                interaction.modifiers.shift || interaction.modifiers.control;
+                            self.pick(pane, point, toggle);
+                        }
                     }
                 }
                 self.request_redraw();
@@ -752,6 +820,398 @@ impl App {
             return;
         }
     }
+}
+
+enum SpineClick {
+    Base([f32; 3], f32),
+    Add(Command),
+}
+
+impl App {
+    pub(super) fn spine_click(&mut self, pane: usize, point: Vec2) {
+        let Some(editor) = self.workspace.spine else {
+            return;
+        };
+        let outcome = {
+            let Some(scene) = self.session.scene() else {
+                return;
+            };
+            let pane_state = self.panes.pane(pane);
+            let rect = pane_state.stage().viewport();
+            let camera = pane_state.camera();
+            let time = scene.time();
+            let voxel = scene.dataset.voxel_size().min_element();
+            if let Some((base, radius)) = editor.base {
+                let Some(target) = grana_figure::plane_point(scene, camera, rect, point, base)
+                else {
+                    return;
+                };
+                if Vec3::from(target).distance(Vec3::from(base)) <= 1.0e-6 {
+                    return;
+                }
+                let neck = (2.0 * radius).max(0.5 * voxel);
+                let head = 2.0 * neck;
+                SpineClick::Add(Command::EditSpine {
+                    set: editor.set,
+                    edit: SpineEdit::add(time, base, target, neck, head),
+                })
+            } else {
+                let source = scene
+                    .objects
+                    .get(editor.set)
+                    .and_then(|set| set.provenance().spines())
+                    .map(|(source, _)| source);
+                let Some(source) = source else {
+                    return;
+                };
+                let Some(hit) =
+                    grana_figure::pick_filament(scene, source, camera, rect, point, 16.0)
+                else {
+                    return;
+                };
+                SpineClick::Base(hit.point(), hit.radius().max(voxel))
+            }
+        };
+        match outcome {
+            SpineClick::Base(base, radius) => {
+                if let Some(editor) = self.workspace.spine.as_mut() {
+                    editor.base = Some((base, radius));
+                    editor.target = None;
+                }
+            }
+            SpineClick::Add(command) => {
+                if let Some(editor) = self.workspace.spine.as_mut() {
+                    editor.base = None;
+                    editor.target = None;
+                }
+                self.apply(vec![command]);
+            }
+        }
+    }
+
+    pub(super) fn validate_spine(&mut self) {
+        let Some(editor) = self.workspace.spine else {
+            return;
+        };
+        let held = self.session.scene().is_some_and(|scene| {
+            scene
+                .objects
+                .get(editor.set)
+                .is_some_and(|set| set.kind() == grana_scene::ObjectKind::Spines)
+        });
+        if !held {
+            self.workspace.spine = None;
+        }
+    }
+}
+
+enum FilamentClick {
+    Select {
+        object: usize,
+        id: ObjectId,
+        branch: usize,
+    },
+    Pending {
+        object: usize,
+        id: ObjectId,
+        branch: usize,
+        base: [f32; 3],
+        radius: f32,
+    },
+    Edit {
+        object: usize,
+        command: Command,
+    },
+}
+
+impl App {
+    pub(super) fn filament_click(&mut self, pane: usize, point: Vec2) {
+        let Some(editor) = self.workspace.filament else {
+            return;
+        };
+        let outcome = {
+            let Some(scene) = self.session.scene() else {
+                return;
+            };
+            let pane_state = self.panes.pane(pane);
+            let rect = pane_state.stage().viewport();
+            let camera = pane_state.camera();
+            let time = scene.time();
+            let active = filament_active(scene, editor);
+            let hit = grana_figure::pick_filament(scene, editor.set, camera, rect, point, 16.0);
+            if let Some((base, radius)) = editor.pending {
+                let index = active.or(hit.map(|hit| hit.object()));
+                let Some(index) = index else {
+                    return;
+                };
+                let center = filament_centroid(scene, editor.set, index).unwrap_or(base);
+                let Some(target) = grana_figure::plane_point(scene, camera, rect, point, center)
+                else {
+                    return;
+                };
+                let Some(anchor) = filament_anchor(scene, editor.set, index, time) else {
+                    return;
+                };
+                let edit = match editor.tool {
+                    FilamentTool::Extend => FilamentEdit::extend(time, anchor, base, target),
+                    FilamentTool::AddBranch => {
+                        FilamentEdit::add_branch(time, anchor, base, target, radius)
+                    }
+                    _ => return,
+                };
+                FilamentClick::Edit {
+                    object: index,
+                    command: Command::EditFilament {
+                        set: editor.set,
+                        edit,
+                    },
+                }
+            } else {
+                let Some(hit) = hit else {
+                    return;
+                };
+                if Some(hit.object()) != active {
+                    FilamentClick::Select {
+                        object: hit.object(),
+                        id: hit.id(),
+                        branch: hit.branch(),
+                    }
+                } else {
+                    match editor.tool {
+                        FilamentTool::Extend | FilamentTool::AddBranch => FilamentClick::Pending {
+                            object: hit.object(),
+                            id: hit.id(),
+                            branch: hit.branch(),
+                            base: hit.point(),
+                            radius: hit.radius(),
+                        },
+                        FilamentTool::TrimRoot
+                        | FilamentTool::TrimBranch
+                        | FilamentTool::RemoveBranch => {
+                            let Some(anchor) =
+                                filament_anchor(scene, editor.set, hit.object(), time)
+                            else {
+                                return;
+                            };
+                            let kind = editor.tool;
+                            let edit = match kind {
+                                FilamentTool::TrimRoot => {
+                                    FilamentEdit::trim_root(time, anchor, hit.point())
+                                }
+                                FilamentTool::TrimBranch => {
+                                    FilamentEdit::trim_branch(time, anchor, hit.point())
+                                }
+                                FilamentTool::RemoveBranch => {
+                                    FilamentEdit::remove_branch(time, anchor, hit.point())
+                                }
+                                _ => unreachable!("a branch edit trims or removes a branch"),
+                            };
+                            FilamentClick::Edit {
+                                object: hit.object(),
+                                command: Command::EditFilament {
+                                    set: editor.set,
+                                    edit,
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        match outcome {
+            FilamentClick::Select { object, id, branch } => {
+                let set = editor.set;
+                if let Some(editor) = self.workspace.filament.as_mut() {
+                    editor.object = Some(object);
+                    editor.pending = None;
+                    editor.hover = None;
+                }
+                self.workspace.filament_branch = Some((set, id, branch));
+                self.apply(vec![Command::Select(Some(Selection {
+                    set,
+                    item: Item::Object(id),
+                }))]);
+            }
+            FilamentClick::Pending {
+                object,
+                id,
+                branch,
+                base,
+                radius,
+            } => {
+                let set = editor.set;
+                if let Some(editor) = self.workspace.filament.as_mut() {
+                    editor.object = Some(object);
+                    editor.pending = Some((base, radius));
+                    editor.hover = None;
+                }
+                self.workspace.filament_branch = Some((set, id, branch));
+                self.apply(vec![Command::Select(Some(Selection {
+                    set,
+                    item: Item::Object(id),
+                }))]);
+            }
+            FilamentClick::Edit { object, command } => {
+                if let Some(editor) = self.workspace.filament.as_mut() {
+                    editor.object = Some(object);
+                    editor.pending = None;
+                    editor.hover = None;
+                }
+                self.workspace.filament_branch = None;
+                self.apply(vec![command]);
+                self.retarget_filament();
+            }
+        }
+    }
+
+    pub(super) fn retarget_filament(&mut self) {
+        let Some(editor) = self.workspace.filament else {
+            return;
+        };
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let next = scene
+            .objects
+            .iter()
+            .find(|set| {
+                set.provenance()
+                    .filament_editing()
+                    .is_some_and(|(source, _)| source == editor.set)
+            })
+            .map(|set| set.id());
+        if let Some(next) = next
+            && let Some(editor) = self.workspace.filament.as_mut()
+        {
+            editor.set = next;
+        }
+    }
+
+    pub(super) fn sync_filament_selection(&mut self) {
+        let Some(editor) = self.workspace.filament else {
+            return;
+        };
+        let Some(index) = editor.object else {
+            return;
+        };
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        if scene.selection().is_some() {
+            return;
+        }
+        let Some(set) = scene.objects.get(editor.set) else {
+            return;
+        };
+        let Some(frame) = set.frame_handle(scene.time()) else {
+            return;
+        };
+        let Some(id) = frame.id_of(index) else {
+            return;
+        };
+        self.apply(vec![Command::Select(Some(Selection {
+            set: editor.set,
+            item: Item::Object(id),
+        }))]);
+    }
+
+    pub(super) fn validate_filament(&mut self) {
+        let Some(editor) = self.workspace.filament else {
+            return;
+        };
+        let held = self
+            .session
+            .scene()
+            .is_some_and(|scene| scene.objects.get(editor.set).is_some());
+        if !held {
+            self.workspace.filament = None;
+            self.workspace.filament_branch = None;
+        }
+    }
+}
+
+fn filament_active(scene: &grana_scene::Scene, editor: FilamentEditor) -> Option<usize> {
+    let set = scene.objects.get(editor.set)?;
+    let frame = set.frame_handle(scene.time())?;
+    let frame = frame.resident_frame()?;
+    let ObjectFrame::Filaments(filaments) = frame else {
+        return None;
+    };
+    if let Some(selection) = scene.selection()
+        && selection.set == editor.set
+        && let Item::Object(id) = selection.item
+        && let Some(index) = filaments.index_of(id)
+    {
+        return Some(index);
+    }
+    editor
+        .object
+        .filter(|index| *index < filaments.object_count())
+}
+
+fn filament_hover(
+    scene: &grana_scene::Scene,
+    editor: FilamentEditor,
+    camera: &grana_display::Camera,
+    rect: grana_ui::Rect,
+    pointer: Vec2,
+) -> Option<FilamentHover> {
+    let active = filament_active(scene, editor);
+    let hit = grana_figure::pick_filament(scene, editor.set, camera, rect, pointer, 16.0);
+    let mut hover = FilamentHover::default();
+    if let Some(hit) = hit
+        && (active.is_none() || active == Some(hit.object()))
+    {
+        hover.object = Some(hit.object());
+        hover.branch = Some(hit.branch());
+        hover.point = Some(hit.point());
+        hover.radius = Some(hit.radius());
+    }
+    if let Some((base, _)) = editor.pending {
+        let center = active
+            .or(hover.object)
+            .and_then(|index| filament_centroid(scene, editor.set, index))
+            .or(hover.point)
+            .unwrap_or(base);
+        hover.target = grana_figure::plane_point(scene, camera, rect, pointer, center);
+    }
+    (hover.branch.is_some() || hover.target.is_some()).then_some(hover)
+}
+
+fn filament_centroid(
+    scene: &grana_scene::Scene,
+    set: ObjectSetId,
+    index: usize,
+) -> Option<[f32; 3]> {
+    let object = scene.objects.get(set)?;
+    let frame = object.frame_handle(scene.time())?;
+    let frame = frame.resident_frame()?;
+    let ObjectFrame::Filaments(filaments) = frame else {
+        return None;
+    };
+    filaments
+        .objects()
+        .get(index)
+        .map(|statistics| statistics.centroid())
+}
+
+fn filament_anchor(
+    scene: &grana_scene::Scene,
+    set: ObjectSetId,
+    index: usize,
+    time: u32,
+) -> Option<ObjectAnchor> {
+    let object = scene.objects.get(set)?;
+    let frame = object.frame_handle(time)?;
+    let frame = frame.resident_frame()?;
+    let ObjectFrame::Filaments(filaments) = frame else {
+        return None;
+    };
+    let statistics = filaments.objects().get(index)?;
+    Some(ObjectAnchor::new(
+        statistics.centroid(),
+        statistics.bounds(),
+    ))
 }
 
 fn annotation_hit(

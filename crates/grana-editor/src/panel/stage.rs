@@ -70,6 +70,8 @@ pub(super) fn view<'a>(
     elements.extend(viewer_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
     elements.extend(pixel_bar(ctx, state, layout));
+    elements.extend(filament_bar(ctx, state, layout));
+    elements.extend(spine_bar(ctx, state, layout));
     elements
 }
 
@@ -389,6 +391,129 @@ fn pixel_bar<'a>(
     let rect = Rect::from_min_size(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
         Vec2::new(width, height),
+    );
+    let surface = ctx
+        .theme()
+        .surface(Role::Menu, State::Rest)
+        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
+    vec![
+        grana_ui::column()
+            .padding(Edges::all(12.0))
+            .gap(8.0)
+            .background(surface)
+            .children(rows)
+            .at(rect)
+            .layer(Layer::Popup),
+    ]
+}
+
+fn active_filament_index(
+    state: &View<'_>,
+    editor: crate::state::FilamentEditor,
+    filaments: &grana_object::FilamentSet,
+) -> Option<usize> {
+    if let Some(selection) = state.scene.selection()
+        && selection.set == editor.set
+        && let grana_scene::Item::Object(id) = selection.item
+        && let Some(index) = filaments.index_of(id)
+    {
+        return Some(index);
+    }
+    editor
+        .object
+        .filter(|index| *index < filaments.object_count())
+}
+
+fn filament_bar<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    layout: &Layout,
+) -> Vec<Element<'a, Message>> {
+    let Some(editor) = state.workspace.filament else {
+        return Vec::new();
+    };
+    let Some(set) = state.scene.objects.get(editor.set) else {
+        return Vec::new();
+    };
+    let language = ctx.language();
+    let names = crate::state::FilamentTool::ALL.map(|tool| tool.name(language));
+    let tools = crate::view::segmented_fill(
+        ctx,
+        "filament.tool",
+        &names,
+        editor.tool.index(),
+        Message::SetFilamentTool,
+    );
+    let title = crate::view::card_title(
+        ctx,
+        Icon::Pencil,
+        grana_i18n::object::edit_filaments(language),
+        Some(set.name()),
+    );
+    let done = crate::view::button_with(
+        ctx,
+        grana_i18n::common::done(language),
+        Role::Filled,
+        Length::Fill,
+    )
+    .named("filament.done")
+    .press(Message::DisarmFilament);
+    let rows = vec![title, tools, done];
+    let width: f32 = 320.0;
+    let height = 128.0;
+    let safe = layout.safe.shrink(STAGE_INSET);
+    let rect = Rect::from_min_size(
+        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
+        Vec2::new(width.min(safe.width()), height),
+    );
+    let surface = ctx
+        .theme()
+        .surface(Role::Menu, State::Rest)
+        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
+    vec![
+        grana_ui::column()
+            .padding(Edges::all(12.0))
+            .gap(8.0)
+            .background(surface)
+            .children(rows)
+            .at(rect)
+            .layer(Layer::Popup),
+    ]
+}
+
+fn spine_bar<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    layout: &Layout,
+) -> Vec<Element<'a, Message>> {
+    let Some(editor) = state.workspace.spine else {
+        return Vec::new();
+    };
+    let Some(set) = state.scene.objects.get(editor.set) else {
+        return Vec::new();
+    };
+    let language = ctx.language();
+    let title = crate::view::card_title(
+        ctx,
+        Icon::Sparkles,
+        grana_i18n::object::add_spine(language),
+        Some(set.name()),
+    );
+    let done = crate::view::button_with(
+        ctx,
+        grana_i18n::common::done(language),
+        Role::Filled,
+        Length::Fill,
+    )
+    .named("spine.done")
+    .press(Message::DisarmSpine);
+    let rows = vec![title, done];
+    let width: f32 = 280.0;
+    let height = 96.0;
+    let safe = layout.safe.shrink(STAGE_INSET);
+    let rect = Rect::from_min_size(
+        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
+        Vec2::new(width.min(safe.width()), height),
     );
     let surface = ctx
         .theme()
@@ -1068,6 +1193,7 @@ fn viewport<'a>(
     safe: Rect,
     labels: &'a [Label],
     annotations: &'a [grana_figure::AnnotationItem],
+    filament: Option<&'a grana_figure::FilamentOverlay<'a>>,
 ) -> Viewport<'a> {
     let preview = state.workspace.preview.and_then(|(set, observation)| {
         crate::fitting::observation_position(state.scene, set, observation, state.scene.time())
@@ -1085,6 +1211,7 @@ fn viewport<'a>(
         annotations,
         pending: state.workspace.annotation_pending,
         preview,
+        filament,
         fault: state.workspace.overlay.fault(),
         space: state.scene.space(),
     }
@@ -1100,6 +1227,7 @@ struct OverlayKey {
     world: [u32; 3],
     pending: [u32; 4],
     preview: u64,
+    filament: u64,
     language: grana_i18n::Language,
     pane: usize,
 }
@@ -1128,10 +1256,52 @@ impl OverlayKey {
                 [at[0].to_bits(), at[1].to_bits(), at[2].to_bits(), 1]
             }),
             preview: preview_stamp(state),
+            filament: filament_stamp(state),
             language: state.workspace.language,
             pane,
         }
     }
+}
+
+fn filament_stamp(state: &View<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(editor) = state.workspace.filament {
+        editor.set.raw().hash(&mut hasher);
+        editor.tool.index().hash(&mut hasher);
+        editor.object.hash(&mut hasher);
+        editor
+            .pending
+            .map(|(at, radius)| (at.map(f32::to_bits), radius.to_bits()))
+            .hash(&mut hasher);
+        if let Some(hover) = editor.hover {
+            hover.object.hash(&mut hasher);
+            hover.branch.hash(&mut hasher);
+            hover.point.map(|at| at.map(f32::to_bits)).hash(&mut hasher);
+            hover.radius.map(f32::to_bits).hash(&mut hasher);
+            hover
+                .target
+                .map(|at| at.map(f32::to_bits))
+                .hash(&mut hasher);
+        }
+    }
+    if let Some((set, object, branch)) = state.workspace.filament_branch {
+        set.raw().hash(&mut hasher);
+        object.hash(&mut hasher);
+        branch.hash(&mut hasher);
+    }
+    if let Some(spine) = state.workspace.spine {
+        spine.set.raw().hash(&mut hasher);
+        spine
+            .base
+            .map(|(base, radius)| (base.map(f32::to_bits), radius.to_bits()))
+            .hash(&mut hasher);
+        spine
+            .target
+            .map(|target| target.map(f32::to_bits))
+            .hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 fn preview_stamp(state: &View<'_>) -> u64 {
@@ -1173,7 +1343,66 @@ fn overlay_view<'a>(
                 state.workspace.overlay.labels()
             };
             let annotations = overlay::annotations(state.scene, state.scene.time());
-            let viewport = viewport(state, camera, rect, safe, labels, &annotations);
+            let filament_handle = state.workspace.filament.and_then(|editor| {
+                let set = state.scene.objects.get(editor.set)?;
+                let frame = set.frame_handle(state.scene.time())?;
+                Some((editor, frame))
+            });
+            let filament_branches = filament_handle.as_ref().and_then(|(editor, frame)| {
+                let frame = frame.resident_frame()?;
+                let grana_scene::ObjectFrame::Filaments(filaments) = frame else {
+                    return None;
+                };
+                let index = active_filament_index(state, *editor, filaments)?;
+                let object_id = filaments.id(index)?;
+                let branches = filaments.skeletons().get(index)?.branches()?;
+                Some((*editor, object_id, index, branches))
+            });
+            let filament =
+                filament_branches
+                    .as_ref()
+                    .map(|(editor, object_id, index, branches)| {
+                        let selected = state
+                            .workspace
+                            .filament_branch
+                            .filter(|(set, object, _)| *set == editor.set && *object == *object_id)
+                            .map(|(_, _, branch)| branch);
+                        let hover = editor.hover.filter(|hover| hover.object == Some(*index));
+                        grana_figure::FilamentOverlay {
+                            branches: branches.branches(),
+                            selected,
+                            hover: hover.and_then(|hover| hover.branch),
+                            marker: hover.and_then(|hover| hover.point),
+                            preview: editor
+                                .pending
+                                .map(|(base, _)| base)
+                                .zip(editor.hover.and_then(|hover| hover.target)),
+                        }
+                    });
+            let empty_branches: [grana_object::SkeletonBranch; 0] = [];
+            let spine = if filament.is_some() {
+                None
+            } else {
+                state.workspace.spine.and_then(|editor| {
+                    let (base, _) = editor.base?;
+                    Some(grana_figure::FilamentOverlay {
+                        branches: &empty_branches,
+                        selected: None,
+                        hover: None,
+                        marker: Some(base),
+                        preview: editor.target.map(|target| (base, target)),
+                    })
+                })
+            };
+            let viewport = viewport(
+                state,
+                camera,
+                rect,
+                safe,
+                labels,
+                &annotations,
+                filament.as_ref().or(spine.as_ref()),
+            );
             overlay::paint(painter, &viewport);
         })
         .key(Key::index("stage.overlay", pane))
@@ -1204,6 +1433,7 @@ fn region_handles<'a>(
         pane_safe(state, layout, rect),
         &labels,
         &annotations,
+        None,
     );
     overlay::handles(&viewport)
         .into_iter()

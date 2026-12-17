@@ -4,8 +4,8 @@ use grana_geometry::{Bounds, PackedMesh};
 use grana_measure::{Dimension, Measurement, Objects};
 use grana_object::{
     CellParams, CellSet, FilamentParams, FilamentSet, IntensityTable, ObjectAnchor, ObjectId,
-    ObjectIdSource, ObjectIds, Shape, Spot, SpotParams, SpotSet, SurfaceFilter, SurfaceParams,
-    SurfaceSet, Threshold, TrackDetection, TrackEvents, TrackParams,
+    ObjectIdSource, ObjectIds, Shape, SpineParams, SpineSet, Spot, SpotParams, SpotSet,
+    SurfaceFilter, SurfaceParams, SurfaceSet, Threshold, TrackDetection, TrackEvents, TrackParams,
 };
 use grana_volume::{Reach, Spacing, Stretch};
 
@@ -39,6 +39,7 @@ pub enum ObjectKind {
     Surfaces,
     Filaments,
     Cells,
+    Spines,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,6 +220,8 @@ const FILAMENT_FIELDS: [ParamField; FilamentParams::FIELD_COUNT] = [
     },
 ];
 
+const SPINE_FIELDS: [ParamField; SpineParams::FIELD_COUNT] = [];
+
 const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
     ParamField {
         label: "reach",
@@ -255,7 +258,7 @@ const CELL_FIELDS: [ParamField; CellParams::FIELD_COUNT] = [
 ];
 
 impl ObjectKind {
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 5;
 
     pub fn name(self) -> &'static str {
         match self {
@@ -263,6 +266,7 @@ impl ObjectKind {
             Self::Surfaces => "Surfaces",
             Self::Filaments => "Filaments",
             Self::Cells => "Cells",
+            Self::Spines => "Spines",
         }
     }
 
@@ -272,6 +276,7 @@ impl ObjectKind {
             Self::Surfaces => "object",
             Self::Filaments => "filament",
             Self::Cells => "cell",
+            Self::Spines => "spine",
         }
     }
 
@@ -281,6 +286,7 @@ impl ObjectKind {
             Self::Surfaces => "objects",
             Self::Filaments => "filaments",
             Self::Cells => "cells",
+            Self::Spines => "spines",
         }
     }
 
@@ -290,6 +296,7 @@ impl ObjectKind {
             Self::Surfaces => "extracts connected surfaces of",
             Self::Filaments => "traces centerlines through",
             Self::Cells => "grows cell bodies around the nuclei in",
+            Self::Spines => "detects spines along",
         }
     }
 
@@ -299,11 +306,12 @@ impl ObjectKind {
             Self::Surfaces => 1,
             Self::Filaments => 2,
             Self::Cells => 3,
+            Self::Spines => 4,
         }
     }
 
     pub fn trackable(self) -> bool {
-        true
+        !matches!(self, Self::Spines)
     }
 
     pub fn measurements(self, channels: usize) -> Vec<Measurement> {
@@ -312,6 +320,7 @@ impl ObjectKind {
             Self::Surfaces => Measurement::surfaces(channels),
             Self::Filaments => Measurement::filaments(channels),
             Self::Cells => Measurement::cells(channels),
+            Self::Spines => Measurement::spines(channels),
         }
     }
 
@@ -321,6 +330,7 @@ impl ObjectKind {
             Self::Surfaces => &SURFACE_FIELDS,
             Self::Filaments => &FILAMENT_FIELDS,
             Self::Cells => &CELL_FIELDS,
+            Self::Spines => &SPINE_FIELDS,
         }
     }
 
@@ -352,6 +362,7 @@ impl ObjectKind {
                 CELL_REACH,
                 Reach::voxels(spacing, CELL_GRAIN),
             )),
+            Self::Spines => ObjectParams::Spines(SpineParams),
         }
     }
 
@@ -361,6 +372,7 @@ impl ObjectKind {
             Self::Spots => (SPOT_STEP, SPOT_THICKNESS),
             Self::Surfaces | Self::Cells => (SURFACE_STEP, SURFACE_THICKNESS),
             Self::Filaments => (FILAMENT_STEP, FILAMENT_THICKNESS),
+            Self::Spines => return None,
         };
         let step = Reach::voxels(spacing, voxels);
         Some(TrackStyle::new(
@@ -441,6 +453,7 @@ pub enum ObjectParams {
     Surfaces(SurfaceParams),
     Filaments(FilamentParams),
     Cells(CellParams),
+    Spines(SpineParams),
 }
 
 impl ObjectParams {
@@ -450,6 +463,7 @@ impl ObjectParams {
             Self::Surfaces(_) => ObjectKind::Surfaces,
             Self::Filaments(_) => ObjectKind::Filaments,
             Self::Cells(_) => ObjectKind::Cells,
+            Self::Spines(_) => ObjectKind::Spines,
         }
     }
 
@@ -459,6 +473,7 @@ impl ObjectParams {
             Self::Surfaces(params) => params.field(index),
             Self::Filaments(params) => params.field(index),
             Self::Cells(params) => params.field(index),
+            Self::Spines(_) => None,
         }
     }
 
@@ -468,12 +483,13 @@ impl ObjectParams {
             Self::Surfaces(params) => params.set_field(index, value),
             Self::Filaments(params) => params.set_field(index, value),
             Self::Cells(params) => params.set_field(index, value),
+            Self::Spines(_) => false,
         }
     }
 
     pub fn threshold(&self) -> Option<Threshold> {
         match self {
-            Self::Spots(_) | Self::Cells(_) => None,
+            Self::Spots(_) | Self::Cells(_) | Self::Spines(_) => None,
             Self::Surfaces(params) => Some(params.threshold()),
             Self::Filaments(params) => Some(params.threshold()),
         }
@@ -481,7 +497,7 @@ impl ObjectParams {
 
     pub fn set_threshold(&mut self, threshold: Threshold) -> bool {
         match self {
-            Self::Spots(_) | Self::Cells(_) => false,
+            Self::Spots(_) | Self::Cells(_) | Self::Spines(_) => false,
             Self::Surfaces(params) => params.set_threshold(threshold),
             Self::Filaments(params) => params.set_threshold(threshold),
         }
@@ -505,6 +521,7 @@ impl ObjectParams {
                 params.reach(),
                 params.grain().scaled(stretch),
             )),
+            Self::Spines(_) => Self::Spines(SpineParams),
         }
     }
 }
@@ -515,6 +532,7 @@ pub enum ObjectFrame {
     Surfaces(SurfaceSet),
     Filaments(FilamentSet),
     Cells(CellSet),
+    Spines(SpineSet),
 }
 
 impl ObjectFrame {
@@ -529,6 +547,7 @@ impl ObjectFrame {
             Self::Cells(_) => {
                 return Err(grana_i18n::Fault::CellRescale);
             }
+            Self::Spines(set) => Self::Spines(set.scaled(stretch)?),
         })
     }
 
@@ -538,6 +557,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => set.ids(),
             Self::Filaments(set) => set.ids(),
             Self::Cells(set) => set.ids(),
+            Self::Spines(set) => set.ids(),
         }
     }
 
@@ -547,6 +567,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => set.sources(),
             Self::Filaments(set) => set.sources(),
             Self::Cells(set) => set.bodies().sources(),
+            Self::Spines(set) => set.sources(),
         }
     }
 
@@ -573,6 +594,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => Self::Surfaces(set.reidentified(ids)),
             Self::Filaments(set) => Self::Filaments(set.reidentified(ids)),
             Self::Cells(set) => Self::Cells(set.reidentified(ids)),
+            Self::Spines(set) => Self::Spines(set.reidentified(ids)),
         }
     }
 
@@ -614,6 +636,11 @@ impl ObjectFrame {
                 .iter()
                 .map(|statistics| ObjectAnchor::new(statistics.centroid(), statistics.bounds()))
                 .collect(),
+            Self::Spines(set) => set
+                .objects()
+                .iter()
+                .map(|statistics| ObjectAnchor::new(statistics.centroid(), statistics.bounds()))
+                .collect(),
         }
     }
 
@@ -623,6 +650,7 @@ impl ObjectFrame {
             Self::Surfaces(_) => ObjectKind::Surfaces,
             Self::Filaments(_) => ObjectKind::Filaments,
             Self::Cells(_) => ObjectKind::Cells,
+            Self::Spines(_) => ObjectKind::Spines,
         }
     }
 
@@ -632,6 +660,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => set.level(),
             Self::Filaments(set) => set.level(),
             Self::Cells(set) => set.level(),
+            Self::Spines(set) => set.level(),
         }
     }
 
@@ -641,6 +670,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => set.object_count(),
             Self::Filaments(set) => set.object_count(),
             Self::Cells(set) => set.object_count(),
+            Self::Spines(set) => set.object_count(),
         }
     }
 
@@ -651,7 +681,7 @@ impl ObjectFrame {
     pub fn spots(&self) -> Option<&SpotSet> {
         match self {
             Self::Spots(set) => Some(set),
-            Self::Surfaces(_) | Self::Filaments(_) | Self::Cells(_) => None,
+            Self::Surfaces(_) | Self::Filaments(_) | Self::Cells(_) | Self::Spines(_) => None,
         }
     }
 
@@ -661,6 +691,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => Some(set.geometry()?),
             Self::Filaments(set) => Some(set.geometry()?),
             Self::Cells(set) => Some(set.geometry()?),
+            Self::Spines(set) => Some(set.geometry()?),
         })
     }
 
@@ -670,6 +701,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => Shape::mesh(set.geometry()?),
             Self::Filaments(set) => Shape::mesh(set.geometry()?),
             Self::Cells(set) => Shape::mesh(set.geometry()?),
+            Self::Spines(set) => Shape::mesh(set.geometry()?),
         })
     }
 
@@ -679,6 +711,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => set.intensities(),
             Self::Filaments(set) => set.intensities(),
             Self::Cells(set) => set.intensities(),
+            Self::Spines(set) => set.intensities(),
         }
     }
 
@@ -688,6 +721,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => Objects::Surfaces(set),
             Self::Filaments(set) => Objects::Filaments(set),
             Self::Cells(set) => Objects::Cells(set),
+            Self::Spines(set) => Objects::Spines(set),
         }
     }
 
@@ -706,6 +740,11 @@ impl ObjectFrame {
                 .collect(),
             Self::Cells(set) => set
                 .bodies()
+                .objects()
+                .iter()
+                .map(|object| object.centroid())
+                .collect(),
+            Self::Spines(set) => set
                 .objects()
                 .iter()
                 .map(|object| object.centroid())
@@ -755,13 +794,21 @@ impl ObjectFrame {
                     TrackDetection::new(id(object), held.centroid(), extent(held.bounds()))
                 })
                 .collect(),
+            Self::Spines(set) => set
+                .objects()
+                .iter()
+                .enumerate()
+                .map(|(object, held)| {
+                    TrackDetection::new(id(object), held.centroid(), extent(held.bounds()))
+                })
+                .collect(),
         }
     }
 
     pub fn spots_of(&self) -> &[Spot] {
         match self {
             Self::Spots(set) => set.spots(),
-            Self::Surfaces(_) | Self::Filaments(_) | Self::Cells(_) => &[],
+            Self::Surfaces(_) | Self::Filaments(_) | Self::Cells(_) | Self::Spines(_) => &[],
         }
     }
 
@@ -774,6 +821,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => set.without(object)?.map(Self::Surfaces),
             Self::Filaments(set) => set.without(object)?.map(Self::Filaments),
             Self::Cells(set) => set.without(object)?.map(Self::Cells),
+            Self::Spines(set) => set.without(object)?.map(Self::Spines),
         })
     }
 
@@ -795,6 +843,7 @@ impl ObjectFrame {
             Self::Surfaces(set) => Self::Surfaces(set.retain(keep)?),
             Self::Filaments(set) => Self::Filaments(set.retain(keep)?),
             Self::Cells(set) => Self::Cells(set.retain(keep)?),
+            Self::Spines(set) => Self::Spines(set.retain(keep)?),
         }))
     }
 
@@ -814,6 +863,11 @@ impl ObjectFrame {
                     .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
             ),
             (Self::Cells(carried), Self::Cells(absorbed)) => Self::Cells(
+                carried
+                    .merge(absorbed)
+                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+            ),
+            (Self::Spines(carried), Self::Spines(absorbed)) => Self::Spines(
                 carried
                     .merge(absorbed)
                     .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,

@@ -22,9 +22,11 @@ mod appearance;
 mod card;
 mod classifier;
 mod detail;
+mod filament;
 mod localization;
 mod metrics;
 mod relations;
+mod spine;
 
 use appearance::{appearance, appearance_fields};
 use card::header_row;
@@ -296,6 +298,7 @@ fn kind_icon(kind: ObjectKind) -> Icon {
         ObjectKind::Surfaces => Icon::Cube,
         ObjectKind::Filaments => Icon::Channel,
         ObjectKind::Cells => Icon::Cube,
+        ObjectKind::Spines => Icon::Sparkles,
     }
 }
 
@@ -305,6 +308,7 @@ fn kind_name(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Surfaces => grana_i18n::object::surfaces(language),
         ObjectKind::Filaments => grana_i18n::object::filaments(language),
         ObjectKind::Cells => grana_i18n::object::cells(language),
+        ObjectKind::Spines => grana_i18n::object::spines(language),
     }
 }
 
@@ -314,6 +318,7 @@ fn count_noun(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Surfaces => grana_i18n::object::objects_noun(language),
         ObjectKind::Filaments => grana_i18n::object::filaments_noun(language),
         ObjectKind::Cells => grana_i18n::object::cells_noun(language),
+        ObjectKind::Spines => grana_i18n::object::spines_noun(language),
     }
 }
 
@@ -392,6 +397,10 @@ fn object<'a>(
                 children.extend(seeds(ctx, state, id));
             }
             children.push(detect(ctx, state, id, kind, frames));
+            children.extend(filament::controls(ctx, state, id));
+            if state.access.author() {
+                children.extend(spine::controls(ctx, state, id, width));
+            }
         }
         if let Some(element) = summary(ctx, kind, current, mean, detected, frames, time) {
             children.push(element);
@@ -428,6 +437,7 @@ fn object<'a>(
             children.push(crate::track_panel::entry(ctx, state, id));
         }
         children.extend(measure(ctx, state, id, time));
+        children.extend(filament::branches(ctx, state, id, time));
         if detected > 0 && state.access.author() {
             children.push(
                 view::button_with(

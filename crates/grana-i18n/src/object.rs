@@ -11,10 +11,12 @@ labels! {
     surfaces => "Surfaces" / "表面";
     filaments => "Filaments" / "丝状结构";
     cells => "Cells" / "细胞";
+    spines => "Spines" / "棘突";
     spots_noun => "spots" / "斑点";
     objects_noun => "objects" / "对象";
     filaments_noun => "filaments" / "丝状结构";
     cells_noun => "cells" / "细胞";
+    spines_noun => "spines" / "棘突";
     segments => "Segments" / "分割";
     import_labels => "Import Labels" / "导入标签";
     import_tracks => "Import Tracks" / "导入轨迹";
@@ -95,6 +97,22 @@ labels! {
     voxel_floor => "half a voxel" / "半个体素";
     sigma_ceiling => "4 voxels" / "4 体素";
     step_limit => "32 voxels of the narrowest axis" / "最窄轴 32 体素";
+    edit_filaments => "Edit Filaments" / "编辑丝状结构";
+    trim_root => "Root" / "根";
+    trim_branch => "Trim" / "裁剪";
+    extend => "Extend" / "延伸";
+    add_branch => "Branch" / "分支";
+    remove_branch => "Remove" / "移除";
+    root_branch => "Root" / "根";
+    branches => "Branches" / "分支";
+    filament_object => "Filament" / "丝状结构";
+    detect_spines => "Detect Spines" / "检测棘突";
+    add_spine => "Add Spine" / "添加棘突";
+    remove_spine => "Remove Spine" / "移除棘突";
+    spine_stubby => "Stubby" / "粗短";
+    spine_thin => "Thin" / "细长";
+    spine_mushroom => "Mushroom" / "蘑菇";
+    spine_filopodium => "Filopodium" / "丝状伪足";
 }
 
 messages! {
@@ -138,6 +156,9 @@ messages! {
     target_shift(offset: &str) => "{offset}f" / "{offset}f";
     merge_selected(count: usize) => "Merge {count} Selected" / "合并选中的 {count} 个";
     merge_into_object(number: usize) => "Merge Into #{number}" / "合并到 #{number}";
+    branch_label(index: usize) => "Branch {index}" / "分支 {index}";
+    filament_tool_pending(tool: &str, object: usize) => "{tool} · #{object}" / "{tool} · #{object}";
+    spined_from(name: &str, edits: usize) => "{name} · {edits} edits" / "{name} · {edits} 次编辑";
 }
 
 pub fn property(language: Language, english: &str) -> String {
@@ -164,6 +185,9 @@ pub fn property(language: Language, english: &str) -> String {
         "spine length" => "棘突长度",
         "spine head diameter" => "棘突头直径",
         "spine neck diameter" => "棘突颈直径",
+        "spine type" => "棘突类型",
+        "Spine type" => "棘突类型",
+        "Spine" => "棘突",
         _ => english,
     };
     chinese.to_string()

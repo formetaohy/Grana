@@ -1,5 +1,5 @@
 use grana_object::{
-    IntensityTable, Polygon, SampleStatistics, SurfaceStatistics, TrackId, TrackSet,
+    IntensityTable, Polygon, SampleStatistics, SpineKind, SurfaceStatistics, TrackId, TrackSet,
 };
 
 use crate::column::{Column, Unit, area_key, diffusion_key, length_key, speed_key, volume_key};
@@ -132,6 +132,7 @@ pub enum Measurement {
     SpineLength,
     SpineHeadDiameter,
     SpineNeckDiameter,
+    SpineType,
     NucleusVolume,
     NucleusArea,
     NucleusSphericity,
@@ -201,6 +202,18 @@ impl Measurement {
         )
     }
 
+    pub fn spines(channels: usize) -> Vec<Self> {
+        Self::tail(
+            channels,
+            &[
+                Self::Length,
+                Self::SpineHeadDiameter,
+                Self::SpineNeckDiameter,
+                Self::SpineType,
+            ],
+        )
+    }
+
     pub fn cells(channels: usize) -> Vec<Self> {
         Self::tail(
             channels,
@@ -257,6 +270,7 @@ impl Measurement {
             Self::SpineLength => "spine length".to_string(),
             Self::SpineHeadDiameter => "spine head diameter".to_string(),
             Self::SpineNeckDiameter => "spine neck diameter".to_string(),
+            Self::SpineType => "spine type".to_string(),
             Self::NucleusVolume => "nucleus volume".to_string(),
             Self::NucleusArea => "nucleus area".to_string(),
             Self::NucleusSphericity => "nucleus sphericity".to_string(),
@@ -297,6 +311,7 @@ impl Measurement {
             Self::SpineLength => length_key("spine_length"),
             Self::SpineHeadDiameter => length_key("spine_head_diameter"),
             Self::SpineNeckDiameter => length_key("spine_neck_diameter"),
+            Self::SpineType => "spine_type".to_string(),
             Self::NucleusVolume => volume_key("nucleus_volume"),
             Self::NucleusArea => area_key("nucleus_area"),
             Self::NucleusSphericity => "nucleus_sphericity".to_string(),
@@ -340,6 +355,7 @@ impl Measurement {
             | Self::Strahler
             | Self::ShollPeakIntersections
             | Self::Spines
+            | Self::SpineType
             | Self::Intensity { .. } => Unit::Count,
         }
     }
@@ -365,7 +381,8 @@ impl Measurement {
             | Self::Junctions
             | Self::Nodes
             | Self::ShollPeakIntersections
-            | Self::Spines => 0,
+            | Self::Spines
+            | Self::SpineType => 0,
             Self::BranchDepth | Self::Strahler => 0,
             Self::Truncated => 0,
             Self::Intensity { .. } => 2,
@@ -477,6 +494,20 @@ impl Measurement {
                     _ => self.unsupported("filaments"),
                 }
             }
+            Objects::Spines(set) => {
+                let statistics = set.objects()[object];
+                match self {
+                    Self::Position(axis) => f64::from(statistics.centroid()[axis]),
+                    Self::Length => statistics.length(),
+                    Self::SpineHeadDiameter => f64::from(statistics.head_diameter()),
+                    Self::SpineNeckDiameter => f64::from(statistics.neck_diameter()),
+                    Self::SpineType => statistics.kind().index() as f64,
+                    Self::Intensity { channel, statistic } => {
+                        statistic.value(intensities.object(object, channel))
+                    }
+                    _ => self.unsupported("spines"),
+                }
+            }
             Objects::Points(points) => match self {
                 Self::Position(axis) => f64::from(points.position(object)[axis]),
                 Self::Intensity { channel, statistic } => {
@@ -522,6 +553,16 @@ impl Measurement {
     }
 
     pub(crate) fn column(self, channels: &[String], keys: &[String]) -> Column {
+        if self == Self::SpineType {
+            return Column::categorical(
+                self.label(channels),
+                self.key(keys),
+                SpineKind::ALL
+                    .into_iter()
+                    .map(|kind| kind.label().to_string())
+                    .collect(),
+            );
+        }
         Column::new(
             self.label(channels),
             self.key(keys),

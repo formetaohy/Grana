@@ -265,6 +265,21 @@ impl Protocol {
                     )));
                 }
             }
+            SourceSpec::Spines { source, edits } => {
+                if !self.sets.iter().any(|set| set.key == *source) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{source} is not an object set of the protocol"
+                    )));
+                }
+                for edit in edits {
+                    if edit.frame() >= frames {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the spine edits name frame {} of {frames}",
+                            edit.frame()
+                        )));
+                    }
+                }
+            }
             SourceSpec::Localizations { molecules, .. } => {
                 if molecules.frames[1] >= frames {
                     return Err(ProtocolError::Invalid(format!(
@@ -776,6 +791,30 @@ impl Builder<'_> {
                     .ok_or_else(|| {
                         ProtocolError::Invalid(format!(
                             "{name} edits an object set that left the scene"
+                        ))
+                    })?;
+                self.rename(id, name, named)?;
+                self.apply_track(id, track);
+                self.steps.push(Step::Edit { set: id, source });
+                Ok(id)
+            }
+            SourceSpec::Spines {
+                source: reference,
+                edits,
+            } => {
+                let source = self.reference(reference)?;
+                let plan = edits
+                    .iter()
+                    .map(|edit| edit.clone().edit())
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+                let id = self
+                    .scene
+                    .spined_object(source, "spines", plan)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "{name} detects spines from an object set that left the scene"
                         ))
                     })?;
                 self.rename(id, name, named)?;

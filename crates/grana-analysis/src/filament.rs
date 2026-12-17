@@ -3,9 +3,11 @@ mod graph;
 mod neighbour;
 mod skeleton;
 mod spanning;
+mod spine;
 mod volume;
 
 pub use edit::apply as apply_filament;
+pub use spine::{apply_spine_edit, detect_spines};
 
 use std::sync::Arc;
 

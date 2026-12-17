@@ -26,7 +26,7 @@ fn layers(set: &ObjectSet) -> bool {
         && set.detected() > 0
         && matches!(
             set.kind(),
-            ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments
+            ObjectKind::Surfaces | ObjectKind::Cells | ObjectKind::Filaments | ObjectKind::Spines
         ))
         || set.tracks().is_some_and(|tracks| !tracks.set().is_empty())
 }

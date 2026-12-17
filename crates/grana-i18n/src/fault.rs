@@ -734,6 +734,19 @@ pub enum Fault {
         verb: String,
         frame: u32,
     },
+    SpineEditedSet,
+    SpineEditKindOnly,
+    SpineEditMissing {
+        time: u32,
+        spines: usize,
+    },
+    SpineEditValue {
+        verb: String,
+    },
+    SpineEditEmpty {
+        verb: String,
+    },
+    SpineSourceOnly,
     EditSurfacesFrame,
     FilterObjectSet,
     FilterColumnIndex,
@@ -2624,6 +2637,30 @@ impl Fault {
             Self::FilamentEditEmpty { verb, frame } => match english {
                 true => format!("the filament {verb} of frame {frame} leaves no filament behind"),
                 false => format!("第 {frame} 帧的丝状体{verb}之后不剩任何丝状体"),
+            },
+            Self::SpineEditedSet => match english {
+                true => "the object set carries spine edits".to_string(),
+                false => "对象集带有棘突编辑".to_string(),
+            },
+            Self::SpineEditKindOnly => match english {
+                true => "only a spine set can be edited".to_string(),
+                false => "只有棘突对象集可以编辑".to_string(),
+            },
+            Self::SpineEditMissing { time, spines } => match english {
+                true => format!("the frame {time} holds {spines} spines but not the one it edits"),
+                false => format!("第 {time} 帧有 {spines} 个棘突，但没有被编辑的那个"),
+            },
+            Self::SpineEditValue { verb } => match english {
+                true => format!("the spine {verb} carries values outside its domain"),
+                false => format!("棘突{verb}携带了超出定义域的值"),
+            },
+            Self::SpineEditEmpty { verb } => match english {
+                true => format!("the spine {verb} leaves no spine behind"),
+                false => format!("棘突{verb}之后不剩任何棘突"),
+            },
+            Self::SpineSourceOnly => match english {
+                true => "spines are detected from a filament object set".to_string(),
+                false => "棘突只能从丝状结构对象集检测".to_string(),
             },
             Self::FilterObjectSet => match english {
                 true => "choose an object set before filtering objects".to_string(),

@@ -519,7 +519,7 @@ fn objects(
     let kind = match kind {
         ObjectKind::Spots => geff::Kind::Points,
         ObjectKind::Surfaces | ObjectKind::Cells => geff::Kind::Surfaces,
-        ObjectKind::Filaments => geff::Kind::Filaments,
+        ObjectKind::Filaments | ObjectKind::Spines => geff::Kind::Filaments,
     };
     let mut shapes = Vec::new();
     let mut sources: Vec<Option<u32>> = Vec::new();
@@ -629,6 +629,22 @@ fn shape(
                 terminals: statistics.terminals(),
                 junctions: statistics.junctions(),
                 nodes: statistics.nodes(),
+            })
+        }
+        ObjectFrame::Spines(set) => {
+            let statistics = set
+                .objects()
+                .get(object)
+                .ok_or(Fault::GeffFilamentMissing { object })?;
+            Ok(Shape::Filament {
+                mesh: mesh(geometry, object)?,
+                length: statistics.length(),
+                diameter: f64::from(statistics.head_diameter()),
+                volume: 0.0,
+                branches: 1,
+                terminals: 1,
+                junctions: 0,
+                nodes: 2,
             })
         }
     }

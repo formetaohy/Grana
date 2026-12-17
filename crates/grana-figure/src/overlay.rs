@@ -185,6 +185,7 @@ pub struct Viewport<'a> {
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
     pub preview: Option<([f32; 3], f32)>,
+    pub filament: Option<&'a crate::filament::FilamentOverlay<'a>>,
     pub fault: Option<&'a str>,
     pub space: Space,
 }
@@ -259,6 +260,9 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
     }
     if let Some((position, radius)) = overlay.preview {
         paint_preview(painter, view_projection, rect, position, radius);
+    }
+    if let Some(filament) = overlay.filament {
+        crate::filament::paint(painter, filament, view_projection, rect);
     }
     painter.pop_clip(clip);
 }
@@ -423,6 +427,7 @@ fn noun(language: Language, kind: ObjectKind) -> &'static str {
         ObjectKind::Surfaces => grana_i18n::object::objects_noun(language),
         ObjectKind::Filaments => grana_i18n::object::filaments_noun(language),
         ObjectKind::Cells => grana_i18n::object::cells_noun(language),
+        ObjectKind::Spines => grana_i18n::object::spines_noun(language),
     }
 }
 
@@ -473,6 +478,18 @@ pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i
                             .enumerate()
                             .map(|(slot, label)| CategoryEntry {
                                 label: label.clone(),
+                                color: grana_display::categorical(slot),
+                            })
+                            .collect(),
+                    }
+                }
+                ObjectColor::Measurement(grana_measure::Measurement::SpineType) => {
+                    LegendDomain::Categories {
+                        entries: grana_object::SpineKind::ALL
+                            .into_iter()
+                            .enumerate()
+                            .map(|(slot, kind)| CategoryEntry {
+                                label: kind.label().to_string(),
                                 color: grana_display::categorical(slot),
                             })
                             .collect(),

@@ -41,7 +41,7 @@ mod trace;
 
 pub use self::calibration::calibrate;
 use self::domain::Domain;
-pub use self::edit::{edit, filament_edit};
+pub use self::edit::{edit, filament_edit, spine_edit};
 pub use self::fiducial::{FiducialChannel, FiducialRequest, fiducial};
 use self::frames::Notice;
 use self::frames::frames as pipeline;
@@ -159,6 +159,7 @@ pub fn detect(
         ObjectParams::Surfaces(params) => surfaces(reader, params, request, cancel, sink),
         ObjectParams::Filaments(params) => filaments(reader, params, request, cancel, sink),
         ObjectParams::Cells(_) => Err(Fault::CellNucleus),
+        ObjectParams::Spines(_) => Err(Fault::SpineSourceOnly),
     }
 }
 

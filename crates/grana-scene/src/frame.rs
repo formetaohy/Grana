@@ -142,6 +142,7 @@ impl Frame {
                 ObjectFrame::Surfaces(set) => 2 + usize::from(set.topology().is_some()),
                 ObjectFrame::Filaments(_) => 2,
                 ObjectFrame::Cells(set) => 2 + usize::from(set.bodies().topology().is_some()),
+                ObjectFrame::Spines(_) => 2,
             },
         }
     }
@@ -169,7 +170,10 @@ impl Frame {
                     Self::Resident(Arc::new(ObjectFrame::Spots(Arc::new(spots.retain(keep))))),
                     frame.anchors(),
                 )),
-                ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => {
+                ObjectFrame::Surfaces(_)
+                | ObjectFrame::Filaments(_)
+                | ObjectFrame::Cells(_)
+                | ObjectFrame::Spines(_) => {
                     unreachable!("a spots frame holds spot objects")
                 }
             },
@@ -264,9 +268,10 @@ impl Frame {
         match self {
             Self::Resident(frame) => match frame.as_ref() {
                 ObjectFrame::Spots(spots) => Ok(Some(Arc::clone(spots))),
-                ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => {
-                    Ok(None)
-                }
+                ObjectFrame::Surfaces(_)
+                | ObjectFrame::Filaments(_)
+                | ObjectFrame::Cells(_)
+                | ObjectFrame::Spines(_) => Ok(None),
             },
             Self::Paged { page, .. } => Ok(Some(self.load(page)?.spots())),
         }
@@ -295,6 +300,7 @@ pub(crate) fn place(
         (ObjectFrame::Surfaces(_), _) => Ok(Frame::resident(frame)),
         (ObjectFrame::Filaments(_), _) => Ok(Frame::resident(frame)),
         (ObjectFrame::Cells(_), _) => Ok(Frame::resident(frame)),
+        (ObjectFrame::Spines(_), _) => Ok(Frame::resident(frame)),
     }
 }
 
@@ -347,9 +353,10 @@ impl PartialEq for Frame {
                         false
                     }
                 },
-                ObjectFrame::Surfaces(_) | ObjectFrame::Filaments(_) | ObjectFrame::Cells(_) => {
-                    false
-                }
+                ObjectFrame::Surfaces(_)
+                | ObjectFrame::Filaments(_)
+                | ObjectFrame::Cells(_)
+                | ObjectFrame::Spines(_) => false,
             },
         }
     }

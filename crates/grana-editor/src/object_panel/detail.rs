@@ -29,6 +29,9 @@ pub(super) fn origin<'a>(
         Provenance::FilamentEdited { source, edits } => {
             grana_i18n::object::edited_from(language, &name(*source), edits.len())
         }
+        Provenance::Spines { source, edits } => {
+            grana_i18n::object::spined_from(language, &name(*source), edits.len())
+        }
         Provenance::Masked { source, strokes } => {
             grana_i18n::object::painted_from(language, &name(*source), strokes.len())
         }

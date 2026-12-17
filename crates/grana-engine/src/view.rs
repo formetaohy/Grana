@@ -745,7 +745,7 @@ pub fn frame(
                 .adaptive_mesh(targets.lod)
                 .map(Some)
                 .map_err(|error| error.to_string())?,
-            ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) => frame
+            ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) | ObjectFrame::Spines(_) => frame
                 .geometry()
                 .map_err(|error| error.to_string())?
                 .map(LodMesh::base),
