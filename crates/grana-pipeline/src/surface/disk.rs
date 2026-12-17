@@ -7,12 +7,12 @@ use grana_object::{
 use grana_store::{Crc32, DiskCache, DiskEntry};
 
 const MAGIC: [u8; 8] = *b"GRANASRF";
-const VERSION: u32 = 8;
+const VERSION: u32 = 1;
 const HEADER: usize = 80;
 const TRAILER: usize = 4;
 const SUFFIX: &str = "surface";
 const OCCUPANCY_MAGIC: [u8; 8] = *b"GRANAOCC";
-const OCCUPANCY_VERSION: u32 = 3;
+const OCCUPANCY_VERSION: u32 = 1;
 const OCCUPANCY_SUFFIX: &str = "occupancy";
 const DISK_BUDGET: u64 = 4 << 30;
 const DISK_RETAIN: u64 = 3 << 30;

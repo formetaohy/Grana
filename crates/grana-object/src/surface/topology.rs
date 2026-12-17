@@ -526,7 +526,7 @@ impl SurfaceTopology {
 
     fn write(&self, writer: &mut Encoder<'_>) {
         let info = self.info;
-        write_extended(writer);
+        write_magic(writer);
         write_info(writer, info, self.basins.len());
         for basin in &self.basins {
             writer.u32(basin.reach());
@@ -618,12 +618,11 @@ impl SurfaceTopology {
     fn probe_decoder(reader: &mut Decoder<'_>) -> Option<TopologyProbe> {
         let first = reader.u32().ok()?;
         let second = reader.u32().ok()?;
-        let extended = [first, second] == EXTENDED_MAGIC;
-        let (level, channels) = if extended {
-            (reader.count(1).ok()?, reader.count(1).ok()?)
-        } else {
-            (first as usize, second as usize)
-        };
+        if [first, second] != MAGIC {
+            return None;
+        }
+        let level = reader.count(1).ok()?;
+        let channels = reader.count(1).ok()?;
         let detection = reader.count(1).ok()?;
         if channels == 0 || detection >= channels {
             return None;
@@ -680,7 +679,7 @@ impl SurfaceTopology {
             reader.u32().ok()?;
             reader.bool().ok()?;
         }
-        let accumulator_count = reader.count(accumulator_bytes(extended)).ok()?;
+        let accumulator_count = reader.count(accumulator_bytes()).ok()?;
         if accumulator_count != basin_count.checked_mul(channels)? {
             return None;
         }
@@ -690,30 +689,20 @@ impl SurfaceTopology {
             let count = reader.u64().ok()?;
             let mean = reader.f64().ok()?;
             let squared = reader.f64().ok()?;
-            let cubed = if extended { reader.f64().ok()? } else { 0.0 };
-            let quartic = if extended { reader.f64().ok()? } else { 0.0 };
+            let cubed = reader.f64().ok()?;
+            let quartic = reader.f64().ok()?;
             let minimum = reader.f64().ok()?;
             let maximum = reader.f64().ok()?;
             let sum = reader.f64().ok()?;
-            let (shaped, sketch_present, exact_present, sketch_len) = if extended {
-                let flags = reader.u32().ok()?;
-                let len = reader.u32().ok()? as usize;
-                if flags & !0b111 != 0 {
-                    return None;
-                }
-                sketch_bytes += if flags & 0b110 != 0 {
-                    4 + len as u64
-                } else {
-                    0
-                };
-                (
-                    flags & 0b01 != 0,
-                    flags & 0b10 != 0,
-                    flags & 0b100 != 0,
-                    len,
-                )
+            let flags = reader.u32().ok()?;
+            let sketch_len = reader.u32().ok()? as usize;
+            if flags & !0b111 != 0 {
+                return None;
+            }
+            sketch_bytes += if flags & 0b110 != 0 {
+                4 + sketch_len as u64
             } else {
-                (false, false, false, 0)
+                0
             };
             records.push(AccumulatorRecord {
                 count,
@@ -724,10 +713,10 @@ impl SurfaceTopology {
                 minimum,
                 maximum,
                 sum,
-                shaped,
+                shaped: flags & 0b01 != 0,
                 sketch_len,
-                sketch_present,
-                exact_present,
+                sketch_present: flags & 0b10 != 0,
+                exact_present: flags & 0b100 != 0,
             });
         }
         let seam_count = reader.count(SEAM_BYTES).ok()?;
@@ -765,49 +754,31 @@ impl SurfaceTopology {
                 return None;
             }
         }
-        if extended {
-            if !reader.f32().ok()?.is_finite() {
-                return None;
-            }
-            for record in &records {
-                let (sketch, held) = if record.sketch_present {
-                    let bytes = reader.blob().ok()?;
-                    if bytes.len() != record.sketch_len {
-                        return None;
-                    }
-                    (Some(bytes), None)
-                } else if record.exact_present {
-                    let bytes = reader.blob().ok()?;
-                    if bytes.len() != record.sketch_len {
-                        return None;
-                    }
-                    (None, held_values(&bytes))
-                } else {
-                    (None, None)
-                };
-                let held = match (record.exact_present, held) {
-                    (true, Some(values)) => Some(values),
-                    (false, None) => None,
-                    _ => return None,
-                };
-                if !parts_of(record, sketch, held).admissible() {
+        if !reader.f32().ok()?.is_finite() {
+            return None;
+        }
+        for record in &records {
+            let (sketch, held) = if record.sketch_present {
+                let bytes = reader.blob().ok()?;
+                if bytes.len() != record.sketch_len {
                     return None;
                 }
-            }
-        } else {
-            match reader.remaining() {
-                0 => {}
-                4 => {
-                    if !reader.f32().ok()?.is_finite() {
-                        return None;
-                    }
+                (Some(bytes), None)
+            } else if record.exact_present {
+                let bytes = reader.blob().ok()?;
+                if bytes.len() != record.sketch_len {
+                    return None;
                 }
+                (None, held_values(&bytes))
+            } else {
+                (None, None)
+            };
+            let held = match (record.exact_present, held) {
+                (true, Some(values)) => Some(values),
+                (false, None) => None,
                 _ => return None,
-            }
-            if records
-                .iter()
-                .any(|record| !parts_of(record, None, None).admissible())
-            {
+            };
+            if !parts_of(record, sketch, held).admissible() {
                 return None;
             }
         }
@@ -819,7 +790,6 @@ impl SurfaceTopology {
             seams: u32::try_from(seam_count).ok()?,
             positions: u32::try_from(positions).ok()?,
             triangles: u32::try_from(triangles).ok()?,
-            extended,
             sketch_bytes,
         })
     }
@@ -832,12 +802,11 @@ impl SurfaceTopology {
     fn decode_stream(reader: &mut Decoder<'_>) -> Result<Self, Fault> {
         let first = reader.u32()?;
         let second = reader.u32()?;
-        let extended = [first, second] == EXTENDED_MAGIC;
-        let (resolution, channels) = if extended {
-            (reader.count(1)?, reader.count(1)?)
-        } else {
-            (first as usize, second as usize)
-        };
+        if [first, second] != MAGIC {
+            return Err(FAULT_VALUE);
+        }
+        let resolution = reader.count(1)?;
+        let channels = reader.count(1)?;
         let detection = reader.count(1)?;
         if channels == 0 || detection >= channels {
             return Err(FAULT_VALUE);
@@ -905,7 +874,7 @@ impl SurfaceTopology {
                 truncated,
             }));
         }
-        let accumulator_count = reader.count(accumulator_bytes(extended))?;
+        let accumulator_count = reader.count(accumulator_bytes())?;
         if accumulator_count != basin_count.checked_mul(channels).ok_or(FAULT_VALUE)? {
             return Err(FAULT_VALUE);
         }
@@ -914,25 +883,16 @@ impl SurfaceTopology {
             let count = reader.u64()?;
             let mean = reader.f64()?;
             let squared = reader.f64()?;
-            let cubed = if extended { reader.f64()? } else { 0.0 };
-            let quartic = if extended { reader.f64()? } else { 0.0 };
+            let cubed = reader.f64()?;
+            let quartic = reader.f64()?;
             let minimum = reader.f64()?;
             let maximum = reader.f64()?;
             let sum = reader.f64()?;
-            let (shaped, sketch_present, exact_present, sketch_len) = if extended {
-                let flags = reader.u32()?;
-                if flags & !0b111 != 0 {
-                    return Err(FAULT_VALUE);
-                }
-                (
-                    flags & 0b01 != 0,
-                    flags & 0b10 != 0,
-                    flags & 0b100 != 0,
-                    reader.u32()? as usize,
-                )
-            } else {
-                (false, false, false, 0)
-            };
+            let flags = reader.u32()?;
+            if flags & !0b111 != 0 {
+                return Err(FAULT_VALUE);
+            }
+            let sketch_len = reader.u32()? as usize;
             records.push(AccumulatorRecord {
                 count,
                 mean,
@@ -942,10 +902,10 @@ impl SurfaceTopology {
                 minimum,
                 maximum,
                 sum,
-                shaped,
+                shaped: flags & 0b01 != 0,
                 sketch_len,
-                sketch_present,
-                exact_present,
+                sketch_present: flags & 0b10 != 0,
+                exact_present: flags & 0b100 != 0,
             });
         }
         let seam_count = reader.count(SEAM_BYTES)?;
@@ -1002,48 +962,32 @@ impl SurfaceTopology {
             tagged_basins.push(basin);
         }
         let mut accumulators = Vec::with_capacity(records.len());
-        let (minimum, sampled) = if extended {
-            let minimum = finite(reader.f32()?)?;
-            for record in &records {
-                let (sketch, held) = if record.sketch_present {
-                    let bytes = reader.blob()?;
-                    if bytes.len() != record.sketch_len {
-                        return Err(FAULT_VALUE);
-                    }
-                    (Some(bytes), None)
-                } else if record.exact_present {
-                    let bytes = reader.blob()?;
-                    if bytes.len() != record.sketch_len {
-                        return Err(FAULT_VALUE);
-                    }
-                    (None, held_values(&bytes))
-                } else {
-                    (None, None)
-                };
-                let held = match (record.exact_present, held) {
-                    (true, Some(values)) => Some(values),
-                    (false, None) => None,
-                    _ => return Err(FAULT_VALUE),
-                };
-                accumulators.push(
-                    SampleAccumulator::restore(parts_of(record, sketch, held))
-                        .ok_or(FAULT_VALUE)?,
-                );
-            }
-            (minimum, true)
-        } else {
-            let (minimum, sampled) = match reader.remaining() {
-                0 => (0.0, false),
-                4 => (finite(reader.f32()?)?, true),
+        let minimum = finite(reader.f32()?)?;
+        for record in &records {
+            let (sketch, held) = if record.sketch_present {
+                let bytes = reader.blob()?;
+                if bytes.len() != record.sketch_len {
+                    return Err(FAULT_VALUE);
+                }
+                (Some(bytes), None)
+            } else if record.exact_present {
+                let bytes = reader.blob()?;
+                if bytes.len() != record.sketch_len {
+                    return Err(FAULT_VALUE);
+                }
+                (None, held_values(&bytes))
+            } else {
+                (None, None)
+            };
+            let held = match (record.exact_present, held) {
+                (true, Some(values)) => Some(values),
+                (false, None) => None,
                 _ => return Err(FAULT_VALUE),
             };
-            for record in &records {
-                accumulators.push(
-                    SampleAccumulator::restore(parts_of(record, None, None)).ok_or(FAULT_VALUE)?,
-                );
-            }
-            (minimum, sampled)
-        };
+            accumulators.push(
+                SampleAccumulator::restore(parts_of(record, sketch, held)).ok_or(FAULT_VALUE)?,
+            );
+        }
         reader.done()?;
         let patches = SurfacePatches::new(
             decoded_positions,
@@ -1052,11 +996,8 @@ impl SurfaceTopology {
             tagged_basins,
         );
         Ok(Self::new(
-            TopologyInfo::new(resolution, channels, detection, placement).with_sampling(
-                if sampled { span } else { 0.0 },
-                minimum,
-                seeds,
-            ),
+            TopologyInfo::new(resolution, channels, detection, placement)
+                .with_sampling(span, minimum, seeds),
             basins,
             accumulators,
             seams,
@@ -1075,18 +1016,11 @@ const BASIN_BYTES: usize = size_of::<u32>()
     + 6 * size_of::<u32>()
     + 2 * size_of::<u32>()
     + size_of::<u8>();
-const EXTENDED_MAGIC: [u32; 2] = [
-    u32::from_le_bytes(*b"GTOP"),
-    u32::from_le_bytes(*b"O2\x00\x00"),
-];
-const EXTENDED_HEADER: u64 = 2 * size_of::<u32>() as u64;
+const MAGIC: [u32; 2] = [u32::from_le_bytes(*b"GTOP"), 1];
+const MAGIC_BYTES: u64 = 2 * size_of::<u32>() as u64;
 
-fn accumulator_bytes(extended: bool) -> usize {
-    if extended {
-        size_of::<u64>() + 7 * size_of::<f64>() + 2 * size_of::<u32>()
-    } else {
-        size_of::<u64>() + 5 * size_of::<f64>()
-    }
+fn accumulator_bytes() -> usize {
+    size_of::<u64>() + 7 * size_of::<f64>() + 2 * size_of::<u32>()
 }
 
 fn parts_of(
@@ -1143,8 +1077,8 @@ struct AccumulatorRecord {
     exact_present: bool,
 }
 
-fn write_extended(writer: &mut Encoder<'_>) {
-    for word in EXTENDED_MAGIC {
+fn write_magic(writer: &mut Encoder<'_>) {
+    for word in MAGIC {
         writer.u32(word);
     }
 }
@@ -1169,11 +1103,11 @@ struct TopologyLayout {
 }
 
 fn topology_layout(probe: &TopologyProbe) -> TopologyLayout {
-    let basins_at = HEADER_BYTES + if probe.extended { EXTENDED_HEADER } else { 0 };
+    let basins_at = HEADER_BYTES + MAGIC_BYTES;
     let accumulators_at =
         basins_at + probe.basins as u64 * BASIN_BYTES as u64 + size_of::<u32>() as u64;
     let seams_at = accumulators_at
-        + probe.basins as u64 * probe.channels as u64 * accumulator_bytes(probe.extended) as u64
+        + probe.basins as u64 * probe.channels as u64 * accumulator_bytes() as u64
         + size_of::<u32>() as u64;
     let positions_at =
         seams_at + probe.seams as u64 * SEAM_BYTES as u64 + 4 * size_of::<u32>() as u64;
@@ -1199,17 +1133,10 @@ fn topology_layout(probe: &TopologyProbe) -> TopologyLayout {
 fn read_info<S: Read + Seek>(source: &mut S, probe: &TopologyProbe) -> Option<TopologyInfo> {
     let length = source.seek(SeekFrom::End(0)).ok()?;
     let layout = topology_layout(probe);
-    let sampled = length == layout.length;
-    if !sampled && length + size_of::<f32>() as u64 != layout.length {
+    if length != layout.length {
         return None;
     }
-    source
-        .seek(SeekFrom::Start(if probe.extended {
-            EXTENDED_HEADER
-        } else {
-            0
-        }))
-        .ok()?;
+    source.seek(SeekFrom::Start(MAGIC_BYTES)).ok()?;
     let mut reader = Decoder::reader(source, HEADER_BYTES as usize);
     let resolution = reader.u32().ok()? as usize;
     let channels = reader.u32().ok()? as usize;
@@ -1244,28 +1171,20 @@ fn read_info<S: Read + Seek>(source: &mut S, probe: &TopologyProbe) -> Option<To
     if reader.remaining() != 0 {
         return None;
     }
-    let minimum = if sampled {
-        source
-            .seek(SeekFrom::Start(
-                layout.sketches_at - size_of::<f32>() as u64,
-            ))
-            .ok()?;
-        let mut bytes = [0u8; size_of::<f32>()];
-        source.read_exact(&mut bytes).ok()?;
-        let value = f32::from_le_bytes(bytes);
-        if !value.is_finite() {
-            return None;
-        }
-        value
-    } else {
-        0.0
-    };
+    source
+        .seek(SeekFrom::Start(
+            layout.sketches_at - size_of::<f32>() as u64,
+        ))
+        .ok()?;
+    let mut bytes = [0u8; size_of::<f32>()];
+    source.read_exact(&mut bytes).ok()?;
+    let minimum = f32::from_le_bytes(bytes);
+    if !minimum.is_finite() {
+        return None;
+    }
     Some(
-        TopologyInfo::new(resolution, channels, detection, placed).with_sampling(
-            if sampled { span } else { 0.0 },
-            minimum,
-            seeds,
-        ),
+        TopologyInfo::new(resolution, channels, detection, placed)
+            .with_sampling(span, minimum, seeds),
     )
 }
 
@@ -1706,7 +1625,6 @@ pub struct TopologyProbe {
     seams: u32,
     positions: u32,
     triangles: u32,
-    extended: bool,
     sketch_bytes: u64,
 }
 
@@ -1734,7 +1652,6 @@ fn probe_of(payload: &SurfaceTopology) -> TopologyProbe {
             .expect("a surface topology position count holds fewer than four billion entries"),
         triangles: u32::try_from(payload.patches().triangles().len())
             .expect("a surface topology triangle count holds fewer than four billion entries"),
-        extended: true,
         sketch_bytes: payload
             .accumulators()
             .iter()
@@ -1847,9 +1764,7 @@ impl TopologyGeometry {
         let mut copied = true;
         {
             let mut encoder = Encoder::writer(&mut writer);
-            if probe.extended {
-                write_extended(&mut encoder);
-            }
+            write_magic(&mut encoder);
             write_info(&mut encoder, info, probe.basins as usize);
             copied &= copy_span(
                 &mut source,
@@ -1861,7 +1776,7 @@ impl TopologyGeometry {
             copied &= copy_span(
                 &mut source,
                 layout.accumulators_at,
-                accumulators as u64 * accumulator_bytes(probe.extended) as u64,
+                accumulators as u64 * accumulator_bytes() as u64,
                 &mut encoder,
             );
             encoder.count(probe.seams as usize);
@@ -1902,14 +1817,12 @@ impl TopologyGeometry {
                 &mut encoder,
             );
             encoder.f32(info.minimum());
-            if probe.extended {
-                copied &= copy_span(
-                    &mut source,
-                    layout.sketches_at,
-                    probe.sketch_bytes,
-                    &mut encoder,
-                );
-            }
+            copied &= copy_span(
+                &mut source,
+                layout.sketches_at,
+                probe.sketch_bytes,
+                &mut encoder,
+            );
             copied &= encoder.fault().is_none();
         }
         if !copied {
@@ -1949,9 +1862,7 @@ impl TopologyGeometry {
         let mut copied = true;
         {
             let mut encoder = Encoder::writer(&mut writer);
-            if probe.extended {
-                write_extended(&mut encoder);
-            }
+            write_magic(&mut encoder);
             write_info(&mut encoder, info, probe.basins as usize);
             copied &= copy_span(
                 &mut source,
@@ -1963,7 +1874,7 @@ impl TopologyGeometry {
             copied &= copy_span(
                 &mut source,
                 layout.accumulators_at,
-                accumulators as u64 * accumulator_bytes(probe.extended) as u64,
+                accumulators as u64 * accumulator_bytes() as u64,
                 &mut encoder,
             );
             encoder.count(probe.seams as usize);
@@ -2006,14 +1917,12 @@ impl TopologyGeometry {
                 &mut encoder,
             );
             encoder.f32(info.minimum());
-            if probe.extended {
-                copied &= copy_span(
-                    &mut source,
-                    layout.sketches_at,
-                    probe.sketch_bytes,
-                    &mut encoder,
-                );
-            }
+            copied &= copy_span(
+                &mut source,
+                layout.sketches_at,
+                probe.sketch_bytes,
+                &mut encoder,
+            );
             copied &= encoder.fault().is_none();
         }
         if !copied {
@@ -2059,14 +1968,6 @@ impl TopologyGeometry {
     }
 
     fn merge_spilled(&self, other: &Self) -> Result<Option<Self>, Error> {
-        if self.probe.extended != other.probe.extended {
-            let left = self.load()?;
-            let right = other.load()?;
-            return Ok(match left.merge(&right) {
-                Some(merged) => Some(self.replace(merged)?),
-                None => None,
-            });
-        }
         let store = match &self.stored {
             Stored::Paged(page) => page.store(),
             Stored::Resident(_) => match &other.stored {
@@ -2121,7 +2022,6 @@ impl TopologyGeometry {
             seams,
             positions,
             triangles,
-            extended: self.probe.extended,
             sketch_bytes,
         };
         let layout = topology_layout(&probe);
@@ -2132,9 +2032,7 @@ impl TopologyGeometry {
         let mut copied = true;
         {
             let mut encoder = Encoder::writer(&mut writer);
-            if probe.extended {
-                write_extended(&mut encoder);
-            }
+            write_magic(&mut encoder);
             write_info(&mut encoder, info, basins as usize);
             copied &= copy_span(
                 &mut left_source,
@@ -2154,17 +2052,13 @@ impl TopologyGeometry {
             copied &= copy_span(
                 &mut left_source,
                 left.accumulators_at,
-                self.probe.basins as u64
-                    * channels as u64
-                    * accumulator_bytes(self.probe.extended) as u64,
+                self.probe.basins as u64 * channels as u64 * accumulator_bytes() as u64,
                 &mut encoder,
             );
             copied &= copy_span(
                 &mut right_source,
                 right.accumulators_at,
-                other.probe.basins as u64
-                    * channels as u64
-                    * accumulator_bytes(other.probe.extended) as u64,
+                other.probe.basins as u64 * channels as u64 * accumulator_bytes() as u64,
                 &mut encoder,
             );
             encoder.count(seams as usize);
@@ -2236,20 +2130,18 @@ impl TopologyGeometry {
                 &mut encoder,
             );
             encoder.f32(info.minimum());
-            if probe.extended {
-                copied &= copy_span(
-                    &mut left_source,
-                    left.sketches_at,
-                    self.probe.sketch_bytes,
-                    &mut encoder,
-                );
-                copied &= copy_span(
-                    &mut right_source,
-                    right.sketches_at,
-                    other.probe.sketch_bytes,
-                    &mut encoder,
-                );
-            }
+            copied &= copy_span(
+                &mut left_source,
+                left.sketches_at,
+                self.probe.sketch_bytes,
+                &mut encoder,
+            );
+            copied &= copy_span(
+                &mut right_source,
+                right.sketches_at,
+                other.probe.sketch_bytes,
+                &mut encoder,
+            );
             copied &= encoder.fault().is_none();
         }
         if !copied {
@@ -2321,7 +2213,7 @@ mod tests {
     }
 
     #[test]
-    fn an_extended_topology_round_trips_its_accumulator_sketches() {
+    fn a_topology_round_trips_its_accumulator_sketches() {
         let held = filled(0..60);
         let expected = held.statistics().expect("the sample is counted");
         assert!(expected.median().is_some());
@@ -2329,9 +2221,9 @@ mod tests {
         let topology = fixture(vec![held, filled(5..80)]);
         let bytes = topology.to_bytes();
         let probe = SurfaceTopology::probe_reader(&mut std::io::Cursor::new(&bytes))
-            .expect("the extended payload probes");
+            .expect("the payload probes");
         assert_eq!(probe.basins(), 2);
-        let restored = SurfaceTopology::from_bytes(&bytes).expect("the extended payload decodes");
+        let restored = SurfaceTopology::from_bytes(&bytes).expect("the payload decodes");
         let measured = restored.accumulators()[0]
             .statistics()
             .expect("the sample is counted");
@@ -2339,67 +2231,5 @@ mod tests {
         assert_eq!(measured.median(), expected.median());
         assert_eq!(measured.skewness(), expected.skewness());
         assert_eq!(measured.kurtosis(), expected.kurtosis());
-    }
-
-    #[test]
-    fn a_legacy_topology_decodes_without_shape_statistics() {
-        let held = filled(0..60);
-        let parts = held.parts();
-        let info = TopologyInfo::new(
-            0,
-            1,
-            0,
-            Level::placed(
-                Extent::new(4, 4, 4),
-                Basis::new([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
-                [0.0, 0.0, 0.0],
-            ),
-        );
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            write_info(&mut writer, info, 2);
-            for _ in 0..2 {
-                writer.u32(1);
-                writer.u64(64);
-                for value in [1.0, 2.0, 3.0] {
-                    writer.f64(value);
-                }
-                for _ in 0..6 {
-                    writer.u32(0);
-                }
-                writer.u32(u32::MAX);
-                writer.u32(0);
-                writer.u8(0);
-            }
-            writer.count(2);
-            for _ in 0..2 {
-                writer.u64(parts.count);
-                writer.f64(parts.mean);
-                writer.f64(parts.squared);
-                writer.f64(parts.minimum);
-                writer.f64(parts.maximum);
-                writer.f64(parts.sum);
-            }
-            writer.count(1);
-            writer.u32(0);
-            writer.u32(1);
-            writer.u32(10);
-            writer.count(0);
-            writer.count(0);
-            writer.count(0);
-            writer.count(0);
-            writer.f32(0.0);
-        }
-        let probe = SurfaceTopology::probe_reader(&mut std::io::Cursor::new(&bytes))
-            .expect("the legacy payload probes");
-        assert_eq!(probe.basins(), 2);
-        let restored = SurfaceTopology::from_bytes(&bytes).expect("the legacy payload decodes");
-        let measured = restored.accumulators()[0]
-            .statistics()
-            .expect("the sample is counted");
-        assert_eq!(measured.mean(), parts.mean);
-        assert_eq!(measured.median(), None);
-        assert_eq!(measured.skewness(), None);
     }
 }

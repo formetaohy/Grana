@@ -16,7 +16,7 @@ pub(super) const RUN: &str = "run.toml";
 
 pub(super) const CORRECTION: &str = "correction.toml";
 
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,9 +27,7 @@ pub struct Run {
     jobs: usize,
     project: bool,
     channels: bool,
-    #[serde(default)]
     artifacts: Vec<String>,
-    #[serde(default)]
     artifact_digests: Vec<resume::Artifact>,
     datasets: Vec<RunDataset>,
 }
@@ -38,7 +36,7 @@ pub struct Run {
 #[serde(deny_unknown_fields)]
 pub struct RunDataset {
     path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     stitched: Option<String>,
     group: String,
     title: String,
@@ -55,11 +53,11 @@ pub struct RunDataset {
     bytes: u64,
     modified: Option<u64>,
     protocol: ProtocolDigest,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     correction: Option<ProtocolDigest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     voxel: Option<[f32; 3]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     calibration: Option<String>,
     quality: Vec<Quality>,
 }

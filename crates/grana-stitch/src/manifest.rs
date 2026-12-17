@@ -10,7 +10,7 @@ use crate::Error;
 
 pub(crate) const FILE: &str = "stitch.toml";
 
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

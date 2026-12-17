@@ -63,13 +63,10 @@ impl Decode for Project {
         let measure = MeasureState::decode(reader)?;
         let view = ViewState::decode(reader)?;
         let views = Vec::<NamedView>::decode(reader)?;
-        let panes = {
-            let panes = Vec::<Pane>::decode(reader)?;
-            match panes.is_empty() {
-                true => vec![Pane::new(view.clone())],
-                false => panes,
-            }
-        };
+        let panes = Vec::<Pane>::decode(reader)?;
+        if panes.is_empty() {
+            return Err(FAULT_SHAPE);
+        }
         let project = Self {
             shape,
             source,
