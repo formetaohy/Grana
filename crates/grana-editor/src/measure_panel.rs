@@ -354,50 +354,25 @@ fn toolbar<'a>(
         ));
     }
     right_items.push(view::caption(ctx, &caption));
-    let inner = ctx.theme().metrics.corner_xs();
-    let mut icon_group = Vec::with_capacity(icon_count);
-    icon_group.push(
-        view::icon_button(
-            ctx,
-            "measure.filter",
-            Icon::Filter,
-            30.0,
-            Role::SurfaceHigh,
-            grana_i18n::measure::add_filter(language),
-            Message::Command(Command::AddFilter),
-        )
-        .shaped(Corners::group_horizontal(
-            0,
-            icon_count,
-            Corners::CAPSULE,
-            inner,
-            false,
-        )),
+    let filter = view::icon_button(
+        ctx,
+        "measure.filter",
+        Icon::Filter,
+        30.0,
+        Role::SurfaceHigh,
+        grana_i18n::measure::add_filter(language),
+        Message::Command(Command::AddFilter),
     );
-    icon_group.push(
-        view::icon_button(
-            ctx,
-            "measure.columns",
-            Icon::Columns,
-            30.0,
-            Role::SurfaceHigh,
-            grana_i18n::measure::choose_columns(language),
-            Message::Noop,
-        )
-        .shaped(Corners::group_horizontal(
-            1,
-            icon_count,
-            Corners::CAPSULE,
-            inner,
-            false,
-        )),
+    let columns = view::icon_button(
+        ctx,
+        "measure.columns",
+        Icon::Columns,
+        30.0,
+        Role::SurfaceHigh,
+        grana_i18n::measure::choose_columns(language),
+        Message::Noop,
     );
-    right_items.push(
-        grana_ui::row()
-            .gap(group_gap)
-            .align(Align::Center)
-            .children(icon_group),
-    );
+    right_items.push(ctx.button_group([filter, columns]));
     let right_row = grana_ui::row()
         .gap(8.0)
         .align(Align::Center)

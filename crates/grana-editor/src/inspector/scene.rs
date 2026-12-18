@@ -91,26 +91,21 @@ pub(super) fn region<'a>(
             Message::Command(Command::SetRegion(region))
         };
         let fill = Message::Command(Command::SetRegion(grana_volume::Region::full(-half, half)));
-        let inner_sm = theme.metrics.corner_sm();
-        let buttons = grana_ui::row().gap(theme.metrics.group_gap()).children([
-            view::button_shaped(
-                ctx,
-                grana_i18n::inspector::align_to_axes(language),
-                Role::SurfaceHigh,
-                Length::Fill,
-                Corners::split_leading(inner_sm),
-            )
-            .press(align),
-            view::button_shaped(
-                ctx,
-                grana_i18n::inspector::fill_volume(language),
-                Role::SurfaceHigh,
-                Length::Fill,
-                Corners::split_trailing(inner_sm),
-            )
-            .press(fill),
-        ]);
-        children.push(buttons);
+        let align_button = view::button_with(
+            ctx,
+            grana_i18n::inspector::align_to_axes(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+        )
+        .press(align);
+        let fill_button = view::button_with(
+            ctx,
+            grana_i18n::inspector::fill_volume(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+        )
+        .press(fill);
+        children.push(ctx.button_group([align_button, fill_button]));
     }
     view::disclosure_group_card(
         ctx,

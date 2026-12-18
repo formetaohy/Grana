@@ -15,13 +15,10 @@ pub(super) fn transport<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let inner = theme.metrics.corner_xs();
     let center = rect.center().y;
     let left = rect.min.x + 8.0;
-    let back = Rect::from_center_size(Vec2::new(left + 15.0, center), Vec2::splat(30.0));
-    let play = Rect::from_center_size(Vec2::new(left + 53.0, center), Vec2::new(42.0, 30.0));
-    let forward = Rect::from_center_size(Vec2::new(left + 91.0, center), Vec2::splat(30.0));
-    let track_start = forward.max.x + 14.0;
+    let controls = Rect::from_min_size(Vec2::new(left, center - 15.0), Vec2::new(106.0, 30.0));
+    let track_start = controls.max.x + 14.0;
     let readout_width = 148.0;
     let track_end = (rect.max.x - 10.0 - readout_width).max(track_start + 72.0);
     let track = Rect::from_min_max(
@@ -41,9 +38,7 @@ pub(super) fn transport<'a>(
         Role::SurfaceHigh,
         grana_i18n::timeline::previous_frame(language),
         Message::Command(Command::SetTime(previous)),
-    )
-    .shaped(Corners::split_leading(inner))
-    .at(back);
+    );
     let play_element = crate::view::icon_button(
         ctx,
         "timeline.play",
@@ -57,8 +52,7 @@ pub(super) fn transport<'a>(
         },
         Message::SetPlaying(!playing),
     )
-    .shaped(Corners::all(10.0))
-    .at(play);
+    .width(Length::Fixed(42.0));
     let forward_element = crate::view::icon_button(
         ctx,
         "timeline.forward",
@@ -67,9 +61,10 @@ pub(super) fn transport<'a>(
         Role::SurfaceHigh,
         grana_i18n::timeline::next_frame(language),
         Message::Command(Command::SetTime((frame + 1) % frames.max(1))),
-    )
-    .shaped(Corners::split_trailing(inner))
-    .at(forward);
+    );
+    let transport_controls = ctx
+        .button_group([back_element, play_element, forward_element])
+        .at(controls);
     let scrub = scrub_track(ctx, track, state);
     let seconds = frame as f32 * state.scene.dataset.frame_interval();
     let readout = format!("{:02} / {:02}  ·  {seconds:.2} s", frame + 1, frames);
@@ -99,13 +94,7 @@ pub(super) fn transport<'a>(
         .named("transport")
         .at(rect)
         .background(surface)
-        .children([
-            back_element,
-            play_element,
-            forward_element,
-            scrub,
-            readout_element,
-        ])
+        .children([transport_controls, scrub, readout_element])
 }
 
 fn scrub_track<'a>(

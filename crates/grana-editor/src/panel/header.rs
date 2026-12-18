@@ -236,8 +236,6 @@ fn actions<'a>(
     layout: &Layout,
     state: &'a View<'a>,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let inner = theme.metrics.corner_xs();
     let undo = state.history.undo;
     let redo = state.history.redo;
     let undo_tooltip = undo.map_or_else(
@@ -260,20 +258,15 @@ fn actions<'a>(
     );
     let undo_element =
         grana_ui::widget::icon_button(Icon::Undo, 30.0, Role::SurfaceHigh, &undo_tooltip)
-            .shaped(Corners::split_leading(inner))
             .named("undo")
             .enabled(undo.is_some())
             .press(Message::Command(Command::Undo));
     let redo_element =
         grana_ui::widget::icon_button(Icon::Redo, 30.0, Role::SurfaceHigh, &redo_tooltip)
-            .shaped(Corners::split_trailing(inner))
             .named("redo")
             .enabled(redo.is_some())
             .press(Message::Command(Command::Redo));
-    let history_group = grana_ui::row()
-        .gap(theme.metrics.group_gap())
-        .align(Align::Center)
-        .children([undo_element, redo_element]);
+    let history_group = ctx.button_group([undo_element, redo_element]);
 
     let sliced = state.camera.slice().is_some();
     let gallery = state.panes.gallery();
@@ -285,14 +278,7 @@ fn actions<'a>(
         Role::SurfaceHigh,
         grana_i18n::header::frame_volume(ctx.language()),
         Message::FitView,
-    )
-    .shaped(Corners::group_horizontal(
-        0,
-        3,
-        Corners::CAPSULE,
-        inner,
-        false,
-    ));
+    );
     let slice_btn = crate::view::icon_button(
         ctx,
         "view.slice.toggle",
@@ -305,14 +291,7 @@ fn actions<'a>(
         },
         grana_i18n::inspector::slice_view(ctx.language()),
         Message::ToggleSlice(!sliced),
-    )
-    .shaped(Corners::group_horizontal(
-        1,
-        3,
-        Corners::CAPSULE,
-        inner,
-        sliced,
-    ));
+    );
     let gallery_btn = crate::view::icon_button(
         ctx,
         "view.gallery.toggle",
@@ -325,18 +304,12 @@ fn actions<'a>(
         },
         grana_i18n::header::gallery(ctx.language()),
         Message::ToggleGallery,
-    )
-    .shaped(Corners::group_horizontal(
-        2,
-        3,
-        Corners::CAPSULE,
-        inner,
-        gallery,
-    ));
-    let tools_group = grana_ui::row()
-        .gap(theme.metrics.group_gap())
-        .align(Align::Center)
-        .children([fit, slice_btn, gallery_btn]);
+    );
+    let tools_group = ctx.button_group_with_selection([
+        (fit, false),
+        (slice_btn, sliced),
+        (gallery_btn, gallery),
+    ]);
 
     let pending = state.io.pending > 0 || !state.jobs.is_empty();
     let mut children = Vec::new();

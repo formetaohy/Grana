@@ -178,16 +178,6 @@ pub(crate) fn button_with<'a>(
     ctx.button_width(label, role, width)
 }
 
-pub(crate) fn button_shaped<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    label: &str,
-    role: Role,
-    width: Length,
-    corners: Corners,
-) -> View<'a> {
-    ctx.button_width(label, role, width).shaped(corners)
-}
-
 pub(crate) fn icon_button<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,

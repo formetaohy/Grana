@@ -63,6 +63,21 @@ impl<'a, A> BuildContext<'a, A> {
         widget::button_group(&self.copy(), buttons)
     }
 
+    pub fn button_group_with_selection<'e>(
+        &self,
+        buttons: impl IntoIterator<Item = (Element<'e, A>, bool)>,
+    ) -> Element<'e, A> {
+        widget::button_group_with_selection(&self.copy(), buttons)
+    }
+
+    pub fn button_group_grid<'e>(
+        &self,
+        columns: usize,
+        buttons: impl IntoIterator<Item = Element<'e, A>>,
+    ) -> Element<'e, A> {
+        widget::button_group_grid(&self.copy(), columns, buttons)
+    }
+
     pub fn icon_button<'e>(
         &self,
         symbol: Icon,

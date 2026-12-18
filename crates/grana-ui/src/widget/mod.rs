@@ -23,8 +23,8 @@ pub(crate) mod slider;
 pub(crate) mod toggle;
 
 pub use button::{
-    Split, action_button, button, button_enabled, button_group, button_width, icon_button,
-    split_button,
+    Split, action_button, button, button_enabled, button_group, button_group_grid,
+    button_group_with_selection, button_width, icon_button, split_button,
 };
 pub use color::color_picker;
 pub use display::{

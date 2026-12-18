@@ -470,8 +470,25 @@ fn recovery_block<'a>(
     let detail = grana_i18n::shell::saved_detail(language, &recovery.detail, &saved);
     let mut surface = theme.surface(Role::Card, State::Rest);
     surface.fill = Fill::Solid(palette.tertiary_container());
-    let inner = theme.metrics.corner_xs();
-    let gap = theme.metrics.group_gap();
+    let recover = grana_ui::widget::action_button(
+        &theme,
+        Icon::Undo,
+        grana_i18n::shell::recover(language),
+        Role::Filled,
+    )
+    .width(Length::Fill)
+    .named("shell.recover")
+    .press(Message::Command(Command::RecoverAnalysis));
+    let discard = grana_ui::widget::action_button(
+        &theme,
+        Icon::Trash,
+        grana_i18n::shell::discard(language),
+        Role::SurfaceHigh,
+    )
+    .width(Length::Fill)
+    .named("shell.discard")
+    .press(Message::Command(Command::DiscardAnalysis));
+    let actions = ctx.button_group([recover, discard]);
     grana_ui::column()
         .padding(Edges::all(12.0))
         .gap(8.0)
@@ -496,28 +513,7 @@ fn recovery_block<'a>(
                         .truncating(),
                     ),
                 ]),
-            grana_ui::row().gap(gap).children([
-                grana_ui::widget::action_button(
-                    &theme,
-                    Icon::Undo,
-                    grana_i18n::shell::recover(language),
-                    Role::Filled,
-                )
-                .shaped(Corners::split_leading(inner))
-                .width(Length::Fill)
-                .named("shell.recover")
-                .press(Message::Command(Command::RecoverAnalysis)),
-                grana_ui::widget::action_button(
-                    &theme,
-                    Icon::Trash,
-                    grana_i18n::shell::discard(language),
-                    Role::SurfaceHigh,
-                )
-                .shaped(Corners::split_trailing(inner))
-                .width(Length::Fill)
-                .named("shell.discard")
-                .press(Message::Command(Command::DiscardAnalysis)),
-            ]),
+            actions,
         ])
 }
 

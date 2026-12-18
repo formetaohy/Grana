@@ -100,9 +100,6 @@ pub(super) fn clip<'a>(
         let offset = if enabled { current.offset() } else { 0.0 };
         let azimuth = normal.y.atan2(normal.x).to_degrees();
         let elevation = normal.z.clamp(-1.0, 1.0).asin().to_degrees();
-        let width = card_width();
-        let group_gap = theme.metrics.group_gap();
-        let inner_sm = theme.metrics.corner_sm();
         let apply = move |azimuth: f32, elevation: f32, offset: f32, enabled: bool| {
             Message::Command(Command::SetClip(if enabled {
                 Clip::new(direction(azimuth, elevation), offset.clamp(-reach, reach))
@@ -161,29 +158,21 @@ pub(super) fn clip<'a>(
             .named("clip.offset")
             .on_slide(move |value| apply(azimuth, elevation, value, true)),
         );
-        let half = (width - group_gap) * 0.5;
-        let flip = view::button_shaped(
+        let flip = view::button_with(
             ctx,
             grana_i18n::inspector::flip_plane(language),
             Role::SurfaceHigh,
-            Length::Fixed(half),
-            Corners::split_leading(inner_sm),
+            Length::Fill,
         )
         .press(apply(azimuth + 180.0, -elevation, -offset, true));
-        let reset = view::button_shaped(
+        let reset = view::button_with(
             ctx,
             grana_i18n::common::reset(language),
             Role::SurfaceHigh,
-            Length::Fixed(half),
-            Corners::split_trailing(inner_sm),
+            Length::Fill,
         )
         .press(Message::Command(Command::SetClip(Clip::none())));
-        children.push(
-            grana_ui::row()
-                .gap(group_gap)
-                .align(Align::Center)
-                .children([flip, reset]),
-        );
+        children.push(ctx.button_group([flip, reset]));
     }
     view::disclosure_group_card(
         ctx,

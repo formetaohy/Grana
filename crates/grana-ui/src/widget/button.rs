@@ -62,14 +62,22 @@ pub fn button_group<'a, A>(
     theme: &Theme,
     buttons: impl IntoIterator<Item = Element<'a, A>>,
 ) -> Element<'a, A> {
+    button_group_with_selection(theme, buttons.into_iter().map(|button| (button, false)))
+}
+
+pub fn button_group_with_selection<'a, A>(
+    theme: &Theme,
+    buttons: impl IntoIterator<Item = (Element<'a, A>, bool)>,
+) -> Element<'a, A> {
     let buttons = buttons.into_iter().collect::<Vec<_>>();
     let count = buttons.len();
-    let inner = theme.metrics.corner_xs();
+    let inner = theme.metrics.corner_sm();
     let children = buttons
         .into_iter()
         .enumerate()
-        .map(|(index, button)| {
-            let corners = Corners::group_horizontal(index, count, Corners::CAPSULE, inner, false);
+        .map(|(index, (button, selected))| {
+            let corners =
+                Corners::group_horizontal(index, count, Corners::CAPSULE, inner, selected);
             button.shaped(corners).focus_ring(corners)
         })
         .collect::<Vec<_>>();
@@ -77,6 +85,61 @@ pub fn button_group<'a, A>(
         .gap(theme.metrics.group_gap())
         .align(crate::text::Align::Center)
         .children(children)
+}
+
+pub fn button_group_grid<'a, A>(
+    theme: &Theme,
+    columns: usize,
+    buttons: impl IntoIterator<Item = Element<'a, A>>,
+) -> Element<'a, A> {
+    assert!(columns > 0, "a button group names at least one column");
+    let buttons = buttons.into_iter().collect::<Vec<_>>();
+    let count = buttons.len();
+    let rows = count.div_ceil(columns);
+    let inner = theme.metrics.corner_sm();
+    let gap = theme.metrics.group_gap();
+    let mut line = Vec::with_capacity(columns);
+    let mut lines = Vec::with_capacity(rows);
+    for (index, button) in buttons.into_iter().enumerate() {
+        let row = index / columns;
+        let column = index % columns;
+        let row_len = columns.min(count - row * columns);
+        let top_left = if row == 0 && column == 0 {
+            Corners::CAPSULE
+        } else {
+            inner
+        };
+        let top_right = if row == 0 && column + 1 == row_len {
+            Corners::CAPSULE
+        } else {
+            inner
+        };
+        let bottom_right = if row + 1 == rows && column + 1 == row_len {
+            Corners::CAPSULE
+        } else {
+            inner
+        };
+        let bottom_left = if row + 1 == rows && column == 0 {
+            Corners::CAPSULE
+        } else {
+            inner
+        };
+        let corners = Corners::new(top_left, top_right, bottom_right, bottom_left);
+        line.push(button.shaped(corners).focus_ring(corners));
+        if column + 1 == row_len {
+            lines.push(
+                crate::element::row()
+                    .width(crate::element::Length::Fill)
+                    .gap(gap)
+                    .align(crate::text::Align::Center)
+                    .children(std::mem::take(&mut line)),
+            );
+        }
+    }
+    crate::element::column()
+        .width(crate::element::Length::Fill)
+        .gap(gap)
+        .children(lines)
 }
 
 pub fn action_button<'a, A>(

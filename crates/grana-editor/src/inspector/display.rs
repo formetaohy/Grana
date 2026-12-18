@@ -194,7 +194,6 @@ pub(super) fn display<'a>(
     let gradient = transfer_colors(&transfer);
     let width = card_width();
     let group_gap = theme.metrics.group_gap();
-    let inner_sm = theme.metrics.corner_sm();
     let language = ctx.language();
     let mut children = Vec::new();
     children.push(view::card_title(
@@ -329,54 +328,51 @@ pub(super) fn display<'a>(
                 .align(Align::Center)
                 .children([swatch, grana_ui::popover::popup(anchor, 192.0, [picker])]),
         ));
-        let count = if measurable { 4 } else { 3 };
-        let preset = (width - group_gap * (count - 1) as f32) / count as f32;
-        let mut shaped = |position, label: &'static str, command| {
-            view::button_shaped(
+        let mut buttons = vec![
+            view::button_with(
                 ctx,
-                label,
+                grana_i18n::inspector::auto(language),
                 Role::SurfaceHigh,
-                Length::Fixed(preset),
-                Corners::group_horizontal(position, count, Corners::CAPSULE, inner_sm, false),
+                Length::Fill,
             )
-            .press(Message::Command(command))
-        };
-        let mut buttons = vec![shaped(
-            0,
-            grana_i18n::inspector::auto(language),
-            Command::ResetWindow(index),
-        )];
-        let mut position = 1;
+            .press(Message::Command(Command::ResetWindow(index))),
+        ];
         if measurable {
-            buttons.push(shaped(
-                position,
-                grana_i18n::inspector::percentile(language),
-                Command::PercentileWindow(index),
-            ));
-            position += 1;
+            buttons.push(
+                view::button_with(
+                    ctx,
+                    grana_i18n::inspector::percentile(language),
+                    Role::SurfaceHigh,
+                    Length::Fill,
+                )
+                .press(Message::Command(Command::PercentileWindow(index))),
+            );
         }
-        buttons.push(shaped(
-            position,
-            grana_i18n::inspector::tinted(language),
-            Command::SetTransfer {
+        buttons.push(
+            view::button_with(
+                ctx,
+                grana_i18n::inspector::tinted(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .press(Message::Command(Command::SetTransfer {
                 channel: index,
                 transfer: TransferFunction::tinted(tint),
-            },
-        ));
-        buttons.push(shaped(
-            position + 1,
-            grana_i18n::inspector::gray(language),
-            Command::SetTransfer {
+            })),
+        );
+        buttons.push(
+            view::button_with(
+                ctx,
+                grana_i18n::inspector::gray(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .press(Message::Command(Command::SetTransfer {
                 channel: index,
                 transfer: TransferFunction::grayscale(),
-            },
-        ));
-        children.push(
-            grana_ui::row()
-                .gap(group_gap)
-                .align(Align::Center)
-                .children(buttons),
+            })),
         );
+        children.push(ctx.button_group(buttons).width(Length::Fill));
     }
     let derived = (index >= scene.base_channels())
         .then(|| scene.derived().get(index - scene.base_channels()))
@@ -542,106 +538,78 @@ pub(super) fn display<'a>(
             let voxel = scene.dataset.voxel_size().min_element();
             let sigma = voxel.max(0.05);
             let radius = (10.0 * voxel).max(1.0);
-            let half = (width - group_gap) * 0.5;
-            let outer = theme.metrics.corner_md();
-            let inner = theme.metrics.corner_xs();
+            let smooth = view::button_with(
+                ctx,
+                grana_i18n::inspector::smooth(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("operator.smooth")
+            .press(Message::Command(Command::AddSmoothChannel {
+                source: index,
+                sigma,
+            }));
+            let background = view::button_with(
+                ctx,
+                grana_i18n::inspector::background(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("operator.background")
+            .press(Message::Command(Command::AddBackgroundChannel {
+                source: index,
+                radius,
+            }));
+            let ratio = view::button_with(
+                ctx,
+                grana_i18n::inspector::ratio(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("display.ratio")
+            .press(Message::Noop);
+            let bleach = view::button_with(
+                ctx,
+                grana_i18n::inspector::bleach(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("operator.bleach")
+            .press(Message::Command(Command::AddBleachChannel {
+                source: index,
+            }));
+            let arithmetic = view::button_with(
+                ctx,
+                grana_i18n::inspector::arithmetic(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("display.arithmetic")
+            .press(arithmetic_message(scene, index));
+            let boolean = view::button_with(
+                ctx,
+                grana_i18n::inspector::boolean(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("display.boolean")
+            .press(Message::Noop);
+            let operators =
+                ctx.button_group_grid(2, [smooth, background, ratio, bleach, arithmetic, boolean]);
+            let classifier = view::button_with(
+                ctx,
+                grana_i18n::pixel::operator(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("display.classifier")
+            .press(Message::Command(Command::AddPixelClassifier {
+                source: index,
+            }));
             ops.push(
-                grana_ui::column().gap(group_gap).children([
-                    grana_ui::row()
-                        .gap(group_gap)
-                        .align(Align::Center)
-                        .children([
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::smooth(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::new(outer, inner, inner, inner),
-                            )
-                            .named("operator.smooth")
-                            .press(Message::Command(
-                                Command::AddSmoothChannel {
-                                    source: index,
-                                    sigma,
-                                },
-                            )),
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::background(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::new(inner, outer, inner, inner),
-                            )
-                            .named("operator.background")
-                            .press(Message::Command(
-                                Command::AddBackgroundChannel {
-                                    source: index,
-                                    radius,
-                                },
-                            )),
-                        ]),
-                    grana_ui::row()
-                        .gap(group_gap)
-                        .align(Align::Center)
-                        .children([
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::ratio(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::new(inner, inner, inner, inner),
-                            )
-                            .named("display.ratio")
-                            .press(Message::Noop),
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::bleach(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::new(inner, inner, inner, inner),
-                            )
-                            .named("operator.bleach")
-                            .press(Message::Command(
-                                Command::AddBleachChannel { source: index },
-                            )),
-                        ]),
-                    grana_ui::row()
-                        .gap(group_gap)
-                        .align(Align::Center)
-                        .children([
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::arithmetic(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::new(inner, inner, inner, outer),
-                            )
-                            .named("display.arithmetic")
-                            .press(arithmetic_message(scene, index)),
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::boolean(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::new(inner, inner, outer, inner),
-                            )
-                            .named("display.boolean")
-                            .press(Message::Noop),
-                        ]),
-                    grana_ui::row()
-                        .gap(group_gap)
-                        .align(Align::Center)
-                        .children([view::button_with(
-                            ctx,
-                            grana_i18n::pixel::operator(language),
-                            Role::SurfaceHigh,
-                            Length::Fixed(width),
-                        )
-                        .named("display.classifier")
-                        .press(Message::Command(
-                            Command::AddPixelClassifier { source: index },
-                        ))]),
-                ]),
+                grana_ui::column()
+                    .gap(group_gap)
+                    .children([operators, classifier]),
             );
             let ratio_edit = matches!(
                 derived.as_ref().map(|spec| spec.operation()),
@@ -753,50 +721,37 @@ pub(super) fn display<'a>(
                     psf_open,
                     calibration,
                 ));
-                ops.push(
-                    grana_ui::row()
-                        .gap(group_gap)
-                        .align(Align::Center)
-                        .width(Length::Fill)
-                        .children([
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::deconvolve(language),
-                                Role::Tonal,
-                                Length::Fixed(half),
-                                Corners::split_leading(inner_sm),
-                            )
-                            .named("display.restore.add")
-                            .press(Message::Command(
-                                Command::AddRestoreChannel {
-                                    source: index,
-                                    psf: Psf::theoretical(PsfParams::new(
-                                        DEFAULT_APERTURE,
-                                        DEFAULT_WAVELENGTH,
-                                        DEFAULT_IMMERSION,
-                                        DEFAULT_SAMPLE,
-                                        depth,
-                                    )),
-                                    iterations: DEFAULT_ITERATIONS,
-                                },
-                            )),
-                            view::button_shaped(
-                                ctx,
-                                grana_i18n::inspector::from_beads(language),
-                                Role::SurfaceHigh,
-                                Length::Fixed(half),
-                                Corners::split_trailing(inner_sm),
-                            )
-                            .named("display.restore.beads")
-                            .press(Message::Command(
-                                Command::CalibratePsf {
-                                    source: index,
-                                    threshold: state.workspace.psf_threshold,
-                                    separation: state.workspace.psf_separation,
-                                },
-                            )),
-                        ]),
-                );
+                let deconvolve = view::button_with(
+                    ctx,
+                    grana_i18n::inspector::deconvolve(language),
+                    Role::Tonal,
+                    Length::Fill,
+                )
+                .named("display.restore.add")
+                .press(Message::Command(Command::AddRestoreChannel {
+                    source: index,
+                    psf: Psf::theoretical(PsfParams::new(
+                        DEFAULT_APERTURE,
+                        DEFAULT_WAVELENGTH,
+                        DEFAULT_IMMERSION,
+                        DEFAULT_SAMPLE,
+                        depth,
+                    )),
+                    iterations: DEFAULT_ITERATIONS,
+                }));
+                let beads = view::button_with(
+                    ctx,
+                    grana_i18n::inspector::from_beads(language),
+                    Role::SurfaceHigh,
+                    Length::Fill,
+                )
+                .named("display.restore.beads")
+                .press(Message::Command(Command::CalibratePsf {
+                    source: index,
+                    threshold: state.workspace.psf_threshold,
+                    separation: state.workspace.psf_separation,
+                }));
+                ops.push(ctx.button_group([deconvolve, beads]));
             }
         }
         children.push(disclosure(

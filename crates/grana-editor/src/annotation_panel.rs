@@ -70,41 +70,25 @@ fn tools_card<'a>(
         grana_i18n::annotation::measure(language),
         Some(&placed),
     );
-    let mut row = Vec::new();
-    let count = AnnotationTool::ALL.len();
-    for (index, tool) in AnnotationTool::ALL.into_iter().enumerate() {
-        row.push(tool_button(ctx, index, count, tool, active == Some(tool)));
-    }
-    let group_gap = ctx.theme().metrics.group_gap();
-    let buttons = grana_ui::row()
-        .gap(group_gap)
-        .align(Align::Center)
-        .width(Length::Fill)
-        .children(row);
-    view::card(ctx, 8.0, vec![title, buttons])
-}
-
-fn tool_button<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    index: usize,
-    count: usize,
-    tool: AnnotationTool,
-    active: bool,
-) -> Element<'a, Message> {
-    let inner = ctx.theme().metrics.corner_sm();
-    let corners = Corners::group_horizontal(index, count, Corners::CAPSULE, inner, active);
-    let role = if active {
-        Role::Tonal
-    } else {
-        Role::SurfaceHigh
-    };
-    view::button_shaped(ctx, tool.name(ctx.language()), role, Length::Fill, corners)
-        .key(Key::index("annotation.tool", tool.index()))
-        .press(Message::SetAnnotationTool(if active {
-            None
+    let mut buttons = Vec::with_capacity(AnnotationTool::ALL.len());
+    for tool in AnnotationTool::ALL {
+        let active = active == Some(tool);
+        let role = if active {
+            Role::Tonal
         } else {
-            Some(tool)
-        }))
+            Role::SurfaceHigh
+        };
+        let button = view::button_with(ctx, tool.name(ctx.language()), role, Length::Fill)
+            .key(Key::index("annotation.tool", tool.index()))
+            .press(Message::SetAnnotationTool(if active {
+                None
+            } else {
+                Some(tool)
+            }));
+        buttons.push((button, active));
+    }
+    let buttons = ctx.button_group_with_selection(buttons).width(Length::Fill);
+    view::card(ctx, 8.0, vec![title, buttons])
 }
 
 fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
@@ -162,34 +146,31 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
         return view::card(ctx, 8.0, children);
     }
     let selected = scene.annotations.selected();
-    let inner = ctx.theme().metrics.corner_sm();
-    let remove = view::button_shaped(
+    let remove = view::button_with(
         ctx,
         grana_i18n::common::remove(language),
         Role::SurfaceHigh,
         Length::Fixed(120.0),
-        Corners::split_leading(inner),
     )
     .named("annotation.remove.selected")
     .press(match selected {
         Some(id) => Message::Command(Command::RemoveAnnotation(id)),
         None => Message::Noop,
     });
-    let clear = view::button_shaped(
+    let clear = view::button_with(
         ctx,
         grana_i18n::annotation::remove_all(language),
         Role::Error,
         Length::Fixed(120.0),
-        Corners::split_trailing(inner),
     )
     .named("annotation.clear")
     .press(Message::Command(Command::ClearAnnotations));
+    let actions = ctx.button_group([remove, clear]);
     children.push(
         grana_ui::row()
-            .gap(group_gap)
             .justify(Align::End)
             .width(Length::Fill)
-            .children([remove, clear]),
+            .children([actions]),
     );
     view::card(ctx, 8.0, children)
 }

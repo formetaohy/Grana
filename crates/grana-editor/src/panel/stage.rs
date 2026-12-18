@@ -225,32 +225,25 @@ fn mask_bar<'a>(
             Message::SetMaskRadius,
         ));
     }
-    let inner = ctx.theme().metrics.corner_xs();
-    let gap = ctx.theme().metrics.group_gap();
-    rows.push(
-        grana_ui::row().gap(gap).children([
-            crate::view::button_shaped(
-                ctx,
-                grana_i18n::common::clear(language),
-                Role::SurfaceHigh,
-                Length::Fill,
-                Corners::split_leading(inner),
-            )
-            .named("mask.clear")
-            .press(Message::Command(grana_session::Command::ClearMask(
-                brush.set,
-            ))),
-            crate::view::button_shaped(
-                ctx,
-                grana_i18n::common::done(language),
-                Role::Filled,
-                Length::Fill,
-                Corners::split_trailing(inner),
-            )
-            .named("mask.done")
-            .press(Message::DisarmMask),
-        ]),
-    );
+    let clear = crate::view::button_with(
+        ctx,
+        grana_i18n::common::clear(language),
+        Role::SurfaceHigh,
+        Length::Fill,
+    )
+    .named("mask.clear")
+    .press(Message::Command(grana_session::Command::ClearMask(
+        brush.set,
+    )));
+    let done = crate::view::button_with(
+        ctx,
+        grana_i18n::common::done(language),
+        Role::Filled,
+        Length::Fill,
+    )
+    .named("mask.done")
+    .press(Message::DisarmMask);
+    rows.push(ctx.button_group([clear, done]));
     let width = 264.0;
     let height = 152.0;
     let safe = layout.safe.shrink(STAGE_INSET);
@@ -343,42 +336,39 @@ fn pixel_bar<'a>(
         detail,
         grana_i18n::pixel::strokes(language, classifier.strokes().len())
     );
-    let inner = ctx.theme().metrics.corner_xs();
-    let gap = ctx.theme().metrics.group_gap();
-    let mut button = |position: usize, label: &str, role: Role, message: Message| {
-        crate::view::button_shaped(
-            ctx,
-            label,
-            role,
-            Length::Fill,
-            Corners::group_horizontal(position, 3, Corners::CAPSULE, inner, false),
-        )
-        .press(message)
-    };
-    let actions = grana_ui::row().gap(gap).children([
-        button(
-            0,
-            grana_i18n::pixel::clear_strokes(language),
-            Role::SurfaceHigh,
-            Message::Command(grana_session::Command::ClearPixelStrokes {
-                channel: brush.channel,
-            }),
-        ),
-        button(
-            1,
-            grana_i18n::pixel::train(language),
-            Role::Filled,
-            Message::Command(grana_session::Command::TrainPixelClassifier {
-                channel: brush.channel,
-            }),
-        ),
-        button(
-            2,
-            grana_i18n::common::done(language),
-            Role::SurfaceHigh,
-            Message::DisarmPixel,
-        ),
-    ]);
+    let clear = crate::view::button_with(
+        ctx,
+        grana_i18n::pixel::clear_strokes(language),
+        Role::SurfaceHigh,
+        Length::Fill,
+    )
+    .named("pixel.clear")
+    .press(Message::Command(
+        grana_session::Command::ClearPixelStrokes {
+            channel: brush.channel,
+        },
+    ));
+    let train = crate::view::button_with(
+        ctx,
+        grana_i18n::pixel::train(language),
+        Role::Filled,
+        Length::Fill,
+    )
+    .named("pixel.train")
+    .press(Message::Command(
+        grana_session::Command::TrainPixelClassifier {
+            channel: brush.channel,
+        },
+    ));
+    let done = crate::view::button_with(
+        ctx,
+        grana_i18n::common::done(language),
+        Role::SurfaceHigh,
+        Length::Fill,
+    )
+    .named("pixel.done")
+    .press(Message::DisarmPixel);
+    let actions = ctx.button_group([clear, train, done]);
     let rows = vec![
         title,
         tools,
