@@ -79,7 +79,7 @@ impl Job {
             }
         };
         let geometry = match frame
-            .geometry()
+            .export_mesh()
             .map_err(|error| Fault::external(error.to_string()))?
         {
             Some(geometry) if geometry.object_count() > 0 => geometry,

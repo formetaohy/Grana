@@ -32,7 +32,7 @@ pub use reframe::{Reframe, normal_probe};
 pub use shape::SurfaceShape;
 pub use slice::{SectionCut, SectionCutter, SectionIndex, SectionPlane, SectionResume};
 pub use triangulate::triangulate;
-pub use tube::{push_sphere, push_tube};
+pub use tube::{push_ellipsoid, push_sphere, push_tube};
 pub use union::{Ball, Union};
 pub use volume::{enclosed_volume, surface_area};
 

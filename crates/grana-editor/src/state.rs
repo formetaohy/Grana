@@ -357,18 +357,18 @@ pub enum ExportTab {
     #[default]
     View,
     Objects,
-    Tables,
+    Data,
     Project,
 }
 
 impl ExportTab {
-    pub const ALL: [Self; 4] = [Self::View, Self::Objects, Self::Tables, Self::Project];
+    pub const ALL: [Self; 4] = [Self::View, Self::Objects, Self::Data, Self::Project];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
         match self {
             Self::View => grana_i18n::export::view(language),
             Self::Objects => grana_i18n::export::objects(language),
-            Self::Tables => grana_i18n::export::tables(language),
+            Self::Data => grana_i18n::export::data(language),
             Self::Project => grana_i18n::export::project(language),
         }
     }
@@ -377,7 +377,7 @@ impl ExportTab {
         match self {
             Self::View => grana_ui::Icon::Camera,
             Self::Objects => grana_ui::Icon::Cube,
-            Self::Tables => grana_ui::Icon::Table,
+            Self::Data => grana_ui::Icon::Table,
             Self::Project => grana_ui::Icon::Folder,
         }
     }
@@ -837,6 +837,7 @@ impl Workspace {
         self.cancel_lineage();
         self.track_set = None;
         self.export_panel.set = None;
+        self.export_panel.mesh_every = false;
         self.seed = None;
         self.mask = None;
         self.pixel = None;

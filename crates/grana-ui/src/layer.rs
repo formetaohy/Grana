@@ -291,9 +291,27 @@ impl<A: Clone> Ui<A> {
     fn collect_layers(
         tree: &mut Tree<A>,
         layers: &mut [crate::paint::LayerBuffer; Layer::ALL.len()],
+        root: NodeId,
+        materials: &mut [Vec<Instance>; Layer::ALL.len()],
+        erased: &mut Option<Rect>,
+    ) {
+        let mut deferred = Vec::new();
+        Self::collect_subtree(tree, layers, root, materials, erased, &mut deferred);
+        let mut index = 0;
+        while index < deferred.len() {
+            let id = deferred[index];
+            index += 1;
+            Self::collect_subtree(tree, layers, id, materials, erased, &mut deferred);
+        }
+    }
+
+    fn collect_subtree(
+        tree: &mut Tree<A>,
+        layers: &mut [crate::paint::LayerBuffer; Layer::ALL.len()],
         id: NodeId,
         materials: &mut [Vec<Instance>; Layer::ALL.len()],
         erased: &mut Option<Rect>,
+        deferred: &mut Vec<NodeId>,
     ) {
         let node = &mut tree.nodes[id];
         let index = node.layer.index();
@@ -315,7 +333,11 @@ impl<A: Clone> Ui<A> {
         }
         for index in 0..tree.nodes[id].children.len() {
             let child = tree.nodes[id].children[index];
-            Self::collect_layers(tree, layers, child, materials, erased);
+            if tree.nodes[child].popup_spec.is_some() {
+                deferred.push(child);
+            } else {
+                Self::collect_subtree(tree, layers, child, materials, erased, deferred);
+            }
         }
     }
 }

@@ -675,7 +675,7 @@ impl Session {
             MeshScope::Every => scene
                 .objects
                 .iter()
-                .filter(|set| set.kind() != ObjectKind::Spots && set.detected() > 0)
+                .filter(|set| set.detected() > 0)
                 .map(grana_scene::ObjectSet::id)
                 .collect::<Vec<_>>(),
         };

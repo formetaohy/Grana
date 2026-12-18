@@ -294,7 +294,5 @@ pub fn combo<'a, A>(
         );
     }
     let popup = crate::popover::popup(key, popup_width.max(120.0), rows);
-    Element::column()
-        .width(Length::Auto)
-        .children([anchor, popup])
+    Element::column().width(width).children([anchor, popup])
 }

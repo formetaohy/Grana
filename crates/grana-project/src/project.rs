@@ -238,8 +238,9 @@ impl Export {
         (self.image == 0
             || (grana_display::OutputSize::MIN..=grana_display::OutputSize::MAX)
                 .contains(&self.image))
-            && (grana_display::OutputSize::MIN..=grana_display::OutputSize::MAX)
-                .contains(&self.movie)
+            && (self.movie == 0
+                || (grana_display::OutputSize::MIN..=grana_display::OutputSize::MAX)
+                    .contains(&self.movie))
     }
 
     pub fn document(&self) -> u64 {

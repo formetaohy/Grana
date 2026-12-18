@@ -58,6 +58,27 @@ pub fn button_enabled<'a, A>(
     button_width(theme, label, role, width).enabled(enabled)
 }
 
+pub fn button_group<'a, A>(
+    theme: &Theme,
+    buttons: impl IntoIterator<Item = Element<'a, A>>,
+) -> Element<'a, A> {
+    let buttons = buttons.into_iter().collect::<Vec<_>>();
+    let count = buttons.len();
+    let inner = theme.metrics.corner_xs();
+    let children = buttons
+        .into_iter()
+        .enumerate()
+        .map(|(index, button)| {
+            let corners = Corners::group_horizontal(index, count, Corners::CAPSULE, inner, false);
+            button.shaped(corners).focus_ring(corners)
+        })
+        .collect::<Vec<_>>();
+    crate::element::row()
+        .gap(theme.metrics.group_gap())
+        .align(crate::text::Align::Center)
+        .children(children)
+}
+
 pub fn action_button<'a, A>(
     theme: &Theme,
     symbol: Icon,

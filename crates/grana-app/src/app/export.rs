@@ -502,7 +502,7 @@ impl App {
         let Some(scene) = self.session.scene() else {
             return;
         };
-        let width = self.session.export().movie;
+        let width = self.page_width();
         let slug = grana_session::slug(scene.dataset.name());
         let (suggested, title, filter, extensions) = if transparent {
             (

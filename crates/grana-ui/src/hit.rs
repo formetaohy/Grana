@@ -18,10 +18,28 @@ pub(crate) struct Hit {
 
 pub(crate) fn collect<A>(
     tree: &Tree<A>,
+    root: NodeId,
+    hits: &mut Vec<Hit>,
+    text: &mut Text,
+    theme: &Theme,
+) {
+    let mut deferred = Vec::new();
+    collect_subtree(tree, root, hits, text, theme, &mut deferred);
+    let mut index = 0;
+    while index < deferred.len() {
+        let id = deferred[index];
+        index += 1;
+        collect_subtree(tree, id, hits, text, theme, &mut deferred);
+    }
+}
+
+fn collect_subtree<A>(
+    tree: &Tree<A>,
     id: NodeId,
     hits: &mut Vec<Hit>,
     text: &mut Text,
     theme: &Theme,
+    deferred: &mut Vec<NodeId>,
 ) {
     let node = &tree.nodes[id];
     if !node.visible {
@@ -49,7 +67,11 @@ pub(crate) fn collect<A>(
         });
     }
     for child in &node.children {
-        collect(tree, *child, hits, text, theme);
+        if tree.nodes[*child].popup_spec.is_some() {
+            deferred.push(*child);
+        } else {
+            collect_subtree(tree, *child, hits, text, theme, deferred);
+        }
     }
 }
 

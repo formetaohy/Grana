@@ -7,6 +7,8 @@ use crate::MeshVertex;
 pub(crate) const TUBE_SIDES: usize = 8;
 
 const SPHERE_RINGS: usize = 4;
+const ELLIPSOID_RINGS: usize = 6;
+const ELLIPSOID_SIDES: usize = 12;
 const EPSILON: f32 = 1.0e-12;
 
 pub fn push_tube(
@@ -140,9 +142,73 @@ pub fn push_sphere(
     }
 }
 
+pub fn push_ellipsoid(
+    vertices: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    center: [f32; 3],
+    radii: [f32; 3],
+    object: u32,
+) {
+    assert!(
+        center.iter().all(|value| value.is_finite()),
+        "an ellipsoid center is finite"
+    );
+    assert!(
+        radii.iter().all(|value| value.is_finite() && *value > 0.0),
+        "an ellipsoid radius is a positive length"
+    );
+    let center = Vec3::from(center);
+    let radii = Vec3::from(radii);
+    let point = |direction: Vec3| (center + direction * radii).to_array();
+    let normal = |direction: Vec3| {
+        let scaled = direction / radii;
+        let unit = scaled.normalize_or_zero();
+        if unit == Vec3::ZERO {
+            direction.to_array()
+        } else {
+            unit.to_array()
+        }
+    };
+    let north = vertices.len() as u32;
+    vertices.push(MeshVertex::new(point(Vec3::Z), normal(Vec3::Z), object));
+    let mut rings = Vec::with_capacity(ELLIPSOID_RINGS - 1);
+    for ring in 1..ELLIPSOID_RINGS {
+        let polar = std::f32::consts::PI * ring as f32 / ELLIPSOID_RINGS as f32;
+        let base = vertices.len() as u32;
+        for side in 0..ELLIPSOID_SIDES {
+            let azimuth = TAU * side as f32 / ELLIPSOID_SIDES as f32;
+            let direction = Vec3::new(
+                polar.sin() * azimuth.cos(),
+                polar.sin() * azimuth.sin(),
+                polar.cos(),
+            );
+            vertices.push(MeshVertex::new(point(direction), normal(direction), object));
+        }
+        rings.push(base);
+    }
+    let south = vertices.len() as u32;
+    vertices.push(MeshVertex::new(point(-Vec3::Z), normal(-Vec3::Z), object));
+    for side in 0..ELLIPSOID_SIDES as u32 {
+        let next = (side + 1) % ELLIPSOID_SIDES as u32;
+        indices.extend_from_slice(&[north, rings[0] + side, rings[0] + next]);
+    }
+    for pair in rings.windows(2) {
+        connect_sides(indices, pair[0], pair[1], ELLIPSOID_SIDES);
+    }
+    let last = rings.len() - 1;
+    for side in 0..ELLIPSOID_SIDES as u32 {
+        let next = (side + 1) % ELLIPSOID_SIDES as u32;
+        indices.extend_from_slice(&[south, rings[last] + next, rings[last] + side]);
+    }
+}
+
 fn connect(indices: &mut Vec<u32>, lower: u32, upper: u32) {
-    for side in 0..TUBE_SIDES as u32 {
-        let next = (side + 1) % TUBE_SIDES as u32;
+    connect_sides(indices, lower, upper, TUBE_SIDES);
+}
+
+fn connect_sides(indices: &mut Vec<u32>, lower: u32, upper: u32, sides: usize) {
+    for side in 0..sides as u32 {
+        let next = (side + 1) % sides as u32;
         indices.extend_from_slice(&[
             lower + side,
             upper + side,

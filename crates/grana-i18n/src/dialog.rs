@@ -23,9 +23,9 @@ labels! {
     open_pixel_preset => "Open a pixel classifier preset" / "打开像素分类器预设";
     save_pixel_preset => "Save the pixel classifier preset" / "保存像素分类器预设";
     export_dataset => "Export the dataset as an OME-Zarr or OME-TIFF archive" / "将数据集导出为 OME-Zarr 或 OME-TIFF 归档";
-    export_every_mesh => "Export every surface mesh" / "导出全部表面网格";
-    export_every_mesh_folders => "Export every surface mesh into folders" / "将全部表面网格导出到多个文件夹";
-    export_every_mesh_folder => "Export every surface mesh into a folder" / "将全部表面网格导出到文件夹";
+    export_every_mesh => "Export every object mesh" / "导出全部对象网格";
+    export_every_mesh_folders => "Export every object mesh into folders" / "将全部对象网格导出到多个文件夹";
+    export_every_mesh_folder => "Export every object mesh into a folder" / "将全部对象网格导出到文件夹";
     filter_csv => "CSV" / "CSV";
     filter_png => "PNG" / "PNG";
     filter_ome_tiff => "OME-TIFF" / "OME-TIFF";

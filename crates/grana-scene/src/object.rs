@@ -695,6 +695,13 @@ impl ObjectFrame {
         })
     }
 
+    pub fn export_mesh(&self) -> Result<Option<Arc<PackedMesh>>, grana_geometry::Error> {
+        Ok(match self {
+            Self::Spots(set) => set.ellipsoid_mesh(),
+            _ => self.geometry()?,
+        })
+    }
+
     pub fn shape(&self) -> Result<Shape, grana_geometry::Error> {
         Ok(match self {
             Self::Spots(set) => Shape::spots(set.shared_spots()),

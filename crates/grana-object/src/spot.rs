@@ -243,6 +243,24 @@ impl SpotSet {
         (!indices.is_empty()).then(|| Arc::new(PackedMesh::new(Mesh::new(vertices, indices))))
     }
 
+    pub fn ellipsoid_mesh(&self) -> Option<Arc<PackedMesh>> {
+        if self.spots.is_empty() {
+            return None;
+        }
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for (object, spot) in self.spots.iter().enumerate() {
+            grana_geometry::push_ellipsoid(
+                &mut vertices,
+                &mut indices,
+                spot.center(),
+                spot.radii(),
+                object as u32,
+            );
+        }
+        Some(Arc::new(PackedMesh::new(Mesh::new(vertices, indices))))
+    }
+
     pub fn polygon_outline_mesh(&self) -> Option<Arc<PackedMesh>> {
         if !self.polygons.iter().any(Option::is_some) {
             return None;

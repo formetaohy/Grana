@@ -56,6 +56,13 @@ impl<'a, A> BuildContext<'a, A> {
         widget::action_button(&self.copy(), symbol, label, role)
     }
 
+    pub fn button_group<'e>(
+        &self,
+        buttons: impl IntoIterator<Item = Element<'e, A>>,
+    ) -> Element<'e, A> {
+        widget::button_group(&self.copy(), buttons)
+    }
+
     pub fn icon_button<'e>(
         &self,
         symbol: Icon,

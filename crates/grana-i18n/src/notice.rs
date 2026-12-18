@@ -1251,8 +1251,8 @@ impl Notice {
                 false => "场景没有可标注的对象".to_string(),
             },
             Self::SceneHoldsSurfaceExport => match english {
-                true => "the scene holds no surface to export".to_string(),
-                false => "场景没有可导出的表面".to_string(),
+                true => "the scene holds no object set to export".to_string(),
+                false => "场景没有可导出的对象集".to_string(),
             },
             Self::SeedSourceAlreadyDerivesObject => match english {
                 true => "the seed source already derives from the object set".to_string(),
