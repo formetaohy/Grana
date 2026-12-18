@@ -1210,6 +1210,7 @@ pub enum DerivedSpec {
     Smooth(SmoothSpec),
     Threshold(ThresholdSpec),
     Median(MedianSpec),
+    Morphology(MorphologySpec),
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach(BleachSpec),
@@ -1228,6 +1229,7 @@ impl DerivedSpec {
             Self::Smooth(spec) => &spec.name,
             Self::Threshold(spec) => &spec.name,
             Self::Median(spec) => &spec.name,
+            Self::Morphology(spec) => &spec.name,
             Self::Background(spec) => &spec.name,
             Self::Ratio(spec) => &spec.name,
             Self::Bleach(spec) => &spec.name,
@@ -1246,6 +1248,7 @@ impl DerivedSpec {
             Self::Smooth(spec) => &spec.channel,
             Self::Threshold(spec) => &spec.channel,
             Self::Median(spec) => &spec.channel,
+            Self::Morphology(spec) => &spec.channel,
             Self::Background(spec) => &spec.channel,
             Self::Ratio(spec) => &spec.channel,
             Self::Bleach(spec) => &spec.channel,
@@ -1272,6 +1275,7 @@ impl DerivedSpec {
             | Self::Smooth(_)
             | Self::Threshold(_)
             | Self::Median(_)
+            | Self::Morphology(_)
             | Self::Background(_)
             | Self::Bleach(_)
             | Self::Plugin(_)
@@ -1286,6 +1290,7 @@ impl DerivedSpec {
             Self::Smooth(spec) => spec.checked(),
             Self::Threshold(spec) => spec.checked(),
             Self::Median(spec) => spec.checked(),
+            Self::Morphology(spec) => spec.checked(),
             Self::Background(spec) => spec.checked(),
             Self::Ratio(spec) => spec.checked(),
             Self::Bleach(spec) => spec.checked(),
@@ -1474,6 +1479,65 @@ impl MedianSpec {
         if !(self.radius.is_finite() && self.radius > 0.0) {
             return Err(ProtocolError::Invalid(format!(
                 "the median channel {} filters by a positive radius",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphologyKind {
+    Dilate,
+    Erode,
+    Open,
+    Close,
+}
+
+impl MorphologyKind {
+    pub fn of(kind: grana_scene::MorphologyKind) -> Self {
+        match kind {
+            grana_scene::MorphologyKind::Dilate => Self::Dilate,
+            grana_scene::MorphologyKind::Erode => Self::Erode,
+            grana_scene::MorphologyKind::Open => Self::Open,
+            grana_scene::MorphologyKind::Close => Self::Close,
+        }
+    }
+
+    pub fn kind(self) -> grana_scene::MorphologyKind {
+        match self {
+            Self::Dilate => grana_scene::MorphologyKind::Dilate,
+            Self::Erode => grana_scene::MorphologyKind::Erode,
+            Self::Open => grana_scene::MorphologyKind::Open,
+            Self::Close => grana_scene::MorphologyKind::Close,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MorphologySpec {
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) operator: MorphologyKind,
+    pub(crate) radius: f32,
+}
+
+impl MorphologySpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            &self.channel,
+            &self.name,
+            self.tint,
+            self.intensity,
+            "morphology",
+        )?;
+        if !(self.radius.is_finite() && self.radius > 0.0) {
+            return Err(ProtocolError::Invalid(format!(
+                "the morphology channel {} shapes by a positive radius",
                 self.name
             )));
         }
@@ -2283,6 +2347,8 @@ pub struct MetricSpec {
     pub(crate) statistic: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) child: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) external: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) shift: i32,
 }
@@ -3970,8 +4036,21 @@ impl MetricSpec {
         keys: &[String],
     ) -> Option<Self> {
         Some(match metric {
-            ObjectColor::Identity | ObjectColor::Coloc { .. } | ObjectColor::External(_) => {
-                return None;
+            ObjectColor::Identity | ObjectColor::Coloc { .. } => return None,
+            ObjectColor::External(index) => {
+                let column = set.external_columns().get(index as usize)?;
+                if !column.is_categorical() {
+                    return None;
+                }
+                Self {
+                    key: Some(column.key().to_string()),
+                    target: None,
+                    field: None,
+                    statistic: None,
+                    child: false,
+                    external: true,
+                    shift: 0,
+                }
             }
             ObjectColor::Score => Self {
                 key: Some(grana_measure::SCORE_KEY.to_string()),
@@ -3979,6 +4058,7 @@ impl MetricSpec {
                 field: None,
                 statistic: None,
                 child: false,
+                external: false,
                 shift: 0,
             },
             ObjectColor::Formula(index) => Self {
@@ -3987,6 +4067,7 @@ impl MetricSpec {
                 field: None,
                 statistic: None,
                 child: false,
+                external: false,
                 shift: 0,
             },
             ObjectColor::Measurement(measurement) => Self {
@@ -3995,6 +4076,7 @@ impl MetricSpec {
                 field: None,
                 statistic: None,
                 child: false,
+                external: false,
                 shift: 0,
             },
             ObjectColor::Relation {
@@ -4007,6 +4089,7 @@ impl MetricSpec {
                 field: Some(field.key()),
                 statistic: None,
                 child: false,
+                external: false,
                 shift,
             },
             ObjectColor::Child { target, field } => Self {
@@ -4021,6 +4104,7 @@ impl MetricSpec {
                     .statistic()
                     .map(|statistic| statistic.key().to_string()),
                 child: true,
+                external: false,
                 shift: 0,
             },
         })
@@ -4032,6 +4116,23 @@ impl MetricSpec {
         scene: &Scene,
         keys: &[String],
     ) -> Result<ObjectColor, ProtocolError> {
+        if self.external {
+            let key = self
+                .key
+                .as_deref()
+                .expect("a checked external label names a column");
+            let index = set
+                .external_columns()
+                .iter()
+                .position(|column| column.key() == key && column.is_categorical())
+                .ok_or_else(|| {
+                    ProtocolError::Invalid(format!(
+                        "the set {} labels its objects by the external column {key}, which the set does not carry as categorical",
+                        set.name()
+                    ))
+                })?;
+            return Ok(ObjectColor::External(index as u32));
+        }
         if self.child {
             let target = self
                 .target
@@ -4145,6 +4246,20 @@ impl MetricSpec {
                 "the label of {what} {detail}"
             )))
         };
+        if self.external {
+            if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
+                return invalid("names no external column".to_string());
+            }
+            if self.child
+                || self.target.is_some()
+                || self.field.is_some()
+                || self.statistic.is_some()
+                || self.shift != 0
+            {
+                return invalid("combines an external column with another metric".to_string());
+            }
+            return Ok(());
+        }
         if self.child {
             let Some(target) = &self.target else {
                 return invalid("names no child set".to_string());

@@ -13,10 +13,10 @@ use crate::{
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
     DerivedSpec, DistanceSpec, DriftSpec, ExternalColumnSpec, FilterSpec, FormulaSpec, GroupSpec,
     LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
-    MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec,
-    PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec,
-    ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec,
-    RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
+    MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MorphologySpec, NamedViewSpec, OriginSpec,
+    PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec,
+    PluginSpec, ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec,
+    RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
     SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
     WindowSpec,
 };
@@ -126,6 +126,16 @@ impl Protocol {
                         intensity: [intensity.min(), intensity.max()],
                         radius: median.radius(),
                     }),
+                    grana_scene::Operation::Morphology(morphology) => {
+                        DerivedSpec::Morphology(MorphologySpec {
+                            channel,
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            intensity: [intensity.min(), intensity.max()],
+                            operator: crate::MorphologyKind::of(morphology.kind()),
+                            radius: morphology.radius(),
+                        })
+                    }
                     grana_scene::Operation::Background(background) => {
                         DerivedSpec::Background(BackgroundSpec {
                             channel,

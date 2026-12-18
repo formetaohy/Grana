@@ -151,6 +151,13 @@ pub enum Message {
         set: ObjectSetId,
         features: Vec<grana_measure::Measurement>,
     },
+    SetLabelName {
+        set: ObjectSetId,
+        text: String,
+    },
+    AddManualLabel {
+        set: ObjectSetId,
+    },
     FitView,
     ToggleGallery,
     Plot(PlotEvent),

@@ -16,6 +16,7 @@ mod intensity;
 mod interop;
 mod label;
 mod localization;
+mod manual_label;
 mod mask;
 mod mesh;
 mod montage;

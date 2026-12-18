@@ -68,6 +68,13 @@ impl Protocol {
                 DerivedSpec::Median(median) => {
                     operator_info(&median.name, median.tint, median.intensity)
                 }
+                DerivedSpec::Morphology(morphology) => {
+                    if channels[source].semantics() == grana_volume::VoxelSemantics::Presence {
+                        presence_info(&morphology.name, morphology.tint)
+                    } else {
+                        operator_info(&morphology.name, morphology.tint, morphology.intensity)
+                    }
+                }
                 DerivedSpec::Background(background) => {
                     operator_info(&background.name, background.tint, background.intensity)
                 }
@@ -180,6 +187,14 @@ impl Protocol {
                         median.tint,
                         Intensity::new(median.intensity[0], median.intensity[1]),
                         median.radius,
+                    ),
+                    DerivedSpec::Morphology(morphology) => SceneDerivedSpec::morphological(
+                        morphology.operator.kind(),
+                        source,
+                        morphology.name.clone(),
+                        morphology.tint,
+                        Intensity::new(morphology.intensity[0], morphology.intensity[1]),
+                        morphology.radius,
                     ),
                     DerivedSpec::Background(background) => {
                         SceneDerivedSpec::background_subtracted(

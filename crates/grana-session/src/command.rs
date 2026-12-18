@@ -114,6 +114,9 @@ pub enum Command {
     },
     ClearMask(ObjectSetId),
     AddObject(ObjectKind),
+    AddComponents {
+        channel: usize,
+    },
     AddSegment,
     SetSegment {
         set: ObjectSetId,
@@ -143,6 +146,11 @@ pub enum Command {
     },
     AddMedianChannel {
         source: usize,
+        radius: f32,
+    },
+    AddMorphologyChannel {
+        source: usize,
+        kind: grana_scene::MorphologyKind,
         radius: f32,
     },
     AddBackgroundChannel {
@@ -220,6 +228,10 @@ pub enum Command {
         threshold: f32,
     },
     SetMedianChannel {
+        channel: usize,
+        radius: f32,
+    },
+    SetMorphologyChannel {
         channel: usize,
         radius: f32,
     },
@@ -355,6 +367,16 @@ pub enum Command {
     SetLabelMetric {
         set: ObjectSetId,
         metric: Option<ObjectColor>,
+    },
+    AddManualLabel {
+        set: ObjectSetId,
+        name: String,
+    },
+    SetManualLabel {
+        set: ObjectSetId,
+        time: u32,
+        objects: Vec<ObjectId>,
+        label: Option<u32>,
     },
     SetObjectHidden {
         set: ObjectSetId,
@@ -763,6 +785,7 @@ pub enum Action {
     ResetRendering,
     Classifier,
     ClassGrouping,
+    Labeling,
     Formula,
     ImportTable,
     MeasureGroup,
@@ -930,6 +953,7 @@ impl Command {
             }
             Self::ClearMask(set) => Nature::Edit(Edit::targeted(Action::ClearMask, set.raw())),
             Self::AddObject(_) => Nature::Edit(Edit::new(Action::AddObject)),
+            Self::AddComponents { .. } => Nature::Edit(Edit::new(Action::AddObject)),
             Self::AddSegment => Nature::Edit(Edit::new(Action::AddObject)),
             Self::SetSegment { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::ObjectParameters, set.raw()))
@@ -941,6 +965,7 @@ impl Command {
             Self::AddSmoothChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddThresholdChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddMedianChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddMorphologyChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBackgroundChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddRatioChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddArithmeticChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
@@ -970,6 +995,9 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetMedianChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetMorphologyChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetDistanceChannel { channel, .. } => {
@@ -1084,6 +1112,9 @@ impl Command {
             }
             Self::SetGrouping { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::ClassGrouping, set.raw()))
+            }
+            Self::AddManualLabel { set, .. } | Self::SetManualLabel { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::Labeling, set.raw()))
             }
             Self::AddFormulaColumn { set, .. } | Self::RemoveFormulaColumn { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::Formula, set.raw()))

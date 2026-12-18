@@ -297,7 +297,7 @@ impl GroupImage {
             let level_no_data = crate::zarr::element::no_data(&array_path, &array, level_element)?;
             match no_data {
                 None => no_data = Some(level_no_data),
-                Some(known) if known != level_no_data => {
+                Some(known) if !known.same(level_no_data) => {
                     return Err(Error::Unsupported {
                         path: tag.clone(),
                         detail: "the resolution levels disagree on the fill value".to_string(),

@@ -786,6 +786,21 @@ impl Scene {
                 "a median channel needs a radius inside its volume",
             ));
         }
+        if state.derived.iter().any(|spec| {
+            spec.morphology().is_some_and(|morphology| {
+                crate::derived::morphology_halo(
+                    morphology.kind(),
+                    morphology.radius(),
+                    self.dataset.spacing(),
+                    self.dataset.extent(),
+                )
+                .is_none()
+            })
+        }) {
+            return Err(crate::validate::fault(
+                "a morphology channel needs a radius inside its volume and halo limit",
+            ));
+        }
         let derived = state.derived != self.derived_shared();
         if derived {
             let specs = state
@@ -936,6 +951,10 @@ impl Scene {
                 }
                 Operation::Median(median) => {
                     hash = mix(hash, u64::from(median.radius().to_bits()));
+                }
+                Operation::Morphology(morphology) => {
+                    hash = mix(hash, u64::from(morphology.kind().code()));
+                    hash = mix(hash, u64::from(morphology.radius().to_bits()));
                 }
                 Operation::Background(background) => {
                     hash = mix(hash, u64::from(background.radius().to_bits()));

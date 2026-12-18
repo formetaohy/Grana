@@ -1219,6 +1219,21 @@ impl Session {
         self.document.scene.as_ref()?.detection_root(set)
     }
 
+    pub(super) fn add_components(&mut self, channel: usize) {
+        let outcome = match self.document.scene.as_mut() {
+            Some(scene) => scene.add_components(channel),
+            None => return,
+        };
+        match outcome {
+            Ok(set) => self.detect_root(set),
+            Err(fault) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(fault),
+            ))),
+        }
+    }
+
     pub(super) fn detect_root(&mut self, set: ObjectSetId) {
         let Some(root) = self.detection_root(set) else {
             return;

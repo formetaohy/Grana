@@ -696,6 +696,7 @@ pub struct Workspace {
     pub plugin_params: HashMap<(String, grana_plugin_api::Capability), Vec<f32>>,
     pub boolean: HashMap<ObjectSetId, ObjectSetId>,
     pub classifier: HashMap<ObjectSetId, Vec<Measurement>>,
+    pub label_name: HashMap<ObjectSetId, String>,
     pub relation: Option<(ObjectSetId, ObjectSetId, i32)>,
     pub relation_metric: RelationMetric,
     pub relation_filter: f32,
@@ -765,6 +766,7 @@ impl Default for Workspace {
             plugin_params: HashMap::new(),
             boolean: HashMap::new(),
             classifier: HashMap::new(),
+            label_name: HashMap::new(),
             relation: None,
             relation_metric: RelationMetric::Contact,
             relation_filter: 0.0,
@@ -892,6 +894,7 @@ impl Workspace {
         self.prompt = None;
         self.expanded.clear();
         self.classifier.clear();
+        self.label_name.clear();
         self.boolean.clear();
         self.relation = None;
         self.relation_body = RelationBody::default();

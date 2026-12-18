@@ -90,6 +90,7 @@ impl Session {
                     scene.add_object(kind, channel);
                 }
             }
+            Command::AddComponents { channel } => self.add_components(channel),
             Command::AddSegment => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     let channel = scene.selected;
@@ -131,6 +132,13 @@ impl Session {
             }
             Command::AddMedianChannel { source, radius } => {
                 self.add_median_channel(source, radius);
+            }
+            Command::AddMorphologyChannel {
+                source,
+                kind,
+                radius,
+            } => {
+                self.add_morphology_channel(source, kind, radius);
             }
             Command::AddBackgroundChannel { source, radius } => {
                 self.add_background_channel(source, radius);
@@ -197,6 +205,9 @@ impl Session {
             }
             Command::SetMedianChannel { channel, radius } => {
                 self.set_median_channel(channel, radius);
+            }
+            Command::SetMorphologyChannel { channel, radius } => {
+                self.set_morphology_channel(channel, radius);
             }
             Command::SetBackgroundChannel { channel, radius } => {
                 self.set_background_channel(channel, radius);
@@ -560,6 +571,13 @@ impl Session {
                     scene.set_label_metric(set, metric);
                 }
             }
+            Command::AddManualLabel { set, name } => self.add_manual_label(set, name),
+            Command::SetManualLabel {
+                set,
+                time,
+                objects,
+                label,
+            } => self.set_manual_label(set, time, objects, label),
             Command::SetObjectHidden {
                 set,
                 time,

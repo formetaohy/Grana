@@ -261,6 +261,32 @@ pub enum Fault {
     MedianRadius {
         name: String,
     },
+    MorphologyRadius {
+        name: String,
+    },
+    ManualLabelKind {
+        name: String,
+    },
+    ManualLabelName,
+    ManualLabelDuplicate {
+        name: String,
+    },
+    ManualLabelLimit {
+        limit: usize,
+    },
+    ManualLabelColumn {
+        name: String,
+    },
+    ManualLabelObject {
+        time: u32,
+        object: u32,
+    },
+    ManualLabelCode {
+        code: u32,
+    },
+    ComponentsPresence {
+        name: String,
+    },
     NotOperator {
         name: String,
     },
@@ -1555,6 +1581,44 @@ impl Fault {
             Self::MedianRadius { name } => match english {
                 true => format!("the median channel {name} needs a radius inside its volume"),
                 false => format!("中值通道 {name} 的半径超出体数据范围"),
+            },
+            Self::MorphologyRadius { name } => match english {
+                true => format!(
+                    "the morphology channel {name} needs a radius inside its volume and halo limit"
+                ),
+                false => format!("形态学通道 {name} 的半径超出体数据或晕圈限制"),
+            },
+            Self::ManualLabelKind { name } => match english {
+                true => format!("the object set {name} does not carry manual labels"),
+                false => format!("对象集 {name} 不支持手工标签"),
+            },
+            Self::ManualLabelName => match english {
+                true => "a manual label needs a name".to_string(),
+                false => "手工标签需要名称".to_string(),
+            },
+            Self::ManualLabelDuplicate { name } => match english {
+                true => format!("the object set already carries the label {name}"),
+                false => format!("该对象集已有标签 {name}"),
+            },
+            Self::ManualLabelLimit { limit } => match english {
+                true => format!("an object set carries at most {limit} manual labels"),
+                false => format!("一个对象集最多有 {limit} 个手工标签"),
+            },
+            Self::ManualLabelColumn { name } => match english {
+                true => format!("the object set {name} has no manual label column"),
+                false => format!("对象集 {name} 尚无手工标签列"),
+            },
+            Self::ManualLabelObject { time, object } => match english {
+                true => format!("frame {time} holds no object {object} to label"),
+                false => format!("第 {time} 帧没有可标注的对象 {object}"),
+            },
+            Self::ManualLabelCode { code } => match english {
+                true => format!("the manual label code {code} names no listed label"),
+                false => format!("手工标签编号 {code} 不在标签列表中"),
+            },
+            Self::ComponentsPresence { name } => match english {
+                true => format!("connected components need a presence channel, not {name}"),
+                false => format!("连通域需要存在语义的二值通道，而不是 {name}"),
             },
             Self::NotOperator { name } => match english {
                 true => format!("{name} is not an operator channel"),

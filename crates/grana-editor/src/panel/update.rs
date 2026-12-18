@@ -683,6 +683,24 @@ pub fn apply(
             Message::SetClassifierFeatures { set, features } => {
                 workspace.classifier.insert(set, features);
             }
+            Message::SetLabelName { set, text } => {
+                workspace.label_name.insert(set, text);
+            }
+            Message::AddManualLabel { set } => {
+                let name = workspace
+                    .label_name
+                    .get(&set)
+                    .map(|text| text.trim().to_string())
+                    .unwrap_or_default();
+                if !name.is_empty()
+                    && view
+                        .scene
+                        .is_some_and(|scene| scene.objects.get(set).is_some())
+                {
+                    commands.push(Command::AddManualLabel { set, name });
+                    workspace.label_name.remove(&set);
+                }
+            }
             Message::FitView => {
                 workspace.flight = None;
                 if let Some(scene) = view.scene {

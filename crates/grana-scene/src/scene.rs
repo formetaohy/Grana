@@ -34,7 +34,8 @@ use grana_display::{Coloring, Extent, Material, Shading, identity};
 use grana_geometry::ray_hit;
 use grana_measure::{Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, Table};
 use grana_object::{
-    MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, TrackId, TrackParams, TrackSet,
+    MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, SurfaceFilter, SurfaceParams,
+    Threshold, TrackId, TrackParams, TrackSet,
 };
 use grana_optics::Psf;
 use grana_profile::SampleContext;
@@ -282,6 +283,19 @@ impl Scene {
                 .is_none()
         {
             return Err(grana_i18n::Fault::MedianRadius {
+                name: spec.name().to_string(),
+            });
+        }
+        if let Some(morphology) = spec.morphology()
+            && crate::derived::morphology_halo(
+                morphology.kind(),
+                morphology.radius(),
+                self.dataset.spacing(),
+                self.dataset.extent(),
+            )
+            .is_none()
+        {
+            return Err(grana_i18n::Fault::MorphologyRadius {
                 name: spec.name().to_string(),
             });
         }
@@ -711,6 +725,40 @@ impl Scene {
         let operation = Operation::Median(crate::derived::MedianSpec::new(radius));
         self.replace_operation(channel, operation, None, |operation| {
             operation.median().is_some()
+        })
+    }
+
+    pub fn set_morphology(
+        &mut self,
+        channel: usize,
+        radius: f32,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels || channel >= self.channels.len() {
+            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+        }
+        let Some(entry) = self.derived.get(channel - self.base_channels) else {
+            return Err(grana_i18n::Fault::DerivedMissing);
+        };
+        let name = entry.spec().name().to_string();
+        let Some(morphology) = entry.spec().morphology() else {
+            return Err(grana_i18n::Fault::OperatorKind { name });
+        };
+        if crate::derived::morphology_halo(
+            morphology.kind(),
+            radius,
+            self.dataset.spacing(),
+            self.dataset.extent(),
+        )
+        .is_none()
+        {
+            return Err(grana_i18n::Fault::MorphologyRadius { name });
+        }
+        let operation = Operation::Morphology(crate::derived::MorphologySpec::new(
+            morphology.kind(),
+            radius,
+        ));
+        self.replace_operation(channel, operation, None, |operation| {
+            operation.morphology().is_some()
         })
     }
 
@@ -1292,6 +1340,45 @@ impl Scene {
         let id = self.objects.add(kind, channel, &self.dataset);
         self.align(id);
         id
+    }
+
+    pub fn add_components(&mut self, channel: usize) -> Result<ObjectSetId, grana_i18n::Fault> {
+        let info =
+            self.dataset
+                .channels()
+                .get(channel)
+                .ok_or(grana_i18n::Fault::ComponentsPresence {
+                    name: channel.to_string(),
+                })?;
+        if info.semantics() != VoxelSemantics::Presence {
+            return Err(grana_i18n::Fault::ComponentsPresence {
+                name: info.name().to_string(),
+            });
+        }
+        let params = SurfaceParams::new(
+            Threshold::absolute(0.5),
+            Reach::of([0.0; 3]),
+            0.0,
+            0.0,
+            SurfaceFilter::new(0.0, 0.0, 0.0, 0.0),
+        );
+        let mut ordinal = 1;
+        let name = loop {
+            let name = match ordinal {
+                1 => "Components".to_string(),
+                ordinal => format!("Components {ordinal}"),
+            };
+            if !self.objects.iter().any(|set| set.name() == name) {
+                break name;
+            }
+            ordinal += 1;
+        };
+        let id = self.add_object(ObjectKind::Surfaces, channel);
+        if let Some(set) = self.objects.get_mut(id) {
+            set.set_params(ObjectParams::Surfaces(params));
+        }
+        self.rename_object(id, &name);
+        Ok(id)
     }
 
     pub fn add_segment(&mut self, channel: usize, params: SegmentParams) -> ObjectSetId {
@@ -2267,6 +2354,7 @@ impl Scene {
         if self.derived.iter().any(|entry| {
             entry.spec().smooth().is_some()
                 || entry.spec().median().is_some()
+                || entry.spec().morphology().is_some()
                 || entry.spec().background().is_some()
         }) {
             blocked.push(grana_i18n::Fault::RescaleScalarLength);

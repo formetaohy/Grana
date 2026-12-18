@@ -40,6 +40,18 @@ pub(super) fn label_metrics(
         }
     }
     options.extend(
+        set.external_columns()
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| column.is_categorical())
+            .map(|(index, column)| {
+                (
+                    Some(ObjectColor::External(index as u32)),
+                    grana_i18n::measure::column(language, column.label()),
+                )
+            }),
+    );
+    options.extend(
         set.formula_columns()
             .iter()
             .enumerate()

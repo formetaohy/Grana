@@ -69,6 +69,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::ResetRendering => ("rendering reset", "重置渲染"),
         Action::Classifier => ("object classifier", "对象分类器"),
         Action::ClassGrouping => ("class grouping", "类别分组"),
+        Action::Labeling => ("manual labels", "手工标签"),
         Action::Formula => ("formula column", "公式列"),
         Action::ImportTable => ("import table", "导入表格"),
         Action::MeasureGroup => ("statistics group", "统计分组"),

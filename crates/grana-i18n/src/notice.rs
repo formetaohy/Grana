@@ -96,6 +96,7 @@ pub enum Notice {
     BooleanChannelCombinesTwoPresence,
     ThresholdChannelMissing,
     MedianChannelMissing,
+    MorphologyChannelMissing,
     ChannelIntensityRangeThreshold,
     DistanceChannelSource,
     DivisionLinksTrackEndTwo,
@@ -269,7 +270,9 @@ pub enum Notice {
     CalibratingRestored(String),
     SmoothedChannel(String, String),
     MedianChannel(String, String),
+    MorphologyChannel(String, String),
     ThresholdChannel(String, String),
+    ManualLabel(String),
     BackgroundChannel(String, String),
     PluginChannel(String, String, String),
     PluginChannelMissing,
@@ -731,6 +734,10 @@ impl Notice {
             Self::MedianChannelMissing => match english {
                 true => "the channel to filter with a median is missing".to_string(),
                 false => "缺少待中值滤波的通道".to_string(),
+            },
+            Self::MorphologyChannelMissing => match english {
+                true => "the channel to shape morphologically is missing".to_string(),
+                false => "缺少待形态学处理的通道".to_string(),
             },
             Self::ChannelIntensityRangeThreshold => match english {
                 true => "the channel has no intensity range to threshold".to_string(),
@@ -1420,9 +1427,17 @@ impl Notice {
                 true => format!("median channel {name} filters {source}"),
                 false => format!("中值通道 {name} 滤波 {source}"),
             },
+            Self::MorphologyChannel(name, source) => match english {
+                true => format!("morphology channel {name} shapes {source}"),
+                false => format!("形态学通道 {name} 处理 {source}"),
+            },
             Self::ThresholdChannel(name, source) => match english {
                 true => format!("threshold channel {name} thresholds {source}"),
                 false => format!("阈值通道 {name} 阈值化 {source}"),
+            },
+            Self::ManualLabel(name) => match english {
+                true => format!("added the manual label {name}"),
+                false => format!("已添加手工标签 {name}"),
             },
             Self::BackgroundChannel(name, source) => match english {
                 true => format!("background channel {name} removes the background of {source}"),

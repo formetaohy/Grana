@@ -72,6 +72,7 @@ pub fn term(language: Language, english: &str) -> Option<String> {
         "intensity" => "强度",
         "classifier" => "分类器",
         "class" => "类别",
+        "Manual label" => "手工标签",
         "target" => "目标",
         "children" => "子对象",
         "Pearson" => "皮尔逊",

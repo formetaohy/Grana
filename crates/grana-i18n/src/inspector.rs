@@ -57,6 +57,10 @@ labels! {
     radius => "Radius" / "半径";
     smooth => "Smooth" / "平滑";
     median => "Median" / "中值";
+    dilate => "Dilate" / "膨胀";
+    erode => "Erode" / "腐蚀";
+    morph_open => "Open" / "开运算";
+    morph_close => "Close" / "闭运算";
     threshold => "Threshold" / "阈值";
     distance => "Distance" / "距离";
     max_distance => "Max distance" / "最大距离";

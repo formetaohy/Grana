@@ -1,10 +1,11 @@
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use rayon::prelude::*;
 
 use grana_scene::{
-    BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, Operation,
-    PixelClassifierSpec, median_halo,
+    BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, MorphologyKind,
+    Operation, PixelClassifierSpec, median_halo, morphology_halo,
 };
 use grana_volume::{ChannelInfo, Level, Spacing, VoxelData};
 
@@ -29,6 +30,15 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
                     name: spec.name().to_string(),
                 })
             })?
+        }
+        Operation::Morphology(morphology) => {
+            morphology_halo(morphology.kind(), morphology.radius(), spacing, extent).ok_or_else(
+                || {
+                    ChannelsError::derived(Fault::MorphologyRadius {
+                        name: spec.name().to_string(),
+                    })
+                },
+            )?
         }
         Operation::Background(background) => background
             .radius()
@@ -84,6 +94,9 @@ pub(super) fn read(
             threshold_channel(spec, reader, ranges, channels, threshold.threshold())
         }
         Operation::Median(_) => median_channel(spec, reader, ranges, info, channels),
+        Operation::Morphology(morphology) => {
+            morphology_channel(spec, morphology.kind(), reader, ranges, info, channels)
+        }
         Operation::Background(_) => background_channel(spec, reader, ranges, info, channels),
         Operation::Ratio(ratio) => {
             ratio_channel(spec, reader, ranges, channels, ratio.denominator())
@@ -271,6 +284,102 @@ fn median_of(values: &mut [f32]) -> f32 {
         .copied()
         .fold(f32::NEG_INFINITY, f32::max);
     0.5 * lower + 0.5 * upper
+}
+
+fn morphology_channel(
+    spec: &DerivedSpec,
+    kind: MorphologyKind,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    info: Level,
+    channels: &[ChannelInfo],
+) -> Result<VoxelData, ChannelsError> {
+    let halo = halo(spec, info)?;
+    let extent = info.extent();
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let expanded = expand(ranges, &halo, &limits);
+    let data = reader.read(spec.source(), &expanded)?;
+    let source = channel_info(channels, spec, spec.source())?;
+    let dims = dims(&expanded);
+    let mut values = vec![0.0f32; dims[0] * dims[1] * dims[2]];
+    data.write_values_absent_as_nan(source.no_data(), &mut values);
+    let reach = halo.map(|total| total / kind.passes());
+    let passes: &[bool] = match kind {
+        MorphologyKind::Dilate => &[true],
+        MorphologyKind::Erode => &[false],
+        MorphologyKind::Open => &[false, true],
+        MorphologyKind::Close => &[true, false],
+    };
+    for maximize in passes {
+        for (axis, reach) in reach.iter().enumerate() {
+            if *reach > 0 {
+                values = morphology_axis(&values, dims, axis, *reach as usize, *maximize);
+            }
+        }
+    }
+    Ok(crop(&values, &expanded, ranges))
+}
+
+fn morphology_axis(
+    values: &[f32],
+    dims: [usize; 3],
+    axis: usize,
+    reach: usize,
+    maximize: bool,
+) -> Vec<f32> {
+    let line = dims[axis];
+    if line == 0 || values.is_empty() {
+        return Vec::new();
+    }
+    let stride = [1usize, dims[0], dims[0] * dims[1]][axis];
+    let outer = [dims[1] * dims[2], dims[0] * dims[2], dims[0] * dims[1]][axis];
+    let lines = (0..outer)
+        .into_par_iter()
+        .map(|index| {
+            let base = line_base(index, axis, dims[0], dims[1]);
+            let mut result = vec![f32::NAN; line];
+            let mut window: VecDeque<(usize, f32)> = VecDeque::new();
+            let mut next = 0usize;
+            for (position, slot) in result.iter_mut().enumerate() {
+                let high = (position + reach).min(line - 1);
+                while next <= high {
+                    let value = values[base + next * stride];
+                    if value.is_finite() {
+                        while window.back().is_some_and(|(_, held)| {
+                            if maximize {
+                                *held <= value
+                            } else {
+                                *held >= value
+                            }
+                        }) {
+                            window.pop_back();
+                        }
+                        window.push_back((next, value));
+                    }
+                    next += 1;
+                }
+                let low = position.saturating_sub(reach);
+                while window.front().is_some_and(|(at, _)| *at < low) {
+                    window.pop_front();
+                }
+                if let Some((_, value)) = window.front() {
+                    *slot = *value;
+                }
+            }
+            (base, result)
+        })
+        .collect::<Vec<_>>();
+    let mut output = vec![f32::NAN; values.len()];
+    for (base, line) in lines {
+        if stride == 1 {
+            output[base..base + line.len()].copy_from_slice(&line);
+        } else {
+            for (position, value) in line.into_iter().enumerate() {
+                output[base + position * stride] = value;
+            }
+        }
+    }
+    output
 }
 
 fn pixel_classifier_channel(

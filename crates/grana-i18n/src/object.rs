@@ -18,6 +18,7 @@ labels! {
     cells_noun => "cells" / "细胞";
     spines_noun => "spines" / "棘突";
     segments => "Segments" / "分割";
+    components => "Connected Components" / "连通域";
     import_labels => "Import Labels" / "导入标签";
     import_table => "Import Table" / "导入表格";
     import_tracks => "Import Tracks" / "导入轨迹";
@@ -64,6 +65,11 @@ labels! {
     coloring => "Coloring" / "着色";
     color => "Color" / "颜色";
     classifier => "Classifier" / "分类器";
+    manual_labels => "Manual Labels" / "手工标签";
+    add_label => "Add Label" / "添加标签";
+    clear_label => "Clear Label" / "清除标签";
+    select_to_label => "Select objects in the view to label them" / "在视图中选择对象以分配标签";
+    label_pending => "Name the label first" / "请先填写标签名称";
     train_classifier => "Train Classifier" / "训练分类器";
     retrain_classifier => "Retrain Classifier" / "重新训练分类器";
     clear_classifier => "Clear Classifier" / "清除分类器";

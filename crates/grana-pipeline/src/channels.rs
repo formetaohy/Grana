@@ -180,6 +180,10 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
             Operation::Smooth(smooth) => smooth.sigma().to_bits().hash(&mut hasher),
             Operation::Threshold(threshold) => threshold.threshold().to_bits().hash(&mut hasher),
             Operation::Median(median) => median.radius().to_bits().hash(&mut hasher),
+            Operation::Morphology(morphology) => {
+                morphology.kind().code().hash(&mut hasher);
+                morphology.radius().to_bits().hash(&mut hasher);
+            }
             Operation::Background(background) => background.radius().to_bits().hash(&mut hasher),
             Operation::Ratio(ratio) => ratio.denominator().hash(&mut hasher),
             Operation::Linear(linear) => {
@@ -914,6 +918,7 @@ impl Channels {
                     Operation::Smooth(_)
                     | Operation::Threshold(_)
                     | Operation::Median(_)
+                    | Operation::Morphology(_)
                     | Operation::Background(_)
                     | Operation::Ratio(_)
                     | Operation::Linear(_)

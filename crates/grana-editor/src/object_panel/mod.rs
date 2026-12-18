@@ -24,6 +24,7 @@ mod card;
 mod classifier;
 mod detail;
 mod filament;
+mod labeling;
 mod localization;
 mod metrics;
 mod morph;
@@ -174,6 +175,24 @@ fn add_menu<'a>(
             key,
             symbol,
             kind_name(language, kind),
+            message,
+        ));
+    }
+    if state.scene.channel(state.scene.selected).semantics()
+        == grana_volume::VoxelSemantics::Presence
+    {
+        let message = if loading {
+            Message::Noop
+        } else {
+            Message::Command(Command::AddComponents {
+                channel: state.scene.selected,
+            })
+        };
+        rows.push(action_row(
+            ctx,
+            "add.components",
+            Icon::Cube,
+            grana_i18n::object::components(language),
             message,
         ));
     }
@@ -387,6 +406,7 @@ fn object<'a>(
         }
         if state.access.author() {
             children.extend(classifier(ctx, state, id, width));
+            children.extend(labeling::controls(ctx, state, id, width));
         }
         children.extend(appearance(ctx, state, id, width));
         children.extend(card::plugin_transforms(ctx, state, id));

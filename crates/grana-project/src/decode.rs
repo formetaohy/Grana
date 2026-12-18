@@ -252,6 +252,14 @@ impl Decode for DerivedSpec {
                 }
                 Operation::Median(grana_scene::MedianSpec::new(radius))
             }
+            13 => {
+                let kind = grana_scene::MorphologyKind::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
+                let radius = reader.f32()?;
+                if !(radius.is_finite() && radius > 0.0) {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Morphology(grana_scene::MorphologySpec::new(kind, radius))
+            }
             3 => {
                 let radius = reader.f32()?;
                 if !(radius.is_finite() && radius > 0.0) {

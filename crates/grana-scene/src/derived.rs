@@ -18,6 +18,107 @@ const INTENSITY_FLOOR: f32 = 0.0;
 pub const GAUSSIAN_REACH: f32 = 3.0;
 pub const DISTANCE_HALO_LIMIT: u32 = 64;
 pub const MEDIAN_HALO_LIMIT: u32 = 2;
+pub const MORPHOLOGY_HALO_LIMIT: u32 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MorphologyKind {
+    Dilate,
+    Erode,
+    Open,
+    Close,
+}
+
+impl MorphologyKind {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Dilate => 0,
+            Self::Erode => 1,
+            Self::Open => 2,
+            Self::Close => 3,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Dilate),
+            1 => Some(Self::Erode),
+            2 => Some(Self::Open),
+            3 => Some(Self::Close),
+            _ => None,
+        }
+    }
+
+    pub fn passes(self) -> u32 {
+        match self {
+            Self::Dilate | Self::Erode => 1,
+            Self::Open | Self::Close => 2,
+        }
+    }
+}
+
+fn morphology_reach(radius: f32, spacing: Spacing, extent: Extent) -> Option<[u32; 3]> {
+    if !(radius.is_finite() && radius > 0.0) {
+        return None;
+    }
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let mut reach = [0u32; 3];
+    for axis in 0..3 {
+        if limits[axis] <= 1 {
+            continue;
+        }
+        let voxels = (radius / steps[axis]).round().max(1.0);
+        let ceiling = (MORPHOLOGY_HALO_LIMIT as f32).min(limits[axis] as f32);
+        if voxels > ceiling {
+            return None;
+        }
+        reach[axis] = voxels as u32;
+        if reach[axis] >= limits[axis] {
+            return None;
+        }
+    }
+    Some(reach)
+}
+
+pub fn morphology_halo(
+    kind: MorphologyKind,
+    radius: f32,
+    spacing: Spacing,
+    extent: Extent,
+) -> Option<[u32; 3]> {
+    let reach = morphology_reach(radius, spacing, extent)?;
+    let passes = kind.passes();
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let mut halo = [0u32; 3];
+    for axis in 0..3 {
+        let total = reach[axis].checked_mul(passes)?;
+        if total > MORPHOLOGY_HALO_LIMIT || (reach[axis] > 0 && total >= limits[axis]) {
+            return None;
+        }
+        halo[axis] = total;
+    }
+    Some(halo)
+}
+
+pub fn morphology_limit(kind: MorphologyKind, spacing: Spacing, extent: Extent) -> f32 {
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let passes = kind.passes();
+    let mut limit = f32::INFINITY;
+    let mut active = false;
+    for axis in 0..3 {
+        if limits[axis] <= 1 {
+            continue;
+        }
+        active = true;
+        let allowed = (MORPHOLOGY_HALO_LIMIT / passes).min((limits[axis] - 1) / passes);
+        if allowed == 0 {
+            return 0.0;
+        }
+        limit = limit.min(allowed as f32 * steps[axis]);
+    }
+    if active { limit } else { 0.0 }
+}
 
 pub fn median_halo(radius: f32, spacing: Spacing, extent: Extent) -> Option<[u32; 3]> {
     if !(radius.is_finite() && radius > 0.0) {
@@ -150,6 +251,30 @@ impl MedianSpec {
             "a median operator filters by a positive radius"
         );
         Self { radius }
+    }
+
+    pub fn radius(self) -> f32 {
+        self.radius
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorphologySpec {
+    kind: MorphologyKind,
+    radius: f32,
+}
+
+impl MorphologySpec {
+    pub fn new(kind: MorphologyKind, radius: f32) -> Self {
+        assert!(
+            radius.is_finite() && radius > 0.0,
+            "a morphology operator shapes by a positive radius"
+        );
+        Self { kind, radius }
+    }
+
+    pub fn kind(self) -> MorphologyKind {
+        self.kind
     }
 
     pub fn radius(self) -> f32 {
@@ -701,6 +826,7 @@ pub enum Operation {
     Smooth(SmoothSpec),
     Threshold(ThresholdSpec),
     Median(MedianSpec),
+    Morphology(MorphologySpec),
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach,
@@ -719,6 +845,7 @@ impl Operation {
             | Self::Smooth(_)
             | Self::Threshold(_)
             | Self::Median(_)
+            | Self::Morphology(_)
             | Self::Background(_)
             | Self::Ratio(_)
             | Self::Bleach
@@ -752,6 +879,7 @@ impl Operation {
             | Self::Smooth(_)
             | Self::Threshold(_)
             | Self::Median(_)
+            | Self::Morphology(_)
             | Self::Background(_)
             | Self::Ratio(_)
             | Self::Bleach
@@ -780,6 +908,13 @@ impl Operation {
     pub fn median(&self) -> Option<f32> {
         match self {
             Self::Median(spec) => Some(spec.radius()),
+            _ => None,
+        }
+    }
+
+    pub fn morphology(&self) -> Option<MorphologySpec> {
+        match self {
+            Self::Morphology(spec) => Some(*spec),
             _ => None,
         }
     }
@@ -837,6 +972,7 @@ impl Operation {
             | Self::Smooth(_)
             | Self::Threshold(_)
             | Self::Median(_)
+            | Self::Morphology(_)
             | Self::Background(_)
             | Self::Bleach
             | Self::Plugin(_)
@@ -853,6 +989,9 @@ impl Operation {
         match self {
             Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
             Self::Median(spec) => Self::Median(MedianSpec::new(spec.radius() * length)),
+            Self::Morphology(spec) => {
+                Self::Morphology(MorphologySpec::new(spec.kind(), spec.radius() * length))
+            }
             Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
             Self::PixelClassifier(spec) => Self::PixelClassifier(spec.scaled(stretch)),
             Self::Distance(spec) => {
@@ -873,6 +1012,7 @@ impl Operation {
         match self {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
             Self::Median(median) => Some(median.radius()),
+            Self::Morphology(morphology) => Some(morphology.radius()),
             Self::Background(background) => Some(background.radius()),
             Self::Distance(distance) => Some(distance.max_distance()),
             Self::Mask { .. }
@@ -1014,6 +1154,23 @@ impl DerivedSpec {
             tint,
             intensity,
             Operation::Median(MedianSpec::new(radius)),
+        )
+    }
+
+    pub fn morphological(
+        kind: MorphologyKind,
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        intensity: Intensity,
+        radius: f32,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            intensity,
+            Operation::Morphology(MorphologySpec::new(kind, radius)),
         )
     }
 
@@ -1239,6 +1396,7 @@ impl DerivedSpec {
             | Operation::Smooth(_)
             | Operation::Threshold(_)
             | Operation::Median(_)
+            | Operation::Morphology(_)
             | Operation::Background(_)
             | Operation::Bleach
             | Operation::Plugin(_)
@@ -1277,6 +1435,10 @@ impl DerivedSpec {
         self.operation.median()
     }
 
+    pub fn morphology(&self) -> Option<MorphologySpec> {
+        self.operation.morphology()
+    }
+
     pub fn background(&self) -> Option<f32> {
         self.operation.background()
     }
@@ -1312,6 +1474,9 @@ impl DerivedSpec {
                 source.format(),
             ),
             Operation::Boolean(_) | Operation::Threshold(_) => presence_info(&self.name, self.tint),
+            Operation::Morphology(_) if source.semantics() == VoxelSemantics::Presence => {
+                presence_info(&self.name, self.tint)
+            }
             Operation::Restore(_) | Operation::Bleach => ChannelInfo::new(
                 self.name.clone(),
                 self.tint,
@@ -1321,6 +1486,7 @@ impl DerivedSpec {
             .with_illumination(source.illumination()),
             Operation::Smooth(_)
             | Operation::Median(_)
+            | Operation::Morphology(_)
             | Operation::Background(_)
             | Operation::Plugin(_) => ChannelInfo::new(
                 self.name.clone(),

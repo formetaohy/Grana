@@ -464,6 +464,35 @@ pub(super) fn display<'a>(
                     },
                 ));
             }
+            grana_scene::Operation::Morphology(morphology) => {
+                let voxel = scene.dataset.voxel_size().min_element().max(1.0e-4);
+                let current = morphology.radius();
+                let limit = grana_scene::morphology_limit(
+                    morphology.kind(),
+                    scene.dataset.spacing(),
+                    scene.dataset.extent(),
+                );
+                let minimum = current.min(voxel * 0.25).max(1.0e-4);
+                let maximum = current.max(limit).max(minimum * 2.0);
+                children.push(view::slider_event(
+                    ctx,
+                    "operator.morphology.radius",
+                    Some(grana_i18n::inspector::radius(language)),
+                    current,
+                    minimum..=maximum,
+                    &format!(
+                        "{:.2} {}",
+                        current,
+                        grana_measure::Unit::length(scene.space()).suffix()
+                    ),
+                    move |value| {
+                        Message::Command(Command::SetMorphologyChannel {
+                            channel: index,
+                            radius: value.clamp(minimum, maximum),
+                        })
+                    },
+                ));
+            }
             grana_scene::Operation::Background(background) => {
                 children.push(view::slider_event(
                     ctx,
@@ -655,6 +684,52 @@ pub(super) fn display<'a>(
                 threshold: 0.5
                     * (scene.channels[index].window.min() + scene.channels[index].window.max()),
             }));
+            let morphology = |ctx: &mut BuildContext<'_, Message>,
+                              suffix: &str,
+                              label: &str,
+                              kind: grana_scene::MorphologyKind| {
+                let limit = grana_scene::morphology_limit(
+                    kind,
+                    scene.dataset.spacing(),
+                    scene.dataset.extent(),
+                );
+                let default_radius = if limit > 0.0 {
+                    voxel.max(1.0e-4).min(limit)
+                } else {
+                    voxel.max(1.0e-4)
+                };
+                view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
+                    .named(&format!("operator.morphology.{suffix}"))
+                    .press(Message::Command(Command::AddMorphologyChannel {
+                        source: index,
+                        kind,
+                        radius: default_radius,
+                    }))
+            };
+            let dilate = morphology(
+                ctx,
+                "dilate",
+                grana_i18n::inspector::dilate(language),
+                grana_scene::MorphologyKind::Dilate,
+            );
+            let erode = morphology(
+                ctx,
+                "erode",
+                grana_i18n::inspector::erode(language),
+                grana_scene::MorphologyKind::Erode,
+            );
+            let open = morphology(
+                ctx,
+                "open",
+                grana_i18n::inspector::morph_open(language),
+                grana_scene::MorphologyKind::Open,
+            );
+            let close = morphology(
+                ctx,
+                "close",
+                grana_i18n::inspector::morph_close(language),
+                grana_scene::MorphologyKind::Close,
+            );
             let background = view::button_with(
                 ctx,
                 grana_i18n::inspector::background(language),
@@ -723,8 +798,8 @@ pub(super) fn display<'a>(
             ops.push(ctx.button_group_grid(
                 2,
                 [
-                    smooth, median, threshold, background, ratio, bleach, arithmetic, boolean,
-                    distance, classifier,
+                    smooth, median, dilate, erode, open, close, threshold, background, ratio,
+                    bleach, arithmetic, boolean, distance, classifier,
                 ],
             ));
             let ratio_edit = matches!(

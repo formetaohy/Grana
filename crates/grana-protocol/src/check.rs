@@ -345,6 +345,18 @@ impl Protocol {
                         set.name, target
                     )));
                 }
+                if label.external
+                    && !label.key.as_deref().is_some_and(|key| {
+                        set.external.iter().any(|held| {
+                            held.key() == key && matches!(held, ExternalColumnSpec::Category { .. })
+                        })
+                    })
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} labels its objects by an external column, which the protocol does not carry as categorical",
+                        set.name
+                    )));
+                }
             }
             if let Some(color) = &set.track_by {
                 color.checked(&format!("the tracks of {}", set.name))?;
