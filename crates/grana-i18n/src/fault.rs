@@ -255,6 +255,12 @@ pub enum Fault {
     OperatorHalo {
         name: String,
     },
+    ThresholdValue {
+        name: String,
+    },
+    MedianRadius {
+        name: String,
+    },
     NotOperator {
         name: String,
     },
@@ -1541,6 +1547,14 @@ impl Fault {
                     "the operator channel {name} needs a halo wider than its volume"
                 ),
                 false => format!("算子通道 {name} 需要的晕圈比其体数据还宽"),
+            },
+            Self::ThresholdValue { name } => match english {
+                true => format!("the threshold channel {name} needs a finite threshold"),
+                false => format!("阈值通道 {name} 需要有限阈值"),
+            },
+            Self::MedianRadius { name } => match english {
+                true => format!("the median channel {name} needs a radius inside its volume"),
+                false => format!("中值通道 {name} 的半径超出体数据范围"),
             },
             Self::NotOperator { name } => match english {
                 true => format!("{name} is not an operator channel"),

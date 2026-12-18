@@ -776,6 +776,16 @@ impl Scene {
             self.frame_count(),
         );
         state.validate(shape)?;
+        if state.derived.iter().any(|spec| {
+            spec.median().is_some_and(|radius| {
+                crate::derived::median_halo(radius, self.dataset.spacing(), self.dataset.extent())
+                    .is_none()
+            })
+        }) {
+            return Err(crate::validate::fault(
+                "a median channel needs a radius inside its volume",
+            ));
+        }
         let derived = state.derived != self.derived_shared();
         if derived {
             let specs = state
@@ -920,6 +930,12 @@ impl Scene {
                 }
                 Operation::Smooth(smooth) => {
                     hash = mix(hash, u64::from(smooth.sigma().to_bits()));
+                }
+                Operation::Threshold(threshold) => {
+                    hash = mix(hash, u64::from(threshold.threshold().to_bits()));
+                }
+                Operation::Median(median) => {
+                    hash = mix(hash, u64::from(median.radius().to_bits()));
                 }
                 Operation::Background(background) => {
                     hash = mix(hash, u64::from(background.radius().to_bits()));

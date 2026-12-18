@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use grana_scene::{
     BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, Operation,
-    PixelClassifierSpec,
+    PixelClassifierSpec, median_halo,
 };
 use grana_volume::{ChannelInfo, Level, Spacing, VoxelData};
 
@@ -23,6 +23,13 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
     let spacing = info.spacing();
     let result = match spec.operation() {
         Operation::Smooth(smooth) => smooth_reach(spacing, smooth.sigma()),
+        Operation::Median(median) => {
+            median_halo(median.radius(), spacing, extent).ok_or_else(|| {
+                ChannelsError::derived(Fault::MedianRadius {
+                    name: spec.name().to_string(),
+                })
+            })?
+        }
         Operation::Background(background) => background
             .radius()
             .map_axis(spacing, |radius, step| radius / step)
@@ -31,7 +38,8 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
             Some(sigma) => smooth_reach(spacing, sigma),
             None => [0; 3],
         },
-        Operation::Ratio(_)
+        Operation::Threshold(_)
+        | Operation::Ratio(_)
         | Operation::Mask { .. }
         | Operation::Restore(_)
         | Operation::Bleach
@@ -72,6 +80,10 @@ pub(super) fn read(
         Operation::Smooth(smooth) => {
             smooth_channel(spec, reader, ranges, info, smooth.sigma(), channels)
         }
+        Operation::Threshold(threshold) => {
+            threshold_channel(spec, reader, ranges, channels, threshold.threshold())
+        }
+        Operation::Median(_) => median_channel(spec, reader, ranges, info, channels),
         Operation::Background(_) => background_channel(spec, reader, ranges, info, channels),
         Operation::Ratio(ratio) => {
             ratio_channel(spec, reader, ranges, channels, ratio.denominator())
@@ -162,6 +174,103 @@ pub(super) fn smooth_field(
         }
     }
     Ok(crop(&values, &expanded, ranges))
+}
+
+fn threshold_channel(
+    spec: &DerivedSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    channels: &[ChannelInfo],
+    threshold: f32,
+) -> Result<VoxelData, ChannelsError> {
+    let source = channel_info(channels, spec, spec.source())?;
+    let data = reader.read(spec.source(), ranges)?;
+    let mut values = vec![0.0f32; data.voxel_count()];
+    data.write_values_absent_as_nan(source.no_data(), &mut values);
+    let values = values
+        .into_iter()
+        .map(|value| {
+            if value.is_finite() && value >= threshold {
+                1.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    Ok(VoxelData::F32(values))
+}
+
+fn median_channel(
+    spec: &DerivedSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    info: Level,
+    channels: &[ChannelInfo],
+) -> Result<VoxelData, ChannelsError> {
+    let halo = halo(spec, info)?;
+    let extent = info.extent();
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let expanded = expand(ranges, &halo, &limits);
+    let data = reader.read(spec.source(), &expanded)?;
+    let source = channel_info(channels, spec, spec.source())?;
+    let expanded_dims = dims(&expanded);
+    let mut values = vec![0.0f32; expanded_dims[0] * expanded_dims[1] * expanded_dims[2]];
+    data.write_values_absent_as_nan(source.no_data(), &mut values);
+    let output_dims = dims(ranges);
+    let mut output = vec![f32::NAN; output_dims[0] * output_dims[1] * output_dims[2]];
+    let [rx, ry, rz] = halo.map(|radius| radius as usize);
+    output
+        .par_chunks_mut(output_dims[0])
+        .enumerate()
+        .for_each(|(row, output)| {
+            let y = ranges[1].start as usize + row % output_dims[1];
+            let z = ranges[2].start as usize + row / output_dims[1];
+            let ey = y - expanded[1].start as usize;
+            let ez = z - expanded[2].start as usize;
+            let y0 = ey.saturating_sub(ry);
+            let y1 = (ey + ry + 1).min(expanded_dims[1]);
+            let z0 = ez.saturating_sub(rz);
+            let z1 = (ez + rz + 1).min(expanded_dims[2]);
+            let mut window = Vec::new();
+            for (offset, slot) in output.iter_mut().enumerate() {
+                let x = ranges[0].start as usize + offset;
+                let ex = x - expanded[0].start as usize;
+                let x0 = ex.saturating_sub(rx);
+                let x1 = (ex + rx + 1).min(expanded_dims[0]);
+                window.clear();
+                for zz in z0..z1 {
+                    let plane = zz * expanded_dims[0] * expanded_dims[1];
+                    for yy in y0..y1 {
+                        let base = plane + yy * expanded_dims[0];
+                        for xx in x0..x1 {
+                            let value = values[base + xx];
+                            if value.is_finite() {
+                                window.push(value);
+                            }
+                        }
+                    }
+                }
+                *slot = median_of(&mut window);
+            }
+        });
+    Ok(VoxelData::F32(output))
+}
+
+fn median_of(values: &mut [f32]) -> f32 {
+    if values.is_empty() {
+        return f32::NAN;
+    }
+    let middle = values.len() / 2;
+    let (_, upper, _) = values.select_nth_unstable_by(middle, f32::total_cmp);
+    let upper = *upper;
+    if values.len() % 2 == 1 {
+        return upper;
+    }
+    let lower = values[..middle]
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
+    0.5 * lower + 0.5 * upper
 }
 
 fn pixel_classifier_channel(

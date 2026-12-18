@@ -197,6 +197,14 @@ impl Encode for DerivedSpec {
                 writer.u8(2);
                 writer.f32(smooth.sigma());
             }
+            grana_scene::Operation::Threshold(threshold) => {
+                writer.u8(11);
+                writer.f32(threshold.threshold());
+            }
+            grana_scene::Operation::Median(median) => {
+                writer.u8(12);
+                writer.f32(median.radius());
+            }
             grana_scene::Operation::Background(background) => {
                 writer.u8(3);
                 writer.f32(background.radius());

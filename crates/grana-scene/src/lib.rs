@@ -55,11 +55,11 @@ pub use curation::{Curation, TrackAnchor, TrackEdit};
 pub use dataset::{Dataset, Origin};
 pub use derived::{
     BackgroundSpec, BooleanOperator, BooleanSpec, DISTANCE_HALO_LIMIT, Derived, DerivedSpec,
-    DistanceSpec, GAUSSIAN_REACH, LinearSpec, MaskChannel, Operation, PIXEL_STROKE_LIMIT,
-    PixelClassifierSpec, PixelModel, PixelModelState, PixelStroke, PixelStrokeClass, PluginSpec,
-    RatioSpec, RestoreSpec, SmoothSpec, Term, derived_infos, distance_halo, distance_info,
-    distance_limit, linear_is_identity, mask_info, mask_intensity, pixel_classifier_info,
-    presence_info,
+    DistanceSpec, GAUSSIAN_REACH, LinearSpec, MEDIAN_HALO_LIMIT, MaskChannel, MedianSpec,
+    Operation, PIXEL_STROKE_LIMIT, PixelClassifierSpec, PixelModel, PixelModelState, PixelStroke,
+    PixelStrokeClass, PluginSpec, RatioSpec, RestoreSpec, SmoothSpec, Term, ThresholdSpec,
+    derived_infos, distance_halo, distance_info, distance_limit, linear_is_identity, mask_info,
+    mask_intensity, median_halo, pixel_classifier_info, presence_info,
 };
 pub use drift::Drift;
 pub use drifts::Drifts;

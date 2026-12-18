@@ -276,6 +276,18 @@ impl Scene {
         distance_limit(self.dataset.spacing(), self.dataset.extent())
     }
 
+    fn validate_operator_geometry(&self, spec: &DerivedSpec) -> Result<(), grana_i18n::Fault> {
+        if let Some(radius) = spec.median()
+            && crate::derived::median_halo(radius, self.dataset.spacing(), self.dataset.extent())
+                .is_none()
+        {
+            return Err(grana_i18n::Fault::MedianRadius {
+                name: spec.name().to_string(),
+            });
+        }
+        Ok(())
+    }
+
     fn validate_distance(&self, spec: &DerivedSpec) -> Result<(), grana_i18n::Fault> {
         let Some(distance) = spec.distance() else {
             return Ok(());
@@ -421,6 +433,7 @@ impl Scene {
                 }
             }
             self.validate_distance(&spec)?;
+            self.validate_operator_geometry(&spec)?;
             entries.push(match spec.bound_set() {
                 Some(set) => {
                     let Some(object) = self.objects.get(set) else {
@@ -523,6 +536,7 @@ impl Scene {
             });
         }
         self.validate_distance(&spec)?;
+        self.validate_operator_geometry(&spec)?;
         let info = spec.info(self.channel(spec.source()));
         let entry = match spec.bound_set() {
             Some(set) => {
@@ -651,6 +665,52 @@ impl Scene {
         let operation = Operation::Smooth(crate::derived::SmoothSpec::new(sigma));
         self.replace_operation(channel, operation, None, |operation| {
             operation.smooth().is_some()
+        })
+    }
+
+    pub fn set_threshold(
+        &mut self,
+        channel: usize,
+        threshold: f32,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels || channel >= self.channels.len() {
+            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+        }
+        let Some(entry) = self.derived.get(channel - self.base_channels) else {
+            return Err(grana_i18n::Fault::DerivedMissing);
+        };
+        let name = entry.spec().name().to_string();
+        if entry.spec().operation().threshold().is_none() {
+            return Err(grana_i18n::Fault::OperatorKind { name });
+        }
+        if !threshold.is_finite() {
+            return Err(grana_i18n::Fault::ThresholdValue { name });
+        }
+        let operation = Operation::Threshold(crate::derived::ThresholdSpec::new(threshold));
+        self.replace_operation(channel, operation, None, |operation| {
+            operation.threshold().is_some()
+        })
+    }
+
+    pub fn set_median(&mut self, channel: usize, radius: f32) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels || channel >= self.channels.len() {
+            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+        }
+        let Some(entry) = self.derived.get(channel - self.base_channels) else {
+            return Err(grana_i18n::Fault::DerivedMissing);
+        };
+        let name = entry.spec().name().to_string();
+        if entry.spec().operation().median().is_none() {
+            return Err(grana_i18n::Fault::OperatorKind { name });
+        }
+        if crate::derived::median_halo(radius, self.dataset.spacing(), self.dataset.extent())
+            .is_none()
+        {
+            return Err(grana_i18n::Fault::MedianRadius { name });
+        }
+        let operation = Operation::Median(crate::derived::MedianSpec::new(radius));
+        self.replace_operation(channel, operation, None, |operation| {
+            operation.median().is_some()
         })
     }
 
@@ -2204,11 +2264,11 @@ impl Scene {
                 .iter()
                 .any(|set| set.kind() == kind && set.detected() > 0)
         };
-        if self
-            .derived
-            .iter()
-            .any(|entry| entry.spec().smooth().is_some() || entry.spec().background().is_some())
-        {
+        if self.derived.iter().any(|entry| {
+            entry.spec().smooth().is_some()
+                || entry.spec().median().is_some()
+                || entry.spec().background().is_some()
+        }) {
             blocked.push(grana_i18n::Fault::RescaleScalarLength);
         }
         if self

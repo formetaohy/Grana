@@ -94,6 +94,9 @@ pub enum Notice {
     BleachCorrectionNormalizesStoredChannel,
     BooleanChannelCombinesTwoEarlier,
     BooleanChannelCombinesTwoPresence,
+    ThresholdChannelMissing,
+    MedianChannelMissing,
+    ChannelIntensityRangeThreshold,
     DistanceChannelSource,
     DivisionLinksTrackEndTwo,
     LabelExportAlreadyRunning,
@@ -265,6 +268,8 @@ pub enum Notice {
     MaskedChannelCounts(String),
     CalibratingRestored(String),
     SmoothedChannel(String, String),
+    MedianChannel(String, String),
+    ThresholdChannel(String, String),
     BackgroundChannel(String, String),
     PluginChannel(String, String, String),
     PluginChannelMissing,
@@ -718,6 +723,18 @@ impl Notice {
             Self::BooleanChannelCombinesTwoPresence => match english {
                 true => "a boolean channel combines two presence channels of the dataset".to_string(),
                 false => "布尔通道合并数据集的两个存在通道".to_string(),
+            },
+            Self::ThresholdChannelMissing => match english {
+                true => "the channel to threshold is missing".to_string(),
+                false => "缺少待阈值化的通道".to_string(),
+            },
+            Self::MedianChannelMissing => match english {
+                true => "the channel to filter with a median is missing".to_string(),
+                false => "缺少待中值滤波的通道".to_string(),
+            },
+            Self::ChannelIntensityRangeThreshold => match english {
+                true => "the channel has no intensity range to threshold".to_string(),
+                false => "该通道没有可阈值化的强度范围".to_string(),
             },
             Self::DivisionLinksTrackEndTwo => match english {
                 true => "a division links a track end to two later lineage starts".to_string(),
@@ -1398,6 +1415,14 @@ impl Notice {
             Self::SmoothedChannel(name, source) => match english {
                 true => format!("smoothed channel {name} smooths {source}"),
                 false => format!("平滑通道 {name} 平滑 {source}"),
+            },
+            Self::MedianChannel(name, source) => match english {
+                true => format!("median channel {name} filters {source}"),
+                false => format!("中值通道 {name} 滤波 {source}"),
+            },
+            Self::ThresholdChannel(name, source) => match english {
+                true => format!("threshold channel {name} thresholds {source}"),
+                false => format!("阈值通道 {name} 阈值化 {source}"),
             },
             Self::BackgroundChannel(name, source) => match english {
                 true => format!("background channel {name} removes the background of {source}"),

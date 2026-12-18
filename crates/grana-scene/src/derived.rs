@@ -17,6 +17,31 @@ const INTENSITY_FLOOR: f32 = 0.0;
 
 pub const GAUSSIAN_REACH: f32 = 3.0;
 pub const DISTANCE_HALO_LIMIT: u32 = 64;
+pub const MEDIAN_HALO_LIMIT: u32 = 2;
+
+pub fn median_halo(radius: f32, spacing: Spacing, extent: Extent) -> Option<[u32; 3]> {
+    if !(radius.is_finite() && radius > 0.0) {
+        return None;
+    }
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let mut halo = [0u32; 3];
+    for axis in 0..3 {
+        if limits[axis] <= 1 {
+            continue;
+        }
+        let reach = (radius / steps[axis]).round().max(1.0);
+        if reach > MEDIAN_HALO_LIMIT as f32 {
+            return None;
+        }
+        let reach = reach as u32;
+        if reach >= limits[axis] {
+            return None;
+        }
+        halo[axis] = reach;
+    }
+    Some(halo)
+}
 
 pub fn distance_halo(max_distance: f32, spacing: Spacing, extent: Extent) -> Option<[u32; 3]> {
     if !(max_distance.is_finite() && max_distance > 0.0) {
@@ -91,6 +116,44 @@ impl SmoothSpec {
 
     pub fn sigma(self) -> f32 {
         self.sigma
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThresholdSpec {
+    threshold: f32,
+}
+
+impl ThresholdSpec {
+    pub fn new(threshold: f32) -> Self {
+        assert!(
+            threshold.is_finite(),
+            "a threshold operator keeps a finite threshold"
+        );
+        Self { threshold }
+    }
+
+    pub fn threshold(self) -> f32 {
+        self.threshold
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MedianSpec {
+    radius: f32,
+}
+
+impl MedianSpec {
+    pub fn new(radius: f32) -> Self {
+        assert!(
+            radius.is_finite() && radius > 0.0,
+            "a median operator filters by a positive radius"
+        );
+        Self { radius }
+    }
+
+    pub fn radius(self) -> f32 {
+        self.radius
     }
 }
 
@@ -636,6 +699,8 @@ pub enum Operation {
     Mask { set: ObjectSetId },
     Restore(RestoreSpec),
     Smooth(SmoothSpec),
+    Threshold(ThresholdSpec),
+    Median(MedianSpec),
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach,
@@ -652,6 +717,8 @@ impl Operation {
             Self::Mask { set } => Some(*set),
             Self::Restore(_)
             | Self::Smooth(_)
+            | Self::Threshold(_)
+            | Self::Median(_)
             | Self::Background(_)
             | Self::Ratio(_)
             | Self::Bleach
@@ -683,6 +750,8 @@ impl Operation {
             Self::Restore(spec) => Some(spec),
             Self::Mask { .. }
             | Self::Smooth(_)
+            | Self::Threshold(_)
+            | Self::Median(_)
             | Self::Background(_)
             | Self::Ratio(_)
             | Self::Bleach
@@ -697,6 +766,20 @@ impl Operation {
     pub fn smooth(&self) -> Option<f32> {
         match self {
             Self::Smooth(spec) => Some(spec.sigma()),
+            _ => None,
+        }
+    }
+
+    pub fn threshold(&self) -> Option<f32> {
+        match self {
+            Self::Threshold(spec) => Some(spec.threshold()),
+            _ => None,
+        }
+    }
+
+    pub fn median(&self) -> Option<f32> {
+        match self {
+            Self::Median(spec) => Some(spec.radius()),
             _ => None,
         }
     }
@@ -752,6 +835,8 @@ impl Operation {
             Self::Mask { .. }
             | Self::Restore(_)
             | Self::Smooth(_)
+            | Self::Threshold(_)
+            | Self::Median(_)
             | Self::Background(_)
             | Self::Bleach
             | Self::Plugin(_)
@@ -767,6 +852,7 @@ impl Operation {
         let length = stretch.scalar().unwrap_or(1.0);
         match self {
             Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
+            Self::Median(spec) => Self::Median(MedianSpec::new(spec.radius() * length)),
             Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
             Self::PixelClassifier(spec) => Self::PixelClassifier(spec.scaled(stretch)),
             Self::Distance(spec) => {
@@ -774,6 +860,7 @@ impl Operation {
             }
             Self::Mask { .. }
             | Self::Restore(_)
+            | Self::Threshold(_)
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
@@ -785,9 +872,11 @@ impl Operation {
     pub fn spread(&self) -> Option<f32> {
         match self {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
+            Self::Median(median) => Some(median.radius()),
             Self::Background(background) => Some(background.radius()),
             Self::Distance(distance) => Some(distance.max_distance()),
             Self::Mask { .. }
+            | Self::Threshold(_)
             | Self::Ratio(_)
             | Self::Bleach
             | Self::Linear(_)
@@ -894,6 +983,37 @@ impl DerivedSpec {
             tint,
             intensity,
             Operation::Background(BackgroundSpec::new(radius)),
+        )
+    }
+
+    pub fn thresholded(
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        threshold: f32,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            presence_intensity(),
+            Operation::Threshold(ThresholdSpec::new(threshold)),
+        )
+    }
+
+    pub fn median_filtered(
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        intensity: Intensity,
+        radius: f32,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            intensity,
+            Operation::Median(MedianSpec::new(radius)),
         )
     }
 
@@ -1117,6 +1237,8 @@ impl DerivedSpec {
             Operation::Mask { .. }
             | Operation::Restore(_)
             | Operation::Smooth(_)
+            | Operation::Threshold(_)
+            | Operation::Median(_)
             | Operation::Background(_)
             | Operation::Bleach
             | Operation::Plugin(_)
@@ -1145,6 +1267,14 @@ impl DerivedSpec {
 
     pub fn smooth(&self) -> Option<f32> {
         self.operation.smooth()
+    }
+
+    pub fn threshold(&self) -> Option<f32> {
+        self.operation.threshold()
+    }
+
+    pub fn median(&self) -> Option<f32> {
+        self.operation.median()
     }
 
     pub fn background(&self) -> Option<f32> {
@@ -1181,7 +1311,7 @@ impl DerivedSpec {
                 Statistics::declared(self.intensity, VoxelSemantics::Presence),
                 source.format(),
             ),
-            Operation::Boolean(_) => presence_info(&self.name, self.tint),
+            Operation::Boolean(_) | Operation::Threshold(_) => presence_info(&self.name, self.tint),
             Operation::Restore(_) | Operation::Bleach => ChannelInfo::new(
                 self.name.clone(),
                 self.tint,
@@ -1189,16 +1319,17 @@ impl DerivedSpec {
                 VoxelFormat::F32,
             )
             .with_illumination(source.illumination()),
-            Operation::Smooth(_) | Operation::Background(_) | Operation::Plugin(_) => {
-                ChannelInfo::new(
-                    self.name.clone(),
-                    self.tint,
-                    Statistics::declared(self.intensity, VoxelSemantics::Scalar),
-                    VoxelFormat::F32,
-                )
-                .with_no_data(NoData::F32(f32::NAN))
-                .with_illumination(source.illumination())
-            }
+            Operation::Smooth(_)
+            | Operation::Median(_)
+            | Operation::Background(_)
+            | Operation::Plugin(_) => ChannelInfo::new(
+                self.name.clone(),
+                self.tint,
+                Statistics::declared(self.intensity, VoxelSemantics::Scalar),
+                VoxelFormat::F32,
+            )
+            .with_no_data(NoData::F32(f32::NAN))
+            .with_illumination(source.illumination()),
             Operation::Ratio(_) | Operation::Linear(_) => ChannelInfo::new(
                 self.name.clone(),
                 self.tint,

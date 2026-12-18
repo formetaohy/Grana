@@ -126,6 +126,12 @@ impl Session {
             Command::AddSmoothChannel { source, sigma } => {
                 self.add_smooth_channel(source, sigma);
             }
+            Command::AddThresholdChannel { source, threshold } => {
+                self.add_threshold_channel(source, threshold);
+            }
+            Command::AddMedianChannel { source, radius } => {
+                self.add_median_channel(source, radius);
+            }
             Command::AddBackgroundChannel { source, radius } => {
                 self.add_background_channel(source, radius);
             }
@@ -185,6 +191,12 @@ impl Session {
             Command::UnmixChannels { dyes } => self.add_unmixed_channels(dyes),
             Command::SetSmoothChannel { channel, sigma } => {
                 self.set_smooth_channel(channel, sigma);
+            }
+            Command::SetThresholdChannel { channel, threshold } => {
+                self.set_threshold_channel(channel, threshold);
+            }
+            Command::SetMedianChannel { channel, radius } => {
+                self.set_median_channel(channel, radius);
             }
             Command::SetBackgroundChannel { channel, radius } => {
                 self.set_background_channel(channel, radius);

@@ -1208,6 +1208,8 @@ pub enum DerivedSpec {
     Mask(MaskSpec),
     Restore(RestoreSpec),
     Smooth(SmoothSpec),
+    Threshold(ThresholdSpec),
+    Median(MedianSpec),
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach(BleachSpec),
@@ -1224,6 +1226,8 @@ impl DerivedSpec {
             Self::Mask(spec) => &spec.name,
             Self::Restore(spec) => &spec.name,
             Self::Smooth(spec) => &spec.name,
+            Self::Threshold(spec) => &spec.name,
+            Self::Median(spec) => &spec.name,
             Self::Background(spec) => &spec.name,
             Self::Ratio(spec) => &spec.name,
             Self::Bleach(spec) => &spec.name,
@@ -1240,6 +1244,8 @@ impl DerivedSpec {
             Self::Mask(spec) => &spec.channel,
             Self::Restore(spec) => &spec.channel,
             Self::Smooth(spec) => &spec.channel,
+            Self::Threshold(spec) => &spec.channel,
+            Self::Median(spec) => &spec.channel,
             Self::Background(spec) => &spec.channel,
             Self::Ratio(spec) => &spec.channel,
             Self::Bleach(spec) => &spec.channel,
@@ -1264,6 +1270,8 @@ impl DerivedSpec {
             Self::Mask(_)
             | Self::Restore(_)
             | Self::Smooth(_)
+            | Self::Threshold(_)
+            | Self::Median(_)
             | Self::Background(_)
             | Self::Bleach(_)
             | Self::Plugin(_)
@@ -1276,6 +1284,8 @@ impl DerivedSpec {
             Self::Mask(spec) => spec.checked(),
             Self::Restore(spec) => spec.checked(),
             Self::Smooth(spec) => spec.checked(),
+            Self::Threshold(spec) => spec.checked(),
+            Self::Median(spec) => spec.checked(),
             Self::Background(spec) => spec.checked(),
             Self::Ratio(spec) => spec.checked(),
             Self::Bleach(spec) => spec.checked(),
@@ -1413,6 +1423,57 @@ impl SmoothSpec {
         if !(self.sigma.is_finite() && self.sigma > 0.0) {
             return Err(ProtocolError::Invalid(format!(
                 "the smoothed channel {} blurs by a positive distance",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThresholdSpec {
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) threshold: f32,
+}
+
+impl ThresholdSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_named(&self.channel, &self.name, self.tint, "threshold")?;
+        if !self.threshold.is_finite() {
+            return Err(ProtocolError::Invalid(format!(
+                "the threshold channel {} keeps a finite threshold",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MedianSpec {
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) radius: f32,
+}
+
+impl MedianSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            &self.channel,
+            &self.name,
+            self.tint,
+            self.intensity,
+            "median",
+        )?;
+        if !(self.radius.is_finite() && self.radius > 0.0) {
+            return Err(ProtocolError::Invalid(format!(
+                "the median channel {} filters by a positive radius",
                 self.name
             )));
         }

@@ -13,11 +13,12 @@ use crate::{
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
     DerivedSpec, DistanceSpec, DriftSpec, ExternalColumnSpec, FilterSpec, FormulaSpec, GroupSpec,
     LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
-    MeasureSpec, MeasuredSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec,
-    PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec,
+    MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec,
+    PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec,
     ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec,
     RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
-    SurfaceEditSpec, TermSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
+    WindowSpec,
 };
 
 impl Protocol {
@@ -109,6 +110,21 @@ impl Protocol {
                         tint: spec.tint(),
                         intensity: [intensity.min(), intensity.max()],
                         sigma: smooth.sigma(),
+                    }),
+                    grana_scene::Operation::Threshold(threshold) => {
+                        DerivedSpec::Threshold(ThresholdSpec {
+                            channel,
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            threshold: threshold.threshold(),
+                        })
+                    }
+                    grana_scene::Operation::Median(median) => DerivedSpec::Median(MedianSpec {
+                        channel,
+                        name: spec.name().to_string(),
+                        tint: spec.tint(),
+                        intensity: [intensity.min(), intensity.max()],
+                        radius: median.radius(),
                     }),
                     grana_scene::Operation::Background(background) => {
                         DerivedSpec::Background(BackgroundSpec {

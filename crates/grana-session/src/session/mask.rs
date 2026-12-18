@@ -269,6 +269,100 @@ impl Session {
         }
     }
 
+    pub(super) fn add_threshold_channel(&mut self, source: usize, threshold: f32) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            return;
+        };
+        let Some(info) = scene.dataset.channels().get(source) else {
+            self.notices
+                .say(Message::error(Notice::ThresholdChannelMissing));
+            return;
+        };
+        if info.intensity().span() <= 0.0 {
+            self.notices
+                .say(Message::error(Notice::ChannelIntensityRangeThreshold));
+            return;
+        }
+        let name = scene.unique_channel_name(&format!("{} threshold", info.name()));
+        let tint = info.tint();
+        let source_name = info.name().to_string();
+        if !threshold.is_finite() {
+            self.notices.say(Message::error(Notice::fault(
+                grana_i18n::Fault::ThresholdValue { name },
+            )));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_mut() else {
+            return;
+        };
+        let subject = name.clone();
+        match scene.add_derived(DerivedSpec::thresholded(source, name, tint, threshold)) {
+            Ok(channel) => {
+                let name = scene.dataset.channels()[channel].name().to_string();
+                self.relayout_channels();
+                self.notices
+                    .say(Message::info(Notice::ThresholdChannel(name, source_name)));
+            }
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                subject,
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn add_median_channel(&mut self, source: usize, radius: f32) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            return;
+        };
+        let Some(info) = scene.dataset.channels().get(source) else {
+            self.notices
+                .say(Message::error(Notice::MedianChannelMissing));
+            return;
+        };
+        let name = scene.unique_channel_name(&format!("{} median", info.name()));
+        let tint = info.tint();
+        let intensity = if info.intensity().span() > 0.0 {
+            info.intensity()
+        } else {
+            Intensity::new(0.0, 1.0)
+        };
+        let source_name = info.name().to_string();
+        if !(radius.is_finite() && radius > 0.0) {
+            self.notices.say(Message::error(Notice::fault(
+                grana_i18n::Fault::MedianRadius { name },
+            )));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_mut() else {
+            return;
+        };
+        let subject = name.clone();
+        match scene.add_derived(DerivedSpec::median_filtered(
+            source, name, tint, intensity, radius,
+        )) {
+            Ok(channel) => {
+                let name = scene.dataset.channels()[channel].name().to_string();
+                self.relayout_channels();
+                self.notices
+                    .say(Message::info(Notice::MedianChannel(name, source_name)));
+            }
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                subject,
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
     pub(super) fn add_background_channel(&mut self, source: usize, radius: f32) {
         if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
@@ -699,6 +793,46 @@ impl Session {
         }
         let outcome = match self.document.scene.as_mut() {
             Some(scene) => scene.set_smooth(channel, sigma),
+            None => return,
+        };
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn set_threshold_channel(&mut self, channel: usize, threshold: f32) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = match self.document.scene.as_mut() {
+            Some(scene) => scene.set_threshold(channel, threshold),
+            None => return,
+        };
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn set_median_channel(&mut self, channel: usize, radius: f32) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = match self.document.scene.as_mut() {
+            Some(scene) => scene.set_median(channel, radius),
             None => return,
         };
         match outcome {

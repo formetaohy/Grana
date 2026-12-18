@@ -238,6 +238,20 @@ impl Decode for DerivedSpec {
                 }
                 Operation::Smooth(SmoothSpec::new(sigma))
             }
+            11 => {
+                let threshold = reader.f32()?;
+                if !threshold.is_finite() {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Threshold(grana_scene::ThresholdSpec::new(threshold))
+            }
+            12 => {
+                let radius = reader.f32()?;
+                if !(radius.is_finite() && radius > 0.0) {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Median(grana_scene::MedianSpec::new(radius))
+            }
             3 => {
                 let radius = reader.f32()?;
                 if !(radius.is_finite() && radius > 0.0) {

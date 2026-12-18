@@ -64,6 +64,10 @@ impl Protocol {
                 DerivedSpec::Smooth(smooth) => {
                     operator_info(&smooth.name, smooth.tint, smooth.intensity)
                 }
+                DerivedSpec::Threshold(threshold) => presence_info(&threshold.name, threshold.tint),
+                DerivedSpec::Median(median) => {
+                    operator_info(&median.name, median.tint, median.intensity)
+                }
                 DerivedSpec::Background(background) => {
                     operator_info(&background.name, background.tint, background.intensity)
                 }
@@ -163,6 +167,19 @@ impl Protocol {
                         smooth.tint,
                         Intensity::new(smooth.intensity[0], smooth.intensity[1]),
                         smooth.sigma,
+                    ),
+                    DerivedSpec::Threshold(threshold) => SceneDerivedSpec::thresholded(
+                        source,
+                        threshold.name.clone(),
+                        threshold.tint,
+                        threshold.threshold,
+                    ),
+                    DerivedSpec::Median(median) => SceneDerivedSpec::median_filtered(
+                        source,
+                        median.name.clone(),
+                        median.tint,
+                        Intensity::new(median.intensity[0], median.intensity[1]),
+                        median.radius,
                     ),
                     DerivedSpec::Background(background) => {
                         SceneDerivedSpec::background_subtracted(

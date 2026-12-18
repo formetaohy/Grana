@@ -403,6 +403,67 @@ pub(super) fn display<'a>(
                     })
                 },
             )),
+            grana_scene::Operation::Threshold(threshold) => {
+                let source = derived.as_ref().map_or(0, |spec| spec.source());
+                let range = scene.dataset.channels()[source].intensity();
+                let value = threshold.threshold();
+                let mut minimum = range.min();
+                let mut maximum = range.max();
+                if !(maximum.is_finite() && minimum.is_finite()) || maximum <= minimum {
+                    minimum = value - 0.5;
+                    maximum = value + 0.5;
+                }
+                let minimum = minimum.min(value);
+                let maximum = maximum.max(value);
+                let maximum = if maximum > minimum {
+                    maximum
+                } else {
+                    minimum + 1.0
+                };
+                children.push(view::slider_event(
+                    ctx,
+                    "operator.threshold",
+                    Some(grana_i18n::inspector::threshold(language)),
+                    value,
+                    minimum..=maximum,
+                    &grana_measure::significant(f64::from(value), 4),
+                    move |value| {
+                        Message::Command(Command::SetThresholdChannel {
+                            channel: index,
+                            threshold: value.clamp(minimum, maximum),
+                        })
+                    },
+                ));
+            }
+            grana_scene::Operation::Median(median) => {
+                let voxel = scene.dataset.voxel_size().min_element().max(1.0e-4);
+                let current = median.radius();
+                let minimum = current.min(voxel * 0.25);
+                let maximum = current.max(voxel * 2.0);
+                let maximum = if maximum > minimum {
+                    maximum
+                } else {
+                    minimum + 1.0
+                };
+                children.push(view::slider_event(
+                    ctx,
+                    "operator.median.radius",
+                    Some(grana_i18n::inspector::radius(language)),
+                    current,
+                    minimum..=maximum,
+                    &format!(
+                        "{:.2} {}",
+                        current,
+                        grana_measure::Unit::length(scene.space()).suffix()
+                    ),
+                    move |value| {
+                        Message::Command(Command::SetMedianChannel {
+                            channel: index,
+                            radius: value.clamp(minimum, maximum),
+                        })
+                    },
+                ));
+            }
             grana_scene::Operation::Background(background) => {
                 children.push(view::slider_event(
                     ctx,
@@ -571,6 +632,29 @@ pub(super) fn display<'a>(
                 source: index,
                 sigma,
             }));
+            let median = view::button_with(
+                ctx,
+                grana_i18n::inspector::median(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("operator.median")
+            .press(Message::Command(Command::AddMedianChannel {
+                source: index,
+                radius: voxel.max(1.0e-4),
+            }));
+            let threshold = view::button_with(
+                ctx,
+                grana_i18n::inspector::threshold(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("operator.threshold")
+            .press(Message::Command(Command::AddThresholdChannel {
+                source: index,
+                threshold: 0.5
+                    * (scene.channels[index].window.min() + scene.channels[index].window.max()),
+            }));
             let background = view::button_with(
                 ctx,
                 grana_i18n::inspector::background(language),
@@ -639,7 +723,8 @@ pub(super) fn display<'a>(
             ops.push(ctx.button_group_grid(
                 2,
                 [
-                    smooth, background, ratio, bleach, arithmetic, boolean, distance, classifier,
+                    smooth, median, threshold, background, ratio, bleach, arithmetic, boolean,
+                    distance, classifier,
                 ],
             ));
             let ratio_edit = matches!(

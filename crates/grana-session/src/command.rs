@@ -137,6 +137,14 @@ pub enum Command {
         source: usize,
         sigma: f32,
     },
+    AddThresholdChannel {
+        source: usize,
+        threshold: f32,
+    },
+    AddMedianChannel {
+        source: usize,
+        radius: f32,
+    },
     AddBackgroundChannel {
         source: usize,
         radius: f32,
@@ -206,6 +214,14 @@ pub enum Command {
     SetSmoothChannel {
         channel: usize,
         sigma: f32,
+    },
+    SetThresholdChannel {
+        channel: usize,
+        threshold: f32,
+    },
+    SetMedianChannel {
+        channel: usize,
+        radius: f32,
     },
     SetDistanceChannel {
         channel: usize,
@@ -923,6 +939,8 @@ impl Command {
             Self::AddDistanceChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddRestoreChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddSmoothChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddThresholdChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddMedianChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBackgroundChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddRatioChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddArithmeticChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
@@ -946,6 +964,12 @@ impl Command {
             }
             Self::UnmixChannels { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::SetSmoothChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetThresholdChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetMedianChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetDistanceChannel { channel, .. } => {
