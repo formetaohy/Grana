@@ -220,10 +220,12 @@ fn range<'a>(
                 next.set_manual(Some((minimum, maximum)));
                 apply(set, next)
             });
-            children.push(grana_ui::row().gap(6.0).align(Align::Center).children([
-                crate::inspector::centered(theme.metrics.control_height(), label),
-                fix,
-            ]));
+            children.push(
+                grana_ui::row()
+                    .gap(6.0)
+                    .align(Align::Center)
+                    .children([label.centered(theme.metrics.control_height()), fix]),
+            );
         }
         (None, None) => children.push(crate::view::weak(
             ctx,
@@ -243,18 +245,13 @@ fn uniform<'a>(
     set: ObjectSetId,
     color: [f32; 3],
 ) -> Element<'a, Message> {
-    let anchor = grana_ui::Key::new(format!("{salt}.uniform.color"));
     let recolor =
         move |chosen: [f32; 3]| Message::Command(Command::SetObjectColor { set, color: chosen });
-    let swatch = grana_ui::widget::color_swatch(color, 18.0).key(anchor);
-    let picker = grana_ui::widget::color_picker(color).on_color(recolor);
-    let popup = grana_ui::popover::popup(anchor, 192.0, [picker]);
-    crate::view::form_row(
-        ctx,
-        grana_i18n::object::color(ctx.language()),
-        grana_ui::row()
-            .gap(6.0)
-            .align(Align::Center)
-            .children([swatch, popup]),
-    )
+    let swatch = ctx.color_field(
+        grana_ui::Key::new(format!("{salt}.uniform.color")),
+        color,
+        192.0,
+        recolor,
+    );
+    crate::view::form_row(ctx, grana_i18n::object::color(ctx.language()), swatch)
 }

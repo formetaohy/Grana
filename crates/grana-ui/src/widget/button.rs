@@ -20,6 +20,8 @@ pub struct Split<'a, A> {
     pub trailing_key: Key,
     pub trailing_action: A,
     pub open: bool,
+    pub width: Length,
+    pub height: f32,
 }
 
 pub fn button<'a, A>(theme: &Theme, label: &str, role: Role) -> Element<'a, A> {
@@ -180,8 +182,10 @@ pub fn split_button<'a, A: Clone>(theme: &Theme, spec: Split<'_, A>) -> Element<
     };
     let leading = match spec.symbol {
         Some(icon) => action_button(theme, icon, spec.label, spec.role),
-        None => button_width(theme, spec.label, spec.role, Length::Auto),
+        None => button_width(theme, spec.label, spec.role, spec.width),
     }
+    .width(spec.width)
+    .height(Length::Fixed(spec.height))
     .shaped(lead_corners)
     .key(spec.leading_key)
     .press(spec.leading_action);
@@ -190,7 +194,7 @@ pub fn split_button<'a, A: Clone>(theme: &Theme, spec: Split<'_, A>) -> Element<
     } else {
         Icon::ChevronDown
     };
-    let trailing = icon_button(trailing_icon, theme.metrics.control_height, spec.role, "")
+    let trailing = icon_button(trailing_icon, spec.height, spec.role, "")
         .shaped(trail_corners)
         .key(spec.trailing_key)
         .press(spec.trailing_action);

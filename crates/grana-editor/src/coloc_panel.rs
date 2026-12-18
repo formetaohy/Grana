@@ -95,7 +95,7 @@ fn header<'a>(
     let selected_a = indices_a.iter().position(|index| *index == a).unwrap_or(0);
     let selected_b = indices_b.iter().position(|index| *index == b).unwrap_or(0);
     let mut items = vec![
-        field_label(ctx, grana_i18n::coloc::pair(language)),
+        ctx.field_label(grana_i18n::coloc::pair(language)),
         combo(
             ctx,
             "coloc.a",
@@ -256,28 +256,22 @@ fn thresholds<'a>(
     let otsu = series.otsu();
     let costes = series.costes();
     let channels = state.scene.dataset.channels();
-    let mut buttons = vec![
+    let mut presets = vec![
         view::button(ctx, "Otsu", Role::SurfaceHigh)
             .press(Message::Command(Command::SetColocThresholds(otsu))),
     ];
     if let Some(range) = costes {
-        buttons.push(
+        presets.push(
             view::button(ctx, "Costes", Role::SurfaceHigh)
                 .press(Message::Command(Command::SetColocThresholds(range.low()))),
         );
     }
     let raw_a = channels[pair.a()].intensity().value(thresholds.a());
     let raw_b = channels[pair.b()].intensity().value(thresholds.b());
-    buttons.push(view::caption(
-        ctx,
-        &grana_i18n::coloc::raw(language, raw_a, raw_b),
-    ));
-    rows.push(
-        grana_ui::row()
-            .gap(6.0)
-            .align(Align::Center)
-            .children(buttons),
-    );
+    rows.push(grana_ui::row().gap(6.0).align(Align::Center).children([
+        ctx.button_group(presets),
+        view::caption(ctx, &grana_i18n::coloc::raw(language, raw_a, raw_b)),
+    ]));
     if let Some(range) = costes {
         let applied = range.low();
         rows.push(view::caption(
@@ -548,14 +542,6 @@ fn scatter<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elem
     view::card(ctx, 6.0, vec![title, canvas])
 }
 
-fn field_label<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    grana_ui::text(
-        text,
-        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
-    )
-}
-
 fn combo<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
@@ -564,9 +550,7 @@ fn combo<'a>(
     labels: &[String],
     message: impl Fn(usize) -> Message + 'static,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    grana_ui::widget::combo(
-        &theme,
+    ctx.combo(
         Key::new(key),
         Length::Fixed(width),
         width.max(120.0),

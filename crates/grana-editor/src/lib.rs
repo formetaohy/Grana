@@ -6,7 +6,6 @@ mod chrome;
 mod coloc_panel;
 mod coloring;
 mod command;
-mod dialog;
 mod export_panel;
 mod fitting;
 mod formula;

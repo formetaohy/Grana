@@ -183,16 +183,16 @@ pub fn build(
     };
     workspace.prepare(view, ui.size());
     let frames = scene.frame_count() as usize;
-    {
+    let layout = {
         let mut ctx = ui.build();
-        let layout = Layout::new(&mut ctx, workspace, frames, full);
-        let area = if panes.gallery() {
-            layout.safe.shrink(STAGE_INSET)
-        } else {
-            full
-        };
-        panes.assign(area);
-    }
+        Layout::new(&mut ctx, workspace, frames, full)
+    };
+    let area = if panes.gallery() {
+        layout.safe.shrink(STAGE_INSET)
+    } else {
+        full
+    };
+    panes.assign(area);
     let focused = panes.focused_pane();
     let state = View {
         access: view.access,
@@ -221,7 +221,6 @@ pub fn build(
     };
     let elements = {
         let mut ctx = ui.build();
-        let layout = Layout::new(&mut ctx, workspace, frames, full);
         view_elements(&mut ctx, &layout, &state, full)
     };
     ui.present(grana_ui::place(full, elements));
@@ -508,12 +507,14 @@ fn sidebar<'a>(
         })
         .gap(8.0)
         .children(content);
-    let scroll = Element::new(UiLayout::column())
-        .named("sidebar.scroll")
-        .at(body)
-        .scroll(Axis::Column, Length::Fill, None)
-        .clipped()
-        .children([column]);
+    let scroll = grana_ui::widget::scroll_list(
+        Key::new("sidebar.scroll"),
+        Length::Fill,
+        None,
+        0.0,
+        [column],
+    )
+    .at(body);
     let surface = theme.surface(Role::Sheet, State::Rest);
     Element::new(UiLayout::column())
         .named("sidebar")
@@ -610,12 +611,14 @@ fn dock<'a>(
                 }
             };
             children.push(
-                Element::new(UiLayout::column())
-                    .named("dock.scroll")
-                    .at(content)
-                    .scroll(Axis::Column, Length::Fill, None)
-                    .clipped()
-                    .children([body]),
+                grana_ui::widget::scroll_list(
+                    Key::new("dock.scroll"),
+                    Length::Fill,
+                    None,
+                    0.0,
+                    [body],
+                )
+                .at(content),
             );
         }
     }

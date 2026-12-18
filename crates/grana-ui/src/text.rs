@@ -110,7 +110,7 @@ const LAYOUT_LIMIT: usize = 4096;
 
 const SHAPED_LIMIT: usize = 8192;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq)]
 struct ShapeKey {
     token: String,
     size: u32,
@@ -120,9 +120,53 @@ struct ShapeKey {
     monospace: bool,
 }
 
+impl ShapeKey {
+    fn matches(
+        &self,
+        token: &str,
+        size: u32,
+        weight: u32,
+        stretch: u32,
+        grade: u32,
+        monospace: bool,
+    ) -> bool {
+        self.size == size
+            && self.weight == weight
+            && self.stretch == stretch
+            && self.grade == grade
+            && self.monospace == monospace
+            && self.token == token
+    }
+}
+
 struct ShapedEntry {
+    key: ShapeKey,
     used: u64,
     runs: Arc<Vec<(u16, ShapedRun)>>,
+}
+
+fn fnv(hash: u64, bytes: &[u8]) -> u64 {
+    let mut hash = hash;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn shaped_hash(
+    token: &str,
+    size: u32,
+    weight: u32,
+    stretch: u32,
+    grade: u32,
+    monospace: bool,
+) -> u64 {
+    let mut hash = fnv(0xcbf2_9ce4_8422_2325, token.as_bytes());
+    for value in [size, weight, stretch, grade, u32::from(monospace)] {
+        hash = fnv(hash, &value.to_le_bytes());
+    }
+    hash
 }
 
 pub struct Text {
@@ -130,7 +174,8 @@ pub struct Text {
     atlas: Option<Atlas>,
     entries: HashMap<String, Vec<Entry>>,
     layouts: usize,
-    shaped: HashMap<ShapeKey, ShapedEntry>,
+    shaped: HashMap<u64, Vec<ShapedEntry>>,
+    shaped_len: usize,
     frame: u64,
     pixels_per_point: f32,
 }
@@ -143,6 +188,7 @@ impl Text {
             entries: HashMap::new(),
             layouts: 0,
             shaped: HashMap::new(),
+            shaped_len: 0,
             frame: 0,
             pixels_per_point: 1.0,
         }
@@ -155,6 +201,7 @@ impl Text {
             entries: HashMap::new(),
             layouts: 0,
             shaped: HashMap::new(),
+            shaped_len: 0,
             frame: 0,
             pixels_per_point: 1.0,
         }
@@ -203,7 +250,11 @@ impl Text {
             !entries.is_empty()
         });
         self.layouts = self.entries.values().map(Vec::len).sum();
-        self.shaped.retain(|_, entry| entry.used >= floor);
+        self.shaped.retain(|_, entries| {
+            entries.retain(|entry| entry.used >= floor);
+            !entries.is_empty()
+        });
+        self.shaped_len = self.shaped.values().map(Vec::len).sum();
     }
 
     fn cap_layouts(&mut self) {
@@ -235,16 +286,30 @@ impl Text {
     }
 
     fn cap_shaped(&mut self) {
-        while self.shaped.len() > SHAPED_LIMIT {
-            let oldest = self
-                .shaped
-                .iter()
-                .min_by_key(|(_, entry)| entry.used)
-                .map(|(key, _)| key.clone());
-            let Some(oldest) = oldest else {
+        while self.shaped_len > SHAPED_LIMIT {
+            let mut oldest: Option<(u64, usize, u64)> = None;
+            for (hash, entries) in &self.shaped {
+                for (index, entry) in entries.iter().enumerate() {
+                    if oldest.is_none_or(|(_, _, used)| entry.used < used) {
+                        oldest = Some((*hash, index, entry.used));
+                    }
+                }
+            }
+            let Some((hash, index, _)) = oldest else {
                 break;
             };
-            self.shaped.remove(&oldest);
+            let emptied = {
+                let entries = self
+                    .shaped
+                    .get_mut(&hash)
+                    .expect("the oldest shaped token is held");
+                entries.remove(index);
+                entries.is_empty()
+            };
+            if emptied {
+                self.shaped.remove(&hash);
+            }
+            self.shaped_len -= 1;
         }
     }
 
@@ -254,15 +319,19 @@ impl Text {
         style: TypeStyle,
         glyph_style: GlyphStyle,
     ) -> Arc<Vec<(u16, ShapedRun)>> {
-        let key = ShapeKey {
-            token: token.to_string(),
-            size: style.size.to_bits(),
-            weight: style.weight.to_bits(),
-            stretch: style.width.to_bits(),
-            grade: style.grade.to_bits(),
-            monospace: style.monospace,
-        };
-        if let Some(entry) = self.shaped.get_mut(&key) {
+        let size = style.size.to_bits();
+        let weight = style.weight.to_bits();
+        let stretch = style.width.to_bits();
+        let grade = style.grade.to_bits();
+        let monospace = style.monospace;
+        let hash = shaped_hash(token, size, weight, stretch, grade, monospace);
+        if let Some(entries) = self.shaped.get_mut(&hash)
+            && let Some(entry) = entries.iter_mut().find(|entry| {
+                entry
+                    .key
+                    .matches(token, size, weight, stretch, grade, monospace)
+            })
+        {
             entry.used = self.frame;
             return Arc::clone(&entry.runs);
         }
@@ -277,13 +346,19 @@ impl Text {
             shaped.push((run.face as u16, glyphs));
         }
         let shaped = Arc::new(shaped);
-        self.shaped.insert(
-            key,
-            ShapedEntry {
-                used: self.frame,
-                runs: Arc::clone(&shaped),
+        self.shaped.entry(hash).or_default().push(ShapedEntry {
+            key: ShapeKey {
+                token: token.to_string(),
+                size,
+                weight,
+                stretch,
+                grade,
+                monospace,
             },
-        );
+            used: self.frame,
+            runs: Arc::clone(&shaped),
+        });
+        self.shaped_len += 1;
         self.cap_shaped();
         shaped
     }

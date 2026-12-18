@@ -251,19 +251,7 @@ fn mask_bar<'a>(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
         Vec2::new(width, height),
     );
-    let surface = ctx
-        .theme()
-        .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
-    vec![
-        grana_ui::column()
-            .padding(Edges::all(12.0))
-            .gap(8.0)
-            .background(surface)
-            .children(rows)
-            .at(rect)
-            .layer(Layer::Popup),
-    ]
+    floating_bar(ctx, rect, rows)
 }
 
 fn pixel_bar<'a>(
@@ -383,10 +371,18 @@ fn pixel_bar<'a>(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
         Vec2::new(width, height),
     );
-    let surface = ctx
-        .theme()
+    floating_bar(ctx, rect, rows)
+}
+
+fn floating_bar<'a>(
+    ctx: &BuildContext<'_, Message>,
+    rect: Rect,
+    rows: Vec<Element<'a, Message>>,
+) -> Vec<Element<'a, Message>> {
+    let theme = ctx.theme();
+    let surface = theme
         .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
+        .with_corners(Corners::all(theme.metrics.corner_xl()));
     vec![
         grana_ui::column()
             .padding(Edges::all(12.0))
@@ -457,19 +453,7 @@ fn filament_bar<'a>(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
         Vec2::new(width.min(safe.width()), height),
     );
-    let surface = ctx
-        .theme()
-        .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
-    vec![
-        grana_ui::column()
-            .padding(Edges::all(12.0))
-            .gap(8.0)
-            .background(surface)
-            .children(rows)
-            .at(rect)
-            .layer(Layer::Popup),
-    ]
+    floating_bar(ctx, rect, rows)
 }
 
 fn spine_bar<'a>(
@@ -506,19 +490,7 @@ fn spine_bar<'a>(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
         Vec2::new(width.min(safe.width()), height),
     );
-    let surface = ctx
-        .theme()
-        .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
-    vec![
-        grana_ui::column()
-            .padding(Edges::all(12.0))
-            .gap(8.0)
-            .background(surface)
-            .children(rows)
-            .at(rect)
-            .layer(Layer::Popup),
-    ]
+    floating_bar(ctx, rect, rows)
 }
 
 pub(crate) fn remote<'a>(
@@ -531,7 +503,7 @@ pub(crate) fn remote<'a>(
     let language = ctx.language();
     let width = (stage.width() - 32.0).clamp(260.0, 400.0);
     let height = 96.0;
-    let Some(sheet) = crate::dialog::sheet(
+    let Some(sheet) = grana_ui::dialog::sheet(
         ctx,
         stage,
         Key::new("remote.dialog"),
@@ -540,7 +512,7 @@ pub(crate) fn remote<'a>(
     ) else {
         return Vec::new();
     };
-    let backdrop = crate::dialog::scrim(
+    let backdrop = grana_ui::dialog::scrim(
         ctx,
         stage,
         "remote.scrim",
@@ -548,27 +520,15 @@ pub(crate) fn remote<'a>(
         Layer::Popup,
         Some(Message::CancelRemote),
     );
-    let head = grana_ui::row()
-        .width(Length::Fill)
-        .align(Align::Center)
-        .children([
-            crate::view::card_title(
-                ctx,
-                Icon::Globe,
-                grana_i18n::annotation::open_remote(language),
-                None,
-            )
-            .width(Length::Fill),
-            crate::view::icon_button(
-                ctx,
-                "remote.close",
-                Icon::Close,
-                28.0,
-                Role::SurfaceHigh,
-                grana_i18n::common::cancel(language),
-                Message::CancelRemote,
-            ),
-        ]);
+    let head = grana_ui::dialog::header(
+        ctx.theme(),
+        Icon::Globe,
+        grana_i18n::annotation::open_remote(language),
+        None,
+        "remote.close",
+        grana_i18n::common::cancel(language),
+        Some(Message::CancelRemote),
+    );
     let field = grana_ui::widget::text_field(
         "",
         TextStyle::new(theme.font(Level::Body), palette.on_surface()),
@@ -579,16 +539,14 @@ pub(crate) fn remote<'a>(
     .editing(open)
     .on_submit(|text: &str| Message::OpenRemote(text.to_string()))
     .on_cancel(|| Message::CancelRemote);
-    let sheet_element = grana_ui::column()
-        .padding(Edges::all(16.0))
-        .gap(10.0)
-        .background(sheet.surface)
-        .clipped()
-        .children([head, field])
-        .at(sheet.rect)
-        .layer(Layer::Popup)
-        .blocks_pointer()
-        .modal();
+    let sheet_element = grana_ui::dialog::panel(
+        sheet.rect,
+        "remote.sheet",
+        sheet.surface,
+        Edges::all(16.0),
+        10.0,
+        [head, field],
+    );
     vec![backdrop, sheet_element]
 }
 
@@ -606,7 +564,7 @@ pub(crate) fn calibration<'a>(
     let authoring = state.access.author();
     let width = (stage.width() - 64.0).clamp(420.0, 560.0);
     let height = 286.0;
-    let Some(frame) = crate::dialog::sheet(
+    let Some(frame) = grana_ui::dialog::sheet(
         ctx,
         stage,
         Key::new("calibration.dialog"),
@@ -625,7 +583,7 @@ pub(crate) fn calibration<'a>(
         .map(|text| crate::state::voxel_value(&text));
     let valid = values.iter().all(Option::is_some);
     let rect = frame.rect;
-    let backdrop = crate::dialog::scrim(
+    let backdrop = grana_ui::dialog::scrim(
         ctx,
         stage,
         "calibration.scrim",
@@ -638,27 +596,15 @@ pub(crate) fn calibration<'a>(
     } else {
         Icon::Warning
     };
-    let head = grana_ui::row()
-        .width(Length::Fill)
-        .align(Align::Center)
-        .children([
-            crate::view::card_title(
-                ctx,
-                symbol,
-                grana_i18n::inspector::voxel_size(language),
-                None,
-            )
-            .width(Length::Fill),
-            crate::view::icon_button(
-                ctx,
-                "calibration.close",
-                Icon::Close,
-                28.0,
-                Role::SurfaceHigh,
-                grana_i18n::common::close(language),
-                Message::DismissCalibration,
-            ),
-        ]);
+    let head = grana_ui::dialog::header(
+        ctx.theme(),
+        symbol,
+        grana_i18n::inspector::voxel_size(language),
+        None,
+        "calibration.close",
+        grana_i18n::common::close(language),
+        Some(Message::DismissCalibration),
+    );
     let detail = format!(
         "{} · {}×{}×{} · {}",
         sheet.name,
@@ -772,16 +718,14 @@ pub(crate) fn calibration<'a>(
         .press(Message::ApplyCalibration)
         .enabled(valid && authoring),
     ]);
-    let sheet_element = grana_ui::column()
-        .padding(Edges::all(20.0))
-        .gap(14.0)
-        .background(frame.surface)
-        .clipped()
-        .children([head, crate::view::caption(ctx, &detail), body, actions])
-        .at(rect)
-        .layer(Layer::Popup)
-        .blocks_pointer()
-        .modal();
+    let sheet_element = grana_ui::dialog::panel(
+        rect,
+        "calibration.sheet",
+        frame.surface,
+        Edges::all(20.0),
+        14.0,
+        [head, crate::view::caption(ctx, &detail), body, actions],
+    );
     vec![backdrop, sheet_element]
 }
 
@@ -810,7 +754,7 @@ pub(crate) fn unmix<'a>(
     let content = rows_count as f32 * ROW_HEIGHT + rows_count.saturating_sub(1) as f32 * ROW_GAP;
     let listed = content.min(232.0);
     let height = 40.0 + 22.0 + 22.0 + listed + 44.0 + 92.0;
-    let Some(frame) = crate::dialog::sheet(
+    let Some(frame) = grana_ui::dialog::sheet(
         ctx,
         stage,
         Key::new("unmix.dialog"),
@@ -823,7 +767,7 @@ pub(crate) fn unmix<'a>(
         return Vec::new();
     };
     let rect = frame.rect;
-    let backdrop = crate::dialog::scrim(
+    let backdrop = grana_ui::dialog::scrim(
         ctx,
         stage,
         "unmix.scrim",
@@ -831,27 +775,15 @@ pub(crate) fn unmix<'a>(
         Layer::Popup,
         Some(Message::CancelUnmix),
     );
-    let head = grana_ui::row()
-        .width(Length::Fill)
-        .align(Align::Center)
-        .children([
-            crate::view::card_title(
-                ctx,
-                Icon::Channel,
-                grana_i18n::inspector::unmix_channels(language),
-                None,
-            )
-            .width(Length::Fill),
-            crate::view::icon_button(
-                ctx,
-                "unmix.close",
-                Icon::Close,
-                28.0,
-                Role::SurfaceHigh,
-                grana_i18n::common::close(language),
-                Message::CancelUnmix,
-            ),
-        ]);
+    let head = grana_ui::dialog::header(
+        ctx.theme(),
+        Icon::Channel,
+        grana_i18n::inspector::unmix_channels(language),
+        None,
+        "unmix.close",
+        grana_i18n::common::close(language),
+        Some(Message::CancelUnmix),
+    );
     let font = theme.font(Level::Caption);
     let mut headings = Vec::with_capacity(base + 2);
     headings.push(
@@ -955,12 +887,13 @@ pub(crate) fn unmix<'a>(
                 .children(cells),
         );
     }
-    let body = grana_ui::column()
-        .gap(ROW_GAP)
-        .children(rows)
-        .key(Key::new("unmix.rows"))
-        .scroll(grana_ui::Axis::Column, Length::Fixed(listed), Some(content))
-        .clipped();
+    let body = grana_ui::widget::scroll_list(
+        Key::new("unmix.rows"),
+        Length::Fixed(listed),
+        Some(content),
+        ROW_GAP,
+        rows,
+    );
     let enough = sheet.dyes.len() >= 2 && sheet.dyes.len() <= base;
     let valid = coefficients && named && !duplicates && enough;
     let footer = grana_ui::row()
@@ -995,22 +928,20 @@ pub(crate) fn unmix<'a>(
             .enabled(valid && authoring),
         ]);
     let detail = state.scene.dataset.name().to_string();
-    let sheet_element = grana_ui::column()
-        .padding(Edges::all(20.0))
-        .gap(12.0)
-        .background(frame.surface)
-        .clipped()
-        .children([
+    let sheet_element = grana_ui::dialog::panel(
+        rect,
+        "unmix.sheet",
+        frame.surface,
+        Edges::all(20.0),
+        12.0,
+        [
             head,
             crate::view::caption(ctx, &detail),
             header,
             body,
             footer,
-        ])
-        .at(rect)
-        .layer(Layer::Popup)
-        .blocks_pointer()
-        .modal();
+        ],
+    );
     vec![backdrop, sheet_element]
 }
 
@@ -1232,19 +1163,7 @@ fn spot_bar<'a>(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
         Vec2::new(width.min(safe.width()), height),
     );
-    let surface = ctx
-        .theme()
-        .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
-    vec![
-        grana_ui::column()
-            .padding(Edges::all(12.0))
-            .gap(8.0)
-            .background(surface)
-            .children(rows)
-            .at(rect)
-            .layer(Layer::Popup),
-    ]
+    floating_bar(ctx, rect, rows)
 }
 
 fn viewport<'a>(

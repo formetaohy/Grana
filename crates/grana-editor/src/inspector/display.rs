@@ -312,21 +312,21 @@ pub(super) fn display<'a>(
         },
     ));
     if !indexed {
-        let anchor = grana_ui::Key::new("display.tint");
-        let swatch = grana_ui::widget::color_swatch(tint, 18.0).key(anchor);
-        let picker = grana_ui::widget::color_picker(tint).on_color(move |chosen: [f32; 3]| {
-            Message::Command(Command::SetChannelTint {
-                channel: index,
-                tint: chosen,
-            })
-        });
+        let colors = ctx.color_field(
+            grana_ui::Key::new("display.tint"),
+            tint,
+            192.0,
+            move |chosen: [f32; 3]| {
+                Message::Command(Command::SetChannelTint {
+                    channel: index,
+                    tint: chosen,
+                })
+            },
+        );
         children.push(view::form_row(
             ctx,
             grana_i18n::inspector::base_color(language),
-            grana_ui::row()
-                .gap(6.0)
-                .align(Align::Center)
-                .children([swatch, grana_ui::popover::popup(anchor, 192.0, [picker])]),
+            colors,
         ));
         let mut buttons = vec![
             view::button_with(

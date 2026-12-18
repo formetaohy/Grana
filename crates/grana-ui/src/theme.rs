@@ -337,6 +337,10 @@ impl Metrics {
         self.corner_xl
     }
 
+    pub fn corner_xxl(self) -> f32 {
+        self.corner_xxl
+    }
+
     pub fn slider_track(self) -> f32 {
         self.slider_track
     }

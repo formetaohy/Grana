@@ -189,5 +189,5 @@ pub(super) fn channel_row<'a>(
             right: SWITCH_TRAIL,
             ..Edges::ZERO
         })
-        .children([canvas, gap, centered(CHANNEL_ROW, switch)])
+        .children([canvas, gap, switch.centered(CHANNEL_ROW)])
 }

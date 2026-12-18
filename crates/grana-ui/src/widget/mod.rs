@@ -26,9 +26,10 @@ pub use button::{
     Split, action_button, button, button_enabled, button_group, button_group_grid,
     button_group_with_selection, button_width, icon_button, split_button,
 };
-pub use color::color_picker;
+pub use color::{color_field, color_picker};
 pub use display::{
-    card, card_title, combo, empty_state, form_row, group_card, group_surface, section_header,
+    card, card_title, combo, disclosure, empty_state, field_label, form_row, group_card,
+    group_surface, list_tile, progress_row, scroll_list, section_header, task_progress,
 };
 pub use field::text_field;
 pub use icon::icon;

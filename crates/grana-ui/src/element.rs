@@ -58,6 +58,23 @@ fn mix(left: u64, right: u64) -> u64 {
     hash
 }
 
+struct FnvHasher(u64);
+
+impl std::hash::Hasher for FnvHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = self.0;
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self.0 = hash;
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Length {
     Auto,
@@ -479,6 +496,14 @@ impl<'a, A> Element<'a, A> {
         self
     }
 
+    pub fn centered(self, height: f32) -> Self {
+        Element::column()
+            .width(Length::Auto)
+            .height(Length::Fixed(height))
+            .justify(Align::Center)
+            .children([self])
+    }
+
     pub fn children(mut self, children: impl IntoIterator<Item = Element<'a, A>>) -> Self {
         self.children = children.into_iter().collect();
         self
@@ -492,7 +517,7 @@ impl<'a, A> Element<'a, A> {
     where
         P: Hash + 'a,
     {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = FnvHasher(0xcbf2_9ce4_8422_2325);
         props.hash(&mut hasher);
         self.canvas = Some(Canvas {
             kind: CanvasKind::Props(hasher.finish()),

@@ -244,10 +244,18 @@ enum Run {
     Scene { pane: usize, first: u32, end: u32 },
 }
 
-fn partition(material: &[Instance]) -> (Vec<Instance>, Vec<Instance>, Vec<Run>) {
-    let mut content: Vec<Instance> = Vec::new();
-    let mut scenes: Vec<Instance> = Vec::new();
-    let mut order: Vec<Run> = Vec::new();
+fn partition_into(
+    material: &[Instance],
+    content: &mut Vec<Instance>,
+    scenes: &mut Vec<Instance>,
+    order: &mut Vec<Run>,
+) {
+    content.clear();
+    scenes.clear();
+    order.clear();
+    if content.capacity() < material.len() {
+        content.reserve(material.len());
+    }
     for instance in material {
         if instance.meta[0] == crate::paint::KIND_SCENE {
             let pane = instance.meta[2] as usize;
@@ -275,6 +283,14 @@ fn partition(material: &[Instance]) -> (Vec<Instance>, Vec<Instance>, Vec<Run>) 
             }
         }
     }
+}
+
+#[cfg(test)]
+fn partition(material: &[Instance]) -> (Vec<Instance>, Vec<Instance>, Vec<Run>) {
+    let mut content = Vec::new();
+    let mut scenes = Vec::new();
+    let mut order = Vec::new();
+    partition_into(material, &mut content, &mut scenes, &mut order);
     (content, scenes, order)
 }
 
@@ -804,16 +820,20 @@ impl Renderer {
         }
     }
 
-    fn filter_content(&mut self, content: &LayerBuffer) {
-        if self.filtered.revision == content.revision {
+    fn filter_content(&mut self, layer: &LayerBuffer) {
+        if self.filtered.revision == layer.revision {
             return;
         }
-        self.filtered.revision = content.revision;
-        let (content_instances, scene_instances, order) = partition(&content.material);
-        self.filtered.content = content_instances;
-        self.filtered.scenes = scene_instances;
-        self.filtered.order = order;
-        self.filtered.uploaded = false;
+        self.filtered.revision = layer.revision;
+        let Filtered {
+            content,
+            scenes,
+            order,
+            uploaded,
+            ..
+        } = &mut self.filtered;
+        partition_into(&layer.material, content, scenes, order);
+        *uploaded = false;
     }
 
     fn prepare_scenes(&mut self, scenes: &[Option<&TextureView>], atlases: Atlases<'_>) {
@@ -840,19 +860,19 @@ impl Renderer {
             0,
             bytemuck::cast_slice(&self.filtered.scenes),
         );
-        let live = self
-            .filtered
-            .scenes
-            .iter()
-            .map(|instance| {
-                let pane = instance.meta[2] as usize;
-                let view = scenes.get(pane).copied().flatten();
-                (
-                    pane,
-                    view.map_or(0, |view| view as *const TextureView as usize),
-                )
-            })
-            .collect::<std::collections::HashSet<_>>();
+        let mut live: Vec<(usize, usize)> = Vec::new();
+        for instance in &self.filtered.scenes {
+            let pane = instance.meta[2] as usize;
+            let view_id = scenes
+                .get(pane)
+                .copied()
+                .flatten()
+                .map_or(0, |view| view as *const TextureView as usize);
+            let entry = (pane, view_id);
+            if !live.contains(&entry) {
+                live.push(entry);
+            }
+        }
         self.scene_groups.retain(|key, _| live.contains(key));
         for (pane, view_id) in live {
             if self.scene_groups.contains_key(&(pane, view_id)) {

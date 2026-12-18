@@ -1,7 +1,6 @@
 use glam::Vec2;
 use grana_ui::{
-    Align, Axis, BuildContext, Edges, Element, Icon, Key, Layer, Length, Level, Rect, Role,
-    TextStyle,
+    Align, BuildContext, Edges, Element, Icon, Key, Layer, Length, Level, Rect, Role, TextStyle,
 };
 
 use crate::message::Message;
@@ -23,7 +22,7 @@ pub(crate) fn view<'a>(
     let authoring = state.access.author();
     let width = (full.width() - 64.0).clamp(420.0, 620.0);
     let height = (full.height() - 96.0).clamp(300.0, 520.0);
-    let Some(frame) = crate::dialog::sheet(
+    let Some(frame) = grana_ui::dialog::sheet(
         ctx,
         full,
         Key::new("formula.dialog"),
@@ -32,7 +31,7 @@ pub(crate) fn view<'a>(
     ) else {
         return Vec::new();
     };
-    let backdrop = crate::dialog::scrim(
+    let backdrop = grana_ui::dialog::scrim(
         ctx,
         full,
         "formula.scrim",
@@ -127,27 +126,15 @@ pub(crate) fn view<'a>(
     } else {
         None
     };
-    let head = grana_ui::row()
-        .width(Length::Fill)
-        .align(Align::Center)
-        .children([
-            view::card_title(
-                ctx,
-                Icon::Table,
-                grana_i18n::measure::formula_title(language),
-                None,
-            )
-            .width(Length::Fill),
-            view::icon_button(
-                ctx,
-                "formula.close",
-                Icon::Close,
-                28.0,
-                Role::SurfaceHigh,
-                grana_i18n::common::close(language),
-                Message::CancelFormula,
-            ),
-        ]);
+    let head = grana_ui::dialog::header(
+        ctx.theme(),
+        Icon::Table,
+        grana_i18n::measure::formula_title(language),
+        None,
+        "formula.close",
+        grana_i18n::common::close(language),
+        Some(Message::CancelFormula),
+    );
     let label_style = TextStyle::new(theme.label_font(), palette.on_surface_variant());
     let field_style = TextStyle::new(theme.font(Level::Body), palette.on_surface());
     let mono_style = TextStyle::new(theme.font(Level::Monospace), palette.on_surface());
@@ -187,14 +174,14 @@ pub(crate) fn view<'a>(
                 ]),
             );
         }
-        children.push(
-            grana_ui::column()
-                .gap(4.0)
-                .children(rows)
-                .key(Key::new("formula.list"))
-                .scroll(Axis::Column, Length::Fixed(110.0), None)
-                .clipped(),
+        let body = grana_ui::widget::scroll_list(
+            Key::new("formula.list"),
+            Length::Fixed(110.0),
+            None,
+            4.0,
+            rows,
         );
+        children.push(body);
     } else {
         children.push(view::caption(
             ctx,
@@ -290,15 +277,13 @@ pub(crate) fn view<'a>(
             .press(Message::ApplyFormula),
         ]);
     children.push(actions);
-    let sheet_element = grana_ui::column()
-        .padding(Edges::all(20.0))
-        .gap(10.0)
-        .background(frame.surface)
-        .clipped()
-        .children(children)
-        .at(frame.rect)
-        .layer(Layer::Popup)
-        .blocks_pointer()
-        .modal();
+    let sheet_element = grana_ui::dialog::panel(
+        frame.rect,
+        "formula.sheet",
+        frame.surface,
+        Edges::all(20.0),
+        10.0,
+        children,
+    );
     vec![backdrop, sheet_element]
 }

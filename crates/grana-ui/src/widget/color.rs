@@ -2,7 +2,7 @@ use glam::Vec2;
 
 use crate::color::Color;
 use crate::content::{ColorPickerContent, Content};
-use crate::element::{Element, Layout, Length, Size};
+use crate::element::{Element, Key, Layout, Length, Size};
 use crate::geometry::{Corners, Rect};
 use crate::motion::Motion;
 use crate::node::{Node, Runtime};
@@ -14,6 +14,21 @@ const GAP: f32 = 8.0;
 const HUE_HEIGHT: f32 = 14.0;
 const TRAIL: f32 = 22.0;
 const CELLS: usize = 14;
+
+pub fn color_field<'a, A>(
+    key: Key,
+    color: [f32; 3],
+    popup_width: f32,
+    action: impl Fn([f32; 3]) -> A + 'static,
+) -> Element<'a, A> {
+    let swatch = super::label::color_swatch(color, 18.0).key(key);
+    let picker = color_picker(color).on_color(action);
+    let popup = crate::popover::popup(key, popup_width, [picker]);
+    crate::element::row()
+        .gap(6.0)
+        .align(crate::text::Align::Center)
+        .children([swatch, popup])
+}
 
 pub fn color_picker<'a, A>(color: [f32; 3]) -> Element<'a, A> {
     Element::new(Layout {

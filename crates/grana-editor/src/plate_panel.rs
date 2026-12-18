@@ -236,16 +236,7 @@ fn fields<'a>(
                 .press(Message::Command(Command::SelectField(field.series()))),
         );
     }
-    let mut rows: Vec<Vec<Element<'a, Message>>> = Vec::new();
-    for button in buttons {
-        if rows.last().is_none_or(|row| row.len() == PER_ROW) {
-            rows.push(Vec::new());
-        }
-        rows.last_mut().expect("a wrap row is open").push(button);
-    }
-    for row in rows {
-        children.push(grana_ui::row().gap(6.0).align(Align::Center).children(row));
-    }
+    children.push(ctx.button_group_grid(PER_ROW, buttons));
     view::card(ctx, 8.0, children)
 }
 

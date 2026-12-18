@@ -5,7 +5,7 @@ use crate::element::{CanvasPaint, Layer};
 use crate::geometry::{Corners, Rect};
 use crate::node::NodeId;
 use crate::paint::{Clip, Instance, Instances, Painter};
-use crate::style::State;
+use crate::style::{State, Surface};
 use crate::theme::Role;
 use crate::tree::Tree;
 use crate::ui::Ui;
@@ -210,6 +210,7 @@ impl<A: Clone> Ui<A> {
         };
         let background = match (background, hover_surface) {
             (Some(base), Some(target)) => Some(base.lerp(target, engaged.clamp(0.0, 1.0))),
+            (None, Some(target)) => Some(Surface::NONE.lerp(target, engaged.clamp(0.0, 1.0))),
             (base, _) => base,
         };
         let background =

@@ -1,8 +1,8 @@
 use glam::Vec2;
 use grana_session::Command;
 use grana_ui::{
-    Align, Axis, BuildContext, Color, Corners, Cursor, Element, Icon, Key, Length, Level, Rect,
-    Role, TextStyle,
+    Align, BuildContext, Color, Corners, Cursor, Element, Icon, Key, Length, Level, Rect, Role,
+    TextStyle,
 };
 
 use crate::message::Message;
@@ -67,13 +67,16 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             );
         }
     }
-    controls.push(grana_ui::text(
-        format!("{position:.2} / {duration:.2} s · F{current_frame}"),
-        TextStyle::new(
-            theme.font(Level::Monospace),
-            theme.palette.on_surface_variant(),
+    let controls = grana_ui::row().gap(6.0).align(Align::Center).children([
+        ctx.button_group(controls),
+        grana_ui::text(
+            format!("{position:.2} / {duration:.2} s · F{current_frame}"),
+            TextStyle::new(
+                theme.font(Level::Monospace),
+                theme.palette.on_surface_variant(),
+            ),
         ),
-    ));
+    ]);
     let fps_value = state.timeline.fps();
     let frames = state.timeline.frames();
     let fps = if state.access.author() {
@@ -123,10 +126,7 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             Some(&key_subtitle),
         ),
         animations(ctx, state, language),
-        grana_ui::row()
-            .gap(6.0)
-            .align(Align::Center)
-            .children(controls),
+        controls,
         view::form_row(ctx, grana_i18n::animation::frame_rate(language), fps),
         view::form_row(ctx, grana_i18n::animation::duration(language), span),
         keyframe_track(ctx, duration, position, &keys, selected),
@@ -438,8 +438,11 @@ fn keyframe_list<'a>(
         }
         rows.push(grana_ui::row().gap(4.0).align(Align::Center).children(row));
     }
-    Element::new(grana_ui::Layout::column())
-        .scroll(Axis::Column, Length::Fixed(88.0), None)
-        .clipped()
-        .children(rows)
+    grana_ui::widget::scroll_list(
+        Key::new("animation.keys"),
+        Length::Fixed(88.0),
+        None,
+        0.0,
+        rows,
+    )
 }

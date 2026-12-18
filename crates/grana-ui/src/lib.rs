@@ -3,6 +3,7 @@ mod build;
 mod clipboard;
 mod color;
 mod content;
+pub mod dialog;
 mod dispatch;
 mod edit;
 mod element;

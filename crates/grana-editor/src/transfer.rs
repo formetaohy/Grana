@@ -82,7 +82,6 @@ pub(crate) fn edit<'a>(
             }
             set(next)
         };
-        let anchor = grana_ui::Key::new(format!("{salt}.stop.{index}.color"));
         let recolor = {
             let base = stops.clone();
             move |color: [f32; 3]| {
@@ -91,22 +90,20 @@ pub(crate) fn edit<'a>(
                 set(next)
             }
         };
-        let swatch = grana_ui::widget::color_swatch(stop.color(), 18.0).key(anchor);
-        let picker = grana_ui::widget::color_picker(stop.color()).on_color(recolor);
-        let popup = grana_ui::popover::popup(anchor, 192.0, [picker]);
+        let swatch = ctx.color_field(
+            grana_ui::Key::new(format!("{salt}.stop.{index}.color")),
+            stop.color(),
+            192.0,
+            recolor,
+        );
         children.push(
             grana_ui::row().gap(6.0).align(Align::Center).children([
-                crate::inspector::centered(
-                    control,
-                    grana_ui::canvas(Length::Fixed(caption), 18.0).view(
-                        text.clone(),
-                        move |_, painter, info| {
-                            painter.text_in(info.rect, &text, caption_style, Align::Center);
-                        },
-                    ),
-                ),
-                crate::inspector::centered(control, swatch),
-                popup,
+                grana_ui::canvas(Length::Fixed(caption), 18.0)
+                    .view(text.clone(), move |_, painter, info| {
+                        painter.text_in(info.rect, &text, caption_style, Align::Center);
+                    })
+                    .centered(control),
+                swatch.centered(control),
                 grana_ui::widget::slider_sized(
                     &theme,
                     None,
@@ -127,17 +124,15 @@ pub(crate) fn edit<'a>(
                 )
                 .named(&format!("{salt}.stop.{index}.opacity"))
                 .on_slide(faded),
-                crate::inspector::centered(
-                    control,
-                    grana_ui::widget::icon_button(
-                        Icon::Minus,
-                        22.0,
-                        Role::Standard,
-                        grana_i18n::inspector::remove_stop(language),
-                    )
-                    .named(&format!("{salt}.stop.{index}.remove"))
-                    .press(removed),
-                ),
+                grana_ui::widget::icon_button(
+                    Icon::Minus,
+                    22.0,
+                    Role::Standard,
+                    grana_i18n::inspector::remove_stop(language),
+                )
+                .named(&format!("{salt}.stop.{index}.remove"))
+                .press(removed)
+                .centered(control),
             ]),
         );
     }

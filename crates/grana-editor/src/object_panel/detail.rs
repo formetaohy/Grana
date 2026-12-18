@@ -470,12 +470,11 @@ pub(super) fn detect<'a>(
             } else {
                 0.0
             };
-            let loading = view::loading(ctx);
-            let caption = view::caption(
-                ctx,
+            let progress = ctx.task_progress(
                 &view::progress_caption(language, kind, job, running, frames),
+                fraction,
+                width(),
             );
-            let progress = grana_ui::widget::progress(fraction, width());
             let cancel = view::button_with(
                 ctx,
                 grana_i18n::common::cancel(language),
@@ -483,14 +482,7 @@ pub(super) fn detect<'a>(
                 Length::Fill,
             )
             .press(Message::Command(Command::CancelDetect(id)));
-            grana_ui::column().gap(6.0).children([
-                grana_ui::row()
-                    .gap(6.0)
-                    .align(Align::Center)
-                    .children([loading, caption]),
-                progress,
-                cancel,
-            ])
+            grana_ui::column().gap(6.0).children([progress, cancel])
         }
         None => {
             let label = if root == id {
@@ -519,9 +511,7 @@ pub(super) fn importing<'a>(
     } else {
         0.0
     };
-    let loading = view::loading(ctx);
-    let caption = view::caption(
-        ctx,
+    let progress = ctx.task_progress(
         &view::progress_caption(
             language,
             kind,
@@ -529,8 +519,9 @@ pub(super) fn importing<'a>(
             running,
             state.scene.frame_count(),
         ),
+        fraction,
+        width(),
     );
-    let progress = grana_ui::widget::progress(fraction, width());
     let cancel = view::button_with(
         ctx,
         grana_i18n::common::cancel(language),
@@ -538,14 +529,7 @@ pub(super) fn importing<'a>(
         Length::Fill,
     )
     .press(Message::Command(Command::CancelDetect(id)));
-    vec![
-        grana_ui::row()
-            .gap(6.0)
-            .align(Align::Center)
-            .children([loading, caption]),
-        progress,
-        cancel,
-    ]
+    vec![progress, cancel]
 }
 
 pub(super) fn seeds<'a>(
@@ -632,10 +616,7 @@ pub(super) fn seeds<'a>(
     }
     let armed = state.workspace.seed == Some(id);
     let control = theme.metrics.control_height();
-    let placed = crate::inspector::centered(
-        control,
-        view::caption(ctx, &grana_i18n::object::placed(language, count)),
-    );
+    let placed = view::caption(ctx, &grana_i18n::object::placed(language, count)).centered(control);
     let place = view::button(
         ctx,
         if armed {
@@ -652,7 +633,7 @@ pub(super) fn seeds<'a>(
     .press(Message::SetSeed((!armed).then_some(id)));
     let mut cell = vec![placed, place];
     if count > 0 {
-        cell.push(crate::inspector::centered(control, clear_seeds(ctx, id)));
+        cell.push(clear_seeds(ctx, id).centered(control));
     }
     let row = grana_ui::row().gap(6.0).align(Align::Center).children(cell);
     children.push(view::form_row(

@@ -4,8 +4,8 @@ use grana_optics::{Psf, PsfParams};
 use grana_scene::{MaskFilter, RelationField};
 use grana_session::Command;
 use grana_ui::{
-    Align, BuildContext, Color, Corners, Edges, Element, Icon, IconStyle, Key, Length, Level,
-    Motion, Rect, Role, TextStyle, icon,
+    Align, BuildContext, Color, Corners, Edges, Element, Icon, Key, Length, Level, Rect, Role,
+    TextStyle,
 };
 use grana_volume::{Clip, Intensity, Projection, TransferFunction};
 
@@ -49,13 +49,13 @@ pub(crate) fn source<'a>(
         children.push(series(ctx, state));
     }
     if let Some(name) = loading {
-        children.push(progress_row(ctx, name));
+        children.push(ctx.progress_row(name));
     }
     if let Some((label, done, total)) = document {
-        children.push(progress_row(ctx, &headline(label, *done, *total, language)));
+        children.push(ctx.progress_row(&headline(label, *done, *total, language)));
     }
     if let Some((label, done, total)) = labels {
-        children.push(progress_row(ctx, &headline(label, *done, *total, language)));
+        children.push(ctx.progress_row(&headline(label, *done, *total, language)));
     }
     view::card(ctx, 6.0, children)
 }
@@ -331,14 +331,6 @@ pub(crate) fn hidden<'a>() -> Element<'a, Message> {
         .at(Rect::ZERO)
 }
 
-pub(crate) fn centered<'a>(height: f32, child: Element<'a, Message>) -> Element<'a, Message> {
-    grana_ui::column()
-        .width(Length::Auto)
-        .height(Length::Fixed(height))
-        .justify(Align::Center)
-        .children([child])
-}
-
 fn series<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
     let language = ctx.language();
     let unit = match state.scene.dataset.origin() {
@@ -369,15 +361,6 @@ fn series<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
     )
 }
 
-fn progress_row<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'a, Message> {
-    let loading = view::loading(ctx);
-    let caption = view::caption(ctx, text);
-    grana_ui::row()
-        .gap(8.0)
-        .align(Align::Center)
-        .children([loading, caption])
-}
-
 pub(crate) fn disclosure<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
@@ -385,50 +368,8 @@ pub(crate) fn disclosure<'a>(
     open: bool,
     children: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let font = theme.font(Level::Label);
     let token = Key::new(key);
-    let arrow = ctx.animate(
-        token.then("arrow").id(),
-        if open { 1.0 } else { 0.0 },
-        Motion::spatial_fast(),
-    );
-    let label = title.to_string();
-    let header = grana_ui::canvas(Length::Fill, 26.0)
-        .view((label.clone(), arrow.to_bits()), move |_, painter, info| {
-            let rect = info.rect;
-            if info.hover > 0.01 {
-                painter.rect(
-                    rect.expand(2.0),
-                    Corners::all(theme.metrics.corner_sm()),
-                    palette.on_surface().with_alpha(0.08 * info.hover),
-                );
-            }
-            painter.text_in(
-                Rect::from_min_max(rect.min, Vec2::new(rect.max.x - 22.0, rect.max.y)),
-                &label,
-                TextStyle::new(
-                    font,
-                    palette
-                        .on_surface_variant()
-                        .lerp(palette.on_surface(), info.hover),
-                ),
-                Align::Center,
-            );
-            icon::chevron(
-                painter,
-                Vec2::new(rect.max.x - 9.0, rect.center().y),
-                16.0,
-                std::f32::consts::FRAC_PI_2 * arrow,
-                palette.outline().lerp(palette.on_surface(), info.hover),
-                IconStyle::REGULAR,
-            );
-        })
-        .key(token)
-        .press(Message::ToggleOpen(token))
-        .focus_ring(Corners::all(theme.metrics.corner_sm()))
-        .cursor(grana_ui::Cursor::Pointing);
+    let header = ctx.disclosure(token, title, open, Message::ToggleOpen(token));
     let mut items = vec![header];
     if open {
         items.push(grana_ui::column().gap(6.0).children(children));
@@ -455,9 +396,7 @@ pub(crate) fn combo<'a, T: Clone + PartialEq + 'static>(
         .iter()
         .map(|(value, _)| value.clone())
         .collect::<Vec<_>>();
-    let theme = *ctx.theme();
-    grana_ui::widget::combo(
-        &theme,
+    ctx.combo(
         Key::new(key),
         width,
         popup_width,

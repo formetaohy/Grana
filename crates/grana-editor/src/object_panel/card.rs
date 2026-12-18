@@ -91,7 +91,7 @@ pub(super) fn header_row<'a>(
         })
         .key(base.then("header.icon"))
         .press(toggle());
-    let text_width = width - 122.0;
+    let text_width = width - 128.0;
     let text = if editing {
         let current_name = name.clone();
         grana_ui::widget::text_field(&name, name_style, text_width, false)
@@ -197,22 +197,17 @@ pub(super) fn header_row<'a>(
         Vec::new()
     };
     let menu = view::menu(ctx, menu_key, 192.0, rows);
-    let gap = grana_ui::canvas(Length::Fixed(4.0), 0.0).view_static(|_painter, _info| {});
-    let thin = grana_ui::canvas(Length::Fixed(2.0), 0.0).view_static(|_painter, _info| {});
-    let thin_two = grana_ui::canvas(Length::Fixed(2.0), 0.0).view_static(|_painter, _info| {});
     let row = grana_ui::row()
         .width(Length::Fixed(width))
         .height(Length::Fixed(HEADER))
+        .gap(4.0)
         .align(Align::Center)
         .children([
             body,
-            crate::inspector::centered(HEADER, text),
-            gap,
-            crate::inspector::centered(HEADER, eye),
-            thin,
-            crate::inspector::centered(HEADER, menu_button),
-            thin_two,
-            crate::inspector::centered(HEADER, chevron),
+            text.centered(HEADER),
+            eye.centered(HEADER),
+            menu_button.centered(HEADER),
+            chevron.centered(HEADER),
         ]);
     grana_ui::column().gap(0.0).children([row, menu])
 }

@@ -6,8 +6,8 @@ use grana_object::{Link, TrackId, TrackLink, TrackSet};
 use grana_scene::{Job, ObjectSet, ObjectSetId, RelationField, TrackColor};
 use grana_session::Command;
 use grana_ui::{
-    Align, Axis, BuildContext, Color, Corners, Cursor, Element, Icon, Key, Length, Rect, Role,
-    State, TextStyle, TypeStyle,
+    Align, BuildContext, Color, Corners, Cursor, Element, Icon, Key, Length, Rect, Role, State,
+    TextStyle, TypeStyle,
 };
 
 use crate::message::Message;
@@ -384,7 +384,7 @@ fn header<'a>(
         },
     );
     let mut left_items = vec![
-        field_label(ctx, grana_i18n::track::set(language)),
+        ctx.field_label(grana_i18n::track::set(language)),
         set_combo,
         view::caption(
             ctx,
@@ -855,12 +855,8 @@ fn lineage<'a>(
             | grana_ui::Phase::Leave
             | grana_ui::Phase::Cancel => None,
         });
-    let scroller = Element::new(grana_ui::Layout::column())
-        .key(key)
-        .at(inner)
-        .scroll(Axis::Column, Length::Fill, Some(content))
-        .clipped()
-        .children([tracks]);
+    let scroller =
+        grana_ui::widget::scroll_list(key, Length::Fill, Some(content), 0.0, [tracks]).at(inner);
     grana_ui::stack(rect, true, [background, scroller])
 }
 
@@ -881,11 +877,14 @@ fn inspector<'a>(
         cards.push(card);
     }
     let column = grana_ui::column().gap(8.0).children(cards);
-    Element::new(grana_ui::Layout::column())
-        .at(rect)
-        .scroll(Axis::Column, Length::Fill, None)
-        .clipped()
-        .children([column])
+    grana_ui::widget::scroll_list(
+        Key::new("tracks.inspector"),
+        Length::Fill,
+        None,
+        0.0,
+        [column],
+    )
+    .at(rect)
 }
 
 fn summary<'a>(
@@ -1452,7 +1451,7 @@ fn appearance<'a>(
     let metrics_for_select = metrics.clone();
     let coloring_for_select = coloring.clone();
     children.push(grana_ui::row().gap(8.0).align(Align::Center).children([
-        field_label(ctx, grana_i18n::track::color_by(language)),
+        ctx.field_label(grana_i18n::track::color_by(language)),
         combo(
             ctx,
             &format!("tracks.{}.metric", id.raw()),
@@ -1493,7 +1492,7 @@ fn appearance<'a>(
         let coloring_for_reverse = coloring.clone();
         children.push(
             grana_ui::row().gap(8.0).align(Align::Center).children([
-                field_label(ctx, grana_i18n::track::palette(language)),
+                ctx.field_label(grana_i18n::track::palette(language)),
                 combo(
                     ctx,
                     &format!("tracks.{}.palette", id.raw()),
@@ -1555,7 +1554,7 @@ fn appearance<'a>(
                 let coloring_auto = coloring.clone();
                 children.push(
                     grana_ui::row().gap(6.0).align(Align::Center).children([
-                        field_label(ctx, grana_i18n::track::range(language)),
+                        ctx.field_label(grana_i18n::track::range(language)),
                         grana_ui::widget::drag_value(ctx.theme(), minimum, decimals as usize)
                             .key(Key::new(format!("tracks.{}.low", id.raw())))
                             .on_drag_value(speed, move |value| {
@@ -1642,14 +1641,6 @@ fn aggregate_label(language: Language, aggregate: Aggregate) -> String {
         .unwrap_or_else(|| aggregate.name().to_string())
 }
 
-fn field_label<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    grana_ui::text(
-        text,
-        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
-    )
-}
-
 fn combo<'a>(
     ctx: &mut BuildContext<'_, Message>,
     key: &str,
@@ -1658,9 +1649,7 @@ fn combo<'a>(
     labels: &[String],
     message: impl Fn(usize) -> Message + 'static,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    grana_ui::widget::combo(
-        &theme,
+    ctx.combo(
         Key::new(key),
         Length::Fixed(width),
         width.max(120.0),

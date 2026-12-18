@@ -120,8 +120,9 @@ impl<A> Tree<A> {
                 }
                 let id = old[index];
                 self.patch_element(id, element, parent, canvases, reconciled);
-                next.push(id);
             }
+            self.nodes[parent].children = old;
+            return;
         } else {
             let mut keyed: HashMap<Key, NodeId> = HashMap::with_capacity(old.len());
             for id in &old {

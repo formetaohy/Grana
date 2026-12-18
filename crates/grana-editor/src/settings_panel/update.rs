@@ -78,17 +78,20 @@ fn hero<'a>(
     } else {
         Icon::Sparkles
     };
-    let badge = grana_ui::canvas(Length::Fixed(BADGE), BADGE).view_static(move |painter, info| {
-        painter.rect(info.rect, Corners::capsule(), badge_fill);
-        grana_ui::icon::paint(
-            badge_symbol,
-            painter,
-            info.rect.center(),
-            BADGE_ICON,
-            badge_color,
-            IconStyle::REGULAR,
-        );
-    });
+    let badge = grana_ui::canvas(Length::Fixed(BADGE), BADGE).view(
+        (badge_symbol, failed),
+        move |_, painter, info| {
+            painter.rect(info.rect, Corners::capsule(), badge_fill);
+            grana_ui::icon::paint(
+                badge_symbol,
+                painter,
+                info.rect.center(),
+                BADGE_ICON,
+                badge_color,
+                IconStyle::REGULAR,
+            );
+        },
+    );
     let title = ctx
         .text(
             format!(
@@ -167,7 +170,7 @@ fn progress<'a>(
     );
     let track = palette.on_surface().with_alpha(0.12);
     let fill = palette.primary();
-    grana_ui::canvas(Length::Fill, PROGRESS).view_static(move |painter, info| {
+    grana_ui::canvas(Length::Fill, PROGRESS).view(fraction.to_bits(), move |_, painter, info| {
         painter.rect(info.rect, Corners::capsule(), track);
         if fraction > 0.0 {
             let width = (info.rect.width() * fraction).max(info.rect.height());

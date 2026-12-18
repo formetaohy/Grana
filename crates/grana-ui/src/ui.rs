@@ -53,6 +53,7 @@ pub struct Ui<A = ()> {
     pub(crate) hits: Vec<crate::hit::Hit>,
     pub(crate) hover: Option<NodeId>,
     pub(crate) hover_chain: Vec<NodeId>,
+    pub(crate) hover_scratch: Vec<NodeId>,
     pub(crate) press: Option<NodeId>,
     pub(crate) drag: Option<NodeId>,
     pub(crate) press_at: Vec2,
@@ -77,6 +78,7 @@ pub struct Ui<A = ()> {
     pub(crate) scene_revisions: HashMap<usize, u64>,
     pub(crate) preedit: Option<String>,
     pub(crate) animation: Vec<NodeId>,
+    pub(crate) animation_scratch: Vec<NodeId>,
     pub(crate) scrolling: Vec<NodeId>,
     pub(crate) scrollbar: Option<(NodeId, Vec2, f32)>,
 }
@@ -113,6 +115,7 @@ impl<A: Clone> Ui<A> {
             hits: Vec::new(),
             hover: None,
             hover_chain: Vec::new(),
+            hover_scratch: Vec::new(),
             press: None,
             drag: None,
             press_at: Vec2::ZERO,
@@ -137,6 +140,7 @@ impl<A: Clone> Ui<A> {
             scene_revisions: HashMap::new(),
             preedit: None,
             animation: Vec::new(),
+            animation_scratch: Vec::new(),
             scrolling: Vec::new(),
             scrollbar: None,
         }
@@ -576,7 +580,7 @@ impl<A: Clone> Ui<A> {
             size: self.size,
             scale: self.scale,
             elapsed: self.elapsed,
-            stepped: std::collections::HashSet::new(),
+            stepped: Vec::new(),
             pointer: self.pointer,
         }
     }
@@ -662,7 +666,7 @@ pub struct BuildContext<'a, A> {
     scale: f32,
     elapsed: f32,
     pointer: Vec2,
-    stepped: std::collections::HashSet<u64>,
+    stepped: Vec<u64>,
 }
 
 impl<A> BuildContext<'_, A> {
@@ -715,7 +719,8 @@ impl<A> BuildContext<'_, A> {
         }
         spring.animate_to(target, motion.spring());
         if !spring.is_at_rest() {
-            if self.stepped.insert(key) {
+            if !self.stepped.contains(&key) {
+                self.stepped.push(key);
                 spring.step(self.elapsed);
             }
             *self.animating = true;

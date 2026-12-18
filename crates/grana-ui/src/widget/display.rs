@@ -1,7 +1,7 @@
 use glam::Vec2;
 
 use crate::color::Color;
-use crate::element::{CanvasInfo, Element, Key, Layout, Length, Size, text};
+use crate::element::{Axis, CanvasInfo, Element, Key, Layout, Length, Size, text};
 use crate::geometry::{Corners, Edges, Rect};
 use crate::icon::{self, Icon, IconStyle};
 use crate::paint::Painter;
@@ -236,6 +236,147 @@ fn paint_heading(props: &Heading, painter: &mut Painter, info: CanvasInfo<'_>) {
         painter.rect(pill, Corners::capsule(), props.pill);
         painter.text_in(pill, detail, props.detail_style, Align::Center);
     }
+}
+
+pub fn field_label<'a, A>(theme: &Theme, label: &str) -> Element<'a, A> {
+    text(
+        label,
+        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
+    )
+}
+
+pub fn progress_row<'a, A>(theme: &Theme, label: &str) -> Element<'a, A> {
+    crate::element::row()
+        .gap(8.0)
+        .align(Align::Center)
+        .children([
+            super::loading::loading(theme.metrics.spinner),
+            super::label::caption(theme, label),
+        ])
+}
+
+pub fn task_progress<'a, A>(
+    theme: &Theme,
+    label: &str,
+    fraction: f32,
+    width: f32,
+) -> Element<'a, A> {
+    Element::column().width(Length::Fill).gap(6.0).children([
+        progress_row(theme, label),
+        super::slider::progress(fraction, width),
+    ])
+}
+
+pub fn list_tile<'a, A>(
+    theme: &Theme,
+    symbol: Icon,
+    title: &str,
+    detail: Option<&str>,
+    trailing: impl IntoIterator<Item = Element<'a, A>>,
+    enabled: bool,
+) -> Element<'a, A> {
+    const HEIGHT: f32 = 56.0;
+    const INSET: f32 = 14.0;
+    const GAP: f32 = 12.0;
+    const SYMBOL: f32 = 20.0;
+    const LINES_GAP: f32 = 1.0;
+    let palette = theme.palette;
+    let title_color = if enabled {
+        palette.on_surface()
+    } else {
+        palette.on_surface().with_alpha(0.38)
+    };
+    let detail_color = if enabled {
+        palette.outline()
+    } else {
+        palette.outline().with_alpha(0.38)
+    };
+    let icon_color = if enabled {
+        palette.on_surface_variant()
+    } else {
+        palette.on_surface_variant().with_alpha(0.38)
+    };
+    let mut lines =
+        vec![text(title, TextStyle::new(theme.font(Level::Body), title_color)).width(Length::Fill)];
+    if let Some(detail) = detail {
+        lines.push(
+            text(
+                detail,
+                TextStyle::new(theme.font(Level::Monospace), detail_color).truncating(),
+            )
+            .width(Length::Fill),
+        );
+    }
+    let mut children = vec![
+        super::icon::icon(symbol, SYMBOL, icon_color, IconStyle::REGULAR),
+        Element::column()
+            .width(Length::Fill)
+            .gap(LINES_GAP)
+            .children(lines),
+    ];
+    children.extend(trailing);
+    crate::element::row()
+        .width(Length::Fill)
+        .height(Length::Fixed(HEIGHT))
+        .padding(Edges::symmetric(INSET, 0.0))
+        .gap(GAP)
+        .align(Align::Center)
+        .children(children)
+}
+
+pub fn disclosure<'a, A>(theme: &Theme, title: &str, angle: f32) -> Element<'a, A> {
+    let palette = theme.palette;
+    let font = theme.font(Level::Label);
+    let label = title.to_string();
+    let corners = Corners::all(theme.metrics.corner_sm);
+    Element::new(Layout {
+        size: Size::new(Length::Fill, Length::Fixed(26.0)),
+        ..Layout::row()
+    })
+    .view((label.clone(), angle.to_bits()), move |_, painter, info| {
+        let rect = info.rect;
+        if info.hover > 0.01 {
+            painter.rect(
+                rect.expand(2.0),
+                corners,
+                palette.on_surface().with_alpha(0.08 * info.hover),
+            );
+        }
+        painter.text_in(
+            Rect::from_min_max(rect.min, Vec2::new(rect.max.x - 22.0, rect.max.y)),
+            &label,
+            TextStyle::new(
+                font,
+                palette
+                    .on_surface_variant()
+                    .lerp(palette.on_surface(), info.hover),
+            ),
+            Align::Center,
+        );
+        icon::chevron(
+            painter,
+            Vec2::new(rect.max.x - 9.0, rect.center().y),
+            16.0,
+            std::f32::consts::FRAC_PI_2 * angle,
+            palette.outline().lerp(palette.on_surface(), info.hover),
+            IconStyle::REGULAR,
+        );
+    })
+}
+
+pub fn scroll_list<'a, A>(
+    key: Key,
+    height: Length,
+    content: Option<f32>,
+    gap: f32,
+    rows: impl IntoIterator<Item = Element<'a, A>>,
+) -> Element<'a, A> {
+    Element::new(Layout::column())
+        .key(key)
+        .gap(gap)
+        .scroll(Axis::Column, height, content)
+        .clipped()
+        .children(rows)
 }
 
 pub fn combo<'a, A>(

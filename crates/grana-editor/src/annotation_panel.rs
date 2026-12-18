@@ -3,7 +3,7 @@ use grana_i18n::Language;
 use grana_scene::{Annotation, AnnotationId, AnnotationTag, POINT_REACH_VOXELS, PointSample};
 use grana_session::Command;
 use grana_ui::{
-    Align, Axis, BuildContext, Corners, Element, Icon, IconStyle, Key, Length, Level, Rect, Role,
+    Align, BuildContext, Corners, Element, Icon, IconStyle, Key, Length, Level, Rect, Role,
     TextStyle, icon,
 };
 
@@ -134,14 +134,13 @@ fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> El
         ));
     }
     let content = count as f32 * ROW_HEIGHT + count.saturating_sub(1) as f32 * group_gap;
-    children.push(
-        grana_ui::column()
-            .gap(group_gap)
-            .children(rows)
-            .key(index_key)
-            .scroll(Axis::Column, Length::Fixed(height), Some(content))
-            .clipped(),
-    );
+    children.push(grana_ui::widget::scroll_list(
+        index_key,
+        Length::Fixed(height),
+        Some(content),
+        group_gap,
+        rows,
+    ));
     if !state.access.author() {
         return view::card(ctx, 8.0, children);
     }

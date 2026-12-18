@@ -91,7 +91,8 @@ pub fn view<'a>(
     let height =
         PADDING * 2.0 + title_height + TITLE_GAP + body_layout.size.y + ACTION_GAP + ACTION_HEIGHT;
     let size = Vec2::new(width, height);
-    let Some(sheet) = crate::dialog::sheet(ctx, full, Key::new("prompt.dialog"), open, size) else {
+    let Some(sheet) = grana_ui::dialog::sheet(ctx, full, Key::new("prompt.dialog"), open, size)
+    else {
         return Vec::new();
     };
     let Some(prompt) = prompt else {
@@ -113,7 +114,7 @@ pub fn view<'a>(
             (Icon::Warning, palette.warning())
         }
     };
-    let backdrop = crate::dialog::scrim(ctx, full, "prompt.scrim", open, Layer::Hud, None);
+    let backdrop = grana_ui::dialog::scrim(ctx, full, "prompt.scrim", open, Layer::Hud, None);
     let title_element = grana_ui::canvas(Length::Fill, title_height)
         .view(title.to_string(), move |title: &String, painter, info| {
             let layout = painter.layout(title, title_style, text_width);

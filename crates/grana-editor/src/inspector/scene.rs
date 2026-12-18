@@ -161,15 +161,7 @@ pub(super) fn drift<'a>(
                 } else {
                     0.5
                 };
-                let loading = view::loading(ctx);
-                let caption = view::caption(ctx, &text);
-                children.push(
-                    grana_ui::row()
-                        .gap(8.0)
-                        .align(Align::Center)
-                        .children([loading, caption]),
-                );
-                children.push(grana_ui::widget::progress(fraction, card_width()));
+                children.push(ctx.task_progress(&text, fraction, card_width()));
                 children.push(
                     view::button_with(
                         ctx,
@@ -304,15 +296,7 @@ pub(super) fn registration<'a>(
                 } else {
                     0.5
                 };
-                let loading = view::loading(ctx);
-                let caption = view::caption(ctx, &text);
-                children.push(
-                    grana_ui::row()
-                        .gap(8.0)
-                        .align(Align::Center)
-                        .children([loading, caption]),
-                );
-                children.push(grana_ui::widget::progress(fraction, card_width()));
+                children.push(ctx.task_progress(&text, fraction, card_width()));
                 children.push(
                     view::button_with(
                         ctx,

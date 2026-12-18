@@ -126,8 +126,8 @@ pub(super) fn relation_row<'a>(
         }),
     );
     let mut children = vec![grana_ui::row().gap(6.0).align(Align::Center).children([
-        crate::inspector::centered(24.0, caption),
-        crate::inspector::centered(24.0, count),
+        caption.centered(24.0),
+        count.centered(24.0),
         matrix,
         remove,
     ])];
@@ -156,10 +156,7 @@ pub(super) fn relation_row<'a>(
                 }),
             ));
         }
-        cell.push(crate::inspector::centered(
-            22.0,
-            view::caption(ctx, &shift_label(language, shift)),
-        ));
+        cell.push(view::caption(ctx, &shift_label(language, shift)).centered(22.0));
         if shift < limit && !taken.contains(&(shift + 1)) {
             cell.push(view::icon_button(
                 ctx,

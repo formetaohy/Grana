@@ -10,7 +10,9 @@ use crate::widget::FrameAnimation;
 
 impl<A: Clone> Ui<A> {
     pub(crate) fn sync_hover(&mut self) {
-        let mut chain = Vec::new();
+        let previous = std::mem::take(&mut self.hover_chain);
+        let mut chain = std::mem::take(&mut self.hover_scratch);
+        chain.clear();
         let mut cursor = self.hover;
         while let Some(id) = cursor {
             let Some(node) = self.tree.nodes.get(id) else {
@@ -19,7 +21,6 @@ impl<A: Clone> Ui<A> {
             chain.push(id);
             cursor = node.parent;
         }
-        let previous = std::mem::replace(&mut self.hover_chain, chain.clone());
         let mut changed: Vec<(NodeId, bool)> = Vec::new();
         for id in &chain {
             if !previous.contains(id) {
@@ -31,6 +32,8 @@ impl<A: Clone> Ui<A> {
                 changed.push((*id, false));
             }
         }
+        self.hover_chain = chain;
+        self.hover_scratch = previous;
         changed.sort_by_key(|(id, _)| id.data().as_ffi() & 0xffff_ffff);
         let mut fired = Vec::new();
         for (id, within) in changed {
@@ -53,8 +56,12 @@ impl<A: Clone> Ui<A> {
         let hovered_chain = &self.hover_chain;
         let mut animation = std::mem::take(&mut self.animation);
         animation.append(&mut self.tree.activated);
-        let mut next = Vec::with_capacity(animation.len());
-        for id in animation {
+        let mut next = std::mem::take(&mut self.animation_scratch);
+        next.clear();
+        if next.capacity() < animation.len() {
+            next.reserve(animation.len());
+        }
+        for &id in &animation {
             if !self.tree.nodes.contains_key(id) {
                 continue;
             }
@@ -83,6 +90,7 @@ impl<A: Clone> Ui<A> {
             self.animating |= animating;
         }
         self.animation = next;
+        self.animation_scratch = animation;
     }
 
     pub(crate) fn sync_fields(&mut self) {

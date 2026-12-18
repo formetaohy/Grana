@@ -3,8 +3,8 @@ use grana_chart::{Decor, Page, Style};
 use grana_i18n::batch::RowState;
 use grana_session::Command;
 use grana_ui::{
-    Align, Axis, BuildContext, Color, Corners, Cursor, Edges, Element, Icon, IconStyle, Key,
-    Length, Level, Phase, Rect, Role, State, TextStyle, icon,
+    Align, BuildContext, Color, Corners, Cursor, Edges, Element, Icon, IconStyle, Key, Length,
+    Level, Phase, Rect, Role, State, TextStyle, icon,
 };
 
 use crate::chart::{ComparisonRequest, comparison_chart, group_names, set_names};
@@ -276,12 +276,13 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             }
             rows.push(row);
         }
-        children.push(
-            Element::new(grana_ui::Layout::column())
-                .scroll(Axis::Column, Length::Fixed(96.0), None)
-                .clipped()
-                .children(rows),
-        );
+        children.push(grana_ui::widget::scroll_list(
+            Key::new("batch.datasets"),
+            Length::Fixed(96.0),
+            None,
+            0.0,
+            rows,
+        ));
     }
     let mut actions = Vec::new();
     if !running {
@@ -303,12 +304,7 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             );
         }
     }
-    children.push(
-        grana_ui::row()
-            .gap(8.0)
-            .align(Align::Center)
-            .children(actions),
-    );
+    children.push(ctx.button_group(actions));
     if let Some(index) = state.batch_review() {
         let name = state.batch_datasets().get(index).map_or_else(
             || grana_i18n::batch::dataset_fallback(language).to_string(),
@@ -349,10 +345,9 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             );
         }
         children.push(
-            grana_ui::row()
-                .gap(8.0)
-                .align(Align::Center)
-                .children(buttons),
+            ctx.button_group(buttons)
+                .width(Length::Fill)
+                .named("batch.correction.actions"),
         );
     }
     view::card(ctx, 6.0, children)
@@ -408,12 +403,13 @@ fn sweep<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elemen
                         ]));
                     }
                 }
-                children.push(
-                    Element::new(grana_ui::Layout::column())
-                        .scroll(Axis::Column, Length::Fixed(160.0), None)
-                        .clipped()
-                        .children(rows),
-                );
+                children.push(grana_ui::widget::scroll_list(
+                    Key::new("batch.sweep"),
+                    Length::Fixed(160.0),
+                    None,
+                    0.0,
+                    rows,
+                ));
             }
             if assigned.is_some() && !running {
                 let theme = *ctx.theme();
@@ -426,12 +422,7 @@ fn sweep<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elemen
                 )
                 .named("batch.sweep.clear")
                 .press(Message::Command(Command::ClearBatchSweep(index)));
-                children.push(
-                    grana_ui::row()
-                        .gap(8.0)
-                        .align(Align::Center)
-                        .children([clear]),
-                );
+                children.push(clear);
             }
         }
     }
@@ -481,12 +472,7 @@ fn output<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Eleme
         let open = view::button(ctx, grana_i18n::batch::open_run(language), Role::Standard)
             .named("batch.open")
             .press(Message::Command(Command::OpenBatchRun));
-        children.push(
-            grana_ui::row()
-                .gap(8.0)
-                .align(Align::Center)
-                .children([choose, open]),
-        );
+        children.push(ctx.button_group([choose, open]));
         let jobs = state.batch_jobs();
         let workers = grana_ui::widget::drag_value(&theme, jobs as f32, 0)
             .named("batch.jobs")

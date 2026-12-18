@@ -1,19 +1,14 @@
 use grana_ui::{
-    Align, BuildContext, Corners, Cursor, Edges, Element, Icon, IconStyle, Length, Level, Surface,
-    TextStyle,
+    BuildContext, Corners, Cursor, Edges, Element, Icon, Length, Level, Surface, TextStyle,
 };
 
 use crate::message::Message;
 
-const ROW_HEIGHT: f32 = 56.0;
-const LINES_GAP: f32 = 1.0;
-const ROW_INSET: f32 = 14.0;
-const ROW_GAP: f32 = 12.0;
-const ROW_ICON: f32 = 20.0;
 const ROW_RADIUS: f32 = 14.0;
 const CARD_INSET: f32 = 6.0;
 const CARD_RADIUS: f32 = 20.0;
 const SECTION_GAP: f32 = 10.0;
+const ROW_INSET: f32 = 14.0;
 
 pub(super) fn section<'a>(
     ctx: &BuildContext<'_, Message>,
@@ -72,9 +67,9 @@ pub(super) fn action<'a>(
         ctx,
         icon,
         title,
-        detail.as_slice(),
+        detail,
         enabled,
-        vec![ctx.icon(trailing, 18.0, color, IconStyle::REGULAR)],
+        vec![ctx.icon(trailing, 18.0, color, grana_ui::IconStyle::REGULAR)],
     );
     if enabled {
         let corners = Corners::all(ROW_RADIUS);
@@ -101,7 +96,7 @@ pub(super) fn switch<'a>(
         ctx,
         icon,
         title,
-        &[],
+        None,
         enabled,
         vec![ctx.toggle(value).enabled(enabled).on_toggle(on_toggle)],
     );
@@ -124,7 +119,7 @@ pub(super) fn button<'a>(
     control: Element<'a, Message>,
     enabled: bool,
 ) -> Element<'a, Message> {
-    frame(ctx, icon, title, detail.as_slice(), enabled, vec![control])
+    frame(ctx, icon, title, detail, enabled, vec![control])
 }
 
 pub(super) fn value<'a>(
@@ -133,7 +128,7 @@ pub(super) fn value<'a>(
     title: &str,
     detail: &str,
 ) -> Element<'a, Message> {
-    frame(ctx, icon, title, &[detail], true, Vec::new())
+    frame(ctx, icon, title, Some(detail), true, Vec::new())
 }
 
 pub(super) fn control<'a>(
@@ -143,64 +138,18 @@ pub(super) fn control<'a>(
     control: Element<'a, Message>,
     enabled: bool,
 ) -> Element<'a, Message> {
-    frame(ctx, icon, title, &[], enabled, vec![control])
+    frame(ctx, icon, title, None, enabled, vec![control])
 }
 
 fn frame<'a>(
     ctx: &BuildContext<'_, Message>,
     icon: Icon,
     title: &str,
-    details: &[&str],
+    detail: Option<&str>,
     enabled: bool,
     trailing: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let title_color = if enabled {
-        palette.on_surface()
-    } else {
-        palette.on_surface().with_alpha(0.38)
-    };
-    let detail_color = if enabled {
-        palette.outline()
-    } else {
-        palette.outline().with_alpha(0.38)
-    };
-    let icon_color = if enabled {
-        palette.on_surface_variant()
-    } else {
-        palette.on_surface_variant().with_alpha(0.38)
-    };
-    let mut lines = vec![
-        ctx.text(title, TextStyle::new(theme.font(Level::Body), title_color))
-            .width(Length::Fill),
-    ];
-    for detail in details {
-        lines.push(
-            ctx.text(
-                *detail,
-                TextStyle::new(theme.font(Level::Monospace), detail_color).truncating(),
-            )
-            .width(Length::Fill),
-        );
-    }
-    let extra = details.len().saturating_sub(1) as f32
-        * (theme.font(Level::Monospace).leading() + LINES_GAP);
-    let mut children = vec![
-        ctx.icon(icon, ROW_ICON, icon_color, IconStyle::REGULAR),
-        grana_ui::column()
-            .width(Length::Fill)
-            .gap(LINES_GAP)
-            .children(lines),
-    ];
-    children.extend(trailing);
-    grana_ui::row()
-        .width(Length::Fill)
-        .height(Length::Fixed(ROW_HEIGHT + extra))
-        .padding(Edges::symmetric(ROW_INSET, 0.0))
-        .gap(ROW_GAP)
-        .align(Align::Center)
-        .children(children)
+    ctx.list_tile(icon, title, detail, trailing, enabled)
 }
 
 fn hover(theme: grana_ui::Theme) -> Surface {

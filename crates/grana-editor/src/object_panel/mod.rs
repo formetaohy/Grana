@@ -116,52 +116,14 @@ fn header<'a>(
     loading: bool,
     authoring: bool,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let palette = theme.palette;
     let language = ctx.language();
-    let total = crate::inspector::panel_width();
-    let spots_label = grana_i18n::object::spots(language);
-    let inset = (theme.metrics.control_height() * 0.44).round() + 1.0;
-    let lead_w =
-        ctx.measure(
-            spots_label,
-            TextStyle::new(theme.button_font(), Color::WHITE),
-        )
-        .x + inset * 2.0
-            + 20.0;
-    let split_w = if authoring {
-        lead_w + theme.metrics.group_gap() + theme.metrics.control_height()
-    } else {
-        0.0
-    };
-    let title_w = (total - split_w - 8.0).max(60.0);
-    let label_style = TextStyle::new(theme.font(Level::Overline), palette.on_surface_variant());
-    let badge_style = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant())
-        .aligned(Align::Center);
-    let count_text = count.to_string();
-    let title = grana_ui::canvas(Length::Fixed(title_w), 30.0).view(
-        (count, count_text.clone()),
-        move |_, painter, info| {
-            let rect = info.rect;
-            painter.text_in(
-                Rect::from_min_max(
-                    Vec2::new(rect.min.x + 4.0, rect.min.y),
-                    Vec2::new(rect.max.x - 32.0, rect.max.y),
-                ),
-                grana_i18n::object::object_sets(language),
-                label_style,
-                Align::Center,
-            );
-            if count > 0 {
-                let pill = Rect::from_min_size(
-                    Vec2::new(rect.max.x - 28.0, rect.center().y - 9.5),
-                    Vec2::new(24.0, 19.0),
-                );
-                painter.rect(pill, Corners::capsule(), palette.surface_container_high());
-                painter.text_in(pill, &count_text, badge_style, Align::Center);
-            }
-        },
+    let count_text = (count > 0).then(|| count.to_string());
+    let title = view::section_header(
+        ctx,
+        grana_i18n::object::object_sets(language),
+        count_text.as_deref(),
     );
+    let spots_label = grana_i18n::object::spots(language);
     let lead_msg = if loading {
         Message::Noop
     } else {

@@ -201,6 +201,7 @@ pub(crate) fn split_button<'a>(
     trailing: (Key, Message),
 ) -> View<'a> {
     let open = ctx.popup_open(trailing.0);
+    let height = ctx.theme().metrics.control_height();
     let spec = grana_ui::widget::Split {
         symbol,
         label,
@@ -210,6 +211,8 @@ pub(crate) fn split_button<'a>(
         trailing_key: trailing.0,
         trailing_action: trailing.1,
         open,
+        width: Length::Auto,
+        height,
     };
     ctx.split_button(spec)
 }

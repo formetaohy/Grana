@@ -135,14 +135,12 @@ pub(super) fn classifier_menu<'a>(
         );
     }
     let content = rows.len() as f32 * 32.0 + 16.0;
-    let list = Element::new(grana_ui::Layout::column())
-        .named(&format!("{key}.list"))
-        .scroll(
-            grana_ui::Axis::Column,
-            Length::Fixed(content.min(240.0)),
-            Some(content),
-        )
-        .clipped()
-        .children(rows);
+    let list = grana_ui::widget::scroll_list(
+        Key::new(format!("{key}.list")),
+        Length::Fixed(content.min(240.0)),
+        Some(content),
+        0.0,
+        rows,
+    );
     grana_ui::popover::popup(Key::new(&key), width.max(200.0), [list])
 }

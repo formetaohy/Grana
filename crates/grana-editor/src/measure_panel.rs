@@ -170,7 +170,7 @@ fn toolbar<'a>(
     groups.push(Group::Timepoint);
     let group_index = groups.iter().position(|value| *value == group).unwrap_or(0);
     let mut items = vec![
-        field_label(ctx, grana_i18n::measure::set(language)),
+        ctx.field_label(grana_i18n::measure::set(language)),
         combo(
             ctx,
             "measure.set",
@@ -244,7 +244,7 @@ fn toolbar<'a>(
                 .map_or(0, |index| index + 1);
             let mut labels = vec![grana_i18n::common::none(language).to_string()];
             labels.extend(plugins.iter().map(|entry| entry.name().to_string()));
-            items.push(field_label(ctx, grana_i18n::measure::plugin(language)));
+            items.push(ctx.field_label(grana_i18n::measure::plugin(language)));
             items.push(combo(
                 ctx,
                 "measure.plugin",
@@ -340,7 +340,7 @@ fn toolbar<'a>(
             .iter()
             .position(|view| *view == mode)
             .unwrap_or(0);
-        right_items.push(field_label(ctx, grana_i18n::measure::view(language)));
+        right_items.push(ctx.field_label(grana_i18n::measure::view(language)));
         right_items.push(combo(
             ctx,
             "measure.view",
@@ -491,7 +491,7 @@ fn plot_bar<'a>(
         }
         MeasureView::Enrichment => items.extend(class_controls(ctx, state)),
         MeasureView::Distribution | MeasureView::Trend => {
-            items.push(field_label(ctx, grana_i18n::measure::value(language)));
+            items.push(ctx.field_label(grana_i18n::measure::value(language)));
             items.push(combo(
                 ctx,
                 "measure.plot.x",
@@ -514,7 +514,7 @@ fn plot_bar<'a>(
                     .copied()
                     .map(|style| distribution_style_label(language, style))
                     .collect::<Vec<_>>();
-                items.push(field_label(ctx, grana_i18n::measure::style(language)));
+                items.push(ctx.field_label(grana_i18n::measure::style(language)));
                 items.push(view::segmented(
                     ctx,
                     "measure.distribution",
@@ -525,7 +525,7 @@ fn plot_bar<'a>(
             }
         }
         MeasureView::Table | MeasureView::Histogram | MeasureView::Scatter => {
-            items.push(field_label(ctx, grana_i18n::measure::x_axis(language)));
+            items.push(ctx.field_label(grana_i18n::measure::x_axis(language)));
             items.push(combo(
                 ctx,
                 "measure.plot.x",
@@ -543,7 +543,7 @@ fn plot_bar<'a>(
                 },
             ));
             if view == MeasureView::Scatter {
-                items.push(field_label(ctx, grana_i18n::measure::y_axis(language)));
+                items.push(ctx.field_label(grana_i18n::measure::y_axis(language)));
                 items.push(combo(
                     ctx,
                     "measure.plot.y",
@@ -643,10 +643,7 @@ fn class_controls<'a>(
         Grouping::Threshold(_) | Grouping::Category { .. } => CLASSES_DEFAULT,
         Grouping::Quantile(quantile) => quantile.classes(),
     };
-    let mut items = vec![field_label(
-        ctx,
-        grana_i18n::measure::class_source(language),
-    )];
+    let mut items = vec![ctx.field_label(grana_i18n::measure::class_source(language))];
     items.push(combo(
         ctx,
         "measure.class.source",
@@ -735,7 +732,7 @@ fn target_combo<'a>(
     let current = state.measure.target();
     let selected = ids.iter().position(|id| *id == current).unwrap_or(0);
     vec![
-        field_label(ctx, grana_i18n::measure::target(language)),
+        ctx.field_label(grana_i18n::measure::target(language)),
         combo(
             ctx,
             "measure.target",
@@ -780,22 +777,19 @@ fn filters<'a>(
             .on_toggle(|value| Message::Command(Command::SetMeasureVisibility(value))),
         ];
         if state.access.author() {
-            items.push(
-                view::button(
-                    ctx,
-                    grana_i18n::measure::extract_filtered(language),
-                    Role::TertiaryContainer,
-                )
-                .press(Message::Command(Command::ExtractFiltered)),
-            );
-            items.push(
-                view::button(
-                    ctx,
-                    grana_i18n::measure::delete_excluded(language),
-                    Role::Error,
-                )
-                .press(Message::Command(Command::DeleteFiltered)),
-            );
+            let extract = view::button(
+                ctx,
+                grana_i18n::measure::extract_filtered(language),
+                Role::TertiaryContainer,
+            )
+            .press(Message::Command(Command::ExtractFiltered));
+            let delete = view::button(
+                ctx,
+                grana_i18n::measure::delete_excluded(language),
+                Role::Error,
+            )
+            .press(Message::Command(Command::DeleteFiltered));
+            items.push(ctx.button_group([extract, delete]));
         }
         if !filtered {
             items.remove(0);
@@ -875,7 +869,7 @@ fn filters<'a>(
                 },
             );
         let mut items = vec![
-            field_label(ctx, grana_i18n::measure::filter(language)),
+            ctx.field_label(grana_i18n::measure::filter(language)),
             column_combo,
         ];
         let mut popup = None;
@@ -1322,14 +1316,6 @@ fn matches_selection(
     }
 }
 
-fn field_label<'a>(ctx: &mut BuildContext<'_, Message>, text: &str) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    grana_ui::text(
-        text,
-        TextStyle::new(theme.label_font(), theme.palette.on_surface_variant()),
-    )
-}
-
 fn view_label(language: Language, view: MeasureView) -> &'static str {
     match view {
         MeasureView::Table => grana_i18n::measure::table(language),
@@ -1376,9 +1362,7 @@ fn combo<'a>(
     labels: &[String],
     message: impl Fn(usize) -> Message + 'static,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    grana_ui::widget::combo(
-        &theme,
+    ctx.combo(
         Key::new(key),
         Length::Fixed(width),
         width.max(120.0),

@@ -12,7 +12,6 @@ const PANEL_WIDTH: f32 = 440.0;
 const PANEL_PADDING: f32 = 20.0;
 const PANEL_GAP: f32 = 14.0;
 const HERO_HEIGHT: f32 = 42.0;
-const RECENT_HEADER: f32 = 20.0;
 const RECENT_ROW: f32 = 44.0;
 const STITCH_GAP: f32 = 8.0;
 
@@ -195,43 +194,25 @@ fn open_bento<'a>(
     ctx: &mut BuildContext<'_, Message>,
     popups: &mut Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let theme = *ctx.theme();
     let language = ctx.language();
-    let inner = theme.metrics.corner_xs();
-    let gap = theme.metrics.group_gap();
+    let gap = ctx.theme().metrics.group_gap();
     let content_width = PANEL_WIDTH - 2.0 * PANEL_PADDING;
     let menu_key = Key::new("shell.open.menu");
     let open = ctx.popup_open(menu_key);
     let height = 40.0;
     let lead_w = content_width - height - gap;
-    let lead = grana_ui::widget::action_button(
-        &theme,
-        Icon::Cube,
-        grana_i18n::shell::open_anything(language),
-        Role::Filled,
-    )
-    .shaped(Corners::split_leading(inner))
-    .width(Length::Fixed(lead_w))
-    .height(Length::Fixed(height))
-    .named("shell.open.any")
-    .press(Message::Command(Command::OpenAny));
-    let trail = grana_ui::widget::icon_button(
-        if open {
-            Icon::ChevronUp
-        } else {
-            Icon::ChevronDown
-        },
+    let button = ctx.split_button(grana_ui::widget::Split {
+        symbol: Some(Icon::Cube),
+        label: grana_i18n::shell::open_anything(language),
+        role: Role::Filled,
+        leading_key: Key::new("shell.open.any"),
+        leading_action: Message::Command(Command::OpenAny),
+        trailing_key: menu_key,
+        trailing_action: Message::Noop,
+        open,
+        width: Length::Fixed(lead_w),
         height,
-        Role::Filled,
-        "",
-    )
-    .shaped(if open {
-        Corners::capsule()
-    } else {
-        Corners::split_trailing(inner)
-    })
-    .key(menu_key)
-    .press(Message::Noop);
+    });
     if open {
         let rows = vec![
             crate::view::action_menu_message(
@@ -259,11 +240,7 @@ fn open_bento<'a>(
             std::iter::empty(),
         ));
     }
-    grana_ui::row()
-        .gap(gap)
-        .align(Align::Center)
-        .height(Length::Fixed(height))
-        .children([lead, trail])
+    button
 }
 
 fn stitch_block<'a>(
@@ -381,16 +358,10 @@ fn stitch_block<'a>(
     } else {
         grana_i18n::shell::stitch(language).to_string()
     };
-    let mut row = Vec::new();
-    if stitch.running || stitch.scanning {
-        row.push(crate::view::loading(ctx));
-    }
-    row.push(
-        crate::view::button_with(ctx, &label, Role::Filled, Length::Fill)
-            .named("shell.stitch.confirm")
-            .press(confirm),
-    );
-    row.push(crate::view::icon_button(
+    let confirm_button = crate::view::button_with(ctx, &label, Role::Filled, Length::Fill)
+        .named("shell.stitch.confirm")
+        .press(confirm);
+    let close_button = crate::view::icon_button(
         ctx,
         "shell.stitch.close",
         Icon::Close,
@@ -398,8 +369,16 @@ fn stitch_block<'a>(
         Role::SurfaceHigh,
         "",
         Message::Command(Command::CancelStitch),
-    ));
-    children.push(grana_ui::row().gap(6.0).align(Align::Center).children(row));
+    );
+    let actions = ctx
+        .button_group([confirm_button, close_button])
+        .width(Length::Fill);
+    let mut row = Vec::new();
+    if stitch.running || stitch.scanning {
+        row.push(crate::view::loading(ctx));
+    }
+    row.push(actions);
+    children.push(grana_ui::row().gap(8.0).align(Align::Center).children(row));
     crate::view::card(ctx, STITCH_GAP, children)
 }
 
@@ -538,24 +517,8 @@ fn recent_block<'a>(
         return grana_ui::column().height(Length::Fixed(0.0));
     }
     let theme = *ctx.theme();
-    let palette = theme.palette;
-    let header_style = TextStyle::new(theme.font(Level::Overline), palette.on_surface_variant());
     let recent_label = grana_i18n::shell::recent(ctx.language());
-    let mut children = vec![
-        grana_ui::canvas(Length::Fill, RECENT_HEADER)
-            .view(recent_label, move |_, painter, info| {
-                painter.text_in(
-                    Rect::from_min_max(
-                        Vec2::new(info.rect.min.x + 4.0, info.rect.min.y),
-                        info.rect.max,
-                    ),
-                    recent_label,
-                    header_style,
-                    Align::Center,
-                );
-            })
-            .named("shell.recent.header"),
-    ];
+    let mut children = vec![ctx.section_header(recent_label, None)];
     let count = entries.len();
     for (index, entry) in entries.iter().enumerate() {
         children.push(recent_row(ctx, index, count, entry));

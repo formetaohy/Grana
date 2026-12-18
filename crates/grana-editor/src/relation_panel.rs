@@ -610,9 +610,6 @@ fn legend<'a>(
     matrix: &Matrix,
 ) -> Element<'a, Message> {
     let language = ctx.language();
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let caption = TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant());
     let low = metric.format(matrix.minimum, space);
     let high = metric.format(matrix.maximum, space);
     let label = if matrix.maximum <= matrix.minimum {
@@ -622,30 +619,17 @@ fn legend<'a>(
     } else {
         grana_i18n::relation::low_high(language, &low, &high)
     };
-    grana_ui::canvas(Length::Fill, 16.0).view(caption, move |_, painter, info| {
-        let rect = Rect::from_min_size(info.rect.min, Vec2::new(160.0, 8.0));
-        let width = rect.width() / STRIP_COUNT as f32;
-        for index in 0..STRIP_COUNT {
-            let position = index as f32 / (STRIP_COUNT - 1) as f32;
-            painter.rect(
-                Rect::from_min_size(
-                    Vec2::new(rect.min.x + index as f32 * width, rect.min.y),
-                    Vec2::new(width + 0.5, rect.height()),
-                ),
-                Corners::ZERO,
-                heat(position),
-            );
-        }
-        painter.text_in(
-            Rect::from_min_size(
-                Vec2::new(rect.max.x + 10.0, info.rect.min.y),
-                Vec2::new(info.rect.width() - rect.width() - 10.0, info.rect.height()),
-            ),
-            &label,
-            caption,
-            Align::Center,
-        );
-    })
+    let samples = (0..STRIP_COUNT)
+        .map(|index| heat(index as f32 / (STRIP_COUNT - 1) as f32))
+        .collect::<Vec<_>>();
+    let strip = grana_ui::column()
+        .width(Length::Fixed(160.0))
+        .children([grana_ui::widget::gradient_bar(&samples, 8.0)]);
+    grana_ui::row()
+        .height(Length::Fixed(16.0))
+        .gap(10.0)
+        .align(Align::Center)
+        .children([strip, view::caption(ctx, &label)])
 }
 
 fn pairs_card<'a>(

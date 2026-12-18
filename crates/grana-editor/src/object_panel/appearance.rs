@@ -115,10 +115,10 @@ pub(super) fn appearance_fields<'a>(
         let control = theme.metrics.control_height();
         let mut row = Vec::new();
         if hidden > 0 {
-            row.push(crate::inspector::centered(
-                control,
-                view::caption(ctx, &grana_i18n::object::hidden_count(language, hidden)),
-            ));
+            row.push(
+                view::caption(ctx, &grana_i18n::object::hidden_count(language, hidden))
+                    .centered(control),
+            );
             row.push(
                 view::button(
                     ctx,
