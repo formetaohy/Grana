@@ -140,6 +140,13 @@ impl Session {
             } => {
                 self.add_morphology_channel(source, kind, radius);
             }
+            Command::AddEnhanceChannel {
+                source,
+                kind,
+                sigma,
+            } => {
+                self.add_enhance_channel(source, kind, sigma);
+            }
             Command::AddBackgroundChannel { source, radius } => {
                 self.add_background_channel(source, radius);
             }
@@ -208,6 +215,9 @@ impl Session {
             }
             Command::SetMorphologyChannel { channel, radius } => {
                 self.set_morphology_channel(channel, radius);
+            }
+            Command::SetEnhanceChannel { channel, sigma } => {
+                self.set_enhance_channel(channel, sigma);
             }
             Command::SetBackgroundChannel { channel, radius } => {
                 self.set_background_channel(channel, radius);

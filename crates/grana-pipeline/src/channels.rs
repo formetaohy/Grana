@@ -184,6 +184,10 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                 morphology.kind().code().hash(&mut hasher);
                 morphology.radius().to_bits().hash(&mut hasher);
             }
+            Operation::Enhance(enhancement) => {
+                enhancement.kind().code().hash(&mut hasher);
+                enhancement.sigma().to_bits().hash(&mut hasher);
+            }
             Operation::Background(background) => background.radius().to_bits().hash(&mut hasher),
             Operation::Ratio(ratio) => ratio.denominator().hash(&mut hasher),
             Operation::Linear(linear) => {
@@ -529,6 +533,66 @@ impl Channels {
             }
         }
         Ok(Intensity::new(0.0, if max > 0.0 { max } else { 1.0 }))
+    }
+
+    pub fn gradient_range(
+        &self,
+        name: &str,
+        source: usize,
+        sigma: f32,
+        cancel: &Cancel,
+    ) -> Result<Intensity, ChannelsError> {
+        if source >= self.channels() || !(sigma.is_finite() && sigma > 0.0) {
+            return Err(ChannelsError::derived(Fault::EnhanceSigma {
+                name: name.to_string(),
+            }));
+        }
+        let info = self.level(0)?;
+        let extent = info.extent();
+        let limits = [extent.x(), extent.y(), extent.z()];
+        grana_scene::enhancement_halo(sigma, info.spacing(), extent).ok_or_else(|| {
+            ChannelsError::derived(Fault::EnhanceSigma {
+                name: name.to_string(),
+            })
+        })?;
+        let ranges = [0, 1, 2].map(|axis| {
+            let window = limits[axis].min(TILE);
+            let start = (limits[axis] - window) / 2;
+            start..start + window
+        });
+        let spec = DerivedSpec::new(
+            source,
+            name.to_string(),
+            [0.5; 3],
+            Intensity::new(0.0, 1.0),
+            Operation::Enhance(grana_scene::EnhanceSpec::new(
+                grana_scene::EnhanceKind::Gradient,
+                sigma,
+            )),
+        );
+        let warps = Warps::default();
+        let reader = ChannelSource {
+            channels: self,
+            time: 0,
+            level: 0,
+            warps: &warps,
+            cancel,
+        };
+        if cancel.cancelled() {
+            return Err(ChannelsError::derived(Fault::Cancelled));
+        }
+        let data = operator::read(&spec, &reader, &ranges, info, self.pyramid.channels())?;
+        let mut values = vec![0.0f32; data.voxel_count()];
+        data.write_values(&mut values);
+        let maximum = values
+            .iter()
+            .copied()
+            .filter(|value| value.is_finite())
+            .fold(0.0f32, f32::max);
+        if !maximum.is_finite() || maximum <= 0.0 {
+            return Ok(Intensity::new(0.0, 1.0));
+        }
+        Ok(Intensity::new(0.0, maximum))
     }
 
     pub fn linear_range(
@@ -919,6 +983,7 @@ impl Channels {
                     | Operation::Threshold(_)
                     | Operation::Median(_)
                     | Operation::Morphology(_)
+                    | Operation::Enhance(_)
                     | Operation::Background(_)
                     | Operation::Ratio(_)
                     | Operation::Linear(_)

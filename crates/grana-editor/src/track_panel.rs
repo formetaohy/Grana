@@ -1,8 +1,9 @@
 use glam::Vec2;
+use grana_chart::{DistributionStyle, Heading, SeriesChart, SeriesPage, Style};
 use grana_display::Palette;
 use grana_i18n::Language;
 use grana_measure::{Aggregate, TrackMeasurement};
-use grana_object::{Link, TrackId, TrackLink, TrackSet};
+use grana_object::{Dynamics, Link, TrackId, TrackLink, TrackSet};
 use grana_scene::{Job, ObjectSet, ObjectSetId, RelationField, TrackColor};
 use grana_session::Command;
 use grana_ui::{
@@ -1065,6 +1066,64 @@ fn summary<'a>(
                 .map_or_else(|| "—".to_string(), |value| format!("{value:.3}")),
         ),
     ];
+    let positions = track
+        .nodes()
+        .iter()
+        .map(|node| node.centroid())
+        .collect::<Vec<_>>();
+    let msd = Dynamics::mean_squared_displacement(&positions, f64::from(set.frame_interval()));
+    if msd.is_empty() {
+        rows.push(view::weak(ctx, grana_i18n::track::msd_short(language)));
+    } else {
+        let area = grana_measure::Unit::area(state.scene.space()).suffix();
+        let longest = msd.last().map_or(1.0, |(lag, _)| *lag).max(1.0e-6) as f32;
+        let highest = msd
+            .iter()
+            .map(|(_, value)| *value)
+            .fold(0.0f64, f64::max)
+            .max(1.0e-6) as f32;
+        let heading = Heading::new(
+            String::new(),
+            grana_i18n::track::msd_axis(language, area),
+            grana_i18n::track::msd_lag(language),
+        )
+        .with_summary(grana_i18n::track::msd_summary(language, msd.len()))
+        .with_language(language);
+        let points = msd
+            .iter()
+            .map(|(lag, value)| grana_chart::CurvePoint {
+                x: *lag as f32,
+                value: *value as f32,
+                lower: *value as f32,
+                upper: *value as f32,
+            })
+            .collect();
+        let chart = SeriesChart {
+            x: grana_chart::Axis::new(0.0, longest, 4),
+            y: grana_chart::Axis::new(0.0, highest, 4),
+            curves: vec![grana_chart::Curve::new(String::new(), points)],
+            bands: Vec::new(),
+            notes: Vec::new(),
+            outside: Vec::new(),
+        };
+        let page = SeriesPage {
+            heading,
+            chart,
+            style: DistributionStyle::Box,
+        };
+        let theme = *ctx.theme();
+        let style = Style::card(&theme, DistributionStyle::Box).with_language(language);
+        let digest = msd
+            .iter()
+            .fold(selected.raw() as u64, |hash, (lag, value)| {
+                hash.rotate_left(9) ^ lag.to_bits().rotate_left(3) ^ value.to_bits().rotate_left(17)
+            });
+        rows.push(
+            grana_ui::canvas(Length::Fill, 132.0).view(digest, move |_, painter, info| {
+                page.paint(painter, info.rect, &style, &grana_chart::Decor::default());
+            }),
+        );
+    }
     if authoring {
         rows.push(actions);
     }

@@ -97,6 +97,9 @@ pub enum Notice {
     ThresholdChannelMissing,
     MedianChannelMissing,
     MorphologyChannelMissing,
+    EnhanceChannelMissing,
+    EnhanceChannelChangedWhileCalibrating,
+    OpenDatasetEnhancingChannel,
     ChannelIntensityRangeThreshold,
     DistanceChannelSource,
     DivisionLinksTrackEndTwo,
@@ -271,6 +274,9 @@ pub enum Notice {
     SmoothedChannel(String, String),
     MedianChannel(String, String),
     MorphologyChannel(String, String),
+    GradientChannel(String, String),
+    TubenessChannel(String, String),
+    CalibratingGradient(String),
     ThresholdChannel(String, String),
     ManualLabel(String),
     BackgroundChannel(String, String),
@@ -738,6 +744,18 @@ impl Notice {
             Self::MorphologyChannelMissing => match english {
                 true => "the channel to shape morphologically is missing".to_string(),
                 false => "缺少待形态学处理的通道".to_string(),
+            },
+            Self::EnhanceChannelMissing => match english {
+                true => "the channel to enhance is missing".to_string(),
+                false => "缺少待增强的通道".to_string(),
+            },
+            Self::EnhanceChannelChangedWhileCalibrating => match english {
+                true => "the gradient channel changed while its range was calibrating".to_string(),
+                false => "梯度通道在标定范围期间已发生变化".to_string(),
+            },
+            Self::OpenDatasetEnhancingChannel => match english {
+                true => "open a dataset before deriving an enhancement channel".to_string(),
+                false => "派生增强通道前先打开数据集".to_string(),
             },
             Self::ChannelIntensityRangeThreshold => match english {
                 true => "the channel has no intensity range to threshold".to_string(),
@@ -1430,6 +1448,18 @@ impl Notice {
             Self::MorphologyChannel(name, source) => match english {
                 true => format!("morphology channel {name} shapes {source}"),
                 false => format!("形态学通道 {name} 处理 {source}"),
+            },
+            Self::GradientChannel(name, source) => match english {
+                true => format!("gradient channel {name} measures the gradient of {source}"),
+                false => format!("梯度通道 {name} 计算 {source} 的梯度"),
+            },
+            Self::TubenessChannel(name, source) => match english {
+                true => format!("tubeness channel {name} enhances the tubes of {source}"),
+                false => format!("管状增强通道 {name} 增强 {source} 的管状结构"),
+            },
+            Self::CalibratingGradient(name) => match english {
+                true => format!("calibrating gradient channel {name}"),
+                false => format!("正在标定梯度通道 {name}"),
             },
             Self::ThresholdChannel(name, source) => match english {
                 true => format!("threshold channel {name} thresholds {source}"),

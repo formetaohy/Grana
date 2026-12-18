@@ -84,6 +84,26 @@ impl Dynamics {
         self.acceleration
     }
 
+    pub fn mean_squared_displacement(positions: &[[f32; 3]], interval: f64) -> Vec<(f64, f64)> {
+        assert!(
+            interval.is_finite() && interval > 0.0,
+            "the displacement curve of a track reads a positive frame interval"
+        );
+        let Some(maximum) = Self::lag_maximum(positions.len()) else {
+            return Vec::new();
+        };
+        let count = positions.len();
+        (1..=maximum)
+            .map(|lag| {
+                let mut total = 0.0f64;
+                for index in 0..count - lag {
+                    total += Self::squared(positions[index], positions[index + lag]);
+                }
+                (lag as f64 * interval, total / (count - lag) as f64)
+            })
+            .collect()
+    }
+
     fn velocities(positions: &[[f32; 3]], interval: f64) -> Vec<[f64; 3]> {
         positions
             .windows(2)

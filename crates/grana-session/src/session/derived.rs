@@ -54,6 +54,21 @@ pub(super) enum PendingChannel {
         offset: f32,
         task: Task<Result<Intensity, grana_i18n::Fault>>,
     },
+    AddGradient {
+        channels: Arc<Channels>,
+        source: usize,
+        name: String,
+        tint: [f32; 3],
+        sigma: f32,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
+    },
+    SetGradient {
+        channels: Arc<Channels>,
+        channel: usize,
+        source: usize,
+        sigma: f32,
+        task: Task<Result<Intensity, grana_i18n::Fault>>,
+    },
     AddBleach {
         channels: Arc<Channels>,
         source: usize,
@@ -104,6 +119,8 @@ impl PendingChannel {
             | Self::SetRatio { task, .. }
             | Self::AddArithmetic { task, .. }
             | Self::SetArithmetic { task, .. }
+            | Self::AddGradient { task, .. }
+            | Self::SetGradient { task, .. }
             | Self::AddBleach { task, .. } => {
                 match crate::task::folded(task.poll(), "a derived channel") {
                     Poll::Event(outcome) => Poll::Event(outcome.map(ChannelOutcome::Intensity)),
@@ -121,6 +138,8 @@ impl PendingChannel {
             Self::SetRatio { channels, .. } => channels,
             Self::AddArithmetic { channels, .. } => channels,
             Self::SetArithmetic { channels, .. } => channels,
+            Self::AddGradient { channels, .. } => channels,
+            Self::SetGradient { channels, .. } => channels,
             Self::AddBleach { channels, .. } => channels,
             Self::AddUnmix { channels, .. } => channels,
             Self::TrainPixelClassifier { channels, .. } => channels,

@@ -1211,6 +1211,7 @@ pub enum DerivedSpec {
     Threshold(ThresholdSpec),
     Median(MedianSpec),
     Morphology(MorphologySpec),
+    Enhance(EnhanceSpec),
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach(BleachSpec),
@@ -1230,6 +1231,7 @@ impl DerivedSpec {
             Self::Threshold(spec) => &spec.name,
             Self::Median(spec) => &spec.name,
             Self::Morphology(spec) => &spec.name,
+            Self::Enhance(spec) => &spec.name,
             Self::Background(spec) => &spec.name,
             Self::Ratio(spec) => &spec.name,
             Self::Bleach(spec) => &spec.name,
@@ -1249,6 +1251,7 @@ impl DerivedSpec {
             Self::Threshold(spec) => &spec.channel,
             Self::Median(spec) => &spec.channel,
             Self::Morphology(spec) => &spec.channel,
+            Self::Enhance(spec) => &spec.channel,
             Self::Background(spec) => &spec.channel,
             Self::Ratio(spec) => &spec.channel,
             Self::Bleach(spec) => &spec.channel,
@@ -1276,6 +1279,7 @@ impl DerivedSpec {
             | Self::Threshold(_)
             | Self::Median(_)
             | Self::Morphology(_)
+            | Self::Enhance(_)
             | Self::Background(_)
             | Self::Bleach(_)
             | Self::Plugin(_)
@@ -1291,6 +1295,7 @@ impl DerivedSpec {
             Self::Threshold(spec) => spec.checked(),
             Self::Median(spec) => spec.checked(),
             Self::Morphology(spec) => spec.checked(),
+            Self::Enhance(spec) => spec.checked(),
             Self::Background(spec) => spec.checked(),
             Self::Ratio(spec) => spec.checked(),
             Self::Bleach(spec) => spec.checked(),
@@ -1538,6 +1543,59 @@ impl MorphologySpec {
         if !(self.radius.is_finite() && self.radius > 0.0) {
             return Err(ProtocolError::Invalid(format!(
                 "the morphology channel {} shapes by a positive radius",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnhanceKind {
+    Gradient,
+    Tubeness,
+}
+
+impl EnhanceKind {
+    pub fn of(kind: grana_scene::EnhanceKind) -> Self {
+        match kind {
+            grana_scene::EnhanceKind::Gradient => Self::Gradient,
+            grana_scene::EnhanceKind::Tubeness => Self::Tubeness,
+        }
+    }
+
+    pub fn kind(self) -> grana_scene::EnhanceKind {
+        match self {
+            Self::Gradient => grana_scene::EnhanceKind::Gradient,
+            Self::Tubeness => grana_scene::EnhanceKind::Tubeness,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnhanceSpec {
+    pub(crate) channel: String,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) operator: EnhanceKind,
+    pub(crate) sigma: f32,
+}
+
+impl EnhanceSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            &self.channel,
+            &self.name,
+            self.tint,
+            self.intensity,
+            "enhancement",
+        )?;
+        if !(self.sigma.is_finite() && self.sigma > 0.0) {
+            return Err(ProtocolError::Invalid(format!(
+                "the enhancement channel {} measures a positive sigma",
                 self.name
             )));
         }

@@ -299,6 +299,18 @@ impl Scene {
                 name: spec.name().to_string(),
             });
         }
+        if let Some(enhancement) = spec.enhancement()
+            && crate::derived::enhancement_halo(
+                enhancement.sigma(),
+                self.dataset.spacing(),
+                self.dataset.extent(),
+            )
+            .is_none()
+        {
+            return Err(grana_i18n::Fault::EnhanceSigma {
+                name: spec.name().to_string(),
+            });
+        }
         Ok(())
     }
 
@@ -759,6 +771,34 @@ impl Scene {
         ));
         self.replace_operation(channel, operation, None, |operation| {
             operation.morphology().is_some()
+        })
+    }
+
+    pub fn set_enhancement(
+        &mut self,
+        channel: usize,
+        sigma: f32,
+        intensity: Option<Intensity>,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels || channel >= self.channels.len() {
+            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+        }
+        let Some(entry) = self.derived.get(channel - self.base_channels) else {
+            return Err(grana_i18n::Fault::DerivedMissing);
+        };
+        let name = entry.spec().name().to_string();
+        let Some(enhancement) = entry.spec().enhancement() else {
+            return Err(grana_i18n::Fault::OperatorKind { name });
+        };
+        if crate::derived::enhancement_halo(sigma, self.dataset.spacing(), self.dataset.extent())
+            .is_none()
+        {
+            return Err(grana_i18n::Fault::EnhanceSigma { name });
+        }
+        let operation =
+            Operation::Enhance(crate::derived::EnhanceSpec::new(enhancement.kind(), sigma));
+        self.replace_operation(channel, operation, intensity, |operation| {
+            operation.enhancement().is_some()
         })
     }
 
@@ -2355,6 +2395,7 @@ impl Scene {
             entry.spec().smooth().is_some()
                 || entry.spec().median().is_some()
                 || entry.spec().morphology().is_some()
+                || entry.spec().enhancement().is_some()
                 || entry.spec().background().is_some()
         }) {
             blocked.push(grana_i18n::Fault::RescaleScalarLength);

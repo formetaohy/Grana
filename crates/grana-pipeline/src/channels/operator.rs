@@ -4,15 +4,17 @@ use std::ops::Range;
 use rayon::prelude::*;
 
 use grana_scene::{
-    BooleanOperator, BooleanSpec, DerivedSpec, GAUSSIAN_REACH, LinearSpec, MorphologyKind,
-    Operation, PixelClassifierSpec, median_halo, morphology_halo,
+    BooleanOperator, BooleanSpec, DerivedSpec, EnhanceKind, EnhanceSpec, GAUSSIAN_REACH,
+    LinearSpec, MorphologyKind, Operation, PixelClassifierSpec, enhancement_halo, median_halo,
+    morphology_halo,
 };
-use grana_volume::{ChannelInfo, Level, Spacing, VoxelData};
+use grana_volume::{ChannelInfo, Extent, Level, Spacing, VoxelData};
 
 use super::ChannelsError;
 use grana_i18n::Fault;
 
 const HALO_LIMIT: u32 = 256;
+const TUBENESS_CUTOFF: f64 = 0.05;
 
 pub(super) trait RegionSource {
     fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, ChannelsError>;
@@ -23,7 +25,7 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
     let limits = [extent.x(), extent.y(), extent.z()];
     let spacing = info.spacing();
     let result = match spec.operation() {
-        Operation::Smooth(smooth) => smooth_reach(spacing, smooth.sigma()),
+        Operation::Smooth(smooth) => smooth_halo(spacing, smooth.sigma(), extent),
         Operation::Median(median) => {
             median_halo(median.radius(), spacing, extent).ok_or_else(|| {
                 ChannelsError::derived(Fault::MedianRadius {
@@ -40,12 +42,18 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
                 },
             )?
         }
+        Operation::Enhance(enhancement) => enhancement_halo(enhancement.sigma(), spacing, extent)
+            .ok_or_else(|| {
+            ChannelsError::derived(Fault::EnhanceSigma {
+                name: spec.name().to_string(),
+            })
+        })?,
         Operation::Background(background) => background
             .radius()
             .map_axis(spacing, |radius, step| radius / step)
             .map(|radius| (radius.round() as u32).max(1)),
         Operation::PixelClassifier(classifier) => match classifier.sigma() {
-            Some(sigma) => smooth_reach(spacing, sigma),
+            Some(sigma) => smooth_halo(spacing, sigma, extent),
             None => [0; 3],
         },
         Operation::Threshold(_)
@@ -62,10 +70,17 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
     Ok(result)
 }
 
-fn smooth_reach(spacing: Spacing, sigma: f32) -> [u32; 3] {
-    sigma
-        .map_axis(spacing, |sigma, step| GAUSSIAN_REACH * sigma / step)
-        .map(|radius| radius.ceil() as u32)
+fn smooth_halo(spacing: Spacing, sigma: f32, extent: Extent) -> [u32; 3] {
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let mut halo = [0u32; 3];
+    for axis in 0..3 {
+        if limits[axis] <= 1 {
+            continue;
+        }
+        halo[axis] = (GAUSSIAN_REACH * sigma / steps[axis]).ceil() as u32;
+    }
+    halo
 }
 
 fn check_halo(name: &str, halo: [u32; 3], limits: &[u32; 3]) -> Result<(), ChannelsError> {
@@ -96,6 +111,9 @@ pub(super) fn read(
         Operation::Median(_) => median_channel(spec, reader, ranges, info, channels),
         Operation::Morphology(morphology) => {
             morphology_channel(spec, morphology.kind(), reader, ranges, info, channels)
+        }
+        Operation::Enhance(enhancement) => {
+            enhancement_channel(spec, *enhancement, reader, ranges, info, channels)
         }
         Operation::Background(_) => background_channel(spec, reader, ranges, info, channels),
         Operation::Ratio(ratio) => {
@@ -159,7 +177,7 @@ pub(super) fn smooth_field(
 ) -> Result<VoxelData, ChannelsError> {
     let extent = info.extent();
     let limits = [extent.x(), extent.y(), extent.z()];
-    let halo = smooth_reach(info.spacing(), sigma);
+    let halo = smooth_halo(info.spacing(), sigma, extent);
     check_halo(name, halo, &limits)?;
     let expanded = expand(ranges, &halo, &limits);
     let data = reader.read(channel, &expanded)?;
@@ -177,6 +195,9 @@ pub(super) fn smooth_field(
         .map(|present| if *present { 1.0f32 } else { 0.0 })
         .collect::<Vec<f32>>();
     for (axis, kernel) in kernels.iter().enumerate() {
+        if dims[axis] <= 1 {
+            continue;
+        }
         let (sums, weights) = gaussian_axis(&values, &mass, dims, axis, kernel);
         values = sums;
         mass = weights;
@@ -380,6 +401,279 @@ fn morphology_axis(
         }
     }
     output
+}
+
+fn enhancement_channel(
+    spec: &DerivedSpec,
+    enhancement: EnhanceSpec,
+    reader: &dyn RegionSource,
+    ranges: &[Range<u32>; 3],
+    info: Level,
+    channels: &[ChannelInfo],
+) -> Result<VoxelData, ChannelsError> {
+    let halo =
+        enhancement_halo(enhancement.sigma(), info.spacing(), info.extent()).ok_or_else(|| {
+            ChannelsError::derived(Fault::EnhanceSigma {
+                name: spec.name().to_string(),
+            })
+        })?;
+    let extent = info.extent();
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let expanded = expand(ranges, &halo, &limits);
+    let data = reader.read(spec.source(), &expanded)?;
+    let source = channel_info(channels, spec, spec.source())?;
+    let shape = dims(&expanded);
+    let total = shape[0] * shape[1] * shape[2];
+    let mut values = vec![0.0f32; total];
+    data.write_values_absent_as_nan(source.no_data(), &mut values);
+    let present = values
+        .iter()
+        .map(|value| value.is_finite())
+        .collect::<Vec<bool>>();
+    for (value, present) in values.iter_mut().zip(&present) {
+        if !present {
+            *value = 0.0;
+        }
+    }
+    let mut mass = present
+        .iter()
+        .map(|present| if *present { 1.0f32 } else { 0.0 })
+        .collect::<Vec<f32>>();
+    let spacing = info.spacing();
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let sigma = enhancement.sigma();
+    for axis in 0..3 {
+        if shape[axis] <= 1 {
+            continue;
+        }
+        let kernel = gaussian(sigma / steps[axis]);
+        let (next, weights) = gaussian_axis(&values, &mass, shape, axis, &kernel);
+        values = next;
+        mass = weights;
+    }
+    let core = dims(ranges);
+    let offset = [0, 1, 2].map(|axis| (ranges[axis].start - expanded[axis].start) as usize);
+    let active = [0, 1, 2].map(|axis| limits[axis] > 1 && shape[axis] > 1);
+    let stencil = Stencil { steps, active };
+    let tubeness = Tubeness {
+        two_dimensional: !active[2],
+        sigma_squared: f64::from(sigma) * f64::from(sigma),
+        cutoff: TUBENESS_CUTOFF * f64::from(source.intensity().span()),
+    };
+    let mut output = vec![f32::NAN; core[0] * core[1] * core[2]];
+    output
+        .par_chunks_mut(core[0])
+        .enumerate()
+        .for_each(|(row, line)| {
+            let ey = row % core[1] + offset[1];
+            let ez = row / core[1] + offset[2];
+            for (x, slot) in line.iter_mut().enumerate() {
+                let ex = x + offset[0];
+                if !present[ex + shape[0] * (ey + shape[1] * ez)] {
+                    continue;
+                }
+                let at = [ex as isize, ey as isize, ez as isize];
+                *slot = match enhancement.kind() {
+                    EnhanceKind::Gradient => gradient_at(&values, shape, at, stencil),
+                    EnhanceKind::Tubeness => tubeness_at(&values, shape, at, stencil, tubeness),
+                };
+            }
+        });
+    Ok(VoxelData::F32(output))
+}
+
+#[derive(Clone, Copy)]
+struct Stencil {
+    steps: [f32; 3],
+    active: [bool; 3],
+}
+
+#[derive(Clone, Copy)]
+struct Tubeness {
+    two_dimensional: bool,
+    sigma_squared: f64,
+    cutoff: f64,
+}
+
+fn sample(values: &[f32], dims: [usize; 3], at: [isize; 3]) -> f32 {
+    let x = at[0].clamp(0, dims[0] as isize - 1) as usize;
+    let y = at[1].clamp(0, dims[1] as isize - 1) as usize;
+    let z = at[2].clamp(0, dims[2] as isize - 1) as usize;
+    values[x + dims[0] * (y + dims[1] * z)]
+}
+
+fn gradient_at(values: &[f32], dims: [usize; 3], at: [isize; 3], stencil: Stencil) -> f32 {
+    let mut sum = 0.0f64;
+    for axis in 0..3 {
+        if !stencil.active[axis] {
+            continue;
+        }
+        let mut low = at;
+        low[axis] -= 1;
+        let mut high = at;
+        high[axis] += 1;
+        let slope = (f64::from(sample(values, dims, high)) - f64::from(sample(values, dims, low)))
+            / (2.0 * f64::from(stencil.steps[axis]));
+        sum += slope * slope;
+    }
+    if sum.is_finite() {
+        sum.sqrt() as f32
+    } else {
+        f32::NAN
+    }
+}
+
+fn tubeness_at(
+    values: &[f32],
+    dims: [usize; 3],
+    at: [isize; 3],
+    stencil: Stencil,
+    tubeness: Tubeness,
+) -> f32 {
+    let center = f64::from(sample(values, dims, at));
+    let second = |first: usize, second: usize| -> f64 {
+        if first == second {
+            if !stencil.active[first] {
+                return 0.0;
+            }
+            let mut high = at;
+            high[first] += 1;
+            let mut low = at;
+            low[first] -= 1;
+            let step = f64::from(stencil.steps[first]);
+            (f64::from(sample(values, dims, high)) - 2.0 * center
+                + f64::from(sample(values, dims, low)))
+                / (step * step)
+        } else {
+            if !stencil.active[first] || !stencil.active[second] {
+                return 0.0;
+            }
+            let mut high_high = at;
+            high_high[first] += 1;
+            high_high[second] += 1;
+            let mut high_low = at;
+            high_low[first] += 1;
+            high_low[second] -= 1;
+            let mut low_high = at;
+            low_high[first] -= 1;
+            low_high[second] += 1;
+            let mut low_low = at;
+            low_low[first] -= 1;
+            low_low[second] -= 1;
+            (f64::from(sample(values, dims, high_high))
+                - f64::from(sample(values, dims, high_low))
+                - f64::from(sample(values, dims, low_high))
+                + f64::from(sample(values, dims, low_low)))
+                / (4.0 * f64::from(stencil.steps[first]) * f64::from(stencil.steps[second]))
+        }
+    };
+    let value = if tubeness.two_dimensional {
+        let eigen = eigen_2(second(0, 0), second(0, 1), second(1, 1));
+        vesselness_2d(eigen, tubeness.sigma_squared, tubeness.cutoff)
+    } else {
+        let matrix = [
+            [second(0, 0), second(0, 1), second(0, 2)],
+            [0.0, second(1, 1), second(1, 2)],
+            [0.0, 0.0, second(2, 2)],
+        ];
+        vesselness_3d(eigen_3(matrix), tubeness.sigma_squared, tubeness.cutoff)
+    };
+    if value.is_finite() {
+        value.clamp(0.0, 1.0) as f32
+    } else {
+        f32::NAN
+    }
+}
+
+fn eigen_2(a: f64, b: f64, c: f64) -> [f64; 2] {
+    let middle = 0.5 * (a + c);
+    let radius = (0.5 * (a - c)).hypot(b);
+    let first = middle + radius;
+    let second = middle - radius;
+    if first.abs() <= second.abs() {
+        [first, second]
+    } else {
+        [second, first]
+    }
+}
+
+fn eigen_3(rows: [[f64; 3]; 3]) -> [f64; 3] {
+    let a00 = rows[0][0];
+    let a11 = rows[1][1];
+    let a22 = rows[2][2];
+    let a01 = rows[0][1];
+    let a02 = rows[0][2];
+    let a12 = rows[1][2];
+    let p1 = a01 * a01 + a02 * a02 + a12 * a12;
+    let q = (a00 + a11 + a22) / 3.0;
+    let d0 = a00 - q;
+    let d1 = a11 - q;
+    let d2 = a22 - q;
+    let p2 = d0 * d0 + d1 * d1 + d2 * d2 + 2.0 * p1;
+    let mut values = if p2 <= 0.0 {
+        [a00, a11, a22]
+    } else {
+        let p = (p2 / 6.0).sqrt();
+        let b00 = d0 / p;
+        let b11 = d1 / p;
+        let b22 = d2 / p;
+        let b01 = a01 / p;
+        let b02 = a02 / p;
+        let b12 = a12 / p;
+        let determinant = b00 * (b11 * b22 - b12 * b12) - b01 * (b01 * b22 - b12 * b02)
+            + b02 * (b01 * b12 - b11 * b02);
+        let angle = (determinant * 0.5).clamp(-1.0, 1.0).acos() / 3.0;
+        let first = q + 2.0 * p * angle.cos();
+        let third = q + 2.0 * p * (angle + 2.0 * std::f64::consts::PI / 3.0).cos();
+        let second = 3.0 * q - first - third;
+        [first, second, third]
+    };
+    values.sort_by(|left, right| left.abs().total_cmp(&right.abs()));
+    values
+}
+
+const VESSEL_ALPHA: f64 = 0.5;
+const VESSEL_BETA: f64 = 0.5;
+
+fn vesselness_3d([first, second, third]: [f64; 3], sigma_squared: f64, cutoff: f64) -> f64 {
+    if !(first.is_finite() && second.is_finite() && third.is_finite()) {
+        return f64::NAN;
+    }
+    if second >= 0.0 || third >= 0.0 {
+        return 0.0;
+    }
+    let planar = second.abs() / third.abs();
+    let blob = first.abs() / (second * third).abs().sqrt();
+    if !blob.is_finite() {
+        return 0.0;
+    }
+    let line = 1.0 - (-(planar * planar) / (2.0 * VESSEL_ALPHA * VESSEL_ALPHA)).exp();
+    let ball = (-(blob * blob) / (2.0 * VESSEL_BETA * VESSEL_BETA)).exp();
+    let strength = (first * first + second * second + third * third).sqrt() * sigma_squared;
+    let structure = if cutoff.is_finite() && cutoff > 0.0 {
+        1.0 - (-(strength * strength) / (2.0 * cutoff * cutoff)).exp()
+    } else {
+        0.0
+    };
+    (line * ball * structure).clamp(0.0, 1.0)
+}
+
+fn vesselness_2d([first, second]: [f64; 2], sigma_squared: f64, cutoff: f64) -> f64 {
+    if !(first.is_finite() && second.is_finite()) {
+        return f64::NAN;
+    }
+    if second >= 0.0 {
+        return 0.0;
+    }
+    let blob = first.abs() / second.abs();
+    let line = (-(blob * blob) / (2.0 * VESSEL_BETA * VESSEL_BETA)).exp();
+    let strength = (first * first + second * second).sqrt() * sigma_squared;
+    let structure = if cutoff.is_finite() && cutoff > 0.0 {
+        1.0 - (-(strength * strength) / (2.0 * cutoff * cutoff)).exp()
+    } else {
+        0.0
+    };
+    (line * structure).clamp(0.0, 1.0)
 }
 
 fn pixel_classifier_channel(

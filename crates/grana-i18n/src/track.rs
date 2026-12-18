@@ -26,6 +26,8 @@ labels! {
     confidence => "Confidence" / "置信度";
     certain => "Certain" / "确信";
     uncertain => "Uncertain" / "存疑";
+    msd => "MSD" / "均方位移";
+    msd_short => "MSD needs at least 3 frames" / "均方位移至少需要 3 帧";
     selected_track => "Selected Track" / "所选轨迹";
     set => "Set" / "对象集";
     parameters => "Parameters" / "参数";
@@ -76,4 +78,7 @@ messages! {
     track_number(track: usize) => "Track #{track}" / "轨迹 #{track}";
     relation_metric(name: &str, field: &str, shift: &str, aggregate: &str) => "{name} {field}{shift} · {aggregate}" / "{name} {field}{shift} · {aggregate}";
     auto_range(minimum: &str, maximum: &str) => "{minimum} – {maximum}" / "{minimum} – {maximum}";
+    msd_axis(unit: &str) => "MSD ({unit})" / "均方位移 ({unit})";
+    msd_lag() => "lag (s)" / "滞后 (s)";
+    msd_summary(lags: usize) => "{lags} lags" / "{lags} 个滞后";
 }

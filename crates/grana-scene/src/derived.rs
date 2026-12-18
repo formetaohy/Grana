@@ -19,6 +19,97 @@ pub const GAUSSIAN_REACH: f32 = 3.0;
 pub const DISTANCE_HALO_LIMIT: u32 = 64;
 pub const MEDIAN_HALO_LIMIT: u32 = 2;
 pub const MORPHOLOGY_HALO_LIMIT: u32 = 8;
+pub const ENHANCE_HALO_LIMIT: u32 = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnhanceKind {
+    Gradient,
+    Tubeness,
+}
+
+impl EnhanceKind {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Gradient => 0,
+            Self::Tubeness => 1,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Gradient),
+            1 => Some(Self::Tubeness),
+            _ => None,
+        }
+    }
+}
+
+pub fn enhancement_halo(sigma: f32, spacing: Spacing, extent: Extent) -> Option<[u32; 3]> {
+    if !(sigma.is_finite() && sigma > 0.0) {
+        return None;
+    }
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let mut halo = [0u32; 3];
+    for axis in 0..3 {
+        if limits[axis] <= 1 {
+            continue;
+        }
+        let reach = (GAUSSIAN_REACH * sigma / steps[axis]).ceil().max(1.0) as u32;
+        let total = reach.checked_add(1)?;
+        if total > ENHANCE_HALO_LIMIT || total >= limits[axis] {
+            return None;
+        }
+        halo[axis] = total;
+    }
+    if halo.iter().all(|value| *value == 0) {
+        return None;
+    }
+    Some(halo)
+}
+
+pub fn enhancement_limit(spacing: Spacing, extent: Extent) -> f32 {
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let mut limit = f32::INFINITY;
+    let mut active = false;
+    for axis in 0..3 {
+        if limits[axis] <= 1 {
+            continue;
+        }
+        active = true;
+        if limits[axis] <= 2 {
+            return 0.0;
+        }
+        let allowed = (ENHANCE_HALO_LIMIT - 1).min(limits[axis] - 2);
+        limit = limit.min(allowed as f32 * steps[axis] / GAUSSIAN_REACH * 0.999);
+    }
+    if active { limit } else { 0.0 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnhanceSpec {
+    kind: EnhanceKind,
+    sigma: f32,
+}
+
+impl EnhanceSpec {
+    pub fn new(kind: EnhanceKind, sigma: f32) -> Self {
+        assert!(
+            sigma.is_finite() && sigma > 0.0,
+            "an enhancement operator measures a positive sigma"
+        );
+        Self { kind, sigma }
+    }
+
+    pub fn kind(self) -> EnhanceKind {
+        self.kind
+    }
+
+    pub fn sigma(self) -> f32 {
+        self.sigma
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MorphologyKind {
@@ -827,6 +918,7 @@ pub enum Operation {
     Threshold(ThresholdSpec),
     Median(MedianSpec),
     Morphology(MorphologySpec),
+    Enhance(EnhanceSpec),
     Background(BackgroundSpec),
     Ratio(RatioSpec),
     Bleach,
@@ -846,6 +938,7 @@ impl Operation {
             | Self::Threshold(_)
             | Self::Median(_)
             | Self::Morphology(_)
+            | Self::Enhance(_)
             | Self::Background(_)
             | Self::Ratio(_)
             | Self::Bleach
@@ -880,6 +973,7 @@ impl Operation {
             | Self::Threshold(_)
             | Self::Median(_)
             | Self::Morphology(_)
+            | Self::Enhance(_)
             | Self::Background(_)
             | Self::Ratio(_)
             | Self::Bleach
@@ -915,6 +1009,13 @@ impl Operation {
     pub fn morphology(&self) -> Option<MorphologySpec> {
         match self {
             Self::Morphology(spec) => Some(*spec),
+            _ => None,
+        }
+    }
+
+    pub fn enhancement(&self) -> Option<EnhanceSpec> {
+        match self {
+            Self::Enhance(spec) => Some(*spec),
             _ => None,
         }
     }
@@ -973,6 +1074,7 @@ impl Operation {
             | Self::Threshold(_)
             | Self::Median(_)
             | Self::Morphology(_)
+            | Self::Enhance(_)
             | Self::Background(_)
             | Self::Bleach
             | Self::Plugin(_)
@@ -991,6 +1093,9 @@ impl Operation {
             Self::Median(spec) => Self::Median(MedianSpec::new(spec.radius() * length)),
             Self::Morphology(spec) => {
                 Self::Morphology(MorphologySpec::new(spec.kind(), spec.radius() * length))
+            }
+            Self::Enhance(spec) => {
+                Self::Enhance(EnhanceSpec::new(spec.kind(), spec.sigma() * length))
             }
             Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
             Self::PixelClassifier(spec) => Self::PixelClassifier(spec.scaled(stretch)),
@@ -1011,6 +1116,7 @@ impl Operation {
     pub fn spread(&self) -> Option<f32> {
         match self {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
+            Self::Enhance(enhance) => Some(GAUSSIAN_REACH * enhance.sigma()),
             Self::Median(median) => Some(median.radius()),
             Self::Morphology(morphology) => Some(morphology.radius()),
             Self::Background(background) => Some(background.radius()),
@@ -1171,6 +1277,23 @@ impl DerivedSpec {
             tint,
             intensity,
             Operation::Morphology(MorphologySpec::new(kind, radius)),
+        )
+    }
+
+    pub fn enhanced(
+        kind: EnhanceKind,
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        intensity: Intensity,
+        sigma: f32,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            intensity,
+            Operation::Enhance(EnhanceSpec::new(kind, sigma)),
         )
     }
 
@@ -1397,6 +1520,7 @@ impl DerivedSpec {
             | Operation::Threshold(_)
             | Operation::Median(_)
             | Operation::Morphology(_)
+            | Operation::Enhance(_)
             | Operation::Background(_)
             | Operation::Bleach
             | Operation::Plugin(_)
@@ -1437,6 +1561,10 @@ impl DerivedSpec {
 
     pub fn morphology(&self) -> Option<MorphologySpec> {
         self.operation.morphology()
+    }
+
+    pub fn enhancement(&self) -> Option<EnhanceSpec> {
+        self.operation.enhancement()
     }
 
     pub fn background(&self) -> Option<f32> {
@@ -1487,6 +1615,7 @@ impl DerivedSpec {
             Operation::Smooth(_)
             | Operation::Median(_)
             | Operation::Morphology(_)
+            | Operation::Enhance(_)
             | Operation::Background(_)
             | Operation::Plugin(_) => ChannelInfo::new(
                 self.name.clone(),

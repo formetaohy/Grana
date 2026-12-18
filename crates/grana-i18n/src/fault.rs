@@ -264,6 +264,9 @@ pub enum Fault {
     MorphologyRadius {
         name: String,
     },
+    EnhanceSigma {
+        name: String,
+    },
     ManualLabelKind {
         name: String,
     },
@@ -1587,6 +1590,12 @@ impl Fault {
                     "the morphology channel {name} needs a radius inside its volume and halo limit"
                 ),
                 false => format!("形态学通道 {name} 的半径超出体数据或晕圈限制"),
+            },
+            Self::EnhanceSigma { name } => match english {
+                true => format!(
+                    "the enhancement channel {name} needs a sigma inside its volume and halo limit"
+                ),
+                false => format!("增强通道 {name} 的尺度超出体数据或晕圈限制"),
             },
             Self::ManualLabelKind { name } => match english {
                 true => format!("the object set {name} does not carry manual labels"),

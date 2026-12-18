@@ -452,6 +452,167 @@ impl Session {
         }
     }
 
+    pub(super) fn add_enhance_channel(
+        &mut self,
+        source: usize,
+        kind: grana_scene::EnhanceKind,
+        sigma: f32,
+    ) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let prepared = (|| {
+            let scene = self.document.scene.as_ref()?;
+            let info = scene.dataset.channels().get(source)?;
+            let suffix = match kind {
+                grana_scene::EnhanceKind::Gradient => "gradient",
+                grana_scene::EnhanceKind::Tubeness => "tubeness",
+            };
+            let name = scene.unique_channel_name(&format!("{} {suffix}", info.name()));
+            let tint = info.tint();
+            let source_name = info.name().to_string();
+            Some((name, tint, source_name))
+        })();
+        let Some((name, tint, source_name)) = prepared else {
+            self.notices
+                .say(Message::error(Notice::EnhanceChannelMissing));
+            return;
+        };
+        let valid = self.document.scene.as_ref().is_some_and(|scene| {
+            grana_scene::enhancement_halo(sigma, scene.dataset.spacing(), scene.dataset.extent())
+                .is_some()
+        });
+        if !valid {
+            self.notices.say(Message::error(Notice::fault(
+                grana_i18n::Fault::EnhanceSigma { name },
+            )));
+            return;
+        }
+        match kind {
+            grana_scene::EnhanceKind::Tubeness => {
+                let outcome = match self.document.scene.as_mut() {
+                    Some(scene) => scene.add_derived(grana_scene::DerivedSpec::enhanced(
+                        kind,
+                        source,
+                        name.clone(),
+                        tint,
+                        grana_volume::Intensity::new(0.0, 1.0),
+                        sigma,
+                    )),
+                    None => return,
+                };
+                match outcome {
+                    Ok(_) => {
+                        self.relayout_channels();
+                        self.notices
+                            .say(Message::info(Notice::TubenessChannel(name, source_name)));
+                    }
+                    Err(detail) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        name,
+                        Notice::fault(detail),
+                    ))),
+                }
+            }
+            grana_scene::EnhanceKind::Gradient => {
+                let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
+                    self.notices
+                        .say(Message::error(Notice::OpenDatasetEnhancingChannel));
+                    return;
+                };
+                let requested = name.clone();
+                let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
+                    channels
+                        .gradient_range(&requested, source, sigma, cancel)
+                        .map_err(grana_i18n::Fault::from)
+                });
+                self.notices
+                    .say(Message::info(Notice::CalibratingGradient(name.clone())));
+                self.tasks.start_channel(PendingChannel::AddGradient {
+                    channels,
+                    source,
+                    name,
+                    tint,
+                    sigma,
+                    task,
+                });
+            }
+        }
+    }
+
+    pub(super) fn set_enhance_channel(&mut self, channel: usize, sigma: f32) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let info = (|| {
+            let scene = self.document.scene.as_ref()?;
+            let index = channel.checked_sub(scene.base_channels())?;
+            let spec = scene.derived().get(index)?.spec();
+            let enhancement = spec.operation().enhancement()?;
+            Some((enhancement.kind(), spec.source(), spec.name().to_string()))
+        })();
+        let Some((kind, source, name)) = info else {
+            let name = self.channel_name(channel);
+            self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                name.clone(),
+                Notice::fault(grana_i18n::Fault::OperatorKind { name }),
+            )));
+            return;
+        };
+        let valid = self.document.scene.as_ref().is_some_and(|scene| {
+            grana_scene::enhancement_halo(sigma, scene.dataset.spacing(), scene.dataset.extent())
+                .is_some()
+        });
+        if !valid {
+            self.notices.say(Message::error(Notice::fault(
+                grana_i18n::Fault::EnhanceSigma { name },
+            )));
+            return;
+        }
+        match kind {
+            grana_scene::EnhanceKind::Tubeness => {
+                let outcome = self
+                    .document
+                    .scene
+                    .as_mut()
+                    .map(|scene| scene.set_enhancement(channel, sigma, None));
+                match outcome {
+                    Some(Ok(true)) => self.relayout_channels(),
+                    Some(Ok(false)) => {}
+                    Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.channel_name(channel),
+                        Notice::fault(detail),
+                    ))),
+                    None => {}
+                }
+            }
+            grana_scene::EnhanceKind::Gradient => {
+                let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
+                    self.notices
+                        .say(Message::error(Notice::OpenDatasetEnhancingChannel));
+                    return;
+                };
+                let requested = name.clone();
+                let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
+                    channels
+                        .gradient_range(&requested, source, sigma, cancel)
+                        .map_err(grana_i18n::Fault::from)
+                });
+                self.tasks.start_channel(PendingChannel::SetGradient {
+                    channels,
+                    channel,
+                    source,
+                    sigma,
+                    task,
+                });
+            }
+        }
+    }
+
     pub(super) fn add_background_channel(&mut self, source: usize, radius: f32) {
         if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
@@ -1474,6 +1635,81 @@ impl Session {
                         Some(intensity),
                     )
                 });
+                match outcome {
+                    Some(Ok(true)) => self.relayout_channels(),
+                    Some(Ok(false)) => {}
+                    Some(Err(detail)) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.channel_name(channel),
+                        Notice::fault(detail),
+                    ))),
+                    None => {}
+                }
+            }
+            PendingChannel::AddGradient {
+                source,
+                name,
+                tint,
+                sigma,
+                ..
+            } => {
+                let Some(scene) = self.document.scene.as_mut() else {
+                    return true;
+                };
+                let source_name = scene
+                    .dataset
+                    .channels()
+                    .get(source)
+                    .map_or_else(String::new, |channel| channel.name().to_string());
+                match scene.add_derived(grana_scene::DerivedSpec::enhanced(
+                    grana_scene::EnhanceKind::Gradient,
+                    source,
+                    name.clone(),
+                    tint,
+                    intensity,
+                    sigma,
+                )) {
+                    Ok(_) => {
+                        self.relayout_channels();
+                        self.notices
+                            .say(Message::info(Notice::GradientChannel(name, source_name)));
+                    }
+                    Err(detail) => self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        name,
+                        Notice::fault(detail),
+                    ))),
+                }
+            }
+            PendingChannel::SetGradient {
+                channel,
+                source,
+                sigma,
+                ..
+            } => {
+                let held = self.document.scene.as_ref().is_some_and(|scene| {
+                    channel
+                        .checked_sub(scene.base_channels())
+                        .and_then(|index| scene.derived().get(index))
+                        .is_some_and(|entry| {
+                            let spec = entry.spec();
+                            spec.source() == source
+                                && spec.operation().enhancement().is_some_and(|enhancement| {
+                                    enhancement.kind() == grana_scene::EnhanceKind::Gradient
+                                })
+                        })
+                });
+                if !held {
+                    self.notices.say(Message::error(
+                        Notice::EnhanceChannelChangedWhileCalibrating,
+                    ));
+                    return true;
+                }
+                let outcome = self
+                    .document
+                    .scene
+                    .as_mut()
+                    .map(|scene| scene.set_enhancement(channel, sigma, Some(intensity)));
                 match outcome {
                     Some(Ok(true)) => self.relayout_channels(),
                     Some(Ok(false)) => {}

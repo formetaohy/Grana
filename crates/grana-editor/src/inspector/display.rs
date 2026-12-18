@@ -493,6 +493,32 @@ pub(super) fn display<'a>(
                     },
                 ));
             }
+            grana_scene::Operation::Enhance(enhancement) => {
+                let limit =
+                    grana_scene::enhancement_limit(scene.dataset.spacing(), scene.dataset.extent())
+                        .max(0.0001);
+                let current = enhancement.sigma();
+                let minimum = (limit * 0.01).max(0.0001).min(current);
+                let maximum = current.max(limit).max(minimum * 2.0);
+                children.push(view::slider_event(
+                    ctx,
+                    "operator.enhance.sigma",
+                    Some(grana_i18n::inspector::sigma(language)),
+                    current,
+                    minimum..=maximum,
+                    &format!(
+                        "{:.2} {}",
+                        current,
+                        grana_measure::Unit::length(scene.space()).suffix()
+                    ),
+                    move |value| {
+                        Message::Command(Command::SetEnhanceChannel {
+                            channel: index,
+                            sigma: value.clamp(minimum, maximum),
+                        })
+                    },
+                ));
+            }
             grana_scene::Operation::Background(background) => {
                 children.push(view::slider_event(
                     ctx,
@@ -730,6 +756,37 @@ pub(super) fn display<'a>(
                 grana_i18n::inspector::morph_close(language),
                 grana_scene::MorphologyKind::Close,
             );
+            let limit =
+                grana_scene::enhancement_limit(scene.dataset.spacing(), scene.dataset.extent());
+            let enhance_sigma = if limit > 0.0 {
+                (2.0 * voxel).clamp(0.05, 8.0).min(limit * 0.5).max(0.0001)
+            } else {
+                voxel.max(0.0001)
+            };
+            let enhance = |ctx: &mut BuildContext<'_, Message>,
+                           suffix: &str,
+                           label: &str,
+                           kind: grana_scene::EnhanceKind| {
+                view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
+                    .named(&format!("operator.enhance.{suffix}"))
+                    .press(Message::Command(Command::AddEnhanceChannel {
+                        source: index,
+                        kind,
+                        sigma: enhance_sigma,
+                    }))
+            };
+            let gradient = enhance(
+                ctx,
+                "gradient",
+                grana_i18n::inspector::gradient(language),
+                grana_scene::EnhanceKind::Gradient,
+            );
+            let tubeness = enhance(
+                ctx,
+                "tubeness",
+                grana_i18n::inspector::tubeness(language),
+                grana_scene::EnhanceKind::Tubeness,
+            );
             let background = view::button_with(
                 ctx,
                 grana_i18n::inspector::background(language),
@@ -798,8 +855,8 @@ pub(super) fn display<'a>(
             ops.push(ctx.button_group_grid(
                 2,
                 [
-                    smooth, median, dilate, erode, open, close, threshold, background, ratio,
-                    bleach, arithmetic, boolean, distance, classifier,
+                    smooth, median, dilate, erode, open, close, gradient, tubeness, threshold,
+                    background, ratio, bleach, arithmetic, boolean, distance, classifier,
                 ],
             ));
             let ratio_edit = matches!(

@@ -210,6 +210,11 @@ impl Encode for DerivedSpec {
                 writer.u8(morphology.kind().code());
                 writer.f32(morphology.radius());
             }
+            grana_scene::Operation::Enhance(enhancement) => {
+                writer.u8(14);
+                writer.u8(enhancement.kind().code());
+                writer.f32(enhancement.sigma());
+            }
             grana_scene::Operation::Background(background) => {
                 writer.u8(3);
                 writer.f32(background.radius());

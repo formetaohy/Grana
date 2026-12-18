@@ -153,6 +153,11 @@ pub enum Command {
         kind: grana_scene::MorphologyKind,
         radius: f32,
     },
+    AddEnhanceChannel {
+        source: usize,
+        kind: grana_scene::EnhanceKind,
+        sigma: f32,
+    },
     AddBackgroundChannel {
         source: usize,
         radius: f32,
@@ -234,6 +239,10 @@ pub enum Command {
     SetMorphologyChannel {
         channel: usize,
         radius: f32,
+    },
+    SetEnhanceChannel {
+        channel: usize,
+        sigma: f32,
     },
     SetDistanceChannel {
         channel: usize,
@@ -966,6 +975,7 @@ impl Command {
             Self::AddThresholdChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddMedianChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddMorphologyChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddEnhanceChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBackgroundChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddRatioChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddArithmeticChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
@@ -998,6 +1008,9 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetMorphologyChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetEnhanceChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetDistanceChannel { channel, .. } => {

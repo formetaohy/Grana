@@ -75,6 +75,9 @@ impl Protocol {
                         operator_info(&morphology.name, morphology.tint, morphology.intensity)
                     }
                 }
+                DerivedSpec::Enhance(enhancement) => {
+                    operator_info(&enhancement.name, enhancement.tint, enhancement.intensity)
+                }
                 DerivedSpec::Background(background) => {
                     operator_info(&background.name, background.tint, background.intensity)
                 }
@@ -195,6 +198,14 @@ impl Protocol {
                         morphology.tint,
                         Intensity::new(morphology.intensity[0], morphology.intensity[1]),
                         morphology.radius,
+                    ),
+                    DerivedSpec::Enhance(enhancement) => SceneDerivedSpec::enhanced(
+                        enhancement.operator.kind(),
+                        source,
+                        enhancement.name.clone(),
+                        enhancement.tint,
+                        Intensity::new(enhancement.intensity[0], enhancement.intensity[1]),
+                        enhancement.sigma,
                     ),
                     DerivedSpec::Background(background) => {
                         SceneDerivedSpec::background_subtracted(

@@ -801,6 +801,20 @@ impl Scene {
                 "a morphology channel needs a radius inside its volume and halo limit",
             ));
         }
+        if state.derived.iter().any(|spec| {
+            spec.enhancement().is_some_and(|enhancement| {
+                crate::derived::enhancement_halo(
+                    enhancement.sigma(),
+                    self.dataset.spacing(),
+                    self.dataset.extent(),
+                )
+                .is_none()
+            })
+        }) {
+            return Err(crate::validate::fault(
+                "an enhancement channel needs a sigma inside its volume and halo limit",
+            ));
+        }
         let derived = state.derived != self.derived_shared();
         if derived {
             let specs = state
@@ -955,6 +969,10 @@ impl Scene {
                 Operation::Morphology(morphology) => {
                     hash = mix(hash, u64::from(morphology.kind().code()));
                     hash = mix(hash, u64::from(morphology.radius().to_bits()));
+                }
+                Operation::Enhance(enhancement) => {
+                    hash = mix(hash, u64::from(enhancement.kind().code()));
+                    hash = mix(hash, u64::from(enhancement.sigma().to_bits()));
                 }
                 Operation::Background(background) => {
                     hash = mix(hash, u64::from(background.radius().to_bits()));

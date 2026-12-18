@@ -11,14 +11,14 @@ use grana_volume::{Fingerprint, Reach};
 use crate::{
     AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec, ChannelSpec,
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
-    DerivedSpec, DistanceSpec, DriftSpec, ExternalColumnSpec, FilterSpec, FormulaSpec, GroupSpec,
-    LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
-    MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MorphologySpec, NamedViewSpec, OriginSpec,
-    PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec,
-    PluginSpec, ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec,
-    RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
-    SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
-    WindowSpec,
+    DerivedSpec, DistanceSpec, DriftSpec, EnhanceKind, EnhanceSpec, ExternalColumnSpec, FilterSpec,
+    FormulaSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec,
+    MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MorphologySpec,
+    NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,
+    PixelModelSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
+    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
+    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -134,6 +134,16 @@ impl Protocol {
                             intensity: [intensity.min(), intensity.max()],
                             operator: crate::MorphologyKind::of(morphology.kind()),
                             radius: morphology.radius(),
+                        })
+                    }
+                    grana_scene::Operation::Enhance(enhancement) => {
+                        DerivedSpec::Enhance(EnhanceSpec {
+                            channel,
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            intensity: [intensity.min(), intensity.max()],
+                            operator: EnhanceKind::of(enhancement.kind()),
+                            sigma: enhancement.sigma(),
                         })
                     }
                     grana_scene::Operation::Background(background) => {

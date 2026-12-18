@@ -61,6 +61,8 @@ labels! {
     erode => "Erode" / "腐蚀";
     morph_open => "Open" / "开运算";
     morph_close => "Close" / "闭运算";
+    gradient => "Gradient" / "梯度";
+    tubeness => "Tubeness" / "管状增强";
     threshold => "Threshold" / "阈值";
     distance => "Distance" / "距离";
     max_distance => "Max distance" / "最大距离";

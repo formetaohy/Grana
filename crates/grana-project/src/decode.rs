@@ -260,6 +260,14 @@ impl Decode for DerivedSpec {
                 }
                 Operation::Morphology(grana_scene::MorphologySpec::new(kind, radius))
             }
+            14 => {
+                let kind = grana_scene::EnhanceKind::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
+                let sigma = reader.f32()?;
+                if !(sigma.is_finite() && sigma > 0.0) {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Enhance(grana_scene::EnhanceSpec::new(kind, sigma))
+            }
             3 => {
                 let radius = reader.f32()?;
                 if !(radius.is_finite() && radius > 0.0) {
