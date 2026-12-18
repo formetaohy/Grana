@@ -1083,9 +1083,21 @@ impl Encode for Provenance {
                 for edit in edits {
                     writer.u32(edit.frame());
                     writer.u8(edit.kind().index() as u8);
-                    encode_anchors(std::slice::from_ref(&edit.object()), writer);
-                    for value in edit.at() {
-                        writer.f32(value);
+                    match edit.object() {
+                        Some(object) => {
+                            writer.bool(true);
+                            encode_anchors(std::slice::from_ref(&object), writer);
+                        }
+                        None => writer.bool(false),
+                    }
+                    match edit.at() {
+                        Some(at) => {
+                            writer.bool(true);
+                            for value in at {
+                                writer.f32(value);
+                            }
+                        }
+                        None => writer.bool(false),
                     }
                     match edit.target() {
                         Some(target) => {
@@ -1102,6 +1114,12 @@ impl Encode for Provenance {
                             writer.f32(radius);
                         }
                         None => writer.bool(false),
+                    }
+                    writer.count(edit.path().len());
+                    for point in edit.path() {
+                        for value in point {
+                            writer.f32(*value);
+                        }
                     }
                 }
             }

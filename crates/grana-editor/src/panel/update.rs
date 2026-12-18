@@ -377,7 +377,24 @@ pub fn apply(
                             })
                     })
                 });
-                workspace.filament = Some(crate::state::FilamentEditor::new(set, object));
+                let radius = view.scene.map_or(1.0, |scene| {
+                    (2.0 * scene.dataset.voxel_size().min_element()).max(0.05)
+                });
+                let empty = view.scene.is_some_and(|scene| {
+                    scene
+                        .objects
+                        .get(set)
+                        .is_some_and(|object| object.detected() == 0)
+                });
+                let mut editor = crate::state::FilamentEditor::new(set, object);
+                editor.radius = radius;
+                if empty {
+                    editor.tool = crate::state::FilamentTool::Draw;
+                }
+                workspace.filament = Some(editor);
+                workspace.filament_branch = None;
+                workspace.filament_draft.clear();
+                workspace.filament_attach = None;
                 workspace.spine = None;
                 workspace.spot = None;
                 workspace.mask = None;
@@ -391,6 +408,8 @@ pub fn apply(
             Message::DisarmFilament => {
                 workspace.filament = None;
                 workspace.filament_branch = None;
+                workspace.filament_draft.clear();
+                workspace.filament_attach = None;
             }
             Message::SetFilamentTool(index) => {
                 if let Some(editor) = workspace.filament.as_mut()
@@ -399,7 +418,58 @@ pub fn apply(
                 {
                     editor.tool = tool;
                     editor.cancel_pending();
+                    editor.hover = None;
+                    workspace.filament_draft.clear();
+                    workspace.filament_attach = None;
                 }
+            }
+            Message::SetFilamentRadius(value) => {
+                if let Some(editor) = workspace.filament.as_mut() {
+                    editor.radius = value.clamp(0.05, 50.0);
+                }
+            }
+            Message::FinishFilamentDraft => {
+                let Some(editor) = workspace.filament else {
+                    continue;
+                };
+                if !editor.tool.drawing() {
+                    continue;
+                }
+                let points = std::mem::take(&mut workspace.filament_draft);
+                let attach = workspace.filament_attach.take();
+                let time = view.scene.map_or(0, |scene| scene.time());
+                let edit = match attach {
+                    Some((anchor, at)) => grana_object::FilamentEdit::draw_branch(
+                        time,
+                        anchor,
+                        at,
+                        points.clone(),
+                        editor.radius,
+                    ),
+                    None => grana_object::FilamentEdit::draw(time, points.clone(), editor.radius),
+                };
+                match edit {
+                    Ok(edit) => {
+                        commands.push(Command::EditFilament {
+                            set: editor.set,
+                            edit,
+                        });
+                        workspace.filament_branch = None;
+                        if attach.is_none()
+                            && let Some(editor) = workspace.filament.as_mut()
+                        {
+                            editor.object = None;
+                        }
+                    }
+                    Err(_) => {
+                        workspace.filament_draft = points;
+                        workspace.filament_attach = attach;
+                    }
+                }
+            }
+            Message::CancelFilamentDraft => {
+                workspace.filament_draft.clear();
+                workspace.filament_attach = None;
             }
             Message::SelectFilamentBranch {
                 set,

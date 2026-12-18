@@ -169,6 +169,14 @@ impl Session {
                 pinned,
                 params,
             } => self.apply_plugin_transform(set, pinned, params),
+            Command::InstallPlugin => {
+                self.choose_install_plugin();
+                effects.repaint = true;
+            }
+            Command::RemovePlugin { name } => {
+                self.remove_plugin(&name);
+                effects.repaint = true;
+            }
             Command::UnmixChannels { dyes } => self.add_unmixed_channels(dyes),
             Command::SetSmoothChannel { channel, sigma } => {
                 self.set_smooth_channel(channel, sigma);
@@ -205,6 +213,10 @@ impl Session {
             } => self.set_restore_channel(channel, psf, iterations),
             Command::RemoveDerivedChannel { channel } => self.remove_derived_channel(channel),
             Command::ImportLabels { label } => self.import_labels(&label),
+            Command::ImportTable { set } => {
+                self.choose_import_table(set);
+                effects.repaint = true;
+            }
             Command::ImportTracks => self.choose_import_tracks(),
             Command::ImportLocalizations => self.choose_import_localizations(),
             Command::RenameObject { set, name } => {

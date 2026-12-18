@@ -545,12 +545,26 @@ fn source(
     set: &ObjectSet,
 ) -> Result<SourceSpec, ProtocolError> {
     match set.provenance() {
-        Provenance::Detection => detection(
-            scene,
-            &channels[set.channel()],
-            set.params(),
-            set.surface_seeds(),
-        ),
+        Provenance::Detection => {
+            let blank = (0..set.frame_count()).all(|time| set.frame_handle(time).is_none())
+                && matches!(
+                    set.surface_seeds(),
+                    Seeds::Points(frames) if frames.iter().all(Vec::is_empty)
+                );
+            if blank {
+                Ok(SourceSpec::Empty {
+                    object: set.kind().key().to_string(),
+                    channel: channels[set.channel()].clone(),
+                })
+            } else {
+                detection(
+                    scene,
+                    &channels[set.channel()],
+                    set.params(),
+                    set.surface_seeds(),
+                )
+            }
+        }
         Provenance::Segmented { params } => {
             segments(&channels[set.channel()], params, scene, set.surface_seeds())
         }
@@ -1072,7 +1086,8 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
         | SourceSpec::Filaments { .. }
         | SourceSpec::Labels { .. }
         | SourceSpec::External { .. }
-        | SourceSpec::Localizations { .. } => {}
+        | SourceSpec::Localizations { .. }
+        | SourceSpec::Empty { .. } => {}
     }
 }
 

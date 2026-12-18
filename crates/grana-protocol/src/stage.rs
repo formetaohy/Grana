@@ -247,6 +247,17 @@ impl Protocol {
             | SourceSpec::Filaments { channel: name, .. } => {
                 channel(names, name)?;
             }
+            SourceSpec::Empty {
+                object,
+                channel: name,
+            } => {
+                channel(names, name)?;
+                if ObjectKind::from_key(object).is_none() {
+                    return Err(ProtocolError::Invalid(format!(
+                        "an empty object set names the unknown object kind {object}"
+                    )));
+                }
+            }
             SourceSpec::Segments {
                 channel: name,
                 seeds,
@@ -752,6 +763,9 @@ impl Builder<'_> {
             | SourceSpec::Cells { .. }
             | SourceSpec::Segments { .. } => self.detect(source, name, named, track, mask),
             SourceSpec::Labels { label } => self.import(label, name, named, track),
+            SourceSpec::Empty { object, channel } => {
+                self.empty(object, channel, name, named, track)
+            }
             SourceSpec::External { file } => self.external(file, name, named, track),
             SourceSpec::Localizations {
                 channel,
@@ -1047,6 +1061,26 @@ impl Builder<'_> {
         self.ids.get(key).copied().ok_or_else(|| {
             ProtocolError::Invalid(format!("{key} is referenced before the protocol stages it"))
         })
+    }
+
+    fn empty(
+        &mut self,
+        object: &str,
+        channel_name: &str,
+        name: &str,
+        named: bool,
+        track: Option<crate::TrackSpec>,
+    ) -> Result<ObjectSetId, ProtocolError> {
+        let kind = ObjectKind::from_key(object).ok_or_else(|| {
+            ProtocolError::Invalid(format!(
+                "an empty object set names the unknown object kind {object}"
+            ))
+        })?;
+        let channel = channel(self.names, channel_name)?;
+        let id = self.scene.add_object(kind, channel);
+        self.rename(id, name, named)?;
+        self.apply_track(id, track);
+        Ok(id)
     }
 
     fn import(
@@ -1516,7 +1550,13 @@ fn ordered_steps(steps: Vec<Step>, scene: &Scene) -> Result<Vec<Step>, ProtocolE
                 dependencies[index].push(settled(&ready, *right)?);
             }
             Step::Localize { set, .. } => dependencies[index].push(settled(&ready, *set)?),
-            Step::Edit { source, .. } => dependencies[index].push(settled(&ready, *source)?),
+            Step::Edit { source, .. } => {
+                if let Some(produced) = ready.get(source) {
+                    dependencies[index].push(*produced);
+                } else if scene.objects.get(*source).is_none() {
+                    return Err(unproduced(*source));
+                }
+            }
             Step::Merge { set, part } => {
                 dependencies[index].push(settled(&ready, *part)?);
                 match merges.insert(*set, index) {

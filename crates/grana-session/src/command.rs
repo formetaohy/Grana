@@ -194,6 +194,10 @@ pub enum Command {
         pinned: grana_plugin_api::Pinned,
         params: Vec<f32>,
     },
+    InstallPlugin,
+    RemovePlugin {
+        name: String,
+    },
     UnmixChannels {
         dyes: Vec<(String, Vec<f32>)>,
     },
@@ -242,6 +246,9 @@ pub enum Command {
     },
     ImportLabels {
         label: String,
+    },
+    ImportTable {
+        set: ObjectSetId,
     },
     ImportTracks,
     ImportLocalizations,
@@ -739,6 +746,7 @@ pub enum Action {
     Classifier,
     ClassGrouping,
     Formula,
+    ImportTable,
     MeasureGroup,
     MeasureAggregate,
     MeasureScope,
@@ -822,7 +830,7 @@ impl Edit {
         Self { action, target: 0 }
     }
 
-    fn targeted(action: Action, target: u64) -> Self {
+    pub(crate) fn targeted(action: Action, target: u64) -> Self {
         Self { action, target }
     }
 
@@ -963,6 +971,10 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::ImportLabels { .. } => Nature::Edit(Edit::new(Action::AddObject)),
+            Self::ImportTable { set } => {
+                Nature::Edit(Edit::targeted(Action::ImportTable, set.raw()))
+            }
+            Self::InstallPlugin | Self::RemovePlugin { .. } => Nature::Authored,
             Self::ImportTracks => Nature::Edit(Edit::new(Action::AddObject)),
             Self::ImportLocalizations => Nature::Edit(Edit::new(Action::AddObject)),
             Self::RemoveObject(_) => Nature::Edit(Edit::new(Action::RemoveObject)),

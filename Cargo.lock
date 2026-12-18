@@ -4410,6 +4410,7 @@ dependencies = [
  "grana-log",
  "grana-plugin-api",
  "grana-plugin-reference",
+ "grana-sync",
  "thiserror 2.0.21",
  "toml",
  "wasmtime",

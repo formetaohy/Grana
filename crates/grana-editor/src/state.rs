@@ -204,15 +204,17 @@ pub enum FilamentTool {
     Extend,
     AddBranch,
     RemoveBranch,
+    Draw,
 }
 
 impl FilamentTool {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::TrimRoot,
         Self::TrimBranch,
         Self::Extend,
         Self::AddBranch,
         Self::RemoveBranch,
+        Self::Draw,
     ];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
@@ -222,6 +224,7 @@ impl FilamentTool {
             Self::Extend => grana_i18n::object::extend(language),
             Self::AddBranch => grana_i18n::object::add_branch(language),
             Self::RemoveBranch => grana_i18n::object::remove_branch(language),
+            Self::Draw => grana_i18n::object::filament_draw(language),
         }
     }
 
@@ -232,7 +235,12 @@ impl FilamentTool {
             Self::Extend => 2,
             Self::AddBranch => 3,
             Self::RemoveBranch => 4,
+            Self::Draw => 5,
         }
+    }
+
+    pub fn drawing(self) -> bool {
+        self == Self::Draw
     }
 }
 
@@ -312,6 +320,7 @@ pub struct FilamentEditor {
     pub object: Option<usize>,
     pub pending: Option<([f32; 3], f32)>,
     pub hover: Option<FilamentHover>,
+    pub radius: f32,
 }
 
 impl FilamentEditor {
@@ -322,6 +331,7 @@ impl FilamentEditor {
             object,
             pending: None,
             hover: None,
+            radius: 1.0,
         }
     }
 
@@ -340,16 +350,18 @@ pub(crate) use grana_report::Axis as ComparisonAxis;
 pub enum SettingsTab {
     #[default]
     General,
+    Plugins,
     Update,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 3] = [Self::General, Self::Update, Self::About];
+    pub const ALL: [Self; 4] = [Self::General, Self::Plugins, Self::Update, Self::About];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
         match self {
             Self::General => grana_i18n::settings::general(language),
+            Self::Plugins => grana_i18n::settings::plugins(language),
             Self::Update => grana_i18n::settings::updates(language),
             Self::About => grana_i18n::settings::about(language),
         }
@@ -358,6 +370,7 @@ impl SettingsTab {
     pub fn symbol(self) -> grana_ui::Icon {
         match self {
             Self::General => grana_ui::Icon::Sliders,
+            Self::Plugins => grana_ui::Icon::Cube,
             Self::Update => grana_ui::Icon::Sparkles,
             Self::About => grana_ui::Icon::Info,
         }
@@ -661,6 +674,8 @@ pub struct Workspace {
     pub pixel: Option<PixelBrush>,
     pub filament: Option<FilamentEditor>,
     pub filament_branch: Option<(ObjectSetId, ObjectId, usize)>,
+    pub filament_draft: Vec<[f32; 3]>,
+    pub filament_attach: Option<(ObjectAnchor, [f32; 3])>,
     pub spine: Option<SpineEditor>,
     pub spot: Option<SpotEditor>,
     pub calibration: Option<CalibrationSheet>,
@@ -728,6 +743,8 @@ impl Default for Workspace {
             pixel: None,
             filament: None,
             filament_branch: None,
+            filament_draft: Vec::new(),
+            filament_attach: None,
             spine: None,
             spot: None,
             calibration: None,

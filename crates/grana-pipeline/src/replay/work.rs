@@ -739,9 +739,14 @@ impl EditWork {
                 Some(&self.store),
                 &self.ids,
             )?,
-            EditKind::FilamentEdited { edits } => {
-                run::filament_edit(&self.objects, edits, self.voxel, &self.ids)?
-            }
+            EditKind::FilamentEdited { edits } => run::filament_edit(
+                &self.objects,
+                edits,
+                self.level,
+                self.measured,
+                self.voxel,
+                &self.ids,
+            )?,
             EditKind::Spined { edits } => {
                 run::spine_edit(&self.objects, edits, self.voxel, &self.ids)?
             }

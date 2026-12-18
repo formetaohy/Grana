@@ -1,3 +1,7 @@
+use std::collections::HashSet;
+use std::path::Path;
+
+use grana_i18n::what::What;
 use grana_image::{Cell, Embed, Matrix, PolygonShape, ShapeRef, Table, Tables};
 use grana_measure::Unit;
 use grana_object::{IntensityTable, ObjectId, ObjectIds, Polygon, RADIUS_PER_SIGMA, Spot, SpotSet};
@@ -814,5 +818,278 @@ fn instance_of(cell: &Cell) -> Option<u32> {
         }
         Cell::Text(text) => text.trim().parse::<u32>().ok(),
         Cell::Missing => None,
+    }
+}
+
+fn normalized_header(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut separator = false;
+    for character in text.trim().chars() {
+        if character.is_ascii_alphanumeric() {
+            result.push(character.to_ascii_lowercase());
+            separator = false;
+        } else if !separator && !result.is_empty() {
+            result.push('_');
+            separator = true;
+        }
+    }
+    while result.ends_with('_') {
+        result.pop();
+    }
+    result
+}
+
+fn object_id_column(header: &[String]) -> Option<usize> {
+    let normalized = header
+        .iter()
+        .map(|text| normalized_header(text))
+        .collect::<Vec<_>>();
+    normalized
+        .iter()
+        .position(|text| text == "object")
+        .or_else(|| normalized.iter().position(|text| text == "object_id"))
+        .or_else(|| normalized.iter().position(|text| text == "id"))
+}
+
+fn external_key(label: &str, held: &HashSet<String>) -> String {
+    let normalized = normalized_header(label);
+    let mut base = String::from("csv_");
+    if normalized.is_empty() {
+        base.push_str("column");
+    } else {
+        base.push_str(&normalized);
+    }
+    let mut key = base.clone();
+    let mut suffix = 2usize;
+    while held.contains(&key) {
+        key = format!("{base}_{suffix}");
+        suffix += 1;
+    }
+    key
+}
+
+fn external_columns(
+    rows: &[Vec<String>],
+    known: &HashSet<ObjectId>,
+) -> Result<(Vec<ExternalColumn>, usize), Fault> {
+    let Some(header_row) = rows.first() else {
+        return Err(Fault::TableRows);
+    };
+    let header = header_row
+        .iter()
+        .map(|text| text.trim().to_string())
+        .collect::<Vec<_>>();
+    let id_column = object_id_column(&header).ok_or(Fault::TableObjectColumn)?;
+    let mut seen = HashSet::new();
+    let mut matched = Vec::new();
+    for (index, row) in rows.iter().enumerate().skip(1) {
+        if row.iter().all(|cell| cell.trim().is_empty()) {
+            continue;
+        }
+        let number = index + 1;
+        if row.len() > header.len() {
+            return Err(Fault::external(format!(
+                "row {number} holds {} fields where the header names {}",
+                row.len(),
+                header.len()
+            )));
+        }
+        let raw = row.get(id_column).map_or("", |cell| cell.trim());
+        let raw = raw
+            .parse::<u32>()
+            .map_err(|_| Fault::TableObjectId { row: number })?;
+        let id = ObjectId::from_raw(raw).ok_or(Fault::TableObjectId { row: number })?;
+        if !known.contains(&id) {
+            continue;
+        }
+        if !seen.insert(id) {
+            return Err(Fault::TableObjectTwice { object: id.raw() });
+        }
+        matched.push((id, index));
+    }
+    if matched.is_empty() {
+        return Err(Fault::TableRows);
+    }
+    let mut keys = HashSet::new();
+    let mut columns = Vec::new();
+    for (column, label) in header.iter().enumerate() {
+        if column == id_column {
+            continue;
+        }
+        if label.is_empty() {
+            return Err(Fault::external(
+                "a column of the table carries no header".to_string(),
+            ));
+        }
+        let values = matched
+            .iter()
+            .filter_map(|(id, row)| {
+                let cell = rows[*row].get(column).map_or("", |cell| cell.trim());
+                (!cell.is_empty()).then_some((*id, cell))
+            })
+            .collect::<Vec<_>>();
+        if values.is_empty() {
+            continue;
+        }
+        let key = external_key(label, &keys);
+        let numeric = values
+            .iter()
+            .all(|(_, text)| text.parse::<f64>().is_ok_and(f64::is_finite));
+        if numeric {
+            let pairs = values
+                .iter()
+                .map(|(id, text)| {
+                    (
+                        *id,
+                        text.parse::<f64>()
+                            .expect("a numeric CSV field parses as a finite number"),
+                    )
+                })
+                .collect();
+            columns.push(ExternalColumn::new(
+                label.clone(),
+                key.clone(),
+                Unit::Count,
+                pairs,
+            ));
+        } else {
+            let mut categories = Vec::new();
+            let mut lookup = HashMap::<String, u32>::new();
+            let mut codes = Vec::with_capacity(values.len());
+            for (id, text) in values {
+                let code = match lookup.get(text) {
+                    Some(code) => *code,
+                    None => {
+                        let code = categories.len() as u32;
+                        categories.push(text.to_string());
+                        lookup.insert(text.to_string(), code);
+                        code
+                    }
+                };
+                codes.push((id, code));
+            }
+            columns.push(ExternalColumn::categorical(
+                label.clone(),
+                key.clone(),
+                categories,
+                codes,
+            ));
+        }
+        keys.insert(key);
+    }
+    if columns.is_empty() {
+        return Err(Fault::TableColumns);
+    }
+    Ok((columns, matched.len()))
+}
+
+impl Session {
+    pub(super) fn choose_import_table(&mut self, set: ObjectSetId) {
+        if self.loading.is_some() {
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            return;
+        };
+        if scene.objects.get(set).is_none() {
+            return;
+        }
+        let language = self.language;
+        self.ask(
+            Inquiry::choose(grana_i18n::dialog::open_table(language)).filter(
+                grana_i18n::dialog::filter_table(language),
+                &["csv", "tsv", "txt"],
+            ),
+            move |session, path| {
+                if let Some(path) = path {
+                    session.import_external_table(set, &path);
+                }
+            },
+        );
+    }
+
+    pub(super) fn import_external_table(&mut self, set: ObjectSetId, path: &Path) {
+        let subject = path.display().to_string();
+        let outcome = (|| -> Result<(usize, usize), Fault> {
+            let text = std::fs::read_to_string(path).map_err(|error| Fault::Read {
+                path: subject.clone(),
+                detail: error.to_string(),
+            })?;
+            let rows = grana_measure::csv::parse(&text)
+                .map_err(|detail| Fault::external(format!("the table is malformed: {detail}")))?;
+            let (known, existing) = {
+                let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+                let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+                let mut known = HashSet::new();
+                for frame in object.frames() {
+                    let (_, frame) = frame?;
+                    known.extend(frame.ids().as_slice().iter().copied());
+                }
+                (known, object.external_columns().to_vec())
+            };
+            let (columns, objects) = external_columns(&rows, &known)?;
+            let imported = columns.len();
+            let keys = columns
+                .iter()
+                .map(|column| column.key().to_string())
+                .collect::<HashSet<_>>();
+            let recording = self.begin_change(Edit::targeted(Action::ImportTable, set.raw()));
+            let changed = {
+                let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+                let mut merged = existing
+                    .into_iter()
+                    .filter(|column| !keys.contains(column.key()))
+                    .collect::<Vec<_>>();
+                merged.extend(columns);
+                scene.set_external_columns(set, merged)
+            };
+            if let Some(recording) = recording {
+                self.commit_edit(recording);
+            }
+            if changed {
+                self.touch();
+            }
+            Ok((imported, objects))
+        })();
+        match outcome {
+            Ok((columns, objects)) => self
+                .notices
+                .say(Message::info(Notice::ImportedTable { columns, objects })),
+            Err(fault) => self.notices.say(Message::error(Notice::context(
+                What::Importing,
+                subject,
+                Notice::fault(fault),
+            ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_table_imports_numeric_and_categorical_columns() {
+        let rows = grana_measure::csv::parse("object,score,group\n1,2.5,A\n2,,B\n9,4,C\n3,7.5,A\n")
+            .unwrap();
+        let known = [1u32, 2, 3]
+            .into_iter()
+            .map(ObjectId::new)
+            .collect::<HashSet<_>>();
+        let (columns, objects) = external_columns(&rows, &known).unwrap();
+        assert_eq!(objects, 3);
+        assert_eq!(columns.len(), 2);
+        assert_eq!(columns[0].key(), "csv_score");
+        assert_eq!(columns[0].value(ObjectId::new(1)), Some(2.5));
+        assert_eq!(columns[0].value(ObjectId::new(2)), None);
+        assert_eq!(columns[1].key(), "csv_group");
+        assert_eq!(columns[1].category(ObjectId::new(1)), Some("A"));
+        assert_eq!(columns[1].category(ObjectId::new(2)), Some("B"));
+        assert_eq!(columns[1].category(ObjectId::new(3)), Some("A"));
+        let duplicate = grana_measure::csv::parse("object,score\n1,2\n1,3\n").unwrap();
+        assert!(matches!(
+            external_columns(&duplicate, &known),
+            Err(Fault::TableObjectTwice { object: 1 })
+        ));
     }
 }

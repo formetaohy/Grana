@@ -272,6 +272,13 @@ impl Plugin {
             .map_err(|error| self.trap(error))
     }
 
+    pub fn validate(&self) -> Result<(), HostError> {
+        self.component()?;
+        let mut store = self.store()?;
+        self.instance(&mut store)?;
+        Ok(())
+    }
+
     pub fn process_channel(&self, values: &[f32], params: &[f32]) -> Result<Vec<f32>, HostError> {
         if !self.manifest.capabilities.channel {
             return Err(HostError::NotCapable {

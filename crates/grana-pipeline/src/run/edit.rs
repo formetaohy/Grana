@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use grana_object::{
-    FilamentEdit, IntensityTable, ObjectIdSource, ObjectIds, SpineEdit, Spot, SpotEdit, SpotSet,
-    SurfaceEdit, SurfaceSet,
+    FilamentEdit, FilamentSet, IntensityTable, ObjectIdSource, ObjectIds, SpineEdit, Spot,
+    SpotEdit, SpotSet, SurfaceEdit, SurfaceSet,
 };
 use grana_scene::{ObjectFrame, ObjectSource};
 use grana_store::SpillStore;
@@ -42,6 +42,8 @@ pub fn edit(
 pub fn filament_edit(
     source: &ObjectSource,
     edits: &[FilamentEdit],
+    level: usize,
+    measured: usize,
     voxel: Spacing,
     ids: &ObjectIdSource,
 ) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
@@ -50,16 +52,41 @@ pub fn filament_edit(
         if frame >= source.frames() {
             return Err(grana_i18n::Fault::EditFrame { frame });
         }
-        let Some(current) = source.frame(frame)? else {
-            return Err(grana_i18n::Fault::EditNoObjects { frame });
-        };
-        let ObjectFrame::Filaments(set) = current.as_ref() else {
+        let current = source.frame(frame)?;
+        if let Some(current) = current.as_ref()
+            && !matches!(current.as_ref(), ObjectFrame::Filaments(_))
+        {
             return Err(grana_i18n::Fault::FilamentEditKindOnly);
-        };
-        let mut next = None;
+        }
+        let mut next: Option<FilamentSet> = None;
         for edit in edits {
-            let base = next.as_ref().unwrap_or(set);
-            next = Some(grana_analysis::apply_filament(base, edit, voxel)?);
+            let base = match next.take() {
+                Some(set) => set,
+                None => match current.as_ref() {
+                    Some(current) => {
+                        let ObjectFrame::Filaments(set) = current.as_ref() else {
+                            unreachable!("the filament frame was checked above");
+                        };
+                        set.clone()
+                    }
+                    None if edit.kind().drawing() && edit.object().is_none() => FilamentSet::new(
+                        level,
+                        ObjectIds::empty(),
+                        grana_geometry::Mesh::new(Vec::new(), Vec::new()),
+                        Vec::new(),
+                        Vec::new(),
+                        IntensityTable::empty(measured),
+                    ),
+                    None if edit.kind().drawing() => {
+                        return Err(grana_i18n::Fault::FilamentEditMissing {
+                            time: frame,
+                            filaments: 0,
+                        });
+                    }
+                    None => return Err(grana_i18n::Fault::EditNoObjects { frame }),
+                },
+            };
+            next = Some(grana_analysis::apply_filament(&base, edit, voxel)?);
         }
         edited.push((
             frame,
@@ -155,4 +182,64 @@ fn grouped<'a, T: 'a>(edits: &'a [T], frame: impl Fn(&T) -> u32) -> Vec<(u32, Ve
     }
     frames.sort_unstable_by_key(|(frame, _)| *frame);
     frames
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_scene::{Dataset, ObjectKind, Scene};
+    use grana_volume::{
+        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
+        VoxelFormat,
+    };
+
+    #[test]
+    fn filament_draw_creates_frames_from_a_blank_source() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            1,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let mut scene = Scene::new(Dataset::synthetic("synthetic", pyramid));
+        let source = scene.add_object(ObjectKind::Filaments, 0);
+        let edit = FilamentEdit::draw(
+            0,
+            vec![[-1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            0.5,
+        )
+        .unwrap();
+        let derived = scene
+            .edited_filament_object(source, "edited", vec![edit])
+            .unwrap()
+            .unwrap();
+        let object = scene.objects.get(derived).unwrap();
+        let source_frames = scene.objects.get(source).unwrap().source();
+        let ids = object.id_source();
+        let frames = filament_edit(
+            &source_frames,
+            object.provenance().filament_edits(),
+            0,
+            1,
+            Spacing::new(1.0, 1.0, 1.0),
+            &ids,
+        )
+        .unwrap();
+        assert_eq!(frames.len(), 1);
+        let frame = frames[0].1.as_ref().unwrap();
+        let ObjectFrame::Filaments(set) = frame.as_ref() else {
+            panic!("a drawn filament installs a filament frame");
+        };
+        assert_eq!(set.object_count(), 1);
+        assert!(set.objects()[0].length() > 1.9);
+    }
 }

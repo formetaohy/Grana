@@ -545,7 +545,8 @@ impl Protocol {
                     | SourceSpec::Filaments { .. }
                     | SourceSpec::Labels { .. }
                     | SourceSpec::External { .. }
-                    | SourceSpec::Localizations { .. } => {}
+                    | SourceSpec::Localizations { .. }
+                    | SourceSpec::Empty { .. } => {}
                 }
                 if let Some(measure) = &set.measure {
                     let group = measure.group();
@@ -803,6 +804,7 @@ fn collect_source_files(source: &SourceSpec, files: &mut Vec<String>) {
         | SourceSpec::Cells { .. }
         | SourceSpec::Segments { .. }
         | SourceSpec::Labels { .. }
+        | SourceSpec::Empty { .. }
         | SourceSpec::Filtered { .. }
         | SourceSpec::Copy { .. }
         | SourceSpec::Edited { .. }
@@ -834,6 +836,7 @@ fn rewrite_source_files(
         | SourceSpec::Cells { .. }
         | SourceSpec::Segments { .. }
         | SourceSpec::Labels { .. }
+        | SourceSpec::Empty { .. }
         | SourceSpec::Filtered { .. }
         | SourceSpec::Copy { .. }
         | SourceSpec::Edited { .. }
@@ -845,4 +848,75 @@ fn rewrite_source_files(
         | SourceSpec::Boolean { .. } => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_animation::Animations;
+    use grana_object::FilamentEdit;
+    use grana_scene::{Dataset, Measure, ObjectKind, Scene};
+    use grana_volume::{
+        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
+        VoxelFormat,
+    };
+
+    #[test]
+    fn drawn_filament_protocol_round_trips_and_stages() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            1,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        let source = scene.add_object(ObjectKind::Filaments, 0);
+        let edit = FilamentEdit::draw(0, vec![[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]], 0.5).unwrap();
+        scene
+            .edited_filament_object(source, "edited", vec![edit])
+            .unwrap()
+            .unwrap();
+        let animations = Animations::default();
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &animations,
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let text = protocol.to_toml().unwrap();
+        let parsed = Protocol::from_toml(&text).unwrap();
+        assert_eq!(parsed, protocol);
+        assert!(matches!(
+            parsed.sets()[0].source(),
+            SourceSpec::Empty { .. }
+        ));
+        assert!(matches!(
+            parsed.sets()[1].source(),
+            SourceSpec::FilamentEdited { .. }
+        ));
+        assert_eq!(
+            parsed.kind_of(&parsed.sets()[0].key),
+            Some(ObjectKind::Filaments)
+        );
+        let mut staged = Scene::new(dataset);
+        let sets = parsed.stage(&mut staged).unwrap();
+        assert_eq!(sets.len(), 2);
+        let derived = staged.objects.get(sets.set(1)).unwrap();
+        assert_eq!(derived.kind(), ObjectKind::Filaments);
+        assert_eq!(derived.provenance().filament_editing().unwrap().1.len(), 1);
+    }
 }

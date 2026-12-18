@@ -119,6 +119,7 @@ impl App {
             }
         }
         let exited = self.apply(commands);
+        self.retarget_filament();
         if self.consume_update() {
             return true;
         }

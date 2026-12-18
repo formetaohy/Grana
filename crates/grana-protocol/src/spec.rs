@@ -2515,6 +2515,10 @@ pub enum SourceSpec {
         file: String,
         molecules: MoleculesSpec,
     },
+    Empty {
+        object: String,
+        channel: String,
+    },
     Filtered {
         source: String,
         #[serde(default = "objects", skip_serializing_if = "is_objects")]
@@ -3036,6 +3040,15 @@ pub enum FilamentEditSpec {
         anchor: AnchorSpec,
         at: [f32; 3],
     },
+    Draw {
+        frame: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<AnchorSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f32; 3]>,
+        points: Vec<[f32; 3]>,
+        radius: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3230,37 +3243,65 @@ impl FilamentEditSpec {
             | Self::TrimBranch { frame, .. }
             | Self::Extend { frame, .. }
             | Self::AddBranch { frame, .. }
-            | Self::RemoveBranch { frame, .. } => *frame,
+            | Self::RemoveBranch { frame, .. }
+            | Self::Draw { frame, .. } => *frame,
         }
     }
 
     pub(super) fn of(edit: &grana_scene::FilamentEdit) -> Self {
         let frame = edit.frame();
-        let anchor = AnchorSpec::of(edit.object());
-        let at = edit.at();
         match edit.kind() {
-            grana_scene::FilamentEditKind::TrimRoot => Self::TrimRoot { frame, anchor, at },
-            grana_scene::FilamentEditKind::TrimBranch => Self::TrimBranch { frame, anchor, at },
+            grana_scene::FilamentEditKind::TrimRoot => Self::TrimRoot {
+                frame,
+                anchor: AnchorSpec::of(edit.object().expect("a root trim names its filament")),
+                at: edit.at().expect("a root trim carries a point"),
+            },
+            grana_scene::FilamentEditKind::TrimBranch => Self::TrimBranch {
+                frame,
+                anchor: AnchorSpec::of(edit.object().expect("a branch trim names its filament")),
+                at: edit.at().expect("a branch trim carries a point"),
+            },
             grana_scene::FilamentEditKind::Extend => Self::Extend {
                 frame,
-                anchor,
-                at,
+                anchor: AnchorSpec::of(edit.object().expect("an extension names its filament")),
+                at: edit.at().expect("an extension carries a point"),
                 to: edit.target().expect("an extension carries a target"),
             },
             grana_scene::FilamentEditKind::AddBranch => Self::AddBranch {
                 frame,
-                anchor,
-                at,
+                anchor: AnchorSpec::of(
+                    edit.object().expect("a branch addition names its filament"),
+                ),
+                at: edit.at().expect("a branch addition carries a point"),
                 to: edit.target().expect("a branch addition carries a target"),
                 radius: edit.radius().expect("a branch addition carries a radius"),
             },
-            grana_scene::FilamentEditKind::RemoveBranch => Self::RemoveBranch { frame, anchor, at },
+            grana_scene::FilamentEditKind::RemoveBranch => Self::RemoveBranch {
+                frame,
+                anchor: AnchorSpec::of(edit.object().expect("a branch removal names its filament")),
+                at: edit.at().expect("a branch removal carries a point"),
+            },
+            grana_scene::FilamentEditKind::Draw => Self::Draw {
+                frame,
+                anchor: edit.object().map(AnchorSpec::of),
+                at: edit.at(),
+                points: edit.path().to_vec(),
+                radius: edit.radius().expect("a drawing carries a radius"),
+            },
         }
     }
 
     pub(super) fn edit(self) -> Result<grana_scene::FilamentEdit, grana_i18n::Fault> {
         let restored = |kind, frame, anchor: AnchorSpec, at, target, radius| {
-            grana_scene::FilamentEdit::restored(frame, kind, anchor.anchor(), at, target, radius)
+            grana_scene::FilamentEdit::restored(
+                frame,
+                kind,
+                Some(anchor.anchor()),
+                Some(at),
+                target,
+                radius,
+                Vec::new(),
+            )
         };
         match self {
             Self::TrimRoot { frame, anchor, at } => restored(
@@ -3313,6 +3354,21 @@ impl FilamentEditSpec {
                 at,
                 None,
                 None,
+            ),
+            Self::Draw {
+                frame,
+                anchor,
+                at,
+                points,
+                radius,
+            } => grana_scene::FilamentEdit::restored(
+                frame,
+                grana_scene::FilamentEditKind::Draw,
+                anchor.map(AnchorSpec::anchor),
+                at,
+                None,
+                Some(radius),
+                points,
             ),
         }
     }
@@ -5200,6 +5256,7 @@ impl SourceSpec {
             Self::Filaments { .. } => Some(ObjectKind::Filaments),
             Self::Cells { .. } => Some(ObjectKind::Cells),
             Self::Spines { .. } => Some(ObjectKind::Spines),
+            Self::Empty { object, .. } => ObjectKind::from_key(object),
             Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5219,7 +5276,8 @@ impl SourceSpec {
             | Self::Filaments { channel, .. }
             | Self::Cells { channel, .. }
             | Self::Segments { channel, .. }
-            | Self::Localizations { channel, .. } => Some(channel),
+            | Self::Localizations { channel, .. }
+            | Self::Empty { channel, .. } => Some(channel),
             Self::Labels { .. }
             | Self::External { .. }
             | Self::Spines { .. }
@@ -5241,6 +5299,7 @@ impl SourceSpec {
             Self::Spots { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::Empty { .. }
             | Self::Surfaces { .. }
             | Self::Filaments { .. }
             | Self::Cells { .. }
@@ -5268,6 +5327,7 @@ impl SourceSpec {
             | Self::Segments { .. }
             | Self::Labels { .. }
             | Self::Spines { .. }
+            | Self::Empty { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5343,6 +5403,7 @@ impl SourceSpec {
             | Self::Segments { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::Empty { .. }
             | Self::Spines { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
@@ -5476,6 +5537,7 @@ impl SourceSpec {
             Self::Labels { .. }
             | Self::External { .. }
             | Self::Spines { .. }
+            | Self::Empty { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5649,6 +5711,7 @@ impl SourceSpec {
             Self::Labels { .. }
             | Self::External { .. }
             | Self::Spines { .. }
+            | Self::Empty { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5673,6 +5736,7 @@ impl SourceSpec {
             | Self::External { .. }
             | Self::Localizations { .. }
             | Self::Spines { .. }
+            | Self::Empty { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5696,6 +5760,7 @@ impl SourceSpec {
             | Self::External { .. }
             | Self::Localizations { .. }
             | Self::Spines { .. }
+            | Self::Empty { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5913,6 +5978,12 @@ impl SourceSpec {
             }
             Self::External { file } => {
                 validate(file, &format!("the object file of {set}"))?;
+            }
+            Self::Empty { object, channel } => {
+                validate(channel, &format!("the channel of {set}"))?;
+                if ObjectKind::from_key(object).is_none() {
+                    return invalid(format!("names the unknown object kind {object}"));
+                }
             }
             Self::Localizations {
                 channel,
@@ -6174,6 +6245,7 @@ impl Protocol {
             | SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
             | SourceSpec::Localizations { .. }
+            | SourceSpec::Empty { .. }
             | SourceSpec::Spines { .. } => source.kind(),
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
@@ -6206,7 +6278,8 @@ impl Protocol {
             | SourceSpec::Surfaces { .. }
             | SourceSpec::Filaments { .. }
             | SourceSpec::Cells { .. }
-            | SourceSpec::Segments { .. } => source.channel(),
+            | SourceSpec::Segments { .. }
+            | SourceSpec::Empty { .. } => source.channel(),
             SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
             | SourceSpec::Localizations { .. } => None,

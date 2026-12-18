@@ -513,17 +513,63 @@ fn filament_bar<'a>(
         grana_i18n::object::edit_filaments(language),
         Some(set.name()),
     );
-    let done = crate::view::button_with(
-        ctx,
-        grana_i18n::common::done(language),
-        Role::Filled,
-        Length::Fill,
-    )
-    .named("filament.done")
-    .press(Message::DisarmFilament);
-    let rows = vec![title, tools, done];
-    let width: f32 = 320.0;
-    let height = 128.0;
+    let mut rows = vec![title, tools];
+    let mut height = 128.0;
+    if editor.tool.drawing() {
+        let radius = crate::view::slider_event(
+            ctx,
+            "filament.radius",
+            Some(grana_i18n::object::filament_radius(language)),
+            editor.radius,
+            0.05..=20.0,
+            &grana_figure::value(
+                editor.radius,
+                grana_measure::Unit::length(state.scene.space()),
+                2,
+            ),
+            Message::SetFilamentRadius,
+        );
+        rows.push(radius);
+        height += 40.0;
+    }
+    let drafting =
+        !state.workspace.filament_draft.is_empty() || state.workspace.filament_attach.is_some();
+    if drafting {
+        let valid = match state.workspace.filament_attach {
+            Some(_) => !state.workspace.filament_draft.is_empty(),
+            None => state.workspace.filament_draft.len() >= 2,
+        };
+        let cancel = crate::view::button_with(
+            ctx,
+            grana_i18n::common::cancel(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+        )
+        .named("filament.draft.cancel")
+        .press(Message::CancelFilamentDraft);
+        let finish = crate::view::button_with(
+            ctx,
+            grana_i18n::common::done(language),
+            Role::Filled,
+            Length::Fill,
+        )
+        .named("filament.draft.done")
+        .enabled(valid)
+        .press(Message::FinishFilamentDraft);
+        rows.push(ctx.button_group([cancel, finish]));
+        height += 44.0;
+    } else {
+        let done = crate::view::button_with(
+            ctx,
+            grana_i18n::common::done(language),
+            Role::Filled,
+            Length::Fill,
+        )
+        .named("filament.done")
+        .press(Message::DisarmFilament);
+        rows.push(done);
+    }
+    let width: f32 = 360.0;
     let safe = layout.safe.shrink(STAGE_INSET);
     let rect = Rect::from_min_size(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
@@ -1340,6 +1386,7 @@ fn filament_stamp(state: &View<'_>) -> u64 {
             .pending
             .map(|(at, radius)| (at.map(f32::to_bits), radius.to_bits()))
             .hash(&mut hasher);
+        editor.radius.to_bits().hash(&mut hasher);
         if let Some(hover) = editor.hover {
             hover.object.hash(&mut hasher);
             hover.branch.hash(&mut hasher);
@@ -1355,6 +1402,12 @@ fn filament_stamp(state: &View<'_>) -> u64 {
         set.raw().hash(&mut hasher);
         object.hash(&mut hasher);
         branch.hash(&mut hasher);
+    }
+    for point in &state.workspace.filament_draft {
+        point.map(f32::to_bits).hash(&mut hasher);
+    }
+    if let Some((_, at)) = state.workspace.filament_attach {
+        at.map(f32::to_bits).hash(&mut hasher);
     }
     if let Some(spine) = state.workspace.spine {
         spine.set.raw().hash(&mut hasher);
@@ -1425,43 +1478,53 @@ fn overlay_view<'a>(
                 state.workspace.overlay.labels()
             };
             let annotations = overlay::annotations(state.scene, state.scene.time());
-            let filament_handle = state.workspace.filament.and_then(|editor| {
+            let editor = state.workspace.filament;
+            let filament_branches = editor.and_then(|editor| {
                 let set = state.scene.objects.get(editor.set)?;
                 let frame = set.frame_handle(state.scene.time())?;
-                Some((editor, frame))
-            });
-            let filament_branches = filament_handle.as_ref().and_then(|(editor, frame)| {
                 let frame = frame.resident_frame()?;
                 let grana_scene::ObjectFrame::Filaments(filaments) = frame else {
                     return None;
                 };
-                let index = active_filament_index(state, *editor, filaments)?;
+                let index = active_filament_index(state, editor, filaments)?;
                 let object_id = filaments.id(index)?;
                 let branches = filaments.skeletons().get(index)?.branches()?;
-                Some((*editor, object_id, index, branches))
+                Some((object_id, index, branches))
             });
-            let filament =
-                filament_branches
-                    .as_ref()
-                    .map(|(editor, object_id, index, branches)| {
+            let empty_branches: [grana_object::SkeletonBranch; 0] = [];
+            let filament = editor.map(|editor| {
+                let (selected, hover, marker) = match filament_branches.as_ref() {
+                    Some((object_id, index, _)) => {
                         let selected = state
                             .workspace
                             .filament_branch
                             .filter(|(set, object, _)| *set == editor.set && *object == *object_id)
                             .map(|(_, _, branch)| branch);
                         let hover = editor.hover.filter(|hover| hover.object == Some(*index));
-                        grana_figure::FilamentOverlay {
-                            branches: branches.branches(),
+                        (
                             selected,
-                            hover: hover.and_then(|hover| hover.branch),
-                            marker: hover.and_then(|hover| hover.point),
-                            preview: editor
-                                .pending
-                                .map(|(base, _)| base)
-                                .zip(editor.hover.and_then(|hover| hover.target)),
-                        }
-                    });
-            let empty_branches: [grana_object::SkeletonBranch; 0] = [];
+                            hover.and_then(|hover| hover.branch),
+                            hover.and_then(|hover| hover.point),
+                        )
+                    }
+                    None => (None, None, None),
+                };
+                grana_figure::FilamentOverlay {
+                    branches: filament_branches
+                        .as_ref()
+                        .map_or(&empty_branches[..], |(_, _, branches)| branches.branches()),
+                    selected,
+                    hover,
+                    marker,
+                    preview: editor
+                        .pending
+                        .map(|(base, _)| base)
+                        .zip(editor.hover.and_then(|hover| hover.target)),
+                    draft: &state.workspace.filament_draft,
+                    anchor: state.workspace.filament_attach.map(|(_, at)| at),
+                    target: editor.hover.and_then(|hover| hover.target),
+                }
+            });
             let spine = if filament.is_some() {
                 None
             } else {
@@ -1473,6 +1536,9 @@ fn overlay_view<'a>(
                         hover: None,
                         marker: Some(base),
                         preview: editor.target.map(|target| (base, target)),
+                        draft: &[],
+                        anchor: None,
+                        target: None,
                     })
                 })
             };

@@ -33,6 +33,15 @@ pub enum Notice {
     },
     PixelClassifierExported(String),
     PixelClassifierImported(String),
+    PluginInstalled {
+        name: String,
+        version: u32,
+    },
+    PluginRemoved(String),
+    ImportedTable {
+        columns: usize,
+        objects: usize,
+    },
     BatchFolderHoldsNoNewDataset,
     BatchReaderStopped,
     BatchWorkerStopped,
@@ -476,6 +485,18 @@ impl Notice {
             Self::PixelClassifierImported(path) => match english {
                 true => format!("imported the pixel classifier preset from {path}"),
                 false => format!("已从 {path} 导入像素分类器预设"),
+            },
+            Self::PluginInstalled { name, version } => match english {
+                true => format!("installed the plugin {name} version {version}"),
+                false => format!("已安装插件 {name} 版本 {version}"),
+            },
+            Self::PluginRemoved(name) => match english {
+                true => format!("removed the plugin {name}"),
+                false => format!("已移除插件 {name}"),
+            },
+            Self::ImportedTable { columns, objects } => match english {
+                true => format!("imported {columns} external columns for {objects} objects"),
+                false => format!("已为 {objects} 个对象导入 {columns} 个外部列"),
             },
             Self::ImarisUnread(names) => {
                 let list = names

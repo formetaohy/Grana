@@ -254,6 +254,20 @@ impl Scene {
             .collect()
     }
 
+    pub fn uses_plugin(&self, name: &str) -> bool {
+        self.derived.iter().any(|entry| {
+            entry
+                .spec()
+                .operation()
+                .plugin()
+                .is_some_and(|plugin| plugin.pinned().name() == name)
+        }) || self.objects.iter().any(|set| {
+            set.provenance()
+                .transformed()
+                .is_some_and(|(_, pinned, _)| pinned.name() == name)
+        })
+    }
+
     pub fn derived_shared(&self) -> Vec<Arc<DerivedSpec>> {
         self.derived.iter().map(Derived::shared).collect()
     }

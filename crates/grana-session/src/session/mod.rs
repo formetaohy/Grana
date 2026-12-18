@@ -23,6 +23,7 @@ mod open;
 mod package;
 mod pixel;
 mod plate;
+mod plugin;
 mod preview;
 mod provenance;
 mod recover;

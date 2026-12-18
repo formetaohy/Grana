@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -6,15 +7,42 @@ use grana_plugin_api::{
     Capabilities, Capability, Digest, Failure, Manifest, ManifestError, Parameter, Parameters,
     Pinned, Runtime,
 };
+use grana_sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use thiserror::Error;
 
 use crate::host::{HostError, Plugin};
 
 const DIRECTORY: &str = "plugins";
 
+#[derive(Clone)]
+enum Location {
+    Directory(PathBuf),
+    Files { manifest: PathBuf, module: PathBuf },
+}
+
+#[derive(Clone)]
+struct Installed {
+    plugin: Arc<Plugin>,
+    location: Location,
+}
+
 #[derive(Default)]
+struct State {
+    plugins: BTreeMap<String, Installed>,
+    failures: Vec<String>,
+    root: Option<PathBuf>,
+}
+
 pub struct Registry {
-    plugins: BTreeMap<String, Arc<Plugin>>,
-    failure: Option<String>,
+    state: RwLock<State>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            state: RwLock::new(State::default()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +55,17 @@ pub struct Entry {
 }
 
 impl Entry {
+    fn of(plugin: &Plugin) -> Self {
+        let manifest = plugin.manifest();
+        Self {
+            name: manifest.name.clone(),
+            version: manifest.version,
+            digest: plugin.digest(),
+            capabilities: manifest.capabilities,
+            parameters: manifest.parameters.clone(),
+        }
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -56,130 +95,478 @@ impl Entry {
     }
 }
 
+#[derive(Debug, Error)]
+pub enum PluginError {
+    #[error(transparent)]
+    Manifest(#[from] ManifestError),
+    #[error(transparent)]
+    Host(#[from] HostError),
+    #[error("the plugin package at {package} {detail}")]
+    Package { package: String, detail: String },
+    #[error("the plugin {name} is not installed")]
+    Missing { name: String },
+    #[error("the plugin package needs a data folder")]
+    NoData,
+    #[error("the plugin {name} could not be reloaded after the change")]
+    Rejected { name: String },
+    #[error("failed to {action} {path}: {detail}")]
+    Io {
+        action: &'static str,
+        path: String,
+        detail: String,
+    },
+}
+
+impl PluginError {
+    fn io(action: &'static str, path: &Path, error: std::io::Error) -> Self {
+        Self::Io {
+            action,
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        }
+    }
+
+    fn package(source: &Path, detail: impl Into<String>) -> Self {
+        Self::Package {
+            package: source.display().to_string(),
+            detail: detail.into(),
+        }
+    }
+}
+
+fn is_manifest(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().ends_with(Manifest::EXTENSION))
+}
+
+fn manifest_files(directory: &Path) -> Result<Vec<PathBuf>, PluginError> {
+    let entries =
+        fs::read_dir(directory).map_err(|error| PluginError::io("read", directory, error))?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| PluginError::io("read", directory, error))?;
+        let path = entry.path();
+        if path.is_file() && is_manifest(&path) {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn resolve_source(source: &Path) -> Result<PathBuf, PluginError> {
+    if source.is_file() {
+        if is_manifest(source) {
+            return Ok(source.to_path_buf());
+        }
+        return Err(PluginError::package(
+            source,
+            "is not a .plugin.toml manifest",
+        ));
+    }
+    if source.is_dir() {
+        let paths = manifest_files(source)?;
+        return match paths.as_slice() {
+            [only] => Ok(only.clone()),
+            _ => Err(PluginError::package(
+                source,
+                format!("holds {} plugin manifests instead of one", paths.len()),
+            )),
+        };
+    }
+    Err(PluginError::package(
+        source,
+        "is not a plugin folder or manifest",
+    ))
+}
+
+fn hidden(root: &Path, kind: &str, label: &str) -> PathBuf {
+    let pid = std::process::id();
+    let mut index = 0u32;
+    loop {
+        let path = root.join(format!(".{kind}-{label}-{pid}-{index}"));
+        if !path.exists() {
+            return path;
+        }
+        index += 1;
+    }
+}
+
+fn remove_path(path: &Path) -> Result<(), PluginError> {
+    if !path.exists() {
+        return Ok(());
+    }
+    if path.is_dir() {
+        fs::remove_dir_all(path).map_err(|error| PluginError::io("remove", path, error))
+    } else {
+        fs::remove_file(path).map_err(|error| PluginError::io("remove", path, error))
+    }
+}
+
+fn restore(backups: &[(PathBuf, PathBuf)]) {
+    for (original, backup) in backups.iter().rev() {
+        let _ = fs::rename(backup, original);
+    }
+}
+
+fn load_one(
+    path: &Path,
+    directory: Option<PathBuf>,
+    plugins: &mut BTreeMap<String, Installed>,
+    failures: &mut Vec<String>,
+) {
+    let loaded = (|| -> Result<(Manifest, Plugin), PluginError> {
+        let manifest = Manifest::read(path)?;
+        let bytes = manifest.load(path)?;
+        let plugin = Plugin::new(manifest.clone(), bytes);
+        plugin.validate()?;
+        Ok((manifest, plugin))
+    })();
+    let (manifest, plugin) = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            failures.push(format!("{}: {error}", path.display()));
+            return;
+        }
+    };
+    let name = manifest.name.clone();
+    if plugins.contains_key(&name) {
+        failures.push(format!(
+            "{}: the plugin {name} is declared twice",
+            path.display()
+        ));
+        return;
+    }
+    let location = match directory {
+        Some(directory) => Location::Directory(directory),
+        None => Location::Files {
+            manifest: path.to_path_buf(),
+            module: manifest.module_path(path),
+        },
+    };
+    plugins.insert(
+        name,
+        Installed {
+            plugin: Arc::new(plugin),
+            location,
+        },
+    );
+}
+
+fn scan(root: &Path) -> Result<State, ManifestError> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(State {
+                root: Some(root.to_path_buf()),
+                ..State::default()
+            });
+        }
+        Err(error) => {
+            return Err(ManifestError::Read {
+                path: root.display().to_string(),
+                detail: error.to_string(),
+            });
+        }
+    };
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| ManifestError::Read {
+            path: root.display().to_string(),
+            detail: error.to_string(),
+        })?;
+        paths.push(entry.path());
+    }
+    paths.sort();
+    let mut plugins = BTreeMap::new();
+    let mut failures = Vec::new();
+    for path in paths {
+        let Some(name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            match manifest_files(&path) {
+                Ok(found) if found.len() == 1 => {
+                    load_one(&found[0], Some(path), &mut plugins, &mut failures);
+                }
+                Ok(found) => failures.push(format!(
+                    "{}: the folder holds {} plugin manifests instead of one",
+                    path.display(),
+                    found.len()
+                )),
+                Err(error) => failures.push(format!("{}: {error}", path.display())),
+            }
+        } else if is_manifest(&path) {
+            load_one(&path, None, &mut plugins, &mut failures);
+        }
+    }
+    Ok(State {
+        plugins,
+        failures,
+        root: Some(root.to_path_buf()),
+    })
+}
+
+fn detach(
+    root: &Path,
+    location: &Location,
+    backups: &mut Vec<(PathBuf, PathBuf)>,
+) -> Result<(), PluginError> {
+    match location {
+        Location::Directory(directory) => {
+            if !directory.exists() {
+                return Ok(());
+            }
+            let label = directory
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "plugin".to_string());
+            let backup = hidden(root, "backup", &label);
+            fs::rename(directory, &backup)
+                .map_err(|error| PluginError::io("move", directory, error))?;
+            backups.push((directory.clone(), backup));
+            Ok(())
+        }
+        Location::Files { manifest, module } => {
+            for path in [manifest, module] {
+                if !path.exists() {
+                    continue;
+                }
+                let label = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "plugin".to_string());
+                let backup = hidden(root, "backup", &label);
+                if let Err(error) = fs::rename(path, &backup) {
+                    restore(backups);
+                    backups.clear();
+                    return Err(PluginError::io("move", path, error));
+                }
+                backups.push((path.clone(), backup));
+            }
+            Ok(())
+        }
+    }
+}
+
 impl Registry {
     pub fn load_dir(directory: &Path) -> Result<Self, ManifestError> {
-        let mut plugins = BTreeMap::new();
-        let entries = match std::fs::read_dir(directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
-            Err(error) => {
-                return Err(ManifestError::Read {
-                    path: directory.display().to_string(),
-                    detail: error.to_string(),
-                });
-            }
-        };
-        let mut paths = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|error| ManifestError::Read {
-                path: directory.display().to_string(),
-                detail: error.to_string(),
-            })?;
-            let path = entry.path();
-            if path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().ends_with(Manifest::EXTENSION))
-            {
-                paths.push(path);
-            }
-        }
-        paths.sort();
-        for path in paths {
-            let parsed = Manifest::read(&path)?;
-            let bytes = parsed.load(&path)?;
-            let name = parsed.name.clone();
-            if plugins.contains_key(&name) {
-                return Err(ManifestError::Invalid {
-                    path: path.display().to_string(),
-                    detail: format!("the plugin {name} is declared twice"),
-                });
-            }
-            plugins.insert(name, Arc::new(Plugin::new(parsed, bytes)));
-        }
         Ok(Self {
-            plugins,
-            failure: None,
+            state: RwLock::new(scan(directory)?),
         })
     }
 
-    pub fn register(&mut self, manifest: Manifest, bytes: Vec<u8>) {
-        self.plugins.insert(
-            manifest.name.clone(),
-            Arc::new(Plugin::new(manifest, bytes)),
-        );
+    fn read(&self) -> RwLockReadGuard<'_, State> {
+        self.state.read_or_reset(|_| {})
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, State> {
+        self.state.write_or_reset(|_| {})
+    }
+
+    pub fn inspect(source: &Path) -> Result<Manifest, PluginError> {
+        let path = resolve_source(source)?;
+        Ok(Manifest::read(&path)?)
+    }
+
+    pub fn install(&self, source: &Path) -> Result<Entry, PluginError> {
+        let path = resolve_source(source)?;
+        let manifest = Manifest::read(&path)?;
+        let bytes = manifest.load(&path)?;
+        let plugin = Plugin::new(manifest.clone(), bytes);
+        plugin.validate()?;
+        drop(plugin);
+        let root = self.read().root.clone().ok_or(PluginError::NoData)?;
+        fs::create_dir_all(&root).map_err(|error| PluginError::io("create", &root, error))?;
+        let stage = hidden(&root, "install", &manifest.name);
+        fs::create_dir(&stage).map_err(|error| PluginError::io("create", &stage, error))?;
+        let outcome = (|| -> Result<Entry, PluginError> {
+            let manifest_copy = stage.join(format!("{}.plugin.toml", manifest.name));
+            let module_copy = stage.join(&manifest.wasm);
+            fs::copy(&path, &manifest_copy)
+                .map_err(|error| PluginError::io("copy", &path, error))?;
+            let module_source = manifest.module_path(&path);
+            fs::copy(&module_source, &module_copy)
+                .map_err(|error| PluginError::io("copy", &module_source, error))?;
+            let staged_manifest = Manifest::read(&manifest_copy)?;
+            let staged_bytes = staged_manifest.load(&manifest_copy)?;
+            Plugin::new(staged_manifest, staged_bytes).validate()?;
+            let destination = root.join(&manifest.name);
+            let mut backups = Vec::new();
+            let existing = self
+                .read()
+                .plugins
+                .get(&manifest.name)
+                .map(|held| held.location.clone());
+            if let Some(location) = existing
+                && let Err(error) = detach(&root, &location, &mut backups)
+            {
+                return Err(error);
+            }
+            if destination.exists() {
+                let backup = hidden(&root, "backup", &manifest.name);
+                if let Err(error) = fs::rename(&destination, &backup) {
+                    restore(&backups);
+                    return Err(PluginError::io("move", &destination, error));
+                }
+                backups.push((destination.clone(), backup));
+            }
+            if let Err(error) = fs::rename(&stage, &destination) {
+                restore(&backups);
+                return Err(PluginError::io("place", &destination, error));
+            }
+            let next = match scan(&root) {
+                Ok(next) if next.plugins.contains_key(&manifest.name) => next,
+                Ok(_) => {
+                    let _ = fs::remove_dir_all(&destination);
+                    restore(&backups);
+                    return Err(PluginError::Rejected {
+                        name: manifest.name.clone(),
+                    });
+                }
+                Err(error) => {
+                    let _ = fs::remove_dir_all(&destination);
+                    restore(&backups);
+                    return Err(PluginError::Manifest(error));
+                }
+            };
+            let entry = next
+                .plugins
+                .get(&manifest.name)
+                .map(|held| Entry::of(&held.plugin))
+                .expect("a scanned installed plugin carries an entry");
+            *self.write() = next;
+            for (_, backup) in backups {
+                let _ = remove_path(&backup);
+            }
+            Ok(entry)
+        })();
+        if outcome.is_err() {
+            let _ = remove_path(&stage);
+        }
+        outcome
+    }
+
+    pub fn remove(&self, name: &str) -> Result<(), PluginError> {
+        let (root, location) = {
+            let state = self.read();
+            let root = state.root.clone().ok_or(PluginError::NoData)?;
+            let location = state
+                .plugins
+                .get(name)
+                .map(|held| held.location.clone())
+                .ok_or_else(|| PluginError::Missing {
+                    name: name.to_string(),
+                })?;
+            (root, location)
+        };
+        let mut backups = Vec::new();
+        detach(&root, &location, &mut backups)?;
+        let next = match scan(&root) {
+            Ok(next) if !next.plugins.contains_key(name) => next,
+            Ok(_) => {
+                restore(&backups);
+                return Err(PluginError::Rejected {
+                    name: name.to_string(),
+                });
+            }
+            Err(error) => {
+                restore(&backups);
+                return Err(PluginError::Manifest(error));
+            }
+        };
+        *self.write() = next;
+        for (_, backup) in backups {
+            let _ = remove_path(&backup);
+        }
+        Ok(())
+    }
+
+    pub fn reload(&self) -> Result<(), ManifestError> {
+        let Some(root) = self.read().root.clone() else {
+            return Ok(());
+        };
+        let next = scan(&root)?;
+        *self.write() = next;
+        Ok(())
     }
 
     pub fn get(&self, pinned: &Pinned) -> Result<Arc<Plugin>, HostError> {
-        let plugin = self
-            .plugins
-            .get(pinned.name())
-            .ok_or_else(|| HostError::Load {
-                name: pinned.name().to_string(),
-                detail: "no plugin carries this name".to_string(),
-            })?;
+        let plugin = {
+            let state = self.read();
+            let held = state
+                .plugins
+                .get(pinned.name())
+                .ok_or_else(|| HostError::Load {
+                    name: pinned.name().to_string(),
+                    detail: "no plugin carries this name".to_string(),
+                })?;
+            Arc::clone(&held.plugin)
+        };
         plugin.pinned(pinned.digest())?;
-        Ok(Arc::clone(plugin))
+        Ok(plugin)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.plugins.is_empty()
+        self.read().plugins.is_empty()
     }
 
-    pub fn names(&self) -> Vec<&str> {
-        self.plugins.keys().map(String::as_str).collect()
+    pub fn names(&self) -> Vec<String> {
+        self.read().plugins.keys().cloned().collect()
     }
 
     pub fn entries(&self) -> Vec<Entry> {
-        self.plugins
+        self.read()
+            .plugins
             .values()
-            .map(|plugin| {
-                let manifest = plugin.manifest();
-                Entry {
-                    name: manifest.name.clone(),
-                    version: manifest.version,
-                    digest: plugin.digest(),
-                    capabilities: manifest.capabilities,
-                    parameters: manifest.parameters.clone(),
-                }
-            })
+            .map(|held| Entry::of(&held.plugin))
             .collect()
     }
 
     pub fn digest(&self, name: &str) -> Option<Digest> {
-        self.plugins.get(name).map(|plugin| plugin.digest())
+        self.read()
+            .plugins
+            .get(name)
+            .map(|held| held.plugin.digest())
     }
 
-    pub fn failure(&self) -> Option<&str> {
-        self.failure.as_deref()
+    pub fn failures(&self) -> Vec<String> {
+        self.read().failures.clone()
     }
 
-    fn stopped(detail: String) -> Self {
-        Self {
-            plugins: BTreeMap::new(),
-            failure: Some(detail),
-        }
+    pub fn root(&self) -> Option<PathBuf> {
+        self.read().root.clone()
     }
 
     pub fn installed() -> &'static Arc<Registry> {
         static REGISTRY: OnceLock<Arc<Registry>> = OnceLock::new();
         REGISTRY.get_or_init(|| {
-            let directory: Option<PathBuf> = grana_dir::data().map(|data| data.join(DIRECTORY));
-            let Some(directory) = directory else {
-                return Arc::new(Registry::default());
+            let root = grana_dir::data().map(|data| data.join(DIRECTORY));
+            let state = match root.as_deref().map(scan) {
+                Some(Ok(state)) => state,
+                Some(Err(error)) => State {
+                    plugins: BTreeMap::new(),
+                    failures: vec![error.to_string()],
+                    root,
+                },
+                None => State::default(),
             };
-            match Registry::load_dir(&directory) {
-                Ok(registry) => Arc::new(registry),
-                Err(error) => {
-                    grana_log::error!(target: "grana::plugin", %error, "the plugin registry stopped");
-                    Arc::new(Registry::stopped(error.to_string()))
-                }
+            for failure in &state.failures {
+                grana_log::warn!(target: "grana::plugin", "{}", failure);
             }
+            Arc::new(Registry {
+                state: RwLock::new(state),
+            })
         })
     }
 
-    pub fn install() {
+    pub fn install_runtime() {
         let registry = Arc::clone(Self::installed());
         if grana_plugin_api::install(registry).is_err() {
             grana_log::error!(
@@ -233,5 +620,69 @@ impl Runtime for Registry {
         self.get(plugin)
             .and_then(|plugin| plugin.resolve(capability, params))
             .map_err(HostError::failure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_plugin_api::Runtime;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn package(base: &Path, manifest: &Manifest, bytes: &[u8]) -> PathBuf {
+        let directory = base.join(format!("source-{}", manifest.name));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!("{}.plugin.toml", manifest.name)),
+            toml::to_string(manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(directory.join(&manifest.wasm), bytes).unwrap();
+        directory
+    }
+
+    #[test]
+    fn plugin_lifecycle_isolates_failures_and_rolls_back() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("grana-plugin-{}-{nanos}", std::process::id()));
+        let root = base.join("plugins");
+        let registry = Registry::load_dir(&root).unwrap();
+        let manifest = grana_plugin_reference::reference_manifest();
+        let source = package(&base, &manifest, grana_plugin_reference::reference_wasm());
+        let entry = registry.install(&source).unwrap();
+        assert_eq!(entry.name(), "reference");
+        let pinned = entry.pinned();
+        assert_eq!(
+            registry.channel(&pinned, &[1.0, 2.0], &[2.0, 1.0]).unwrap(),
+            vec![3.0, 5.0]
+        );
+        let broken = root.join("broken");
+        fs::create_dir_all(&broken).unwrap();
+        let mut bad = manifest.clone();
+        bad.name = "broken".to_string();
+        bad.wasm = "broken.wasm".to_string();
+        fs::write(
+            broken.join("broken.plugin.toml"),
+            toml::to_string(&bad).unwrap(),
+        )
+        .unwrap();
+        fs::write(broken.join("broken.wasm"), b"not wasm").unwrap();
+        registry.reload().unwrap();
+        assert_eq!(registry.entries().len(), 1);
+        assert_eq!(registry.failures().len(), 1);
+        let mut update = manifest.clone();
+        update.version = 2;
+        let failed = package(&base.join("bad"), &update, b"not wasm");
+        assert!(registry.install(&failed).is_err());
+        assert_eq!(registry.entries()[0].version(), 1);
+        assert_eq!(registry.entries()[0].digest(), entry.digest());
+        registry.remove("reference").unwrap();
+        assert!(registry.entries().is_empty());
+        assert!(registry.channel(&pinned, &[1.0], &[]).is_err());
+        fs::remove_dir_all(&base).unwrap();
     }
 }

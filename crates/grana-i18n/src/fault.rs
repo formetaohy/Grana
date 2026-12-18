@@ -667,6 +667,18 @@ pub enum Fault {
     FormulaMissing {
         key: String,
     },
+    TableObjectColumn,
+    TableRows,
+    TableColumns,
+    TableObjectTwice {
+        object: u32,
+    },
+    TableObjectId {
+        row: usize,
+    },
+    PluginInUse {
+        name: String,
+    },
     RescaleClassifier,
     PointSamplerChannels {
         measured: usize,
@@ -2477,6 +2489,30 @@ impl Fault {
             Self::FormulaMissing { key } => match english {
                 true => format!("the formula reads the missing column {key}"),
                 false => format!("公式读取了缺失的列 {key}"),
+            },
+            Self::TableObjectColumn => match english {
+                true => "the table needs an object column named object".to_string(),
+                false => "表格需要名为 object 的对象列".to_string(),
+            },
+            Self::TableRows => match english {
+                true => "the table holds no rows for this object set".to_string(),
+                false => "表格没有该对象集的行".to_string(),
+            },
+            Self::TableColumns => match english {
+                true => "the table holds no columns beside the object column".to_string(),
+                false => "表格除对象列外没有其他列".to_string(),
+            },
+            Self::TableObjectTwice { object } => match english {
+                true => format!("the table names the object {object} twice"),
+                false => format!("表格重复列出对象 {object}"),
+            },
+            Self::TableObjectId { row } => match english {
+                true => format!("row {row} does not name a positive object id"),
+                false => format!("第 {row} 行不是正的对象编号"),
+            },
+            Self::PluginInUse { name } => match english {
+                true => format!("the current analysis uses the plugin {name}"),
+                false => format!("当前分析正在使用插件 {name}"),
             },
             Self::PointSamplerChannels { measured, channels } => match english {
                 true => format!(

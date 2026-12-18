@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -113,6 +113,14 @@ pub struct Capabilities {
     pub measure: bool,
 }
 
+fn plain(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
 #[derive(Debug, Error)]
 pub enum ManifestError {
     #[error("the plugin manifest at {path} is not valid toml: {detail}")]
@@ -153,7 +161,7 @@ impl Manifest {
         if self.name.trim().is_empty() {
             return Err(invalid("a plugin manifest names its plugin".to_string()));
         }
-        if self.name != self.name.trim() || self.name.contains(['/', '\\']) {
+        if self.name != self.name.trim() || !plain(&self.name) {
             return Err(invalid(format!(
                 "the plugin name {} is not a plain name",
                 self.name
@@ -165,7 +173,7 @@ impl Manifest {
                 self.name
             )));
         }
-        if Path::new(&self.wasm).components().count() != 1 {
+        if !plain(&self.wasm) {
             return Err(invalid(format!(
                 "the module of {} is a plain file name beside its manifest",
                 self.name

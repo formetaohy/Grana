@@ -21,6 +21,8 @@ labels! {
     open_protocol => "Open an analysis protocol" / "打开分析协议";
     save_protocol => "Save the analysis protocol" / "保存分析协议";
     open_pixel_preset => "Open a pixel classifier preset" / "打开像素分类器预设";
+    install_plugin => "Choose a plugin folder" / "选择插件文件夹";
+    open_table => "Open a measurement table" / "打开测量表格";
     save_pixel_preset => "Save the pixel classifier preset" / "保存像素分类器预设";
     export_dataset => "Export the dataset as an OME-Zarr or OME-TIFF archive" / "将数据集导出为 OME-Zarr 或 OME-TIFF 归档";
     export_every_mesh => "Export every object mesh" / "导出全部对象网格";
@@ -36,6 +38,7 @@ labels! {
     filter_pixel_preset => "Pixel classifier preset" / "像素分类器预设";
     filter_localizations => "Localization table" / "定位表";
     filter_picasso => "Picasso HDF5" / "Picasso HDF5";
+    filter_table => "Measurement table" / "测量表格";
 }
 
 messages! {

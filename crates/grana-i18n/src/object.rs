@@ -19,6 +19,7 @@ labels! {
     spines_noun => "spines" / "棘突";
     segments => "Segments" / "分割";
     import_labels => "Import Labels" / "导入标签";
+    import_table => "Import Table" / "导入表格";
     import_tracks => "Import Tracks" / "导入轨迹";
     import_localizations => "Import Localizations" / "导入定位表";
     import_geff => "GEFF Graph" / "GEFF 图谱";
@@ -105,6 +106,9 @@ labels! {
     sigma_ceiling => "4 voxels" / "4 体素";
     step_limit => "32 voxels of the narrowest axis" / "最窄轴 32 体素";
     edit_filaments => "Edit Filaments" / "编辑丝状结构";
+    draw_filaments => "Draw Filaments" / "绘制丝状结构";
+    filament_draw => "Draw" / "绘制";
+    filament_radius => "Radius" / "半径";
     edit_spots => "Edit Spots" / "编辑斑点";
     spot_tool_add => "Add" / "添加";
     spot_tool_move => "Move" / "移动";

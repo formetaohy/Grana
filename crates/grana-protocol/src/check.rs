@@ -776,7 +776,8 @@ impl Protocol {
             SourceSpec::Spots { .. }
             | SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
-            | SourceSpec::Localizations { .. } => Ok(()),
+            | SourceSpec::Localizations { .. }
+            | SourceSpec::Empty { .. } => Ok(()),
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }

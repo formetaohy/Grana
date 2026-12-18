@@ -270,6 +270,27 @@ impl ObjectKind {
         }
     }
 
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Spots => "spots",
+            Self::Surfaces => "surfaces",
+            Self::Filaments => "filaments",
+            Self::Cells => "cells",
+            Self::Spines => "spines",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "spots" => Some(Self::Spots),
+            "surfaces" => Some(Self::Surfaces),
+            "filaments" => Some(Self::Filaments),
+            "cells" => Some(Self::Cells),
+            "spines" => Some(Self::Spines),
+            _ => None,
+        }
+    }
+
     pub fn noun(self) -> &'static str {
         match self {
             Self::Spots => "spot",

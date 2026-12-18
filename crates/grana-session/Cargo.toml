@@ -30,6 +30,7 @@ grana-object = { workspace = true }
 grana-optics = { workspace = true }
 grana-archive = { workspace = true }
 grana-pipeline = { workspace = true }
+grana-plugin-host = { workspace = true }
 grana-preview = { workspace = true }
 grana-profile = { workspace = true }
 grana-project = { workspace = true }
@@ -48,7 +49,6 @@ toml = { workspace = true }
 [dev-dependencies]
 arrow-array = { workspace = true }
 arrow-schema = { workspace = true }
-grana-plugin-host = { workspace = true }
 grana-plugin-reference = { workspace = true }
 parquet = { workspace = true }
 serde_json = { workspace = true }

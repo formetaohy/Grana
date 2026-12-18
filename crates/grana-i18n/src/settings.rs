@@ -3,8 +3,14 @@ use crate::labels;
 labels! {
     title => "Settings" / "设置";
     general => "General" / "通用";
+    plugins => "Plugins" / "插件";
     updates => "Updates" / "更新";
     about => "About" / "关于";
+    installed_plugins => "Installed plugins" / "已安装插件";
+    no_plugins => "No plugins are installed" / "尚未安装插件";
+    install_plugin => "Install a plugin" / "安装插件";
+    remove_plugin => "Remove" / "移除";
+    plugin_failures => "Plugins that did not load" / "未能加载的插件";
     language => "Language" / "语言";
     interface => "Interface" / "界面";
     rendering => "Rendering" / "渲染";

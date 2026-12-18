@@ -1379,35 +1379,43 @@ impl Session {
             let Some(object) = scene.objects.get(set) else {
                 return false;
             };
-            let time = edit.frame();
-            let frame = match object.frame_shared(time) {
-                Ok(Some(frame)) => frame,
-                Ok(None) => {
-                    self.notices
-                        .say(Message::error(Notice::fault(Fault::FilamentEditMissing {
-                            time,
-                            filaments: object.object_count(time),
-                        })));
-                    return false;
-                }
-                Err(detail) => {
-                    self.notices.say(Message::error(Notice::fault(detail)));
-                    return false;
-                }
-            };
-            if frame.kind() != ObjectKind::Filaments {
+            if object.kind() != ObjectKind::Filaments {
                 self.notices
                     .say(Message::error(Notice::fault(Fault::FilamentEditKindOnly)));
                 return false;
             }
-            let resolved = grana_object::assign(&[edit.object()], &frame.anchors(), object.voxel());
-            if !matches!(resolved.first(), Some(Some(_))) {
-                self.notices
-                    .say(Message::error(Notice::fault(Fault::FilamentEditMissing {
-                        time,
-                        filaments: frame.object_count(),
-                    })));
-                return false;
+            let time = edit.frame();
+            if let Some(anchor) = edit.object() {
+                let frame = match object.frame_shared(time) {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => {
+                        self.notices.say(Message::error(Notice::fault(
+                            Fault::FilamentEditMissing {
+                                time,
+                                filaments: object.object_count(time),
+                            },
+                        )));
+                        return false;
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                        return false;
+                    }
+                };
+                if frame.kind() != ObjectKind::Filaments {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::FilamentEditKindOnly)));
+                    return false;
+                }
+                let resolved = grana_object::assign(&[anchor], &frame.anchors(), object.voxel());
+                if !matches!(resolved.first(), Some(Some(_))) {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::FilamentEditMissing {
+                            time,
+                            filaments: frame.object_count(),
+                        })));
+                    return false;
+                }
             }
             object
                 .provenance()

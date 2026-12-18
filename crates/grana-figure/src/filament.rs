@@ -52,6 +52,9 @@ pub struct FilamentOverlay<'a> {
     pub hover: Option<usize>,
     pub marker: Option<[f32; 3]>,
     pub preview: Option<([f32; 3], [f32; 3])>,
+    pub draft: &'a [[f32; 3]],
+    pub anchor: Option<[f32; 3]>,
+    pub target: Option<[f32; 3]>,
 }
 
 pub fn pick(
@@ -227,6 +230,56 @@ pub(crate) fn paint(
         && let Some(point) = project(projection, Vec3::from(marker), rect)
     {
         painter.ring(point, 7.0, 1.8, 0.0, std::f32::consts::TAU, MARKER);
+    }
+    paint_draft(
+        painter,
+        overlay.anchor,
+        overlay.draft,
+        overlay.target,
+        projection,
+        rect,
+    );
+}
+
+fn paint_draft(
+    painter: &mut Painter,
+    anchor: Option<[f32; 3]>,
+    draft: &[[f32; 3]],
+    target: Option<[f32; 3]>,
+    projection: glam::Mat4,
+    rect: Rect,
+) {
+    let mut chain = Vec::with_capacity(draft.len() + 1);
+    if let Some(anchor) = anchor
+        && let Some(point) = project(projection, Vec3::from(anchor), rect)
+    {
+        painter.ring(point, 5.0, 1.6, 0.0, std::f32::consts::TAU, PREVIEW);
+        chain.push(point);
+    }
+    for position in draft {
+        if let Some(point) = project(projection, Vec3::from(*position), rect) {
+            chain.push(point);
+            painter.rect(
+                Rect::from_center_size(point, Vec2::splat(4.4)),
+                grana_ui::Corners::capsule(),
+                PREVIEW,
+            );
+        }
+    }
+    for pair in chain.windows(2) {
+        painter.segment(pair[0], pair[1], 2.0, PREVIEW);
+    }
+    if let Some(target) = target
+        && let Some(point) = project(projection, Vec3::from(target), rect)
+    {
+        if let Some(last) = chain.last().copied() {
+            dashed(painter, last, point, 2.0, PREVIEW);
+        }
+        painter.rect(
+            Rect::from_center_size(point, Vec2::splat(6.0)),
+            grana_ui::Corners::capsule(),
+            PREVIEW,
+        );
     }
 }
 

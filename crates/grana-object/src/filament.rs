@@ -597,6 +597,36 @@ impl FilamentSet {
         Ok(replaced.with_sources(self.sources.clone()))
     }
 
+    pub fn with_appended(
+        &self,
+        skeleton: Skeleton,
+        statistics: FilamentStatistics,
+        vertices: Vec<MeshVertex>,
+        indices: Vec<u32>,
+    ) -> Result<Self, grana_geometry::Error> {
+        let replacement = MeshGeometry::resident(PackedMesh::new(Mesh::new(vertices, indices)));
+        let geometry = self.geometry.merge(&replacement)?;
+        let mut objects = self.objects.clone();
+        objects.push(statistics);
+        let mut skeletons = self.skeletons.clone();
+        skeletons.push(skeleton);
+        let mut ids = self.ids.to_vec();
+        ids.push(self.ids.next());
+        let ids = ObjectIds::new(ids);
+        let channels = self.intensities.channels();
+        let mut values = self.intensities.values().to_vec();
+        values.extend(std::iter::repeat_n(None, channels));
+        let intensities = IntensityTable::new(channels, values);
+        let mut sources = self.sources.clone();
+        if !sources.is_empty() {
+            sources.push(0);
+        }
+        let appended =
+            Self::from_geometry(self.level, ids, geometry, objects, skeletons, intensities)?
+                .expect("the appended geometry names the drawn filament");
+        Ok(appended.with_sources(sources))
+    }
+
     pub fn bytes(&self) -> Result<u64, grana_store::Error> {
         self.geometry.bytes()
     }

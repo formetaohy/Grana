@@ -142,7 +142,15 @@ impl App {
                             None
                         } else {
                             session.scene().and_then(|scene| {
-                                filament_hover(scene, editor, camera, stage.viewport(), pointer)
+                                filament_hover(
+                                    scene,
+                                    editor,
+                                    &workspace.filament_draft,
+                                    workspace.filament_attach.map(|(_, at)| at),
+                                    camera,
+                                    stage.viewport(),
+                                    pointer,
+                                )
                             })
                         });
                     }
@@ -1322,6 +1330,10 @@ impl App {
         let Some(editor) = self.workspace.filament else {
             return;
         };
+        if editor.tool.drawing() {
+            self.filament_draw_click(pane, point, editor);
+            return;
+        }
         let outcome = {
             let Some(scene) = self.session.scene() else {
                 return;
@@ -1380,7 +1392,8 @@ impl App {
                         },
                         FilamentTool::TrimRoot
                         | FilamentTool::TrimBranch
-                        | FilamentTool::RemoveBranch => {
+                        | FilamentTool::RemoveBranch
+                        | FilamentTool::Draw => {
                             let Some(anchor) =
                                 filament_anchor(scene, editor.set, hit.object(), time)
                             else {
@@ -1457,6 +1470,65 @@ impl App {
         }
     }
 
+    fn filament_draw_click(&mut self, pane: usize, point: Vec2, editor: FilamentEditor) {
+        let drafting =
+            !self.workspace.filament_draft.is_empty() || self.workspace.filament_attach.is_some();
+        if drafting {
+            let now = Instant::now();
+            let double =
+                self.filament_click
+                    .take()
+                    .is_some_and(|(clicked_pane, clicked_position, when)| {
+                        clicked_pane == pane
+                            && (point - clicked_position).length() <= 6.0
+                            && now.duration_since(when) <= Duration::from_millis(350)
+                    });
+            if double {
+                self.dispatch(grana_editor::Message::FinishFilamentDraft);
+                self.request_redraw();
+                return;
+            }
+        }
+        if !drafting
+            && let Some(outcome) = {
+                let scene = self.session.scene();
+                let pane_state = self.panes.pane(pane);
+                let rect = pane_state.stage().viewport();
+                let camera = pane_state.camera();
+                scene.and_then(|scene| {
+                    let hit =
+                        grana_figure::pick_filament(scene, editor.set, camera, rect, point, 16.0)?;
+                    let anchor = filament_anchor(scene, editor.set, hit.object(), scene.time())?;
+                    Some((hit.object(), anchor, hit.point()))
+                })
+            }
+        {
+            let (object, anchor, at) = outcome;
+            if let Some(editor) = self.workspace.filament.as_mut() {
+                editor.object = Some(object);
+                editor.hover = None;
+            }
+            self.workspace.filament_attach = Some((anchor, at));
+            self.request_redraw();
+            return;
+        }
+        let Some(position) = self.annotation_point(pane, point) else {
+            return;
+        };
+        let last = self
+            .workspace
+            .filament_draft
+            .last()
+            .copied()
+            .or(self.workspace.filament_attach.map(|(_, at)| at));
+        if last.is_some_and(|last| Vec3::from(last).distance(Vec3::from(position)) <= 1.0e-6) {
+            return;
+        }
+        self.workspace.filament_draft.push(position);
+        self.filament_click = Some((pane, point, Instant::now()));
+        self.request_redraw();
+    }
+
     pub(super) fn retarget_filament(&mut self) {
         let Some(editor) = self.workspace.filament else {
             return;
@@ -1519,6 +1591,8 @@ impl App {
         if !held {
             self.workspace.filament = None;
             self.workspace.filament_branch = None;
+            self.workspace.filament_draft.clear();
+            self.workspace.filament_attach = None;
         }
     }
 }
@@ -1545,6 +1619,8 @@ fn filament_active(scene: &grana_scene::Scene, editor: FilamentEditor) -> Option
 fn filament_hover(
     scene: &grana_scene::Scene,
     editor: FilamentEditor,
+    draft: &[[f32; 3]],
+    anchor: Option<[f32; 3]>,
     camera: &grana_display::Camera,
     rect: grana_ui::Rect,
     pointer: Vec2,
@@ -1553,7 +1629,7 @@ fn filament_hover(
     let hit = grana_figure::pick_filament(scene, editor.set, camera, rect, pointer, 16.0);
     let mut hover = FilamentHover::default();
     if let Some(hit) = hit
-        && (active.is_none() || active == Some(hit.object()))
+        && (editor.tool.drawing() || active.is_none() || active == Some(hit.object()))
     {
         hover.object = Some(hit.object());
         hover.branch = Some(hit.branch());
@@ -1566,6 +1642,14 @@ fn filament_hover(
             .and_then(|index| filament_centroid(scene, editor.set, index))
             .or(hover.point)
             .unwrap_or(base);
+        hover.target = grana_figure::plane_point(scene, camera, rect, pointer, center);
+    } else if editor.tool.drawing() {
+        let center = draft
+            .last()
+            .copied()
+            .or(anchor)
+            .or(hover.point)
+            .unwrap_or_else(|| camera.pivot().to_array());
         hover.target = grana_figure::plane_point(scene, camera, rect, pointer, center);
     }
     (hover.branch.is_some() || hover.target.is_some()).then_some(hover)

@@ -678,10 +678,10 @@ pub(super) fn display<'a>(
             ));
             ops.push(boolean_menu(ctx, scene, index));
             let registry = grana_plugin_host::Registry::installed();
-            if let Some(failure) = registry.failure() {
+            for failure in registry.failures() {
                 ops.push(view::weak(
                     ctx,
-                    &grana_i18n::inspector::plugin_failure(language, failure),
+                    &grana_i18n::inspector::plugin_failure(language, &failure),
                 ));
             }
             let channel_plugins = registry

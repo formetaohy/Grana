@@ -297,6 +297,13 @@ pub(super) fn object_menu<'a>(
     if authoring && set.detected() > 0 {
         rows.push(action_row(
             ctx,
+            &format!("object.{}.menu.import.table", id.raw()),
+            Icon::Table,
+            grana_i18n::object::import_table(language),
+            Message::Command(Command::ImportTable { set: id }),
+        ));
+        rows.push(action_row(
+            ctx,
             &format!("object.{}.menu.mask", id.raw()),
             Icon::Channel,
             grana_i18n::object::mask_channel(language),
@@ -335,12 +342,17 @@ pub(super) fn object_menu<'a>(
             Message::Command(Command::ClearObjectColoc(id)),
         ));
     }
-    if authoring && kind == ObjectKind::Filaments && set.detected() > 0 {
+    if authoring && kind == ObjectKind::Filaments {
+        let label = if set.detected() == 0 {
+            grana_i18n::object::draw_filaments(language)
+        } else {
+            grana_i18n::object::edit_filaments(language)
+        };
         rows.push(action_row(
             ctx,
             &format!("object.{}.menu.filament", id.raw()),
             Icon::Pencil,
-            grana_i18n::object::edit_filaments(language),
+            label,
             Message::ArmFilament(id),
         ));
     }

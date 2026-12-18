@@ -134,6 +134,14 @@ impl App {
             Key::Named(NamedKey::Enter) => {
                 if self
                     .workspace
+                    .filament
+                    .is_some_and(|editor| editor.tool.drawing())
+                    && (!self.workspace.filament_draft.is_empty()
+                        || self.workspace.filament_attach.is_some())
+                {
+                    self.dispatch(grana_editor::Message::FinishFilamentDraft);
+                } else if self
+                    .workspace
                     .annotation_tool
                     .is_some_and(grana_editor::AnnotationTool::path)
                     && !self.workspace.annotation_draft.is_empty()
@@ -142,14 +150,23 @@ impl App {
                 }
             }
             Key::Named(NamedKey::Backspace) => {
-                if !self
+                let drawing = self
+                    .workspace
+                    .filament
+                    .is_some_and(|editor| editor.tool.drawing());
+                if drawing
+                    && (self.workspace.filament_draft.pop().is_some()
+                        || self.workspace.filament_attach.take().is_some())
+                {
+                } else if self
                     .workspace
                     .annotation_tool
                     .is_some_and(grana_editor::AnnotationTool::path)
                 {
-                    return;
-                }
-                if self.workspace.annotation_draft.pop().is_none() {
+                    if self.workspace.annotation_draft.pop().is_none() {
+                        return;
+                    }
+                } else {
                     return;
                 }
             }
@@ -166,7 +183,13 @@ impl App {
                 }
                 handled |= self.workspace.seed.take().is_some();
                 if let Some(editor) = self.workspace.filament.as_mut() {
-                    if editor.pending.take().is_some() {
+                    if !self.workspace.filament_draft.is_empty()
+                        || self.workspace.filament_attach.is_some()
+                    {
+                        self.workspace.filament_draft.clear();
+                        self.workspace.filament_attach = None;
+                        handled = true;
+                    } else if editor.pending.take().is_some() {
                         handled = true;
                     } else {
                         self.workspace.filament = None;

@@ -1524,15 +1524,24 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
             for _ in 0..count {
                 let frame = reader.u32()?;
                 let kind = FilamentEditKind::parse(reader.u8()? as usize).ok_or(FAULT_TAG)?;
-                let anchors = decode_anchors(reader)?;
-                if anchors.len() != 1 {
-                    return Err(FAULT_VALUE);
-                }
-                let at = [
-                    finite(reader.f32()?)?,
-                    finite(reader.f32()?)?,
-                    finite(reader.f32()?)?,
-                ];
+                let object = if reader.bool()? {
+                    let anchors = decode_anchors(reader)?;
+                    if anchors.len() != 1 {
+                        return Err(FAULT_VALUE);
+                    }
+                    Some(anchors[0])
+                } else {
+                    None
+                };
+                let at = if reader.bool()? {
+                    Some([
+                        finite(reader.f32()?)?,
+                        finite(reader.f32()?)?,
+                        finite(reader.f32()?)?,
+                    ])
+                } else {
+                    None
+                };
                 let target = if reader.bool()? {
                     Some([
                         finite(reader.f32()?)?,
@@ -1547,8 +1556,17 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 } else {
                     None
                 };
+                let points = reader.count(12)?;
+                let mut path = Vec::with_capacity(reserve(points));
+                for _ in 0..points {
+                    path.push([
+                        finite(reader.f32()?)?,
+                        finite(reader.f32()?)?,
+                        finite(reader.f32()?)?,
+                    ]);
+                }
                 edits.push(
-                    FilamentEdit::restored(frame, kind, anchors[0], at, target, radius)
+                    FilamentEdit::restored(frame, kind, object, at, target, radius, path)
                         .map_err(|_| FAULT_VALUE)?,
                 );
             }

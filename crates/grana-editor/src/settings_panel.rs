@@ -6,6 +6,7 @@ use crate::state::{SettingsTab, Workspace};
 
 mod about;
 mod general;
+mod plugins;
 mod row;
 mod update;
 
@@ -106,11 +107,13 @@ fn content<'a>(
 ) -> Element<'a, Message> {
     let sections = match workspace.settings.tab {
         SettingsTab::General => general::view(ctx, workspace, open),
+        SettingsTab::Plugins => plugins::view(ctx, workspace, open),
         SettingsTab::Update => update::view(ctx, workspace, open),
         SettingsTab::About => about::view(ctx, workspace, open),
     };
     let scroll = match workspace.settings.tab {
         SettingsTab::General => "settings.scroll.general",
+        SettingsTab::Plugins => "settings.scroll.plugins",
         SettingsTab::Update => "settings.scroll.update",
         SettingsTab::About => "settings.scroll.about",
     };

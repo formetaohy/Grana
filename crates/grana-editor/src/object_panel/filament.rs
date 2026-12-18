@@ -8,7 +8,7 @@ pub(super) fn controls<'a>(
     let Some(set) = state.scene.objects.get(id) else {
         return Vec::new();
     };
-    if !state.access.author() || set.kind() != ObjectKind::Filaments || set.detected() == 0 {
+    if !state.access.author() || set.kind() != ObjectKind::Filaments {
         return Vec::new();
     }
     let language = ctx.language();
@@ -18,6 +18,8 @@ pub(super) fn controls<'a>(
         .is_some_and(|editor| editor.set == id);
     let label = if armed {
         grana_i18n::common::done(language)
+    } else if set.detected() == 0 {
+        grana_i18n::object::draw_filaments(language)
     } else {
         grana_i18n::object::edit_filaments(language)
     };
@@ -42,7 +44,7 @@ pub(super) fn controls<'a>(
             .spines()
             .is_some_and(|(source, _)| source == id)
     });
-    if !has_spines {
+    if !has_spines && set.detected() > 0 {
         children.push(
             view::button_with(
                 ctx,
