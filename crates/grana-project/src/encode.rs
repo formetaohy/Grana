@@ -183,6 +183,17 @@ impl Encode for DerivedSpec {
                     writer.f32(*param);
                 }
             }
+            grana_scene::Operation::Distance(distance) => {
+                writer.u8(10);
+                writer.f32(distance.max_distance());
+                match distance.set() {
+                    Some(set) => {
+                        writer.bool(true);
+                        writer.u64(set.raw());
+                    }
+                    None => writer.bool(false),
+                }
+            }
             grana_scene::Operation::PixelClassifier(classifier) => {
                 writer.u8(9);
                 writer.u32(classifier.channels().len() as u32);

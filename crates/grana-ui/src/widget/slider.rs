@@ -167,7 +167,14 @@ pub(crate) fn track(
             .clamp(58.0, 92.0)
             + 8.0
     });
-    let readout_width = if slider.readout.is_some() { 58.0 } else { 0.0 };
+    let readout_width = slider.readout.as_ref().map_or(0.0, |readout| {
+        let style = TextStyle::new(theme.font(Level::Monospace), theme.palette.on_surface)
+            .aligned(Align::End);
+        text.layout(readout, style.font, 0.0, false, false, Align::End)
+            .size
+            .x
+            + 8.0
+    });
     Rect::from_min_max(
         Vec2::new(rect.min.x + label_width, rect.center().y - 12.0),
         Vec2::new(rect.max.x - readout_width, rect.center().y + 12.0),
@@ -316,7 +323,11 @@ pub(super) fn paint_slider(
     let label_width = slider.label.as_ref().map_or(0.0, |label| {
         painter.measure(label, caption).x.clamp(58.0, 92.0) + 8.0
     });
-    let readout_width = if slider.readout.is_some() { 58.0 } else { 0.0 };
+    let readout_width = slider.readout.as_ref().map_or(0.0, |readout| {
+        let style =
+            TextStyle::new(theme.font(Level::Monospace), palette.on_surface).aligned(Align::End);
+        painter.measure(readout, style).x + 8.0
+    });
     let rect = info.rect;
     let hit = Rect::from_min_max(
         Vec2::new(rect.min.x + label_width, rect.center().y - 12.0),

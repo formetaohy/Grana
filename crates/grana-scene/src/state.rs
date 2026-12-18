@@ -928,6 +928,10 @@ impl Scene {
                         hash = mix(hash, *channel as u64);
                     }
                 }
+                Operation::Distance(distance) => {
+                    hash = mix(hash, u64::from(distance.max_distance().to_bits()));
+                    hash = mix(hash, distance.set().map_or(0, |set| set.raw()));
+                }
                 Operation::Bleach => {}
                 Operation::Plugin(plugin) => {
                     for byte in plugin.pinned().name().bytes() {

@@ -297,6 +297,14 @@ pub fn write_dataset(
         }
     };
     let sample = sample_of(channels, &layers)?;
+    let fills = layers
+        .iter()
+        .map(|layer| match layer.no_data.format() == sample {
+            true => layer.no_data,
+            false => NoData::of(sample, layer.no_data.value()),
+        })
+        .collect::<Vec<_>>();
+    let common = common_fill(sample, &fills);
     let write_channels = layers
         .iter()
         .map(|layer| WriteChannel {
@@ -311,11 +319,7 @@ pub fn write_dataset(
                 .filter(|_| sample == VoxelFormat::U8),
             illumination: layer.illumination,
             appearance: layer.appearance.as_ref(),
-            no_data: if layer.no_data.format() == sample {
-                layer.no_data
-            } else {
-                NoData::of(sample, layer.no_data.value())
-            },
+            no_data: common,
             semantics: layer.semantics,
         })
         .collect::<Vec<_>>();
@@ -449,6 +453,19 @@ pub fn write_dataset(
         levels: levels.len(),
         cropped: origins.iter().any(|origin| *origin != [0, 0, 0]),
     })
+}
+
+fn common_fill(sample: VoxelFormat, fills: &[NoData]) -> NoData {
+    let first = *fills
+        .first()
+        .expect("an exported image carries at least one channel");
+    if fills.iter().all(|fill| fill.same(first)) {
+        return first;
+    }
+    match sample {
+        VoxelFormat::F32 | VoxelFormat::F64 => NoData::of(sample, f64::NAN),
+        _ => first,
+    }
 }
 
 fn sample_of(channels: &Channels, layers: &[ChannelLayer]) -> Result<VoxelFormat, Fault> {

@@ -1,4 +1,5 @@
 mod classifier;
+mod distance;
 mod operator;
 
 use std::collections::HashMap;
@@ -73,6 +74,7 @@ enum Kind {
     Mask(Arc<MaskChannel>),
     Restore(RestoreChannel),
     Operator,
+    Distance(distance::DistanceChannel),
     Bleach {
         source: usize,
         factors: Result<Arc<[f32]>, Fault>,
@@ -220,6 +222,10 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                     }
                     None => false.hash(&mut hasher),
                 }
+            }
+            Operation::Distance(distance) => {
+                distance.max_distance().to_bits().hash(&mut hasher);
+                distance.set().map(|set| set.raw()).hash(&mut hasher);
             }
         }
     }
@@ -397,6 +403,12 @@ impl Channels {
                 }
                 Kind::Restore(_) => digest.mix(3),
                 Kind::Operator => digest.mix(4),
+                Kind::Distance(distance) => {
+                    digest.mix(6);
+                    digest.mix(distance.source() as u64);
+                    digest.real(distance.max_distance());
+                    digest.mix(distance.stamp());
+                }
                 Kind::Plugin { pinned, params } => {
                     digest.mix(5);
                     for byte in pinned.name().as_bytes() {
@@ -633,6 +645,30 @@ impl Channels {
             ),
             Kind::Operator => {
                 operator::read(&node.spec, &reader, ranges, info, self.pyramid.channels())
+            }
+            Kind::Distance(distance) => {
+                let source = self
+                    .pyramid
+                    .channels()
+                    .get(distance.source())
+                    .ok_or_else(|| {
+                        ChannelsError::derived(Fault::OperatorReadsDataset {
+                            name: node.spec.name().to_string(),
+                        })
+                    })?;
+                distance.region(
+                    &Site {
+                        source: &reader,
+                        time,
+                        level,
+                        info,
+                        warps,
+                    },
+                    source,
+                    ranges,
+                    self.bound_stamp(),
+                    cancel,
+                )
             }
             Kind::Bleach { source, factors } => {
                 let factors = factors
@@ -879,6 +915,14 @@ impl Channels {
                     | Operation::Linear(_)
                     | Operation::Boolean(_)
                     | Operation::PixelClassifier(_) => Kind::Operator,
+                    Operation::Distance(distance) => {
+                        Kind::Distance(distance::DistanceChannel::new(
+                            spec.name().to_string(),
+                            spec.source(),
+                            distance.max_distance(),
+                            entry.mask().cloned(),
+                        ))
+                    }
                     Operation::Plugin(plugin) => Kind::Plugin {
                         pinned: plugin.pinned().clone(),
                         params: Arc::from(plugin.params()),
@@ -887,6 +931,18 @@ impl Channels {
                 Node { spec, kind }
             })
             .collect()
+    }
+
+    fn bound_stamp(&self) -> u64 {
+        let mut digest = grana_geometry::Digest::new();
+        for node in &self.derived {
+            match &node.kind {
+                Kind::Mask(mask) => digest.mix(mask.stamp()),
+                Kind::Distance(distance) => digest.mix(distance.stamp()),
+                Kind::Restore(_) | Kind::Operator | Kind::Bleach { .. } | Kind::Plugin { .. } => {}
+            }
+        }
+        digest.finish()
     }
 
     pub fn bleach_factors(

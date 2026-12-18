@@ -193,7 +193,6 @@ pub(super) fn display<'a>(
     let transfer = scene.channels[index].transfer().clone();
     let gradient = transfer_colors(&transfer);
     let width = card_width();
-    let group_gap = theme.metrics.group_gap();
     let language = ctx.language();
     let mut children = Vec::new();
     children.push(view::card_title(
@@ -443,6 +442,29 @@ pub(super) fn display<'a>(
             grana_scene::Operation::Boolean(boolean) => {
                 children.extend(boolean_fields(ctx, index, boolean, scene));
             }
+            grana_scene::Operation::Distance(distance) => {
+                let limit = scene.distance_limit();
+                let current = distance.max_distance();
+                let minimum = (limit * 0.01).max(1.0e-6).min(limit);
+                children.push(view::slider_event(
+                    ctx,
+                    "operator.distance.range",
+                    Some(grana_i18n::inspector::max_distance(language)),
+                    current,
+                    minimum..=limit,
+                    &format!(
+                        "{:.2} {}",
+                        current,
+                        grana_measure::Unit::length(scene.space()).suffix()
+                    ),
+                    move |value| {
+                        Message::Command(Command::SetDistanceChannel {
+                            channel: index,
+                            max_distance: value.clamp(minimum, limit),
+                        })
+                    },
+                ));
+            }
             grana_scene::Operation::Mask { .. } => {}
             grana_scene::Operation::Bleach => {}
             grana_scene::Operation::PixelClassifier(classifier) => {
@@ -594,8 +616,16 @@ pub(super) fn display<'a>(
             )
             .named("display.boolean")
             .press(Message::Noop);
-            let operators =
-                ctx.button_group_grid(2, [smooth, background, ratio, bleach, arithmetic, boolean]);
+            let distance = view::button_with(
+                ctx,
+                grana_i18n::inspector::distance(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named("operator.distance")
+            .press(Message::Command(Command::AddDistanceChannel {
+                source: index,
+            }));
             let classifier = view::button_with(
                 ctx,
                 grana_i18n::pixel::operator(language),
@@ -606,11 +636,12 @@ pub(super) fn display<'a>(
             .press(Message::Command(Command::AddPixelClassifier {
                 source: index,
             }));
-            ops.push(
-                grana_ui::column()
-                    .gap(group_gap)
-                    .children([operators, classifier]),
-            );
+            ops.push(ctx.button_group_grid(
+                2,
+                [
+                    smooth, background, ratio, bleach, arithmetic, boolean, distance, classifier,
+                ],
+            ));
             let ratio_edit = matches!(
                 derived.as_ref().map(|spec| spec.operation()),
                 Some(grana_scene::Operation::Ratio(_))

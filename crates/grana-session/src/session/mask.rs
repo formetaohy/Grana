@@ -63,6 +63,128 @@ impl Session {
             .say(Message::info(Notice::MaskedChannelCounts(name)));
     }
 
+    pub(super) fn add_set_distance_channel(&mut self, set: ObjectSetId) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let prepared = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            let Some(object) = scene.objects.get(set) else {
+                self.notices.say(Message::error(Notice::NoDetectedObjects));
+                return;
+            };
+            if scene.dataset.channels().get(object.channel()).is_none() {
+                self.notices
+                    .say(Message::error(Notice::DistanceChannelSource));
+                return;
+            }
+            (
+                scene.unique_channel_name(&format!("{} distance", object.name())),
+                object.color(),
+                object.channel(),
+                default_distance(scene),
+            )
+        };
+        let (name, tint, source, max_distance) = prepared;
+        let outcome = match self.document.scene.as_mut() {
+            Some(scene) => scene.add_derived(DerivedSpec::distance_from_set(
+                set,
+                source,
+                name.clone(),
+                tint,
+                max_distance,
+            )),
+            None => return,
+        };
+        match outcome {
+            Ok(_) => {
+                self.relayout_channels();
+                self.notices
+                    .say(Message::info(Notice::DistanceChannel(name)));
+            }
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                name,
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn add_distance_channel(&mut self, source: usize) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let prepared = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            let Some(info) = scene.dataset.channels().get(source) else {
+                self.notices
+                    .say(Message::error(Notice::DistanceChannelSource));
+                return;
+            };
+            if !matches!(
+                info.semantics(),
+                VoxelSemantics::Presence | VoxelSemantics::Label
+            ) {
+                self.notices
+                    .say(Message::error(Notice::DistanceChannelSource));
+                return;
+            }
+            (
+                scene.unique_channel_name(&format!("{} distance", info.name())),
+                info.tint(),
+                default_distance(scene),
+            )
+        };
+        let (name, tint, max_distance) = prepared;
+        let outcome = match self.document.scene.as_mut() {
+            Some(scene) => scene.add_derived(DerivedSpec::distanced(
+                source,
+                name.clone(),
+                tint,
+                max_distance,
+            )),
+            None => return,
+        };
+        match outcome {
+            Ok(_) => {
+                self.relayout_channels();
+                self.notices
+                    .say(Message::info(Notice::DistanceChannel(name)));
+            }
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                name,
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn set_distance_channel(&mut self, channel: usize, max_distance: f32) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = match self.document.scene.as_mut() {
+            Some(scene) => scene.set_distance(channel, max_distance),
+            None => return,
+        };
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
     pub(super) fn add_restore_channel(&mut self, source: usize, psf: Psf, iterations: u32) -> bool {
         if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
@@ -1272,6 +1394,12 @@ fn arithmetic_operands<'a>(
                 .map(|info| (info, term.coefficient()))
         })
         .collect::<Option<Vec<(&ChannelInfo, f32)>>>()
+}
+
+fn default_distance(scene: &Scene) -> f32 {
+    let limit = scene.distance_limit();
+    let voxel = scene.dataset.spacing().min_element();
+    (voxel * 8.0).min(limit)
 }
 
 fn mixed_tint(tints: &[[f32; 3]]) -> [f32; 3] {

@@ -83,6 +83,15 @@ impl Protocol {
                         mask.name
                     )));
                 }
+                if let DerivedSpec::Distance(distance) = spec
+                    && let Some(set) = &distance.set
+                    && !self.sets.iter().any(|candidate| candidate.key == *set)
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the distance channel {} measures an object set of the protocol",
+                        distance.name
+                    )));
+                }
                 for operand in std::iter::once(spec.channel()).chain(spec.operands()) {
                     let Some(source) = self
                         .channels
@@ -718,15 +727,15 @@ impl Protocol {
         set: &str,
     ) -> Result<(), ProtocolError> {
         if let Some(channel) = source.channel()
-            && let Some(mask) = self.derived.iter().find_map(|spec| match spec {
-                DerivedSpec::Mask(mask) if mask.name == channel => Some(mask),
+            && let Some(bound) = self.derived.iter().find_map(|spec| match spec {
+                DerivedSpec::Mask(mask) if mask.name == channel => Some(mask.set.clone()),
+                DerivedSpec::Distance(distance) if distance.name == channel => distance.set.clone(),
                 _ => None,
             })
-            && !earlier.contains(&mask.set)
+            && !earlier.contains(&bound)
         {
             return Err(ProtocolError::Invalid(format!(
-                "{set} detects on the mask channel {channel}, whose object set {} does not run before it",
-                mask.set
+                "{set} detects on the channel {channel}, whose object set {bound} does not run before it"
             )));
         }
         match source {

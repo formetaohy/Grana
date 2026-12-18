@@ -503,6 +503,15 @@ pub enum Fault {
     MaskSetMissing {
         name: String,
     },
+    DistanceSetMissing {
+        name: String,
+    },
+    DistanceSource {
+        name: String,
+    },
+    DistanceRange {
+        name: String,
+    },
     DerivedReadsMissing {
         name: String,
     },
@@ -2082,6 +2091,24 @@ impl Fault {
                     "the mask channel {name} names an object set that left the scene"
                 ),
                 false => format!("掩膜通道 {name} 指定的对象集已离开场景"),
+            },
+            Self::DistanceSetMissing { name } => match english {
+                true => format!(
+                    "the distance channel {name} names an object set that left the scene"
+                ),
+                false => format!("距离通道 {name} 指定的对象集已离开场景"),
+            },
+            Self::DistanceSource { name } => match english {
+                true => format!(
+                    "the distance channel {name} derives from a channel that carries no label or mask"
+                ),
+                false => format!("距离通道 {name} 的来源通道不携带标签或掩膜"),
+            },
+            Self::DistanceRange { name } => match english {
+                true => format!(
+                    "the distance channel {name} caps its range outside the volume"
+                ),
+                false => format!("距离通道 {name} 的距离上限超出体积范围"),
             },
             Self::DerivedReadsMissing { name } => match english {
                 true => format!(

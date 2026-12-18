@@ -5,7 +5,8 @@ use grana_sync::{Mutex, MutexGuard};
 use grana_object::{Mask, rasterize};
 use grana_optics::Psf;
 use grana_volume::{
-    ChannelInfo, Intensity, Level, NoData, Statistics, Stretch, VoxelFormat, VoxelSemantics,
+    ChannelInfo, Extent, Intensity, Level, NoData, Spacing, Statistics, Stretch, VoxelFormat,
+    VoxelSemantics,
 };
 
 use crate::mask::MaskGate;
@@ -15,6 +16,64 @@ const CACHE_LIMIT: usize = 4;
 const INTENSITY_FLOOR: f32 = 0.0;
 
 pub const GAUSSIAN_REACH: f32 = 3.0;
+pub const DISTANCE_HALO_LIMIT: u32 = 64;
+
+pub fn distance_halo(max_distance: f32, spacing: Spacing, extent: Extent) -> Option<[u32; 3]> {
+    if !(max_distance.is_finite() && max_distance > 0.0) {
+        return None;
+    }
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let mut halo = [0u32; 3];
+    for axis in 0..3 {
+        let reach = (max_distance / steps[axis]).ceil() as u32;
+        halo[axis] = reach.min(limits[axis].saturating_sub(1));
+        if halo[axis] > DISTANCE_HALO_LIMIT {
+            return None;
+        }
+    }
+    Some(halo)
+}
+
+pub fn distance_limit(spacing: Spacing, extent: Extent) -> f32 {
+    let limits = [extent.x(), extent.y(), extent.z()];
+    let steps = [spacing.x(), spacing.y(), spacing.z()];
+    let diagonal = (0..3)
+        .map(|axis| {
+            let world = limits[axis] as f32 * steps[axis];
+            world * world
+        })
+        .sum::<f32>()
+        .sqrt();
+    (0..3)
+        .filter(|axis| limits[*axis].saturating_sub(1) > DISTANCE_HALO_LIMIT)
+        .map(|axis| DISTANCE_HALO_LIMIT as f32 * steps[axis])
+        .fold(diagonal, f32::min)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceSpec {
+    max_distance: f32,
+    set: Option<ObjectSetId>,
+}
+
+impl DistanceSpec {
+    pub fn new(max_distance: f32, set: Option<ObjectSetId>) -> Self {
+        assert!(
+            max_distance.is_finite() && max_distance > 0.0,
+            "a distance channel caps its range at a positive distance"
+        );
+        Self { max_distance, set }
+    }
+
+    pub fn max_distance(self) -> f32 {
+        self.max_distance
+    }
+
+    pub fn set(self) -> Option<ObjectSetId> {
+        self.set
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SmoothSpec {
@@ -584,6 +643,7 @@ pub enum Operation {
     Boolean(BooleanSpec),
     Plugin(PluginSpec),
     PixelClassifier(PixelClassifierSpec),
+    Distance(DistanceSpec),
 }
 
 impl Operation {
@@ -598,7 +658,23 @@ impl Operation {
             | Self::Linear(_)
             | Self::Boolean(_)
             | Self::Plugin(_)
-            | Self::PixelClassifier(_) => None,
+            | Self::PixelClassifier(_)
+            | Self::Distance(_) => None,
+        }
+    }
+
+    pub fn distance(&self) -> Option<DistanceSpec> {
+        match self {
+            Self::Distance(spec) => Some(*spec),
+            _ => None,
+        }
+    }
+
+    pub fn bound_set(&self) -> Option<ObjectSetId> {
+        match self {
+            Self::Mask { set } => Some(*set),
+            Self::Distance(spec) => spec.set(),
+            _ => None,
         }
     }
 
@@ -613,7 +689,8 @@ impl Operation {
             | Self::Linear(_)
             | Self::Boolean(_)
             | Self::Plugin(_)
-            | Self::PixelClassifier(_) => None,
+            | Self::PixelClassifier(_)
+            | Self::Distance(_) => None,
         }
     }
 
@@ -677,7 +754,8 @@ impl Operation {
             | Self::Smooth(_)
             | Self::Background(_)
             | Self::Bleach
-            | Self::Plugin(_) => Vec::new(),
+            | Self::Plugin(_)
+            | Self::Distance(_) => Vec::new(),
         }
     }
 
@@ -691,6 +769,9 @@ impl Operation {
             Self::Smooth(spec) => Self::Smooth(SmoothSpec::new(spec.sigma() * length)),
             Self::Background(spec) => Self::Background(BackgroundSpec::new(spec.radius() * length)),
             Self::PixelClassifier(spec) => Self::PixelClassifier(spec.scaled(stretch)),
+            Self::Distance(spec) => {
+                Self::Distance(DistanceSpec::new(spec.max_distance() * length, spec.set()))
+            }
             Self::Mask { .. }
             | Self::Restore(_)
             | Self::Ratio(_)
@@ -705,6 +786,7 @@ impl Operation {
         match self {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
             Self::Background(background) => Some(background.radius()),
+            Self::Distance(distance) => Some(distance.max_distance()),
             Self::Mask { .. }
             | Self::Ratio(_)
             | Self::Bleach
@@ -916,6 +998,45 @@ impl DerivedSpec {
         )
     }
 
+    pub fn distanced(
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        max_distance: f32,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            Intensity::new(0.0, max_distance),
+            Operation::Distance(DistanceSpec::new(max_distance, None)),
+        )
+    }
+
+    pub fn distance_from_set(
+        set: ObjectSetId,
+        source: usize,
+        name: impl Into<String>,
+        tint: [f32; 3],
+        max_distance: f32,
+    ) -> Self {
+        Self::new(
+            source,
+            name,
+            tint,
+            Intensity::new(0.0, max_distance),
+            Operation::Distance(DistanceSpec::new(max_distance, Some(set))),
+        )
+    }
+
+    pub fn distance(&self) -> Option<DistanceSpec> {
+        self.operation.distance()
+    }
+
+    pub fn bound_set(&self) -> Option<ObjectSetId> {
+        self.operation.bound_set()
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -998,7 +1119,8 @@ impl DerivedSpec {
             | Operation::Smooth(_)
             | Operation::Background(_)
             | Operation::Bleach
-            | Operation::Plugin(_) => self.operation.clone(),
+            | Operation::Plugin(_)
+            | Operation::Distance(_) => self.operation.clone(),
         };
         let source = match &operation {
             Operation::PixelClassifier(spec) => spec.channels()[0],
@@ -1085,12 +1207,23 @@ impl DerivedSpec {
             )
             .with_no_data(NoData::F32(f32::NAN)),
             Operation::PixelClassifier(_) => pixel_classifier_info(&self.name, self.tint),
+            Operation::Distance(_) => distance_info(&self.name, self.tint, self.intensity),
         }
     }
 }
 
 fn presence_intensity() -> Intensity {
     Intensity::new(0.0, 1.0)
+}
+
+pub fn distance_info(name: &str, tint: [f32; 3], intensity: Intensity) -> ChannelInfo {
+    ChannelInfo::new(
+        name.to_string(),
+        tint,
+        Statistics::declared(intensity, VoxelSemantics::Scalar),
+        VoxelFormat::F32,
+    )
+    .with_no_data(NoData::F32(f32::NAN))
 }
 
 fn rebased(channel: usize, removed: usize) -> Option<usize> {
@@ -1120,8 +1253,8 @@ impl Derived {
 
     pub(crate) fn masked(spec: DerivedSpec, gate: Arc<MaskGate>, radius: f32, stamp: u64) -> Self {
         assert!(
-            spec.mask().is_some(),
-            "a bound mask channel masks an object set"
+            spec.bound_set().is_some(),
+            "a bound channel follows an object set"
         );
         let channel = Arc::new(MaskChannel::new(spec.source(), gate, radius, stamp));
         Self {

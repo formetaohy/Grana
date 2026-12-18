@@ -242,6 +242,30 @@ impl Mask {
         self.contains_cell_index(&cell.map(i64::from))
     }
 
+    pub fn presence(&self, origin: [u32; 3], extent: [u32; 3]) -> Vec<bool> {
+        let count = extent
+            .iter()
+            .map(|value| *value as usize)
+            .product::<usize>();
+        let mut presence = vec![false; count];
+        let width = extent[0] as usize;
+        let height = extent[1] as usize;
+        for cell in self.cells() {
+            if (0..3)
+                .any(|axis| cell[axis] < origin[axis] || cell[axis] - origin[axis] >= extent[axis])
+            {
+                continue;
+            }
+            let local = [
+                (cell[0] - origin[0]) as usize,
+                (cell[1] - origin[1]) as usize,
+                (cell[2] - origin[2]) as usize,
+            ];
+            presence[local[0] + width * (local[1] + height * local[2])] = true;
+        }
+        presence
+    }
+
     fn contains_cell_index(&self, cell: &[i64; 3]) -> bool {
         if !self.inside(cell) {
             return false;

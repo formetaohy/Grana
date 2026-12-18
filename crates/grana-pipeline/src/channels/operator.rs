@@ -37,7 +37,8 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
         | Operation::Bleach
         | Operation::Linear(_)
         | Operation::Boolean(_)
-        | Operation::Plugin(_) => [0; 3],
+        | Operation::Plugin(_)
+        | Operation::Distance(_) => [0; 3],
     };
     check_halo(spec.name(), result, &limits)?;
     Ok(result)
@@ -83,7 +84,8 @@ pub(super) fn read(
         Operation::Mask { .. }
         | Operation::Restore(_)
         | Operation::Bleach
-        | Operation::Plugin(_) => Err(ChannelsError::derived(Fault::NotOperator {
+        | Operation::Plugin(_)
+        | Operation::Distance(_) => Err(ChannelsError::derived(Fault::NotOperator {
             name: spec.name().to_string(),
         })),
     }

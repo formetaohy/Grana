@@ -115,6 +115,12 @@ pub enum Command {
     AddMaskChannel {
         set: ObjectSetId,
     },
+    AddSetDistanceChannel {
+        set: ObjectSetId,
+    },
+    AddDistanceChannel {
+        source: usize,
+    },
     AddRestoreChannel {
         source: usize,
         psf: Psf,
@@ -189,6 +195,10 @@ pub enum Command {
     SetSmoothChannel {
         channel: usize,
         sigma: f32,
+    },
+    SetDistanceChannel {
+        channel: usize,
+        max_distance: f32,
     },
     SetBackgroundChannel {
         channel: usize,
@@ -870,6 +880,8 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::ObjectParameters, set.raw()))
             }
             Self::AddMaskChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddSetDistanceChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
+            Self::AddDistanceChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddRestoreChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddSmoothChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::AddBackgroundChannel { .. } => Nature::Edit(Edit::new(Action::Derived)),
@@ -895,6 +907,9 @@ impl Command {
             }
             Self::UnmixChannels { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::SetSmoothChannel { channel, .. } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::SetDistanceChannel { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::SetBackgroundChannel { channel, .. } => {

@@ -85,6 +85,7 @@ pub enum Notice {
     BleachCorrectionNormalizesStoredChannel,
     BooleanChannelCombinesTwoEarlier,
     BooleanChannelCombinesTwoPresence,
+    DistanceChannelSource,
     DivisionLinksTrackEndTwo,
     LabelExportAlreadyRunning,
     LinearChannelSumsEarlierChannels,
@@ -260,6 +261,7 @@ pub enum Notice {
     CalibratingRatio(String),
     CalibratingLinear(String),
     BooleanChannel(String),
+    DistanceChannel(String),
     NormalizingBleach(String),
     RestoredChannel(String, String),
     RatioChannel(String, String, String),
@@ -685,6 +687,10 @@ impl Notice {
             Self::BooleanChannelCombinesTwoEarlier => match english {
                 true => "a boolean channel combines two earlier presence channels of the dataset".to_string(),
                 false => "布尔通道合并数据集的两个已有存在通道".to_string(),
+            },
+            Self::DistanceChannelSource => match english {
+                true => "a distance channel derives from a label or mask channel".to_string(),
+                false => "距离通道只能从标签或掩膜通道派生".to_string(),
             },
             Self::BooleanChannelCombinesTwoPresence => match english {
                 true => "a boolean channel combines two presence channels of the dataset".to_string(),
@@ -1389,6 +1395,10 @@ impl Notice {
             Self::BooleanChannel(name) => match english {
                 true => format!("boolean channel {name} combines its channels"),
                 false => format!("布尔通道 {name} 合并其通道"),
+            },
+            Self::DistanceChannel(name) => match english {
+                true => format!("distance channel {name} measures its distance field"),
+                false => format!("距离通道 {name} 生成其距离场"),
             },
             Self::NormalizingBleach(source) => match english {
                 true => format!("normalizing the bleaching of {source}"),

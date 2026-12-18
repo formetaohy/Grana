@@ -31,6 +31,7 @@ labels! {
     rename => "Rename" / "重命名";
     duplicate => "Duplicate" / "复制";
     mask_channel => "Mask Channel" / "生成掩膜通道";
+    distance_channel => "Distance Channel" / "生成距离通道";
     colocalize_objects => "Colocalize Objects" / "对象共定位";
     cancel_object_coloc => "Cancel Object Colocalization" / "取消对象共定位";
     clear_object_coloc => "Clear Object Colocalization" / "清除对象共定位";

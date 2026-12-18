@@ -18,8 +18,8 @@ pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
 pub use spec::{
     AnchorSpec, AnimationSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator,
     BooleanSpec, CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec,
-    ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DriftSpec, EditSpec,
-    ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec, FormulaSpec, GroupSpec,
+    ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DistanceSpec, DriftSpec,
+    EditSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec, FormulaSpec, GroupSpec,
     HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec,
     MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec, NamedViewSpec,
     NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,

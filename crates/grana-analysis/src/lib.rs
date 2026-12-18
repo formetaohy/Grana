@@ -7,6 +7,7 @@ mod close;
 mod coloc;
 mod cube;
 mod detection;
+mod distance;
 mod drift;
 mod fiducial;
 mod filament;
@@ -33,6 +34,7 @@ pub use channel::ChannelSet;
 pub use close::{HALO as CLOSE_HALO, slab as close_slab};
 pub use coloc::{ColocSampling, ColocScan, ColocScanConfig, coloc_sampling};
 pub use cube::{CUBE, CubeSet, PAD, offset};
+pub use distance::distance_field;
 pub use drift::{
     Anchor, BLOCK, Blocks, Lattice, Sample, Smoothing, blocks as drift_blocks,
     correlation as drift_correlation, deform as drift_deform, mean as drift_mean,

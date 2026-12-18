@@ -40,6 +40,24 @@ impl Protocol {
                     )));
                 }
             }
+            if let DerivedSpec::Distance(distance) = spec {
+                if let Some(set) = &distance.set {
+                    if !self.sets.iter().any(|candidate| candidate.key == *set) {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the distance channel {} names the missing object set {set}",
+                            distance.name
+                        )));
+                    }
+                } else if !matches!(
+                    channels[source].semantics(),
+                    grana_volume::VoxelSemantics::Presence | grana_volume::VoxelSemantics::Label
+                ) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the distance channel {} derives from the channel {}, which carries no label or mask",
+                        distance.name, distance.channel
+                    )));
+                }
+            }
             let info = match spec {
                 DerivedSpec::Mask(mask) => mask_info(&mask.name, mask.tint, &channels[source]),
                 DerivedSpec::Restore(restore) => restore_info(restore),
@@ -65,6 +83,11 @@ impl Protocol {
                 DerivedSpec::PixelClassifier(classifier) => {
                     pixel_classifier_info(&classifier.name, classifier.tint)
                 }
+                DerivedSpec::Distance(distance) => grana_scene::distance_info(
+                    &distance.name,
+                    distance.tint,
+                    Intensity::new(distance.intensity[0], distance.intensity[1]),
+                ),
             };
             channels.push(info.clone());
             infos.push(info);
@@ -190,6 +213,33 @@ impl Protocol {
                         boolean.name.clone(),
                         boolean.tint,
                     ),
+                    DerivedSpec::Distance(distance) => match &distance.set {
+                        Some(key) => {
+                            let position = self
+                                .sets
+                                .iter()
+                                .position(|set| set.key == *key)
+                                .ok_or_else(|| {
+                                    ProtocolError::Invalid(format!(
+                                        "the distance channel {} names an object set that the protocol does not stage",
+                                        distance.name
+                                    ))
+                                })?;
+                            SceneDerivedSpec::distance_from_set(
+                                staged.set(position),
+                                source,
+                                distance.name.clone(),
+                                distance.tint,
+                                distance.max_distance,
+                            )
+                        }
+                        None => SceneDerivedSpec::distanced(
+                            source,
+                            distance.name.clone(),
+                            distance.tint,
+                            distance.max_distance,
+                        ),
+                    },
                     DerivedSpec::Plugin(plugin) => SceneDerivedSpec::processed(
                         source,
                         plugin.name.clone(),

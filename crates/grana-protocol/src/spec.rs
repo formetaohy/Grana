@@ -1038,6 +1038,7 @@ pub enum DerivedSpec {
     Boolean(BooleanSpec),
     Plugin(PluginSpec),
     PixelClassifier(PixelClassifierSpec),
+    Distance(DistanceSpec),
 }
 
 impl DerivedSpec {
@@ -1053,6 +1054,7 @@ impl DerivedSpec {
             Self::Boolean(spec) => &spec.name,
             Self::Plugin(spec) => &spec.name,
             Self::PixelClassifier(spec) => &spec.name,
+            Self::Distance(spec) => &spec.name,
         }
     }
 
@@ -1068,6 +1070,7 @@ impl DerivedSpec {
             Self::Boolean(spec) => spec.channels.first().map_or("", String::as_str),
             Self::Plugin(spec) => &spec.channel,
             Self::PixelClassifier(spec) => spec.channels.first().map_or("", String::as_str),
+            Self::Distance(spec) => &spec.channel,
         }
     }
 
@@ -1086,7 +1089,8 @@ impl DerivedSpec {
             | Self::Smooth(_)
             | Self::Background(_)
             | Self::Bleach(_)
-            | Self::Plugin(_) => Vec::new(),
+            | Self::Plugin(_)
+            | Self::Distance(_) => Vec::new(),
         }
     }
 
@@ -1102,6 +1106,7 @@ impl DerivedSpec {
             Self::Boolean(spec) => spec.checked(),
             Self::Plugin(spec) => spec.checked(),
             Self::PixelClassifier(spec) => spec.checked(),
+            Self::Distance(spec) => spec.checked(),
         }
     }
 }
@@ -1610,6 +1615,49 @@ impl BooleanSpec {
                     self.name
                 )));
             }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistanceSpec {
+    pub(crate) channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) set: Option<String>,
+    pub(crate) name: String,
+    pub(crate) tint: [f32; 3],
+    pub(crate) intensity: [f32; 2],
+    pub(crate) max_distance: f32,
+}
+
+impl DistanceSpec {
+    fn checked(&self) -> Result<(), ProtocolError> {
+        derived_common(
+            &self.channel,
+            &self.name,
+            self.tint,
+            self.intensity,
+            "distance",
+        )?;
+        if !(self.max_distance.is_finite() && self.max_distance > 0.0) {
+            return Err(ProtocolError::Invalid(format!(
+                "the distance channel {} caps its range at a positive distance",
+                self.name
+            )));
+        }
+        if self.intensity[0] != 0.0 || self.intensity[1] != self.max_distance {
+            return Err(ProtocolError::Invalid(format!(
+                "the distance channel {} spans zero to its range",
+                self.name
+            )));
+        }
+        if self.set.as_ref().is_some_and(|set| set.trim().is_empty()) {
+            return Err(ProtocolError::Invalid(format!(
+                "the distance channel {} names an object set",
+                self.name
+            )));
         }
         Ok(())
     }

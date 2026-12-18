@@ -7,7 +7,10 @@ use crate::coloc::{Coloc, MaskKey};
 use crate::color::ObjectColor;
 use crate::curation::Curation;
 use crate::dataset::Dataset;
-use crate::derived::{Derived, DerivedSpec, Operation, RestoreSpec, mask_info, mask_intensity};
+use crate::derived::{
+    Derived, DerivedSpec, DistanceSpec, Operation, RestoreSpec, distance_halo, distance_limit,
+    mask_info, mask_intensity,
+};
 use crate::drift::Drift;
 use crate::drifts::Drifts;
 use crate::key::ObjectSetKey;
@@ -252,6 +255,47 @@ impl Scene {
         self.derived.iter().map(Derived::shared).collect()
     }
 
+    pub fn distance_limit(&self) -> f32 {
+        distance_limit(self.dataset.spacing(), self.dataset.extent())
+    }
+
+    fn validate_distance(&self, spec: &DerivedSpec) -> Result<(), grana_i18n::Fault> {
+        let Some(distance) = spec.distance() else {
+            return Ok(());
+        };
+        let source = self.dataset.channels().get(spec.source()).ok_or_else(|| {
+            grana_i18n::Fault::DerivedReadsMissing {
+                name: spec.name().to_string(),
+            }
+        })?;
+        if let Some(set) = distance.set() {
+            if self.objects.get(set).is_none() {
+                return Err(grana_i18n::Fault::DistanceSetMissing {
+                    name: spec.name().to_string(),
+                });
+            }
+        } else if !matches!(
+            source.semantics(),
+            VoxelSemantics::Presence | VoxelSemantics::Label
+        ) {
+            return Err(grana_i18n::Fault::DistanceSource {
+                name: spec.name().to_string(),
+            });
+        }
+        if distance_halo(
+            distance.max_distance(),
+            self.dataset.spacing(),
+            self.dataset.extent(),
+        )
+        .is_none()
+        {
+            return Err(grana_i18n::Fault::DistanceRange {
+                name: spec.name().to_string(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn set_derived_layout(&mut self, infos: Vec<ChannelInfo>) -> Result<(), grana_i18n::Fault> {
         let base = self.base_channels;
         if base + infos.len() > CHANNEL_LIMIT {
@@ -359,11 +403,17 @@ impl Scene {
                     });
                 }
             }
-            entries.push(match spec.mask() {
+            self.validate_distance(&spec)?;
+            entries.push(match spec.bound_set() {
                 Some(set) => {
                     let Some(object) = self.objects.get(set) else {
-                        return Err(grana_i18n::Fault::MaskSetMissing {
-                            name: spec.name().to_string(),
+                        return Err(match spec.mask() {
+                            Some(_) => grana_i18n::Fault::MaskSetMissing {
+                                name: spec.name().to_string(),
+                            },
+                            None => grana_i18n::Fault::DistanceSetMissing {
+                                name: spec.name().to_string(),
+                            },
                         });
                     };
                     let gate = self.mask_gate(object)?;
@@ -455,8 +505,21 @@ impl Scene {
                 name: spec.name().to_string(),
             });
         }
+        self.validate_distance(&spec)?;
         let info = spec.info(self.channel(spec.source()));
-        self.push_derived(Derived::plain(spec), info)
+        let entry = match spec.bound_set() {
+            Some(set) => {
+                let object = self
+                    .objects
+                    .get(set)
+                    .expect("a validated distance channel names an object set of the scene");
+                let gate = self.mask_gate(object)?;
+                let stamp = self.gate_stamp(object);
+                Derived::masked(spec, gate, self.mask_radius, stamp)
+            }
+            None => Derived::plain(spec),
+        };
+        self.push_derived(entry, info)
     }
 
     fn push_derived(
@@ -536,6 +599,34 @@ impl Scene {
         let operation = Operation::Restore(RestoreSpec::new(psf, iterations));
         self.replace_operation(channel, operation, None, |operation| {
             operation.restore().is_some()
+        })
+    }
+
+    pub fn set_distance(
+        &mut self,
+        channel: usize,
+        max_distance: f32,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if channel < self.base_channels || channel >= self.channels.len() {
+            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+        }
+        let Some(entry) = self.derived.get(channel - self.base_channels) else {
+            return Err(grana_i18n::Fault::DerivedMissing);
+        };
+        let Some(distance) = entry.spec().distance() else {
+            return Err(grana_i18n::Fault::OperatorKind {
+                name: entry.spec().name().to_string(),
+            });
+        };
+        if distance_halo(max_distance, self.dataset.spacing(), self.dataset.extent()).is_none() {
+            return Err(grana_i18n::Fault::DistanceRange {
+                name: entry.spec().name().to_string(),
+            });
+        }
+        let operation = Operation::Distance(DistanceSpec::new(max_distance, distance.set()));
+        let intensity = Intensity::new(0.0, max_distance);
+        self.replace_operation(channel, operation, Some(intensity), |operation| {
+            operation.distance().is_some()
         })
     }
 
@@ -702,7 +793,7 @@ impl Scene {
 
     pub fn sync_masks(&mut self) {
         for entry in &self.derived {
-            let (Some(set), Some(channel)) = (entry.spec().mask(), entry.mask()) else {
+            let (Some(set), Some(channel)) = (entry.spec().bound_set(), entry.mask()) else {
                 continue;
             };
             let Some(object) = self.objects.get(set) else {
@@ -740,7 +831,7 @@ impl Scene {
         self.derived
             .iter()
             .map(|entry| {
-                let Some(set) = entry.spec().mask() else {
+                let Some(set) = entry.spec().bound_set() else {
                     return Ok(None);
                 };
                 let Some(set) = self.objects.get(set) else {

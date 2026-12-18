@@ -304,6 +304,13 @@ pub(super) fn object_menu<'a>(
         ));
         rows.push(action_row(
             ctx,
+            &format!("object.{}.menu.distance", id.raw()),
+            Icon::Channel,
+            grana_i18n::object::distance_channel(language),
+            Message::Command(Command::AddSetDistanceChannel { set: id }),
+        ));
+        rows.push(action_row(
+            ctx,
             &format!("object.{}.menu.coloc", id.raw()),
             Icon::Target,
             grana_i18n::object::colocalize_objects(language),

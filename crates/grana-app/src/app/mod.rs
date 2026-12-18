@@ -451,6 +451,10 @@ impl App {
         self.sync_filament_selection();
         self.perform_window(frame.window);
         self.session.apply_measure();
+        if let Err(detail) = self.exchange_bricks() {
+            self.fail(detail);
+            return;
+        }
         self.sync_title();
         self.autosave();
         self.advance_playback();

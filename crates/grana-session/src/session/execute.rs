@@ -105,6 +105,12 @@ impl Session {
                 }
             }
             Command::AddMaskChannel { set } => self.add_mask_channel(set),
+            Command::AddSetDistanceChannel { set } => self.add_set_distance_channel(set),
+            Command::AddDistanceChannel { source } => self.add_distance_channel(source),
+            Command::SetDistanceChannel {
+                channel,
+                max_distance,
+            } => self.set_distance_channel(channel, max_distance),
             Command::AddRestoreChannel {
                 source,
                 psf,

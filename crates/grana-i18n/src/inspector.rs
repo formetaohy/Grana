@@ -56,6 +56,8 @@ labels! {
     sigma => "Sigma" / "σ";
     radius => "Radius" / "半径";
     smooth => "Smooth" / "平滑";
+    distance => "Distance" / "距离";
+    max_distance => "Max distance" / "最大距离";
     background => "Background" / "背景";
     ratio => "Ratio" / "比值";
     bleach => "Bleach" / "漂白";

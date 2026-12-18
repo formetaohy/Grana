@@ -28,8 +28,8 @@ use grana_profile::{Line, Profile, Sample, SampleContext};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
-    DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange, ItemState, LabelExport, LassoPath,
-    LinearSpec, LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor,
+    DerivedSpec, DistanceSpec, Drift, Drifts, ExternalColumn, FilterRange, ItemState, LabelExport,
+    LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor,
     ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Presentation,
     Provenance, RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState,
     SceneStateParts, Seeds, SelectionState, SetState, SetStateParts, SmoothSpec, SurfaceEdit,
@@ -291,6 +291,21 @@ impl Decode for DerivedSpec {
                     grana_scene::PixelClassifierSpec::new(channels, sigma, strokes, model)
                         .map_err(|_| FAULT_VALUE)?,
                 )
+            }
+            10 => {
+                let max_distance = reader.f32()?;
+                if !(max_distance.is_finite() && max_distance > 0.0) {
+                    return Err(FAULT_VALUE);
+                }
+                let set = if reader.bool()? {
+                    Some(ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?)
+                } else {
+                    None
+                };
+                if min != 0.0 || max != max_distance {
+                    return Err(FAULT_VALUE);
+                }
+                Operation::Distance(DistanceSpec::new(max_distance, set))
             }
             _ => return Err(FAULT_TAG),
         };

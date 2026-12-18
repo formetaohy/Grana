@@ -183,7 +183,7 @@ impl SceneState {
             {
                 return Err(fault("a ratio channel divides itself"));
             }
-            if spec.mask().is_some_and(|set| {
+            if spec.bound_set().is_some_and(|set| {
                 !self
                     .sets()
                     .iter()

@@ -11,13 +11,13 @@ use grana_volume::{Fingerprint, Reach};
 use crate::{
     AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator, BooleanSpec, ChannelSpec,
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
-    DerivedSpec, DriftSpec, ExternalColumnSpec, FilterSpec, FormulaSpec, GroupSpec, LassoSpec,
-    LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec,
-    MeasuredSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassSpec,
-    PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol,
-    ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec,
-    SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, TrackSpec,
-    TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    DerivedSpec, DistanceSpec, DriftSpec, ExternalColumnSpec, FilterSpec, FormulaSpec, GroupSpec,
+    LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
+    MeasureSpec, MeasuredSpec, MetricSpec, NamedViewSpec, OriginSpec, PairSpec, PartSpec,
+    PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec,
+    ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec,
+    RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
+    SurfaceEditSpec, TermSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -257,6 +257,33 @@ impl Protocol {
                             sigma: classifier.sigma(),
                             strokes,
                             model,
+                        })
+                    }
+                    grana_scene::Operation::Distance(distance) => {
+                        let set = match distance.set() {
+                            Some(set) => Some(
+                                scene
+                                    .objects
+                                    .get(set)
+                                    .ok_or_else(|| {
+                                        ProtocolError::Invalid(format!(
+                                            "the distance channel {} measures an object set that left the scene",
+                                            spec.name()
+                                        ))
+                                    })?
+                                    .key()
+                                    .as_str()
+                                    .to_string(),
+                            ),
+                            None => None,
+                        };
+                        DerivedSpec::Distance(DistanceSpec {
+                            channel,
+                            set,
+                            name: spec.name().to_string(),
+                            tint: spec.tint(),
+                            intensity: [intensity.min(), intensity.max()],
+                            max_distance: distance.max_distance(),
                         })
                     }
                 })
@@ -989,6 +1016,7 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
 fn mask_set<'a>(derived: &'a [DerivedSpec], channel: &str) -> Option<&'a str> {
     derived.iter().find_map(|spec| match spec {
         DerivedSpec::Mask(mask) if mask.name == channel => Some(mask.set.as_str()),
+        DerivedSpec::Distance(distance) if distance.name == channel => distance.set.as_deref(),
         _ => None,
     })
 }
