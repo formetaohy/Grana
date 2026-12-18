@@ -26,6 +26,25 @@ pub(crate) fn image(
     )
 }
 
+pub(crate) fn panel(
+    path: PathBuf,
+    size: OutputSize,
+    time: u32,
+    camera: CameraState,
+    region: Region,
+) -> Plan {
+    Plan::panel(
+        path,
+        size,
+        Pose {
+            time,
+            camera,
+            look: None,
+        },
+        region,
+    )
+}
+
 pub(crate) fn figure(
     path: PathBuf,
     size: OutputSize,

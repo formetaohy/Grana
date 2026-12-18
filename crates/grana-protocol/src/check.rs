@@ -668,6 +668,29 @@ impl Protocol {
                 }
             }
         }
+        if let Some(figure) = &self.figure {
+            if !figure.valid() {
+                return Err(ProtocolError::Invalid(
+                    "the figure carries panels outside its domain".to_string(),
+                ));
+            }
+            for name in figure.view_panels() {
+                if self.named_view(name).is_none() {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the figure draws the missing view {name}"
+                    )));
+                }
+                if self
+                    .snapshot
+                    .as_ref()
+                    .is_none_or(|snapshot| !snapshot.views.contains(&name.to_string()))
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the figure draws the view {name} outside the snapshot"
+                    )));
+                }
+            }
+        }
         if !self.overrides.is_empty() {
             for entry in &self.overrides {
                 if entry.selector_empty() {

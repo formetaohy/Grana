@@ -7,6 +7,7 @@ mod coloc_panel;
 mod coloring;
 mod command;
 mod export_panel;
+mod figure_panel;
 mod fitting;
 mod formula;
 mod inspector;
@@ -30,7 +31,7 @@ mod transfer;
 mod view;
 pub use grana_ui::widget;
 
-pub use chart::{comparison_page, page as chart_page};
+pub use chart::{comparison_page, figure_chart, page as chart_page};
 pub use chrome::{ChromeView, WindowAction, title_band};
 pub use command::shortcut;
 pub use fitting::{

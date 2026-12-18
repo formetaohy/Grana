@@ -30,6 +30,7 @@ pub(super) fn session_view<'a>(
         plate: session.plate(),
         labels: session.label_images(),
         views: session.views(),
+        figure: session.figure(),
         recent: session.recent(),
         import: session.import(),
         recovery: session.recovery(),
@@ -46,6 +47,7 @@ impl App {
             panes,
             workspace,
             export,
+            plate_export,
             output,
             chrome,
             ..
@@ -67,7 +69,11 @@ impl App {
         let failure = engine
             .as_ref()
             .and_then(|engine| engine.failure(grana_render::SlotId::PRIMARY));
-        let view = session_view(session, export.progress(), output.as_deref(), failure);
+        let progress = plate_export
+            .as_ref()
+            .and_then(super::figure::Plate::progress)
+            .or_else(|| export.progress());
+        let view = session_view(session, progress, output.as_deref(), failure);
         panes.set_surface(size);
         let frame = grana_editor::build(&mut surface.ui, actions, &view, panes, workspace);
         let wait = surface.ui.finish();
@@ -83,6 +89,7 @@ impl App {
                 panes,
                 workspace,
                 export,
+                plate_export,
                 output,
                 ..
             } = self;
@@ -93,7 +100,11 @@ impl App {
             let failure = engine
                 .as_ref()
                 .and_then(|engine| engine.failure(grana_render::SlotId::PRIMARY));
-            let view = session_view(session, export.progress(), output.as_deref(), failure);
+            let progress = plate_export
+                .as_ref()
+                .and_then(super::figure::Plate::progress)
+                .or_else(|| export.progress());
+            let view = session_view(session, progress, output.as_deref(), failure);
             panes.set_surface(size);
             let mut frame = Frame::default();
             grana_editor::apply(

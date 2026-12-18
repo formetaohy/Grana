@@ -63,6 +63,7 @@ labels! {
     batch_captured => "Captured" / "已完成";
     batch_protocol_digest => "Protocol digest" / "协议摘要";
     batch_batch_title => "Batch report" / "批处理报告";
+    batch_figure_title => "Figure plate" / "图版";
 }
 
 messages! {

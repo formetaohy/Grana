@@ -270,7 +270,8 @@ impl Session {
             self.document.panes.clone(),
             fingerprint,
         )
-        .with_animations(animations);
+        .with_animations(animations)
+        .with_figure(self.document.figure.clone());
         let hash = self.document_hash();
         self.tasks.document = Some(ProjectTransfer::save(project, path, hash));
     }
@@ -492,6 +493,7 @@ impl Session {
         self.document.current_view = None;
         self.document.views.clear();
         self.document.panes.clear();
+        self.document.figure = grana_board::Figure::default();
         self.document.history.clear();
         self.label_images.clear();
         self.tables = grana_image::Tables::empty();
@@ -557,6 +559,7 @@ impl Session {
                             view.timeline = self.document.animations.current().clone();
                             self.document.views = pending.project.views;
                             self.document.panes = pending.project.panes;
+                            self.document.figure = pending.project.figure;
                             self.document.export = view.export;
                             self.document.view = Some(view);
                             self.document.project = Some(pending.path);

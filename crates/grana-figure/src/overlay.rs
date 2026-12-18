@@ -221,7 +221,10 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
         overlay.space,
         overlay.legends,
         None,
-        true,
+        Frame {
+            backdrop: true,
+            scale: true,
+        },
     );
     if let Some(fault) = overlay.fault {
         let text = truncated(fault);
@@ -360,6 +363,12 @@ pub fn handles(overlay: &Viewport<'_>) -> Vec<Handle> {
     handles
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    pub(crate) backdrop: bool,
+    pub(crate) scale: bool,
+}
+
 pub(crate) fn figure(
     painter: &mut Painter,
     rect: Rect,
@@ -367,11 +376,13 @@ pub(crate) fn figure(
     space: Space,
     legends: &[Legend],
     caption: Option<&Placed>,
-    backdrop: bool,
+    frame: Frame,
 ) {
-    scale_bar(painter, rect, world_per_point, space, backdrop);
-    paint_caption(painter, rect, caption, backdrop);
-    paint_legends(painter, rect, legends, backdrop);
+    if frame.scale {
+        scale_bar(painter, rect, world_per_point, space, frame.backdrop);
+    }
+    paint_caption(painter, rect, caption, frame.backdrop);
+    paint_legends(painter, rect, legends, frame.backdrop);
 }
 
 pub fn caption(scene: &Scene, time: u32, language: Language) -> Caption {

@@ -206,7 +206,8 @@ impl Session {
             field.document.panes.clone(),
             field.fingerprint,
         )
-        .with_animations(field.document.animations.clone());
+        .with_animations(field.document.animations.clone())
+        .with_figure(field.document.figure.clone());
         let hash = field.document.hash();
         self.tasks.document = Some(ProjectTransfer::save_field(project, path, hash, series));
         true

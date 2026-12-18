@@ -54,6 +54,61 @@ pub fn comparison_page(view: &SessionView<'_>, workspace: &Workspace) -> Option<
     .map(|built| built.page)
 }
 
+pub fn figure_chart(
+    view: &SessionView<'_>,
+    workspace: &Workspace,
+    kind: &grana_board::PanelKind,
+) -> Option<Page> {
+    match kind {
+        grana_board::PanelKind::Plot => {
+            page(view, workspace.distribution_style, workspace.language)
+        }
+        grana_board::PanelKind::Comparison {
+            metric,
+            axis,
+            group,
+            key,
+        } => {
+            let metrics = view.batch.as_ref().map_or(&[][..], |batch| batch.metrics);
+            let rows = view
+                .batch
+                .as_ref()
+                .map_or(&[][..], |batch| batch.comparison);
+            let tests = view
+                .batch
+                .as_ref()
+                .map_or(&[][..], |batch| batch.significance);
+            let interactions = view
+                .batch
+                .as_ref()
+                .map_or(&[][..], |batch| batch.interactions);
+            let index = match metric.as_deref().filter(|name| !name.is_empty()) {
+                Some(name) => metrics.iter().position(|metric| metric.key() == name)?,
+                None => 0,
+            };
+            let metric = metrics.get(index)?;
+            let axis = match axis {
+                grana_board::Axis::Conditions => grana_report::Axis::Conditions,
+                grana_board::Axis::Frames => grana_report::Axis::Frames,
+            };
+            comparison_chart(ComparisonRequest {
+                rows,
+                tests,
+                interactions,
+                metric,
+                index,
+                axis,
+                group: group.as_deref().filter(|name| !name.is_empty()),
+                key: key.as_deref().filter(|name| !name.is_empty()),
+                style: workspace.distribution_style,
+                language: workspace.language,
+            })
+            .map(|built| built.page)
+        }
+        grana_board::PanelKind::View { .. } | grana_board::PanelKind::Note { .. } => None,
+    }
+}
+
 fn plot_page(
     view: &SessionView<'_>,
     distribution: DistributionStyle,

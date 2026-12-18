@@ -418,6 +418,14 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         calibration: scene.dataset.pyramid().calibration(),
     };
     let animation = task.protocol.selected_timeline();
+    let figure = task
+        .protocol
+        .figure()
+        .filter(|figure| !figure.panels.is_empty())
+        .cloned();
+    let panel_size = figure.as_ref().map(grana_board::panel_size);
+    let mut figure_views = Vec::new();
+    let mut figure_legends = Vec::new();
     if let Some(spec) = task.protocol.snapshot() {
         let capture = task.capture.ok_or(Fault::NoRenderer)?;
         let render = Channels::render(Arc::clone(&reader), &scene);
@@ -466,20 +474,52 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     },
                 });
                 let view = view_state(Some(named.view()), None, &scene);
-                ViewCapture {
+                let capture = ViewCapture {
                     capture,
                     render: &render,
                     scene: &scene,
                     spec: &spec,
                     cancel: task.cancel,
                     folder,
+                };
+                capture.view(view.clone(), stem)?;
+                if let (Some(figure), Some(size)) = (figure.as_ref(), panel_size)
+                    && figure.view_panels().any(|candidate| candidate == name)
+                {
+                    let file = format!("figure{stem}.png");
+                    capture.panel(view.clone(), &file, size)?;
+                    let mut camera = Camera::new(35.0);
+                    camera.restore(view.camera);
+                    let world_per_point = camera.world_per_point(size[1] as f32, camera.distance());
+                    figure_views.push(super::figure::FigureView {
+                        name: name.clone(),
+                        file,
+                        world_per_point,
+                        physical: scene.space() == grana_volume::Space::Physical,
+                    });
+                    grana_board::merge_legends(
+                        &mut figure_legends,
+                        grana_board::legends(&scene, language())?,
+                    );
                 }
-                .view(view, stem)?;
             }
             scene
                 .apply_presentation(&original)
                 .map_err(|fault| Fault::external(fault.detail().to_string()))?;
             scene.set_time(time.min(scene.frame_count() - 1));
+        }
+    }
+    if let Some(figure) = figure.as_ref() {
+        let has_views = figure.view_panels().next().is_some();
+        if !has_views || !figure_views.is_empty() {
+            let capture = super::figure::Capture {
+                views: figure_views,
+                legends: figure_legends,
+            };
+            let text = toml::to_string(&capture).map_err(|error| Fault::Serialize {
+                detail: error.to_string(),
+            })?;
+            write(&folder.join(super::figure::CAPTURE), &text)?;
         }
     }
     let mut recorded = Vec::new();
@@ -557,7 +597,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Vec::new(),
             fingerprint,
         )
-        .with_animations(animations);
+        .with_animations(animations)
+        .with_figure(task.protocol.figure().cloned().unwrap_or_default());
         let file = format!("{}.grana", slug(&project_name));
         let mut progress = |done: usize, total: usize| {
             let _ = task.events.send(Event::Progress {
@@ -653,6 +694,24 @@ impl ViewCapture<'_> {
             )?;
         }
         Ok(())
+    }
+
+    fn panel(&self, view: ViewState, file: &str, size: [u32; 2]) -> Result<(), Fault> {
+        let request = CaptureRequest {
+            view,
+            size,
+            transparent: false,
+            kind: CaptureKind::Panel {
+                time: self.scene.time(),
+            },
+        };
+        self.capture.capture(
+            self.render,
+            self.scene,
+            &request,
+            self.cancel,
+            &self.folder.join(file),
+        )
     }
 }
 

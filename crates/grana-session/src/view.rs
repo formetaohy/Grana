@@ -251,6 +251,7 @@ pub struct SessionView<'a> {
     pub plate: Option<PlateView<'a>>,
     pub labels: &'a [String],
     pub views: &'a [NamedView],
+    pub figure: &'a grana_board::Figure,
     pub recent: &'a [crate::RecentEntry],
     pub import: &'a [ImportNote],
     pub recovery: Option<RecoveryView<'a>>,

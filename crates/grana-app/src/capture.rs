@@ -78,7 +78,7 @@ impl Capture for OfflineCapture {
         let size = OutputSize::of(request.size[0], request.size[1]);
         let size = match request.kind {
             CaptureKind::Movie => size.even(),
-            CaptureKind::Still { .. } | CaptureKind::Sequence => size,
+            CaptureKind::Still { .. } | CaptureKind::Sequence | CaptureKind::Panel { .. } => size,
         };
         let camera = request.view.camera;
         let rendered = Arc::new(Channels::render(channels.image_shared(), scene));
@@ -91,6 +91,9 @@ impl Capture for OfflineCapture {
                 camera,
                 scene.region,
             ),
+            CaptureKind::Panel { time } => {
+                crate::capture_plan::panel(path.to_path_buf(), size, time, camera, scene.region)
+            }
             CaptureKind::Movie => crate::capture_plan::movie(
                 path.to_path_buf(),
                 size,

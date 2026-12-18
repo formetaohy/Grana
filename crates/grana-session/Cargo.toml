@@ -12,6 +12,7 @@ grana-warp = { workspace = true }
 glam = { workspace = true }
 grana-analysis = { workspace = true }
 grana-animation = { workspace = true }
+grana-board = { workspace = true }
 grana-calibration = { workspace = true }
 grana-display = { workspace = true }
 grana-dir = { workspace = true }

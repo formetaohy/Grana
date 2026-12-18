@@ -101,6 +101,8 @@ impl Session {
             self.fingerprint,
             self.protocol.as_ref(),
         )
+        .map_err(|error| Fault::external(error.to_string()))?
+        .with_figure(self.document.figure.clone())
         .map_err(|error| Fault::external(error.to_string()))?;
         let protocol = match self.stitch_spec.clone() {
             Some(stitch) => protocol
@@ -453,6 +455,7 @@ impl Session {
                 }
             }
         }
+        self.document.figure = protocol.figure().cloned().unwrap_or_default();
         let Some(scene) = self.document.scene.as_ref() else {
             return;
         };

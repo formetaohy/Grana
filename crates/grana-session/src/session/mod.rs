@@ -121,6 +121,7 @@ pub struct Effects {
     pub save_project: Option<bool>,
     pub snapshot: bool,
     pub figure: bool,
+    pub figure_plate: Option<grana_board::Format>,
     pub lineage: bool,
     pub chart: bool,
     pub comparison: bool,
@@ -746,6 +747,9 @@ impl Session {
     pub fn views(&self) -> &[NamedView] {
         &self.document.views
     }
+    pub fn figure(&self) -> &grana_board::Figure {
+        &self.document.figure
+    }
     pub fn import(&self) -> &[ImportNote] {
         &self.import
     }
@@ -826,7 +830,10 @@ impl Session {
             self.notices.say(Message::error(Notice::NoNamedView));
             return false;
         }
-        self.document.views.remove(index);
+        let removed = self.document.views.remove(index);
+        self.document.figure.panels.retain(|panel| {
+            !matches!(&panel.kind, grana_board::PanelKind::View { view } if view == &removed.name)
+        });
         self.touch();
         true
     }

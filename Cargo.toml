@@ -63,6 +63,7 @@ openreadout-em = "0.4"
 openreadout-wsi = "0.4"
 openreadout-hcs = "0.4"
 png = "0.18"
+tiny-skia = "0.11"
 weezl = "0.2"
 fax = "0.3"
 zune-jpeg = "0.5"
@@ -93,6 +94,7 @@ grana-volume = { version = "0.2.3", path = "crates/grana-volume" }
 grana-object = { version = "0.2.3", path = "crates/grana-object" }
 grana-profile = { version = "0.2.3", path = "crates/grana-profile" }
 grana-gpu = { version = "0.2.3", path = "crates/grana-gpu" }
+grana-board = { version = "0.2.3", path = "crates/grana-board" }
 grana-figure = { version = "0.2.3", path = "crates/grana-figure" }
 grana-engine = { version = "0.2.3", path = "crates/grana-engine" }
 grana-i18n = { version = "0.2.3", path = "crates/grana-i18n" }

@@ -11,6 +11,7 @@ grana-plugin-api = { workspace = true }
 grana-warp = { workspace = true }
 grana-file = { workspace = true }
 grana-animation = { workspace = true }
+grana-board = { workspace = true }
 grana-display = { workspace = true }
 grana-codec = { workspace = true }
 grana-geometry = { workspace = true }

@@ -49,6 +49,56 @@ impl Encode for Project {
         self.animations.encode(writer);
         self.views.encode(writer);
         self.panes.encode(writer);
+        self.figure.encode(writer);
+    }
+}
+
+impl Encode for grana_board::Figure {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.string(&self.title);
+        writer.u8(self.columns);
+        writer.count(self.panels.len());
+        for panel in &self.panels {
+            writer.string(&panel.title);
+            match &panel.kind {
+                grana_board::PanelKind::View { view } => {
+                    writer.u8(0);
+                    writer.string(view);
+                }
+                grana_board::PanelKind::Plot => writer.u8(1),
+                grana_board::PanelKind::Comparison {
+                    metric,
+                    axis,
+                    group,
+                    key,
+                } => {
+                    writer.u8(2);
+                    for value in [metric, group, key] {
+                        match value {
+                            Some(text) => {
+                                writer.bool(true);
+                                writer.string(text);
+                            }
+                            None => writer.bool(false),
+                        }
+                    }
+                    writer.u8(axis.index() as u8);
+                }
+                grana_board::PanelKind::Note { text } => {
+                    writer.u8(3);
+                    writer.string(text);
+                }
+            }
+        }
+        writer.bool(self.scale.enabled);
+        match self.scale.length {
+            Some(length) => {
+                writer.bool(true);
+                writer.f32(length);
+            }
+            None => writer.bool(false),
+        }
+        writer.bool(self.legend.enabled);
     }
 }
 

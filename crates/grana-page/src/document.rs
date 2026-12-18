@@ -57,6 +57,145 @@ pub fn compose(pages: &[Chart]) -> Result<Document, Fault> {
     Ok(document)
 }
 
+pub fn placed(marks: &[Mark], offset: [f32; 2], scale: f32) -> Vec<Mark> {
+    assert!(
+        scale.is_finite() && scale > 0.0 && offset.iter().all(|value| value.is_finite()),
+        "a placed figure carries a finite scale and offset"
+    );
+    let point = |value: [f32; 2]| [offset[0] + value[0] * scale, offset[1] + value[1] * scale];
+    let rect = |value: Rect| {
+        Rect::from_min_max(
+            grana_ui::Vec2::from(point(value.min.to_array())),
+            grana_ui::Vec2::from(point(value.max.to_array())),
+        )
+    };
+    let corners = |value: grana_ui::Corners, bounds: Rect| {
+        let resolved = value.resolved(bounds.size());
+        grana_ui::Corners {
+            top_left: resolved.top_left * scale,
+            top_right: resolved.top_right * scale,
+            bottom_right: resolved.bottom_right * scale,
+            bottom_left: resolved.bottom_left * scale,
+        }
+    };
+    marks
+        .iter()
+        .map(|mark| match mark {
+            Mark::Rect {
+                rect: bounds,
+                corners: shape,
+                color,
+                clip,
+            } => Mark::Rect {
+                rect: rect(*bounds),
+                corners: corners(*shape, *bounds),
+                color: *color,
+                clip: rect(*clip),
+            },
+            Mark::Gradient {
+                rect: bounds,
+                corners: shape,
+                top,
+                bottom,
+                clip,
+            } => Mark::Gradient {
+                rect: rect(*bounds),
+                corners: corners(*shape, *bounds),
+                top: *top,
+                bottom: *bottom,
+                clip: rect(*clip),
+            },
+            Mark::Border {
+                rect: bounds,
+                corners: shape,
+                width,
+                color,
+                clip,
+            } => Mark::Border {
+                rect: rect(*bounds),
+                corners: corners(*shape, *bounds),
+                width: width * scale,
+                color: *color,
+                clip: rect(*clip),
+            },
+            Mark::Triangle {
+                corners: points,
+                color,
+                clip,
+            } => Mark::Triangle {
+                corners: points.map(point),
+                color: *color,
+                clip: rect(*clip),
+            },
+            Mark::Segment {
+                from,
+                to,
+                width,
+                start,
+                end,
+                clip,
+            } => Mark::Segment {
+                from: point(*from),
+                to: point(*to),
+                width: width * scale,
+                start: *start,
+                end: *end,
+                clip: rect(*clip),
+            },
+            Mark::Arc {
+                center,
+                radius,
+                width,
+                start,
+                sweep,
+                color,
+                clip,
+            } => Mark::Arc {
+                center: point(*center),
+                radius: radius * scale,
+                width: width * scale,
+                start: *start,
+                sweep: *sweep,
+                color: *color,
+                clip: rect(*clip),
+            },
+            Mark::Outline {
+                contours,
+                color,
+                clip,
+            } => Mark::Outline {
+                contours: contours
+                    .iter()
+                    .map(|contour| {
+                        let mut placed = Contour::new(point(contour.start()));
+                        for curve in contour.curves() {
+                            placed.push(match *curve {
+                                Curve::Line(to) => Curve::Line(point(to)),
+                                Curve::Quad(control, to) => Curve::Quad(point(control), point(to)),
+                                Curve::Cubic(first, second, to) => {
+                                    Curve::Cubic(point(first), point(second), point(to))
+                                }
+                            });
+                        }
+                        placed
+                    })
+                    .collect(),
+                color: *color,
+                clip: rect(*clip),
+            },
+            Mark::Bitmap {
+                rect: bounds,
+                bitmap,
+                clip,
+            } => Mark::Bitmap {
+                rect: rect(*bounds),
+                bitmap: bitmap.clone(),
+                clip: rect(*clip),
+            },
+        })
+        .collect()
+}
+
 pub fn canvas(size: [u32; 2], marks: &[Mark]) -> Result<grana_vector::Page, Fault> {
     if size[0] == 0 || size[1] == 0 {
         return Err(Fault::VectorPoint);

@@ -25,6 +25,7 @@ mod editor;
 mod export;
 mod fail;
 mod fallback;
+mod figure;
 mod frame;
 mod gate;
 mod input;
@@ -135,6 +136,7 @@ pub(crate) struct App {
     crosshair_drag: Option<(usize, u8)>,
     plate: Option<(String, usize)>,
     export: Export,
+    plate_export: Option<figure::Plate>,
     resume: Option<Resume>,
     release: Option<Release>,
     deferred: Option<Deferred>,
@@ -237,6 +239,7 @@ impl App {
             crosshair_drag: None,
             plate: None,
             export: Export::new(),
+            plate_export: None,
             resume: None,
             release: None,
             deferred: None,
@@ -500,7 +503,7 @@ impl App {
         if !self.workspace.playback.playing && self.streaming() {
             delay = delay.min(self.stream_poll());
         }
-        if self.export.running() {
+        if self.export.running() || self.plate_export.is_some() {
             delay = delay.min(EXPORT_POLL);
         }
         if self.capture.is_some() {

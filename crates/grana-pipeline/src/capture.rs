@@ -9,6 +9,7 @@ use crate::channels::Channels;
 
 pub enum Kind {
     Still { time: u32 },
+    Panel { time: u32 },
     Movie,
     Sequence,
 }

@@ -17,6 +17,7 @@ pub(crate) struct Snapshot {
     pub(crate) animations: Animations,
     pub(crate) export: Export,
     pub(crate) views: Vec<NamedView>,
+    pub(crate) figure: grana_board::Figure,
     pub(crate) camera: Option<CameraState>,
     pub(crate) pyramid: Pyramid,
 }
@@ -28,6 +29,7 @@ impl Snapshot {
         animations: &Animations,
         export: Export,
         views: &[NamedView],
+        figure: &grana_board::Figure,
         camera: Option<CameraState>,
     ) -> Self {
         Self {
@@ -36,6 +38,7 @@ impl Snapshot {
             animations: animations.clone(),
             export,
             views: views.to_vec(),
+            figure: figure.clone(),
             camera,
             pyramid: scene.dataset.pyramid().clone(),
         }

@@ -7,7 +7,7 @@ use super::Plan;
 use super::Row;
 use super::resume::{self, Evidence};
 
-const ROOT_PARTS: [(&str, &str); 15] = [
+const ROOT_PARTS: [(&str, &str); 18] = [
     (
         grana_protocol::Protocol::FILE,
         grana_protocol::Protocol::MEDIA_TYPE,
@@ -26,6 +26,9 @@ const ROOT_PARTS: [(&str, &str); 15] = [
     (super::artifact::REPORT_HTML, "text/html"),
     (super::artifact::SHEET_PNG, "image/png"),
     (super::artifact::SIGNIFICANCE_PNG, "image/png"),
+    (super::artifact::FIGURE_PDF, "application/pdf"),
+    (super::artifact::FIGURE_PNG, "image/png"),
+    (super::artifact::FIGURE_SVG, "image/svg+xml"),
 ];
 
 struct Fingerprint {

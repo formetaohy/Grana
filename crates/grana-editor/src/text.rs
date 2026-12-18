@@ -96,6 +96,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::Keyframe => ("keyframes", "关键帧"),
         Action::Animation => ("animations", "动画"),
         Action::NamedView => ("named view", "命名视图"),
+        Action::Figure => ("figure plate", "图版"),
         Action::Export => ("export settings", "导出设置"),
         Action::TimelineFps => ("frame rate", "帧率"),
         Action::TimelineDuration => ("duration", "时长"),

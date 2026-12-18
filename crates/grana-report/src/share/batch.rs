@@ -25,6 +25,7 @@ pub struct BatchReport<'a> {
     pub title: &'a str,
     pub facts: &'a [(String, String)],
     pub comparison: &'a ComparisonReport,
+    pub figure: Option<&'a str>,
     pub records: &'a [BatchRecord<'a>],
     pub steps: &'a [String],
     pub files: &'a [String],
@@ -37,6 +38,9 @@ pub fn html(report: &BatchReport<'_>) -> Result<String, String> {
     let language = report.language;
     let mut page = document_open(report.title, language, report::batch_tag(language));
     hero(&mut page, report);
+    if let Some(figure) = report.figure {
+        figure_section(&mut page, figure, language);
+    }
     datasets(&mut page, report);
     comparison(&mut page, report, language)?;
     significance(&mut page, report, language);
@@ -74,6 +78,14 @@ fn hero(page: &mut String, report: &BatchReport<'_>) {
         );
     }
     page.push_str("</dl>\n</div>\n</section>\n");
+}
+
+fn figure_section(page: &mut String, figure: &str, language: Language) {
+    let _ = writeln!(
+        page,
+        "<section class=\"card\"><h2>{}</h2>\n<div class=\"chart\">{figure}</div></section>",
+        escape(report::batch_figure_title(language))
+    );
 }
 
 fn datasets(page: &mut String, report: &BatchReport<'_>) {

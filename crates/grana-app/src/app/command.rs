@@ -99,6 +99,9 @@ impl App {
         if effects.figure {
             self.begin_figure();
         }
+        if let Some(format) = effects.figure_plate {
+            self.begin_figure_plate(format);
+        }
         if effects.chart {
             self.begin_chart();
         }

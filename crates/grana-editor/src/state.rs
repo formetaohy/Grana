@@ -928,6 +928,7 @@ pub struct View<'a> {
     pub plate: Option<PlateView<'a>>,
     pub labels: &'a [String],
     pub views: &'a [grana_session::NamedView],
+    pub figure: &'a grana_board::Figure,
     pub recent: &'a [grana_session::RecentEntry],
     pub import: &'a [grana_session::ImportNote],
     pub camera: &'a Camera,

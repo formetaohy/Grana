@@ -75,6 +75,13 @@ pub fn movie_poses(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Overlay {
+    Full,
+    Panel,
+    None,
+}
+
 pub struct Plan {
     destination: Destination,
     size: OutputSize,
@@ -83,6 +90,7 @@ pub struct Plan {
     fps: u32,
     region: Region,
     samples: NonZeroU32,
+    overlay: Overlay,
 }
 
 impl Plan {
@@ -103,6 +111,7 @@ impl Plan {
             fps,
             region,
             samples,
+            overlay: Overlay::Full,
         }
     }
 
@@ -122,6 +131,20 @@ impl Plan {
             region,
             SAMPLES,
         )
+    }
+
+    pub fn panel(path: PathBuf, size: OutputSize, pose: Pose, region: Region) -> Self {
+        let mut plan = Self::common(
+            Destination::Image { path },
+            size,
+            false,
+            vec![pose],
+            0,
+            region,
+            SAMPLES,
+        );
+        plan.overlay = Overlay::Panel;
+        plan
     }
 
     pub fn figure(
@@ -212,7 +235,7 @@ impl Plan {
     }
 
     pub fn picture(size: OutputSize, pose: Pose, region: Region, samples: NonZeroU32) -> Self {
-        Self::common(
+        let mut plan = Self::common(
             Destination::Picture,
             size,
             false,
@@ -220,7 +243,9 @@ impl Plan {
             0,
             region,
             samples,
-        )
+        );
+        plan.overlay = Overlay::None;
+        plan
     }
 
     pub(crate) fn destination(&self) -> &Destination {
@@ -249,6 +274,10 @@ impl Plan {
 
     pub(crate) fn fps(&self) -> u32 {
         self.fps
+    }
+
+    pub(crate) fn overlay(&self) -> Overlay {
+        self.overlay
     }
 }
 

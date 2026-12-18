@@ -12,6 +12,7 @@ pub(crate) struct Document {
     pub(super) current_view: Option<ViewState>,
     pub(super) animations: Animations,
     pub(super) export: Export,
+    pub(super) figure: grana_board::Figure,
     pub(super) mask_stamps: Vec<u64>,
     pub(super) project: Option<PathBuf>,
     pub(super) baseline: Option<u64>,
@@ -29,6 +30,7 @@ impl Default for Document {
             current_view: None,
             animations: Animations::new(Timeline::new(30, 1.0)),
             export: Export::NATIVE,
+            figure: grana_board::Figure::default(),
             mask_stamps: Vec::new(),
             project: None,
             baseline: None,
@@ -53,6 +55,7 @@ impl Document {
                 ^ self.animations.document()
                 ^ views
                 ^ panes
+                ^ self.figure.document()
                 ^ self.export.document(),
         )
     }

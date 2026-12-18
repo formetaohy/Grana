@@ -142,6 +142,10 @@ impl App {
     pub(super) fn poll_export(&mut self) {
         let language = self.workspace.language;
         for report in self.export.poll() {
+            if self.plate_export.is_some() {
+                self.handle_plate(report);
+                continue;
+            }
             let message = match report {
                 Report::Finished(Outcome::Complete { path }) => {
                     grana_i18n::app::saved(language, &grana_offline::name(&path))
@@ -183,7 +187,7 @@ impl App {
 
     pub(super) fn export_ready(&mut self) -> bool {
         let language = self.workspace.language;
-        if self.export.running() {
+        if self.export.running() || self.plate_export.is_some() {
             self.set_output_message(grana_i18n::app::wait_export(language));
             return false;
         }
@@ -617,6 +621,40 @@ impl App {
             return;
         };
         self.start_export(plan);
+    }
+
+    pub(super) fn begin_figure_plate(&mut self, format: grana_board::Format) {
+        if !self.export_ready() {
+            return;
+        }
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let language = self.workspace.language;
+        if self.session.figure().panels.is_empty() {
+            self.set_output_message(grana_i18n::board::empty(language));
+            return;
+        }
+        let slug = grana_session::slug(scene.dataset.name());
+        let filter = match format {
+            grana_board::Format::Png => grana_i18n::board::export_png(language),
+            grana_board::Format::Svg => grana_i18n::board::export_svg(language),
+            grana_board::Format::Pdf => grana_i18n::board::export_pdf(language),
+        };
+        let extension = format.extension();
+        self.ask(
+            Inquiry::save(
+                grana_i18n::board::export_title(language),
+                format!("{slug}-plate.{extension}"),
+            )
+            .filter(filter, &[extension]),
+            move |app, path| {
+                let Some(path) = path else {
+                    return;
+                };
+                app.start_plate(path, format);
+            },
+        );
     }
 
     pub(super) fn cancel_export(&mut self) {

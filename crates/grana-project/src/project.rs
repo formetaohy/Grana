@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use grana_animation::{Animations, Timeline};
+use grana_board::Figure;
 use grana_display::CameraState;
 use grana_scene::{Dataset, Measure, MeasureState, Presentation, Scene, SceneShape, SceneState};
 use grana_store::SpillStore;
@@ -16,7 +17,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -83,6 +84,7 @@ pub struct Project {
     pub animations: Animations,
     pub views: Vec<NamedView>,
     pub panes: Vec<Pane>,
+    pub figure: Figure,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -282,6 +284,7 @@ impl Project {
             animations,
             views,
             panes,
+            figure: Figure::default(),
         }
     }
 
@@ -289,6 +292,13 @@ impl Project {
     pub fn with_animations(mut self, animations: Animations) -> Self {
         self.view.timeline = animations.current().clone();
         self.animations = animations;
+        self
+    }
+
+    #[must_use]
+    pub fn with_figure(mut self, figure: Figure) -> Self {
+        assert!(figure.valid(), "a project stores a valid figure");
+        self.figure = figure;
         self
     }
 

@@ -1005,6 +1005,116 @@ pub fn apply(
                 sheet.open = false;
                 commands.push(Command::UnmixChannels { dyes });
             }
+            Message::FigureAddView(name) => {
+                if view.views.iter().any(|saved| saved.name == name) {
+                    edit_figure(commands, view, |figure| {
+                        if figure.panels.len() < grana_board::MAX_PANELS {
+                            figure.panels.push(grana_board::Panel {
+                                title: name.clone(),
+                                kind: grana_board::PanelKind::View { view: name.clone() },
+                            });
+                        }
+                    });
+                }
+            }
+            Message::FigureAddPlot => {
+                edit_figure(commands, view, |figure| {
+                    if figure.panels.len() < grana_board::MAX_PANELS {
+                        figure.panels.push(grana_board::Panel {
+                            title: String::new(),
+                            kind: grana_board::PanelKind::Plot,
+                        });
+                    }
+                });
+            }
+            Message::FigureAddComparison => {
+                edit_figure(commands, view, |figure| {
+                    if figure.panels.len() < grana_board::MAX_PANELS {
+                        figure.panels.push(grana_board::Panel {
+                            title: String::new(),
+                            kind: grana_board::PanelKind::Comparison {
+                                metric: workspace.comparison_metric.clone(),
+                                axis: match workspace.comparison_axis {
+                                    crate::state::ComparisonAxis::Conditions => {
+                                        grana_board::Axis::Conditions
+                                    }
+                                    crate::state::ComparisonAxis::Frames => {
+                                        grana_board::Axis::Frames
+                                    }
+                                },
+                                group: workspace.comparison_group.clone(),
+                                key: workspace.comparison_key.clone(),
+                            },
+                        });
+                    }
+                });
+            }
+            Message::FigureAddNote => {
+                edit_figure(commands, view, |figure| {
+                    if figure.panels.len() < grana_board::MAX_PANELS {
+                        figure.panels.push(grana_board::Panel {
+                            title: String::new(),
+                            kind: grana_board::PanelKind::Note {
+                                text: String::new(),
+                            },
+                        });
+                    }
+                });
+            }
+            Message::FigureRemovePanel(index) => {
+                edit_figure(commands, view, |figure| {
+                    if index < figure.panels.len() {
+                        figure.panels.remove(index);
+                    }
+                });
+            }
+            Message::FigureMovePanel { index, up } => {
+                edit_figure(commands, view, |figure| {
+                    let target = if up {
+                        index.checked_sub(1)
+                    } else {
+                        Some(index + 1).filter(|target| *target < figure.panels.len())
+                    };
+                    if let Some(target) = target
+                        && index < figure.panels.len()
+                    {
+                        figure.panels.swap(index, target);
+                    }
+                });
+            }
+            Message::FigureSetTitle(title) => {
+                edit_figure(commands, view, |figure| figure.title = title);
+            }
+            Message::FigureSetColumns(columns) => {
+                if (1..=usize::from(grana_board::MAX_COLUMNS)).contains(&columns) {
+                    edit_figure(commands, view, |figure| figure.columns = columns as u8);
+                }
+            }
+            Message::FigureSetScaleEnabled(enabled) => {
+                edit_figure(commands, view, |figure| figure.scale.enabled = enabled);
+            }
+            Message::FigureSetScaleLength(length) => {
+                edit_figure(commands, view, |figure| figure.scale.length = length);
+            }
+            Message::FigureSetLegendEnabled(enabled) => {
+                edit_figure(commands, view, |figure| figure.legend.enabled = enabled);
+            }
+            Message::FigureSetPanelTitle { index, title } => {
+                edit_figure(commands, view, |figure| {
+                    if let Some(panel) = figure.panels.get_mut(index) {
+                        panel.title = title;
+                    }
+                });
+            }
+            Message::FigureSetPanelNote { index, text } => {
+                edit_figure(commands, view, |figure| {
+                    if let Some(panel) = figure.panels.get_mut(index)
+                        && let grana_board::PanelKind::Note { text: held } = &mut panel.kind
+                    {
+                        *held = text;
+                    }
+                });
+            }
             Message::DismissModal => {
                 if workspace.settings.open {
                     workspace.settings.open = false;
@@ -1053,6 +1163,18 @@ pub fn apply(
             }
             Message::Window(action) => frame.window.push(action),
         }
+    }
+}
+
+fn edit_figure(
+    commands: &mut Vec<Command>,
+    view: &SessionView<'_>,
+    edit: impl FnOnce(&mut grana_board::Figure),
+) {
+    let mut figure = view.figure.clone();
+    edit(&mut figure);
+    if figure.valid() {
+        commands.push(Command::SetFigure(figure));
     }
 }
 

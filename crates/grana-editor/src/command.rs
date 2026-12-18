@@ -191,6 +191,12 @@ pub(crate) const SPECS: &[Spec] = &[
         action: Action::Panel(Panel::Plate),
     },
     Spec {
+        id: "panel.figure",
+        symbol: Icon::Grid,
+        shortcut: Some(Shortcut::new('9', false)),
+        action: Action::Panel(Panel::Figure),
+    },
+    Spec {
         id: "panel.batch",
         symbol: Icon::Layers,
         shortcut: Some(Shortcut::new('7', false)),

@@ -68,7 +68,14 @@ impl Decode for Project {
         let animations = Animations::decode(reader)?;
         let views = Vec::<NamedView>::decode(reader)?;
         let panes = Vec::<Pane>::decode(reader)?;
-        if panes.is_empty() || view.timeline != *animations.current() {
+        let figure = grana_board::Figure::decode(reader)?;
+        if panes.is_empty()
+            || view.timeline != *animations.current()
+            || !figure.valid()
+            || figure
+                .view_panels()
+                .any(|name| !views.iter().any(|view| view.name == name))
+        {
             return Err(FAULT_SHAPE);
         }
         let project = Self {
@@ -81,6 +88,7 @@ impl Decode for Project {
             animations,
             views,
             panes,
+            figure,
         };
         let unique = {
             let mut names = HashSet::with_capacity(project.views.len());
@@ -101,6 +109,74 @@ impl Decode for Pane {
         Ok(Self {
             view: ViewState::decode(reader)?,
         })
+    }
+}
+
+impl Decode for grana_board::Figure {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let title = reader.string()?;
+        let columns = reader.u8()?;
+        let count = reader.count(8)?;
+        let mut panels = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            let title = reader.string()?;
+            let kind = match reader.u8()? {
+                0 => grana_board::PanelKind::View {
+                    view: reader.string()?,
+                },
+                1 => grana_board::PanelKind::Plot,
+                2 => {
+                    let metric = decode_option_string(reader)?;
+                    let group = decode_option_string(reader)?;
+                    let key = decode_option_string(reader)?;
+                    let axis = match reader.u8()? {
+                        0 => grana_board::Axis::Conditions,
+                        1 => grana_board::Axis::Frames,
+                        _ => return Err(FAULT_TAG),
+                    };
+                    grana_board::PanelKind::Comparison {
+                        metric,
+                        axis,
+                        group,
+                        key,
+                    }
+                }
+                3 => grana_board::PanelKind::Note {
+                    text: reader.string()?,
+                },
+                _ => return Err(FAULT_TAG),
+            };
+            panels.push(grana_board::Panel { title, kind });
+        }
+        let scale_enabled = reader.bool()?;
+        let scale_length = match reader.bool()? {
+            true => Some(reader.f32()?),
+            false => None,
+        };
+        let legend_enabled = reader.bool()?;
+        let figure = grana_board::Figure {
+            title,
+            columns,
+            panels,
+            scale: grana_board::Scale {
+                enabled: scale_enabled,
+                length: scale_length,
+            },
+            legend: grana_board::Legend {
+                enabled: legend_enabled,
+            },
+        };
+        if !figure.valid() {
+            return Err(FAULT_VALUE);
+        }
+        Ok(figure)
+    }
+}
+
+fn decode_option_string(reader: &mut Reader<'_>) -> Result<Option<String>, &'static str> {
+    match reader.bool()? {
+        true => Ok(Some(reader.string()?)),
+        false => Ok(None),
     }
 }
 

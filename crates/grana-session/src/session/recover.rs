@@ -136,7 +136,8 @@ impl Session {
             self.document.panes.clone(),
             fingerprint,
         )
-        .with_animations(animations);
+        .with_animations(animations)
+        .with_figure(self.document.figure.clone());
         let entry = RecoveryEntry::new(
             &name,
             target,

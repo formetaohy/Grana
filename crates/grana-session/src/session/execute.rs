@@ -59,6 +59,11 @@ impl Session {
             Command::SaveProjectAs => effects.save_project = Some(true),
             Command::SaveSnapshot => effects.snapshot = true,
             Command::SaveFigure => effects.figure = true,
+            Command::SaveFigurePlate(format) => effects.figure_plate = Some(format),
+            Command::SetFigure(figure) => {
+                assert!(figure.valid(), "a figure command carries a valid figure");
+                self.document.figure = figure;
+            }
             Command::SaveLineage => effects.lineage = true,
             Command::SaveChart => effects.chart = true,
             Command::SaveComparison => effects.comparison = true,
@@ -1293,6 +1298,7 @@ impl Session {
             &self.document.animations,
             self.document.export,
             &self.document.views,
+            &self.document.figure,
             self.document.current_view.as_ref().map(|view| view.camera),
         ))
     }
@@ -1397,6 +1403,7 @@ impl Session {
             animations,
             export,
             views,
+            figure,
             camera,
             pyramid,
         } = snapshot;
@@ -1422,6 +1429,7 @@ impl Session {
         self.document.animations = animations.clamped(scene.frame_count());
         self.document.export = export;
         self.document.views = views;
+        self.document.figure = figure;
         let placed = camera.filter(|camera| {
             self.document
                 .current_view

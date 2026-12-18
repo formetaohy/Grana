@@ -4,6 +4,7 @@ pub mod animation;
 pub mod annotation;
 pub mod app;
 pub mod batch;
+pub mod board;
 pub mod coloc;
 pub mod common;
 pub mod console;

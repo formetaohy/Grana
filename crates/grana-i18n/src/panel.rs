@@ -7,6 +7,7 @@ labels! {
     relations => "Relations" / "关系";
     annotations => "Annotations" / "标注";
     plate => "Plate" / "孔板";
+    figure => "Figure" / "图版";
     batch => "Batch" / "批处理";
     animation => "Animation" / "动画";
     view_tab => "View" / "视图";
@@ -18,6 +19,7 @@ labels! {
     show_relations => "Show Relations" / "显示关系";
     show_annotations => "Show Annotations" / "显示标注";
     show_plate => "Show Plate" / "显示孔板";
+    show_figure => "Show Figure" / "显示图版";
     show_batch => "Show Batch" / "显示批处理";
     show_animation => "Show Animation" / "显示动画";
     depth_inferred => "inferred" / "推算";

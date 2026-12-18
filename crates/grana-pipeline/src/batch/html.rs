@@ -10,6 +10,7 @@ pub(super) fn write(
     rows: &[Option<Row>],
     comparison: &ComparisonReport,
     digests: &Digests,
+    figure: Option<&str>,
     produced: &mut Vec<&'static str>,
 ) -> Result<(), Fault> {
     let language = pipeline::language();
@@ -117,6 +118,7 @@ pub(super) fn write(
         title: &title,
         facts: &facts,
         comparison,
+        figure,
         records: &records,
         steps: &steps,
         files: &files,

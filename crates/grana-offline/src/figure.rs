@@ -12,6 +12,7 @@ pub(crate) struct Figure<'a> {
     pub(crate) legends: &'a [Legend],
     pub(crate) caption: Option<&'a Caption>,
     pub(crate) backdrop: bool,
+    pub(crate) scale_bar: bool,
     pub(crate) space: grana_volume::Space,
 }
 
@@ -75,6 +76,7 @@ pub(crate) fn instances(
             caption: figure.caption,
             labels: &prepared.labels,
             annotations: &prepared.annotations,
+            scale_bar: figure.scale_bar,
         },
         figure.backdrop,
     )
@@ -101,6 +103,7 @@ pub(crate) fn marks(
             caption: figure.caption,
             labels: &prepared.labels,
             annotations: &prepared.annotations,
+            scale_bar: figure.scale_bar,
         },
         figure.backdrop,
     )

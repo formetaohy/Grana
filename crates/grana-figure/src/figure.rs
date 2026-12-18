@@ -12,6 +12,7 @@ pub struct Contents<'a> {
     pub caption: Option<&'a Caption>,
     pub labels: &'a [PlacedLabel],
     pub annotations: &'a [PlacedAnnotation],
+    pub scale_bar: bool,
 }
 
 pub fn instances<A: Clone>(
@@ -38,7 +39,10 @@ pub fn instances<A: Clone>(
             contents.space,
             contents.legends,
             placed.as_ref(),
-            backdrop,
+            overlay::Frame {
+                backdrop,
+                scale: contents.scale_bar,
+            },
         );
         labels::paint(painter, rect, contents.labels);
         annotation::paint(painter, rect, contents.annotations);
@@ -69,7 +73,10 @@ pub fn marks<A: Clone>(
             contents.space,
             contents.legends,
             placed.as_ref(),
-            backdrop,
+            overlay::Frame {
+                backdrop,
+                scale: contents.scale_bar,
+            },
         );
         labels::paint(painter, rect, contents.labels);
         annotation::paint(painter, rect, contents.annotations);

@@ -89,29 +89,32 @@ pub enum Panel {
     Relations,
     Annotations,
     Plate,
+    Figure,
     Batch,
     Animation,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 8] = [
+    pub const ALL: [Panel; 9] = [
         Panel::Statistics,
         Panel::Tracks,
         Panel::Colocalization,
         Panel::Relations,
         Panel::Annotations,
         Panel::Plate,
+        Panel::Figure,
         Panel::Batch,
         Panel::Animation,
     ];
 
-    pub(crate) const VIEWED: [Panel; 7] = [
+    pub(crate) const VIEWED: [Panel; 8] = [
         Panel::Statistics,
         Panel::Tracks,
         Panel::Colocalization,
         Panel::Relations,
         Panel::Annotations,
         Panel::Plate,
+        Panel::Figure,
         Panel::Animation,
     ];
 
@@ -131,6 +134,7 @@ impl Panel {
             Self::Relations => grana_i18n::panel::relations(language),
             Self::Annotations => grana_i18n::panel::annotations(language),
             Self::Plate => grana_i18n::panel::plate(language),
+            Self::Figure => grana_i18n::panel::figure(language),
             Self::Batch => grana_i18n::panel::batch(language),
             Self::Animation => grana_i18n::panel::animation(language),
         }
@@ -211,6 +215,7 @@ pub fn build(
         plate: view.plate,
         labels: view.labels,
         views: view.views,
+        figure: view.figure,
         recent: view.recent,
         import: view.import,
         camera: focused.camera(),
@@ -611,6 +616,7 @@ fn dock<'a>(
                 Panel::Relations => crate::relation_panel::view(ctx, state),
                 Panel::Annotations => crate::annotation_panel::view(ctx, state),
                 Panel::Plate => crate::plate_panel::view(ctx, state, content.width()),
+                Panel::Figure => crate::figure_panel::view(ctx, state, content.width()),
                 Panel::Batch => crate::batch_panel::view(ctx, state),
                 Panel::Animation => crate::animation_panel::view(ctx, state),
                 Panel::Statistics | Panel::Tracks => {

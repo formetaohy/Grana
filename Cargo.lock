@@ -3858,6 +3858,7 @@ dependencies = [
  "glam 0.30.10",
  "grana-animation",
  "grana-archive",
+ "grana-board",
  "grana-brand",
  "grana-dir",
  "grana-display",
@@ -3926,6 +3927,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-board"
+version = "0.2.3"
+dependencies = [
+ "glam 0.30.10",
+ "grana-chart",
+ "grana-display",
+ "grana-figure",
+ "grana-file",
+ "grana-i18n",
+ "grana-measure",
+ "grana-page",
+ "grana-raster",
+ "grana-scene",
+ "grana-text",
+ "grana-ui",
+ "grana-vector",
+ "grana-volume",
+ "serde",
+]
+
+[[package]]
 name = "grana-brand"
 version = "0.2.3"
 dependencies = [
@@ -3983,6 +4005,7 @@ dependencies = [
  "glam 0.30.10",
  "grana-analysis",
  "grana-animation",
+ "grana-board",
  "grana-brand",
  "grana-chart",
  "grana-display",
@@ -4093,7 +4116,7 @@ dependencies = [
  "oxiarc-lzma",
  "oxideav-mjpeg",
  "parquet",
- "png",
+ "png 0.18.1",
  "quick-xml 0.41.0",
  "rayon",
  "serde_json",
@@ -4314,7 +4337,7 @@ dependencies = [
  "grana-brand",
  "grana-file",
  "grana-ui",
- "png",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "toml",
@@ -4333,6 +4356,7 @@ dependencies = [
  "grana-ui",
  "grana-vector",
  "serde",
+ "tiny-skia",
  "toml",
 ]
 
@@ -4344,6 +4368,7 @@ dependencies = [
  "grana-analysis",
  "grana-animation",
  "grana-archive",
+ "grana-board",
  "grana-calibration",
  "grana-chart",
  "grana-dir",
@@ -4378,6 +4403,7 @@ dependencies = [
  "grana-store",
  "grana-sync",
  "grana-text",
+ "grana-vector",
  "grana-video",
  "grana-volume",
  "grana-warp",
@@ -4451,6 +4477,7 @@ name = "grana-project"
 version = "0.2.3"
 dependencies = [
  "grana-animation",
+ "grana-board",
  "grana-codec",
  "grana-display",
  "grana-file",
@@ -4475,6 +4502,7 @@ version = "0.2.3"
 dependencies = [
  "glam 0.30.10",
  "grana-animation",
+ "grana-board",
  "grana-display",
  "grana-file",
  "grana-geometry",
@@ -4503,7 +4531,7 @@ dependencies = [
  "grana-file",
  "grana-text",
  "grana-volume",
- "png",
+ "png 0.18.1",
  "thiserror 2.0.21",
 ]
 
@@ -4611,6 +4639,7 @@ dependencies = [
  "grana-analysis",
  "grana-animation",
  "grana-archive",
+ "grana-board",
  "grana-calibration",
  "grana-dir",
  "grana-display",
@@ -4764,7 +4793,7 @@ dependencies = [
  "grana-raster",
  "grana-sync",
  "openh264",
- "png",
+ "png 0.18.1",
  "thiserror 2.0.21",
 ]
 
@@ -5165,7 +5194,7 @@ dependencies = [
  "image-webp",
  "moxcms",
  "num-traits",
- "png",
+ "png 0.18.1",
  "qoi",
  "ravif",
  "rayon",
@@ -6983,7 +7012,7 @@ dependencies = [
  "base64 0.23.1",
  "openreadout-codecs",
  "openreadout-core",
- "png",
+ "png 0.18.1",
  "rayon",
  "roxmltree",
  "serde_json",
@@ -7300,6 +7329,19 @@ dependencies = [
  "pliron",
  "thiserror 2.0.21",
  "tracel-rspirv",
+]
+
+[[package]]
+name = "png"
+version = "0.17.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526"
+dependencies = [
+ "bitflags 1.3.2",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]
@@ -9057,6 +9099,7 @@ dependencies = [
  "bytemuck",
  "cfg-if",
  "log",
+ "png 0.17.16",
  "tiny-skia-path",
 ]
 

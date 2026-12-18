@@ -14,10 +14,22 @@ pub fn write_page(page: &Page, path: &Path) -> Result<PathBuf, Fault> {
 }
 
 pub fn write_report(pages: &[Page], recorded: &[Recorded], path: &Path) -> Result<PathBuf, Fault> {
+    write_report_with_pages(pages, &[], recorded, path)
+}
+
+pub fn write_report_with_pages(
+    pages: &[Page],
+    extra: &[grana_vector::Page],
+    recorded: &[Recorded],
+    path: &Path,
+) -> Result<PathBuf, Fault> {
     let format = Format::of(path).ok_or_else(|| Format::fault(path))?;
     let mut document = grana_vector::Document::new();
     for page in pages {
         document.push(canvas(page.size(), &page.marks())?);
+    }
+    for page in extra {
+        document.push(page.clone());
     }
     for plate in plates(recorded) {
         document.push(match plate.as_slice() {

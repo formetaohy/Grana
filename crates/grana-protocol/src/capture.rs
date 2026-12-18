@@ -533,6 +533,7 @@ impl Protocol {
             selected_animation,
             views,
             snapshot,
+            figure: None,
             overrides: carried.map_or_else(Vec::new, |protocol| protocol.overrides.clone()),
         }
         .checked()

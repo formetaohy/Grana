@@ -79,6 +79,8 @@ pub struct Protocol {
     views: Vec<NamedViewSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot: Option<SnapshotSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    figure: Option<grana_board::Figure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     overrides: Vec<OverrideSpec>,
 }
@@ -297,6 +299,15 @@ impl Protocol {
 
     pub fn snapshot(&self) -> Option<SnapshotSpec> {
         self.snapshot.clone()
+    }
+
+    pub fn figure(&self) -> Option<&grana_board::Figure> {
+        self.figure.as_ref()
+    }
+
+    pub fn with_figure(mut self, figure: grana_board::Figure) -> Result<Self, ProtocolError> {
+        self.figure = (!figure.is_empty()).then_some(figure);
+        self.checked()
     }
 
     pub fn overrides(&self) -> &[OverrideSpec] {
@@ -709,6 +720,9 @@ impl Protocol {
                 .join(", ");
             summary.push_str(&format!(" · views {names}"));
         }
+        if let Some(figure) = self.figure.as_ref() {
+            summary.push_str(&format!(" · figure with {} panels", figure.panels.len()));
+        }
         if let Some(snapshot) = self.snapshot.as_ref() {
             summary.push_str(&format!(
                 " · snapshot {}×{}",
@@ -896,10 +910,38 @@ mod tests {
             None,
             None,
         )
+        .unwrap()
+        .with_figure(grana_board::Figure {
+            title: "Plate".to_string(),
+            columns: 1,
+            panels: vec![
+                grana_board::Panel {
+                    title: "Note".to_string(),
+                    kind: grana_board::PanelKind::Note {
+                        text: "Measured at 10 um".to_string(),
+                    },
+                },
+                grana_board::Panel {
+                    title: "Chart".to_string(),
+                    kind: grana_board::PanelKind::Comparison {
+                        metric: Some("area".to_string()),
+                        axis: grana_board::Axis::Frames,
+                        group: Some("control".to_string()),
+                        key: None,
+                    },
+                },
+            ],
+            scale: grana_board::Scale {
+                enabled: true,
+                length: Some(5.0),
+            },
+            legend: grana_board::Legend { enabled: false },
+        })
         .unwrap();
         let text = protocol.to_toml().unwrap();
         let parsed = Protocol::from_toml(&text).unwrap();
         assert_eq!(parsed, protocol);
+        assert_eq!(parsed.figure().map(|figure| figure.panels.len()), Some(2));
         assert!(matches!(
             parsed.sets()[0].source(),
             SourceSpec::Empty { .. }

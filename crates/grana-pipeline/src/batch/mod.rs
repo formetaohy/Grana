@@ -1,6 +1,7 @@
 mod artifact;
 mod channel;
 mod discover;
+mod figure;
 mod gate;
 mod html;
 mod manifest;
@@ -727,9 +728,17 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                 }
             }
         }
-        if !pages.is_empty() || !recorded.is_empty() {
-            match grana_page::write_report(
+        let figure_pages = match figure::write(&plan, &rows, &report, &mut produced) {
+            Ok(pages) => pages,
+            Err(detail) => {
+                let _ = events.send(Event::Failed(detail));
+                Vec::new()
+            }
+        };
+        if !pages.is_empty() || !figure_pages.is_empty() || !recorded.is_empty() {
+            match grana_page::write_report_with_pages(
                 &pages,
+                &figure_pages,
                 &recorded,
                 &plan.output.join(artifact::REPORT_PDF),
             ) {
@@ -754,7 +763,17 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         if let Err(detail) = sheet::significance(&plan, &report, &mut produced) {
             let _ = events.send(Event::Failed(detail));
         }
-        if let Err(detail) = html::write(&plan, &rows, &report, &digests, &mut produced) {
+        let figure_html = figure_pages
+            .first()
+            .map(|page| grana_vector::write_svg_inline(page, "grana-figure-"));
+        if let Err(detail) = html::write(
+            &plan,
+            &rows,
+            &report,
+            &digests,
+            figure_html.as_deref(),
+            &mut produced,
+        ) {
             let _ = events.send(Event::Failed(detail));
         }
         let artifacts = produced
@@ -811,15 +830,18 @@ fn prepare(
     corrections: &[Option<Protocol>],
     overrides: &[Option<Arc<Protocol>>],
 ) -> Result<(), Fault> {
-    let captures = plan.protocol.snapshot().is_some()
-        || corrections
-            .iter()
-            .flatten()
-            .any(|protocol| protocol.snapshot().is_some())
+    let captures_protocol = |protocol: &Protocol| {
+        protocol.snapshot().is_some()
+            || protocol
+                .figure()
+                .is_some_and(|figure| figure.view_panels().next().is_some())
+    };
+    let captures = captures_protocol(&plan.protocol)
+        || corrections.iter().flatten().any(&captures_protocol)
         || overrides
             .iter()
             .flatten()
-            .any(|protocol| protocol.snapshot().is_some());
+            .any(|protocol| captures_protocol(protocol.as_ref()));
     if captures {
         let capture = plan.capture.as_ref().ok_or(Fault::NoRenderer)?;
         capture.open()?;

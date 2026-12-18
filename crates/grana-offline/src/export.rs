@@ -14,7 +14,7 @@ use wgpu::{
 use crate::capture;
 use crate::compose::{self, Composer};
 use crate::figure::{self, Figure};
-use crate::plan::{Destination, Plan, Pose, Still, camera, detail_lens, still};
+use crate::plan::{Destination, Overlay, Plan, Pose, Still, camera, detail_lens, still};
 use crate::sink::{Output, Sink};
 use grana_i18n::Fault;
 use grana_page::Format;
@@ -91,7 +91,7 @@ pub(crate) struct Export {
     levels: Vec<usize>,
     samples: u32,
     transparent: bool,
-    picture_only: bool,
+    overlay_mode: Overlay,
     language: grana_i18n::Language,
     figure: Option<Format>,
     draw: (Texture, TextureView),
@@ -133,7 +133,7 @@ impl Export {
             return Err(Fault::VectorNoRenderer);
         }
         let movie = matches!(destination, Destination::Movie { .. });
-        let picture_only = matches!(destination, Destination::Picture);
+        let overlay_mode = plan.overlay();
         assert!(!movie || fps > 0, "a movie holds a positive frame rate");
         assert!(
             !movie || size.height().is_multiple_of(2) && size.width().is_multiple_of(2),
@@ -213,7 +213,7 @@ impl Export {
             levels,
             samples,
             transparent,
-            picture_only,
+            overlay_mode,
             language,
             figure,
             draw: (draw, draw_view),
@@ -428,7 +428,7 @@ impl Export {
         };
         let size = self.viewport.size;
         let overlay = &self.overlay.1;
-        if self.picture_only {
+        if self.overlay_mode == Overlay::None {
             let mut encoder = drawn
                 .device
                 .create_command_encoder(&CommandEncoderDescriptor {
@@ -437,8 +437,14 @@ impl Export {
             capture::clear(&mut encoder, overlay);
             drawn.queue.submit([encoder.finish()]);
         } else {
-            let legends = grana_figure::legends(drawn.scene, self.language)?;
-            let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
+            let full = self.overlay_mode == Overlay::Full;
+            let legends = if full {
+                grana_figure::legends(drawn.scene, self.language)?
+            } else {
+                Vec::new()
+            };
+            let caption =
+                full.then(|| grana_figure::caption(drawn.scene, drawn.pose.time, self.language));
             let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
             let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
             let camera = camera(&drawn.pose.camera);
@@ -449,8 +455,9 @@ impl Export {
                 labels: &labels,
                 annotations: &annotations,
                 legends: &legends,
-                caption: Some(&caption),
+                caption: caption.as_ref(),
                 backdrop: !self.transparent,
+                scale_bar: full,
                 space: drawn.scene.space(),
             };
             let instances = figure::instances(ui, figure, &mut self.scratch);
@@ -528,6 +535,7 @@ impl Export {
             legends: &legends,
             caption: Some(&caption),
             backdrop: !self.transparent,
+            scale_bar: self.overlay_mode == Overlay::Full,
             space: drawn.scene.space(),
         };
         let marks = figure::marks(ui, figure, &mut self.scratch);
