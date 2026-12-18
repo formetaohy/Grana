@@ -29,6 +29,40 @@ labels! {
     calibration_declared => "declared for uncalibrated data" / "未校准数据的声明值";
     calibration_uncalibrated => "not recorded; measurements stay in voxel units" / "未记录，测量保持体素单位";
     source_fingerprint => "source fingerprint" / "源指纹";
+    batch_tag => "batch report" / "批处理报告";
+    batch_datasets_title => "Datasets" / "数据集";
+    batch_comparison_title => "Group comparison" / "分组比较";
+    batch_significance_title => "Significance" / "显著性检验";
+    batch_artifacts_title => "What this run holds" / "本次运行包含的内容";
+    batch_dataset_name => "Dataset" / "数据集";
+    batch_group_name => "Group" / "分组";
+    batch_scene_name => "Scene" / "场景";
+    batch_status_name => "Status" / "状态";
+    batch_objects_name => "Objects" / "对象";
+    batch_detail_name => "Detail" / "详情";
+    batch_calibration_name => "Calibration" / "校准";
+    batch_comparison_name => "Comparison" / "比较";
+    batch_images_name => "Images" / "图像";
+    batch_measurement_name => "Measurement" / "测量项";
+    batch_set_name => "Object set" / "对象集";
+    batch_frame_name => "Frame" / "帧";
+    batch_rank_p => "Rank p" / "秩 p";
+    batch_rank_q => "Rank q" / "秩 q";
+    batch_welch_p => "p" / "p";
+    batch_welch_q => "q" / "q";
+    batch_effect => "g" / "g";
+    batch_interval => "95% CI" / "95% CI";
+    batch_mark => "Mark" / "标记";
+    batch_slope_a => "Slope A" / "斜率 A";
+    batch_slope_b => "Slope B" / "斜率 B";
+    batch_trend_title => "Trend interactions" / "趋势交互";
+    batch_frame_tests_title => "Frame-wise tests" / "逐帧检验";
+    batch_no_snapshot => "no recorded view" / "无记录视图";
+    batch_build => "Build" / "构建";
+    batch_groups => "Groups" / "分组";
+    batch_captured => "Captured" / "已完成";
+    batch_protocol_digest => "Protocol digest" / "协议摘要";
+    batch_batch_title => "Batch report" / "批处理报告";
 }
 
 messages! {
@@ -61,4 +95,15 @@ messages! {
     crate_action_description(name: &str, version: u32, objects: usize) => "{name} v{version} over {objects} objects" / "{name} v{version}，共 {objects} 个对象";
     crate_report() => "a self contained report that reads in a browser" / "可在浏览器中阅读的独立报告";
     crate_thumbnail() => "the recorded view of this report" / "本报告记录的视图";
+    batch_footer(version: &str, created: &str) => "Grana {version} wrote this batch report on {created}. protocol.toml and run.toml beside it reproduce and record every dataset of the run, and every CSV table reads beside this report." / "Grana {version} 于 {created} 写出此批处理报告。旁边的 protocol.toml 与 run.toml 可复现并记录本次运行的每个数据集，所有 CSV 表格均与本报告放在一起。";
+    batch_reproduce_note() => "protocol.toml replays these steps over every dataset in this run." / "protocol.toml 在本次运行的所有数据集上重放这些步骤。";
+    batch_no_comparison() => "the run holds no comparable measurements" / "本次运行没有可比较的测量";
+    batch_no_tests() => "no group pair reached a statistical test" / "没有分组对进入显著性检验";
+    batch_no_trends() => "no trend interaction reached a statistical test" / "没有趋势交互进入显著性检验";
+    batch_significant(significant: usize, tests: usize) => "{significant} of {tests} tests significant at q < 0.05" / "{tests} 项检验中 {significant} 项在 q < 0.05 下显著";
+    batch_test_note() => "p-values compare groups with clustered Welch tests; q-values are Benjamini-Hochberg adjusted across every pairwise comparison of a measurement. Rank tests compare dataset means with Mann-Whitney U." / "p 值以聚类 Welch 检验比较分组；q 值在每项测量的所有两两比较间做 Benjamini-Hochberg 校正。秩检验以 Mann-Whitney U 比较各数据集均值。";
+    batch_trend_note() => "Trend interactions compare the frame slopes of each dataset between groups." / "趋势交互比较各数据集帧斜率在分组间的差异。";
+    batch_snapshot_alt(name: &str) => "the recorded view of {name}" / "{name} 的记录视图";
+    batch_summary(datasets: usize, groups: usize) => "{datasets} datasets · {groups} groups" / "{datasets} 个数据集 · {groups} 个分组";
+    batch_objects(count: usize) => "{count} objects" / "{count} 个对象";
 }

@@ -16,4 +16,5 @@ pub use quality::{
     FrameValue, Metric, Quality, QualityDataset, QualityFrame, QualityInput, Summary, keys,
     of as quality_of, table,
 };
+pub use share::{BatchRecord, BatchReport, batch_html};
 pub use significance::{Significance, all as tests, frames, table as significance_table};

@@ -674,7 +674,9 @@ impl App {
         let anchor = match self.mask_anchor(brush.set, points[0]) {
             Ok(Some(anchor)) => anchor,
             Ok(None) => {
-                self.set_output_message("paint inside an object of the object set");
+                self.set_output_message(grana_i18n::object::paint_inside_object(
+                    self.workspace.language,
+                ));
                 return;
             }
             Err(fault) => {
@@ -760,14 +762,13 @@ impl App {
         let Some(frame) = object.frame_shared(scene.time())? else {
             return Ok(None);
         };
-        let ObjectFrame::Surfaces(surfaces) = frame.as_ref() else {
+        if !matches!(
+            frame.kind(),
+            grana_scene::ObjectKind::Surfaces | grana_scene::ObjectKind::Cells
+        ) {
             return Ok(None);
-        };
-        let anchors = surfaces
-            .objects()
-            .iter()
-            .map(|statistics| ObjectAnchor::new(statistics.centroid(), statistics.bounds()))
-            .collect::<Vec<_>>();
+        }
+        let anchors = frame.anchors();
         let voxel = scene.dataset.spacing();
         Ok(grana_session::match_anchor(&anchors, point, voxel).map(|index| anchors[index]))
     }

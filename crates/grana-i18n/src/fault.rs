@@ -1285,8 +1285,8 @@ impl Fault {
                 false => format!("编辑指向第 {frame} 帧，该帧没有检测到对象"),
             },
             Self::MaskSurfaceOnly => match english {
-                true => "only surfaces carry an editable mask".to_string(),
-                false => "只有表面带有可编辑的掩膜".to_string(),
+                true => "only surfaces and cells carry an editable mask".to_string(),
+                false => "只有表面和细胞带有可编辑的掩膜".to_string(),
             },
             Self::StrokeNoSurface { frame, stroke } => match english {
                 true => format!(

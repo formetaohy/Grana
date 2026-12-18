@@ -87,6 +87,10 @@ impl Run {
         &self.datasets
     }
 
+    pub fn artifacts(&self) -> &[String] {
+        &self.artifacts
+    }
+
     pub fn comparison(&self) -> ComparisonReport {
         comparison_of(
             self.datasets

@@ -7,7 +7,7 @@ use super::Plan;
 use super::Row;
 use super::resume::{self, Evidence};
 
-const ROOT_PARTS: [(&str, &str); 14] = [
+const ROOT_PARTS: [(&str, &str); 15] = [
     (
         grana_protocol::Protocol::FILE,
         grana_protocol::Protocol::MEDIA_TYPE,
@@ -23,6 +23,7 @@ const ROOT_PARTS: [(&str, &str); 14] = [
     (super::artifact::SHEET_CSV, "text/csv"),
     (super::artifact::COMPARISON_SVG, "image/svg+xml"),
     (super::artifact::REPORT_PDF, "application/pdf"),
+    (super::artifact::REPORT_HTML, "text/html"),
     (super::artifact::SHEET_PNG, "image/png"),
     (super::artifact::SIGNIFICANCE_PNG, "image/png"),
 ];

@@ -2,6 +2,7 @@ mod artifact;
 mod channel;
 mod discover;
 mod gate;
+mod html;
 mod manifest;
 mod overrides;
 mod pipeline;
@@ -577,6 +578,10 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
         });
     if all_resumed
         && let Ok(Some(run)) = manifest::read(&plan.output)
+        && run
+            .artifacts()
+            .iter()
+            .any(|file| file == artifact::REPORT_HTML)
         && manifest::verified(&plan.output, &run, &cancel)
     {
         let _ = evidence;
@@ -747,6 +752,9 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             let _ = events.send(Event::Failed(detail));
         }
         if let Err(detail) = sheet::significance(&plan, &report, &mut produced) {
+            let _ = events.send(Event::Failed(detail));
+        }
+        if let Err(detail) = html::write(&plan, &rows, &report, &digests, &mut produced) {
             let _ = events.send(Event::Failed(detail));
         }
         let artifacts = produced

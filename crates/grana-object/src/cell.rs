@@ -196,6 +196,37 @@ impl CellSet {
         Ok(Self::new(bodies, nuclei, nucleus_ids))
     }
 
+    pub fn edited(
+        &self,
+        edits: &[(usize, Option<&SurfaceSet>)],
+    ) -> Result<Option<Self>, grana_geometry::Error> {
+        if edits.is_empty() {
+            return Ok(Some(self.clone()));
+        }
+        let Some(bodies) = self.bodies.edited(edits)? else {
+            return Ok(None);
+        };
+        if bodies.is_empty() {
+            return Ok(None);
+        }
+        let dropped = edits
+            .iter()
+            .filter(|(_, replacement)| replacement.is_none())
+            .map(|(object, _)| *object)
+            .collect::<std::collections::BTreeSet<_>>();
+        let kept = self.object_count() - dropped.len();
+        let mut nuclei = Vec::with_capacity(kept);
+        let mut nucleus_ids = Vec::with_capacity(kept);
+        for object in 0..self.object_count() {
+            if dropped.contains(&object) {
+                continue;
+            }
+            nuclei.push(self.nuclei[object]);
+            nucleus_ids.push(self.nucleus_ids[object]);
+        }
+        Ok(Some(Self::new(bodies, nuclei, nucleus_ids)))
+    }
+
     pub fn merge(&self, other: &Self) -> Result<Self, grana_geometry::Error> {
         assert_eq!(
             self.level(),

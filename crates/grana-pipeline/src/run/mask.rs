@@ -37,30 +37,45 @@ pub fn mask(
         let Some(current) = source.frame(frame)? else {
             return Err(Fault::EditNoObjects { frame });
         };
-        let ObjectFrame::Surfaces(set) = current.as_ref() else {
-            return Err(Fault::MaskSurfaceOnly);
+        let bodies = match current.as_ref() {
+            ObjectFrame::Surfaces(set) => set,
+            ObjectFrame::Cells(cells) => cells.bodies(),
+            ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) | ObjectFrame::Spines(_) => {
+                return Err(Fault::MaskSurfaceOnly);
+            }
         };
-        let level = set.level();
-        let targets = targets(set, &strokes, voxel, frame)?;
+        let level = bodies.level();
+        let targets = targets(bodies, &strokes, voxel, frame)?;
         let mut edits = Vec::with_capacity(targets.len());
         for (object, strokes) in targets {
             edits.push((
                 object,
-                edit_object(reader, set, object, &strokes, frame, request, level, cancel)?,
+                edit_object(
+                    reader, bodies, object, &strokes, frame, request, level, cancel,
+                )?,
             ));
         }
         let patches = edits
             .iter()
             .map(|(object, replacement)| (*object, replacement.as_ref()))
             .collect::<Vec<_>>();
-        let next = set
-            .edited(&patches)
-            .map_err(|error| Fault::external(error.to_string()))?;
-        edited.push((
-            frame,
-            next.filter(|set| !set.is_empty())
-                .map(|set| Arc::new(ObjectFrame::Surfaces(set))),
-        ));
+        let next = match current.as_ref() {
+            ObjectFrame::Surfaces(set) => set
+                .edited(&patches)
+                .map(|next| {
+                    next.filter(|set| !set.is_empty())
+                        .map(ObjectFrame::Surfaces)
+                })
+                .map_err(|error| Fault::external(error.to_string()))?,
+            ObjectFrame::Cells(cells) => cells
+                .edited(&patches)
+                .map(|next| next.filter(|set| !set.is_empty()).map(ObjectFrame::Cells))
+                .map_err(|error| Fault::external(error.to_string()))?,
+            ObjectFrame::Spots(_) | ObjectFrame::Filaments(_) | ObjectFrame::Spines(_) => {
+                return Err(Fault::MaskSurfaceOnly);
+            }
+        };
+        edited.push((frame, next.map(Arc::new)));
     }
     Ok(edited)
 }

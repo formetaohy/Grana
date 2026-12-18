@@ -36,6 +36,7 @@ labels! {
     cancel_object_coloc => "Cancel Object Colocalization" / "取消对象共定位";
     clear_object_coloc => "Clear Object Colocalization" / "清除对象共定位";
     paint_mask => "Paint Mask" / "绘制掩膜";
+    paint_inside_object => "Paint inside an object of the object set" / "在对象集的对象内绘制";
     clear_mask_edits => "Clear Mask Edits" / "清除掩膜编辑";
     correct_localization_drift => "Correct Drift from Localizations" / "按定位表校正漂移";
     merge_into => "Merge Into" / "合并到";

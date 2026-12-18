@@ -5,6 +5,9 @@ use grana_i18n::{Language, measure, object, report};
 use grana_measure::{Aggregate, Column, Mask, MeasureView, Table, Window};
 use grana_ui::{Color, Theme};
 
+mod batch;
+pub use batch::{BatchRecord, BatchReport, html as batch_html};
+
 const CHART_NAMESPACE: &str = "grana-report-";
 const STATISTICS: usize = 5;
 const TREND_FRAMES: usize = 3;
@@ -34,57 +37,93 @@ pub struct Section<'a> {
 }
 
 pub fn html(report: &Report<'_>) -> Result<String, String> {
-    let palette = Theme::dark().palette;
     let language = report.language;
+    let mut page = document_open(report.title, language, report::share_tag(language));
+    hero(&mut page, report);
+    for (index, held) in report.sections.iter().enumerate() {
+        section(&mut page, held, index, language)?;
+    }
+    steps(
+        &mut page,
+        report.steps,
+        report::reproduce_title(language),
+        report::reproduce_note(language),
+    );
+    files(&mut page, report.files, report::holds_title(language));
+    close(
+        &mut page,
+        &report::footer(language, report.version, report.created),
+    );
+    Ok(page)
+}
+
+pub(super) fn document_open(title: &str, language: Language, tag: &str) -> String {
+    let palette = Theme::dark().palette;
     let mut page = String::with_capacity(64 << 10);
     let _ = write!(
         page,
         "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{}</style>\n</head>\n<body>\n",
         language.tag(),
-        escape(report.title),
+        escape(title),
         style(palette)
     );
     let _ = write!(
         page,
         "<header class=\"masthead\"><span class=\"mark\"></span><span class=\"wordmark\">Grana</span><span class=\"tag\">{}</span></header>\n<main>\n",
-        escape(report::share_tag(language))
+        escape(tag)
     );
-    hero(&mut page, report);
-    for (index, held) in report.sections.iter().enumerate() {
-        section(&mut page, held, index, language)?;
-    }
-    if !report.steps.is_empty() {
-        let _ = writeln!(
-            page,
-            "<section class=\"card\"><h2>{}</h2><ol class=\"steps\">",
-            escape(report::reproduce_title(language))
-        );
-        for step in report.steps {
-            let _ = writeln!(page, "<li>{}</li>", escape(step));
-        }
-        let _ = writeln!(
-            page,
-            "</ol><p class=\"note\">{}</p></section>",
-            escape(report::reproduce_note(language))
-        );
-    }
-    if !report.files.is_empty() {
-        let _ = writeln!(
-            page,
-            "<section class=\"card\"><h2>{}</h2><ul class=\"files\">",
-            escape(report::holds_title(language))
-        );
-        for file in report.files {
-            let _ = writeln!(page, "<li>{}</li>", escape(file));
-        }
-        page.push_str("</ul></section>\n");
-    }
+    page
+}
+
+pub(super) fn close(page: &mut String, footer: &str) {
     let _ = write!(
         page,
         "</main>\n<footer>{}</footer>\n</body>\n</html>\n",
-        escape(&report::footer(language, report.version, report.created))
+        escape(footer)
     );
-    Ok(page)
+}
+
+pub(super) fn steps(page: &mut String, entries: &[String], title: &str, note: &str) {
+    if entries.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        page,
+        "<section class=\"card\"><h2>{}</h2><ol class=\"steps\">",
+        escape(title)
+    );
+    for step in entries {
+        let _ = writeln!(page, "<li>{}</li>", escape(step));
+    }
+    let _ = writeln!(
+        page,
+        "</ol><p class=\"note\">{}</p></section>",
+        escape(note)
+    );
+}
+
+pub(super) fn files(page: &mut String, entries: &[String], title: &str) {
+    if entries.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        page,
+        "<section class=\"card\"><h2>{}</h2><ul class=\"files\">",
+        escape(title)
+    );
+    for file in entries {
+        let _ = writeln!(page, "<li>{}</li>", escape(file));
+    }
+    page.push_str("</ul></section>\n");
+}
+
+pub(super) fn chart_html(page: &Page, namespace: &str) -> Result<String, String> {
+    let canvas =
+        grana_page::canvas(page.size(), &page.marks()).map_err(|fault| fault.to_string())?;
+    Ok(format!(
+        "<div class=\"chart\">{}</div>\n",
+        grana_vector::write_svg_inline(&canvas, namespace)
+    ))
 }
 
 fn hero(page: &mut String, report: &Report<'_>) {
@@ -223,12 +262,7 @@ fn plot(panel: Panel<'_>, language: Language) -> Result<String, String> {
         distribution: DistributionStyle::Box,
     };
     let page = Page::Plot(Box::new(built));
-    let canvas =
-        grana_page::canvas(page.size(), &page.marks()).map_err(|fault| fault.to_string())?;
-    Ok(format!(
-        "<div class=\"chart\">{}</div>\n",
-        grana_vector::write_svg_inline(&canvas, &format!("{CHART_NAMESPACE}{}-", panel.namespace))
-    ))
+    chart_html(&page, &format!("{CHART_NAMESPACE}{}-", panel.namespace))
 }
 
 fn statistics(page: &mut String, table: &Table, name: &str, language: Language) {
@@ -416,7 +450,7 @@ fn plural_track(language: Language, value: usize) -> String {
     .to_string()
 }
 
-fn number(value: f64, decimals: u8) -> String {
+pub(super) fn number(value: f64, decimals: u8) -> String {
     if !value.is_finite() {
         return "—".to_string();
     }
@@ -427,7 +461,7 @@ fn number(value: f64, decimals: u8) -> String {
     grana_measure::number(value, usize::from(decimals))
 }
 
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         match character {
@@ -465,6 +499,7 @@ body{{background:var(--surface);color:var(--on-surface);font-family:'Segoe UI Va
 .tag{{margin-left:auto}}\n\
 main{{padding:8px clamp(20px,5vw,72px) 56px;display:flex;flex-direction:column;gap:20px}}\n\
 .hero{{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:stretch}}\n\
+.hero.single{{grid-template-columns:minmax(0,1fr)}}\n\
 @media (max-width:820px){{.hero{{grid-template-columns:1fr}}}}\n\
 .preview{{margin:0;border-radius:28px;overflow:hidden;background:var(--surface-low);border:1px solid var(--outline-variant);min-height:220px;display:flex;align-items:center;justify-content:center}}\n\
 .preview img{{display:block;width:100%;height:100%;object-fit:cover}}\n\
@@ -476,7 +511,7 @@ h2{{margin:0;font-size:17px;font-weight:600;letter-spacing:.01em}}\n\
 .facts div{{display:flex;justify-content:space-between;gap:16px;padding:5px 0;border-bottom:1px solid var(--outline-variant)}}\n\
 .facts div:last-child{{border-bottom:0}}\n\
 .facts dt{{color:var(--variant)}}\n\
-.facts dd{{margin:0;text-align:right;font-variant-numeric:tabular-nums}}\n\
+.facts dd{{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}}\n\
 .card{{background:var(--surface-low);border:1px solid var(--outline-variant);border-radius:24px;padding:22px clamp(18px,3vw,30px) 20px;display:flex;flex-direction:column;gap:14px}}\n\
 .head{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}\n\
 .chip{{padding:3px 12px;border-radius:999px;background:var(--surface-high);color:var(--variant);font-size:12px;letter-spacing:.03em}}\n\
@@ -500,6 +535,18 @@ a:hover{{border-bottom-color:var(--tertiary)}}\n\
 .steps li,.files li{{padding:3px 0}}\n\
 .files{{column-count:2;column-gap:28px;padding-left:20px}}\n\
 @media (max-width:720px){{.files{{column-count:1}}}}\n\
+.datasets{{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}}\n\
+.dataset{{border-radius:18px;background:var(--surface);border:1px solid var(--outline-variant);overflow:hidden;display:flex;flex-direction:column}}\n\
+.dataset figure{{margin:0;aspect-ratio:16/10;background:var(--surface-high);display:flex;align-items:center;justify-content:center;color:var(--variant);font-size:12.5px}}\n\
+.dataset figure img{{display:block;width:100%;height:100%;object-fit:cover}}\n\
+.dataset .body{{padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px}}\n\
+.dataset h3{{margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}}\n\
+.dataset .facts{{font-size:12.5px;gap:0}}\n\
+.dataset .facts div{{padding:3px 0}}\n\
+.dataset .facts div:last-child{{border-bottom:0}}\n\
+.scroll{{overflow-x:auto}}\n\
+details.tests{{border-top:1px solid var(--outline-variant);padding-top:12px}}\n\
+details.tests summary{{cursor:pointer;color:var(--primary);font-size:13.5px;letter-spacing:.02em}}\n\
 footer{{padding:0 clamp(20px,5vw,72px) 48px;color:var(--variant);font-size:12.5px;line-height:1.7;max-width:1100px}}\n",
         surface = hex(palette.surface()),
         surface_low = hex(palette.surface_container_low()),

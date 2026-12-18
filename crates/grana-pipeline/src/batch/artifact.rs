@@ -20,15 +20,18 @@ pub(super) const COMPARISON_SVG: &str = "comparison.svg";
 
 pub(super) const REPORT_PDF: &str = "report.pdf";
 
+pub(super) const REPORT_HTML: &str = "report.html";
+
 pub(super) const SHEET_PNG: &str = "sheet.png";
 
 pub(super) const SHEET_CSV: &str = "sheet.csv";
 
 pub(super) const SIGNIFICANCE_PNG: &str = "significance.png";
 
-const CONDITIONAL: [&str; 5] = [
+const CONDITIONAL: [&str; 6] = [
     COMPARISON_SVG,
     REPORT_PDF,
+    REPORT_HTML,
     SHEET_PNG,
     SHEET_CSV,
     SIGNIFICANCE_PNG,

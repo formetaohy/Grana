@@ -345,7 +345,7 @@ pub(super) fn object_menu<'a>(
         ));
     }
     if authoring
-        && kind == ObjectKind::Surfaces
+        && matches!(kind, ObjectKind::Surfaces | ObjectKind::Cells)
         && set.detected() > 0
         && set.provenance().editing().is_none()
     {

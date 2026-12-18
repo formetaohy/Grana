@@ -1112,6 +1112,7 @@ impl Session {
         };
         let mut created = false;
         let mut previous = Vec::new();
+        let mut source = request.set;
         let target = match self.target(request.set) {
             Ok(target) => target,
             Err(detail) => {
@@ -1147,13 +1148,20 @@ impl Session {
             }
         };
         if !created {
-            previous = self
+            let Some((held_source, held_strokes)) = self
                 .document
                 .scene
                 .as_ref()
                 .and_then(|scene| scene.objects.get(target))
-                .map(|object| object.provenance().strokes().to_vec())
-                .unwrap_or_default();
+                .and_then(|object| object.provenance().masking())
+                .map(|(source, strokes)| (source, strokes.to_vec()))
+            else {
+                self.notices
+                    .say(Message::error(Notice::ObjectSetCarriesMaskEdits));
+                return false;
+            };
+            source = held_source;
+            previous = held_strokes;
             let mut strokes = previous.clone();
             strokes.push(stroke);
             let replanned = self
@@ -1172,13 +1180,7 @@ impl Session {
         } else {
             Rollback::Mask(previous)
         };
-        self.enqueue_edit(
-            target,
-            rollback,
-            Follow::Mask {
-                source: request.set,
-            },
-        );
+        self.enqueue_edit(target, rollback, Follow::Mask { source });
         true
     }
 
