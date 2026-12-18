@@ -72,6 +72,7 @@ pub(super) fn view<'a>(
     elements.extend(pixel_bar(ctx, state, layout));
     elements.extend(filament_bar(ctx, state, layout));
     elements.extend(spine_bar(ctx, state, layout));
+    elements.extend(spot_bar(ctx, state, layout));
     elements
 }
 
@@ -1186,6 +1187,76 @@ fn dashed(painter: &mut grana_ui::Painter, from: Vec2, to: Vec2, width: f32, col
     }
 }
 
+fn spot_bar<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    layout: &Layout,
+) -> Vec<Element<'a, Message>> {
+    let Some(editor) = state.workspace.spot else {
+        return Vec::new();
+    };
+    let Some(set) = state.scene.objects.get(editor.set) else {
+        return Vec::new();
+    };
+    let language = ctx.language();
+    let names = crate::state::SpotTool::ALL.map(|tool| tool.name(language));
+    let tools = crate::view::segmented_fill(
+        ctx,
+        "spot.tool",
+        &names,
+        editor.tool.index(),
+        Message::SetSpotTool,
+    );
+    let title = crate::view::card_title(
+        ctx,
+        Icon::Pencil,
+        grana_i18n::object::edit_spots(language),
+        Some(set.name()),
+    );
+    let radius = crate::view::slider_event(
+        ctx,
+        "spot.radius",
+        Some(grana_i18n::object::spot_radius(language)),
+        editor.radius,
+        0.05..=20.0,
+        &grana_figure::value(
+            editor.radius,
+            grana_measure::Unit::length(state.scene.space()),
+            2,
+        ),
+        Message::SetSpotRadius,
+    );
+    let done = crate::view::button_with(
+        ctx,
+        grana_i18n::common::done(language),
+        Role::Filled,
+        Length::Fill,
+    )
+    .named("spot.done")
+    .press(Message::DisarmSpot);
+    let rows = vec![title, tools, radius, done];
+    let width: f32 = 280.0;
+    let height = 160.0;
+    let safe = layout.safe.shrink(STAGE_INSET);
+    let rect = Rect::from_min_size(
+        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
+        Vec2::new(width.min(safe.width()), height),
+    );
+    let surface = ctx
+        .theme()
+        .surface(Role::Menu, State::Rest)
+        .with_corners(Corners::all(ctx.theme().metrics.corner_xl()));
+    vec![
+        grana_ui::column()
+            .padding(Edges::all(12.0))
+            .gap(8.0)
+            .background(surface)
+            .children(rows)
+            .at(rect)
+            .layer(Layer::Popup),
+    ]
+}
+
 fn viewport<'a>(
     state: &'a View<'a>,
     camera: &'a grana_display::Camera,
@@ -1210,6 +1281,7 @@ fn viewport<'a>(
         labels_scratch: state.workspace.overlay.scratch(),
         annotations,
         pending: state.workspace.annotation_pending,
+        pending_extra: state.workspace.annotation_extra,
         preview,
         filament,
         fault: state.workspace.overlay.fault(),
@@ -1226,6 +1298,7 @@ struct OverlayKey {
     safe: [u32; 4],
     world: [u32; 3],
     pending: [u32; 4],
+    pending_extra: [u32; 4],
     preview: u64,
     filament: u64,
     language: grana_i18n::Language,
@@ -1253,6 +1326,9 @@ impl OverlayKey {
                 .to_array()
                 .map(f32::to_bits),
             pending: state.workspace.annotation_pending.map_or([0; 4], |at| {
+                [at[0].to_bits(), at[1].to_bits(), at[2].to_bits(), 1]
+            }),
+            pending_extra: state.workspace.annotation_extra.map_or([0; 4], |at| {
                 [at[0].to_bits(), at[1].to_bits(), at[2].to_bits(), 1]
             }),
             preview: preview_stamp(state),

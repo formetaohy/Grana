@@ -282,6 +282,21 @@ impl Protocol {
                     }
                 }
             }
+            SourceSpec::SpotEdited { source, edits } => {
+                if !self.sets.iter().any(|set| set.key == *source) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{source} is not an object set of the protocol"
+                    )));
+                }
+                for edit in edits {
+                    if edit.frame() >= frames {
+                        return Err(ProtocolError::Invalid(format!(
+                            "the spot edits name frame {} of {frames}",
+                            edit.frame()
+                        )));
+                    }
+                }
+            }
             SourceSpec::Localizations { molecules, .. } => {
                 if molecules.frames[1] >= frames {
                     return Err(ProtocolError::Invalid(format!(
@@ -360,12 +375,13 @@ impl Protocol {
 
     fn stage_annotations(&self, scene: &mut Scene) {
         let mut entries = Vec::with_capacity(self.annotations.len());
-        let mut counts = [0u32; 2];
+        let mut counts = [0u32; 3];
         for spec in &self.annotations {
             let kind = spec.kind();
             match kind.tag() {
                 grana_scene::AnnotationTag::Point => counts[0] += 1,
                 grana_scene::AnnotationTag::Distance => counts[1] += 1,
+                grana_scene::AnnotationTag::Angle => counts[2] += 1,
                 grana_scene::AnnotationTag::Text => {}
             }
             let mut annotation =
@@ -828,6 +844,30 @@ impl Builder<'_> {
                     .ok_or_else(|| {
                         ProtocolError::Invalid(format!(
                             "{name} detects spines from an object set that left the scene"
+                        ))
+                    })?;
+                self.rename(id, name, named)?;
+                self.apply_track(id, track);
+                self.steps.push(Step::Edit { set: id, source });
+                Ok(id)
+            }
+            SourceSpec::SpotEdited {
+                source: reference,
+                edits,
+            } => {
+                let source = self.reference(reference)?;
+                let plan = edits
+                    .iter()
+                    .map(|edit| edit.clone().edit())
+                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+                let id = self
+                    .scene
+                    .spot_edited_object(source, "edited", plan)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "{name} edits an object set that left the scene"
                         ))
                     })?;
                 self.rename(id, name, named)?;

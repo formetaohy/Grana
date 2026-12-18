@@ -765,6 +765,15 @@ pub enum Fault {
         verb: String,
     },
     SpineSourceOnly,
+    SpotEditedSet,
+    SpotEditKindOnly,
+    SpotEditMissing {
+        time: u32,
+        spots: usize,
+    },
+    SpotEditValue {
+        verb: String,
+    },
     EditSurfacesFrame,
     FilterObjectSet,
     FilterColumnIndex,
@@ -2703,6 +2712,22 @@ impl Fault {
             Self::SpineSourceOnly => match english {
                 true => "spines are detected from a filament object set".to_string(),
                 false => "棘突只能从丝状结构对象集检测".to_string(),
+            },
+            Self::SpotEditedSet => match english {
+                true => "the object set carries spot edits".to_string(),
+                false => "对象集带有斑点编辑".to_string(),
+            },
+            Self::SpotEditKindOnly => match english {
+                true => "only a spot set can be edited".to_string(),
+                false => "只有斑点对象集可以编辑".to_string(),
+            },
+            Self::SpotEditMissing { time, spots } => match english {
+                true => format!("the frame {time} holds {spots} spots but not the one it edits"),
+                false => format!("第 {time} 帧有 {spots} 个斑点，但没有被编辑的那个"),
+            },
+            Self::SpotEditValue { verb } => match english {
+                true => format!("the spot {verb} carries values outside its domain"),
+                false => format!("斑点{verb}携带了超出定义域的值"),
             },
             Self::FilterObjectSet => match english {
                 true => "choose an object set before filtering objects".to_string(),

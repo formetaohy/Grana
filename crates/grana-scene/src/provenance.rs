@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use grana_i18n::Fault;
 use grana_measure::{Filter, FilterRule, Group, Lasso, Table};
-use grana_object::{FilamentEdit, MaskEdit, ObjectIds, SpineEdit, SurfaceEdit, TrackSet};
+use grana_object::{FilamentEdit, MaskEdit, ObjectIds, SpineEdit, SpotEdit, SurfaceEdit, TrackSet};
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
@@ -326,6 +326,10 @@ pub enum Provenance {
         source: ObjectSetId,
         edits: Vec<SpineEdit>,
     },
+    SpotEdited {
+        source: ObjectSetId,
+        edits: Vec<SpotEdit>,
+    },
     Masked {
         source: ObjectSetId,
         strokes: Vec<MaskEdit>,
@@ -351,9 +355,10 @@ impl Provenance {
             Self::Attached { .. } => grana_object::Algorithm::Attachment,
             Self::Filtered { .. } => grana_object::Algorithm::Filter,
             Self::Copied { .. } => grana_object::Algorithm::Copy,
-            Self::Edited { .. } | Self::FilamentEdited { .. } | Self::Spines { .. } => {
-                grana_object::Algorithm::Edit
-            }
+            Self::Edited { .. }
+            | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
+            | Self::SpotEdited { .. } => grana_object::Algorithm::Edit,
             Self::Masked { .. } => grana_object::Algorithm::Mask,
             Self::Merged { .. } => grana_object::Algorithm::Merge,
             Self::Transformed { .. } => grana_object::Algorithm::Plugin,
@@ -475,6 +480,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => &[],
@@ -493,6 +499,27 @@ impl Provenance {
             | Self::Filtered { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
+            | Self::Spines { .. }
+            | Self::SpotEdited { .. }
+            | Self::Masked { .. }
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => &[],
+        }
+    }
+
+    pub fn spot_edits(&self) -> &[SpotEdit] {
+        match self {
+            Self::SpotEdited { edits, .. } => edits,
+            Self::Detection
+            | Self::Traced { .. }
+            | Self::Segmented { .. }
+            | Self::Imported { .. }
+            | Self::Interop { .. }
+            | Self::Attached { .. }
+            | Self::Filtered { .. }
+            | Self::Copied { .. }
+            | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
             | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
@@ -514,6 +541,7 @@ impl Provenance {
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => &[],
         }
@@ -532,6 +560,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
@@ -551,6 +580,7 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
@@ -570,10 +600,35 @@ impl Provenance {
             | Self::Copied { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
         }
+    }
+
+    pub fn spot_editing(&self) -> Option<(ObjectSetId, &[SpotEdit])> {
+        match self {
+            Self::SpotEdited { source, edits } => Some((*source, edits)),
+            Self::Detection
+            | Self::Traced { .. }
+            | Self::Segmented { .. }
+            | Self::Imported { .. }
+            | Self::Interop { .. }
+            | Self::Attached { .. }
+            | Self::Filtered { .. }
+            | Self::Copied { .. }
+            | Self::Edited { .. }
+            | Self::FilamentEdited { .. }
+            | Self::Spines { .. }
+            | Self::Masked { .. }
+            | Self::Merged { .. }
+            | Self::Transformed { .. } => None,
+        }
+    }
+
+    pub fn is_spot_edited(&self) -> bool {
+        matches!(self, Self::SpotEdited { .. })
     }
 
     pub fn is_spines(&self) -> bool {
@@ -594,6 +649,7 @@ impl Provenance {
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
         }
@@ -624,6 +680,7 @@ impl Provenance {
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
             | Self::Spines { source, .. }
+            | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => Some(*source),
             Self::Detection
@@ -649,6 +706,7 @@ impl Provenance {
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
             | Self::Transformed { .. } => None,
@@ -669,6 +727,7 @@ impl Provenance {
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. } => &[],
         }
@@ -701,6 +760,7 @@ impl Provenance {
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. } => self.clone(),
         })
@@ -719,6 +779,7 @@ impl Provenance {
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
             | Self::Spines { source, .. }
+            | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => *source == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().references(set)),
@@ -738,6 +799,7 @@ impl Provenance {
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
             | Self::Spines { source, .. }
+            | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => *source == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().depends_on(set)),
@@ -752,6 +814,7 @@ impl Provenance {
                 *self = Self::Detection
             }
             Self::Spines { source, .. } if removed.contains(source) => *self = Self::Detection,
+            Self::SpotEdited { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Masked { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Transformed { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Merged { parts } => {
@@ -770,6 +833,7 @@ impl Provenance {
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
             | Self::Spines { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. } => {}
         }
@@ -794,6 +858,7 @@ impl Provenance {
             | Self::Edited { source, .. }
             | Self::FilamentEdited { source, .. }
             | Self::Spines { source, .. }
+            | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => sources.push(*source),
             Self::Merged { parts } => {

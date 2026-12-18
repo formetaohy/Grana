@@ -1,21 +1,21 @@
 use std::fmt;
 use std::sync::Arc;
 
+use glam::Vec3;
 use grana_object::SampleStatistics;
 use grana_profile::{Profile, SampleContext};
 use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
 
-const LABELS: [&str; 3] = ["Point", "Distance", "Text"];
-
-const NAMED: usize = 2;
+const LABELS: [&str; 4] = ["Point", "Distance", "Text", "Angle"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnnotationTag {
     Point,
     Distance,
     Text,
+    Angle,
 }
 
 impl AnnotationTag {
@@ -24,11 +24,21 @@ impl AnnotationTag {
             Self::Point => 0,
             Self::Distance => 1,
             Self::Text => 2,
+            Self::Angle => 3,
         }
     }
 
     pub fn label(self) -> &'static str {
         LABELS[self.index()]
+    }
+
+    fn named(self) -> Option<usize> {
+        match self {
+            Self::Point => Some(0),
+            Self::Distance => Some(1),
+            Self::Angle => Some(2),
+            Self::Text => None,
+        }
     }
 }
 
@@ -42,6 +52,11 @@ enum Shape {
     Point([f32; 3]),
     Distance([f32; 3], [f32; 3]),
     Text([f32; 3]),
+    Angle {
+        vertex: [f32; 3],
+        first: [f32; 3],
+        second: [f32; 3],
+    },
 }
 
 impl fmt::Debug for AnnotationKind {
@@ -54,6 +69,16 @@ impl fmt::Debug for AnnotationKind {
                 .field(&to)
                 .finish(),
             Shape::Text(at) => formatter.debug_tuple("Text").field(&at).finish(),
+            Shape::Angle {
+                vertex,
+                first,
+                second,
+            } => formatter
+                .debug_tuple("Angle")
+                .field(&vertex)
+                .field(&first)
+                .field(&second)
+                .finish(),
         }
     }
 }
@@ -83,24 +108,52 @@ impl AnnotationKind {
         }
     }
 
+    pub fn angle(vertex: [f32; 3], first: [f32; 3], second: [f32; 3]) -> Self {
+        assert!(
+            finite(vertex) && finite(first) && finite(second),
+            "an annotation angle names finite points"
+        );
+        assert!(
+            vertex != first && vertex != second,
+            "an annotation angle spans two arms"
+        );
+        Self {
+            shape: Shape::Angle {
+                vertex,
+                first,
+                second,
+            },
+        }
+    }
+
     pub fn tag(self) -> AnnotationTag {
         match self.shape {
             Shape::Point(_) => AnnotationTag::Point,
             Shape::Distance(..) => AnnotationTag::Distance,
             Shape::Text(_) => AnnotationTag::Text,
+            Shape::Angle { .. } => AnnotationTag::Angle,
         }
     }
 
     pub fn anchor(self) -> [f32; 3] {
         match self.shape {
             Shape::Point(at) | Shape::Distance(at, _) | Shape::Text(at) => at,
+            Shape::Angle { vertex, .. } => vertex,
         }
     }
 
     pub fn end(self) -> Option<[f32; 3]> {
         match self.shape {
             Shape::Distance(_, to) => Some(to),
+            Shape::Angle { second, .. } => Some(second),
             Shape::Point(_) | Shape::Text(_) => None,
+        }
+    }
+
+    pub fn first(self) -> Option<[f32; 3]> {
+        match self.shape {
+            Shape::Angle { first, .. } => Some(first),
+            Shape::Point(_) | Shape::Distance(..) | Shape::Text(_) => None,
         }
     }
 
@@ -112,14 +165,47 @@ impl AnnotationKind {
                     .sum::<f32>()
                     .sqrt(),
             ),
-            Shape::Point(_) | Shape::Text(_) => None,
+            Shape::Point(_) | Shape::Text(_) | Shape::Angle { .. } => None,
         }
+    }
+
+    pub fn degrees(self) -> Option<f32> {
+        let Shape::Angle {
+            vertex,
+            first,
+            second,
+        } = self.shape
+        else {
+            return None;
+        };
+        let arm = |point: [f32; 3]| {
+            Vec3::new(
+                point[0] - vertex[0],
+                point[1] - vertex[1],
+                point[2] - vertex[2],
+            )
+        };
+        let first = arm(first);
+        let second = arm(second);
+        let first_length = first.length();
+        let second_length = second.length();
+        if first_length <= 0.0
+            || second_length <= 0.0
+            || !first_length.is_finite()
+            || !second_length.is_finite()
+        {
+            return None;
+        }
+        let cosine = (first / first_length)
+            .dot(second / second_length)
+            .clamp(-1.0, 1.0);
+        Some(cosine.acos().to_degrees())
     }
 
     pub fn as_point(self) -> Option<[f32; 3]> {
         match self.shape {
             Shape::Point(at) => Some(at),
-            Shape::Distance(..) | Shape::Text(_) => None,
+            Shape::Distance(..) | Shape::Text(_) | Shape::Angle { .. } => None,
         }
     }
 
@@ -128,6 +214,11 @@ impl AnnotationKind {
             Shape::Point(at) => Self::point(add(at, offset)),
             Shape::Distance(from, to) => Self::distance(add(from, offset), add(to, offset)),
             Shape::Text(at) => Self::text(add(at, offset)),
+            Shape::Angle {
+                vertex,
+                first,
+                second,
+            } => Self::angle(add(vertex, offset), add(first, offset), add(second, offset)),
         }
     }
 
@@ -136,6 +227,14 @@ impl AnnotationKind {
             Shape::Point(_) => Self::point(anchor),
             Shape::Distance(_, to) => Self::distance(anchor, to),
             Shape::Text(_) => Self::text(anchor),
+            Shape::Angle { first, second, .. } => Self::angle(anchor, first, second),
+        }
+    }
+
+    pub fn with_first(self, first: [f32; 3]) -> Self {
+        match self.shape {
+            Shape::Angle { vertex, second, .. } => Self::angle(vertex, first, second),
+            _ => self,
         }
     }
 
@@ -144,6 +243,7 @@ impl AnnotationKind {
             Shape::Point(_) => Self::point(end),
             Shape::Distance(from, _) => Self::distance(from, end),
             Shape::Text(_) => Self::text(end),
+            Shape::Angle { vertex, first, .. } => Self::angle(vertex, first, end),
         }
     }
 
@@ -153,6 +253,11 @@ impl AnnotationKind {
             Shape::Point(at) => Self::point(scale(at)),
             Shape::Distance(from, to) => Self::distance(scale(from), scale(to)),
             Shape::Text(at) => Self::text(scale(at)),
+            Shape::Angle {
+                vertex,
+                first,
+                second,
+            } => Self::angle(scale(vertex), scale(first), scale(second)),
         }
     }
 }
@@ -326,14 +431,14 @@ impl AnnotationId {
 pub struct AnnotationState {
     pub entries: Vec<Annotation>,
     pub selected: Option<usize>,
-    pub counts: [u32; 2],
+    pub counts: [u32; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Annotations {
     entries: Vec<(AnnotationId, Annotation)>,
     selected: Option<AnnotationId>,
-    counts: [u32; 2],
+    counts: [u32; 3],
     next: AnnotationId,
 }
 
@@ -348,7 +453,7 @@ impl Annotations {
         Self {
             entries: Vec::new(),
             selected: None,
-            counts: [0; 2],
+            counts: [0; 3],
             next: AnnotationId::FIRST,
         }
     }
@@ -407,6 +512,16 @@ impl Annotations {
         self.add(text, frame, AnnotationKind::text(at))
     }
 
+    pub fn add_angle(
+        &mut self,
+        vertex: [f32; 3],
+        first: [f32; 3],
+        second: [f32; 3],
+        frame: Option<u32>,
+    ) -> AnnotationId {
+        self.push(AnnotationKind::angle(vertex, first, second), frame)
+    }
+
     pub fn add(&mut self, name: &str, frame: Option<u32>, kind: AnnotationKind) -> AnnotationId {
         let id = self.next.issue();
         self.entries.push((id, Annotation::new(name, frame, kind)));
@@ -414,8 +529,10 @@ impl Annotations {
     }
 
     fn push(&mut self, kind: AnnotationKind, frame: Option<u32>) -> AnnotationId {
-        let tag = kind.tag().index();
-        assert!(tag < NAMED, "a numbered annotation carries a counter");
+        let tag = kind
+            .tag()
+            .named()
+            .expect("a numbered annotation carries a counter");
         let count = self.counts[tag];
         self.counts[tag] += 1;
         let name = format!("{} {}", kind.tag().label(), count + 1);
@@ -436,7 +553,7 @@ impl Annotations {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.selected = None;
-        self.counts = [0; 2];
+        self.counts = [0; 3];
     }
 
     pub fn select(&mut self, id: Option<AnnotationId>) -> bool {
@@ -534,6 +651,11 @@ impl Annotations {
             for value in entry.kind.anchor() {
                 hash = mix(hash, u64::from(value.to_bits()));
             }
+            if let Some(first) = entry.kind.first() {
+                for value in first {
+                    hash = mix(hash, u64::from(value.to_bits()));
+                }
+            }
             if let Some(end) = entry.kind.end() {
                 for value in end {
                     hash = mix(hash, u64::from(value.to_bits()));
@@ -603,7 +725,11 @@ impl Annotations {
         self.next = next;
         self.entries = entries;
         self.selected = selected.and_then(|position| self.id_at(position));
-        self.counts = [counts[0].max(allocated[0]), counts[1].max(allocated[1])];
+        self.counts = [
+            counts[0].max(allocated[0]),
+            counts[1].max(allocated[1]),
+            counts[2].max(allocated[2]),
+        ];
     }
 
     fn entry_mut(&mut self, id: AnnotationId) -> Option<&mut Annotation> {
@@ -614,21 +740,20 @@ impl Annotations {
     }
 }
 
-fn numbers(entries: &[Annotation]) -> [u32; 2] {
-    let mut highest = [0u32; 2];
+fn numbers(entries: &[Annotation]) -> [u32; 3] {
+    let mut highest = [0u32; 3];
     for annotation in entries {
-        let tag = annotation.kind().tag();
-        if tag.index() >= NAMED {
+        let Some(tag) = annotation.kind().tag().named() else {
             continue;
-        }
-        let prefix = tag.label();
+        };
+        let prefix = annotation.kind().tag().label();
         let Some(number) = annotation.name().strip_prefix(prefix) else {
             continue;
         };
         let Some(number) = number.trim().parse::<u32>().ok() else {
             continue;
         };
-        highest[tag.index()] = highest[tag.index()].max(number);
+        highest[tag] = highest[tag].max(number);
     }
     highest
 }

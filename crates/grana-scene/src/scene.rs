@@ -1334,6 +1334,7 @@ impl Scene {
                 Provenance::Filtered { source, .. }
                 | Provenance::Edited { source, .. }
                 | Provenance::FilamentEdited { source, .. }
+                | Provenance::SpotEdited { source, .. }
                 | Provenance::Masked { source, .. }
                 | Provenance::Transformed { source, .. } => {
                     current = *source;
@@ -1529,6 +1530,30 @@ impl Scene {
         edits: Vec<grana_object::SpineEdit>,
     ) -> bool {
         self.objects.replan_spines(id, edits)
+    }
+
+    pub fn spot_edited_object(
+        &mut self,
+        source: ObjectSetId,
+        suffix: &str,
+        edits: Vec<grana_object::SpotEdit>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(edited) = self.objects.spot_edited(source, suffix, edits)? else {
+            return Ok(None);
+        };
+        self.selections.clear();
+        self.bump_selections();
+        self.sync_coloc_mask();
+        self.sync_masks();
+        Ok(Some(edited))
+    }
+
+    pub fn replan_spot_object(
+        &mut self,
+        id: ObjectSetId,
+        edits: Vec<grana_object::SpotEdit>,
+    ) -> bool {
+        self.objects.replan_spot_edited(id, edits)
     }
 
     pub fn duplicate_object(

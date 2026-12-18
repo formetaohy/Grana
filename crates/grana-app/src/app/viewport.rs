@@ -4,7 +4,7 @@ use grana_editor::{
     ToolDrag,
 };
 use grana_engine::Picked;
-use grana_object::{FilamentEdit, ObjectId, SpineEdit};
+use grana_object::{FilamentEdit, ObjectId, SpineEdit, SpotEdit};
 use grana_scene::{AnnotationId, Item, ObjectFrame, ObjectSetId, Selection};
 use grana_session::{Command, MaskMode, MaskTool, ObjectAnchor, Session};
 use grana_ui::Button as UiButton;
@@ -50,6 +50,7 @@ impl App {
                     && workspace.pixel.is_none()
                     && workspace.filament.is_none()
                     && workspace.spine.is_none()
+                    && workspace.spot.is_none()
             });
             let paint = workspace.mask.is_some() || workspace.pixel.is_some();
             let blocked = surface.ui.pointer_over_chrome()
@@ -74,6 +75,7 @@ impl App {
                         || workspace.pixel.is_some()
                         || workspace.filament.is_some()
                         || workspace.spine.is_some()
+                        || workspace.spot.is_some()
                         || !panes.gallery()
                         || pane.camera().slice().is_none()
                     {
@@ -102,7 +104,8 @@ impl App {
                     && workspace.seed.is_none()
                     && workspace.pixel.is_none()
                     && workspace.filament.is_none()
-                    && workspace.spine.is_none())
+                    && workspace.spine.is_none()
+                    && workspace.spot.is_none())
                 .then(|| annotation_hit(surface, session, pane, annotation_placement, index))
                 .flatten();
                 let grabbed = hovered.is_some() && pressed;
@@ -195,7 +198,10 @@ impl App {
             let cursor = match (
                 paint,
                 workspace.seed.is_some(),
-                tool.is_some() || workspace.filament.is_some() || workspace.spine.is_some(),
+                tool.is_some()
+                    || workspace.filament.is_some()
+                    || workspace.spine.is_some()
+                    || workspace.spot.is_some(),
                 cursor,
             ) {
                 (true, _, _, _) | (_, true, _, _) | (_, _, true, _) => CursorIcon::Crosshair,
@@ -259,7 +265,9 @@ impl App {
                 }
             }
             if let Some(point) = interaction.pick {
-                if self.workspace.spine.is_some() {
+                if self.workspace.spot.is_some() {
+                    self.spot_click(pane, point);
+                } else if self.workspace.spine.is_some() {
                     self.spine_click(pane, point);
                 } else if self.workspace.filament.is_some() {
                     self.filament_click(pane, point);
@@ -325,7 +333,10 @@ impl App {
         };
         match tool {
             AnnotationTool::Roi => self.draw_region(pane, drag),
-            AnnotationTool::Point | AnnotationTool::Distance | AnnotationTool::Text => {
+            AnnotationTool::Point
+            | AnnotationTool::Distance
+            | AnnotationTool::Angle
+            | AnnotationTool::Text => {
                 if !drag.finished || (drag.position - drag.start).length() > TOOL_CLICK_SLOP {
                     return;
                 }
@@ -416,9 +427,16 @@ impl App {
         let next = match part {
             grana_figure::AnnotationPart::Anchor => {
                 let at = (Vec3::from(kind.anchor()) + offset).to_array();
-                (at.iter().all(|value| value.is_finite()) && kind.end() != Some(at))
-                    .then(|| kind.with_anchor(at))
+                (at.iter().all(|value| value.is_finite())
+                    && kind.end() != Some(at)
+                    && kind.first() != Some(at))
+                .then(|| kind.with_anchor(at))
             }
+            grana_figure::AnnotationPart::Middle => kind.first().and_then(|first| {
+                let at = (Vec3::from(first) + offset).to_array();
+                (at.iter().all(|value| value.is_finite()) && kind.anchor() != at)
+                    .then(|| kind.with_first(at))
+            }),
             grana_figure::AnnotationPart::End => kind.end().and_then(|end| {
                 let at = (Vec3::from(end) + offset).to_array();
                 (at.iter().all(|value| value.is_finite()) && kind.anchor() != at)
@@ -740,6 +758,27 @@ impl App {
                 Some(from) => self.workspace.annotation_pending = Some(from),
                 None => self.workspace.annotation_pending = Some(position),
             },
+            AnnotationTool::Angle => {
+                match (
+                    self.workspace.annotation_pending,
+                    self.workspace.annotation_extra,
+                ) {
+                    (None, _) => self.workspace.annotation_pending = Some(position),
+                    (Some(vertex), None) if vertex != position => {
+                        self.workspace.annotation_extra = Some(position);
+                    }
+                    (Some(vertex), Some(first)) if vertex != position => {
+                        self.workspace.annotation_pending = None;
+                        self.workspace.annotation_extra = None;
+                        self.apply(vec![Command::AddAngle {
+                            vertex,
+                            first,
+                            second: position,
+                        }]);
+                    }
+                    (Some(_), _) => {}
+                }
+            }
             AnnotationTool::Text => {
                 let text = grana_i18n::annotation::text_label(self.workspace.language);
                 self.apply(vec![Command::AddText {
@@ -818,6 +857,134 @@ impl App {
                 }
             }
             return;
+        }
+    }
+}
+
+impl App {
+    pub(super) fn spot_click(&mut self, pane: usize, point: Vec2) {
+        let Some(editor) = self.workspace.spot else {
+            return;
+        };
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let time = scene.time();
+        let command = match editor.tool {
+            grana_editor::SpotTool::Add => {
+                let Some(position) = self.annotation_point(pane, point) else {
+                    return;
+                };
+                Some(Command::EditSpot {
+                    set: editor.set,
+                    edit: SpotEdit::add(time, position, editor.radius),
+                })
+            }
+            grana_editor::SpotTool::Move if editor.anchor.is_some() => {
+                let anchor = editor.anchor.expect("the move branch carries its anchor");
+                let Some(position) = self.annotation_point(pane, point) else {
+                    return;
+                };
+                Some(Command::EditSpot {
+                    set: editor.set,
+                    edit: SpotEdit::move_to(time, anchor, position),
+                })
+            }
+            grana_editor::SpotTool::Move => {
+                let pane_state = self.panes.pane(pane);
+                let rect = pane_state.stage().viewport();
+                let camera = pane_state.camera();
+                let Some(object) = scene.objects.get(editor.set) else {
+                    return;
+                };
+                let Some(frame) = object.frame_handle(time) else {
+                    return;
+                };
+                let Some(ObjectFrame::Spots(spots)) = frame.resident_frame() else {
+                    return;
+                };
+                let projection = camera.view_projection(
+                    rect.width() / rect.height().max(1.0),
+                    0.5 * scene.dataset.world_size().length(),
+                );
+                let mut best: Option<(f32, ObjectId, ObjectAnchor)> = None;
+                for (index, spot) in spots.spots().iter().enumerate() {
+                    if !object.visible_object(time, index).unwrap_or(true) {
+                        continue;
+                    }
+                    let Some(id) = spots.id(index) else {
+                        continue;
+                    };
+                    let Some(at) =
+                        grana_figure::project(projection, Vec3::from(spot.center()), rect)
+                    else {
+                        continue;
+                    };
+                    let distance = at.distance(point);
+                    if distance > 16.0 || best.as_ref().is_some_and(|(held, ..)| distance >= *held)
+                    {
+                        continue;
+                    }
+                    best = Some((distance, id, spot.anchor()));
+                }
+                let Some((_, id, anchor)) = best else {
+                    return;
+                };
+                if let Some(editor) = self.workspace.spot.as_mut() {
+                    editor.anchor = Some(anchor);
+                }
+                self.apply(vec![Command::Select(Some(Selection {
+                    set: editor.set,
+                    item: Item::Object(id),
+                }))]);
+                self.request_redraw();
+                return;
+            }
+        };
+        if let Some(command) = command {
+            if let Some(editor) = self.workspace.spot.as_mut() {
+                editor.anchor = None;
+            }
+            self.apply(vec![command]);
+            self.retarget_spot();
+        }
+    }
+
+    pub(super) fn retarget_spot(&mut self) {
+        let Some(editor) = self.workspace.spot else {
+            return;
+        };
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let next = scene
+            .objects
+            .iter()
+            .find(|set| {
+                set.provenance()
+                    .spot_editing()
+                    .is_some_and(|(source, _)| source == editor.set)
+            })
+            .map(|set| set.id());
+        if let Some(next) = next
+            && let Some(editor) = self.workspace.spot.as_mut()
+        {
+            editor.set = next;
+        }
+    }
+
+    pub(super) fn validate_spot(&mut self) {
+        let Some(editor) = self.workspace.spot else {
+            return;
+        };
+        let held = self.session.scene().is_some_and(|scene| {
+            scene
+                .objects
+                .get(editor.set)
+                .is_some_and(|set| set.kind() == grana_scene::ObjectKind::Spots)
+        });
+        if !held {
+            self.workspace.spot = None;
         }
     }
 }

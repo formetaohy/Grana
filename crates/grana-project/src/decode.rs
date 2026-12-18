@@ -19,9 +19,9 @@ use grana_object::{
     CellSet, FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
     IntensityTable, Link, LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds,
     Occupancy, RelationFrame, RelationPair, RelationReading, SampleStatistics, Skeleton,
-    SolvedConfidence, SpineEdit, SpineEditKind, SpineKind, SpineSet, SpineStatistics,
-    SurfaceMeasure, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, Track,
-    TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
+    SolvedConfidence, SpineEdit, SpineEditKind, SpineKind, SpineSet, SpineStatistics, SpotEdit,
+    SpotEditKind, SurfaceMeasure, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry,
+    Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -634,7 +634,7 @@ impl Decode for AnnotationState {
         if selected.is_some_and(|index| index >= entries.len()) {
             return Err(FAULT_SHAPE);
         }
-        let mut counts = [0u32; 2];
+        let mut counts = [0u32; 3];
         for count in &mut counts {
             *count = reader.u32()?;
         }
@@ -675,7 +675,7 @@ impl Decode for Annotation {
 }
 
 fn decode_profile(reader: &mut Reader<'_>, kind: AnnotationKind) -> Result<Profile, &'static str> {
-    let end = kind.end().ok_or(FAULT_SHAPE)?;
+    let end = kind.length().and(kind.end()).ok_or(FAULT_SHAPE)?;
     let line = Line::new(kind.anchor(), end);
     let frame = reader.u32()?;
     let digest = reader.u64()?;
@@ -743,6 +743,15 @@ impl Decode for AnnotationKind {
                 Ok(AnnotationKind::distance(from, to))
             }
             2 => Ok(AnnotationKind::text(decode_point(reader)?)),
+            3 => {
+                let vertex = decode_point(reader)?;
+                let first = decode_point(reader)?;
+                let second = decode_point(reader)?;
+                if vertex == first || vertex == second {
+                    return Err(FAULT_VALUE);
+                }
+                Ok(AnnotationKind::angle(vertex, first, second))
+            }
             _ => Err(FAULT_TAG),
         }
     }
@@ -1506,6 +1515,52 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 return Err(FAULT_VALUE);
             }
             Ok(Provenance::Spines { source, edits })
+        }
+        14 => {
+            let source = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+            let count = reader.count(21)?;
+            let mut edits = Vec::with_capacity(reserve(count));
+            for _ in 0..count {
+                let frame = reader.u32()?;
+                let kind = SpotEditKind::parse(reader.u8()? as usize).ok_or(FAULT_TAG)?;
+                let edit = match kind {
+                    SpotEditKind::Add => {
+                        let center = [
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                        ];
+                        let radius = finite(reader.f32()?)?;
+                        SpotEdit::restored(frame, kind, None, Some(center), Some(radius))
+                    }
+                    SpotEditKind::Move => {
+                        let anchors = decode_anchors(reader)?;
+                        if anchors.len() != 1 {
+                            return Err(FAULT_VALUE);
+                        }
+                        let center = [
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                            finite(reader.f32()?)?,
+                        ];
+                        SpotEdit::restored(frame, kind, Some(anchors[0]), Some(center), None)
+                    }
+                    SpotEditKind::Resize => {
+                        let anchors = decode_anchors(reader)?;
+                        if anchors.len() != 1 {
+                            return Err(FAULT_VALUE);
+                        }
+                        let radius = finite(reader.f32()?)?;
+                        SpotEdit::restored(frame, kind, Some(anchors[0]), None, Some(radius))
+                    }
+                }
+                .map_err(|_| FAULT_VALUE)?;
+                edits.push(edit);
+            }
+            if edits.is_empty() {
+                return Err(FAULT_VALUE);
+            }
+            Ok(Provenance::SpotEdited { source, edits })
         }
         3 => {
             let count = reader.count(1)?;

@@ -291,6 +291,9 @@ impl Session {
             Command::EditSpine { set, edit } => {
                 self.edit_spine(set, edit);
             }
+            Command::EditSpot { set, edit } => {
+                self.edit_spot(set, edit);
+            }
             Command::PaintMask {
                 set,
                 frame,
@@ -602,6 +605,17 @@ impl Session {
                 if let Some(scene) = self.document.scene.as_mut() {
                     let frame = Some(scene.time());
                     let id = scene.annotations.add_distance(from, to, frame);
+                    scene.annotations.select(Some(id));
+                }
+            }
+            Command::AddAngle {
+                vertex,
+                first,
+                second,
+            } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    let frame = Some(scene.time());
+                    let id = scene.annotations.add_angle(vertex, first, second, frame);
                     scene.annotations.select(Some(id));
                 }
             }

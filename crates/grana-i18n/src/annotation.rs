@@ -6,6 +6,7 @@ labels! {
     text_label => "Text" / "文本";
     point_tool => "Point" / "点";
     distance_tool => "Distance" / "距离";
+    angle_tool => "Angle" / "角度";
     text_tool => "Text" / "文本";
     region_tool => "Region" / "区域";
     brush_tool => "Brush" / "画笔";

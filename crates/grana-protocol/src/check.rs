@@ -785,6 +785,19 @@ impl Protocol {
                 }
                 Ok(())
             }
+            SourceSpec::SpotEdited { source, .. } => {
+                if !earlier.contains(source) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{set} edits spots of {source}, which does not run before it"
+                    )));
+                }
+                if self.kind_of(source) != Some(grana_scene::ObjectKind::Spots) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{set} edits spots of {source}, which holds no spots"
+                    )));
+                }
+                Ok(())
+            }
             SourceSpec::Merged { parts } => {
                 for part in parts {
                     self.dependencies(&part.source, earlier, set)?;

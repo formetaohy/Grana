@@ -192,8 +192,10 @@ pub enum Notice {
     ObjectSetHoldsObjectsRelate,
     ObjectSetHoldsSurfaceEdits,
     ObjectSetHoldsFilamentEdits,
+    ObjectSetHoldsSpotEdits,
     ProtocolReplayEditsFilaments,
     ProtocolReplayEditsSpines,
+    ProtocolReplayEditsSpots,
     ObjectSetsBeingDetectedThey,
     PlateSourceRead,
     PointSamplerMeasuredAnotherChannel,
@@ -230,6 +232,7 @@ pub enum Notice {
     SuperResolutionImageCleared,
     SurfaceEditsDeriveObjectSet,
     FilamentEditsDeriveObjectSet,
+    SpotEditsDeriveObjectSet,
     TileFolderCouldBeScanned,
     TrackEndsAtFrameBe,
     TrackStartsLineageParent,
@@ -308,6 +311,7 @@ pub enum Notice {
         frames: usize,
     },
     EditedSpines(usize),
+    EditedSpots(usize),
     NoFilamentForSholl(String),
     NoWellCacheAnalysis(usize),
     NoLabelImage(String),
@@ -1142,6 +1146,10 @@ impl Notice {
                 true => "the object set holds no filament edits".to_string(),
                 false => "对象集没有丝状体编辑".to_string(),
             },
+            Self::ObjectSetHoldsSpotEdits => match english {
+                true => "the object set holds no spot edits".to_string(),
+                false => "对象集没有斑点编辑".to_string(),
+            },
             Self::ProtocolReplayEditsSpines => match english {
                 true => "a protocol replay owns the spine edits of its object sets".to_string(),
                 false => "协议回放会重建棘突对象集，不能在此编辑棘突".to_string(),
@@ -1149,6 +1157,10 @@ impl Notice {
             Self::ProtocolReplayEditsFilaments => match english {
                 true => "the protocol replay edits the filaments".to_string(),
                 false => "协议回放正在编辑丝状体".to_string(),
+            },
+            Self::ProtocolReplayEditsSpots => match english {
+                true => "a protocol replay owns the spot edits of its object sets".to_string(),
+                false => "协议回放会重建斑点对象集，不能在此编辑斑点".to_string(),
             },
             Self::ObjectSetsBeingDetectedThey => match english {
                 true => "the object sets are being detected before they relate".to_string(),
@@ -1293,6 +1305,10 @@ impl Notice {
             Self::FilamentEditsDeriveObjectSet => match english {
                 true => "the filament edits derive no object set".to_string(),
                 false => "丝状体编辑没有派生对象集".to_string(),
+            },
+            Self::SpotEditsDeriveObjectSet => match english {
+                true => "the spot edits derive no object set".to_string(),
+                false => "斑点编辑没有派生对象集".to_string(),
             },
             Self::TileFolderCouldBeScanned => match english {
                 true => "the tile folder could not be scanned".to_string(),
@@ -1579,6 +1595,10 @@ impl Notice {
             Self::EditedSpines(edited) => match english {
                 true => format!("applied {edited} spine edits into the spine object set"),
                 false => format!("已把 {edited} 次棘突编辑写入棘突对象集"),
+            },
+            Self::EditedSpots(edited) => match english {
+                true => format!("applied {edited} spot edits into the spot object set"),
+                false => format!("已把 {edited} 次斑点编辑写入斑点对象集"),
             },
             Self::NoFilamentForSholl(name) => match english {
                 true => format!("{name} holds no filament to analyse with Sholl"),

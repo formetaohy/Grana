@@ -16,6 +16,7 @@ const SELECTED: Color = Color::rgba(1.0, 0.86, 0.45, 1.0);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Anchor,
+    Middle,
     End,
     Body,
 }
@@ -23,6 +24,7 @@ pub enum Part {
 pub struct Item {
     pub id: AnnotationId,
     pub anchor: [f32; 3],
+    pub first: Option<[f32; 3]>,
     pub end: Option<[f32; 3]>,
     pub text: String,
     pub selected: bool,
@@ -32,6 +34,7 @@ pub struct Item {
 pub struct Placed {
     pub id: AnnotationId,
     pub at: Vec2,
+    pub first: Option<Vec2>,
     pub to: Option<Vec2>,
     pub text: String,
     pub selected: bool,
@@ -50,8 +53,9 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
             Item {
                 id,
                 anchor: kind.anchor(),
+                first: kind.first(),
                 end: kind.end(),
-                text: label(annotation.name(), kind.length(), space),
+                text: label(annotation.name(), kind, space),
                 selected: selected == Some(id),
                 marker: kind.tag() != AnnotationTag::Text,
             }
@@ -59,8 +63,11 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
         .collect()
 }
 
-fn label(name: &str, length: Option<f32>, space: Space) -> String {
-    match length {
+fn label(name: &str, kind: grana_scene::AnnotationKind, space: Space) -> String {
+    if let Some(degrees) = kind.degrees() {
+        return format!("{name} · {degrees:.1}°");
+    }
+    match kind.length() {
         Some(length) => format!("{name} · {}", crate::value(length, Unit::length(space), 2)),
         None => name.to_string(),
     }
@@ -71,19 +78,24 @@ pub fn volume(items: &[Item], view_projection: Mat4, rect: Rect) -> Vec<Placed> 
         .iter()
         .filter_map(|item| {
             let at = project(view_projection, Vec3::from(item.anchor), rect)?;
+            let first = match item.first {
+                Some(first) => Some(project(view_projection, Vec3::from(first), rect)?),
+                None => None,
+            };
             let to = match item.end {
                 Some(end) => Some(project(view_projection, Vec3::from(end), rect)?),
                 None => None,
             };
-            Some(placed(item, at, to))
+            Some(placed(item, at, first, to))
         })
         .collect()
 }
 
-fn placed(item: &Item, at: Vec2, to: Option<Vec2>) -> Placed {
+fn placed(item: &Item, at: Vec2, first: Option<Vec2>, to: Option<Vec2>) -> Placed {
     Placed {
         id: item.id,
         at,
+        first,
         to,
         text: item.text.clone(),
         selected: item.selected,
@@ -96,6 +108,7 @@ pub fn pick(placed: &[Placed], point: Vec2) -> Option<(AnnotationId, Part)> {
     for item in placed {
         let handles = [
             Some((Part::Anchor, item.at)),
+            item.first.map(|first| (Part::Middle, first)),
             item.to.map(|to| (Part::End, to)),
         ];
         for (part, at) in handles.into_iter().flatten() {
@@ -111,17 +124,17 @@ pub fn pick(placed: &[Placed], point: Vec2) -> Option<(AnnotationId, Part)> {
     }
     let mut best: Option<(f32, AnnotationId)> = None;
     for item in placed {
-        let Some(to) = item.to else {
-            continue;
-        };
-        let (distance, along) = segment_distance(point, item.at, to);
-        if distance > PICK_RADIUS
-            || !(0.2..=0.8).contains(&along)
-            || best.is_some_and(|(nearest, _)| nearest <= distance)
-        {
-            continue;
+        let segments = [item.to, item.first].into_iter().flatten();
+        for end in segments {
+            let (distance, along) = segment_distance(point, item.at, end);
+            if distance > PICK_RADIUS
+                || !(0.2..=0.8).contains(&along)
+                || best.is_some_and(|(nearest, _)| nearest <= distance)
+            {
+                continue;
+            }
+            best = Some((distance, item.id));
         }
-        best = Some((distance, item.id));
     }
     best.map(|(_, id)| (id, Part::Body))
 }
@@ -145,6 +158,37 @@ pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
     let mut occupied: Vec<Rect> = Vec::new();
     for item in placed {
         let color = if item.selected { SELECTED } else { ACCENT };
+        if let (Some(first), Some(to)) = (item.first, item.to) {
+            painter.segment(item.at, first, 1.5, color);
+            painter.segment(item.at, to, 1.5, color);
+            dot(painter, item.at, color);
+            dot(painter, first, color);
+            dot(painter, to, color);
+            let left = (first - item.at).normalize_or_zero();
+            let right = (to - item.at).normalize_or_zero();
+            if left.length_squared() > 0.0 && right.length_squared() > 0.0 {
+                let start = left.y.atan2(left.x);
+                let mut sweep = right.y.atan2(right.x) - start;
+                while sweep > std::f32::consts::PI {
+                    sweep -= std::f32::consts::TAU;
+                }
+                while sweep < -std::f32::consts::PI {
+                    sweep += std::f32::consts::TAU;
+                }
+                let radius =
+                    (item.at.distance(first).min(item.at.distance(to)) * 0.35).clamp(10.0, 28.0);
+                let from = start + sweep.min(0.0);
+                painter.ring(item.at, radius, 1.2, from, sweep.abs(), color);
+            }
+            chip(
+                painter,
+                Vec2::new(item.at.x + CHIP_GAP, item.at.y + CHIP_RISE),
+                &item.text,
+                color,
+                &mut occupied,
+            );
+            continue;
+        }
         match item.to {
             Some(to) => {
                 painter.segment(item.at, to, 1.5, color);
@@ -234,14 +278,27 @@ pub(crate) fn pending(
     view_projection: Mat4,
     rect: Rect,
     at: [f32; 3],
+    extra: Option<[f32; 3]>,
 ) {
-    let Some(center) = project(view_projection, Vec3::from(at), rect) else {
-        return;
-    };
     let previous = painter.clip();
     painter.push_clip(pane, Corners::ZERO);
-    painter.ring(center, 7.0, 1.4, 0.0, std::f32::consts::TAU, SELECTED);
-    dot(painter, center, SELECTED);
+    if let Some(center) = project(view_projection, Vec3::from(at), rect) {
+        let end = extra.and_then(|extra| project(view_projection, Vec3::from(extra), rect));
+        if let Some(end) = end {
+            painter.segment(center, end, 1.5, SELECTED);
+        }
+        painter.ring(center, 7.0, 1.4, 0.0, std::f32::consts::TAU, SELECTED);
+        dot(painter, center, SELECTED);
+        if let Some(end) = end {
+            painter.ring(end, 7.0, 1.4, 0.0, std::f32::consts::TAU, SELECTED);
+            dot(painter, end, SELECTED);
+        }
+    } else if let Some(center) =
+        extra.and_then(|extra| project(view_projection, Vec3::from(extra), rect))
+    {
+        painter.ring(center, 7.0, 1.4, 0.0, std::f32::consts::TAU, SELECTED);
+        dot(painter, center, SELECTED);
+    }
     painter.pop_clip(previous);
 }
 

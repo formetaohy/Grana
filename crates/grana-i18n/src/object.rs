@@ -98,6 +98,10 @@ labels! {
     sigma_ceiling => "4 voxels" / "4 体素";
     step_limit => "32 voxels of the narrowest axis" / "最窄轴 32 体素";
     edit_filaments => "Edit Filaments" / "编辑丝状结构";
+    edit_spots => "Edit Spots" / "编辑斑点";
+    spot_tool_add => "Add" / "添加";
+    spot_tool_move => "Move" / "移动";
+    spot_radius => "Radius" / "半径";
     trim_root => "Root" / "根";
     trim_branch => "Trim" / "裁剪";
     extend => "Extend" / "延伸";
@@ -159,6 +163,7 @@ messages! {
     branch_label(index: usize) => "Branch {index}" / "分支 {index}";
     filament_tool_pending(tool: &str, object: usize) => "{tool} · #{object}" / "{tool} · #{object}";
     spined_from(name: &str, edits: usize) => "{name} · {edits} edits" / "{name} · {edits} 次编辑";
+    spotted_from(name: &str, edits: usize) => "{name} · {edits} edits" / "{name} · {edits} 次编辑";
 }
 
 pub fn property(language: Language, english: &str) -> String {

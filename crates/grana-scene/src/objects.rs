@@ -6,8 +6,8 @@ use grana_sync::{Mutex, MutexGuard};
 use grana_display::{CATEGORICAL as PALETTE, Extent};
 use grana_measure::{Child, ObjectColoc, RelationField};
 use grana_object::{
-    FilamentEdit, MaskEdit, ObjectId, RelationFrame, SpineEdit, Spot, SpotSet, SurfaceEdit,
-    TrackSet,
+    FilamentEdit, MaskEdit, ObjectId, RelationFrame, SpineEdit, Spot, SpotEdit, SpotSet,
+    SurfaceEdit, TrackSet,
 };
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
@@ -770,6 +770,41 @@ impl Objects {
         })
     }
 
+    pub fn spot_edited(
+        &mut self,
+        id: ObjectSetId,
+        suffix: &str,
+        edits: Vec<SpotEdit>,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        let Some(source) = self.get(id) else {
+            return Ok(None);
+        };
+        if source.kind() != ObjectKind::Spots {
+            return Err(grana_i18n::Fault::SpotEditKindOnly);
+        }
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        self.derive(id, suffix, || Provenance::SpotEdited { source: id, edits })
+    }
+
+    pub(crate) fn replan_spot_edited(&mut self, id: ObjectSetId, edits: Vec<SpotEdit>) -> bool {
+        if edits.is_empty() {
+            return false;
+        }
+        let Some(source) = self
+            .get(id)
+            .and_then(|set| set.provenance().spot_editing())
+            .map(|(source, _)| source)
+        else {
+            return false;
+        };
+        self.get_mut(id).is_some_and(|set| {
+            set.set_provenance(Provenance::SpotEdited { source, edits });
+            true
+        })
+    }
+
     pub fn masked(
         &mut self,
         id: ObjectSetId,
@@ -874,6 +909,7 @@ impl Objects {
             | Provenance::Edited { .. }
             | Provenance::FilamentEdited { .. }
             | Provenance::Spines { .. }
+            | Provenance::SpotEdited { .. }
             | Provenance::Masked { .. }
             | Provenance::Transformed { .. } => {
                 vec![self.sets[target_index].recipe()]

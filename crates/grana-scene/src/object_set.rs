@@ -330,6 +330,13 @@ impl ObjectSet {
         self.channels
     }
 
+    pub fn level(&self) -> usize {
+        self.frames
+            .iter()
+            .find_map(|slot| slot.frame.as_ref().map(crate::frame::Frame::level))
+            .unwrap_or(0)
+    }
+
     pub fn voxel(&self) -> Spacing {
         self.voxel
     }

@@ -405,6 +405,8 @@ pub fn edit(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Repl
         .source()
         .ok_or_else(|| Fault::NoEdits { name: name.clone() })?;
     let objects = scene.objects.get(source).ok_or(Fault::SetLeft)?.source();
+    let level = object.level();
+    let measured = object.measured_channels();
     let target = EditTarget {
         set,
         name: name.clone(),
@@ -412,6 +414,8 @@ pub fn edit(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Repl
         store: std::sync::Arc::clone(env.store),
         objects,
         voxel,
+        level,
+        measured,
         ids,
     };
     match provenance {
@@ -420,6 +424,9 @@ pub fn edit(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Repl
             Ok(Work::Edit(EditWork::filament_edited(target, edits)))
         }
         Provenance::Spines { edits, .. } => Ok(Work::Edit(EditWork::spined(target, edits))),
+        Provenance::SpotEdited { edits, .. } => {
+            Ok(Work::Edit(EditWork::spot_edited(target, edits)))
+        }
         Provenance::Masked { strokes, .. } => {
             let drifts = scene.drifts().clone();
             Ok(Work::Edit(EditWork::masked(

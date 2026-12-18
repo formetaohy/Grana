@@ -228,6 +228,11 @@ fn row<'a>(
             ),
             &placement,
         ),
+        AnnotationTag::Angle => grana_i18n::annotation::distance_detail(
+            language,
+            &format!("{:.1}°", kind.degrees().unwrap_or(0.0)),
+            &placement,
+        ),
         AnnotationTag::Text => grana_i18n::annotation::text_detail(language, &placement),
     };
     let font = if selected {
@@ -242,7 +247,7 @@ fn row<'a>(
         theme.metrics.corner_xs(),
         selected,
     );
-    let distance = matches!(kind.tag(), AnnotationTag::Distance);
+    let distance = matches!(kind.tag(), AnnotationTag::Distance | AnnotationTag::Angle);
     let body = grana_ui::canvas(Length::Fill, ROW_HEIGHT)
         .view(
             (selected, distance, corners, name.clone(), detail.clone()),
@@ -265,7 +270,7 @@ fn row<'a>(
                 icon::paint(
                     match kind.tag() {
                         AnnotationTag::Point => Icon::Target,
-                        AnnotationTag::Distance => Icon::Ruler,
+                        AnnotationTag::Distance | AnnotationTag::Angle => Icon::Ruler,
                         AnnotationTag::Text => Icon::Pencil,
                     },
                     painter,

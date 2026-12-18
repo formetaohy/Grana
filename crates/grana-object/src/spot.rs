@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_geometry::{Ellipsoid, Mesh, MeshVertex, PackedMesh};
+use grana_geometry::{Bounds, Ellipsoid, Mesh, MeshVertex, PackedMesh};
 use grana_volume::Stretch;
 
 use crate::{IntensityTable, ObjectId, ObjectIds, Polygon};
@@ -117,8 +117,29 @@ impl Spot {
         self.group
     }
 
+    pub fn anchor(self) -> crate::ObjectAnchor {
+        let center = self.center;
+        let reach = [0, 1, 2].map(|axis| self.sigma[axis] * RADIUS_PER_SIGMA);
+        crate::ObjectAnchor::new(
+            center,
+            Bounds::new(
+                [0, 1, 2].map(|axis| center[axis] - reach[axis]),
+                [0, 1, 2].map(|axis| center[axis] + reach[axis]),
+            ),
+        )
+    }
+
     pub fn moved(self, center: [f32; 3]) -> Self {
         Self::grouped(center, self.sigma, self.quality, self.group)
+    }
+
+    pub fn resized(self, radius: f32) -> Self {
+        assert!(
+            radius.is_finite() && radius > 0.0,
+            "a spot radius must be a positive length"
+        );
+        let sigma = radius / RADIUS_PER_SIGMA;
+        Self::grouped(self.center, [sigma; 3], self.quality, self.group)
     }
 
     pub fn scaled(self, stretch: Stretch) -> Self {
@@ -434,6 +455,56 @@ impl SpotSet {
         )
         .with_sources(sources)
         .with_polygons(polygons)
+    }
+
+    pub fn appended(&self, spot: Spot) -> Self {
+        let channels = self.intensities.channels();
+        let id = self.ids.next();
+        let ids = self
+            .ids
+            .appended(&ObjectIds::new([id]))
+            .expect("an appended spot names a distinct object");
+        let mut spots = self.spots.to_vec();
+        spots.push(spot);
+        let mut sources = self.sources.clone();
+        if !sources.is_empty() {
+            sources.push(0);
+        }
+        let mut polygons = self.polygons.to_vec();
+        if !polygons.is_empty() {
+            polygons.push(None);
+        }
+        Self::new(
+            self.level,
+            ids,
+            spots,
+            self.intensities
+                .merge(&IntensityTable::new(channels, vec![None; channels])),
+        )
+        .with_sources(sources)
+        .with_polygons(polygons)
+    }
+
+    pub fn replaced(&self, object: usize, spot: Spot) -> Self {
+        assert!(
+            object < self.spots.len(),
+            "a replaced spot names an object of its set"
+        );
+        let mut spots = self.spots.to_vec();
+        spots[object] = spot;
+        let channels = self.intensities.channels();
+        let mut values = self.intensities.values().to_vec();
+        for channel in 0..channels {
+            values[object * channels + channel] = None;
+        }
+        Self::new(
+            self.level,
+            self.ids.clone(),
+            spots,
+            IntensityTable::new(channels, values),
+        )
+        .with_sources(self.sources.clone())
+        .with_polygons(self.polygons.to_vec())
     }
 
     pub fn reidentified(&self, ids: ObjectIds) -> Self {

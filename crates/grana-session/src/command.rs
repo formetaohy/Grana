@@ -7,7 +7,8 @@ use grana_measure::{
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::{
-    FilamentEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, SpineEdit, TrackId, TrackParams,
+    FilamentEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, SpineEdit, SpotEdit, TrackId,
+    TrackParams,
 };
 use grana_optics::Psf;
 
@@ -89,6 +90,10 @@ pub enum Command {
     EditSpine {
         set: ObjectSetId,
         edit: SpineEdit,
+    },
+    EditSpot {
+        set: ObjectSetId,
+        edit: SpotEdit,
     },
     PaintMask {
         set: ObjectSetId,
@@ -347,6 +352,11 @@ pub enum Command {
     AddDistance {
         from: [f32; 3],
         to: [f32; 3],
+    },
+    AddAngle {
+        vertex: [f32; 3],
+        first: [f32; 3],
+        second: [f32; 3],
     },
     AddText {
         at: [f32; 3],
@@ -637,6 +647,7 @@ pub enum Action {
     EditObjects,
     FilamentEdit,
     SpineEdit,
+    SpotEdit,
     MaskEdit,
     ClearMask,
     ClearObject,
@@ -842,6 +853,7 @@ impl Command {
             Self::EditSpine { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::SpineEdit, set.raw()))
             }
+            Self::EditSpot { set, .. } => Nature::Edit(Edit::targeted(Action::SpotEdit, set.raw())),
             Self::PaintMask { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::MaskEdit, set.raw()))
             }
@@ -936,6 +948,7 @@ impl Command {
             Self::SetMaskFilter(_) => Nature::Edit(Edit::new(Action::Mask)),
             Self::AddPoint { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddDistance { .. } => Nature::Edit(Edit::new(Action::Annotation)),
+            Self::AddAngle { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddText { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::RenameAnnotation { id, .. } => {
                 Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))

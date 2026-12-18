@@ -121,6 +121,7 @@ impl App {
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => return,
             Key::Named(NamedKey::Escape) => {
                 let mut handled = self.workspace.annotation_pending.take().is_some();
+                handled |= self.workspace.annotation_extra.take().is_some();
                 handled |= self.workspace.annotation_tool.take().is_some();
                 handled |= self.workspace.seed.take().is_some();
                 if let Some(editor) = self.workspace.filament.as_mut() {
@@ -138,6 +139,14 @@ impl App {
                         handled = true;
                     } else {
                         self.workspace.spine = None;
+                        handled = true;
+                    }
+                }
+                if let Some(editor) = self.workspace.spot.as_mut() {
+                    if editor.anchor.take().is_some() {
+                        handled = true;
+                    } else {
+                        self.workspace.spot = None;
                         handled = true;
                     }
                 }

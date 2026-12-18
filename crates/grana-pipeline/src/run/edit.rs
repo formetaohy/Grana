@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use grana_object::{FilamentEdit, ObjectIdSource, SpineEdit, SurfaceEdit, SurfaceSet};
+use grana_object::{
+    FilamentEdit, IntensityTable, ObjectIdSource, ObjectIds, SpineEdit, Spot, SpotEdit, SpotSet,
+    SurfaceEdit, SurfaceSet,
+};
 use grana_scene::{ObjectFrame, ObjectSource};
 use grana_store::SpillStore;
 use grana_volume::Spacing;
@@ -87,6 +90,56 @@ pub fn spine_edit(
         }
         let committed = Arc::new(ObjectFrame::Spines(next).committed(ids));
         edited.push((frame, Some(committed)));
+    }
+    Ok(edited)
+}
+
+pub fn spot_edit(
+    source: &ObjectSource,
+    edits: &[SpotEdit],
+    level: usize,
+    measured: usize,
+    voxel: Spacing,
+    ids: &ObjectIdSource,
+) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+    let mut edited = Vec::new();
+    for (frame, frame_edits) in grouped(edits, SpotEdit::frame) {
+        if frame >= source.frames() {
+            return Err(grana_i18n::Fault::EditFrame { frame });
+        }
+        let current = source.frame(frame)?;
+        let mut next = match current.as_ref() {
+            Some(frame) => match frame.as_ref() {
+                ObjectFrame::Spots(spots) => Some((**spots).clone()),
+                ObjectFrame::Surfaces(_)
+                | ObjectFrame::Filaments(_)
+                | ObjectFrame::Cells(_)
+                | ObjectFrame::Spines(_) => return Err(grana_i18n::Fault::SpotEditKindOnly),
+            },
+            None => None,
+        };
+        for edit in frame_edits {
+            let base = match next.take() {
+                Some(set) => set,
+                None if edit.kind() == grana_object::SpotEditKind::Add => SpotSet::new(
+                    level,
+                    ObjectIds::empty(),
+                    Vec::<Spot>::new(),
+                    IntensityTable::empty(measured),
+                ),
+                None => {
+                    return Err(grana_i18n::Fault::SpotEditMissing {
+                        time: frame,
+                        spots: 0,
+                    });
+                }
+            };
+            next = Some(grana_analysis::apply_spot_edit(&base, edit, voxel)?);
+        }
+        if let Some(set) = next {
+            let committed = Arc::new(ObjectFrame::Spots(Arc::new(set)).committed(ids));
+            edited.push((frame, Some(committed)));
+        }
     }
     Ok(edited)
 }

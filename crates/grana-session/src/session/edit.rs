@@ -6,6 +6,7 @@ use super::*;
 use crate::task::{Poll, Task};
 use grana_object::{
     FilamentEdit, MaskEdit, MaskMode, MaskTool, ObjectAnchor, ObjectId, SpineEdit, SpineEditKind,
+    SpotEdit,
 };
 use grana_pipeline::Event as PipelineEvent;
 use grana_pipeline::replay::{Env as ReplayEnv, ReplayError, Work};
@@ -50,6 +51,7 @@ pub(super) enum Rollback {
     Surface(Vec<SurfaceEdit>),
     Filament(Vec<FilamentEdit>),
     Spine(Vec<SpineEdit>),
+    Spot(Vec<SpotEdit>),
 }
 pub(super) enum Follow {
     Mask {
@@ -65,6 +67,9 @@ pub(super) enum Follow {
         source: ObjectSetId,
         created: bool,
         selected: Option<usize>,
+    },
+    Spot {
+        source: ObjectSetId,
     },
     Refresh,
 }
@@ -711,6 +716,7 @@ impl Session {
             grana_scene::Provenance::Edited { .. }
             | grana_scene::Provenance::FilamentEdited { .. }
             | grana_scene::Provenance::Spines { .. }
+            | grana_scene::Provenance::SpotEdited { .. }
             | grana_scene::Provenance::Masked { .. } => Refresh::Edit,
             grana_scene::Provenance::Detection
             | grana_scene::Provenance::Segmented { .. }
@@ -950,6 +956,19 @@ impl Session {
                         .say(Message::info(Notice::EditedSpines(edited)));
                 }
             }
+            Follow::Spot { source } => {
+                if let Some(source) = self.object_mut(source) {
+                    source.set_visible(false);
+                }
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.select(None);
+                }
+                if let Some(scene) = self.document.scene.as_ref() {
+                    self.document.measure.select(queued.set, scene);
+                }
+                let edited = self.spot_edit_count(queued.set);
+                self.notices.say(Message::info(Notice::EditedSpots(edited)));
+            }
             Follow::Refresh => {}
         }
         self.defer_relations(queued.set);
@@ -984,6 +1003,11 @@ impl Session {
                     scene.replan_spines_object(queued.set, edits.clone());
                 }
             }
+            Rollback::Spot(edits) => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.replan_spot_object(queued.set, edits.clone());
+                }
+            }
         }
     }
 
@@ -1009,6 +1033,15 @@ impl Session {
             .as_ref()
             .and_then(|scene| scene.objects.get(set))
             .and_then(|object| object.provenance().spines())
+            .map_or(0, |(_, edits)| edits.len())
+    }
+
+    fn spot_edit_count(&self, set: ObjectSetId) -> usize {
+        self.document
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.objects.get(set))
+            .and_then(|object| object.provenance().spot_editing())
             .map_or(0, |(_, edits)| edits.len())
     }
 
@@ -1161,6 +1194,7 @@ impl Session {
             Provenance::Edited { .. } => Err(Fault::SurfaceEditedSet),
             Provenance::FilamentEdited { .. } => Err(Fault::FilamentEditedSet),
             Provenance::Spines { .. } => Err(Fault::SpineEditedSet),
+            Provenance::SpotEdited { .. } => Err(Fault::SpotEditedSet),
             _ => Ok(None),
         }
     }
@@ -1438,6 +1472,108 @@ impl Session {
                 selected: None,
             },
         );
+        true
+    }
+
+    pub(super) fn edit_spot(&mut self, set: ObjectSetId, edit: SpotEdit) -> bool {
+        if self.replay.is_some() {
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayEditsSpots));
+            return false;
+        }
+        if self.busy(set) {
+            self.notices.say(Message::error(Notice::AnalysisBusy));
+            return false;
+        }
+        let existing = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return false;
+            };
+            let Some(object) = scene.objects.get(set) else {
+                return false;
+            };
+            if object.kind() != ObjectKind::Spots {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::SpotEditKindOnly)));
+                return false;
+            }
+            let time = edit.frame();
+            if let Some(anchor) = edit.object() {
+                let frame =
+                    match object.frame_shared(time) {
+                        Ok(Some(frame)) => frame,
+                        Ok(None) => {
+                            self.notices.say(Message::error(Notice::fault(
+                                Fault::SpotEditMissing { time, spots: 0 },
+                            )));
+                            return false;
+                        }
+                        Err(detail) => {
+                            self.notices.say(Message::error(Notice::fault(detail)));
+                            return false;
+                        }
+                    };
+                let resolved = grana_object::assign(&[anchor], &frame.anchors(), object.voxel());
+                if !matches!(resolved.first(), Some(Some(_))) {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::SpotEditMissing {
+                            time,
+                            spots: frame.object_count(),
+                        })));
+                    return false;
+                }
+            }
+            object
+                .provenance()
+                .spot_editing()
+                .map(|(source, edits)| (source, edits.to_vec()))
+        };
+        let mut created = false;
+        let mut previous = Vec::new();
+        let (source, target) = match existing {
+            Some((source, mut edits)) => {
+                let held = edits.clone();
+                edits.push(edit);
+                let replanned = self
+                    .document
+                    .scene
+                    .as_mut()
+                    .is_some_and(|scene| scene.replan_spot_object(set, edits));
+                if !replanned {
+                    self.notices
+                        .say(Message::error(Notice::ObjectSetHoldsSpotEdits));
+                    return false;
+                }
+                previous = held;
+                (source, set)
+            }
+            None => {
+                let outcome = match self.document.scene.as_mut() {
+                    Some(scene) => scene.spot_edited_object(set, "edited", vec![edit]),
+                    None => Ok(None),
+                };
+                let edited = match outcome {
+                    Ok(Some(edited)) => edited,
+                    Ok(None) => {
+                        self.notices
+                            .say(Message::error(Notice::SpotEditsDeriveObjectSet));
+                        return false;
+                    }
+                    Err(detail) => {
+                        self.notices.say(Message::error(Notice::fault(detail)));
+                        return false;
+                    }
+                };
+                created = true;
+                (set, edited)
+            }
+        };
+        let rollback = if created {
+            Rollback::Remove
+        } else {
+            Rollback::Spot(previous)
+        };
+        self.enqueue_edit(target, rollback, Follow::Spot { source });
         true
     }
 

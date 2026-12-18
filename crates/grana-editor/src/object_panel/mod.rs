@@ -27,6 +27,7 @@ mod localization;
 mod metrics;
 mod relations;
 mod spine;
+mod spot;
 
 use appearance::{appearance, appearance_fields};
 use card::header_row;
@@ -400,6 +401,7 @@ fn object<'a>(
             children.extend(filament::controls(ctx, state, id));
             if state.access.author() {
                 children.extend(spine::controls(ctx, state, id, width));
+                children.extend(spot::controls(ctx, state, id));
             }
         }
         if let Some(element) = summary(ctx, kind, current, mean, detected, frames, time) {

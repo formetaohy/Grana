@@ -18,6 +18,7 @@ mod shape;
 mod skeleton;
 mod spine;
 mod spot;
+mod spot_edit;
 mod spot_page;
 mod surface;
 mod sweep;
@@ -49,6 +50,7 @@ pub use shape::Shape;
 pub use skeleton::{Branching, Sholl, Spine, SpineAnalysis, SpineKind};
 pub use spine::{SpineEdit, SpineEditKind, SpineSet, SpineStatistics, spine_bounds, spine_mesh};
 pub use spot::{RADIUS_PER_SIGMA, Spot, SpotSet};
+pub use spot_edit::{SpotEdit, SpotEditKind};
 pub use spot_page::SpotPage;
 pub use surface::{
     Basin, BasinParts, Occupancy, Seam, SurfaceEdit, SurfaceEditKind, SurfaceMeasure,

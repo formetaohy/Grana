@@ -6,7 +6,7 @@ use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 use grana_image::Image;
 use grana_measure::{ColocPair, ColocThresholds};
-use grana_object::{FilamentEdit, ObjectIdSource, SurfaceCut, SurfaceEdit, SurfaceSet};
+use grana_object::{FilamentEdit, ObjectIdSource, SpotEdit, SurfaceCut, SurfaceEdit, SurfaceSet};
 use grana_scene::{
     Drifts, Job, LabelExport, LocalizationSource, ObjectFrame, ObjectSetId, ObjectSource, Revision,
     Scene,
@@ -607,6 +607,8 @@ pub struct EditWork {
     store: Arc<SpillStore>,
     objects: ObjectSource,
     voxel: Spacing,
+    level: usize,
+    measured: usize,
     ids: ObjectIdSource,
     kind: EditKind,
 }
@@ -618,6 +620,8 @@ pub(super) struct EditTarget {
     pub(super) store: Arc<SpillStore>,
     pub(super) objects: ObjectSource,
     pub(super) voxel: Spacing,
+    pub(super) level: usize,
+    pub(super) measured: usize,
     pub(super) ids: ObjectIdSource,
 }
 
@@ -630,6 +634,9 @@ enum EditKind {
     },
     Spined {
         edits: Vec<grana_object::SpineEdit>,
+    },
+    SpotEdited {
+        edits: Vec<SpotEdit>,
     },
     Masked {
         channel: usize,
@@ -647,6 +654,8 @@ impl EditWork {
             store: target.store,
             objects: target.objects,
             voxel: target.voxel,
+            level: target.level,
+            measured: target.measured,
             ids: target.ids,
             kind: EditKind::Edited { edits },
         }
@@ -660,6 +669,8 @@ impl EditWork {
             store: target.store,
             objects: target.objects,
             voxel: target.voxel,
+            level: target.level,
+            measured: target.measured,
             ids: target.ids,
             kind: EditKind::FilamentEdited { edits },
         }
@@ -673,8 +684,25 @@ impl EditWork {
             store: target.store,
             objects: target.objects,
             voxel: target.voxel,
+            level: target.level,
+            measured: target.measured,
             ids: target.ids,
             kind: EditKind::Spined { edits },
+        }
+    }
+
+    pub(super) fn spot_edited(target: EditTarget, edits: Vec<SpotEdit>) -> Self {
+        Self {
+            set: target.set,
+            stage: Stage::Editing(target.name),
+            channels: target.channels,
+            store: target.store,
+            objects: target.objects,
+            voxel: target.voxel,
+            level: target.level,
+            measured: target.measured,
+            ids: target.ids,
+            kind: EditKind::SpotEdited { edits },
         }
     }
 
@@ -691,6 +719,8 @@ impl EditWork {
             store: target.store,
             objects: target.objects,
             voxel: target.voxel,
+            level: target.level,
+            measured: target.measured,
             ids: target.ids,
             kind: EditKind::Masked {
                 channel,
@@ -715,6 +745,14 @@ impl EditWork {
             EditKind::Spined { edits } => {
                 run::spine_edit(&self.objects, edits, self.voxel, &self.ids)?
             }
+            EditKind::SpotEdited { edits } => run::spot_edit(
+                &self.objects,
+                edits,
+                self.level,
+                self.measured,
+                self.voxel,
+                &self.ids,
+            )?,
             EditKind::Masked {
                 channel,
                 strokes,

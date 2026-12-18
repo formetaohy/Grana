@@ -26,8 +26,8 @@ pub use spec::{
     PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec,
     ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
     ResolvedMeasure, RestoreSpec, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec,
-    SortSpec, SourceSpec, SpineEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec,
-    TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec,
+    TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -487,6 +487,9 @@ impl Protocol {
                     SourceSpec::Spines { source, edits } => {
                         text = format!("{text} · spines from {source} · {} edits", edits.len());
                     }
+                    SourceSpec::SpotEdited { source, edits } => {
+                        text = format!("{text} · {} spot edits of {source}", edits.len());
+                    }
                     SourceSpec::Masked { source, edits } => {
                         text = format!("{text} · {} mask strokes of {source}", edits.len());
                     }
@@ -786,6 +789,7 @@ fn collect_source_files(source: &SourceSpec, files: &mut Vec<String>) {
         | SourceSpec::Copy { .. }
         | SourceSpec::Edited { .. }
         | SourceSpec::FilamentEdited { .. }
+        | SourceSpec::SpotEdited { .. }
         | SourceSpec::Spines { .. }
         | SourceSpec::Masked { .. }
         | SourceSpec::Transformed { .. } => {}
@@ -815,6 +819,7 @@ fn rewrite_source_files(
         | SourceSpec::Copy { .. }
         | SourceSpec::Edited { .. }
         | SourceSpec::FilamentEdited { .. }
+        | SourceSpec::SpotEdited { .. }
         | SourceSpec::Spines { .. }
         | SourceSpec::Masked { .. }
         | SourceSpec::Transformed { .. } => {}

@@ -106,6 +106,10 @@ pub enum Message {
     CancelFilamentPending,
     ArmSpine(ObjectSetId),
     DisarmSpine,
+    ArmSpot(ObjectSetId),
+    DisarmSpot,
+    SetSpotTool(usize),
+    SetSpotRadius(f32),
     SetRelation {
         source: ObjectSetId,
         target: ObjectSetId,

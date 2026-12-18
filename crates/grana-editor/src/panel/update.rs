@@ -40,6 +40,8 @@ pub fn apply(
                     workspace.seed = None;
                     workspace.annotation_tool = None;
                     workspace.annotation_pending = None;
+                    workspace.annotation_extra = None;
+                    workspace.spot = None;
                 }
                 let busy = view.io.loading.is_some()
                     && matches!(
@@ -327,10 +329,12 @@ pub fn apply(
                 if seed.is_some() {
                     workspace.annotation_tool = None;
                     workspace.annotation_pending = None;
+                    workspace.annotation_extra = None;
                     workspace.mask = None;
                     workspace.pixel = None;
                     workspace.filament = None;
                     workspace.spine = None;
+                    workspace.spot = None;
                 }
             }
             Message::ArmFilament(set) => {
@@ -350,11 +354,13 @@ pub fn apply(
                 });
                 workspace.filament = Some(crate::state::FilamentEditor::new(set, object));
                 workspace.spine = None;
+                workspace.spot = None;
                 workspace.mask = None;
                 workspace.pixel = None;
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
+                workspace.annotation_extra = None;
             }
             Message::DisarmFilament => {
                 workspace.filament = None;
@@ -389,11 +395,13 @@ pub fn apply(
                     }
                     _ => {
                         workspace.filament = Some(crate::state::FilamentEditor::new(set, index));
+                        workspace.spot = None;
                         workspace.mask = None;
                         workspace.pixel = None;
                         workspace.seed = None;
                         workspace.annotation_tool = None;
                         workspace.annotation_pending = None;
+                        workspace.annotation_extra = None;
                     }
                 }
                 workspace.filament_branch = Some((set, object, branch));
@@ -424,8 +432,40 @@ pub fn apply(
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
+                workspace.annotation_extra = None;
+                workspace.spot = None;
             }
             Message::DisarmSpine => workspace.spine = None,
+            Message::ArmSpot(set) => {
+                let radius = view.scene.map_or(1.0, |scene| {
+                    (2.0 * scene.dataset.voxel_size().min_element()).max(0.05)
+                });
+                workspace.spot = Some(crate::state::SpotEditor::new(set, radius));
+                workspace.filament = None;
+                workspace.filament_branch = None;
+                workspace.mask = None;
+                workspace.pixel = None;
+                workspace.seed = None;
+                workspace.spine = None;
+                workspace.annotation_tool = None;
+                workspace.annotation_pending = None;
+                workspace.annotation_extra = None;
+            }
+            Message::DisarmSpot => workspace.spot = None,
+            Message::SetSpotTool(index) => {
+                if let Some(editor) = workspace.spot.as_mut()
+                    && let Some(tool) = crate::state::SpotTool::ALL.get(index).copied()
+                    && editor.tool != tool
+                {
+                    editor.tool = tool;
+                    editor.anchor = None;
+                }
+            }
+            Message::SetSpotRadius(value) => {
+                if let Some(editor) = workspace.spot.as_mut() {
+                    editor.radius = value.clamp(0.05, 50.0);
+                }
+            }
             Message::ArmMask(set) => {
                 let radius = view.scene.map_or(1.0, |scene| {
                     (3.0 * scene.dataset.voxel_size().min_element()).max(0.1)
@@ -440,8 +480,10 @@ pub fn apply(
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
+                workspace.annotation_extra = None;
                 workspace.filament = None;
                 workspace.spine = None;
+                workspace.spot = None;
             }
             Message::DisarmMask => workspace.mask = None,
             Message::SetMaskTool(index) => {
@@ -474,8 +516,10 @@ pub fn apply(
                 workspace.seed = None;
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
+                workspace.annotation_extra = None;
                 workspace.filament = None;
                 workspace.spine = None;
+                workspace.spot = None;
             }
             Message::DisarmPixel => workspace.pixel = None,
             Message::SetPixelClass(index) => {
@@ -494,12 +538,14 @@ pub fn apply(
                 if workspace.annotation_tool != tool {
                     workspace.annotation_tool = tool;
                     workspace.annotation_pending = None;
+                    workspace.annotation_extra = None;
                     if tool.is_some() {
                         workspace.seed = None;
                         workspace.mask = None;
                         workspace.pixel = None;
                         workspace.filament = None;
                         workspace.spine = None;
+                        workspace.spot = None;
                     }
                 }
             }

@@ -184,6 +184,7 @@ pub struct Viewport<'a> {
     pub labels_scratch: &'a std::cell::RefCell<LabelScratch>,
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
+    pub pending_extra: Option<[f32; 3]>,
     pub preview: Option<([f32; 3], f32)>,
     pub filament: Option<&'a crate::filament::FilamentOverlay<'a>>,
     pub fault: Option<&'a str>,
@@ -256,7 +257,14 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
     let placed = annotation::volume(overlay.annotations, view_projection, rect);
     annotation::paint(painter, rect, &placed);
     if let Some(pending) = overlay.pending {
-        annotation::pending(painter, rect, view_projection, rect, pending);
+        annotation::pending(
+            painter,
+            rect,
+            view_projection,
+            rect,
+            pending,
+            overlay.pending_extra,
+        );
     }
     if let Some((position, radius)) = overlay.preview {
         paint_preview(painter, view_projection, rect, position, radius);

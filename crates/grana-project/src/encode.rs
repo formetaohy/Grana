@@ -12,8 +12,8 @@ use grana_measure::{
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
     LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, SpineEditKind, SpineSet,
-    SpineStatistics, SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink, TrackNode,
-    TrackSet,
+    SpineStatistics, SpotEditKind, SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink,
+    TrackNode, TrackSet,
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
@@ -451,6 +451,11 @@ impl Encode for AnnotationKind {
         writer.u8(self.tag().index() as u8);
         for value in self.anchor() {
             writer.f32(value);
+        }
+        if let Some(first) = self.first() {
+            for value in first {
+                writer.f32(value);
+            }
         }
         if let Some(end) = self.end() {
             for value in end {
@@ -1080,6 +1085,43 @@ impl Encode for Provenance {
                                 .class()
                                 .expect("a spine classification carries a class")
                                 .index() as u8);
+                        }
+                    }
+                }
+            }
+            Self::SpotEdited { source, edits } => {
+                writer.u8(14);
+                writer.u64(source.raw());
+                writer.count(edits.len());
+                for edit in edits {
+                    writer.u32(edit.frame());
+                    writer.u8(edit.kind().index() as u8);
+                    match edit.kind() {
+                        SpotEditKind::Add => {
+                            for value in edit.center().expect("a spot addition carries a center") {
+                                writer.f32(value);
+                            }
+                            writer.f32(edit.radius().expect("a spot addition carries a radius"));
+                        }
+                        SpotEditKind::Move => {
+                            encode_anchors(
+                                std::slice::from_ref(
+                                    &edit.object().expect("a spot move carries an anchor"),
+                                ),
+                                writer,
+                            );
+                            for value in edit.center().expect("a spot move carries a center") {
+                                writer.f32(value);
+                            }
+                        }
+                        SpotEditKind::Resize => {
+                            encode_anchors(
+                                std::slice::from_ref(
+                                    &edit.object().expect("a spot resize carries an anchor"),
+                                ),
+                                writer,
+                            );
+                            writer.f32(edit.radius().expect("a spot resize carries a radius"));
                         }
                     }
                 }

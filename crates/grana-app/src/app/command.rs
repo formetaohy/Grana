@@ -18,6 +18,7 @@ impl App {
             self.validate_pixel();
             self.validate_filament();
             self.validate_spine();
+            self.validate_spot();
             return false;
         }
         let view = self.view_state();
@@ -40,6 +41,7 @@ impl App {
         self.validate_pixel();
         self.validate_filament();
         self.validate_spine();
+        self.validate_spot();
         false
     }
 

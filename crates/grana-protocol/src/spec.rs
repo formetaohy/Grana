@@ -614,6 +614,16 @@ pub enum AnnotationSpec {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<ProfileSpec>,
     },
+    Angle {
+        name: String,
+        #[serde(default = "truth", skip_serializing_if = "is_true")]
+        visible: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<u32>,
+        vertex: [f32; 3],
+        first: [f32; 3],
+        second: [f32; 3],
+    },
     Text {
         name: String,
         #[serde(default = "truth", skip_serializing_if = "is_true")]
@@ -722,6 +732,18 @@ impl AnnotationSpec {
                 to: kind.end().expect("a distance annotation names its end"),
                 profile: annotation.profile().map(ProfileSpec::of),
             },
+            grana_scene::AnnotationTag::Angle => Self::Angle {
+                name,
+                visible,
+                frame,
+                vertex: kind.anchor(),
+                first: kind
+                    .first()
+                    .expect("an angle annotation names its first arm"),
+                second: kind
+                    .end()
+                    .expect("an angle annotation names its second arm"),
+            },
             grana_scene::AnnotationTag::Text => Self::Text {
                 name,
                 visible,
@@ -733,9 +755,10 @@ impl AnnotationSpec {
 
     pub fn name(&self) -> &str {
         match self {
-            Self::Point { name, .. } | Self::Distance { name, .. } | Self::Text { name, .. } => {
-                name
-            }
+            Self::Point { name, .. }
+            | Self::Distance { name, .. }
+            | Self::Angle { name, .. }
+            | Self::Text { name, .. } => name,
         }
     }
 
@@ -743,21 +766,23 @@ impl AnnotationSpec {
         match self {
             Self::Point { visible, .. }
             | Self::Distance { visible, .. }
+            | Self::Angle { visible, .. }
             | Self::Text { visible, .. } => *visible,
         }
     }
 
     pub fn frame(&self) -> Option<u32> {
         match self {
-            Self::Point { frame, .. } | Self::Distance { frame, .. } | Self::Text { frame, .. } => {
-                *frame
-            }
+            Self::Point { frame, .. }
+            | Self::Distance { frame, .. }
+            | Self::Angle { frame, .. }
+            | Self::Text { frame, .. } => *frame,
         }
     }
 
     pub fn profile(&self) -> Option<&ProfileSpec> {
         match self {
-            Self::Point { .. } | Self::Text { .. } => None,
+            Self::Point { .. } | Self::Angle { .. } | Self::Text { .. } => None,
             Self::Distance { profile, .. } => profile.as_ref(),
         }
     }
@@ -766,6 +791,12 @@ impl AnnotationSpec {
         match *self {
             Self::Point { at, .. } => grana_scene::AnnotationKind::point(at),
             Self::Distance { from, to, .. } => grana_scene::AnnotationKind::distance(from, to),
+            Self::Angle {
+                vertex,
+                first,
+                second,
+                ..
+            } => grana_scene::AnnotationKind::angle(vertex, first, second),
             Self::Text { at, .. } => grana_scene::AnnotationKind::text(at),
         }
     }
@@ -789,6 +820,23 @@ impl AnnotationSpec {
                 if !finite(from) || !finite(to) || from == to {
                     return Err(ProtocolError::Invalid(
                         "an annotation distance spans two distinct points".to_string(),
+                    ));
+                }
+            }
+            Self::Angle {
+                vertex,
+                first,
+                second,
+                ..
+            } => {
+                if !finite(vertex)
+                    || !finite(first)
+                    || !finite(second)
+                    || vertex == first
+                    || vertex == second
+                {
+                    return Err(ProtocolError::Invalid(
+                        "an annotation angle spans two distinct arms".to_string(),
                     ));
                 }
             }
@@ -2166,6 +2214,10 @@ pub enum SourceSpec {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         edits: Vec<SpineEditSpec>,
     },
+    SpotEdited {
+        source: String,
+        edits: Vec<SpotEditSpec>,
+    },
     Masked {
         source: String,
         edits: Vec<MaskEditSpec>,
@@ -2747,6 +2799,95 @@ impl SpineEditSpec {
                     parsed,
                 ))
             }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum SpotEditSpec {
+    Add {
+        frame: u32,
+        center: [f32; 3],
+        radius: f32,
+    },
+    Move {
+        frame: u32,
+        anchor: AnchorSpec,
+        center: [f32; 3],
+    },
+    Resize {
+        frame: u32,
+        anchor: AnchorSpec,
+        radius: f32,
+    },
+}
+
+impl SpotEditSpec {
+    pub fn frame(&self) -> u32 {
+        match self {
+            Self::Add { frame, .. } | Self::Move { frame, .. } | Self::Resize { frame, .. } => {
+                *frame
+            }
+        }
+    }
+
+    pub(super) fn of(edit: &grana_scene::SpotEdit) -> Self {
+        let frame = edit.frame();
+        match edit.kind() {
+            grana_scene::SpotEditKind::Add => Self::Add {
+                frame,
+                center: edit.center().expect("a spot addition carries a center"),
+                radius: edit.radius().expect("a spot addition carries a radius"),
+            },
+            grana_scene::SpotEditKind::Move => Self::Move {
+                frame,
+                anchor: AnchorSpec::of(edit.object().expect("a spot move carries an anchor")),
+                center: edit.center().expect("a spot move carries a center"),
+            },
+            grana_scene::SpotEditKind::Resize => Self::Resize {
+                frame,
+                anchor: AnchorSpec::of(edit.object().expect("a spot resize carries an anchor")),
+                radius: edit.radius().expect("a spot resize carries a radius"),
+            },
+        }
+    }
+
+    pub(super) fn edit(self) -> Result<grana_scene::SpotEdit, grana_i18n::Fault> {
+        match self {
+            Self::Add {
+                frame,
+                center,
+                radius,
+            } => grana_scene::SpotEdit::restored(
+                frame,
+                grana_scene::SpotEditKind::Add,
+                None,
+                Some(center),
+                Some(radius),
+            ),
+            Self::Move {
+                frame,
+                anchor,
+                center,
+            } => grana_scene::SpotEdit::restored(
+                frame,
+                grana_scene::SpotEditKind::Move,
+                Some(anchor.anchor()),
+                Some(center),
+                None,
+            ),
+            Self::Resize {
+                frame,
+                anchor,
+                radius,
+            } => grana_scene::SpotEdit::restored(
+                frame,
+                grana_scene::SpotEditKind::Resize,
+                Some(anchor.anchor()),
+                None,
+                Some(radius),
+            ),
         }
     }
 }
@@ -4732,6 +4873,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4753,6 +4895,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4774,6 +4917,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4794,6 +4938,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -4868,6 +5013,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => {
@@ -4998,6 +5144,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => {}
@@ -5169,6 +5316,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => return Err(invalid()),
@@ -5191,6 +5339,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => &[],
@@ -5212,6 +5361,7 @@ impl SourceSpec {
             | Self::Copy { .. }
             | Self::Edited { .. }
             | Self::FilamentEdited { .. }
+            | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
             | Self::Merged { .. } => None,
@@ -5492,6 +5642,20 @@ impl SourceSpec {
                     })?;
                 }
             }
+            Self::SpotEdited { source, edits } => {
+                validate(source, &format!("the source of {set}"))?;
+                if source == set {
+                    return invalid("edits its own spots".to_string());
+                }
+                if edits.is_empty() {
+                    return invalid("edits at least one spot".to_string());
+                }
+                for edit in edits {
+                    edit.clone().edit().map_err(|detail| {
+                        ProtocolError::Invalid(format!("the set {set} {detail}"))
+                    })?;
+                }
+            }
             Self::Masked { source, edits } => {
                 validate(source, &format!("the source of {set}"))?;
                 if source == set {
@@ -5665,6 +5829,7 @@ impl Protocol {
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
             | SourceSpec::FilamentEdited { source, .. }
+            | SourceSpec::SpotEdited { source, .. }
             | SourceSpec::Masked { source, .. }
             | SourceSpec::Transformed { source, .. } => self.kind_of_key(source, depth + 1),
             SourceSpec::Merged { parts } => {
@@ -5699,6 +5864,7 @@ impl Protocol {
             | SourceSpec::Copy { source }
             | SourceSpec::Edited { source, .. }
             | SourceSpec::FilamentEdited { source, .. }
+            | SourceSpec::SpotEdited { source, .. }
             | SourceSpec::Masked { source, .. }
             | SourceSpec::Transformed { source, .. } => self.channel_of_key(source, depth + 1),
             SourceSpec::Merged { parts } => {

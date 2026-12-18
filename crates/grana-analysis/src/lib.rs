@@ -21,6 +21,7 @@ mod relation;
 mod rigid;
 mod scan;
 mod schedule;
+mod spot;
 mod surface;
 mod trace;
 mod track;
@@ -51,6 +52,7 @@ pub use relation::{ObjectShape, Reference, RelationRun, relate_frames};
 pub use rigid::{Rigid, estimate as rigid_estimate};
 pub use scan::{SpotScanner, SpotSetup, spot_level};
 pub use schedule::{Delivery, Run, ordered, parallel, workers};
+pub use spot::apply_spot_edit;
 pub use surface::{
     SeedPolicy, Sources, SurfaceBuilder, SurfaceScan, SurfaceWorker, apply, merge, recut, split,
     surface_level,

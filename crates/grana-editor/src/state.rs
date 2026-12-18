@@ -4,7 +4,7 @@ use glam::Vec2;
 use grana_animation::Timeline;
 use grana_display::Camera;
 use grana_measure::{MeasureView, Measurement};
-use grana_object::ObjectId;
+use grana_object::{ObjectAnchor, ObjectId};
 use grana_scene::{AnnotationId, Measure, ObjectSet, ObjectSetId, Progress, Scene};
 use grana_session::{BatchView, Export, HistoryView, IoView, PlateView, SeriesView};
 use grana_ui::Key;
@@ -65,17 +65,25 @@ impl Disclosures {
 pub enum AnnotationTool {
     Point,
     Distance,
+    Angle,
     Text,
     Roi,
 }
 
 impl AnnotationTool {
-    pub const ALL: [Self; 4] = [Self::Point, Self::Distance, Self::Text, Self::Roi];
+    pub const ALL: [Self; 5] = [
+        Self::Point,
+        Self::Distance,
+        Self::Angle,
+        Self::Text,
+        Self::Roi,
+    ];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
         match self {
             Self::Point => grana_i18n::annotation::point_tool(language),
             Self::Distance => grana_i18n::annotation::distance_tool(language),
+            Self::Angle => grana_i18n::annotation::angle_tool(language),
             Self::Text => grana_i18n::annotation::text_tool(language),
             Self::Roi => grana_i18n::annotation::region_tool(language),
         }
@@ -85,8 +93,9 @@ impl AnnotationTool {
         match self {
             Self::Point => 0,
             Self::Distance => 1,
-            Self::Text => 2,
-            Self::Roi => 3,
+            Self::Angle => 2,
+            Self::Text => 3,
+            Self::Roi => 4,
         }
     }
 }
@@ -229,6 +238,49 @@ pub struct SpineEditor {
     pub set: ObjectSetId,
     pub base: Option<([f32; 3], f32)>,
     pub target: Option<[f32; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpotTool {
+    Add,
+    Move,
+}
+
+impl SpotTool {
+    pub const ALL: [Self; 2] = [Self::Add, Self::Move];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::Add => grana_i18n::object::spot_tool_add(language),
+            Self::Move => grana_i18n::object::spot_tool_move(language),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Add => 0,
+            Self::Move => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpotEditor {
+    pub set: ObjectSetId,
+    pub tool: SpotTool,
+    pub radius: f32,
+    pub anchor: Option<ObjectAnchor>,
+}
+
+impl SpotEditor {
+    pub fn new(set: ObjectSetId, radius: f32) -> Self {
+        Self {
+            set,
+            tool: SpotTool::Add,
+            radius,
+            anchor: None,
+        }
+    }
 }
 
 impl SpineEditor {
@@ -598,12 +650,14 @@ pub struct Workspace {
     pub filament: Option<FilamentEditor>,
     pub filament_branch: Option<(ObjectSetId, ObjectId, usize)>,
     pub spine: Option<SpineEditor>,
+    pub spot: Option<SpotEditor>,
     pub calibration: Option<CalibrationSheet>,
     pub unmix: Option<UnmixSheet>,
     pub formula: Option<FormulaSheet>,
     pub recalibration: Option<Spacing>,
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
+    pub annotation_extra: Option<[f32; 3]>,
     pub annotation_drag: Option<(AnnotationId, grana_figure::AnnotationPart)>,
     pub renaming: Option<ObjectSetId>,
     pub remote_open: bool,
@@ -661,12 +715,14 @@ impl Default for Workspace {
             filament: None,
             filament_branch: None,
             spine: None,
+            spot: None,
             calibration: None,
             unmix: None,
             formula: None,
             recalibration: None,
             annotation_tool: None,
             annotation_pending: None,
+            annotation_extra: None,
             annotation_drag: None,
             renaming: None,
             remote_open: false,
@@ -787,12 +843,14 @@ impl Workspace {
         self.filament = None;
         self.filament_branch = None;
         self.spine = None;
+        self.spot = None;
         self.calibration = None;
         self.unmix = None;
         self.formula = None;
         self.recalibration = None;
         self.annotation_tool = None;
         self.annotation_pending = None;
+        self.annotation_extra = None;
         self.annotation_drag = None;
         self.remote_open = false;
         self.renaming = None;

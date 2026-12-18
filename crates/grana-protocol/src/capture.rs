@@ -618,6 +618,18 @@ fn source(
                 edits: edits.iter().map(crate::SpineEditSpec::of).collect(),
             })
         }
+        Provenance::SpotEdited { source, edits } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} edits an object set that left the scene",
+                    set.name()
+                ))
+            })?;
+            Ok(SourceSpec::SpotEdited {
+                source: reference.key().as_str().to_string(),
+                edits: edits.iter().map(crate::SpotEditSpec::of).collect(),
+            })
+        }
         Provenance::Masked { source, strokes } => {
             let reference = scene.objects.get(*source).ok_or_else(|| {
                 ProtocolError::Invalid(format!(
@@ -745,6 +757,18 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
             SourceSpec::Spines {
                 source: reference.key().as_str().to_string(),
                 edits: edits.iter().map(crate::SpineEditSpec::of).collect(),
+            }
+        }
+        Provenance::SpotEdited { source, edits } => {
+            let reference = scene.objects.get(*source).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} edits an object set that left the scene",
+                    part.name()
+                ))
+            })?;
+            SourceSpec::SpotEdited {
+                source: reference.key().as_str().to_string(),
+                edits: edits.iter().map(crate::SpotEditSpec::of).collect(),
             }
         }
         Provenance::Masked { source, strokes } => {
@@ -943,6 +967,7 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
         | SourceSpec::Copy { source }
         | SourceSpec::Edited { source, .. }
         | SourceSpec::FilamentEdited { source, .. }
+        | SourceSpec::SpotEdited { source, .. }
         | SourceSpec::Spines { source, .. }
         | SourceSpec::Masked { source, .. }
         | SourceSpec::Transformed { source, .. } => {

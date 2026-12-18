@@ -3366,6 +3366,335 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn spot_fixture(channels: usize) -> grana_object::SpotSet {
+        grana_object::SpotSet::new(
+            0,
+            grana_object::ObjectIds::placeholder(1),
+            vec![grana_object::Spot::new([10.0, 10.0, 3.0], 1.0, 0.5)],
+            grana_object::IntensityTable::new(channels, vec![None; channels]),
+        )
+    }
+
+    #[test]
+    fn spot_edit_round_trips_through_undo_protocol_and_project() {
+        let image = write_fixture("spot-edit");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let channels = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .dataset
+            .channels()
+            .len();
+        let source = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder
+            .document
+            .scene
+            .as_mut()
+            .expect("the builder holds a scene")
+            .install(
+                source,
+                0,
+                grana_scene::ObjectFrame::Spots(Arc::new(spot_fixture(channels))),
+            )
+            .expect("the spot frame installs");
+        builder.execute(Command::EditSpot {
+            set: source,
+            edit: grana_object::SpotEdit::add(0, [15.0, 15.0, 3.0], 1.5),
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.iter().any(|object| {
+                            matches!(
+                                object.provenance(),
+                                grana_scene::Provenance::SpotEdited { .. }
+                            ) && object.object_count(0) == 2
+                        })
+                    })
+            },
+            "the spot addition",
+        );
+        let edited = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .find(|object| {
+                matches!(
+                    object.provenance(),
+                    grana_scene::Provenance::SpotEdited { .. }
+                )
+            })
+            .expect("the edited spot set exists")
+            .id();
+        let spot = |session: &Session, index: usize| {
+            let frame = session
+                .scene()
+                .expect("the scene stays")
+                .objects
+                .get(edited)
+                .expect("the edited set stays")
+                .frame_shared(0)
+                .expect("the frame reads")
+                .expect("the frame exists");
+            let grana_scene::ObjectFrame::Spots(spots) = frame.as_ref() else {
+                panic!("the edited frame holds spots");
+            };
+            spots.spots()[index]
+        };
+        assert_eq!(spot(&builder, 1).center(), [15.0, 15.0, 3.0]);
+        assert!((spot(&builder, 1).equivalent_radius() - 1.5).abs() < 1.0e-3);
+        builder.execute(Command::Undo);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session.scene().is_some_and(|scene| {
+                        scene.objects.get(edited).is_none() && scene.objects.get(source).is_some()
+                    })
+            },
+            "the spot addition undo",
+        );
+        builder.execute(Command::Redo);
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .is_some_and(|scene| scene.objects.get(edited).is_some())
+            },
+            "the spot addition redo",
+        );
+        let anchor = spot(&builder, 0).anchor();
+        builder.execute(Command::EditSpot {
+            set: edited,
+            edit: grana_object::SpotEdit::move_to(0, anchor, [12.0, 10.0, 3.0]),
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(edited))
+                        .is_some_and(|object| object.object_count(0) == 2)
+                    && spot(session, 0).center() == [12.0, 10.0, 3.0]
+            },
+            "the spot move",
+        );
+        let anchor = spot(&builder, 0).anchor();
+        builder.execute(Command::EditSpot {
+            set: edited,
+            edit: grana_object::SpotEdit::resize(0, anchor, 2.0),
+        });
+        until(
+            &mut builder,
+            |session| {
+                !session.running() && (spot(session, 0).equivalent_radius() - 2.0).abs() < 1.0e-3
+            },
+            "the spot resize",
+        );
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .expect("the builder captures its protocol")
+            .clone();
+        let text = protocol.to_toml().expect("the protocol serializes");
+        assert!(
+            text.contains("spotedited"),
+            "the protocol records the spot edit source: {text}"
+        );
+        let parsed = Protocol::from_toml(&text).expect("the protocol parses");
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(builder.scene().expect("scene").dataset.clone());
+        let _ = protocol
+            .stage(&mut staged)
+            .expect("the protocol stages its spot edits");
+        assert!(staged.objects.iter().any(|object| {
+            matches!(
+                object.provenance(),
+                grana_scene::Provenance::SpotEdited { .. }
+            )
+        }));
+        let replay_protocol = snapshot_free(&protocol);
+        let replayed = replay_session(&image, &replay_protocol);
+        assert!(replayed.scene().is_some_and(|scene| {
+            scene.objects.iter().any(|object| {
+                matches!(
+                    object.provenance(),
+                    grana_scene::Provenance::SpotEdited { .. }
+                )
+            })
+        }));
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(
+            builder
+                .scene()
+                .expect("the builder holds a scene")
+                .dataset
+                .world_size(),
+            1.6,
+        );
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: builder.timeline().clone(),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("spot-edit.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the spot project save",
+        );
+        let mut reopened = Session::new();
+        reopened.execute(Command::OpenPath(project_path));
+        until(
+            &mut reopened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the spot project reopen",
+        );
+        {
+            let scene = reopened.scene().expect("the reopened scene holds");
+            let set = scene
+                .objects
+                .iter()
+                .find(|object| {
+                    matches!(
+                        object.provenance(),
+                        grana_scene::Provenance::SpotEdited { .. }
+                    )
+                })
+                .expect("the reopened project keeps the spot edits");
+            assert_eq!(set.provenance().spot_edits().len(), 3);
+            assert_eq!(set.object_count(0), 2);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn angle_annotation_round_trips_through_protocol_and_project() {
+        let image = write_fixture("angle-annotation");
+        let root = image
+            .parent()
+            .expect("the fixture has a parent")
+            .to_path_buf();
+        let mut builder = open(&image);
+        builder.execute(Command::AddAngle {
+            vertex: [5.0, 5.0, 3.0],
+            first: [10.0, 5.0, 3.0],
+            second: [5.0, 10.0, 3.0],
+        });
+        let degrees = |session: &Session| {
+            session
+                .scene()
+                .expect("the scene stays")
+                .annotations
+                .entries()
+                .find_map(|(_, annotation)| annotation.kind().degrees())
+                .expect("the angle annotation exists")
+        };
+        assert!((degrees(&builder) - 90.0).abs() < 1.0e-3);
+        builder.execute(Command::AddObject(grana_scene::ObjectKind::Spots));
+        let spots = builder
+            .scene()
+            .expect("the builder holds a scene")
+            .objects
+            .iter()
+            .next()
+            .expect("the builder adds a spot set")
+            .id();
+        builder.execute(Command::Detect(spots));
+        until(
+            &mut builder,
+            |session| {
+                !session.running()
+                    && session
+                        .scene()
+                        .and_then(|scene| scene.objects.get(spots))
+                        .is_some_and(|object| object.detected() > 0)
+            },
+            "the angle protocol spots",
+        );
+        builder.execute(Command::CaptureProtocol);
+        let protocol = builder
+            .protocol()
+            .unwrap_or_else(|| {
+                panic!(
+                    "the builder captures its protocol: {:?}",
+                    builder
+                        .batch_message
+                        .as_ref()
+                        .map(|notice| notice.text(grana_i18n::Language::English))
+                )
+            })
+            .clone();
+        let text = protocol.to_toml().expect("the protocol serializes");
+        assert!(
+            text.contains("angle"),
+            "the protocol records the angle annotation: {text}"
+        );
+        let parsed = Protocol::from_toml(&text).expect("the protocol parses");
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(builder.scene().expect("scene").dataset.clone());
+        let _ = protocol
+            .stage(&mut staged)
+            .expect("the protocol stages its angle annotation");
+        assert!(
+            staged
+                .annotations
+                .entries()
+                .any(|(_, annotation)| annotation.kind().degrees().is_some())
+        );
+        let mut camera = grana_display::Camera::new(35.0);
+        camera.fit(
+            builder
+                .scene()
+                .expect("the builder holds a scene")
+                .dataset
+                .world_size(),
+            1.6,
+        );
+        let view = grana_project::ViewState {
+            camera: camera.state(),
+            timeline: builder.timeline().clone(),
+            export: grana_project::Export::NATIVE,
+        };
+        builder.observe_view(view.clone());
+        let project_path = root.join("angle-annotation.grana");
+        builder.save_project(project_path.clone(), view);
+        until(
+            &mut builder,
+            |session| session.project() == Some(project_path.as_path()),
+            "the angle project save",
+        );
+        let mut reopened = Session::new();
+        reopened.execute(Command::OpenPath(project_path));
+        until(
+            &mut reopened,
+            |session| session.scene().is_some() && session.loading().is_none(),
+            "the angle project reopen",
+        );
+        assert!((degrees(&reopened) - 90.0).abs() < 1.0e-3);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn spine_filament_fixture() -> grana_object::FilamentSet {
         use grana_geometry::{Mesh, MeshVertex};
         let skeleton = grana_object::Skeleton::new(
