@@ -2363,6 +2363,18 @@ impl Scene {
         Ok(true)
     }
 
+    pub fn retime(&mut self, frame_interval: f32) -> Result<bool, grana_i18n::Fault> {
+        if !(frame_interval.is_finite() && frame_interval > 0.0) {
+            return Err(grana_i18n::Fault::FrameInterval);
+        }
+        if self.dataset.frame_interval() == frame_interval {
+            return Ok(false);
+        }
+        self.dataset = self.dataset.with_frame_interval(frame_interval);
+        self.objects.retime(frame_interval);
+        Ok(true)
+    }
+
     fn scale_results(&mut self, stretch: Stretch) -> Result<(), grana_i18n::Fault> {
         self.annotations = self.annotations.scaled(stretch);
         self.drifts = self.drifts.scaled(stretch);

@@ -297,6 +297,7 @@ pub enum Notice {
     ProvenanceCrate(String),
     VoxelSize(f32, f32, f32),
     VoxelSizeRemeasured(f32, f32, f32, usize),
+    FrameInterval(f32),
     StatisticsChanged(String, String),
     WroteFile(String),
     WroteStatistics(String, String),
@@ -1542,6 +1543,10 @@ impl Notice {
                     "voxel size {x:.4} × {y:.4} × {z:.4} µm · {count} relation measurements are re-running"
                 ),
                 false => format!("体素 {x:.4} × {y:.4} × {z:.4} µm · {count} 项关系测量正在重算"),
+            },
+            Self::FrameInterval(seconds) => match english {
+                true => format!("frame interval {seconds:.4} s"),
+                false => format!("帧间隔 {seconds:.4} s"),
             },
             Self::StatisticsChanged(name, path) => match english {
                 true => format!("the statistics of {name} changed before they were measured, so {path} was not written"),

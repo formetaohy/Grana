@@ -3447,6 +3447,25 @@ impl ObjectSet {
         self.document = Revision::mint();
     }
 
+    pub(crate) fn retimed(&mut self, frame_interval: f32, stamp: Revision) {
+        if let Some(layer) = self.tracks.as_ref()
+            && layer.set().frame_interval() != frame_interval
+        {
+            let thickness = self
+                .track_style
+                .expect("a tracked set styles its tracks")
+                .thickness();
+            self.tracks = Some(TrackLayer::new(
+                layer.set().with_frame_interval(frame_interval),
+                thickness,
+                stamp,
+            ));
+            *self.lock_track_bounds() = None;
+        }
+        self.revision = stamp;
+        self.document = Revision::mint();
+    }
+
     fn install_frame(&mut self, time: u32, frame: Frame, stamp: Revision) {
         let slot = self
             .frames

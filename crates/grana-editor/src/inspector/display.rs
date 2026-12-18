@@ -756,6 +756,18 @@ pub(super) fn display<'a>(
                 grana_i18n::inspector::morph_close(language),
                 grana_scene::MorphologyKind::Close,
             );
+            let top_hat = morphology(
+                ctx,
+                "top_hat",
+                grana_i18n::inspector::morph_top_hat(language),
+                grana_scene::MorphologyKind::TopHat,
+            );
+            let black_hat = morphology(
+                ctx,
+                "black_hat",
+                grana_i18n::inspector::morph_black_hat(language),
+                grana_scene::MorphologyKind::BlackHat,
+            );
             let limit =
                 grana_scene::enhancement_limit(scene.dataset.spacing(), scene.dataset.extent());
             let enhance_sigma = if limit > 0.0 {
@@ -855,8 +867,9 @@ pub(super) fn display<'a>(
             ops.push(ctx.button_group_grid(
                 2,
                 [
-                    smooth, median, dilate, erode, open, close, gradient, tubeness, threshold,
-                    background, ratio, bleach, arithmetic, boolean, distance, classifier,
+                    smooth, median, dilate, erode, open, close, top_hat, black_hat, gradient,
+                    tubeness, threshold, background, ratio, bleach, arithmetic, boolean, distance,
+                    classifier,
                 ],
             ));
             let ratio_edit = matches!(

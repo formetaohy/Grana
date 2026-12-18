@@ -192,6 +192,9 @@ pub enum Message {
         axis: usize,
         text: String,
     },
+    SetIntervalField {
+        text: String,
+    },
     CalibrationHover {
         axis: usize,
         inside: bool,

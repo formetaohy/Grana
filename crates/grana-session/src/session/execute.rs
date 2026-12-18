@@ -945,17 +945,29 @@ impl Session {
                     scene.set_clip(clip);
                 }
             }
-            Command::SetVoxelSize { spacing, retention } => {
+            Command::SetCalibration {
+                spacing,
+                frame_interval,
+                retention,
+            } => {
                 if !self.analysis.is_empty() || self.writing() {
                     self.notices
                         .say(Message::error(Notice::WaitRunningAnalysisOrExport));
+                    return Effects::default();
+                }
+                if !(frame_interval.is_finite() && frame_interval > 0.0) {
+                    self.notices.say(Message::error(Notice::context(
+                        What::Calibrating,
+                        self.dataset_name(),
+                        Notice::fault(grana_i18n::Fault::FrameInterval),
+                    )));
                     return Effects::default();
                 }
                 let Some(scene) = self.document.scene.as_mut() else {
                     self.notices.say(Message::error(Notice::NoDataset));
                     return Effects::default();
                 };
-                let changed = match scene.recalibrate(spacing, retention) {
+                let spatial = match scene.recalibrate(spacing, retention) {
                     Ok(changed) => changed,
                     Err(detail) => {
                         self.notices.say(Message::error(Notice::context(
@@ -969,7 +981,10 @@ impl Session {
                         };
                     }
                 };
-                if !changed {
+                let temporal = scene
+                    .retime(frame_interval)
+                    .expect("the validated frame interval is a positive finite duration");
+                if !spatial && !temporal {
                     self.notices.say(Message::info(Notice::VoxelSize(
                         spacing.x(),
                         spacing.y(),
@@ -977,24 +992,36 @@ impl Session {
                     )));
                     return Effects::default();
                 }
-                self.document.measure.reset();
-                self.install_channels();
-                self.reload_streamed();
-                self.replace();
-                if let Some(scene) = self.document.scene.as_ref() {
-                    self.document.mask_stamps = scene.mask_stamps();
-                    match scene.mask_extents(scene.time()) {
-                        Ok(extents) => self.mask_extents = extents,
-                        Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+                if spatial {
+                    self.document.measure.reset();
+                    self.install_channels();
+                    self.reload_streamed();
+                    self.replace();
+                    if let Some(scene) = self.document.scene.as_ref() {
+                        self.document.mask_stamps = scene.mask_stamps();
+                        match scene.mask_extents(scene.time()) {
+                            Ok(extents) => self.mask_extents = extents,
+                            Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
+                        }
                     }
+                    let remeasured = self.remeasure_relations();
+                    self.notices.say(Message::info(match remeasured {
+                        0 => Notice::VoxelSize(spacing.x(), spacing.y(), spacing.z()),
+                        count => Notice::VoxelSizeRemeasured(
+                            spacing.x(),
+                            spacing.y(),
+                            spacing.z(),
+                            count,
+                        ),
+                    }));
+                } else {
+                    self.document.measure.retime();
+                    self.update_analysis_channels();
                 }
-                let remeasured = self.remeasure_relations();
-                self.notices.say(Message::info(match remeasured {
-                    0 => Notice::VoxelSize(spacing.x(), spacing.y(), spacing.z()),
-                    count => {
-                        Notice::VoxelSizeRemeasured(spacing.x(), spacing.y(), spacing.z(), count)
-                    }
-                }));
+                if temporal {
+                    self.notices
+                        .say(Message::info(Notice::FrameInterval(frame_interval)));
+                }
             }
             Command::SetExposure(exposure) => {
                 if let Some(scene) = self.document.scene.as_mut() {

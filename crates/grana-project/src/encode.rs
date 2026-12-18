@@ -309,6 +309,7 @@ impl Encode for Shape {
             writer.f32(value);
         }
         writer.u8(self.calibration.index());
+        writer.f32(self.frame_interval);
     }
 }
 

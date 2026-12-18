@@ -456,6 +456,16 @@ impl TrackSet {
         self.frame_interval
     }
 
+    pub fn with_frame_interval(&self, frame_interval: f32) -> Self {
+        Self::assembled(
+            frame_interval,
+            self.tracks.clone(),
+            self.links.clone(),
+            self.source.clone(),
+        )
+        .expect("a retimed track set keeps its tracks and links")
+    }
+
     pub fn layout(&self) -> &TrackLayout {
         &self.layout
     }

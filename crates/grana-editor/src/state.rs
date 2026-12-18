@@ -533,10 +533,13 @@ pub struct CalibrationSheet {
     pub open: bool,
     pub name: String,
     pub extent: [u32; 3],
+    pub frames: u32,
     pub spacing: [f32; 3],
+    pub interval: f32,
     pub reason: Calibration,
     pub origin: CalibrationOrigin,
     pub fields: [String; 3],
+    pub interval_field: String,
     pub hover: Option<usize>,
 }
 
@@ -544,14 +547,18 @@ impl CalibrationSheet {
     pub fn of(scene: &Scene) -> Self {
         let spacing = scene.dataset.spacing();
         let extent = scene.dataset.extent();
+        let interval = scene.dataset.frame_interval();
         Self {
             open: true,
             name: scene.dataset.name().to_string(),
             extent: [extent.x(), extent.y(), extent.z()],
+            frames: scene.dataset.frame_count(),
             spacing: [spacing.x(), spacing.y(), spacing.z()],
+            interval,
             reason: scene.dataset.pyramid().calibration(),
             origin: scene.calibration_origin(),
             fields: [spacing.x(), spacing.y(), spacing.z()].map(voxel_text),
+            interval_field: voxel_text(interval),
             hover: None,
         }
     }
@@ -654,6 +661,19 @@ pub(crate) fn voxel_spacing(fields: &[String; 3]) -> Option<Spacing> {
     Some(Spacing::new(x?, y?, z?))
 }
 
+pub(crate) fn interval_value(text: &str) -> Option<f32> {
+    text.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|value| value.is_finite() && *value > 0.0)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Recalibration {
+    pub spacing: Spacing,
+    pub interval: f32,
+}
+
 pub struct Workspace {
     pub panel: Option<Panel>,
     pub last_panel: Panel,
@@ -681,7 +701,7 @@ pub struct Workspace {
     pub calibration: Option<CalibrationSheet>,
     pub unmix: Option<UnmixSheet>,
     pub formula: Option<FormulaSheet>,
-    pub recalibration: Option<Spacing>,
+    pub recalibration: Option<Recalibration>,
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
     pub annotation_extra: Option<[f32; 3]>,

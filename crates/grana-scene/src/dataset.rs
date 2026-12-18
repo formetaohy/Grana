@@ -190,6 +190,14 @@ impl Dataset {
         }
     }
 
+    pub fn with_frame_interval(&self, frame_interval: f32) -> Dataset {
+        Dataset {
+            name: self.name.clone(),
+            pyramid: self.pyramid.clone().with_frame_interval(frame_interval),
+            origin: self.origin,
+        }
+    }
+
     pub fn with_pyramid(&self, pyramid: Pyramid) -> Dataset {
         Dataset {
             name: self.name.clone(),

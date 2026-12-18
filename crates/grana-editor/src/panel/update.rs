@@ -6,7 +6,7 @@ use super::{DOCK_DEFAULT, DOCK_MINIMUM, Frame, Panel};
 use crate::message::{Message, UpdateAction};
 use crate::panes::Panes;
 use crate::prompt::{Choice as PromptChoice, Prompt};
-use crate::state::{CalibrationSheet, UpdateRequest, Workspace};
+use crate::state::{CalibrationSheet, Recalibration, UpdateRequest, Workspace};
 
 pub fn apply(
     ui: &mut grana_ui::Ui<Message>,
@@ -858,6 +858,14 @@ pub fn apply(
                     sheet.fields[axis] = text;
                 }
             }
+            Message::SetIntervalField { text } => {
+                if workspace.calibration.is_none() {
+                    workspace.calibration = view.scene.map(crate::state::CalibrationSheet::of);
+                }
+                if let Some(sheet) = workspace.calibration.as_mut() {
+                    sheet.interval_field = text;
+                }
+            }
             Message::CalibrationHover { axis, inside } => {
                 if let Some(sheet) = workspace.calibration.as_mut() {
                     if inside {
@@ -874,22 +882,30 @@ pub fn apply(
                 let Some(spacing) = crate::state::voxel_spacing(&sheet.fields) else {
                     continue;
                 };
+                let Some(interval) = crate::state::interval_value(&sheet.interval_field) else {
+                    continue;
+                };
                 sheet.open = false;
                 let Some(scene) = view.scene else {
                     continue;
                 };
-                match scene.recalibration_block(spacing) {
-                    Some(block) => {
-                        workspace.recalibration = Some(spacing);
-                        workspace.prompt = Some(Prompt::Recalibrate {
-                            held: block.work().to_string(),
-                            blocked: block.blocked().map(str::to_string),
-                        });
-                    }
-                    None => commands.push(Command::SetVoxelSize {
+                let spacing_changed = spacing != scene.dataset.spacing();
+                let interval_changed = interval != scene.dataset.frame_interval();
+                if !spacing_changed && !interval_changed {
+                    continue;
+                }
+                if spacing_changed && let Some(block) = scene.recalibration_block(spacing) {
+                    workspace.recalibration = Some(Recalibration { spacing, interval });
+                    workspace.prompt = Some(Prompt::Recalibrate {
+                        held: block.work().to_string(),
+                        blocked: block.blocked().map(str::to_string),
+                    });
+                } else {
+                    commands.push(Command::SetCalibration {
                         spacing,
+                        frame_interval: interval,
                         retention: Retention::Results,
-                    }),
+                    });
                 }
             }
             Message::DismissCalibration => {
@@ -1163,14 +1179,16 @@ pub fn apply(
             }
             Message::ResolvePrompt(choice) => {
                 workspace.prompt = None;
-                if let Some(spacing) = workspace.recalibration.take() {
+                if let Some(change) = workspace.recalibration.take() {
                     match choice {
-                        PromptChoice::Convert => commands.push(Command::SetVoxelSize {
-                            spacing,
+                        PromptChoice::Convert => commands.push(Command::SetCalibration {
+                            spacing: change.spacing,
+                            frame_interval: change.interval,
                             retention: Retention::Scale,
                         }),
-                        PromptChoice::Discard => commands.push(Command::SetVoxelSize {
-                            spacing,
+                        PromptChoice::Discard => commands.push(Command::SetCalibration {
+                            spacing: change.spacing,
+                            frame_interval: change.interval,
                             retention: Retention::None,
                         }),
                         _ => workspace.calibration = view.scene.map(CalibrationSheet::of),

@@ -1498,6 +1498,8 @@ pub enum MorphologyKind {
     Erode,
     Open,
     Close,
+    TopHat,
+    BlackHat,
 }
 
 impl MorphologyKind {
@@ -1507,6 +1509,8 @@ impl MorphologyKind {
             grana_scene::MorphologyKind::Erode => Self::Erode,
             grana_scene::MorphologyKind::Open => Self::Open,
             grana_scene::MorphologyKind::Close => Self::Close,
+            grana_scene::MorphologyKind::TopHat => Self::TopHat,
+            grana_scene::MorphologyKind::BlackHat => Self::BlackHat,
         }
     }
 
@@ -1516,6 +1520,8 @@ impl MorphologyKind {
             Self::Erode => grana_scene::MorphologyKind::Erode,
             Self::Open => grana_scene::MorphologyKind::Open,
             Self::Close => grana_scene::MorphologyKind::Close,
+            Self::TopHat => grana_scene::MorphologyKind::TopHat,
+            Self::BlackHat => grana_scene::MorphologyKind::BlackHat,
         }
     }
 }

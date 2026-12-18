@@ -521,10 +521,12 @@ impl Decode for Shape {
             }
         }
         let calibration = Calibration::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
+        let frame_interval = positive(reader.f32()?)?;
         Ok(Self {
             extent,
             spacing,
             calibration,
+            frame_interval,
         })
     }
 }

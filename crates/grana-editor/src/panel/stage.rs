@@ -685,7 +685,7 @@ pub(crate) fn calibration<'a>(
     let language = ctx.language();
     let authoring = state.access.author();
     let width = (stage.width() - 64.0).clamp(420.0, 560.0);
-    let height = 286.0;
+    let height = 344.0;
     let Some(frame) = grana_ui::dialog::sheet(
         ctx,
         stage,
@@ -703,7 +703,8 @@ pub(crate) fn calibration<'a>(
         .fields
         .clone()
         .map(|text| crate::state::voxel_value(&text));
-    let valid = values.iter().all(Option::is_some);
+    let interval = crate::state::interval_value(&sheet.interval_field);
+    let valid = values.iter().all(Option::is_some) && interval.is_some();
     let rect = frame.rect;
     let backdrop = grana_ui::dialog::scrim(
         ctx,
@@ -821,6 +822,29 @@ pub(crate) fn calibration<'a>(
             .gap(8.0)
             .children(fields),
     ]);
+    let interval_field = grana_ui::widget::text_field(
+        &sheet.interval_field,
+        TextStyle::new(theme.font(Level::Body), palette.on_surface()),
+        116.0,
+        false,
+    )
+    .key(Key::new("calibration.interval"))
+    .select_all()
+    .enabled(authoring)
+    .error(interval.is_none())
+    .on_commit(|text: &str| Message::SetIntervalField {
+        text: text.to_string(),
+    });
+    let span = grana_i18n::inspector::frame_span(
+        language,
+        sheet.frames as f32 * interval.unwrap_or(sheet.interval),
+    );
+    let interval_row = grana_ui::row().gap(8.0).align(Align::Center).children([
+        crate::view::caption(ctx, grana_i18n::inspector::frame_interval(language)),
+        interval_field,
+        crate::view::caption(ctx, "s"),
+        crate::view::caption(ctx, &span),
+    ]);
     let actions = grana_ui::row().gap(8.0).children([
         crate::view::button_with(
             ctx,
@@ -846,7 +870,13 @@ pub(crate) fn calibration<'a>(
         frame.surface,
         Edges::all(20.0),
         14.0,
-        [head, crate::view::caption(ctx, &detail), body, actions],
+        [
+            head,
+            crate::view::caption(ctx, &detail),
+            body,
+            interval_row,
+            actions,
+        ],
     );
     vec![backdrop, sheet_element]
 }

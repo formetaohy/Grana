@@ -30,6 +30,7 @@ labels! {
     series => "Series" / "序列";
     scene => "Scene" / "场景";
     voxel_size => "Voxel size (µm)" / "体素尺寸（µm）";
+    frame_interval => "Frame interval" / "帧间隔";
     calibration_metadata => "from the file metadata" / "来自文件元数据";
     calibration_project => "from the project" / "来自项目";
     calibration_user => "declared this session" / "本次声明";
@@ -61,6 +62,8 @@ labels! {
     erode => "Erode" / "腐蚀";
     morph_open => "Open" / "开运算";
     morph_close => "Close" / "闭运算";
+    morph_top_hat => "Top Hat" / "顶帽";
+    morph_black_hat => "Black Hat" / "黑帽";
     gradient => "Gradient" / "梯度";
     tubeness => "Tubeness" / "管状增强";
     threshold => "Threshold" / "阈值";
@@ -156,5 +159,6 @@ messages! {
     registration_summary(channels: usize, maximum: f32, unit: &str) => "{channels}C · max {maximum:.2} {unit}" / "{channels} 通道 · 最大 {maximum:.2} {unit}";
     registration_deformation(maximum: f32, unit: &str) => "Deformation ≤ {maximum:.2} {unit}" / "形变 ≤ {maximum:.2} {unit}";
     frame_number(frame: u32) => "Frame {frame}" / "第 {frame} 帧";
+    frame_span(seconds: f32) => "total {seconds:.3} s" / "总时长 {seconds:.3} s";
     auto_range(minimum: &str, maximum: &str) => "{minimum} – {maximum}" / "{minimum} – {maximum}";
 }

@@ -69,7 +69,9 @@ impl Protocol {
                     operator_info(&median.name, median.tint, median.intensity)
                 }
                 DerivedSpec::Morphology(morphology) => {
-                    if channels[source].semantics() == grana_volume::VoxelSemantics::Presence {
+                    if channels[source].semantics() == grana_volume::VoxelSemantics::Presence
+                        && !morphology.operator.kind().subtracts()
+                    {
                         presence_info(&morphology.name, morphology.tint)
                     } else {
                         operator_info(&morphology.name, morphology.tint, morphology.intensity)

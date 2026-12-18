@@ -534,8 +534,9 @@ pub enum Command {
     },
     SetRegion(Region),
     SetClip(Clip),
-    SetVoxelSize {
+    SetCalibration {
         spacing: Spacing,
+        frame_interval: f32,
         retention: Retention,
     },
     SetExposure(f32),
@@ -1231,7 +1232,7 @@ impl Command {
                 Nature::View(Some(Edit::targeted(Action::TrackColoring, set.raw())))
             }
             Self::SetRegion(_) => Nature::View(Some(Edit::new(Action::Region))),
-            Self::SetVoxelSize { .. } => Nature::Edit(Edit::new(Action::Calibration)),
+            Self::SetCalibration { .. } => Nature::Edit(Edit::new(Action::Calibration)),
             Self::SetClip(_) => Nature::View(Some(Edit::new(Action::Clip))),
             Self::SetExposure(_) => Nature::View(Some(Edit::new(Action::Exposure))),
             Self::SetShading(_) => Nature::View(Some(Edit::new(Action::Shading))),

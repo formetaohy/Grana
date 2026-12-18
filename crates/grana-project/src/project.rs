@@ -17,7 +17,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -146,6 +146,7 @@ pub struct Shape {
     pub extent: [u32; 3],
     pub spacing: [f32; 3],
     pub calibration: Calibration,
+    pub frame_interval: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +276,7 @@ impl Project {
                 extent: [extent.x(), extent.y(), extent.z()],
                 spacing: [spacing.x(), spacing.y(), spacing.z()],
                 calibration: scene.dataset.pyramid().calibration(),
+                frame_interval: scene.dataset.frame_interval(),
             },
             source,
             fingerprint,

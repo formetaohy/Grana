@@ -324,12 +324,13 @@ fn morphology_channel(
     let dims = dims(&expanded);
     let mut values = vec![0.0f32; dims[0] * dims[1] * dims[2]];
     data.write_values_absent_as_nan(source.no_data(), &mut values);
+    let original = kind.subtracts().then(|| values.clone());
     let reach = halo.map(|total| total / kind.passes());
     let passes: &[bool] = match kind {
         MorphologyKind::Dilate => &[true],
         MorphologyKind::Erode => &[false],
-        MorphologyKind::Open => &[false, true],
-        MorphologyKind::Close => &[true, false],
+        MorphologyKind::Open | MorphologyKind::TopHat => &[false, true],
+        MorphologyKind::Close | MorphologyKind::BlackHat => &[true, false],
     };
     for maximize in passes {
         for (axis, reach) in reach.iter().enumerate() {
@@ -337,6 +338,23 @@ fn morphology_channel(
                 values = morphology_axis(&values, dims, axis, *reach as usize, *maximize);
             }
         }
+    }
+    if let Some(original) = original {
+        values = original
+            .into_iter()
+            .zip(values)
+            .map(|(input, filtered)| {
+                if input.is_finite() && filtered.is_finite() {
+                    match kind {
+                        MorphologyKind::TopHat => (input - filtered).max(0.0),
+                        MorphologyKind::BlackHat => (filtered - input).max(0.0),
+                        _ => unreachable!("only residual morphology subtracts fields"),
+                    }
+                } else {
+                    f32::NAN
+                }
+            })
+            .collect();
     }
     Ok(crop(&values, &expanded, ranges))
 }

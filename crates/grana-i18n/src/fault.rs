@@ -742,6 +742,7 @@ pub enum Fault {
         frame: u32,
         anchors: usize,
     },
+    FrameInterval,
     TrackInterval,
     TrackIdTwice,
     TrackNoNodes,
@@ -2650,6 +2651,10 @@ impl Fault {
                     "a split of frame {frame} divides one object and names {anchors}"
                 ),
                 false => format!("第 {frame} 帧的拆分只能分割一个对象，却指定了 {anchors} 个"),
+            },
+            Self::FrameInterval => match english {
+                true => "the frame interval is a positive finite duration".to_string(),
+                false => "帧间隔必须是正的有限时长".to_string(),
             },
             Self::TrackInterval => match english {
                 true => "the frame interval is a positive duration".to_string(),

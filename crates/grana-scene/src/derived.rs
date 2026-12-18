@@ -117,6 +117,8 @@ pub enum MorphologyKind {
     Erode,
     Open,
     Close,
+    TopHat,
+    BlackHat,
 }
 
 impl MorphologyKind {
@@ -126,6 +128,8 @@ impl MorphologyKind {
             Self::Erode => 1,
             Self::Open => 2,
             Self::Close => 3,
+            Self::TopHat => 4,
+            Self::BlackHat => 5,
         }
     }
 
@@ -135,6 +139,8 @@ impl MorphologyKind {
             1 => Some(Self::Erode),
             2 => Some(Self::Open),
             3 => Some(Self::Close),
+            4 => Some(Self::TopHat),
+            5 => Some(Self::BlackHat),
             _ => None,
         }
     }
@@ -142,8 +148,12 @@ impl MorphologyKind {
     pub fn passes(self) -> u32 {
         match self {
             Self::Dilate | Self::Erode => 1,
-            Self::Open | Self::Close => 2,
+            Self::Open | Self::Close | Self::TopHat | Self::BlackHat => 2,
         }
+    }
+
+    pub fn subtracts(self) -> bool {
+        matches!(self, Self::TopHat | Self::BlackHat)
     }
 }
 
@@ -1118,7 +1128,9 @@ impl Operation {
             Self::Smooth(smooth) => Some(GAUSSIAN_REACH * smooth.sigma()),
             Self::Enhance(enhance) => Some(GAUSSIAN_REACH * enhance.sigma()),
             Self::Median(median) => Some(median.radius()),
-            Self::Morphology(morphology) => Some(morphology.radius()),
+            Self::Morphology(morphology) => {
+                Some(morphology.radius() * morphology.kind().passes() as f32)
+            }
             Self::Background(background) => Some(background.radius()),
             Self::Distance(distance) => Some(distance.max_distance()),
             Self::Mask { .. }
@@ -1602,7 +1614,10 @@ impl DerivedSpec {
                 source.format(),
             ),
             Operation::Boolean(_) | Operation::Threshold(_) => presence_info(&self.name, self.tint),
-            Operation::Morphology(_) if source.semantics() == VoxelSemantics::Presence => {
+            Operation::Morphology(morphology)
+                if source.semantics() == VoxelSemantics::Presence
+                    && !morphology.kind().subtracts() =>
+            {
                 presence_info(&self.name, self.tint)
             }
             Operation::Restore(_) | Operation::Bleach => ChannelInfo::new(

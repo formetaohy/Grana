@@ -597,6 +597,16 @@ impl Measure {
         self.dirty = true;
     }
 
+    pub fn retime(&mut self) {
+        let lasso = self.lasso.take();
+        let axes = self.axes;
+        self.basis = None;
+        self.clear_target();
+        self.invalidate();
+        self.lasso = lasso;
+        self.axes = axes;
+    }
+
     pub fn request(&mut self, scene: &Scene, busy: bool) -> Option<TableRequest> {
         let id = self.set?;
         if scene.objects.get(id).is_none() {

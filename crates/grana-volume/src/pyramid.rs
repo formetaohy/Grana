@@ -171,6 +171,15 @@ impl Pyramid {
         self
     }
 
+    pub fn with_frame_interval(mut self, frame_interval: f32) -> Pyramid {
+        assert!(
+            frame_interval.is_finite() && frame_interval > 0.0,
+            "the frame interval is a positive finite duration"
+        );
+        self.frame_interval = frame_interval;
+        self
+    }
+
     pub fn rescaled(&self, spacing: Spacing, calibration: Calibration) -> Pyramid {
         assert!(
             calibration.measured() || spacing == Spacing::new(1.0, 1.0, 1.0),

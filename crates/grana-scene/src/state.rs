@@ -940,6 +940,7 @@ impl Scene {
             hash,
             u64::from(self.dataset.pyramid().calibration().index()),
         );
+        hash = mix(hash, u64::from(self.dataset.frame_interval().to_bits()));
         for entry in self.derived() {
             let spec = entry.spec();
             hash = mix(hash, spec.source() as u64);

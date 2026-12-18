@@ -533,10 +533,13 @@ impl Session {
             match matched {
                 Ok(()) => {
                     let shape = pending.project.shape;
-                    scene.dataset = scene.dataset.with_calibration(
-                        Spacing::new(shape.spacing[0], shape.spacing[1], shape.spacing[2]),
-                        shape.calibration,
-                    );
+                    scene.dataset = scene
+                        .dataset
+                        .with_calibration(
+                            Spacing::new(shape.spacing[0], shape.spacing[1], shape.spacing[2]),
+                            shape.calibration,
+                        )
+                        .with_frame_interval(shape.frame_interval);
                     match scene
                         .restore(pending.project.scene)
                         .map_err(|fault| Fault::external(fault.detail().to_string()))

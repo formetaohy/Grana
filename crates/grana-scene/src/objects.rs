@@ -390,6 +390,15 @@ impl Objects {
         Ok(())
     }
 
+    pub fn retime(&mut self, frame_interval: f32) {
+        for set in &mut self.sets {
+            let stamp = self.revisions.mint();
+            set.retimed(frame_interval, stamp);
+        }
+        self.lock_extents().clear();
+        self.lock_values().clear();
+    }
+
     pub fn remove(&mut self, id: ObjectSetId) {
         let mut doomed = vec![id];
         let mut index = 0;

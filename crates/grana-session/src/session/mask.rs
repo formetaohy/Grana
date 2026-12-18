@@ -28,6 +28,21 @@ impl Session {
         }
     }
 
+    pub(super) fn update_analysis_channels(&mut self) {
+        let Some(image) = self
+            .source
+            .as_ref()
+            .and_then(Loader::channels)
+            .map(|channels| channels.image_shared())
+        else {
+            return;
+        };
+        let Some(scene) = self.document.scene.as_ref() else {
+            return;
+        };
+        self.channels = Some(Arc::new(Channels::analysis(image, scene)));
+    }
+
     pub(super) fn add_mask_channel(&mut self, set: ObjectSetId) {
         if self.replay.is_some() {
             self.notices
@@ -381,9 +396,14 @@ impl Session {
                 grana_scene::MorphologyKind::Erode => "eroded",
                 grana_scene::MorphologyKind::Open => "opened",
                 grana_scene::MorphologyKind::Close => "closed",
+                grana_scene::MorphologyKind::TopHat => "top hat",
+                grana_scene::MorphologyKind::BlackHat => "black hat",
             };
             let name = scene.unique_channel_name(&format!("{} {suffix}", info.name()));
-            let intensity = if info.intensity().span() > 0.0 {
+            let intensity = if kind.subtracts() {
+                let span = info.intensity().span();
+                Intensity::new(0.0, if span > 0.0 { span } else { 1.0 })
+            } else if info.intensity().span() > 0.0 {
                 info.intensity()
             } else {
                 Intensity::new(0.0, 1.0)
