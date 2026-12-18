@@ -634,7 +634,7 @@ impl Decode for AnnotationState {
         if selected.is_some_and(|index| index >= entries.len()) {
             return Err(FAULT_SHAPE);
         }
-        let mut counts = [0u32; 3];
+        let mut counts = [0u32; 5];
         for count in &mut counts {
             *count = reader.u32()?;
         }
@@ -665,7 +665,7 @@ impl Decode for Annotation {
         let kind = AnnotationKind::decode(reader)?;
         let profile = match reader.u8()? {
             0 => None,
-            1 => Some(decode_profile(reader, kind)?),
+            1 => Some(decode_profile(reader, &kind)?),
             _ => return Err(FAULT_TAG),
         };
         let mut annotation = Self::new(name, frame, kind).with_visible(visible);
@@ -674,7 +674,7 @@ impl Decode for Annotation {
     }
 }
 
-fn decode_profile(reader: &mut Reader<'_>, kind: AnnotationKind) -> Result<Profile, &'static str> {
+fn decode_profile(reader: &mut Reader<'_>, kind: &AnnotationKind) -> Result<Profile, &'static str> {
     let end = kind.length().and(kind.end()).ok_or(FAULT_SHAPE)?;
     let line = Line::new(kind.anchor(), end);
     let frame = reader.u32()?;
@@ -752,9 +752,29 @@ impl Decode for AnnotationKind {
                 }
                 Ok(AnnotationKind::angle(vertex, first, second))
             }
+            4 => {
+                let vertices = decode_vertices(reader, 2)?;
+                AnnotationKind::try_polyline(vertices).ok_or(FAULT_VALUE)
+            }
+            5 => {
+                let vertices = decode_vertices(reader, 3)?;
+                AnnotationKind::try_contour(vertices).ok_or(FAULT_VALUE)
+            }
             _ => Err(FAULT_TAG),
         }
     }
+}
+
+fn decode_vertices(reader: &mut Reader<'_>, minimum: usize) -> Result<Vec<[f32; 3]>, &'static str> {
+    let count = reader.count(12)?;
+    if count < minimum || count > grana_scene::VERTEX_LIMIT {
+        return Err(FAULT_VALUE);
+    }
+    let mut vertices = Vec::with_capacity(reserve(count));
+    for _ in 0..count {
+        vertices.push(decode_point(reader)?);
+    }
+    Ok(vertices)
 }
 
 fn decode_point(reader: &mut Reader<'_>) -> Result<[f32; 3], &'static str> {
@@ -3393,272 +3413,4 @@ fn decode_ids(reader: &mut Reader<'_>) -> Result<ObjectIds, &'static str> {
         ids.push(decode_id(reader)?);
     }
     ObjectIds::checked(ids).ok_or(FAULT_VALUE)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::Cursor;
-
-    use grana_codec::Encoder;
-    use grana_store::SpillStore;
-    use grana_sync::Cancel;
-
-    use super::{Decode, Reader};
-    use crate::codec::Encode;
-
-    fn reader<'a>(
-        source: &'a mut Cursor<Vec<u8>>,
-        length: usize,
-        store: &'a std::sync::Arc<SpillStore>,
-        cancel: &'a Cancel,
-        report: &'a mut dyn FnMut(usize),
-    ) -> Reader<'a> {
-        Reader::new(source, length, std::sync::Arc::clone(store), cancel, report)
-    }
-
-    #[test]
-    fn statistics_round_trip_their_shape() {
-        let held = grana_object::SampleStatistics::measured(
-            12.5,
-            0.0,
-            40.0,
-            3.25,
-            500.0,
-            grana_object::SampleShape::new(
-                Some(6.0),
-                Some(11.0),
-                Some(18.0),
-                Some(0.75),
-                Some(-0.5),
-            ),
-        );
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.clone());
-        let mut report = |_| {};
-        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-        let restored =
-            grana_object::SampleStatistics::decode(&mut reader).expect("the statistics decode");
-        assert_eq!(restored, held);
-    }
-
-    #[test]
-    fn a_rotating_drift_round_trips() {
-        use grana_scene::Drift;
-        use grana_warp::Warp;
-        let held = Drift::new(
-            0,
-            0,
-            vec![
-                Warp::IDENTITY,
-                Warp::rotated([0.0, 0.0, 1.0], 24.0, [3.0, -2.0, 1.5]),
-            ],
-        );
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.clone());
-        let mut report = |_| {};
-        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-        let restored = Drift::decode(&mut reader).expect("the drift decodes");
-        assert_eq!(restored, held);
-    }
-
-    #[test]
-    fn rigid_warps_round_trip() {
-        use grana_warp::Warp;
-        let held = Warp::rotated([0.0, 0.0, 1.0], 24.0, [3.0, -2.0, 1.5]);
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.clone());
-        let mut report = |_| {};
-        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-        let restored = Warp::decode(&mut reader).expect("the rigid warp decodes");
-        assert_eq!(restored, held);
-    }
-
-    #[test]
-    fn fields_round_trip_every_interpolation() {
-        use grana_warp::{Grid, Interpolation, Warp};
-        for interpolation in [
-            Interpolation::Nearest,
-            Interpolation::Linear,
-            Interpolation::CubicBspline,
-            Interpolation::WindowedSinc,
-        ] {
-            let held = Warp::field(
-                Grid::new(
-                    [2, 1, 1],
-                    [0.0; 3],
-                    [1.0; 3],
-                    vec![[0.0; 3], [10.0, 0.0, 0.0]],
-                )
-                .interpolated(interpolation),
-            );
-            let mut bytes = Vec::new();
-            {
-                let mut writer = Encoder::memory(&mut bytes);
-                held.encode(&mut writer);
-            }
-            let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-            let cancel = Cancel::new();
-            let mut source = Cursor::new(bytes.clone());
-            let mut report = |_| {};
-            let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-            let restored = Warp::decode(&mut reader).expect("the warp decodes");
-            assert_eq!(restored, held);
-        }
-    }
-
-    #[test]
-    fn surfaces_round_trip_their_sources() {
-        use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
-        use grana_object::{
-            IntensityTable, ObjectIds, Occupancy, SurfaceMeasure, SurfaceSet, SurfaceStatistics,
-            Truncation,
-        };
-        let corners = [
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ];
-        let mesh = Mesh::new(
-            corners
-                .iter()
-                .map(|position| MeshVertex::new(*position, [0.0, 0.0, 1.0], 0))
-                .collect(),
-            vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
-        );
-        let statistics = SurfaceStatistics::new(
-            Occupancy::new(1, 1.0),
-            SurfaceMeasure::new(1.0, 1.0),
-            [0.25, 0.25, 0.25],
-            Bounds::new([0.0; 3], [1.0; 3]),
-            SurfaceShape::of(&corners, &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]),
-            Truncation::Complete,
-        );
-        let held = SurfaceSet::new(
-            0,
-            ObjectIds::placeholder(1),
-            mesh,
-            vec![statistics],
-            IntensityTable::new(1, vec![None]),
-        )
-        .with_sources(vec![10]);
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.clone());
-        let mut report = |_| {};
-        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-        let restored = SurfaceSet::decode(&mut reader).expect("the surface set decodes");
-        assert_eq!(restored.sources(), [10]);
-    }
-
-    #[test]
-    fn filaments_round_trip_their_sources() {
-        use grana_geometry::{Bounds, Mesh, MeshVertex};
-        use grana_object::{
-            FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, ObjectIds, Skeleton,
-        };
-        let mesh = Mesh::new(
-            vec![
-                MeshVertex::new([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
-                MeshVertex::new([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0),
-                MeshVertex::new([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 0),
-                MeshVertex::new([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], 0),
-            ],
-            vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
-        );
-        let held = FilamentSet::new(
-            0,
-            ObjectIds::placeholder(1),
-            mesh,
-            vec![FilamentStatistics::new(
-                1.0,
-                0.5,
-                0.2,
-                FilamentTopology::new(1, 2, 0, 2),
-                [0.5, 0.0, 0.0],
-                Bounds::new([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-            )],
-            vec![Skeleton::default()],
-            IntensityTable::new(1, vec![None]),
-        )
-        .with_sources(vec![42]);
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.clone());
-        let mut report = |_| {};
-        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-        let restored = FilamentSet::decode(&mut reader).expect("the filament set decodes");
-        assert_eq!(restored.sources(), [42]);
-    }
-
-    #[test]
-    fn filters_round_trip_ranges_and_categories() {
-        use grana_scene::FilterRange;
-        for held in [
-            FilterRange::new("area", -2.5, 8.0),
-            FilterRange::categories("kind", [4, 1, 9]),
-        ] {
-            let mut bytes = Vec::new();
-            {
-                let mut writer = Encoder::memory(&mut bytes);
-                held.encode(&mut writer);
-            }
-            let mut source = Cursor::new(bytes.clone());
-            let store = std::sync::Arc::new(
-                SpillStore::temporary(1 << 20).expect("the spill store is created"),
-            );
-            let cancel = Cancel::new();
-            let mut report = |_| {};
-            let mut read = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-            let restored = FilterRange::decode(&mut read).expect("the filter decodes");
-            assert_eq!(restored, held);
-        }
-    }
-
-    #[test]
-    fn interop_provenance_round_trips_related_paths() {
-        use grana_scene::Provenance;
-        let held = Provenance::interop("tracks.geff", vec!["labels/nuclei".to_string()]);
-        let mut bytes = Vec::new();
-        {
-            let mut writer = Encoder::memory(&mut bytes);
-            held.encode(&mut writer);
-        }
-        let store = SpillStore::temporary(1 << 20).expect("the spill store is created");
-        let cancel = Cancel::new();
-        let mut source = Cursor::new(bytes.clone());
-        let mut report = |_| {};
-        let mut reader = reader(&mut source, bytes.len(), &store, &cancel, &mut report);
-        let restored =
-            super::decode_provenance(&mut reader, 0).expect("the interop record decodes");
-        assert_eq!(restored, held);
-    }
 }

@@ -336,10 +336,11 @@ impl ObjectKind {
 
     pub(crate) fn default_params(self, spacing: Spacing) -> ObjectParams {
         match self {
-            Self::Spots => ObjectParams::Spots(SpotParams::new(
-                Reach::voxels(spacing, SPOT_DIAMETER),
-                SPOT_CONTRAST,
-            )),
+            Self::Spots => {
+                let lateral = SPOT_DIAMETER * spacing.x().min(spacing.y());
+                let depth = lateral.max(grana_object::RADIUS_PER_SIGMA * spacing.z());
+                ObjectParams::Spots(SpotParams::new(Reach::new(lateral, depth), SPOT_CONTRAST))
+            }
             Self::Surfaces => ObjectParams::Surfaces(SurfaceParams::new(
                 Threshold::local(SURFACE_THRESHOLD),
                 Reach::voxels(spacing, SURFACE_GRAIN),

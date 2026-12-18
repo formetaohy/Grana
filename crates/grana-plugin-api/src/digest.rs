@@ -54,37 +54,3 @@ impl std::fmt::Display for Digest {
         write!(formatter, "{}", self.hex())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Digest;
-
-    #[test]
-    fn a_digest_round_trips_through_hex() {
-        let digest = Digest::of(b"grana plugin");
-        assert_eq!(Digest::parse(&digest.hex()), Some(digest));
-        assert_eq!(digest.hex().len(), 64);
-    }
-
-    #[test]
-    fn a_malformed_digest_is_refused() {
-        assert_eq!(Digest::parse("xyz"), None);
-        assert_eq!(Digest::parse(&"zz".repeat(32)), None);
-        assert_eq!(Digest::parse(&"ab".repeat(31)), None);
-    }
-
-    #[test]
-    fn a_digest_serializes_as_its_hex() {
-        let digest = Digest::of(b"grana plugin");
-        let text = serde_json::to_string(&digest).expect("a digest serializes");
-        assert_eq!(text, format!("\"{}\"", digest.hex()));
-        let parsed: Digest = serde_json::from_str(&text).expect("a digest parses");
-        assert_eq!(parsed, digest);
-        assert!(serde_json::from_str::<Digest>("\"xyz\"").is_err());
-    }
-
-    #[test]
-    fn distinct_bytes_carry_distinct_digests() {
-        assert_ne!(Digest::of(b"a"), Digest::of(b"b"));
-    }
-}

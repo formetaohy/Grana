@@ -104,11 +104,11 @@ fn splat_alpha(input: SplatVertex, origin: vec3<f32>, direction: vec3<f32>) -> f
         return 0.0;
     }
     let peak = input.alpha * splat_transmission(input.center, sigma);
-    if (peak <= SPLAT_ALPHA_FLOOR) {
+    let alpha = peak * exp(-0.5 * squared);
+    if (alpha <= SPLAT_ALPHA_FLOOR) {
         return 0.0;
     }
-    let tau = -log(max(1.0 - peak, SPLAT_ALPHA_FLOOR));
-    return 1.0 - exp(-tau * exp(-0.5 * squared));
+    return alpha;
 }
 
 fn splat_surface(sigma: vec3<f32>) -> f32 {

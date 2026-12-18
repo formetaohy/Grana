@@ -1,10 +1,12 @@
 use glam::{Mat4, Vec2, Vec3};
 use grana_measure::Unit;
-use grana_scene::{AnnotationId, AnnotationTag, Scene};
+use grana_scene::{AnnotationId, AnnotationKind, AnnotationTag, Scene};
 use grana_ui::{Border, Color, Corners, Fill, Painter, Rect, TextStyle, TypeStyle};
 use grana_volume::Space;
 
 const POINT_RADIUS: f32 = 3.2;
+const VERTEX_RADIUS: f32 = 2.8;
+const MIDPOINT_RADIUS: f32 = 4.6;
 const PICK_RADIUS: f32 = 10.0;
 const CHIP_GAP: f32 = 8.0;
 const CHIP_RISE: f32 = 12.0;
@@ -19,6 +21,9 @@ pub enum Part {
     Middle,
     End,
     Body,
+    Vertex(usize),
+    Midpoint(usize),
+    Segment(usize),
 }
 
 pub struct Item {
@@ -26,6 +31,8 @@ pub struct Item {
     pub anchor: [f32; 3],
     pub first: Option<[f32; 3]>,
     pub end: Option<[f32; 3]>,
+    pub vertices: Vec<[f32; 3]>,
+    pub closed: bool,
     pub text: String,
     pub selected: bool,
     pub marker: bool,
@@ -36,6 +43,8 @@ pub struct Placed {
     pub at: Vec2,
     pub first: Option<Vec2>,
     pub to: Option<Vec2>,
+    pub vertices: Vec<Vec2>,
+    pub closed: bool,
     pub text: String,
     pub selected: bool,
     pub marker: bool,
@@ -55,7 +64,12 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
                 anchor: kind.anchor(),
                 first: kind.first(),
                 end: kind.end(),
-                text: label(annotation.name(), kind, space),
+                vertices: kind
+                    .vertices()
+                    .map(|points| points.to_vec())
+                    .unwrap_or_default(),
+                closed: kind.closed(),
+                text: label(annotation.name(), &kind, space),
                 selected: selected == Some(id),
                 marker: kind.tag() != AnnotationTag::Text,
             }
@@ -63,9 +77,17 @@ pub fn collect(scene: &Scene, time: u32) -> Vec<Item> {
         .collect()
 }
 
-fn label(name: &str, kind: grana_scene::AnnotationKind, space: Space) -> String {
+fn label(name: &str, kind: &AnnotationKind, space: Space) -> String {
     if let Some(degrees) = kind.degrees() {
         return format!("{name} · {degrees:.1}°");
+    }
+    if let Some(area) = kind.area() {
+        let perimeter = kind.length().unwrap_or(0.0);
+        return format!(
+            "{name} · {} · {}",
+            crate::value(perimeter, Unit::length(space), 2),
+            crate::value(area, Unit::area(space), 2)
+        );
     }
     match kind.length() {
         Some(length) => format!("{name} · {}", crate::value(length, Unit::length(space), 2)),
@@ -77,6 +99,28 @@ pub fn volume(items: &[Item], view_projection: Mat4, rect: Rect) -> Vec<Placed> 
     items
         .iter()
         .filter_map(|item| {
+            if !item.vertices.is_empty() {
+                let vertices = item
+                    .vertices
+                    .iter()
+                    .map(|vertex| {
+                        crate::crosshair::project(view_projection, Vec3::from(*vertex), rect)
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let at =
+                    project(view_projection, Vec3::from(item.anchor), rect).unwrap_or(vertices[0]);
+                return Some(Placed {
+                    id: item.id,
+                    at,
+                    first: None,
+                    to: None,
+                    vertices,
+                    closed: item.closed,
+                    text: item.text.clone(),
+                    selected: item.selected,
+                    marker: item.marker,
+                });
+            }
             let at = project(view_projection, Vec3::from(item.anchor), rect)?;
             let first = match item.first {
                 Some(first) => Some(project(view_projection, Vec3::from(first), rect)?),
@@ -86,57 +130,90 @@ pub fn volume(items: &[Item], view_projection: Mat4, rect: Rect) -> Vec<Placed> 
                 Some(end) => Some(project(view_projection, Vec3::from(end), rect)?),
                 None => None,
             };
-            Some(placed(item, at, first, to))
+            Some(Placed {
+                id: item.id,
+                at,
+                first,
+                to,
+                vertices: Vec::new(),
+                closed: false,
+                text: item.text.clone(),
+                selected: item.selected,
+                marker: item.marker,
+            })
         })
         .collect()
 }
 
-fn placed(item: &Item, at: Vec2, first: Option<Vec2>, to: Option<Vec2>) -> Placed {
-    Placed {
-        id: item.id,
-        at,
-        first,
-        to,
-        text: item.text.clone(),
-        selected: item.selected,
-        marker: item.marker,
-    }
-}
-
 pub fn pick(placed: &[Placed], point: Vec2) -> Option<(AnnotationId, Part)> {
     let mut best: Option<(f32, AnnotationId, Part)> = None;
+    let mut consider = |distance: f32, id: AnnotationId, part: Part| {
+        if distance <= PICK_RADIUS && best.is_none_or(|(nearest, ..)| distance < nearest) {
+            best = Some((distance, id, part));
+        }
+    };
     for item in placed {
+        if !item.vertices.is_empty() {
+            for (index, vertex) in item.vertices.iter().enumerate() {
+                consider(point.distance(*vertex), item.id, Part::Vertex(index));
+            }
+            if item.selected {
+                let count = item.vertices.len();
+                let segments = if item.closed { count } else { count - 1 };
+                for segment in 0..segments {
+                    let from = item.vertices[segment];
+                    let to = item.vertices[(segment + 1) % count];
+                    consider(
+                        point.distance(from.lerp(to, 0.5)),
+                        item.id,
+                        Part::Midpoint(segment),
+                    );
+                }
+            }
+            continue;
+        }
         let handles = [
             Some((Part::Anchor, item.at)),
             item.first.map(|first| (Part::Middle, first)),
             item.to.map(|to| (Part::End, to)),
         ];
         for (part, at) in handles.into_iter().flatten() {
-            let distance = (point - at).length();
-            if distance > PICK_RADIUS || best.is_some_and(|(nearest, ..)| nearest <= distance) {
-                continue;
-            }
-            best = Some((distance, item.id, part));
+            consider(point.distance(at), item.id, part);
         }
     }
     if best.is_some() {
         return best.map(|(_, id, part)| (id, part));
     }
-    let mut best: Option<(f32, AnnotationId)> = None;
+    let mut edges: Option<(f32, AnnotationId, Part)> = None;
     for item in placed {
+        if !item.vertices.is_empty() {
+            let count = item.vertices.len();
+            let segments = if item.closed { count } else { count - 1 };
+            for segment in 0..segments {
+                let from = item.vertices[segment];
+                let to = item.vertices[(segment + 1) % count];
+                let (distance, _) = segment_distance(point, from, to);
+                if distance > PICK_RADIUS || edges.is_some_and(|(nearest, ..)| nearest <= distance)
+                {
+                    continue;
+                }
+                edges = Some((distance, item.id, Part::Segment(segment)));
+            }
+            continue;
+        }
         let segments = [item.to, item.first].into_iter().flatten();
         for end in segments {
             let (distance, along) = segment_distance(point, item.at, end);
             if distance > PICK_RADIUS
                 || !(0.2..=0.8).contains(&along)
-                || best.is_some_and(|(nearest, _)| nearest <= distance)
+                || edges.is_some_and(|(nearest, ..)| nearest <= distance)
             {
                 continue;
             }
-            best = Some((distance, item.id));
+            edges = Some((distance, item.id, Part::Body));
         }
     }
-    best.map(|(_, id)| (id, Part::Body))
+    edges.map(|(_, id, part)| (id, part))
 }
 
 fn segment_distance(point: Vec2, from: Vec2, to: Vec2) -> (f32, f32) {
@@ -158,6 +235,10 @@ pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
     let mut occupied: Vec<Rect> = Vec::new();
     for item in placed {
         let color = if item.selected { SELECTED } else { ACCENT };
+        if !item.vertices.is_empty() {
+            paint_path(painter, item, color, &mut occupied);
+            continue;
+        }
         if let (Some(first), Some(to)) = (item.first, item.to) {
             painter.segment(item.at, first, 1.5, color);
             painter.segment(item.at, to, 1.5, color);
@@ -219,6 +300,57 @@ pub(crate) fn paint(painter: &mut Painter, pane: Rect, placed: &[Placed]) {
         }
     }
     painter.pop_clip(previous);
+}
+
+fn paint_path(painter: &mut Painter, item: &Placed, color: Color, occupied: &mut Vec<Rect>) {
+    let count = item.vertices.len();
+    let segments = if item.closed { count } else { count - 1 };
+    if item.closed && count >= 3 {
+        let ring = item
+            .vertices
+            .iter()
+            .map(|point| point.to_array())
+            .collect::<Vec<_>>();
+        let triangles = grana_geometry::triangulate(&[ring.as_slice()]);
+        let fill = color.with_alpha(if item.selected { 0.16 } else { 0.08 });
+        for triangle in triangles {
+            let [a, b, c] = triangle.map(|index| item.vertices[index as usize]);
+            painter.triangle(a, b, c, fill);
+        }
+    }
+    let width = if item.selected { 2.1 } else { 1.5 };
+    for segment in 0..segments {
+        let from = item.vertices[segment];
+        let to = item.vertices[(segment + 1) % count];
+        painter.segment(from, to, width, color);
+    }
+    if item.selected {
+        let handle = color.with_alpha(0.82);
+        for segment in 0..segments {
+            let from = item.vertices[segment];
+            let to = item.vertices[(segment + 1) % count];
+            let at = from.lerp(to, 0.5);
+            painter.ring(at, MIDPOINT_RADIUS, 1.2, 0.0, std::f32::consts::TAU, handle);
+        }
+    }
+    let radius = if item.selected {
+        VERTEX_RADIUS + 0.8
+    } else {
+        VERTEX_RADIUS
+    };
+    for vertex in &item.vertices {
+        painter.rect(
+            Rect::from_center_size(*vertex, Vec2::splat(radius)),
+            Corners::capsule(),
+            color,
+        );
+    }
+    let centre = item
+        .vertices
+        .iter()
+        .fold(Vec2::ZERO, |total, vertex| total + *vertex)
+        / count as f32;
+    chip(painter, centre, &item.text, color, occupied);
 }
 
 fn dot(painter: &mut Painter, at: Vec2, color: Color) {
@@ -298,6 +430,87 @@ pub(crate) fn pending(
     {
         painter.ring(center, 7.0, 1.4, 0.0, std::f32::consts::TAU, SELECTED);
         dot(painter, center, SELECTED);
+    }
+    painter.pop_clip(previous);
+}
+
+pub(crate) fn draft(
+    painter: &mut Painter,
+    pane: Rect,
+    view_projection: Mat4,
+    rect: Rect,
+    points: &[[f32; 3]],
+    closed: bool,
+    space: Space,
+) {
+    if points.is_empty() {
+        return;
+    }
+    let vertices = points
+        .iter()
+        .map(|point| crate::crosshair::project(view_projection, Vec3::from(*point), rect))
+        .collect::<Option<Vec<_>>>();
+    let Some(vertices) = vertices else {
+        return;
+    };
+    let previous = painter.clip();
+    painter.push_clip(pane, Corners::ZERO);
+    let count = vertices.len();
+    if closed && count >= 3 {
+        let ring = vertices
+            .iter()
+            .map(|point| point.to_array())
+            .collect::<Vec<_>>();
+        for triangle in grana_geometry::triangulate(&[ring.as_slice()]) {
+            let [a, b, c] = triangle.map(|index| vertices[index as usize]);
+            painter.triangle(a, b, c, SELECTED.with_alpha(0.10));
+        }
+        painter.segment(
+            vertices[count - 1],
+            vertices[0],
+            1.2,
+            SELECTED.with_alpha(0.55),
+        );
+    }
+    for index in 0..count.saturating_sub(1) {
+        painter.segment(vertices[index], vertices[index + 1], 1.6, SELECTED);
+    }
+    for vertex in &vertices {
+        painter.ring(*vertex, 5.0, 1.2, 0.0, std::f32::consts::TAU, SELECTED);
+        painter.rect(
+            Rect::from_center_size(*vertex, Vec2::splat(VERTEX_RADIUS)),
+            Corners::capsule(),
+            SELECTED,
+        );
+    }
+    let kind = if closed {
+        AnnotationKind::try_contour(points.to_vec())
+    } else {
+        AnnotationKind::try_polyline(points.to_vec())
+    };
+    if let Some(kind) = kind {
+        let text = if let Some(area) = kind.area() {
+            format!(
+                "P {} · A {}",
+                crate::value(kind.length().unwrap_or(0.0), Unit::length(space), 2),
+                crate::value(area, Unit::area(space), 2)
+            )
+        } else {
+            format!(
+                "L {}",
+                crate::value(kind.length().unwrap_or(0.0), Unit::length(space), 2)
+            )
+        };
+        let mut occupied = Vec::new();
+        chip(
+            painter,
+            *vertices
+                .last()
+                .expect("a draft path names at least one point"),
+            &text,
+            SELECTED,
+            &mut occupied,
+        );
     }
     painter.pop_clip(previous);
 }

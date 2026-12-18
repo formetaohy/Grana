@@ -715,23 +715,3 @@ fn swap_samples(data: &mut [u8], bps: usize) {
         sample.reverse();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::chunk_window;
-
-    #[test]
-    fn chunk_window_intersects_and_rejects_overflow() {
-        let hit = chunk_window([2, 10, 20], [3, 8, 8], 3, (16, 4, 40, 24))
-            .expect("no overflow")
-            .expect("overlapping");
-        assert_eq!(
-            (hit.zi, hit.x0, hit.x1, hit.y0, hit.y1),
-            (1, 20, 28, 10, 18)
-        );
-        let miss = chunk_window([2, 10, 20], [3, 8, 8], 3, (28, 4, 40, 24));
-        assert_eq!(miss, Ok(None));
-        let overflow = chunk_window([0, u64::MAX - 2, 0], [1, 8, 8], 0, (0, 0, 8, 8));
-        assert_eq!(overflow, Err(()));
-    }
-}

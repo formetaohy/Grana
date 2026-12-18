@@ -185,6 +185,8 @@ pub struct Viewport<'a> {
     pub annotations: &'a [AnnotationItem],
     pub pending: Option<[f32; 3]>,
     pub pending_extra: Option<[f32; 3]>,
+    pub draft: &'a [[f32; 3]],
+    pub draft_closed: bool,
     pub preview: Option<([f32; 3], f32)>,
     pub filament: Option<&'a crate::filament::FilamentOverlay<'a>>,
     pub fault: Option<&'a str>,
@@ -256,6 +258,15 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
     }
     let placed = annotation::volume(overlay.annotations, view_projection, rect);
     annotation::paint(painter, rect, &placed);
+    annotation::draft(
+        painter,
+        rect,
+        view_projection,
+        rect,
+        overlay.draft,
+        overlay.draft_closed,
+        overlay.space,
+    );
     if let Some(pending) = overlay.pending {
         annotation::pending(
             painter,

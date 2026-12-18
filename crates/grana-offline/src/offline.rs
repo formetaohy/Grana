@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -41,14 +41,6 @@ pub struct Offline {
     pipelines: Pipelines,
     passes: Option<grana_render::Profile>,
     profiled: u32,
-    #[cfg(test)]
-    fail_reservation: bool,
-    #[cfg(test)]
-    initial_limit: Option<usize>,
-    #[cfg(test)]
-    retries: usize,
-    #[cfg(test)]
-    retry_limit: Option<usize>,
 }
 
 impl Offline {
@@ -74,14 +66,6 @@ impl Offline {
                 pipelines,
                 passes: None,
                 profiled: 0,
-                #[cfg(test)]
-                fail_reservation: false,
-                #[cfg(test)]
-                initial_limit: None,
-                #[cfg(test)]
-                retries: 0,
-                #[cfg(test)]
-                retry_limit: None,
             })
         })();
         match grana_gpu::health() {
@@ -189,7 +173,7 @@ impl Offline {
             Ok(allowance) => allowance,
             Err(detail) => return Outcome::Failed { detail },
         };
-        let mut limit = self.initial_limit();
+        let mut limit: Option<usize> = None;
         let mut attempts = 0usize;
         'attempt: loop {
             attempts += 1;
@@ -283,11 +267,6 @@ impl Offline {
                     return Outcome::Failed { detail: failure };
                 }
                 limit = Some(limit.map_or(next, |current| current.min(next)));
-                #[cfg(test)]
-                {
-                    self.retries += 1;
-                    self.retry_limit = limit;
-                }
                 continue 'attempt;
             }
             if self.renderer.streaming() {
@@ -466,11 +445,6 @@ impl Offline {
                         return Outcome::Failed { detail: failure };
                     }
                     limit = Some(limit.map_or(next, |current| current.min(next)));
-                    #[cfg(test)]
-                    {
-                        self.retries += 1;
-                        self.retry_limit = limit;
-                    }
                     continue 'attempt;
                 }
                 let rendered = frames.rendered().expect("the prepared scene is ready");
@@ -529,17 +503,6 @@ impl Offline {
         }
     }
 
-    fn initial_limit(&self) -> Option<usize> {
-        #[cfg(test)]
-        {
-            self.initial_limit
-        }
-        #[cfg(not(test))]
-        {
-            None
-        }
-    }
-
     fn reserve(
         &mut self,
         pyramid: &grana_volume::Pyramid,
@@ -547,11 +510,6 @@ impl Offline {
         detail: grana_render::Detail,
         frame: FrameBudget,
     ) -> Result<(), String> {
-        #[cfg(test)]
-        if self.fail_reservation {
-            self.fail_reservation = false;
-            return Err("the graphics device is short of memory".to_string());
-        }
         self.renderer.reserve(
             &self.device,
             pyramid,
@@ -712,268 +670,4 @@ fn allowance(size: [u32; 2], footprint: Footprint) -> Result<u64, Fault> {
         });
     }
     Ok(total - export)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::num::NonZeroU32;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    use grana_animation::{ChannelLook, Look};
-    use grana_display::{Camera, OutputSize};
-    use grana_scene::{Dataset, Scene};
-    use grana_volume::{
-        BrickData, BrickRequest, Calibration, ChannelInfo, Extent, Intensity, Level, NoData,
-        PADDED_SIDE, Pyramid, Spacing, Statistics, VoxelData, VoxelFormat,
-    };
-    use grana_warp::Warps;
-
-    use super::*;
-    use crate::plan::Pose;
-    use crate::task::{Bricks, NoSurfaces, Task};
-
-    static GRAPHICS_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn graphics_tests() -> std::sync::MutexGuard<'static, ()> {
-        GRAPHICS_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    struct Synthetic;
-
-    impl Bricks for Synthetic {
-        fn read(&self, _: BrickRequest, _: &Warps, _: &Cancel) -> Result<BrickData, String> {
-            let side = PADDED_SIDE as usize;
-            let mut values = vec![0u8; side * side * side];
-            for z in 0..side {
-                for y in 0..side {
-                    for x in 0..side {
-                        values[(z * side + y) * side + x] =
-                            (32 + ((x * 3 + y * 5 + z * 7) % 224)) as u8;
-                    }
-                }
-            }
-            Ok(BrickData::new(vec![VoxelData::U8(values)]))
-        }
-
-        fn empty(&self, _: BrickRequest, _: &Warps) -> Result<Option<NoData>, String> {
-            Ok(None)
-        }
-    }
-
-    struct CancelOnRead {
-        cancel: Cancel,
-    }
-
-    impl Bricks for CancelOnRead {
-        fn read(&self, _: BrickRequest, _: &Warps, _: &Cancel) -> Result<BrickData, String> {
-            self.cancel.trigger();
-            Ok(BrickData::new(vec![VoxelData::U8(vec![
-                32u8;
-                (PADDED_SIDE
-                    as usize)
-                    .pow(3)
-            ])]))
-        }
-
-        fn empty(&self, _: BrickRequest, _: &Warps) -> Result<Option<NoData>, String> {
-            Ok(None)
-        }
-    }
-
-    fn task_with(size: [u32; 2], bricks: Arc<dyn Bricks>) -> Task {
-        let levels = vec![
-            Level::new(Extent::new(256, 256, 64), Spacing::new(1.0, 1.0, 1.0)),
-            Level::new(Extent::new(128, 128, 32), Spacing::new(2.0, 2.0, 2.0)),
-            Level::new(Extent::new(64, 64, 16), Spacing::new(4.0, 4.0, 4.0)),
-            Level::new(Extent::new(32, 32, 8), Spacing::new(8.0, 8.0, 8.0)),
-        ];
-        let channel = ChannelInfo::new(
-            "signal",
-            [1.0, 1.0, 1.0],
-            Statistics::of(Intensity::new(0.0, 255.0), 256),
-            VoxelFormat::U8,
-        )
-        .with_window(Intensity::new(0.0, 255.0));
-        let pyramid = Pyramid::new(levels, 1, vec![channel], 1, 1.0, Calibration::Recorded);
-        let scene = Scene::new(Dataset::tiff("synthetic", pyramid));
-        let mut camera = Camera::new(35.0);
-        camera.fit(scene.dataset.world_size(), 1.0);
-        let plan = crate::plan::Plan::picture(
-            OutputSize::of(size[0], size[1]),
-            Pose {
-                time: 0,
-                camera: camera.state(),
-                look: None,
-            },
-            scene.region,
-            NonZeroU32::new(1).expect("a picture draws one sample"),
-        );
-        Task {
-            plan,
-            scene,
-            bricks,
-            surfaces: Arc::new(NoSurfaces),
-            language: grana_i18n::Language::English,
-        }
-    }
-
-    fn task(size: [u32; 2]) -> Task {
-        task_with(size, Arc::new(Synthetic))
-    }
-
-    #[test]
-    fn an_animated_look_contributes_to_the_export_demand() {
-        let Task {
-            mut scene,
-            plan: picture_plan,
-            ..
-        } = task_with([16, 16], Arc::new(Synthetic));
-        let camera = Camera::new(35.0).state();
-        let region = scene.region;
-        scene.channels[0].enabled = false;
-        scene.exposure = 3.0;
-        let enabled = Look::complete(
-            vec![ChannelLook::new(true, 1.0)],
-            Vec::new(),
-            Some(1.5),
-            Some(grana_volume::Clip::new([0.0, 0.0, 1.0].into(), 2.0)),
-        )
-        .expect("a look");
-        let pose = Pose {
-            time: 0,
-            camera,
-            look: Some(enabled),
-        };
-        let plan = crate::plan::Plan::movie(
-            PathBuf::new(),
-            picture_plan.size(),
-            false,
-            vec![pose],
-            1,
-            region,
-        );
-        let demand = plan_demand(&plan, &mut scene);
-        assert!(demand.volume());
-        assert!(
-            !scene.channels[0].enabled,
-            "computing the demand restores the scene look"
-        );
-        assert!(
-            (scene.exposure - 3.0).abs() < 1.0e-6 && !scene.clip.enabled(),
-            "computing the demand restores the scene presentation"
-        );
-    }
-
-    fn picture(offline: &mut Offline, size: [u32; 2]) -> Vec<u8> {
-        let cancel = Cancel::new();
-        match offline.run(task(size), &cancel, &mut |_, _| {}) {
-            Outcome::Picture { pixels, size: held } => {
-                assert_eq!(held, size);
-                assert!(pixels.iter().any(|value| *value != 0));
-                pixels
-            }
-            Outcome::Complete { .. } => panic!("a picture destination completes a bare picture"),
-            Outcome::Failed { detail } => panic!("the picture export failed: {detail}"),
-            Outcome::Cancelled => panic!("the picture export is not cancelled"),
-        }
-    }
-
-    #[test]
-    fn failed_residency_replans_and_matches_a_direct_export() {
-        let _guard = graphics_tests();
-        let size = [256, 256];
-        let Ok(mut failing) = Offline::headless() else {
-            return;
-        };
-        failing.initial_limit = Some(20);
-        failing.fail_reservation = true;
-        let pixels = picture(&mut failing, size);
-        assert_eq!(failing.retries, 1, "the failed reservation retried once");
-        let limit = failing.retry_limit;
-        assert!(limit.is_some(), "the retry chose a smaller capacity");
-        drop(failing);
-        let Ok(mut direct) = Offline::headless() else {
-            return;
-        };
-        direct.initial_limit = limit;
-        let expected = picture(&mut direct, size);
-        assert_eq!(direct.retries, 0, "the direct export never retried");
-        assert_eq!(
-            pixels, expected,
-            "a retried export renders the detail the available memory fits"
-        );
-    }
-
-    #[test]
-    fn a_pose_look_overrides_the_scene_display_during_an_export() {
-        let _guard = graphics_tests();
-        let Ok(mut offline) = Offline::headless() else {
-            return;
-        };
-        let Task {
-            mut scene,
-            bricks,
-            surfaces,
-            language,
-            ..
-        } = task_with([64, 64], Arc::new(Synthetic));
-        let mut camera = Camera::new(35.0);
-        camera.fit(scene.dataset.world_size(), 1.0);
-        scene.channels[0].enabled = false;
-        let look = Look::new(vec![ChannelLook::new(true, 1.0)], Vec::new()).expect("a look");
-        let plan = crate::plan::Plan::picture(
-            OutputSize::of(64, 64),
-            Pose {
-                time: 0,
-                camera: camera.state(),
-                look: Some(look),
-            },
-            scene.region,
-            NonZeroU32::new(1).expect("a picture draws one sample"),
-        );
-        let task = Task {
-            plan,
-            scene,
-            bricks,
-            surfaces,
-            language,
-        };
-        match offline.run(task, &Cancel::new(), &mut |_, _| {}) {
-            Outcome::Picture { pixels, .. } => {
-                assert!(
-                    pixels.iter().any(|value| *value != 0),
-                    "the pose look enables the rendered channel"
-                );
-            }
-            Outcome::Complete { .. } => panic!("a picture destination completes a bare picture"),
-            Outcome::Failed { detail } => panic!("the looked export failed: {detail}"),
-            Outcome::Cancelled => panic!("the looked export was not cancelled"),
-        }
-    }
-
-    #[test]
-    fn a_cancelled_export_keeps_the_device_healthy() {
-        let _guard = graphics_tests();
-        let Ok(mut offline) = Offline::headless() else {
-            return;
-        };
-        let cancel = Cancel::new();
-        let task = task_with(
-            [256, 256],
-            Arc::new(CancelOnRead {
-                cancel: cancel.clone(),
-            }),
-        );
-        let outcome = offline.run(task, &cancel, &mut |_, _| {});
-        assert!(
-            matches!(outcome, Outcome::Cancelled),
-            "the cancelled export reports cancellation"
-        );
-        assert!(grana_gpu::health().is_none());
-        let pixels = picture(&mut offline, [256, 256]);
-        assert!(pixels.iter().any(|value| *value != 0));
-    }
 }

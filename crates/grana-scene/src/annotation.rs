@@ -1,4 +1,3 @@
-use std::fmt;
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -8,7 +7,8 @@ use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
 
-const LABELS: [&str; 4] = ["Point", "Distance", "Text", "Angle"];
+const LABELS: [&str; 6] = ["Point", "Distance", "Text", "Angle", "Polyline", "Contour"];
+pub const VERTEX_LIMIT: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnnotationTag {
@@ -16,6 +16,8 @@ pub enum AnnotationTag {
     Distance,
     Text,
     Angle,
+    Polyline,
+    Contour,
 }
 
 impl AnnotationTag {
@@ -25,6 +27,8 @@ impl AnnotationTag {
             Self::Distance => 1,
             Self::Text => 2,
             Self::Angle => 3,
+            Self::Polyline => 4,
+            Self::Contour => 5,
         }
     }
 
@@ -37,17 +41,19 @@ impl AnnotationTag {
             Self::Point => Some(0),
             Self::Distance => Some(1),
             Self::Angle => Some(2),
+            Self::Polyline => Some(3),
+            Self::Contour => Some(4),
             Self::Text => None,
         }
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AnnotationKind {
     shape: Shape,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Shape {
     Point([f32; 3]),
     Distance([f32; 3], [f32; 3]),
@@ -57,30 +63,8 @@ enum Shape {
         first: [f32; 3],
         second: [f32; 3],
     },
-}
-
-impl fmt::Debug for AnnotationKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.shape {
-            Shape::Point(at) => formatter.debug_tuple("Point").field(&at).finish(),
-            Shape::Distance(from, to) => formatter
-                .debug_tuple("Distance")
-                .field(&from)
-                .field(&to)
-                .finish(),
-            Shape::Text(at) => formatter.debug_tuple("Text").field(&at).finish(),
-            Shape::Angle {
-                vertex,
-                first,
-                second,
-            } => formatter
-                .debug_tuple("Angle")
-                .field(&vertex)
-                .field(&first)
-                .field(&second)
-                .finish(),
-        }
-    }
+    Polyline(Vec<[f32; 3]>),
+    Contour(Vec<[f32; 3]>),
 }
 
 impl AnnotationKind {
@@ -126,55 +110,120 @@ impl AnnotationKind {
         }
     }
 
-    pub fn tag(self) -> AnnotationTag {
-        match self.shape {
+    pub fn polyline(points: Vec<[f32; 3]>) -> Self {
+        Self::try_polyline(points)
+            .expect("an annotation polyline names ordered distinct finite points")
+    }
+
+    pub fn contour(points: Vec<[f32; 3]>) -> Self {
+        Self::try_contour(points)
+            .expect("an annotation contour encloses an area with distinct finite corners")
+    }
+
+    pub fn try_polyline(points: Vec<[f32; 3]>) -> Option<Self> {
+        Self::validated(AnnotationTag::Polyline, points)
+    }
+
+    pub fn try_contour(points: Vec<[f32; 3]>) -> Option<Self> {
+        Self::validated(AnnotationTag::Contour, points)
+    }
+
+    pub fn tag(&self) -> AnnotationTag {
+        match &self.shape {
             Shape::Point(_) => AnnotationTag::Point,
             Shape::Distance(..) => AnnotationTag::Distance,
             Shape::Text(_) => AnnotationTag::Text,
             Shape::Angle { .. } => AnnotationTag::Angle,
+            Shape::Polyline(_) => AnnotationTag::Polyline,
+            Shape::Contour(_) => AnnotationTag::Contour,
         }
     }
 
-    pub fn anchor(self) -> [f32; 3] {
-        match self.shape {
-            Shape::Point(at) | Shape::Distance(at, _) | Shape::Text(at) => at,
-            Shape::Angle { vertex, .. } => vertex,
+    pub fn anchor(&self) -> [f32; 3] {
+        match &self.shape {
+            Shape::Point(at) | Shape::Distance(at, _) | Shape::Text(at) => *at,
+            Shape::Angle { vertex, .. } => *vertex,
+            Shape::Polyline(points) | Shape::Contour(points) => points[0],
         }
     }
 
-    pub fn end(self) -> Option<[f32; 3]> {
-        match self.shape {
-            Shape::Distance(_, to) => Some(to),
-            Shape::Angle { second, .. } => Some(second),
-            Shape::Point(_) | Shape::Text(_) => None,
+    pub fn end(&self) -> Option<[f32; 3]> {
+        match &self.shape {
+            Shape::Distance(_, to) => Some(*to),
+            Shape::Angle { second, .. } => Some(*second),
+            Shape::Point(_) | Shape::Text(_) | Shape::Polyline(_) | Shape::Contour(_) => None,
         }
     }
 
-    pub fn first(self) -> Option<[f32; 3]> {
-        match self.shape {
-            Shape::Angle { first, .. } => Some(first),
-            Shape::Point(_) | Shape::Distance(..) | Shape::Text(_) => None,
+    pub fn first(&self) -> Option<[f32; 3]> {
+        match &self.shape {
+            Shape::Angle { first, .. } => Some(*first),
+            Shape::Point(_)
+            | Shape::Distance(..)
+            | Shape::Text(_)
+            | Shape::Polyline(_)
+            | Shape::Contour(_) => None,
         }
     }
 
-    pub fn length(self) -> Option<f32> {
-        match self.shape {
-            Shape::Distance(from, to) => Some(
-                (0..3)
-                    .map(|axis| (to[axis] - from[axis]).powi(2))
-                    .sum::<f32>()
-                    .sqrt(),
-            ),
+    pub fn vertices(&self) -> Option<&[[f32; 3]]> {
+        match &self.shape {
+            Shape::Polyline(points) | Shape::Contour(points) => Some(points),
+            Shape::Point(_) | Shape::Distance(..) | Shape::Text(_) | Shape::Angle { .. } => None,
+        }
+    }
+
+    pub fn closed(&self) -> bool {
+        matches!(self.shape, Shape::Contour(_))
+    }
+
+    pub fn segment_count(&self) -> Option<usize> {
+        match &self.shape {
+            Shape::Polyline(points) => Some(points.len() - 1),
+            Shape::Contour(points) => Some(points.len()),
+            Shape::Point(_) | Shape::Distance(..) | Shape::Text(_) | Shape::Angle { .. } => None,
+        }
+    }
+
+    pub fn segment(&self, segment: usize) -> Option<([f32; 3], [f32; 3])> {
+        let points = self.vertices()?;
+        if segment >= self.segment_count()? {
+            return None;
+        }
+        Some((points[segment], points[(segment + 1) % points.len()]))
+    }
+
+    pub fn midpoint(&self, segment: usize) -> Option<[f32; 3]> {
+        let (from, to) = self.segment(segment)?;
+        Some([0, 1, 2].map(|axis| 0.5 * (from[axis] + to[axis])))
+    }
+
+    pub fn length(&self) -> Option<f32> {
+        match &self.shape {
+            Shape::Distance(from, to) => Some(distance(*from, *to)),
+            Shape::Polyline(points) => Some(path_length(points, false)),
+            Shape::Contour(points) => Some(path_length(points, true)),
             Shape::Point(_) | Shape::Text(_) | Shape::Angle { .. } => None,
         }
     }
 
-    pub fn degrees(self) -> Option<f32> {
+    pub fn area(&self) -> Option<f32> {
+        match &self.shape {
+            Shape::Contour(points) => Some(vector_area(points)),
+            Shape::Point(_)
+            | Shape::Distance(..)
+            | Shape::Text(_)
+            | Shape::Angle { .. }
+            | Shape::Polyline(_) => None,
+        }
+    }
+
+    pub fn degrees(&self) -> Option<f32> {
         let Shape::Angle {
             vertex,
             first,
             second,
-        } = self.shape
+        } = &self.shape
         else {
             return None;
         };
@@ -185,8 +234,8 @@ impl AnnotationKind {
                 point[2] - vertex[2],
             )
         };
-        let first = arm(first);
-        let second = arm(second);
+        let first = arm(*first);
+        let second = arm(*second);
         let first_length = first.length();
         let second_length = second.length();
         if first_length <= 0.0
@@ -202,64 +251,199 @@ impl AnnotationKind {
         Some(cosine.acos().to_degrees())
     }
 
-    pub fn as_point(self) -> Option<[f32; 3]> {
-        match self.shape {
-            Shape::Point(at) => Some(at),
-            Shape::Distance(..) | Shape::Text(_) | Shape::Angle { .. } => None,
+    pub fn as_point(&self) -> Option<[f32; 3]> {
+        match &self.shape {
+            Shape::Point(at) => Some(*at),
+            Shape::Distance(..)
+            | Shape::Text(_)
+            | Shape::Angle { .. }
+            | Shape::Polyline(_)
+            | Shape::Contour(_) => None,
         }
     }
 
-    pub fn translated(self, offset: [f32; 3]) -> Self {
-        match self.shape {
-            Shape::Point(at) => Self::point(add(at, offset)),
-            Shape::Distance(from, to) => Self::distance(add(from, offset), add(to, offset)),
-            Shape::Text(at) => Self::text(add(at, offset)),
+    pub fn translated(&self, offset: [f32; 3]) -> Self {
+        match &self.shape {
+            Shape::Point(at) => Self::point(add(*at, offset)),
+            Shape::Distance(from, to) => Self::distance(add(*from, offset), add(*to, offset)),
+            Shape::Text(at) => Self::text(add(*at, offset)),
             Shape::Angle {
                 vertex,
                 first,
                 second,
-            } => Self::angle(add(vertex, offset), add(first, offset), add(second, offset)),
+            } => Self::angle(
+                add(*vertex, offset),
+                add(*first, offset),
+                add(*second, offset),
+            ),
+            Shape::Polyline(points) => Self::polyline(
+                points
+                    .iter()
+                    .map(|point| add(*point, offset))
+                    .collect::<Vec<_>>(),
+            ),
+            Shape::Contour(points) => Self::contour(
+                points
+                    .iter()
+                    .map(|point| add(*point, offset))
+                    .collect::<Vec<_>>(),
+            ),
         }
     }
 
-    pub fn with_anchor(self, anchor: [f32; 3]) -> Self {
-        match self.shape {
+    pub fn with_anchor(&self, anchor: [f32; 3]) -> Self {
+        match &self.shape {
             Shape::Point(_) => Self::point(anchor),
-            Shape::Distance(_, to) => Self::distance(anchor, to),
+            Shape::Distance(_, to) => Self::distance(anchor, *to),
             Shape::Text(_) => Self::text(anchor),
-            Shape::Angle { first, second, .. } => Self::angle(anchor, first, second),
+            Shape::Angle { first, second, .. } => Self::angle(anchor, *first, *second),
+            Shape::Polyline(_) | Shape::Contour(_) => self.clone(),
         }
     }
 
-    pub fn with_first(self, first: [f32; 3]) -> Self {
-        match self.shape {
-            Shape::Angle { vertex, second, .. } => Self::angle(vertex, first, second),
-            _ => self,
+    pub fn with_first(&self, first: [f32; 3]) -> Self {
+        match &self.shape {
+            Shape::Angle { vertex, second, .. } => Self::angle(*vertex, first, *second),
+            _ => self.clone(),
         }
     }
 
-    pub fn with_end(self, end: [f32; 3]) -> Self {
-        match self.shape {
+    pub fn with_end(&self, end: [f32; 3]) -> Self {
+        match &self.shape {
             Shape::Point(_) => Self::point(end),
-            Shape::Distance(from, _) => Self::distance(from, end),
+            Shape::Distance(from, _) => Self::distance(*from, end),
             Shape::Text(_) => Self::text(end),
-            Shape::Angle { vertex, first, .. } => Self::angle(vertex, first, end),
+            Shape::Angle { vertex, first, .. } => Self::angle(*vertex, *first, end),
+            Shape::Polyline(_) | Shape::Contour(_) => self.clone(),
         }
     }
 
-    pub fn scaled(self, stretch: Stretch) -> Self {
+    pub fn with_vertex(&self, index: usize, at: [f32; 3]) -> Option<Self> {
+        if !finite(at) {
+            return None;
+        }
+        let points = self.vertices()?;
+        if index >= points.len() {
+            return None;
+        }
+        let mut next = points.to_vec();
+        next[index] = at;
+        Self::validated(self.tag(), next)
+    }
+
+    pub fn with_inserted(&self, segment: usize, at: [f32; 3]) -> Option<Self> {
+        if !finite(at) {
+            return None;
+        }
+        let points = self.vertices()?;
+        if segment >= self.segment_count()? {
+            return None;
+        }
+        let mut next = points.to_vec();
+        next.insert(segment + 1, at);
+        Self::validated(self.tag(), next)
+    }
+
+    pub fn insert_midpoint(&self, segment: usize, offset: [f32; 3]) -> Option<Self> {
+        if !finite(offset) {
+            return None;
+        }
+        let midpoint = self.midpoint(segment)?;
+        self.with_inserted(segment, add(midpoint, offset))
+    }
+
+    pub fn remove_vertex(&self, index: usize) -> Option<Self> {
+        let points = self.vertices()?;
+        if index >= points.len() {
+            return None;
+        }
+        let mut next = points.to_vec();
+        next.remove(index);
+        Self::validated(self.tag(), next)
+    }
+
+    pub fn scaled(&self, stretch: Stretch) -> Self {
         let scale = |point: [f32; 3]| stretch.dot(point);
-        match self.shape {
-            Shape::Point(at) => Self::point(scale(at)),
-            Shape::Distance(from, to) => Self::distance(scale(from), scale(to)),
-            Shape::Text(at) => Self::text(scale(at)),
+        match &self.shape {
+            Shape::Point(at) => Self::point(scale(*at)),
+            Shape::Distance(from, to) => Self::distance(scale(*from), scale(*to)),
+            Shape::Text(at) => Self::text(scale(*at)),
             Shape::Angle {
                 vertex,
                 first,
                 second,
-            } => Self::angle(scale(vertex), scale(first), scale(second)),
+            } => Self::angle(scale(*vertex), scale(*first), scale(*second)),
+            Shape::Polyline(points) => {
+                Self::polyline(points.iter().map(|point| scale(*point)).collect())
+            }
+            Shape::Contour(points) => {
+                Self::contour(points.iter().map(|point| scale(*point)).collect())
+            }
         }
     }
+
+    fn validated(tag: AnnotationTag, points: Vec<[f32; 3]>) -> Option<Self> {
+        if !valid(tag, &points) {
+            return None;
+        }
+        Some(Self {
+            shape: match tag {
+                AnnotationTag::Polyline => Shape::Polyline(points),
+                AnnotationTag::Contour => Shape::Contour(points),
+                AnnotationTag::Point
+                | AnnotationTag::Distance
+                | AnnotationTag::Text
+                | AnnotationTag::Angle => return None,
+            },
+        })
+    }
+}
+
+fn valid(tag: AnnotationTag, points: &[[f32; 3]]) -> bool {
+    let count = points.len();
+    if count > VERTEX_LIMIT || !points.iter().all(|point| finite(*point)) {
+        return false;
+    }
+    match tag {
+        AnnotationTag::Polyline => count >= 2 && points.windows(2).all(|pair| pair[0] != pair[1]),
+        AnnotationTag::Contour => {
+            count >= 3
+                && (0..count).all(|index| points[index] != points[(index + 1) % count])
+                && vector_area(points) > 0.0
+        }
+        AnnotationTag::Point
+        | AnnotationTag::Distance
+        | AnnotationTag::Text
+        | AnnotationTag::Angle => false,
+    }
+}
+
+fn distance(from: [f32; 3], to: [f32; 3]) -> f32 {
+    (0..3)
+        .map(|axis| (to[axis] - from[axis]).powi(2))
+        .sum::<f32>()
+        .sqrt()
+}
+
+fn path_length(points: &[[f32; 3]], closed: bool) -> f32 {
+    let count = points.len();
+    let segments = if closed { count } else { count - 1 };
+    (0..segments)
+        .map(|index| distance(points[index], points[(index + 1) % count]))
+        .sum()
+}
+
+fn vector_area(points: &[[f32; 3]]) -> f32 {
+    let mut normal = [0.0f64; 3];
+    for index in 0..points.len() {
+        let from = points[index].map(f64::from);
+        let to = points[(index + 1) % points.len()].map(f64::from);
+        normal[0] += from[1] * to[2] - from[2] * to[1];
+        normal[1] += from[2] * to[0] - from[0] * to[2];
+        normal[2] += from[0] * to[1] - from[1] * to[0];
+    }
+    let magnitude = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    (0.5 * magnitude) as f32
 }
 
 fn add(point: [f32; 3], offset: [f32; 3]) -> [f32; 3] {
@@ -335,7 +519,7 @@ impl Annotation {
     }
 
     pub fn kind(&self) -> AnnotationKind {
-        self.kind
+        self.kind.clone()
     }
 
     pub fn profile(&self) -> Option<&Profile> {
@@ -431,14 +615,14 @@ impl AnnotationId {
 pub struct AnnotationState {
     pub entries: Vec<Annotation>,
     pub selected: Option<usize>,
-    pub counts: [u32; 3],
+    pub counts: [u32; 5],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Annotations {
     entries: Vec<(AnnotationId, Annotation)>,
     selected: Option<AnnotationId>,
-    counts: [u32; 3],
+    counts: [u32; 5],
     next: AnnotationId,
 }
 
@@ -453,7 +637,7 @@ impl Annotations {
         Self {
             entries: Vec::new(),
             selected: None,
-            counts: [0; 3],
+            counts: [0; 5],
             next: AnnotationId::FIRST,
         }
     }
@@ -522,6 +706,14 @@ impl Annotations {
         self.push(AnnotationKind::angle(vertex, first, second), frame)
     }
 
+    pub fn add_polyline(&mut self, points: Vec<[f32; 3]>, frame: Option<u32>) -> AnnotationId {
+        self.push(AnnotationKind::polyline(points), frame)
+    }
+
+    pub fn add_contour(&mut self, points: Vec<[f32; 3]>, frame: Option<u32>) -> AnnotationId {
+        self.push(AnnotationKind::contour(points), frame)
+    }
+
     pub fn add(&mut self, name: &str, frame: Option<u32>, kind: AnnotationKind) -> AnnotationId {
         let id = self.next.issue();
         self.entries.push((id, Annotation::new(name, frame, kind)));
@@ -553,7 +745,7 @@ impl Annotations {
     pub fn clear(&mut self) {
         self.entries.clear();
         self.selected = None;
-        self.counts = [0; 3];
+        self.counts = [0; 5];
     }
 
     pub fn select(&mut self, id: Option<AnnotationId>) -> bool {
@@ -648,17 +840,26 @@ impl Annotations {
             hash = mix(hash, u64::from(u8::from(entry.visible)));
             hash = mix(hash, entry.frame.map_or(u64::MAX, u64::from));
             hash = mix(hash, entry.kind.tag().index() as u64);
-            for value in entry.kind.anchor() {
-                hash = mix(hash, u64::from(value.to_bits()));
-            }
-            if let Some(first) = entry.kind.first() {
-                for value in first {
+            if let Some(vertices) = entry.kind.vertices() {
+                hash = mix(hash, vertices.len() as u64);
+                for vertex in vertices {
+                    for value in vertex {
+                        hash = mix(hash, u64::from(value.to_bits()));
+                    }
+                }
+            } else {
+                for value in entry.kind.anchor() {
                     hash = mix(hash, u64::from(value.to_bits()));
                 }
-            }
-            if let Some(end) = entry.kind.end() {
-                for value in end {
-                    hash = mix(hash, u64::from(value.to_bits()));
+                if let Some(first) = entry.kind.first() {
+                    for value in first {
+                        hash = mix(hash, u64::from(value.to_bits()));
+                    }
+                }
+                if let Some(end) = entry.kind.end() {
+                    for value in end {
+                        hash = mix(hash, u64::from(value.to_bits()));
+                    }
                 }
             }
             hash = mix(hash, u64::from(entry.profile.is_some()));
@@ -725,11 +926,7 @@ impl Annotations {
         self.next = next;
         self.entries = entries;
         self.selected = selected.and_then(|position| self.id_at(position));
-        self.counts = [
-            counts[0].max(allocated[0]),
-            counts[1].max(allocated[1]),
-            counts[2].max(allocated[2]),
-        ];
+        self.counts = std::array::from_fn(|slot| counts[slot].max(allocated[slot]));
     }
 
     fn entry_mut(&mut self, id: AnnotationId) -> Option<&mut Annotation> {
@@ -740,8 +937,8 @@ impl Annotations {
     }
 }
 
-fn numbers(entries: &[Annotation]) -> [u32; 3] {
-    let mut highest = [0u32; 3];
+fn numbers(entries: &[Annotation]) -> [u32; 5] {
+    let mut highest = [0u32; 5];
     for annotation in entries {
         let Some(tag) = annotation.kind().tag().named() else {
             continue;

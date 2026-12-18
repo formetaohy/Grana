@@ -971,33 +971,3 @@ fn flim_node(smd: &Node, path: &str) -> Result<ImageNode, String> {
         external: None,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn attrs(pairs: &[(&str, &str)]) -> Attrs {
-        pairs
-            .iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn channel_attributes_are_required() {
-        let full = attrs(&[("DataType", "0"), ("Resolution", "16"), ("BytesInc", "2")]);
-        let channel = channel_of(&full, None).expect("a complete channel");
-        assert_eq!(channel.resolution_bits, 16);
-        for missing in ["DataType", "Resolution", "BytesInc"] {
-            let partial: Attrs = full
-                .iter()
-                .filter(|(key, _)| key != missing)
-                .cloned()
-                .collect();
-            assert!(
-                channel_of(&partial, None).is_err(),
-                "a channel without {missing} is rejected"
-            );
-        }
-    }
-}

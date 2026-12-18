@@ -861,7 +861,9 @@ impl<A: Clone> Ui<A> {
             return;
         }
         if keys.contains(&InputKey::Escape) {
-            if self.modal.is_none() {
+            if self.popup_open_any() {
+                self.close_popups();
+            } else if self.modal.is_none() {
                 self.close_popups();
                 self.focus = None;
                 self.focus_visible = false;

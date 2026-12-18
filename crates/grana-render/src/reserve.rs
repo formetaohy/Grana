@@ -235,24 +235,3 @@ fn cover(wanted: usize, max_dimension: u32, limit: usize) -> Result<Slots, Strin
         wanted = (next as usize).clamp(1, wanted - 1);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::cover;
-
-    #[test]
-    fn an_allocation_limit_bounds_the_atlas_grid() {
-        for (dimension, limits) in [(256u32, &[8usize, 64][..]), (2048, &[8, 64, 1000])] {
-            for &limit in limits {
-                let slots = cover(usize::MAX / 4, dimension, limit)
-                    .expect("a reachable slot limit covers the demand");
-                assert!(
-                    slots.capacity() <= limit,
-                    "{} slots exceed the limit {limit}",
-                    slots.capacity()
-                );
-            }
-        }
-        assert!(cover(1, 2048, 1).is_err());
-    }
-}

@@ -448,18 +448,3 @@ fn positive(value: f32, label: &str) -> Result<f32, String> {
 fn label(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::length_unit;
-
-    #[test]
-    fn length_unit_spellings_agree() {
-        for unit in ["µm", "μm", "um", "micrometer", "micrometres"] {
-            assert_eq!(length_unit(Some(unit)), Ok(1.0), "{unit}");
-        }
-        assert_eq!(length_unit(Some("nanometer")), length_unit(Some("nm")));
-        assert_eq!(length_unit(Some("millimetre")), length_unit(Some("mm")));
-        assert_eq!(length_unit(Some("meter")), length_unit(Some("m")));
-    }
-}

@@ -619,6 +619,20 @@ impl Session {
                     scene.annotations.select(Some(id));
                 }
             }
+            Command::AddPolyline { points } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    let frame = Some(scene.time());
+                    let id = scene.annotations.add_polyline(points, frame);
+                    scene.annotations.select(Some(id));
+                }
+            }
+            Command::AddContour { points } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    let frame = Some(scene.time());
+                    let id = scene.annotations.add_contour(points, frame);
+                    scene.annotations.select(Some(id));
+                }
+            }
             Command::AddText { at, text } => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     let frame = Some(scene.time());

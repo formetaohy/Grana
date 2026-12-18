@@ -69,6 +69,10 @@ impl App {
         }
         if self.workspace.settings.open {
             if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                if self.popup_open() {
+                    self.request_redraw();
+                    return;
+                }
                 self.dispatch(grana_editor::Message::SetSettings(None));
             }
             self.request_redraw();
@@ -83,6 +87,10 @@ impl App {
         }
         if self.workspace.export_panel.open {
             if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                if self.popup_open() {
+                    self.request_redraw();
+                    return;
+                }
                 self.dispatch(grana_editor::Message::SetExportPanel(None));
             }
             self.request_redraw();
@@ -95,6 +103,10 @@ impl App {
             .is_some_and(|sheet| sheet.open)
         {
             if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                if self.popup_open() {
+                    self.request_redraw();
+                    return;
+                }
                 self.dispatch(grana_editor::Message::DismissCalibration);
             }
             self.request_redraw();
@@ -119,10 +131,39 @@ impl App {
                 self.step_slice(-1)
             }
             Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => return,
+            Key::Named(NamedKey::Enter) => {
+                if self
+                    .workspace
+                    .annotation_tool
+                    .is_some_and(grana_editor::AnnotationTool::path)
+                    && !self.workspace.annotation_draft.is_empty()
+                {
+                    self.finish_annotation_draft();
+                }
+            }
+            Key::Named(NamedKey::Backspace) => {
+                if !self
+                    .workspace
+                    .annotation_tool
+                    .is_some_and(grana_editor::AnnotationTool::path)
+                {
+                    return;
+                }
+                if self.workspace.annotation_draft.pop().is_none() {
+                    return;
+                }
+            }
             Key::Named(NamedKey::Escape) => {
-                let mut handled = self.workspace.annotation_pending.take().is_some();
-                handled |= self.workspace.annotation_extra.take().is_some();
-                handled |= self.workspace.annotation_tool.take().is_some();
+                let mut handled = false;
+                if !self.workspace.annotation_draft.is_empty() {
+                    self.workspace.annotation_draft.clear();
+                    handled = true;
+                } else if self.workspace.annotation_pending.take().is_some()
+                    | self.workspace.annotation_extra.take().is_some()
+                    | self.workspace.annotation_tool.take().is_some()
+                {
+                    handled = true;
+                }
                 handled |= self.workspace.seed.take().is_some();
                 if let Some(editor) = self.workspace.filament.as_mut() {
                     if editor.pending.take().is_some() {
@@ -171,6 +212,12 @@ impl App {
             _ => return,
         }
         self.request_redraw();
+    }
+
+    fn popup_open(&self) -> bool {
+        self.surface
+            .as_ref()
+            .is_some_and(|surface| surface.ui.popup_open_any())
     }
 
     pub(super) fn push_event(&mut self, event: &WindowEvent) {

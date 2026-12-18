@@ -66,15 +66,19 @@ pub enum AnnotationTool {
     Point,
     Distance,
     Angle,
+    Polyline,
+    Contour,
     Text,
     Roi,
 }
 
 impl AnnotationTool {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Point,
         Self::Distance,
         Self::Angle,
+        Self::Polyline,
+        Self::Contour,
         Self::Text,
         Self::Roi,
     ];
@@ -84,6 +88,8 @@ impl AnnotationTool {
             Self::Point => grana_i18n::annotation::point_tool(language),
             Self::Distance => grana_i18n::annotation::distance_tool(language),
             Self::Angle => grana_i18n::annotation::angle_tool(language),
+            Self::Polyline => grana_i18n::annotation::polyline_tool(language),
+            Self::Contour => grana_i18n::annotation::contour_tool(language),
             Self::Text => grana_i18n::annotation::text_tool(language),
             Self::Roi => grana_i18n::annotation::region_tool(language),
         }
@@ -94,9 +100,15 @@ impl AnnotationTool {
             Self::Point => 0,
             Self::Distance => 1,
             Self::Angle => 2,
-            Self::Text => 3,
-            Self::Roi => 4,
+            Self::Polyline => 3,
+            Self::Contour => 4,
+            Self::Text => 5,
+            Self::Roi => 6,
         }
+    }
+
+    pub fn path(self) -> bool {
+        matches!(self, Self::Polyline | Self::Contour)
     }
 }
 
@@ -658,6 +670,7 @@ pub struct Workspace {
     pub annotation_tool: Option<AnnotationTool>,
     pub annotation_pending: Option<[f32; 3]>,
     pub annotation_extra: Option<[f32; 3]>,
+    pub annotation_draft: Vec<[f32; 3]>,
     pub annotation_drag: Option<(AnnotationId, grana_figure::AnnotationPart)>,
     pub renaming: Option<ObjectSetId>,
     pub remote_open: bool,
@@ -723,6 +736,7 @@ impl Default for Workspace {
             annotation_tool: None,
             annotation_pending: None,
             annotation_extra: None,
+            annotation_draft: Vec::new(),
             annotation_drag: None,
             renaming: None,
             remote_open: false,
@@ -852,6 +866,7 @@ impl Workspace {
         self.annotation_tool = None;
         self.annotation_pending = None;
         self.annotation_extra = None;
+        self.annotation_draft.clear();
         self.annotation_drag = None;
         self.remote_open = false;
         self.renaming = None;

@@ -25,9 +25,9 @@ pub(crate) fn view<'a>(
     if !state.access.author() {
         return list_card(ctx, state);
     }
-    let mut left_cards = vec![tools_card(ctx, state), region_card(ctx, state)];
-    if let Some(selected) = selected_card(ctx, state) {
-        left_cards.push(selected);
+    let mut left_cards = vec![tools_card(ctx, state)];
+    if let Some(path) = path_card(ctx, state) {
+        left_cards.push(path);
     }
     if let Some(text) = text_card(ctx, state) {
         left_cards.push(text);
@@ -35,6 +35,10 @@ pub(crate) fn view<'a>(
     if let Some(measurement) = measurement_card(ctx, state) {
         left_cards.push(measurement);
     }
+    if let Some(selected) = selected_card(ctx, state) {
+        left_cards.push(selected);
+    }
+    left_cards.push(region_card(ctx, state));
     let left = grana_ui::column()
         .width(Length::Fixed(316.0))
         .gap(8.0)
@@ -85,9 +89,9 @@ fn tools_card<'a>(
             } else {
                 Some(tool)
             }));
-        buttons.push((button, active));
+        buttons.push(button);
     }
-    let buttons = ctx.button_group_with_selection(buttons).width(Length::Fill);
+    let buttons = ctx.button_group_grid(4, buttons);
     view::card(ctx, 8.0, vec![title, buttons])
 }
 
@@ -213,6 +217,29 @@ fn row<'a>(
             &format!("{:.1}°", kind.degrees().unwrap_or(0.0)),
             &placement,
         ),
+        AnnotationTag::Polyline => grana_i18n::annotation::distance_detail(
+            language,
+            &grana_figure::value(
+                kind.length().unwrap_or(0.0),
+                grana_measure::Unit::length(state.scene.space()),
+                2,
+            ),
+            &placement,
+        ),
+        AnnotationTag::Contour => grana_i18n::annotation::contour_detail(
+            language,
+            &grana_figure::value(
+                kind.length().unwrap_or(0.0),
+                grana_measure::Unit::length(state.scene.space()),
+                2,
+            ),
+            &grana_figure::value(
+                kind.area().unwrap_or(0.0),
+                grana_measure::Unit::area(state.scene.space()),
+                2,
+            ),
+            &placement,
+        ),
         AnnotationTag::Text => grana_i18n::annotation::text_detail(language, &placement),
     };
     let font = if selected {
@@ -227,10 +254,16 @@ fn row<'a>(
         theme.metrics.corner_xs(),
         selected,
     );
-    let distance = matches!(kind.tag(), AnnotationTag::Distance | AnnotationTag::Angle);
+    let measured = matches!(
+        kind.tag(),
+        AnnotationTag::Distance
+            | AnnotationTag::Angle
+            | AnnotationTag::Polyline
+            | AnnotationTag::Contour
+    );
     let body = grana_ui::canvas(Length::Fill, ROW_HEIGHT)
         .view(
-            (selected, distance, corners, name.clone(), detail.clone()),
+            (selected, measured, corners, name.clone(), detail.clone()),
             move |_, painter, info| {
                 let rect = info.rect;
                 let hovered = info.hover.max(info.press);
@@ -250,7 +283,10 @@ fn row<'a>(
                 icon::paint(
                     match kind.tag() {
                         AnnotationTag::Point => Icon::Target,
-                        AnnotationTag::Distance | AnnotationTag::Angle => Icon::Ruler,
+                        AnnotationTag::Distance
+                        | AnnotationTag::Angle
+                        | AnnotationTag::Polyline
+                        | AnnotationTag::Contour => Icon::Ruler,
                         AnnotationTag::Text => Icon::Pencil,
                     },
                     painter,
@@ -392,6 +428,66 @@ fn text_card<'a>(
             })
         });
     Some(view::card(ctx, 6.0, vec![title, field]))
+}
+
+fn path_card<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Option<Element<'a, Message>> {
+    let id = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(id)?;
+    let kind = annotation.kind();
+    let tag = kind.tag();
+    if !matches!(tag, AnnotationTag::Polyline | AnnotationTag::Contour) {
+        return None;
+    }
+    let language = ctx.language();
+    let space = state.scene.space();
+    let title = view::card_title(ctx, Icon::Ruler, annotation.name(), None);
+    let mut children = vec![title];
+    match tag {
+        AnnotationTag::Polyline => {
+            children.push(view::labelled(
+                ctx,
+                grana_i18n::annotation::path_length(language),
+                &grana_figure::value(
+                    kind.length().unwrap_or(0.0),
+                    grana_measure::Unit::length(space),
+                    2,
+                ),
+            ));
+        }
+        AnnotationTag::Contour => {
+            children.push(view::labelled(
+                ctx,
+                grana_i18n::annotation::perimeter(language),
+                &grana_figure::value(
+                    kind.length().unwrap_or(0.0),
+                    grana_measure::Unit::length(space),
+                    2,
+                ),
+            ));
+            children.push(view::labelled(
+                ctx,
+                grana_i18n::annotation::area(language),
+                &grana_figure::value(
+                    kind.area().unwrap_or(0.0),
+                    grana_measure::Unit::area(space),
+                    2,
+                ),
+            ));
+        }
+        _ => {}
+    }
+    children.push(view::labelled(
+        ctx,
+        grana_i18n::annotation::vertices(language),
+        &kind
+            .vertices()
+            .map_or(0, |vertices| vertices.len())
+            .to_string(),
+    ));
+    Some(view::card(ctx, 8.0, children))
 }
 
 fn profile_card<'a>(

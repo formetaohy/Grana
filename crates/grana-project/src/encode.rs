@@ -449,6 +449,15 @@ impl Encode for Annotation {
 impl Encode for AnnotationKind {
     fn encode(&self, writer: &mut Encoder<'_>) {
         writer.u8(self.tag().index() as u8);
+        if let Some(vertices) = self.vertices() {
+            writer.count(vertices.len());
+            for vertex in vertices {
+                for value in vertex {
+                    writer.f32(*value);
+                }
+            }
+            return;
+        }
         for value in self.anchor() {
             writer.f32(value);
         }

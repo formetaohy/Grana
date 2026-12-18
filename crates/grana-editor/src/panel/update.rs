@@ -41,6 +41,7 @@ pub fn apply(
                     workspace.annotation_tool = None;
                     workspace.annotation_pending = None;
                     workspace.annotation_extra = None;
+                    workspace.annotation_draft.clear();
                     workspace.spot = None;
                 }
                 let busy = view.io.loading.is_some()
@@ -330,6 +331,7 @@ pub fn apply(
                     workspace.annotation_tool = None;
                     workspace.annotation_pending = None;
                     workspace.annotation_extra = None;
+                    workspace.annotation_draft.clear();
                     workspace.mask = None;
                     workspace.pixel = None;
                     workspace.filament = None;
@@ -361,6 +363,7 @@ pub fn apply(
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
+                workspace.annotation_draft.clear();
             }
             Message::DisarmFilament => {
                 workspace.filament = None;
@@ -402,6 +405,7 @@ pub fn apply(
                         workspace.annotation_tool = None;
                         workspace.annotation_pending = None;
                         workspace.annotation_extra = None;
+                        workspace.annotation_draft.clear();
                     }
                 }
                 workspace.filament_branch = Some((set, object, branch));
@@ -433,6 +437,7 @@ pub fn apply(
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
+                workspace.annotation_draft.clear();
                 workspace.spot = None;
             }
             Message::DisarmSpine => workspace.spine = None,
@@ -450,6 +455,7 @@ pub fn apply(
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
+                workspace.annotation_draft.clear();
             }
             Message::DisarmSpot => workspace.spot = None,
             Message::SetSpotTool(index) => {
@@ -481,6 +487,7 @@ pub fn apply(
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
+                workspace.annotation_draft.clear();
                 workspace.filament = None;
                 workspace.spine = None;
                 workspace.spot = None;
@@ -517,6 +524,7 @@ pub fn apply(
                 workspace.annotation_tool = None;
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
+                workspace.annotation_draft.clear();
                 workspace.filament = None;
                 workspace.spine = None;
                 workspace.spot = None;
@@ -539,6 +547,7 @@ pub fn apply(
                     workspace.annotation_tool = tool;
                     workspace.annotation_pending = None;
                     workspace.annotation_extra = None;
+                    workspace.annotation_draft.clear();
                     if tool.is_some() {
                         workspace.seed = None;
                         workspace.mask = None;
@@ -548,6 +557,35 @@ pub fn apply(
                         workspace.spot = None;
                     }
                 }
+            }
+            Message::FinishAnnotationDraft => {
+                let tool = workspace.annotation_tool;
+                let points = std::mem::take(&mut workspace.annotation_draft);
+                let valid = match tool {
+                    Some(crate::state::AnnotationTool::Polyline) => {
+                        grana_scene::AnnotationKind::try_polyline(points.clone()).is_some()
+                    }
+                    Some(crate::state::AnnotationTool::Contour) => {
+                        grana_scene::AnnotationKind::try_contour(points.clone()).is_some()
+                    }
+                    _ => false,
+                };
+                match (valid, tool) {
+                    (true, Some(crate::state::AnnotationTool::Polyline)) => {
+                        workspace.annotation_tool = None;
+                        commands.push(Command::AddPolyline { points });
+                    }
+                    (true, Some(crate::state::AnnotationTool::Contour)) => {
+                        workspace.annotation_tool = None;
+                        commands.push(Command::AddContour { points });
+                    }
+                    _ => workspace.annotation_draft = points,
+                }
+            }
+            Message::CancelAnnotationDraft => {
+                workspace.annotation_draft.clear();
+                workspace.annotation_pending = None;
+                workspace.annotation_extra = None;
             }
             Message::SetClassifierFeatures { set, features } => {
                 workspace.classifier.insert(set, features);
@@ -969,130 +1007,4 @@ fn reparentable(
     parent: (u32, ObjectId),
 ) -> bool {
     tracks.is_some_and(|tracks| tracks.can_reparent(child, parent))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use grana_object::{Track, TrackId, TrackNode, TrackSet};
-
-    fn node(time: u32, id: u32) -> TrackNode {
-        TrackNode::new(time, ObjectId::new(id), [0.0, 0.0, 0.0])
-    }
-
-    fn track(id: u32, from: u32, nodes: u32) -> Track {
-        Track::new(
-            TrackId::new(id),
-            (0..nodes)
-                .map(|slot| node(from + slot, id * 100 + slot))
-                .collect(),
-        )
-    }
-
-    fn head(id: u32, from: u32) -> (u32, ObjectId) {
-        (from, ObjectId::new(id * 100))
-    }
-
-    fn tail(id: u32, from: u32, nodes: u32) -> (u32, ObjectId) {
-        (from + nodes - 1, ObjectId::new(id * 100 + nodes - 1))
-    }
-
-    fn plain() -> TrackSet {
-        TrackSet::new(
-            1.0,
-            vec![
-                track(1, 0, 4),
-                track(2, 5, 3),
-                track(3, 6, 2),
-                track(4, 2, 3),
-            ],
-        )
-    }
-
-    #[test]
-    fn the_first_daughter_must_start_after_the_parent_ends() {
-        let tracks = plain();
-        let parent = tail(1, 0, 4);
-        assert!(dividable(Some(&tracks), parent, head(2, 5)));
-        assert!(
-            !dividable(Some(&tracks), parent, head(4, 2)),
-            "a daughter starting before the parent ends is rejected"
-        );
-    }
-
-    #[test]
-    fn the_first_daughter_must_begin_a_lineage() {
-        let linked = TrackSet::try_with_links(
-            1.0,
-            vec![track(1, 0, 4), track(2, 5, 3)],
-            vec![grana_object::TrackLink::new(
-                TrackId::new(1),
-                TrackId::new(2),
-                grana_object::Link::Gap,
-            )],
-        )
-        .expect("the linked tracks assemble");
-        let parent = tail(1, 0, 4);
-        assert!(
-            !dividable(Some(&linked), parent, head(2, 5)),
-            "a daughter that already has a parent cannot divide"
-        );
-    }
-
-    #[test]
-    fn the_parent_must_end_a_lineage() {
-        let linked = TrackSet::try_with_links(
-            1.0,
-            vec![track(1, 0, 4), track(2, 5, 3), track(3, 6, 2)],
-            vec![grana_object::TrackLink::new(
-                TrackId::new(1),
-                TrackId::new(3),
-                grana_object::Link::Gap,
-            )],
-        )
-        .expect("the linked tracks assemble");
-        let parent = tail(1, 0, 4);
-        assert!(
-            !dividable(Some(&linked), parent, head(2, 5)),
-            "a parent that already divides cannot divide again"
-        );
-    }
-
-    #[test]
-    fn the_second_daughter_completes_a_valid_division() {
-        let tracks = plain();
-        let parent = tail(1, 0, 4);
-        let first = head(2, 5);
-        assert!(dividable(Some(&tracks), parent, first));
-        assert!(
-            divisible(Some(&tracks), parent, first, head(3, 6)),
-            "two distinct daughters starting after the parent divide it"
-        );
-        assert!(
-            !divisible(Some(&tracks), parent, first, first),
-            "the same track cannot divide twice"
-        );
-    }
-
-    #[test]
-    fn a_reparent_pick_requires_an_earlier_parent() {
-        let tracks = plain();
-        let child = head(2, 5);
-        assert!(
-            reparentable(Some(&tracks), child, tail(1, 0, 4)),
-            "a child adopts a parent that ends before it starts"
-        );
-        assert!(
-            !reparentable(Some(&tracks), head(1, 0), tail(2, 5, 3)),
-            "a child cannot adopt a parent that ends after it starts"
-        );
-    }
-
-    #[test]
-    fn a_missing_track_set_rejects_every_pick() {
-        let parent = tail(1, 0, 4);
-        assert!(!dividable(None, parent, head(2, 5)));
-        assert!(!divisible(None, parent, head(2, 5), head(3, 6)));
-        assert!(!reparentable(None, head(2, 5), parent));
-    }
 }

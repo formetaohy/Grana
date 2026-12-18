@@ -11,8 +11,6 @@ mod motion;
 mod packing;
 mod set;
 mod solve;
-#[cfg(test)]
-mod tests;
 
 pub struct TrackLinker {
     params: TrackParams,

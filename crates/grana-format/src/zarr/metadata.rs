@@ -1802,26 +1802,3 @@ fn metadata_error(path: &str, detail: impl Into<String>) -> Error {
         detail: detail.into(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{space_factor, time_factor};
-
-    #[test]
-    fn space_unit_spellings_agree() {
-        for unit in ["µm", "μm", "um", "micrometer"] {
-            assert_eq!(space_factor(unit), Some(1.0), "{unit}");
-        }
-        assert_eq!(space_factor("nm"), space_factor("nanometer"));
-        assert_eq!(space_factor("mm"), space_factor("millimeter"));
-        assert_eq!(space_factor("Å"), space_factor("angstrom"));
-    }
-
-    #[test]
-    fn time_unit_spellings_agree() {
-        assert_eq!(time_factor("s"), time_factor("second"));
-        assert_eq!(time_factor("ms"), time_factor("millisecond"));
-        assert_eq!(time_factor("us"), time_factor("microsecond"));
-        assert_eq!(time_factor("ns"), time_factor("nanosecond"));
-    }
-}

@@ -448,21 +448,28 @@ fn sidebar<'a>(
             move |_, painter, info| {
                 painter.rect(info.rect, Corners::capsule(), palette.surface_container());
                 let inner = info.rect.shrink2(Vec2::new(12.0, 0.0));
-                painter.text_in(
-                    inner,
-                    &dims,
-                    TextStyle::new(mono, palette.on_surface_variant()).truncating(),
-                    Align::Center,
-                );
-                let text_right = if authoring {
+                let spacing_style = TextStyle::new(mono, palette.primary());
+                let spacing_right = if authoring {
                     inner.max.x - 16.0
                 } else {
                     inner.max.x
                 };
+                let spacing_left =
+                    (spacing_right - painter.measure(&spacing, spacing_style).x).max(inner.min.x);
+                let dims_right = (spacing_left - 8.0).max(inner.min.x);
                 painter.text_in(
-                    Rect::from_min_max(inner.min, Vec2::new(text_right, inner.max.y)),
+                    Rect::from_min_max(inner.min, Vec2::new(dims_right, inner.max.y)),
+                    &dims,
+                    TextStyle::new(mono, palette.on_surface_variant()).truncating(),
+                    Align::Center,
+                );
+                painter.text_in(
+                    Rect::from_min_max(
+                        Vec2::new(spacing_left, inner.min.y),
+                        Vec2::new(spacing_right, inner.max.y),
+                    ),
                     &spacing,
-                    TextStyle::new(mono, palette.primary()).aligned(Align::End),
+                    spacing_style.aligned(Align::End),
                     Align::Center,
                 );
                 if authoring {

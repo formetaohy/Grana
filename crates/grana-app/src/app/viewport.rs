@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use glam::{Vec2, Vec3};
 use grana_editor::{
     AnnotationTool, FilamentEditor, FilamentHover, FilamentTool, GrabDrag, MaskBrush, PaintDrag,
@@ -5,7 +7,7 @@ use grana_editor::{
 };
 use grana_engine::Picked;
 use grana_object::{FilamentEdit, ObjectId, SpineEdit, SpotEdit};
-use grana_scene::{AnnotationId, Item, ObjectFrame, ObjectSetId, Selection};
+use grana_scene::{AnnotationId, AnnotationKind, Item, ObjectFrame, ObjectSetId, Selection};
 use grana_session::{Command, MaskMode, MaskTool, ObjectAnchor, Session};
 use grana_ui::Button as UiButton;
 use winit::window::CursorIcon;
@@ -17,6 +19,7 @@ struct PaneInteraction {
     pane: usize,
     interaction: grana_editor::Interaction,
     hovered: Option<(AnnotationId, grana_figure::AnnotationPart)>,
+    pointer: Vec2,
     crosshair: u8,
 }
 
@@ -164,6 +167,7 @@ impl App {
                     pane: index,
                     interaction,
                     hovered,
+                    pointer,
                     crosshair,
                 });
             }
@@ -225,6 +229,7 @@ impl App {
                 pane,
                 interaction,
                 hovered,
+                pointer,
                 crosshair,
             } = held;
             if interaction.cancelled {
@@ -246,8 +251,7 @@ impl App {
                 && interaction.grab.is_some()
                 && self.workspace.annotation_drag.is_none()
             {
-                self.workspace.annotation_drag = Some((id, part));
-                self.apply(vec![Command::SelectAnnotation(Some(id))]);
+                self.annotation_press(pane, id, part, interaction.modifiers.alt, pointer);
             }
             if let Some(tool) = interaction.tool {
                 self.use_tool(pane, tool);
@@ -336,9 +340,26 @@ impl App {
             AnnotationTool::Point
             | AnnotationTool::Distance
             | AnnotationTool::Angle
+            | AnnotationTool::Polyline
+            | AnnotationTool::Contour
             | AnnotationTool::Text => {
                 if !drag.finished || (drag.position - drag.start).length() > TOOL_CLICK_SLOP {
                     return;
+                }
+                if tool.path() {
+                    let now = Instant::now();
+                    let double = self.annotation_click.take().is_some_and(
+                        |(clicked_pane, clicked_position, when)| {
+                            clicked_pane == pane
+                                && (drag.position - clicked_position).length() <= 6.0
+                                && now.duration_since(when) <= Duration::from_millis(350)
+                        },
+                    );
+                    if double {
+                        self.finish_annotation_draft();
+                        return;
+                    }
+                    self.annotation_click = Some((pane, drag.position, now));
                 }
                 self.place_annotation(pane, tool, drag.position);
             }
@@ -445,10 +466,164 @@ impl App {
             grana_figure::AnnotationPart::Body => offset
                 .is_finite()
                 .then(|| kind.translated(offset.to_array())),
+            grana_figure::AnnotationPart::Vertex(index) => kind
+                .vertices()
+                .and_then(|vertices| vertices.get(index).copied())
+                .and_then(|vertex| {
+                    let at = (Vec3::from(vertex) + offset).to_array();
+                    at.iter()
+                        .all(|value| value.is_finite())
+                        .then(|| kind.with_vertex(index, at))
+                        .flatten()
+                }),
+            grana_figure::AnnotationPart::Midpoint(segment) => {
+                if let Some(next) = kind.insert_midpoint(segment, offset.to_array()) {
+                    self.workspace.annotation_drag =
+                        Some((id, grana_figure::AnnotationPart::Vertex(segment + 1)));
+                    Some(next)
+                } else {
+                    None
+                }
+            }
+            grana_figure::AnnotationPart::Segment(_) => offset
+                .is_finite()
+                .then(|| kind.translated(offset.to_array())),
         };
+        if next.is_some() {
+            self.annotation_press = None;
+        }
         if let Some(kind) = next {
             self.apply(vec![Command::SetAnnotationKind { id, kind }]);
         }
+    }
+
+    fn annotation_press(
+        &mut self,
+        pane: usize,
+        id: AnnotationId,
+        part: grana_figure::AnnotationPart,
+        alt: bool,
+        pointer: Vec2,
+    ) {
+        let now = Instant::now();
+        let double = self
+            .annotation_press
+            .take()
+            .is_some_and(|(held, held_part, at)| {
+                held == id
+                    && held_part == part
+                    && now.duration_since(at) <= Duration::from_millis(350)
+            });
+        if alt && let grana_figure::AnnotationPart::Vertex(index) = part {
+            self.remove_annotation_vertex(id, index);
+            return;
+        }
+        if double {
+            match part {
+                grana_figure::AnnotationPart::Vertex(index) => {
+                    self.remove_annotation_vertex(id, index);
+                    return;
+                }
+                grana_figure::AnnotationPart::Segment(segment) => {
+                    self.insert_annotation_vertex(pane, id, segment, pointer);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.annotation_press = Some((id, part, now));
+        self.workspace.annotation_drag = Some((id, part));
+        self.apply(vec![Command::SelectAnnotation(Some(id))]);
+    }
+
+    fn remove_annotation_vertex(&mut self, id: AnnotationId, index: usize) {
+        let Some(scene) = self.session.scene() else {
+            return;
+        };
+        let Some(annotation) = scene.annotations.get(id) else {
+            return;
+        };
+        let Some(next) = annotation.kind().remove_vertex(index) else {
+            return;
+        };
+        self.apply(vec![Command::SetAnnotationKind { id, kind: next }]);
+        self.request_redraw();
+    }
+
+    fn insert_annotation_vertex(
+        &mut self,
+        pane: usize,
+        id: AnnotationId,
+        segment: usize,
+        pointer: Vec2,
+    ) {
+        let prepared = {
+            let Some(scene) = self.session.scene() else {
+                return;
+            };
+            let Some(annotation) = scene.annotations.get(id) else {
+                return;
+            };
+            let kind = annotation.kind();
+            let Some((from, to)) = kind.segment(segment) else {
+                return;
+            };
+            let pane_state = self.panes.pane(pane);
+            let rect = pane_state.stage().viewport();
+            if rect.height() <= 0.0 {
+                return;
+            }
+            let camera = pane_state.camera();
+            let world = scene.dataset.world_size();
+            let projection =
+                camera.view_projection(rect.width() / rect.height(), 0.5 * world.length());
+            let Some(a) = grana_figure::project(projection, Vec3::from(from), rect) else {
+                return;
+            };
+            let Some(b) = grana_figure::project(projection, Vec3::from(to), rect) else {
+                return;
+            };
+            let axis = b - a;
+            let length = axis.length_squared();
+            let along = if length <= 1.0e-9 {
+                0.5
+            } else {
+                ((pointer - a).dot(axis) / length).clamp(0.05, 0.95)
+            };
+            let at = Vec3::from(from).lerp(Vec3::from(to), along).to_array();
+            (kind, at)
+        };
+        let (kind, at) = prepared;
+        let Some(next) = kind.with_inserted(segment, at) else {
+            return;
+        };
+        self.apply(vec![Command::SetAnnotationKind { id, kind: next }]);
+        self.request_redraw();
+    }
+
+    pub(super) fn finish_annotation_draft(&mut self) {
+        let Some(tool) = self.workspace.annotation_tool else {
+            return;
+        };
+        if !tool.path() {
+            return;
+        }
+        let points = std::mem::take(&mut self.workspace.annotation_draft);
+        let command = match tool {
+            AnnotationTool::Polyline if AnnotationKind::try_polyline(points.clone()).is_some() => {
+                Command::AddPolyline { points }
+            }
+            AnnotationTool::Contour if AnnotationKind::try_contour(points.clone()).is_some() => {
+                Command::AddContour { points }
+            }
+            _ => {
+                self.workspace.annotation_draft = points;
+                return;
+            }
+        };
+        self.workspace.annotation_tool = None;
+        self.annotation_click = None;
+        self.apply(vec![command]);
     }
 
     pub(super) fn annotation_offset(
@@ -779,6 +954,9 @@ impl App {
                     (Some(_), _) => {}
                 }
             }
+            AnnotationTool::Polyline | AnnotationTool::Contour => {
+                self.push_annotation_point(pane, tool, point, position);
+            }
             AnnotationTool::Text => {
                 let text = grana_i18n::annotation::text_label(self.workspace.language);
                 self.apply(vec![Command::AddText {
@@ -787,6 +965,53 @@ impl App {
                 }]);
             }
             AnnotationTool::Roi => {}
+        }
+    }
+
+    fn push_annotation_point(
+        &mut self,
+        pane: usize,
+        tool: AnnotationTool,
+        point: Vec2,
+        position: [f32; 3],
+    ) {
+        let minimum = if tool == AnnotationTool::Contour {
+            3
+        } else {
+            2
+        };
+        let near_first = {
+            let Some(scene) = self.session.scene() else {
+                return;
+            };
+            let Some(first) = self.workspace.annotation_draft.first().copied() else {
+                self.workspace.annotation_draft.push(position);
+                return;
+            };
+            if self.workspace.annotation_draft.len() < minimum {
+                false
+            } else {
+                let pane_state = self.panes.pane(pane);
+                let rect = pane_state.stage().viewport();
+                if rect.height() <= 0.0 {
+                    false
+                } else {
+                    let camera = pane_state.camera();
+                    let world = scene.dataset.world_size();
+                    let projection =
+                        camera.view_projection(rect.width() / rect.height(), 0.5 * world.length());
+                    grana_figure::project(projection, Vec3::from(first), rect)
+                        .is_some_and(|at| at.distance(point) <= 10.0)
+                }
+            }
+        };
+        if near_first {
+            self.finish_annotation_draft();
+            return;
+        }
+        let draft = &mut self.workspace.annotation_draft;
+        if draft.last() != Some(&position) && draft.len() < grana_scene::VERTEX_LIMIT {
+            draft.push(position);
         }
     }
 

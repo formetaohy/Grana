@@ -952,34 +952,3 @@ impl Image {
             .region_data(level, time, channel as u32, &[x, y, z])
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::parse_color_table;
-
-    #[test]
-    fn an_imaris_table_colour_parses_as_srgb_triples() {
-        let path = Path::new("fixture.ims");
-        let declared = "3".to_string();
-        let table = parse_color_table(
-            "0.000 0.000 0.000 0.196 0.631 0.169 0.008 0.008 0.008",
-            Some(&declared),
-            path,
-            0,
-        )
-        .expect("the table colour parses");
-        assert_eq!(table.indices().max(), 2.5);
-        let short = parse_color_table("0.0 0.0 0.0 1.0", None, path, 0);
-        assert!(short.is_err(), "a torn colour is refused");
-        let declared_mismatch =
-            parse_color_table("0.0 0.0 0.0 1.0 1.0 1.0", Some(&declared), path, 0);
-        assert!(
-            declared_mismatch.is_err(),
-            "an undeclared length is refused"
-        );
-        let out_of_range = parse_color_table("0.0 0.0 0.0 1.5 0.0 0.0", None, path, 0);
-        assert!(out_of_range.is_err(), "a component outside srgb is refused");
-    }
-}

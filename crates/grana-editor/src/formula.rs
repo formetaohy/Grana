@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_ui::{
-    Align, BuildContext, Edges, Element, Icon, Key, Layer, Length, Level, Rect, Role, TextStyle,
+    Align, BuildContext, Edges, Element, Icon, Key, Length, Level, Rect, Role, TextStyle,
 };
 
 use crate::message::Message;
@@ -36,7 +36,7 @@ pub(crate) fn view<'a>(
         full,
         "formula.scrim",
         open,
-        Layer::Hud,
+        grana_ui::Layer::Popup,
         Some(Message::CancelFormula),
     );
     let Some(set) = state.scene.objects.get(sheet.set) else {
@@ -245,11 +245,10 @@ pub(crate) fn view<'a>(
         ));
     }
     if !columns.is_empty() {
-        let mut list = columns.join(", ");
-        list.truncate(720);
-        children.push(view::caption(
-            ctx,
-            &format!("{}: {list}", grana_i18n::measure::formula_columns(language)),
+        let list = columns.join(", ");
+        children.push(grana_ui::text(
+            format!("{}: {list}", grana_i18n::measure::formula_columns(language)),
+            TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()).wrapping(),
         ));
     }
     let actions = grana_ui::row()

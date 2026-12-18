@@ -7,7 +7,13 @@ labels! {
     point_tool => "Point" / "点";
     distance_tool => "Distance" / "距离";
     angle_tool => "Angle" / "角度";
+    polyline_tool => "Polyline" / "折线";
+    contour_tool => "Contour" / "轮廓";
     text_tool => "Text" / "文本";
+    path_length => "Length" / "长度";
+    perimeter => "Perimeter" / "周长";
+    area => "Area" / "面积";
+    vertices => "Vertices" / "顶点";
     region_tool => "Region" / "区域";
     brush_tool => "Brush" / "画笔";
     erase_tool => "Erase" / "橡皮擦";
@@ -49,6 +55,10 @@ messages! {
     placed(count: usize) => "{count}" / "{count}";
     point_detail(scope: &str) => "{scope}" / "{scope}";
     distance_detail(length: &str, scope: &str) => "{length} · {scope}" / "{length} · {scope}";
+    contour_detail(perimeter: &str, area: &str, scope: &str) => "{perimeter} · {area} · {scope}" / "{perimeter} · {area} · {scope}";
+    draft_vertices(count: usize) => "{count} pts" / "{count} 点";
+    draft_path(count: usize, length: &str) => "{count} pts · {length}" / "{count} 点 · {length}";
+    draft_contour(count: usize, perimeter: &str, area: &str) => "{count} pts · P {perimeter} · A {area}" / "{count} 点 · 周长 {perimeter} · 面积 {area}";
     point_sample_detail(scope: &str, mean: &str) => "{scope} · {mean}" / "{scope} · {mean}";
     text_detail(scope: &str) => "{scope} · label" / "{scope} · 文本";
     reach_voxels(radius: f32) => "{radius:.0} vx" / "{radius:.0} 体素";

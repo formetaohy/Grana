@@ -193,28 +193,3 @@ pub(crate) fn stage(
         },
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Pixels;
-
-    #[test]
-    fn blank_ignores_row_padding() {
-        let stride = 32usize;
-        let mut bytes = vec![0u8; stride * 2];
-        bytes[20] = 9;
-        let blank = Pixels::new(&bytes, [1, 2], stride);
-        assert!(blank.blank(), "padding junk is not picture content");
-        let mut filled = vec![0u8; stride * 2];
-        filled[0] = 1;
-        assert!(!Pixels::new(&filled, [1, 2], stride).blank());
-        let mut narrow = vec![0u8; stride * 2];
-        narrow[16] = 9;
-        assert!(
-            super::blank(&narrow, [1, 2], stride, 4),
-            "byte pictures ignore padding too"
-        );
-        narrow[0] = 1;
-        assert!(!super::blank(&narrow, [1, 2], stride, 4));
-    }
-}

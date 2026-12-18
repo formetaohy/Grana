@@ -45,7 +45,7 @@ mod validate;
 pub use alignment::Alignment;
 pub use annotation::{
     Annotation, AnnotationId, AnnotationKind, AnnotationState, AnnotationTag, Annotations,
-    PointSample,
+    PointSample, VERTEX_LIMIT,
 };
 pub use channel::Channel;
 pub use coloc::{Coloc, ColocResult, ColocState, MaskKey};

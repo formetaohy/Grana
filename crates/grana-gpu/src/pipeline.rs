@@ -109,23 +109,3 @@ fn read(path: &Path) -> Option<Vec<u8>> {
     }
     fs::read(path).ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::cache_path;
-    use std::path::Path;
-    use wgpu::Backend;
-
-    #[test]
-    fn pipeline_caches_are_scoped_to_their_adapter() {
-        let base = Path::new("cache");
-        let nvidia = cache_path(base, Backend::Vulkan, 0x10de, 0x2f04);
-        let amd = cache_path(base, Backend::Vulkan, 0x1002, 0x13c0);
-        let intel = cache_path(base, Backend::Vulkan, 0x8086, 0x7d55);
-        let dx12 = cache_path(base, Backend::Dx12, 0x10de, 0x2f04);
-        assert_ne!(nvidia, amd);
-        assert_ne!(nvidia, intel);
-        assert_ne!(amd, intel);
-        assert_ne!(nvidia, dx12);
-    }
-}

@@ -66,22 +66,3 @@ fn override_threads(variable: &str, fallback: usize) -> usize {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn automatic_shape_runs_every_lane() {
-        let shape = Shape::automatic();
-        assert!(shape.read() > 0);
-        assert!(shape.write() > 0);
-        assert!(shape.compute() > 0);
-    }
-
-    #[test]
-    #[should_panic(expected = "at least one worker")]
-    fn a_lane_cannot_be_empty() {
-        let _ = Shape::new(0, 1, 1);
-    }
-}

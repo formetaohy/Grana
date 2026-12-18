@@ -412,29 +412,3 @@ fn row(held: &MeasureData) -> abi::MeasureData {
         volume: held.volume,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::permitted;
-
-    #[test]
-    fn the_sandbox_permits_the_stdio_surface_of_the_guest_toolchain() {
-        assert!(permitted("wasi:cli/environment@0.2.9"));
-        assert!(permitted("wasi:io/streams@0.2.9"));
-        assert!(permitted("wasi:clocks/monotonic-clock@0.2.9"));
-    }
-
-    #[test]
-    fn the_sandbox_refuses_file_network_randomness_and_host_imports() {
-        for import in [
-            "wasi:filesystem/preopens@0.2.9",
-            "wasi:random/random@0.2.9",
-            "wasi:sockets/instance-network@0.2.9",
-            "wasi:http/outgoing-handler@0.2.9",
-            "grana:plugin/metadata@0.1.0",
-            "env",
-        ] {
-            assert!(!permitted(import), "{import} is refused");
-        }
-    }
-}

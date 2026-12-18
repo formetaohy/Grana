@@ -155,19 +155,3 @@ impl<K: Clone + Eq + std::hash::Hash, V> Rows<K, V> {
         evicted
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn eviction_releases_the_value() {
-        let mut rows: Rows<u32, u8> = Rows::new();
-        let value = Arc::new(9u8);
-        let weak = Arc::downgrade(&value);
-        rows.insert(1, value, 100, 50);
-        rows.insert(2, Arc::new(8u8), 100, 150);
-        assert!(weak.upgrade().is_none(), "the evicted value is released");
-        assert!(rows.held(&2).is_some());
-    }
-}

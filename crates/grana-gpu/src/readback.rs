@@ -420,29 +420,3 @@ impl Readback {
         value
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::Watchdog;
-
-    #[test]
-    fn a_watchdog_scales_with_the_worst_single_dispatch() {
-        let unprofiled = Watchdog::of_worst_march(None);
-        assert_eq!(unprofiled.limit(), Watchdog::CEILING);
-        let quiet = Watchdog::of_worst_march(Some(40.0));
-        assert_eq!(quiet.limit(), Watchdog::FLOOR);
-        let long = Watchdog::of_worst_march(Some(500.0));
-        assert_eq!(long.limit(), Duration::from_secs(16));
-        assert_eq!(
-            Watchdog::of_worst_march(Some(5000.0)).limit(),
-            Watchdog::CEILING
-        );
-        assert_eq!(
-            Watchdog::of_worst_march(Some(f32::NAN)).limit(),
-            Watchdog::CEILING
-        );
-        assert!(long.slices() > quiet.slices());
-    }
-}

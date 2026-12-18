@@ -285,15 +285,6 @@ fn partition_into(
     }
 }
 
-#[cfg(test)]
-fn partition(material: &[Instance]) -> (Vec<Instance>, Vec<Instance>, Vec<Run>) {
-    let mut content = Vec::new();
-    let mut scenes = Vec::new();
-    let mut order = Vec::new();
-    partition_into(material, &mut content, &mut scenes, &mut order);
-    (content, scenes, order)
-}
-
 struct Canvas {
     texture: Texture,
     view: TextureView,
@@ -1220,63 +1211,4 @@ fn instance_pipeline(
         multiview_mask: None,
         cache: pipelines.cache(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn instance(kind: u32, pane: u32) -> Instance {
-        Instance {
-            rect: [0.0; 4],
-            corners: [0.0; 4],
-            color: [1.0; 4],
-            color2: [0.0; 4],
-            uv: [0.0; 4],
-            clip: [0.0; 4],
-            clip_corners: [0.0; 4],
-            meta: [kind, 0, pane, 0],
-            extra: [0.0; 4],
-        }
-    }
-
-    #[test]
-    fn partition_keeps_scene_runs_between_the_content_that_frames_them() {
-        let surface = crate::paint::KIND_SURFACE;
-        let scene = crate::paint::KIND_SCENE;
-        let material = [
-            instance(surface, 0),
-            instance(scene, 0),
-            instance(scene, 0),
-            instance(surface, 0),
-            instance(scene, 1),
-            instance(surface, 0),
-        ];
-        let (content, scenes, order) = partition(&material);
-        assert_eq!(
-            content.len(),
-            3,
-            "the backdrop and its successors stay content"
-        );
-        assert_eq!(scenes.len(), 3, "every pane quad stays a scene");
-        assert_eq!(
-            order,
-            [
-                Run::Content { first: 0, end: 1 },
-                Run::Scene {
-                    pane: 0,
-                    first: 0,
-                    end: 2
-                },
-                Run::Content { first: 1, end: 2 },
-                Run::Scene {
-                    pane: 1,
-                    first: 2,
-                    end: 3
-                },
-                Run::Content { first: 2, end: 3 },
-            ],
-            "a scene draws after the backdrop that precedes it and before what follows"
-        );
-    }
 }

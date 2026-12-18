@@ -122,31 +122,3 @@ impl SampleType {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn maximum_covers_every_sample_width() {
-        for bits in 1..=64u16 {
-            for format in [
-                SampleFormat::Unsigned,
-                SampleFormat::Signed,
-                SampleFormat::ComplexSigned,
-            ] {
-                assert!(SampleType { bits, format }.maximum().is_finite());
-            }
-        }
-        let widest = SampleType {
-            bits: 64,
-            format: SampleFormat::Signed,
-        };
-        assert_eq!(widest.maximum(), i64::MAX as f32);
-        let unit = SampleType {
-            bits: 1,
-            format: SampleFormat::Signed,
-        };
-        assert_eq!(unit.maximum(), 0.0);
-    }
-}

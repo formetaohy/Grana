@@ -624,6 +624,22 @@ pub enum AnnotationSpec {
         first: [f32; 3],
         second: [f32; 3],
     },
+    Polyline {
+        name: String,
+        #[serde(default = "truth", skip_serializing_if = "is_true")]
+        visible: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<u32>,
+        vertices: Vec<[f32; 3]>,
+    },
+    Contour {
+        name: String,
+        #[serde(default = "truth", skip_serializing_if = "is_true")]
+        visible: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<u32>,
+        vertices: Vec<[f32; 3]>,
+    },
     Text {
         name: String,
         #[serde(default = "truth", skip_serializing_if = "is_true")]
@@ -744,6 +760,24 @@ impl AnnotationSpec {
                     .end()
                     .expect("an angle annotation names its second arm"),
             },
+            grana_scene::AnnotationTag::Polyline => Self::Polyline {
+                name,
+                visible,
+                frame,
+                vertices: kind
+                    .vertices()
+                    .expect("a polyline annotation names its vertices")
+                    .to_vec(),
+            },
+            grana_scene::AnnotationTag::Contour => Self::Contour {
+                name,
+                visible,
+                frame,
+                vertices: kind
+                    .vertices()
+                    .expect("a contour annotation names its vertices")
+                    .to_vec(),
+            },
             grana_scene::AnnotationTag::Text => Self::Text {
                 name,
                 visible,
@@ -758,6 +792,8 @@ impl AnnotationSpec {
             Self::Point { name, .. }
             | Self::Distance { name, .. }
             | Self::Angle { name, .. }
+            | Self::Polyline { name, .. }
+            | Self::Contour { name, .. }
             | Self::Text { name, .. } => name,
         }
     }
@@ -767,6 +803,8 @@ impl AnnotationSpec {
             Self::Point { visible, .. }
             | Self::Distance { visible, .. }
             | Self::Angle { visible, .. }
+            | Self::Polyline { visible, .. }
+            | Self::Contour { visible, .. }
             | Self::Text { visible, .. } => *visible,
         }
     }
@@ -776,28 +814,42 @@ impl AnnotationSpec {
             Self::Point { frame, .. }
             | Self::Distance { frame, .. }
             | Self::Angle { frame, .. }
+            | Self::Polyline { frame, .. }
+            | Self::Contour { frame, .. }
             | Self::Text { frame, .. } => *frame,
         }
     }
 
     pub fn profile(&self) -> Option<&ProfileSpec> {
         match self {
-            Self::Point { .. } | Self::Angle { .. } | Self::Text { .. } => None,
+            Self::Point { .. }
+            | Self::Angle { .. }
+            | Self::Polyline { .. }
+            | Self::Contour { .. }
+            | Self::Text { .. } => None,
             Self::Distance { profile, .. } => profile.as_ref(),
         }
     }
 
     pub fn kind(&self) -> grana_scene::AnnotationKind {
-        match *self {
-            Self::Point { at, .. } => grana_scene::AnnotationKind::point(at),
-            Self::Distance { from, to, .. } => grana_scene::AnnotationKind::distance(from, to),
+        match self {
+            Self::Point { at, .. } => grana_scene::AnnotationKind::point(*at),
+            Self::Distance { from, to, .. } => grana_scene::AnnotationKind::distance(*from, *to),
             Self::Angle {
                 vertex,
                 first,
                 second,
                 ..
-            } => grana_scene::AnnotationKind::angle(vertex, first, second),
-            Self::Text { at, .. } => grana_scene::AnnotationKind::text(at),
+            } => grana_scene::AnnotationKind::angle(*vertex, *first, *second),
+            Self::Polyline { vertices, .. } => {
+                grana_scene::AnnotationKind::try_polyline(vertices.clone())
+                    .expect("a validated polyline annotation names ordered distinct finite points")
+            }
+            Self::Contour { vertices, .. } => {
+                grana_scene::AnnotationKind::try_contour(vertices.clone())
+                    .expect("a validated contour annotation encloses an area")
+            }
+            Self::Text { at, .. } => grana_scene::AnnotationKind::text(*at),
         }
     }
 
@@ -808,16 +860,16 @@ impl AnnotationSpec {
             ));
         }
         let finite = |point: [f32; 3]| point.iter().all(|value| value.is_finite());
-        match *self {
+        match self {
             Self::Point { at, .. } | Self::Text { at, .. } => {
-                if !finite(at) {
+                if !finite(*at) {
                     return Err(ProtocolError::Invalid(
                         "an annotation point lies in the volume".to_string(),
                     ));
                 }
             }
             Self::Distance { from, to, .. } => {
-                if !finite(from) || !finite(to) || from == to {
+                if !finite(*from) || !finite(*to) || from == to {
                     return Err(ProtocolError::Invalid(
                         "an annotation distance spans two distinct points".to_string(),
                     ));
@@ -829,14 +881,29 @@ impl AnnotationSpec {
                 second,
                 ..
             } => {
-                if !finite(vertex)
-                    || !finite(first)
-                    || !finite(second)
+                if !finite(*vertex)
+                    || !finite(*first)
+                    || !finite(*second)
                     || vertex == first
                     || vertex == second
                 {
                     return Err(ProtocolError::Invalid(
                         "an annotation angle spans two distinct arms".to_string(),
+                    ));
+                }
+            }
+            Self::Polyline { vertices, .. } => {
+                if grana_scene::AnnotationKind::try_polyline(vertices.clone()).is_none() {
+                    return Err(ProtocolError::Invalid(
+                        "an annotation polyline names ordered distinct finite points".to_string(),
+                    ));
+                }
+            }
+            Self::Contour { vertices, .. } => {
+                if grana_scene::AnnotationKind::try_contour(vertices.clone()).is_none() {
+                    return Err(ProtocolError::Invalid(
+                        "an annotation contour encloses an area with distinct finite corners"
+                            .to_string(),
                     ));
                 }
             }

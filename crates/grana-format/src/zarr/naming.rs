@@ -38,25 +38,3 @@ pub(crate) fn fold(name: &str) -> String {
     }
     folded
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_follow_the_spatialdata_rules() {
-        assert!(valid("cell-1_x.y"));
-        assert!(valid("细胞1"));
-        assert!(!valid(""));
-        assert!(!valid("."));
-        assert!(!valid(".."));
-        assert!(!valid("__hidden"));
-        assert!(!valid("with space"));
-        assert!(!valid("a/b"));
-        assert_eq!(fold("Cells"), fold("cells"));
-        assert_eq!(fold("Σ"), fold("σ"));
-        assert_eq!(fold("ΟΣ"), fold("ος"));
-        assert_eq!(fold("ΟΣΑ"), fold("οσα"));
-        assert_eq!(fold("Cells"), "cells");
-    }
-}

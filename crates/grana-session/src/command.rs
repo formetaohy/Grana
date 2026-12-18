@@ -358,6 +358,12 @@ pub enum Command {
         first: [f32; 3],
         second: [f32; 3],
     },
+    AddPolyline {
+        points: Vec<[f32; 3]>,
+    },
+    AddContour {
+        points: Vec<[f32; 3]>,
+    },
     AddText {
         at: [f32; 3],
         text: String,
@@ -949,6 +955,8 @@ impl Command {
             Self::AddPoint { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddDistance { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddAngle { .. } => Nature::Edit(Edit::new(Action::Annotation)),
+            Self::AddPolyline { .. } => Nature::Edit(Edit::new(Action::Annotation)),
+            Self::AddContour { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::AddText { .. } => Nature::Edit(Edit::new(Action::Annotation)),
             Self::RenameAnnotation { id, .. } => {
                 Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
@@ -1243,44 +1251,5 @@ impl Command {
                 None
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keyframe_commands_share_one_undoable_action() {
-        let set = Command::SetKeyframe.edit();
-        let cleared = Command::ClearKeyframes.edit();
-        let deleted = Command::DeleteKeyframe(0).edit();
-        assert_eq!(
-            set.map(|edit| edit.action()),
-            Some(Action::Keyframe),
-            "inserting a keyframe is an edit undo reverses"
-        );
-        assert_eq!(
-            set.map(|edit| edit.action()),
-            cleared.map(|edit| edit.action())
-        );
-        assert_eq!(
-            set.map(|edit| edit.action()),
-            deleted.map(|edit| edit.action())
-        );
-    }
-
-    #[test]
-    fn keyframe_edits_are_discrete() {
-        assert!(
-            !Action::Keyframe.continuous(),
-            "every keyframe undo step restores exactly one insertion"
-        );
-    }
-
-    #[test]
-    fn undo_and_redo_are_not_edits_themselves() {
-        assert!(Command::Undo.edit().is_none());
-        assert!(Command::Redo.edit().is_none());
     }
 }

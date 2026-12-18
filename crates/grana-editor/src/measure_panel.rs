@@ -401,8 +401,11 @@ fn columns_menu<'a>(
         )
         .named("measure.show.all")
         .press(Message::Command(Command::ShowAllColumns)),
-        grana_ui::spacer(8.0),
     ];
+    let mut content: f32 = 32.0;
+    let separator = grana_ui::column().height(Length::Fixed(9.0));
+    rows.push(separator);
+    content += 9.0;
     for (index, column) in table.columns().iter().enumerate() {
         let shown = visible.get(index).copied().unwrap_or(false);
         rows.push(
@@ -417,16 +420,26 @@ fn columns_menu<'a>(
                 visible: !shown,
             })),
         );
+        content += 32.0;
     }
     if state.access.author() && state.measure.set().is_some() {
-        rows.push(grana_ui::spacer(8.0));
+        rows.push(grana_ui::column().height(Length::Fixed(9.0)));
+        content += 9.0;
         rows.push(
             grana_ui::widget::menu_row(&theme, grana_i18n::measure::add_formula(language), false)
                 .key(Key::new("measure.formula"))
                 .press(Message::BeginFormula),
         );
+        content += 32.0;
     }
-    grana_ui::popover::popup(Key::new("measure.columns"), 240.0, rows)
+    let list = grana_ui::widget::scroll_list(
+        Key::new("measure.columns.list"),
+        Length::Fixed(content.min(360.0)),
+        Some(content),
+        0.0,
+        rows,
+    );
+    grana_ui::popover::popup(Key::new("measure.columns"), 240.0, [list])
 }
 
 fn plot_bar<'a>(

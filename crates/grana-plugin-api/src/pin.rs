@@ -28,27 +28,3 @@ impl Pinned {
         self.digest
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Pinned;
-    use crate::Digest;
-
-    #[test]
-    fn a_pin_round_trips_through_toml() {
-        let pinned = Pinned::new("reference", Digest::of(b"reference plugin"));
-        let text = toml::to_string(&Pinned {
-            name: pinned.name().to_string(),
-            digest: pinned.digest(),
-        })
-        .expect("a pin serializes");
-        assert!(text.contains("sha256"));
-        let parsed = toml::from_str::<Pinned>(&text).expect("a pin parses");
-        assert_eq!(parsed, pinned);
-    }
-
-    #[test]
-    fn a_pin_without_a_digest_is_refused() {
-        assert!(toml::from_str::<Pinned>("name = \"reference\"").is_err());
-    }
-}

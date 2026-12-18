@@ -668,6 +668,8 @@ impl LayoutEngine<'_> {
             node.clip = clip.rect;
             node.clip_corners = clip.corners;
             node.visible = true;
+            node.arranged = true;
+            node.arrange_dirty = false;
             node.measured = rect.size();
         }
         if restored {

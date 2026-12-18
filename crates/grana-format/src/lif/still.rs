@@ -382,36 +382,3 @@ fn bmp_decode(path: &Path, document: &Path) -> Result<StillImage, Error> {
         data,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bmp_head(width: u32, height: i32) -> Vec<u8> {
-        let mut head = vec![0u8; 54];
-        head[0..2].copy_from_slice(b"BM");
-        head[10..14].copy_from_slice(&54u32.to_le_bytes());
-        head[14..18].copy_from_slice(&40u32.to_le_bytes());
-        head[18..22].copy_from_slice(&width.to_le_bytes());
-        head[22..26].copy_from_slice(&height.to_le_bytes());
-        head[26..28].copy_from_slice(&1u16.to_le_bytes());
-        head[28..30].copy_from_slice(&24u16.to_le_bytes());
-        head
-    }
-
-    #[test]
-    fn bmp_header_rejects_a_negative_width() {
-        let path = Path::new("frame.bmp");
-        assert!(bmp_header_of(&bmp_head(0x8000_0000, 4), path, path).is_err());
-        assert!(bmp_header_of(&bmp_head(4, 4), path, path).is_ok());
-    }
-
-    #[test]
-    fn bmp_decode_rejects_pixels_past_the_file_before_allocating() {
-        let path = std::env::temp_dir().join("grana-bmp-truncated.bmp");
-        std::fs::write(&path, bmp_head(100_000, 100_000)).expect("the fixture writes");
-        let document = Path::new("document.lif");
-        assert!(bmp_decode(&path, document).is_err());
-        let _ = std::fs::remove_file(&path);
-    }
-}

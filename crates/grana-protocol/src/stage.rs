@@ -375,17 +375,19 @@ impl Protocol {
 
     fn stage_annotations(&self, scene: &mut Scene) {
         let mut entries = Vec::with_capacity(self.annotations.len());
-        let mut counts = [0u32; 3];
+        let mut counts = [0u32; 5];
         for spec in &self.annotations {
             let kind = spec.kind();
             match kind.tag() {
                 grana_scene::AnnotationTag::Point => counts[0] += 1,
                 grana_scene::AnnotationTag::Distance => counts[1] += 1,
                 grana_scene::AnnotationTag::Angle => counts[2] += 1,
+                grana_scene::AnnotationTag::Polyline => counts[3] += 1,
+                grana_scene::AnnotationTag::Contour => counts[4] += 1,
                 grana_scene::AnnotationTag::Text => {}
             }
-            let mut annotation =
-                Annotation::new(spec.name(), spec.frame(), kind).with_visible(spec.visible());
+            let mut annotation = Annotation::new(spec.name(), spec.frame(), kind.clone())
+                .with_visible(spec.visible());
             if let (Some(profile), Some(end)) = (spec.profile(), kind.end()) {
                 annotation.set_profile(Some(
                     profile.profile(grana_profile::Line::new(kind.anchor(), end)),

@@ -37,7 +37,7 @@ pub(crate) fn view<'a>(
             .gap(8.0)
             .children([thresholds]);
         let second = grana_ui::column()
-            .width(Length::Fixed(380.0))
+            .width(Length::Fixed(452.0))
             .gap(8.0)
             .children(statistics);
         let third = grana_ui::column()
@@ -346,7 +346,7 @@ fn statistics<'a>(
                         header_style.aligned(if index == 0 { Align::Start } else { Align::End }),
                         Align::Center,
                     );
-                    left += width;
+                    left += width + STATISTIC_GAP;
                 }
                 let mut y = info.rect.min.y + 18.0 + 9.0;
                 painter.text_in(
@@ -396,10 +396,12 @@ fn statistics<'a>(
     cards
 }
 
+const STATISTIC_GAP: f32 = 6.0;
+
 fn statistic_widths(available: f32) -> [f32; 9] {
-    let base: [f32; 9] = [42.0, 44.0, 44.0, 54.0, 36.0, 34.0, 34.0, 42.0, 34.0];
-    let sum = base.iter().sum::<f32>();
-    let scale = (available / sum).max(0.85);
+    let base: [f32; 9] = [38.0, 46.0, 46.0, 54.0, 34.0, 34.0, 34.0, 42.0, 44.0];
+    let sum = base.iter().sum::<f32>() + STATISTIC_GAP * 8.0;
+    let scale = available / sum;
     base.map(|width| width * scale)
 }
 
@@ -436,7 +438,7 @@ fn metric_row(
             style,
             Align::Center,
         );
-        left += width;
+        left += width + STATISTIC_GAP;
     }
 }
 

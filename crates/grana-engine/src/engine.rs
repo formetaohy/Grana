@@ -404,7 +404,10 @@ impl Engine {
         if slot.image.as_ref().is_none_or(|image| image.size != size) {
             slot.image = Some(ViewportImage::new(device, size, renderer.format()));
         }
-        let budget = renderer.splat_budget();
+        let budget = match crate::demand(view.scene).splats() {
+            true => grana_render::splat_budget(renderer.budget()),
+            false => 0,
+        };
         let rendered = slot.scene.prepare(
             keys,
             view.scene,

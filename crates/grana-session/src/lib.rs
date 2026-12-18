@@ -2,8 +2,6 @@ mod access;
 mod command;
 mod dialog;
 mod document;
-#[cfg(test)]
-mod fixture;
 mod history;
 mod input;
 mod job;

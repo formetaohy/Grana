@@ -70,6 +70,7 @@ pub(super) fn view<'a>(
     elements.extend(viewer_chip(ctx, layout, state));
     elements.extend(mask_bar(ctx, state, layout));
     elements.extend(pixel_bar(ctx, state, layout));
+    elements.extend(annotation_bar(ctx, state, layout));
     elements.extend(filament_bar(ctx, state, layout));
     elements.extend(spine_bar(ctx, state, layout));
     elements.extend(spot_bar(ctx, state, layout));
@@ -409,6 +410,81 @@ fn active_filament_index(
     editor
         .object
         .filter(|index| *index < filaments.object_count())
+}
+
+fn annotation_bar<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    layout: &Layout,
+) -> Vec<Element<'a, Message>> {
+    let Some(tool) = state.workspace.annotation_tool.filter(|tool| tool.path()) else {
+        return Vec::new();
+    };
+    let language = ctx.language();
+    let draft = &state.workspace.annotation_draft;
+    let count = draft.len();
+    let space = state.scene.space();
+    let kind = match tool {
+        crate::state::AnnotationTool::Contour => {
+            grana_scene::AnnotationKind::try_contour(draft.clone())
+        }
+        _ => grana_scene::AnnotationKind::try_polyline(draft.clone()),
+    };
+    let detail = match (&kind, tool) {
+        (Some(kind), crate::state::AnnotationTool::Contour) => {
+            grana_i18n::annotation::draft_contour(
+                language,
+                count,
+                &grana_figure::value(
+                    kind.length().unwrap_or(0.0),
+                    grana_measure::Unit::length(space),
+                    2,
+                ),
+                &grana_figure::value(
+                    kind.area().unwrap_or(0.0),
+                    grana_measure::Unit::area(space),
+                    2,
+                ),
+            )
+        }
+        (Some(kind), _) => grana_i18n::annotation::draft_path(
+            language,
+            count,
+            &grana_figure::value(
+                kind.length().unwrap_or(0.0),
+                grana_measure::Unit::length(space),
+                2,
+            ),
+        ),
+        (None, _) => grana_i18n::annotation::draft_vertices(language, count),
+    };
+    let title = crate::view::card_title(ctx, Icon::Ruler, tool.name(language), Some(&detail));
+    let cancel = crate::view::button_with(
+        ctx,
+        grana_i18n::common::cancel(language),
+        Role::SurfaceHigh,
+        Length::Fill,
+    )
+    .named("annotation.draft.cancel")
+    .press(Message::CancelAnnotationDraft);
+    let done = crate::view::button_with(
+        ctx,
+        grana_i18n::common::done(language),
+        Role::Filled,
+        Length::Fill,
+    )
+    .named("annotation.draft.done")
+    .enabled(kind.is_some())
+    .press(Message::FinishAnnotationDraft);
+    let rows = vec![title, ctx.button_group([cancel, done])];
+    let width: f32 = 340.0;
+    let height: f32 = 96.0;
+    let safe = layout.safe.shrink(STAGE_INSET);
+    let rect = Rect::from_min_size(
+        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
+        Vec2::new(width.min(safe.width()), height),
+    );
+    floating_bar(ctx, rect, rows)
 }
 
 fn filament_bar<'a>(
@@ -1191,6 +1267,9 @@ fn viewport<'a>(
         annotations,
         pending: state.workspace.annotation_pending,
         pending_extra: state.workspace.annotation_extra,
+        draft: &state.workspace.annotation_draft,
+        draft_closed: state.workspace.annotation_tool
+            == Some(crate::state::AnnotationTool::Contour),
         preview,
         filament,
         fault: state.workspace.overlay.fault(),
@@ -1208,6 +1287,7 @@ struct OverlayKey {
     world: [u32; 3],
     pending: [u32; 4],
     pending_extra: [u32; 4],
+    draft: u64,
     preview: u64,
     filament: u64,
     language: grana_i18n::Language,
@@ -1240,6 +1320,7 @@ impl OverlayKey {
             pending_extra: state.workspace.annotation_extra.map_or([0; 4], |at| {
                 [at[0].to_bits(), at[1].to_bits(), at[2].to_bits(), 1]
             }),
+            draft: draft_stamp(state),
             preview: preview_stamp(state),
             filament: filament_stamp(state),
             language: state.workspace.language,
@@ -1285,6 +1366,22 @@ fn filament_stamp(state: &View<'_>) -> u64 {
             .target
             .map(|target| target.map(f32::to_bits))
             .hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn draft_stamp(state: &View<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    state
+        .workspace
+        .annotation_tool
+        .is_some_and(crate::state::AnnotationTool::path)
+        .hash(&mut hasher);
+    for point in &state.workspace.annotation_draft {
+        for value in point {
+            value.to_bits().hash(&mut hasher);
+        }
     }
     hasher.finish()
 }

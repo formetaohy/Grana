@@ -4033,6 +4033,7 @@ version = "0.2.3"
 dependencies = [
  "glam 0.30.10",
  "grana-display",
+ "grana-geometry",
  "grana-i18n",
  "grana-measure",
  "grana-object",

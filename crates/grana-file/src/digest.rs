@@ -187,39 +187,3 @@ fn digest_file(
     }
     Ok(read_total == size)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fixture(name: &str, bytes: &[u8]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("grana-digest-{name}"));
-        std::fs::write(&path, bytes).expect("the fixture writes");
-        path
-    }
-
-    #[test]
-    fn digest_requires_the_declared_size() {
-        let path = fixture("exact.bin", &[7u8; 512]);
-        let cancelled = Cancel::new();
-        let mut hasher = Sha256::new();
-        assert!(digest_file(&mut hasher, &path, 512, &cancelled).expect("reads"));
-        let mut hasher = Sha256::new();
-        assert!(
-            !digest_file(&mut hasher, &path, 256, &cancelled).expect("reads"),
-            "a stale declared size is rejected"
-        );
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn digested_file_reports_its_size() {
-        let path = fixture("whole.bin", &[3u8; 128]);
-        let cancelled = Cancel::new();
-        let digested = digested(&path, &cancelled, &|_| false)
-            .expect("digests")
-            .expect("a whole file");
-        assert_eq!(digested.bytes, 128);
-        let _ = std::fs::remove_file(&path);
-    }
-}

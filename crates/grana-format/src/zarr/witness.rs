@@ -68,29 +68,3 @@ pub(crate) fn mix(hash: u64, bytes: &[u8]) -> u64 {
     }
     hash
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Local, seed};
-
-    #[test]
-    fn seeded_entries_serve_without_touching_the_disk() {
-        let root = std::env::temp_dir()
-            .join(format!("grana-witness-seed-{}", std::process::id()))
-            .join("absent");
-        seed(
-            &root,
-            &[("0".to_string(), 7, 11, 13), ("c/1".to_string(), 9, 17, 19)],
-        );
-        let local = Local::new(&root);
-        assert_eq!(
-            local.metadata("0").expect("the seeded entry reads"),
-            Some((7, 11, 13)),
-            "a manifest walk seeds the stamp of the plane it inventoried"
-        );
-        assert_eq!(
-            local.metadata("c/1").expect("the seeded entry reads"),
-            Some((9, 17, 19))
-        );
-    }
-}

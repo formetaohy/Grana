@@ -95,6 +95,8 @@ pub enum Message {
     SetPixelClass(usize),
     SetPixelRadius(f32),
     SetAnnotationTool(Option<AnnotationTool>),
+    FinishAnnotationDraft,
+    CancelAnnotationDraft,
     ArmFilament(ObjectSetId),
     DisarmFilament,
     SetFilamentTool(usize),

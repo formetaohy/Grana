@@ -262,7 +262,7 @@ impl<A: Clone> Ui<A> {
         self.press.is_some() || self.scrollbar.is_some()
     }
 
-    pub(crate) fn popup_open_any(&self) -> bool {
+    pub fn popup_open_any(&self) -> bool {
         self.popup_anchors
             .values()
             .any(|id| self.tree.nodes[*id].runtime.open)
