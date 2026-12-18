@@ -473,6 +473,7 @@ impl Session {
         let mut restarted_relations = Vec::new();
         let mut retracked = Vec::new();
         let mut labels_finished = false;
+        let mut failures: Vec<(Job, grana_i18n::Fault, Option<grana_scene::SetState>)> = Vec::new();
 
         for (index, job, event) in updates {
             if index >= self.analysis.len() || finished[index] {
@@ -575,7 +576,7 @@ impl Session {
                         }
                         Err(fault) => {
                             let fallback = self.analysis[index].take_fallback();
-                            self.fail_work(job, fault, fallback);
+                            failures.push((job, fault, fallback));
                         }
                     }
                 }
@@ -588,7 +589,7 @@ impl Session {
                         continue;
                     }
                     let fallback = self.analysis[index].take_fallback();
-                    self.fail_work(job, fault, fallback);
+                    failures.push((job, fault, fallback));
                 }
                 event => {
                     if discard[index] {
@@ -654,7 +655,7 @@ impl Session {
                                 .analysis
                                 .get_mut(index)
                                 .and_then(Analysis::take_fallback);
-                            self.fail_work(job, fault, fallback);
+                            failures.push((job, fault, fallback));
                         }
                     }
                 }
@@ -664,6 +665,9 @@ impl Session {
         removed.dedup();
         for index in removed.into_iter().rev() {
             self.analysis.remove(index);
+        }
+        for (job, fault, fallback) in failures {
+            self.fail_work(job, fault, fallback);
         }
         if labels_finished {
             self.start_next_label();

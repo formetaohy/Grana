@@ -158,6 +158,10 @@ pub fn has_extension(path: &Path) -> bool {
     text::has_extension(path) || picasso::has_extension(path)
 }
 
+pub fn is_picasso(path: &Path) -> bool {
+    picasso::has_extension(path)
+}
+
 pub fn open(
     path: &Path,
     level: Level,

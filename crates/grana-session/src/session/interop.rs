@@ -142,6 +142,11 @@ impl Session {
         if object.kind() != ObjectKind::Spots {
             return Err(Fault::LocalizationSpotExport);
         }
+        if !grana_format::readout::localization::is_picasso(path) {
+            return Err(Fault::LocalizationExtension {
+                path: path.display().to_string(),
+            });
+        }
         let extent = scene.dataset.extent();
         let level = scene.dataset.pyramid().level(0);
         let source = object.localization();
@@ -268,6 +273,10 @@ impl Session {
         ) else {
             return;
         };
+        let inquiry = inquiry.filter(
+            grana_i18n::dialog::filter_picasso(self.language),
+            &["hdf5", "h5"],
+        );
         self.ask(inquiry, move |session, path| {
             let Some(path) = path else {
                 return;

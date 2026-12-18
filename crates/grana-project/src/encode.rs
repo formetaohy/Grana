@@ -11,16 +11,17 @@ use grana_measure::{
 };
 use grana_object::{
     CellSet, FilamentSet, FilamentStatistics, FilamentTopology, IntensityTable, Link,
-    LinkConfidence, ObjectIds, RelationFrame, SampleStatistics, Skeleton, SpineEditKind, SpineSet,
-    SpineStatistics, SpotEditKind, SurfaceSet, SurfaceStatistics, Track, TrackIds, TrackLink,
-    TrackNode, TrackSet,
+    LinkConfidence, MorphAxis, ObjectIds, RelationFrame, SampleStatistics, Skeleton, SpineEditKind,
+    SpineSet, SpineStatistics, SpotEditKind, SurfaceSet, SurfaceStatistics, Track, TrackIds,
+    TrackLink, TrackNode, TrackSet,
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
     ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange,
-    ItemState, LabelExport, LassoPath, LocalizationSource, MeasureState, ObjectColor, ObjectFrame,
-    ObjectParams, Presentation, Provenance, Recipe, Registration, RelationState, SceneState, Seeds,
-    SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
+    ItemState, LabelExport, LassoPath, LocalizationSource, MeasureState, MorphProfile, ObjectColor,
+    ObjectFrame, ObjectParams, Presentation, Provenance, Recipe, Registration, RelationState,
+    SceneState, Seeds, SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle,
+    Visibility,
 };
 use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_warp::Warp;
@@ -402,7 +403,51 @@ impl Encode for SceneState {
         self.drifts().encode(writer);
         self.registration().encode(writer);
         self.annotations().encode(writer);
+        self.profiles().encode(writer);
         writer.u8(self.calibration().index());
+    }
+}
+
+impl Encode for MorphProfile {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u64(self.set().raw());
+        writer.u32(self.object().raw());
+        writer.u32(self.frame());
+        match self.axis() {
+            MorphAxis::Principal => writer.u8(0),
+            MorphAxis::X => writer.u8(1),
+            MorphAxis::Y => writer.u8(2),
+            MorphAxis::Z => writer.u8(3),
+            MorphAxis::Custom(direction) => {
+                writer.u8(4);
+                for value in direction {
+                    writer.f32(value);
+                }
+            }
+        }
+        for value in self.direction() {
+            writer.f32(value);
+        }
+        for value in self.start() {
+            writer.f32(value);
+        }
+        writer.f32(self.length());
+        writer.count(self.samples().len());
+        for sample in self.samples() {
+            writer.f32(sample.offset());
+            writer.f32(sample.width());
+            writer.f32(sample.area());
+            writer.f32(sample.perimeter());
+        }
+        writer.count(self.station());
+        writer.count(self.contours().len());
+        for contour in self.contours() {
+            writer.count(contour.len());
+            for point in contour {
+                writer.f32(point[0]);
+                writer.f32(point[1]);
+            }
+        }
     }
 }
 

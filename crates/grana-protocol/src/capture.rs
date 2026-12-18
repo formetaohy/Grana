@@ -486,6 +486,18 @@ impl Protocol {
             .iter()
             .map(AnnotationSpec::of)
             .collect::<Vec<_>>();
+        let profiles = scene
+            .profiles
+            .iter()
+            .map(|profile| {
+                let set = scene.objects.get(profile.set()).ok_or_else(|| {
+                    ProtocolError::Invalid(
+                        "a morphology profile names an object set that left the scene".to_string(),
+                    )
+                })?;
+                Ok(crate::MorphProfileSpec::of(profile, set.key().as_str()))
+            })
+            .collect::<Result<Vec<_>, ProtocolError>>()?;
         let label_images = scene
             .objects
             .iter()
@@ -510,6 +522,7 @@ impl Protocol {
             mask_radius: scene.mask_radius,
             mask_filter,
             annotations,
+            profiles,
             sets,
             relations,
             coloc,

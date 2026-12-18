@@ -35,6 +35,7 @@ labels! {
     filter_protocol => "grana protocol" / "Grana 协议";
     filter_pixel_preset => "Pixel classifier preset" / "像素分类器预设";
     filter_localizations => "Localization table" / "定位表";
+    filter_picasso => "Picasso HDF5" / "Picasso HDF5";
 }
 
 messages! {

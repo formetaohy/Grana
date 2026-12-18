@@ -10,6 +10,8 @@ use super::*;
 use crate::profile::{self, Marks, Profiler};
 use glam::{Mat4, Vec3};
 
+const MARCH_SUBMISSION_MS: f32 = 500.0;
+
 #[derive(Clone, Copy)]
 pub(super) struct Shot {
     pub(super) view: View,
@@ -183,7 +185,7 @@ impl Renderer {
         if let Some(profiler) = self.profiler.as_mut() {
             profiler.mark(&mut encoder);
         }
-        self.record(device, &mut encoder, target, &frame, &prepared);
+        let mut encoder = self.record(device, queue, encoder, target, &frame, &prepared)?;
         let dirty = renewal
             .masked
             .then(|| (footprint.words(), footprint.tiles()));
@@ -515,11 +517,12 @@ impl Renderer {
     fn record(
         &mut self,
         device: &Device,
-        encoder: &mut CommandEncoder,
+        queue: &Queue,
+        encoder: CommandEncoder,
         target: &mut FrameTarget,
         frame: &Frame<'_, '_>,
         prepared: &Prepared,
-    ) {
+    ) -> Result<CommandEncoder, String> {
         let current = self.current;
         let Self {
             layouts,
@@ -536,11 +539,12 @@ impl Renderer {
             dummy_oit,
             profiler,
             transfer,
+            transferred,
             ..
         } = self;
         let info = infos.entry(current).or_default();
         let Some(resources) = resources.as_mut() else {
-            return;
+            return Ok(encoder);
         };
         let shot = prepared.shot;
         let view = shot.view;
@@ -557,57 +561,152 @@ impl Renderer {
             view.aspect,
         );
         data.tag[2] = splats.as_ref().map_or(0, SplatPasses::count);
-        resources.scene.write_frame(transfer, encoder, data);
+        let mut encoder = encoder;
+        resources.scene.write_frame(transfer, &mut encoder, data);
         info.rebuilt = prepared.rebuilt;
         if let Some(passes) = meshes.as_mut() {
-            passes.write_uniforms(transfer, encoder, &data, frame.scene.shading);
+            passes.write_uniforms(transfer, &mut encoder, &data, frame.scene.shading);
         }
         if let Some(passes) = splats.as_mut() {
-            passes.cull_volume(transfer, encoder, resources.scene.group(), &data);
+            passes.cull_volume(transfer, &mut encoder, resources.scene.group(), &data);
         }
         if !shot.slice
             && let Some(passes) = meshes.as_mut()
         {
-            passes.cull(transfer, encoder, resources.scene.group(), &data);
+            passes.cull(transfer, &mut encoder, resources.scene.group(), &data);
         }
-        draw::encode(
-            draw::Stage {
-                device,
-                transfer,
-                layouts,
-                encoder,
-                target,
-                scene: frame.scene,
-                table: &resources.scene,
-                groups: draw::Groups {
+        let features = draw::Features {
+            region: view.region,
+            slice: shot.slice,
+            translucent: shot.translucent,
+            volume: shot.volume,
+            surfaces: shot.surfaces,
+            depth: true,
+            march: true,
+        };
+        let plan = volume.plan(view.region);
+        let marching = features.march
+            && features.volume
+            && !features.slice
+            && target.volume.is_some()
+            && plan.bands() > 0;
+        let bands = marching.then(|| volume.bands(device, queue, &plan));
+        let measured = profiler
+            .as_ref()
+            .and_then(|profiler| profiler.worst_march());
+        let chunks = if marching {
+            plan.chunks(
+                measured,
+                MARCH_SUBMISSION_MS,
+                volume.submission_workgroups(),
+            )
+        } else {
+            Vec::new()
+        };
+        let split = chunks.len() > 1;
+        {
+            let mut marks = Marks::of(profiler.as_mut());
+            draw::prelude(
+                draw::Prelude {
+                    encoder: &mut encoder,
+                    target,
+                    scene: frame.scene,
+                    shadow: Some(&mut resources.shadow),
+                    keys: prepared.shadow,
+                    meshes: meshes.as_ref(),
+                    features,
+                },
+                &mut marks,
+            );
+        }
+        if split {
+            let (counters, _) = transfer.submit(encoder, queue)?;
+            *transferred += counters;
+            info.submissions += 1;
+            let bands = bands.as_ref().expect("a marching frame holds its bands");
+            for range in chunks {
+                let mut part = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("grana.frame.march"),
+                });
+                {
+                    let mut marks = Marks::of(profiler.as_mut());
+                    draw::march(
+                        draw::March {
+                            encoder: &mut part,
+                            target: &*target,
+                            table: &resources.scene,
+                            level: &resources.level_group,
+                            atlas: resources.atlas.group(),
+                            occupancy: &resources.occupancy_group,
+                            volume_pass: &*volume,
+                            data: &data,
+                            features,
+                        },
+                        &plan,
+                        bands,
+                        range,
+                        &mut marks,
+                    );
+                }
+                queue.submit([part.finish()]);
+                info.submissions += 1;
+            }
+            encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("grana.frame.post"),
+            });
+        } else if marching {
+            let bands = bands.as_ref().expect("a marching frame holds its bands");
+            let range = chunks
+                .into_iter()
+                .next()
+                .expect("a marching frame holds a march chunk");
+            let mut marks = Marks::of(profiler.as_mut());
+            draw::march(
+                draw::March {
+                    encoder: &mut encoder,
+                    target: &*target,
+                    table: &resources.scene,
                     level: &resources.level_group,
                     atlas: resources.atlas.group(),
                     occupancy: &resources.occupancy_group,
+                    volume_pass: &*volume,
+                    data: &data,
+                    features,
                 },
-                shadow: Some(&mut resources.shadow),
-                keys: prepared.shadow,
-                volume_pass: volume,
-                surface: surface_pass,
-                oit_resolve,
-                meshes: meshes.as_ref(),
-                splats: splats.as_ref(),
-                sections,
-                data: &data,
-                features: draw::Features {
-                    region: view.region,
-                    slice: shot.slice,
-                    translucent: shot.translucent,
-                    volume: shot.volume,
-                    surfaces: shot.surfaces,
-                    depth: true,
-                    march: true,
+                &plan,
+                bands,
+                range,
+                &mut marks,
+            );
+        }
+        {
+            let mut marks = Marks::of(profiler.as_mut());
+            draw::post(
+                draw::Post {
+                    device,
+                    transfer,
+                    layouts,
+                    encoder: &mut encoder,
+                    target,
+                    table: &resources.scene,
+                    level: &resources.level_group,
+                    atlas: resources.atlas.group(),
+                    shadow: Some(&resources.shadow),
+                    volume_pass: &*volume,
+                    surface: surface_pass,
+                    oit_resolve,
+                    meshes: meshes.as_ref(),
+                    splats: splats.as_ref(),
+                    sections,
+                    data: &data,
+                    features,
+                    sample: phase,
+                    dummy_ao,
+                    dummy_oit,
                 },
-                sample: phase,
-                dummy_ao,
-                dummy_oit,
-            },
-            &mut Marks::of(profiler.as_mut()),
-        );
+                &mut marks,
+            );
+        }
         target.accumulated = target.accumulated.saturating_add(1);
         target.fresh = target.fresh.saturating_add(1);
         target.phase = target.phase.wrapping_add(1);
@@ -617,6 +716,7 @@ impl Renderer {
         info.composed = true;
         info.presented = Some(frame.time);
         residence.mark_shown(frame.time);
+        Ok(encoder)
     }
 
     fn renew(

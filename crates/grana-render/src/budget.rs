@@ -58,6 +58,16 @@ impl Demand {
         self.temporal
     }
 
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self {
+            surfaces: self.surfaces || other.surfaces,
+            volume: self.volume || other.volume,
+            transparent: self.transparent || other.transparent,
+            splats: self.splats || other.splats,
+            temporal: self.temporal || other.temporal,
+        }
+    }
+
     pub fn set_surfaces(&mut self, value: bool) {
         self.surfaces = value;
     }

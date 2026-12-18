@@ -1196,6 +1196,47 @@ impl Objects {
         ordered
     }
 
+    pub fn morph_profile(
+        &self,
+        set: ObjectSetId,
+        frame: u32,
+        object: ObjectId,
+        axis: grana_object::MorphAxis,
+        station: Option<usize>,
+    ) -> Result<Option<grana_object::MorphProfile>, grana_i18n::Fault> {
+        let Some(target) = self.get(set) else {
+            return Ok(None);
+        };
+        let Some(held) = target.frame_shared(frame)? else {
+            return Ok(None);
+        };
+        let Some(index) = held.index_of(object) else {
+            return Ok(None);
+        };
+        held.morph_profile(index, axis, station)
+    }
+
+    pub fn morph_section(
+        &self,
+        set: ObjectSetId,
+        frame: u32,
+        object: ObjectId,
+        direction: [f32; 3],
+        start: [f32; 3],
+        offset: f32,
+    ) -> Result<Option<Vec<Vec<[f32; 2]>>>, grana_i18n::Fault> {
+        let Some(target) = self.get(set) else {
+            return Ok(None);
+        };
+        let Some(held) = target.frame_shared(frame)? else {
+            return Ok(None);
+        };
+        let Some(index) = held.index_of(object) else {
+            return Ok(None);
+        };
+        held.morph_section(index, direction, start, offset)
+    }
+
     pub fn add_relation(&mut self, id: ObjectSetId, target: ObjectSetId, shift: i32) -> bool {
         let stamp = self.revisions.mint();
         let added = self

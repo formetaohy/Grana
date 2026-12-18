@@ -26,6 +26,7 @@ mod detail;
 mod filament;
 mod localization;
 mod metrics;
+mod morph;
 mod relations;
 mod spine;
 mod spot;
@@ -403,6 +404,7 @@ fn object<'a>(
             children.push(crate::track_panel::entry(ctx, state, id));
         }
         children.extend(measure(ctx, state, id, time));
+        children.extend(morph::controls(ctx, state, id, time));
         children.extend(filament::branches(ctx, state, id, time));
         if detected > 0 && state.access.author() {
             children.push(

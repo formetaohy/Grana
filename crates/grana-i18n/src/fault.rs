@@ -801,6 +801,9 @@ pub enum Fault {
     DatasetBeforePaint,
     ExportAlreadyRunning,
     LocalizationSpotExport,
+    LocalizationExtension {
+        path: String,
+    },
     LabelExportRunning,
     LabelDetection,
     LabelNoZarr,
@@ -2817,6 +2820,12 @@ impl Fault {
             Self::LocalizationSpotExport => match english {
                 true => "only a spot object set exports localizations".to_string(),
                 false => "只有点对象集才能导出定位点".to_string(),
+            },
+            Self::LocalizationExtension { path } => match english {
+                true => format!(
+                    "a Picasso localization table path ends with .hdf5 or .h5, not {path}"
+                ),
+                false => format!("Picasso 定位表路径须以 .hdf5 或 .h5 结尾，不能是 {path}"),
             },
             Self::LabelDetection => match english {
                 true => "the object set is being detected before it is labelled".to_string(),

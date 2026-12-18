@@ -351,6 +351,13 @@ impl Placement {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FrameNeed {
+    size: [u32; 2],
+    demand: budget::Demand,
+    slice: bool,
+}
+
 pub struct Renderer {
     layouts: Layouts,
     present: Present,
@@ -391,6 +398,7 @@ pub struct Renderer {
     temporal: temporal::Resolve,
     current: SlotId,
     declared: HashSet<SlotId>,
+    needs: HashMap<SlotId, FrameNeed>,
     sections: Sections,
     sliced: HashMap<SlotId, bool>,
     overlay: Overlays,
@@ -446,7 +454,7 @@ impl Renderer {
         let sections = Sections::new(device, &layouts, pipelines);
         let temporal = temporal::Resolve::new(device, &layouts, pipelines);
         let present = Present::new(device, format, pipelines);
-        let volume = VolumePass::new(device, queue, &layouts, pipelines);
+        let volume = VolumePass::new(device, &layouts, pipelines);
         let surface = crate::surface::Pipeline::new(device, &layouts, pipelines);
         let overlay = Overlays::new(device, pipelines);
         let renderer = Self {
@@ -488,6 +496,7 @@ impl Renderer {
             temporal,
             current: SlotId::PRIMARY,
             declared: HashSet::from([SlotId::PRIMARY]),
+            needs: HashMap::new(),
             sections,
             sliced: HashMap::new(),
             overlay,
@@ -526,6 +535,7 @@ impl Renderer {
     pub fn drop_slot(&mut self, slot: SlotId) {
         assert!(slot != SlotId::PRIMARY, "the primary slot never drops");
         self.declared.remove(&slot);
+        self.needs.remove(&slot);
         if let Some(target) = self.targets.take_out(slot) {
             drop(target);
         }
@@ -700,6 +710,7 @@ impl Renderer {
         self.mesh_budget = 0;
         self.surface_plan = 0;
         self.layers = crate::fragment::LAYER_MIN;
+        self.needs.clear();
         self.exporting = false;
         self.export_level = None;
         self.pin = None;
@@ -933,18 +944,18 @@ impl Renderer {
         }
     }
 
-    fn fit(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        size: [u32; 2],
-        demand: budget::Demand,
-        slice: bool,
-        surface: u64,
-    ) -> Result<(), String> {
+    fn fit(&mut self, device: &Device, queue: &Queue, surface: u64) -> Result<(), String> {
         if self.exporting {
             return Ok(());
         }
+        let needs = self
+            .declared
+            .iter()
+            .filter_map(|slot| self.needs.get(slot).copied())
+            .collect::<Vec<_>>();
+        let demand = needs
+            .iter()
+            .fold(budget::Demand::none(), |held, need| held.union(need.demand));
         let Some(pyramid) = self.resources.as_ref().map(|held| held.pyramid.clone()) else {
             self.demand = demand;
             return Ok(());
@@ -956,9 +967,7 @@ impl Renderer {
         }
         let labels = self.labels_capacity(&pyramid);
         let least = reserve::least(&pyramid, reserve::slot_bytes(&pyramid), labels);
-        let slots = self.declared.len().max(1) as u64;
-        let (frames, layers, residency) =
-            split_budget(total, size, demand, slice, slots, surface, least)?;
+        let (frames, layers, residency) = split_budget(total, &needs, surface, least)?;
         let splats = budget::splat_reservation(total, demand);
         let install = residency != self.residency_target
             || enabled
@@ -1069,8 +1078,12 @@ impl Renderer {
         let wanted = mask.capacity(pyramid);
         let labels = self.labels_capacity(pyramid);
         let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);
-        let (frames, layers, residency) =
-            split_budget(budget, frame.size, frame.demand, false, 1, 0, least)?;
+        let need = FrameNeed {
+            size: frame.size,
+            demand: frame.demand,
+            slice: false,
+        };
+        let (frames, layers, residency) = split_budget(budget, &[need], 0, least)?;
         let plan = reserve::Plan::display(
             pyramid,
             residency,
@@ -1087,6 +1100,10 @@ impl Renderer {
         } else {
             budget
         };
+        self.declared.clear();
+        self.declared.insert(SlotId::PRIMARY);
+        self.needs.clear();
+        self.needs.insert(SlotId::PRIMARY, need);
         self.demand = frame.demand;
         self.frames = frames;
         self.layers = layers;
@@ -1178,9 +1195,17 @@ impl Renderer {
             true => crate::mesh::surface_bytes(frame.scene.layers),
             false => 0,
         };
+        self.needs.insert(
+            self.current,
+            FrameNeed {
+                size,
+                demand: shot.demand(),
+                slice: shot.slice,
+            },
+        );
         match self.exporting {
             true => self.replan_surface(device, queue, surface)?,
-            false => self.fit(device, queue, size, shot.demand(), shot.slice, surface)?,
+            false => self.fit(device, queue, surface)?,
         }
         let (mut target, _) = self.targets.take(
             self.current,
@@ -1762,21 +1787,39 @@ fn export_budget(
 
 fn split_budget(
     total: u64,
-    size: [u32; 2],
-    demand: budget::Demand,
-    slice: bool,
-    slots: u64,
+    needs: &[FrameNeed],
     surface: u64,
     least: u64,
 ) -> Result<(u64, u64, u64), String> {
-    let base = budget::images(size, demand, slice);
-    let translucent = demand.transparent && !slice;
-    let min_fragment = if translucent {
-        crate::fragment::layered(size, crate::fragment::LAYER_MIN)
-    } else {
-        0
+    assert!(
+        !needs.is_empty(),
+        "a frame budget covers at least one declared slot"
+    );
+    let size = needs
+        .iter()
+        .map(|need| need.size)
+        .fold([0, 0], |held, size| {
+            [held[0].max(size[0]), held[1].max(size[1])]
+        });
+    let demand = needs
+        .iter()
+        .fold(budget::Demand::none(), |held, need| held.union(need.demand));
+    let base = needs
+        .iter()
+        .map(|need| budget::images(need.size, need.demand, need.slice))
+        .sum::<u64>();
+    let translucent = needs
+        .iter()
+        .filter(|need| need.demand.transparent && !need.slice)
+        .collect::<Vec<_>>();
+    let fragments_at = |layers: u64| {
+        translucent
+            .iter()
+            .map(|need| crate::fragment::layered(need.size, layers))
+            .sum::<u64>()
     };
-    let min_frames = base.saturating_add(min_fragment).saturating_mul(slots);
+    let min_fragment = fragments_at(crate::fragment::LAYER_MIN);
+    let min_frames = base.saturating_add(min_fragment);
     let splats = budget::splat_reservation(total, demand);
     if min_frames.saturating_add(splats).saturating_add(surface) >= total {
         return Err(format!(
@@ -1789,22 +1832,20 @@ fn split_budget(
             total as f64 / (1u64 << 20) as f64
         ));
     }
-    let layers = if translucent {
-        let leftover = total
-            .saturating_sub(min_frames)
+    let layers = if translucent.is_empty() {
+        crate::fragment::LAYER_MIN
+    } else {
+        let allowance = total
+            .saturating_sub(base)
             .saturating_sub(splats)
             .saturating_sub(surface)
             .saturating_sub(least);
-        crate::fragment::affordable(size, min_fragment.saturating_add(leftover))
-    } else {
-        crate::fragment::LAYER_MIN
+        (crate::fragment::LAYER_MIN..=crate::fragment::LAYER_LIMIT)
+            .rev()
+            .find(|&layers| fragments_at(layers) <= allowance)
+            .unwrap_or(crate::fragment::LAYER_MIN)
     };
-    let fragments = if translucent {
-        crate::fragment::layered(size, layers)
-    } else {
-        0
-    };
-    let frames = base.saturating_add(fragments).saturating_mul(slots);
+    let frames = base.saturating_add(fragments_at(layers));
     if frames.saturating_add(splats).saturating_add(surface) >= total {
         return Err(format!(
             "a {} × {} view needs {:.1} MiB of frame targets, {:.1} MiB of splats and {:.1} MiB of surfaces, above the {:.1} MiB render budget; shorten the window or close running analyses",

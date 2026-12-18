@@ -17,11 +17,12 @@ use grana_measure::{
 };
 use grana_object::{
     CellSet, FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
-    IntensityTable, Link, LinkConfidence, MaskEdit, MaskMode, MaskTool, ObjectId, ObjectIds,
-    Occupancy, RelationFrame, RelationPair, RelationReading, SampleStatistics, Skeleton,
-    SolvedConfidence, SpineEdit, SpineEditKind, SpineKind, SpineSet, SpineStatistics, SpotEdit,
-    SpotEditKind, SurfaceMeasure, SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry,
-    Track, TrackId, TrackIds, TrackLink, TrackNode, TrackSet, Truncation,
+    IntensityTable, Link, LinkConfidence, MaskEdit, MaskMode, MaskTool, MorphAxis,
+    MorphProfile as ObjectMorph, MorphSample, ObjectId, ObjectIds, Occupancy, RelationFrame,
+    RelationPair, RelationReading, SampleStatistics, Skeleton, SolvedConfidence, SpineEdit,
+    SpineEditKind, SpineKind, SpineSet, SpineStatistics, SpotEdit, SpotEditKind, SurfaceMeasure,
+    SurfaceSet, SurfaceStatistics, SurfaceTopology, TopologyGeometry, Track, TrackId, TrackIds,
+    TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
 use grana_profile::{Line, Profile, Sample, SampleContext};
@@ -29,11 +30,12 @@ use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
     DerivedSpec, DistanceSpec, Drift, Drifts, ExternalColumn, FilterRange, ItemState, LabelExport,
-    LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor,
-    ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Presentation,
-    Provenance, RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState,
-    SceneStateParts, Seeds, SelectionState, SetOperator, SetState, SetStateParts, SmoothSpec,
-    SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
+    LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState, MorphProfile,
+    ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey,
+    Operation, Presentation, Provenance, RatioSpec, Recipe, Registration, RelationState,
+    RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState, SetOperator, SetState,
+    SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit,
+    TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -616,6 +618,7 @@ impl Decode for SceneState {
         let drifts = Drifts::decode(reader)?;
         let registration = Registration::decode(reader)?;
         let annotations = AnnotationState::decode(reader)?;
+        let profiles = Vec::<MorphProfile>::decode(reader)?;
         let calibration = CalibrationOrigin::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
         let state = Self::new(SceneStateParts {
             channels,
@@ -631,6 +634,7 @@ impl Decode for SceneState {
             mask_filter,
             mask_radius,
             annotations,
+            profiles,
             time,
             selections,
             sets,
@@ -666,6 +670,83 @@ fn decode_index(reader: &mut Reader<'_>) -> Result<Option<usize>, &'static str> 
         0 => Ok(None),
         1 => Ok(Some(reader.count(0)?)),
         _ => Err(FAULT_TAG),
+    }
+}
+
+impl Decode for MorphProfile {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let set = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+        let object = ObjectId::from_raw(reader.u32()?).ok_or(FAULT_VALUE)?;
+        let frame = reader.u32()?;
+        let axis = match reader.u8()? {
+            0 => MorphAxis::Principal,
+            1 => MorphAxis::X,
+            2 => MorphAxis::Y,
+            3 => MorphAxis::Z,
+            4 => {
+                let direction = [
+                    finite(reader.f32()?)?,
+                    finite(reader.f32()?)?,
+                    finite(reader.f32()?)?,
+                ];
+                if direction.iter().map(|value| value * value).sum::<f32>() <= 1.0e-12 {
+                    return Err(FAULT_VALUE);
+                }
+                MorphAxis::Custom(direction)
+            }
+            _ => return Err(FAULT_TAG),
+        };
+        let direction = [
+            finite(reader.f32()?)?,
+            finite(reader.f32()?)?,
+            finite(reader.f32()?)?,
+        ];
+        let squared = direction.iter().map(|value| value * value).sum::<f32>();
+        if (squared - 1.0).abs() > 1.0e-4 {
+            return Err(FAULT_VALUE);
+        }
+        let start = [
+            finite(reader.f32()?)?,
+            finite(reader.f32()?)?,
+            finite(reader.f32()?)?,
+        ];
+        let length = positive(reader.f32()?)?;
+        let count = reader.count(16)?;
+        if count == 0 {
+            return Err(FAULT_VALUE);
+        }
+        let mut samples = Vec::with_capacity(reserve(count));
+        let mut previous = 0.0f32;
+        for _ in 0..count {
+            let offset = non_negative(reader.f32()?)?;
+            if offset < previous || offset > length + 1.0e-4 * length.max(1.0) {
+                return Err(FAULT_VALUE);
+            }
+            previous = offset;
+            let width = non_negative(reader.f32()?)?;
+            let area = non_negative(reader.f32()?)?;
+            let perimeter = non_negative(reader.f32()?)?;
+            samples.push(MorphSample::new(offset, width, area, perimeter));
+        }
+        let station = reader.count(0)?;
+        if station >= samples.len() {
+            return Err(FAULT_VALUE);
+        }
+        let groups = reader.count(4)?;
+        let mut contours = Vec::with_capacity(reserve(groups));
+        for _ in 0..groups {
+            let points = reader.count(8)?;
+            if !(3..=1024).contains(&points) {
+                return Err(FAULT_VALUE);
+            }
+            let mut contour = Vec::with_capacity(reserve(points));
+            for _ in 0..points {
+                contour.push([finite(reader.f32()?)?, finite(reader.f32()?)?]);
+            }
+            contours.push(contour);
+        }
+        let shape = ObjectMorph::new(axis, direction, start, length, samples, station, contours);
+        Ok(Self::new(set, object, frame, shape))
     }
 }
 
@@ -1545,9 +1626,6 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 }
                 .map_err(|_| FAULT_VALUE)?;
                 edits.push(edit);
-            }
-            if edits.is_empty() {
-                return Err(FAULT_VALUE);
             }
             Ok(Provenance::Spines { source, edits })
         }

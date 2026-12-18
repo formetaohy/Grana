@@ -47,6 +47,7 @@ impl SceneState {
     pub fn check(&self) -> Result<(), SceneFault> {
         self.check_channels()?;
         self.check_annotations()?;
+        self.check_profiles()?;
         self.check_sets()?;
         self.check_coloc()?;
         self.check_mask_filter()?;
@@ -133,6 +134,15 @@ impl SceneState {
         }) {
             return Err(fault(
                 "an annotation names a frame the dataset does not hold",
+            ));
+        }
+        if self
+            .profiles()
+            .iter()
+            .any(|profile| profile.frame() >= shape.frame_count)
+        {
+            return Err(fault(
+                "a morphology profile names a frame the dataset does not hold",
             ));
         }
         if self.derived().iter().any(|spec| {
@@ -252,6 +262,32 @@ impl SceneState {
             return Err(fault(
                 "the scene state selects an annotation it does not hold",
             ));
+        }
+        Ok(())
+    }
+
+    fn check_profiles(&self) -> Result<(), SceneFault> {
+        for profile in self.profiles() {
+            let Some(set) = self
+                .sets()
+                .iter()
+                .find(|set| set.id() == profile.set().raw())
+            else {
+                return Err(fault(
+                    "a morphology profile names an object set the scene does not hold",
+                ));
+            };
+            let frame = profile.frame() as usize;
+            let Some(Some(held)) = set.frames().get(frame) else {
+                return Err(fault(
+                    "a morphology profile names a frame the object set does not hold",
+                ));
+            };
+            if held.index_of(profile.object()).is_none() {
+                return Err(fault(
+                    "a morphology profile names an object the frame does not hold",
+                ));
+            }
         }
         Ok(())
     }

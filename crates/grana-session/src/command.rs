@@ -13,8 +13,8 @@ use grana_object::{
 use grana_optics::Psf;
 
 use grana_scene::{
-    AnnotationId, BooleanOperator, MaskFilter, ObjectColor, ObjectKind, ObjectParams, ObjectSetId,
-    Retention, SegmentParams, Selection, Term, TrackColor,
+    AnnotationId, BooleanOperator, MaskFilter, MorphAxis, MorphProfileId, ObjectColor, ObjectKind,
+    ObjectParams, ObjectSetId, Retention, SegmentParams, Selection, Term, TrackColor,
 };
 use grana_volume::{Clip, Intensity, Projection, Region, Spacing, TransferFunction};
 
@@ -408,6 +408,23 @@ pub enum Command {
     },
     RemoveAnnotation(AnnotationId),
     ClearAnnotations,
+    CreateMorphProfile {
+        set: ObjectSetId,
+        frame: u32,
+        object: ObjectId,
+        axis: MorphAxis,
+    },
+    SetMorphAxis {
+        id: MorphProfileId,
+        axis: MorphAxis,
+    },
+    SetMorphStation {
+        id: MorphProfileId,
+        station: usize,
+    },
+    RemoveMorphProfile {
+        id: MorphProfileId,
+    },
     SetTrackParams {
         set: ObjectSetId,
         params: TrackParams,
@@ -706,6 +723,7 @@ pub enum Action {
     ObjectColoring,
     Mask,
     Annotation,
+    Morphology,
     TrackVisible,
     TrackThickness,
     TrackColoring,
@@ -773,6 +791,7 @@ impl Action {
                 | Self::Exposure
                 | Self::Shading
                 | Self::Annotation
+                | Self::Morphology
                 | Self::MeasureFilter
                 | Self::ColocThresholds
                 | Self::ColocSettings
@@ -997,6 +1016,18 @@ impl Command {
             Self::SamplePoint { .. } => Nature::View(None),
             Self::RemoveAnnotation(_) => Nature::Edit(Edit::new(Action::Annotation)),
             Self::ClearAnnotations => Nature::Edit(Edit::new(Action::Annotation)),
+            Self::CreateMorphProfile { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::Morphology, set.raw()))
+            }
+            Self::SetMorphAxis { id, .. } => {
+                Nature::Edit(Edit::targeted(Action::Morphology, id.raw()))
+            }
+            Self::SetMorphStation { id, .. } => {
+                Nature::Edit(Edit::targeted(Action::Morphology, id.raw()))
+            }
+            Self::RemoveMorphProfile { id } => {
+                Nature::Edit(Edit::targeted(Action::Morphology, id.raw()))
+            }
             Self::SetTrackParams { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::TrackParameters, set.raw()))
             }

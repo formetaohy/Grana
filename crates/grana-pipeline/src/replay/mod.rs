@@ -432,7 +432,10 @@ impl Replay {
                     self.advance();
                     continue;
                 }
-                Step::Present => return Ok(Next::Present),
+                Step::Present => {
+                    scene.refresh_morph_profiles().map_err(ReplayError::Fault)?;
+                    return Ok(Next::Present);
+                }
             }
         }
     }

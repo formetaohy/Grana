@@ -820,6 +820,79 @@ impl ObjectFrame {
         }
     }
 
+    pub fn morph_profile(
+        &self,
+        object: usize,
+        axis: grana_object::MorphAxis,
+        station: Option<usize>,
+    ) -> Result<Option<grana_object::MorphProfile>, grana_i18n::Fault> {
+        let fault = |error: grana_geometry::Error| grana_i18n::Fault::external(error.to_string());
+        let mesh = |mesh: Result<Arc<PackedMesh>, grana_geometry::Error>| mesh.map_err(fault);
+        Ok(match self {
+            Self::Spots(set) => set
+                .spots()
+                .get(object)
+                .map(|spot| grana_object::spot_profile(spot, axis, station)),
+            Self::Surfaces(set) if object >= set.object_count() => None,
+            Self::Surfaces(set) => {
+                let geometry = mesh(set.geometry())?;
+                grana_object::mesh_profile(&geometry, object, axis, station)
+            }
+            Self::Cells(set) if object >= set.object_count() => None,
+            Self::Cells(set) => {
+                let geometry = mesh(set.bodies().geometry())?;
+                grana_object::mesh_profile(&geometry, object, axis, station)
+            }
+            Self::Filaments(set) if object >= set.object_count() => None,
+            Self::Filaments(set) => {
+                let geometry = mesh(set.geometry())?;
+                grana_object::mesh_profile(&geometry, object, axis, station)
+            }
+            Self::Spines(set) if object >= set.object_count() => None,
+            Self::Spines(set) => {
+                let geometry = mesh(set.geometry())?;
+                grana_object::mesh_profile(&geometry, object, axis, station)
+            }
+        })
+    }
+
+    pub fn morph_section(
+        &self,
+        object: usize,
+        direction: [f32; 3],
+        start: [f32; 3],
+        offset: f32,
+    ) -> Result<Option<Vec<Vec<[f32; 2]>>>, grana_i18n::Fault> {
+        let fault = |error: grana_geometry::Error| grana_i18n::Fault::external(error.to_string());
+        let mesh = |mesh: Result<Arc<PackedMesh>, grana_geometry::Error>| mesh.map_err(fault);
+        Ok(match self {
+            Self::Spots(set) => set
+                .spots()
+                .get(object)
+                .map(|spot| grana_object::spot_section(spot, direction, start, offset)),
+            Self::Surfaces(set) if object >= set.object_count() => None,
+            Self::Surfaces(set) => {
+                let geometry = mesh(set.geometry())?;
+                grana_object::mesh_section(&geometry, object, direction, start, offset)
+            }
+            Self::Cells(set) if object >= set.object_count() => None,
+            Self::Cells(set) => {
+                let geometry = mesh(set.bodies().geometry())?;
+                grana_object::mesh_section(&geometry, object, direction, start, offset)
+            }
+            Self::Filaments(set) if object >= set.object_count() => None,
+            Self::Filaments(set) => {
+                let geometry = mesh(set.geometry())?;
+                grana_object::mesh_section(&geometry, object, direction, start, offset)
+            }
+            Self::Spines(set) if object >= set.object_count() => None,
+            Self::Spines(set) => {
+                let geometry = mesh(set.geometry())?;
+                grana_object::mesh_section(&geometry, object, direction, start, offset)
+            }
+        })
+    }
+
     pub fn without(&self, object: usize) -> Result<Option<Self>, grana_geometry::Error> {
         if object >= self.object_count() {
             return Ok(None);

@@ -60,13 +60,6 @@ pub(crate) fn layered(size: [u32; 2], layers: u64) -> u64 {
     capacity * layers * SLOT_BYTES + pixels * RESIDUAL_BYTES
 }
 
-pub(crate) fn affordable(size: [u32; 2], allowance: u64) -> u64 {
-    (LAYER_MIN..=LAYER_LIMIT)
-        .rev()
-        .find(|layers| layered(size, *layers) <= allowance)
-        .unwrap_or(LAYER_MIN)
-}
-
 pub(crate) fn fit(
     size: [u32; 2],
     allowance: u64,

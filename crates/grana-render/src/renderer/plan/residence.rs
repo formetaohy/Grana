@@ -189,7 +189,6 @@ pub(crate) struct Poll<'a> {
 struct PollKey {
     time: u32,
     window: Window,
-    sharing: usize,
     prefetch: bool,
     generation: u64,
     atlas: u64,
@@ -1099,7 +1098,6 @@ impl Residence {
         self.prefetched
             .retain(|request| poll.held.contains(request));
         let (entries, reset) = poll.atlas.take_journal();
-        let sharing = slots.len().max(1);
         let mut union = Requests::default();
         self.seen_volume.clear();
         self.seen_prefetch.clear();
@@ -1121,7 +1119,7 @@ impl Residence {
             for resident in &self.resident_slots {
                 poll.atlas.pin_slot(*resident);
             }
-            if let Some(requests) = self.replay_poll(poll, time, window, sharing) {
+            if let Some(requests) = self.replay_poll(poll, time, window) {
                 for &request in &requests.volume {
                     if self.seen_volume.insert(request) {
                         union.volume.push(request);
@@ -1178,7 +1176,7 @@ impl Residence {
         for &slot in &self.resident_slots {
             poll.atlas.pin_slot(slot);
         }
-        self.replay_poll(poll, time, window, 1)
+        self.replay_poll(poll, time, window)
     }
 
     fn replay_poll(
@@ -1186,12 +1184,10 @@ impl Residence {
         poll: &mut Poll<'_>,
         time: u32,
         window: Window,
-        sharing: usize,
     ) -> Option<Arc<Requests>> {
         let key = PollKey {
             time,
             window,
-            sharing,
             prefetch: poll.delivery.prefetches(),
             generation: self.generation,
             atlas: poll.atlas.epoch(),
@@ -1220,26 +1216,20 @@ impl Residence {
             }
             return finished;
         }
-        let replayed = self.poll_walk(poll, time, window, sharing);
+        let replayed = self.poll_walk(poll, time, window);
         let finished = replayed.finished();
         self.replayed = Some((key, replayed));
         finished
     }
 
-    fn poll_walk(
-        &mut self,
-        poll: &mut Poll<'_>,
-        time: u32,
-        window: Window,
-        sharing: usize,
-    ) -> Replayed {
+    fn poll_walk(&mut self, poll: &mut Poll<'_>, time: u32, window: Window) -> Replayed {
         self.plans = self.plans.wrapping_add(1);
         let atlas = &mut *poll.atlas;
         let pyramid = poll.pyramid;
         let delivery = poll.delivery;
         let pending = poll.pending;
         let held = poll.held;
-        let capacity = (window.capacity / sharing.max(1)).max(1);
+        let capacity = window.capacity;
         let mut requests = Requests::default();
         let mut inserted: Vec<BrickRequest> = Vec::new();
         let mut absent = 0usize;

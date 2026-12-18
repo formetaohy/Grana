@@ -1,47 +1,22 @@
 use super::super::*;
 use super::Features;
-use crate::profile::Marks;
-use crate::table::SceneTable;
-use crate::volume::MarchFrame;
 
 const AMBIENT_REACH: f32 = 40.0;
 const AMBIENT_STRENGTH: f32 = 0.9;
 
-pub(super) struct Stage<'a> {
-    pub(super) device: &'a Device,
-    pub(super) transfer: &'a mut grana_gpu::Transfer,
-    pub(super) layouts: &'a Layouts,
+pub(super) struct Prelude<'a> {
     pub(super) encoder: &'a mut CommandEncoder,
     pub(super) target: &'a mut FrameTarget,
-    pub(super) table: &'a SceneTable,
-    pub(super) level: &'a BindGroup,
-    pub(super) atlas: &'a BindGroup,
-    pub(super) occupancy: &'a BindGroup,
-    pub(super) volume_pass: &'a VolumePass,
-    pub(super) surface: &'a crate::surface::Pipeline,
     pub(super) meshes: Option<&'a MeshPasses>,
-    pub(super) data: &'a FrameData,
     pub(super) features: Features,
-    pub(super) sample: u32,
 }
 
-pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
-    let Stage {
-        device,
-        transfer,
-        layouts,
+pub(super) fn prelude(stage: Prelude<'_>) {
+    let Prelude {
         encoder,
         target,
-        table,
-        level,
-        atlas,
-        occupancy,
-        volume_pass,
-        surface,
         meshes,
-        data,
         features,
-        sample,
     } = stage;
     let region = features.region;
     let surfacing = features.surfaces && !features.slice && target.normal.is_some();
@@ -56,34 +31,34 @@ pub(super) fn encode(stage: Stage<'_>, marks: &mut Marks<'_>) {
             );
         }
     }
-    marks.at(encoder);
-    if features.march
-        && features.volume
-        && !features.slice
-        && let Some(volume) = target.volume.as_ref()
-    {
-        let written = {
-            let bands = marks.bands();
-            volume_pass.march(
-                device,
-                encoder,
-                MarchFrame {
-                    channels: data.march[2] as u32,
-                    scene: table.group(),
-                    level,
-                    atlas,
-                    object: target.scene.depth_group(),
-                    occupancy,
-                    output: volume.output(),
-                    region,
-                },
-                bands.as_ref(),
-            );
-            bands.as_ref().map_or(0, |timer| timer.marks())
-        };
-        marks.note_bands(written);
-    }
-    marks.at(encoder);
+}
+
+pub(super) struct Post<'a> {
+    pub(super) device: &'a Device,
+    pub(super) transfer: &'a mut grana_gpu::Transfer,
+    pub(super) layouts: &'a Layouts,
+    pub(super) encoder: &'a mut CommandEncoder,
+    pub(super) target: &'a mut FrameTarget,
+    pub(super) surface: &'a crate::surface::Pipeline,
+    pub(super) data: &'a FrameData,
+    pub(super) features: Features,
+    pub(super) sample: u32,
+}
+
+pub(super) fn post(stage: Post<'_>) {
+    let Post {
+        device,
+        transfer,
+        layouts,
+        encoder,
+        target,
+        surface,
+        data,
+        features,
+        sample,
+    } = stage;
+    let region = features.region;
+    let surfacing = features.surfaces && !features.slice && target.normal.is_some();
     if surfacing && target.ao.is_some() && target.surface.is_some() {
         let resolution = target.size;
         let objects = target.objects(device, layouts);

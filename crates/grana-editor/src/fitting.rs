@@ -202,6 +202,49 @@ pub(crate) fn focus_observation(
         Flight::new(camera.state(), target).map(|flight| (pane, flight, std::time::Instant::now()));
 }
 
+pub(crate) fn focus_object(
+    scene: &Scene,
+    set: ObjectSetId,
+    time: u32,
+    object: grana_object::ObjectId,
+    pane: usize,
+    camera: &mut Camera,
+    workspace: &mut Workspace,
+) {
+    let Some(holder) = scene.objects.get(set) else {
+        workspace.flight = None;
+        return;
+    };
+    let Some(frame) = holder.frame_shared(time).ok().flatten() else {
+        workspace.flight = None;
+        return;
+    };
+    let Some(index) = frame.index_of(object) else {
+        workspace.flight = None;
+        return;
+    };
+    let Some(anchor) = frame.anchors().get(index).copied() else {
+        workspace.flight = None;
+        return;
+    };
+    let radius = (Vec3::from(anchor.bounds().max()).distance(Vec3::from(anchor.bounds().min()))
+        * 0.5)
+        .max(2.0 * scene.dataset.voxel_size().max_element());
+    let mut target = camera.state();
+    target.distance = (radius * OBJECT_FILL / (target.fov_y * 0.5).tan()).max(1.0e-4);
+    target.focus = target.distance;
+    let pivot = anchor.position();
+    target.pivot = match camera.slice() {
+        Some(slice) => {
+            let centre = Vec3::from(pivot);
+            (centre - slice.normal() * slice.normal().dot(centre - camera.pivot())).to_array()
+        }
+        None => pivot,
+    };
+    workspace.flight =
+        Flight::new(camera.state(), target).map(|flight| (pane, flight, std::time::Instant::now()));
+}
+
 pub(crate) fn observation_position(
     scene: &Scene,
     set: ObjectSetId,

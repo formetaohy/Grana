@@ -21,14 +21,14 @@ pub use spec::{
     ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DistanceSpec, DriftSpec,
     EditSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec, FormulaSpec, GroupSpec,
     HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec,
-    MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec, NamedViewSpec,
-    NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,
-    PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec,
-    ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
-    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
-    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
-    WindowSpec,
+    MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MetricSpec, MoleculesSpec, MorphAxisSpec,
+    MorphProfileSpec, MorphSampleSpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec,
+    PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec,
+    PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec,
+    RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure,
+    RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec,
+    SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec,
+    TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -58,6 +58,8 @@ pub struct Protocol {
     mask_filter: Option<MaskFilterSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     annotations: Vec<AnnotationSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profiles: Vec<MorphProfileSpec>,
     sets: Vec<SetSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     relations: Vec<RelationSpec>,
@@ -195,6 +197,10 @@ impl Protocol {
 
     pub fn annotations(&self) -> &[AnnotationSpec] {
         &self.annotations
+    }
+
+    pub fn profiles(&self) -> &[MorphProfileSpec] {
+        &self.profiles
     }
 
     pub fn sets(&self) -> &[SetSpec] {

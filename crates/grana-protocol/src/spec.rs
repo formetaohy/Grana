@@ -650,6 +650,183 @@ pub enum AnnotationSpec {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MorphAxisSpec {
+    Principal,
+    X,
+    Y,
+    Z,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MorphSampleSpec {
+    pub(crate) offset: f32,
+    pub(crate) width: f32,
+    pub(crate) area: f32,
+    pub(crate) perimeter: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MorphProfileSpec {
+    pub(crate) set: String,
+    pub(crate) object: u32,
+    pub(crate) frame: u32,
+    pub(crate) axis: MorphAxisSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) custom: Option<[f32; 3]>,
+    pub(crate) direction: [f32; 3],
+    pub(crate) start: [f32; 3],
+    pub(crate) length: f32,
+    pub(crate) samples: Vec<MorphSampleSpec>,
+    pub(crate) station: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) contours: Vec<Vec<[f32; 2]>>,
+}
+
+impl MorphProfileSpec {
+    pub fn of(profile: &grana_scene::MorphProfile, set: &str) -> Self {
+        let axis = match profile.axis() {
+            grana_object::MorphAxis::Principal => MorphAxisSpec::Principal,
+            grana_object::MorphAxis::X => MorphAxisSpec::X,
+            grana_object::MorphAxis::Y => MorphAxisSpec::Y,
+            grana_object::MorphAxis::Z => MorphAxisSpec::Z,
+            grana_object::MorphAxis::Custom(_) => MorphAxisSpec::Custom,
+        };
+        let custom = match profile.axis() {
+            grana_object::MorphAxis::Custom(direction) => Some(direction),
+            _ => None,
+        };
+        Self {
+            set: set.to_string(),
+            object: profile.object().raw(),
+            frame: profile.frame(),
+            axis,
+            custom,
+            direction: profile.direction(),
+            start: profile.start(),
+            length: profile.length(),
+            samples: profile
+                .samples()
+                .iter()
+                .map(|sample| MorphSampleSpec {
+                    offset: sample.offset(),
+                    width: sample.width(),
+                    area: sample.area(),
+                    perimeter: sample.perimeter(),
+                })
+                .collect(),
+            station: profile.station() as u32,
+            contours: profile.contours().to_vec(),
+        }
+    }
+
+    pub fn axis(&self) -> grana_object::MorphAxis {
+        match (self.axis, self.custom) {
+            (MorphAxisSpec::Principal, _) => grana_object::MorphAxis::Principal,
+            (MorphAxisSpec::X, _) => grana_object::MorphAxis::X,
+            (MorphAxisSpec::Y, _) => grana_object::MorphAxis::Y,
+            (MorphAxisSpec::Z, _) => grana_object::MorphAxis::Z,
+            (MorphAxisSpec::Custom, Some(direction)) => grana_object::MorphAxis::Custom(direction),
+            (MorphAxisSpec::Custom, None) => {
+                panic!("a checked custom profile direction names its vector")
+            }
+        }
+    }
+
+    pub fn shape(&self) -> grana_object::MorphProfile {
+        grana_object::MorphProfile::new(
+            self.axis(),
+            self.direction,
+            self.start,
+            self.length,
+            self.samples
+                .iter()
+                .map(|sample| {
+                    grana_object::MorphSample::new(
+                        sample.offset,
+                        sample.width,
+                        sample.area,
+                        sample.perimeter,
+                    )
+                })
+                .collect(),
+            self.station as usize,
+            self.contours.clone(),
+        )
+    }
+
+    pub(super) fn checked(&self) -> Result<(), ProtocolError> {
+        let invalid = |detail: String| Err(ProtocolError::Invalid(format!("the profile {detail}")));
+        if self.set.trim().is_empty() {
+            return invalid("names an object set".to_string());
+        }
+        if self.object == 0 {
+            return invalid("names a positive object".to_string());
+        }
+        match (self.axis, self.custom) {
+            (MorphAxisSpec::Custom, Some(direction)) => {
+                if direction.iter().any(|value| !value.is_finite())
+                    || direction.iter().map(|value| value * value).sum::<f32>() <= 1.0e-12
+                {
+                    return invalid("names a finite non zero custom direction".to_string());
+                }
+            }
+            (MorphAxisSpec::Custom, None) => {
+                return invalid("names its custom direction".to_string());
+            }
+            (_, Some(_)) => {
+                return invalid("names a custom direction only for a custom axis".to_string());
+            }
+            _ => {}
+        }
+        let squared = self
+            .direction
+            .iter()
+            .map(|value| value * value)
+            .sum::<f32>();
+        if self.direction.iter().any(|value| !value.is_finite()) || (squared - 1.0).abs() > 1.0e-4 {
+            return invalid("runs along a finite unit direction".to_string());
+        }
+        if self.start.iter().any(|value| !value.is_finite()) {
+            return invalid("starts at a finite point".to_string());
+        }
+        if !(self.length.is_finite() && self.length > 0.0) {
+            return invalid("spans a positive length".to_string());
+        }
+        if self.samples.is_empty() {
+            return invalid("carries at least one sample".to_string());
+        }
+        let mut previous = 0.0f32;
+        for sample in &self.samples {
+            if !(sample.offset.is_finite()
+                && sample.offset >= previous
+                && sample.offset <= self.length + 1.0e-4 * self.length.max(1.0))
+            {
+                return invalid("stands its samples in order inside the span".to_string());
+            }
+            previous = sample.offset;
+            for value in [sample.width, sample.area, sample.perimeter] {
+                if !(value.is_finite() && value >= 0.0) {
+                    return invalid("records finite non negative sample measures".to_string());
+                }
+            }
+        }
+        if self.station as usize >= self.samples.len() {
+            return invalid("selects one of its samples".to_string());
+        }
+        if self.contours.iter().any(|contour| {
+            contour.len() < 3 || contour.iter().flatten().any(|value| !value.is_finite())
+        }) {
+            return invalid("draws closed finite contours".to_string());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {

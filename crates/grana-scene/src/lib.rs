@@ -17,6 +17,7 @@ mod label_export;
 mod localization;
 mod mask;
 mod measure;
+mod morph;
 mod object;
 mod object_set;
 mod objects;
@@ -68,8 +69,8 @@ pub use frame::Frame;
 pub use grana_display::{ColorState, Coloring, Extent};
 pub use grana_measure::RelationField;
 pub use grana_object::{
-    FilamentEdit, FilamentEditKind, ObjectAnchor, SpineEdit, SpineEditKind, SpineKind, SpotEdit,
-    SpotEditKind, SurfaceEdit, SurfaceEditKind,
+    FilamentEdit, FilamentEditKind, MorphAxis, MorphSample, ObjectAnchor, SpineEdit, SpineEditKind,
+    SpineKind, SpotEdit, SpotEditKind, SurfaceEdit, SurfaceEditKind,
 };
 pub use grana_profile::SampleContext;
 pub use job::{Job, Progress};
@@ -78,6 +79,7 @@ pub use label_export::LabelExport;
 pub use localization::LocalizationSource;
 pub use mask::MaskFilter;
 pub use measure::{Installed, MaterializeRequest, Measure, MeasureState, PlotKey, PlotRequest};
+pub use morph::{MorphProfile, MorphProfileId, MorphProfiles};
 pub use object::{
     ObjectFrame, ObjectKind, ObjectParams, ParamAxis, ParamField, ParamScale, TrackStyle,
 };

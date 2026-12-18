@@ -16,6 +16,7 @@ use crate::drifts::Drifts;
 use crate::key::ObjectSetKey;
 use crate::label_export::LabelExport;
 use crate::mask::{MaskFilter, MaskGate, RelationGate};
+use crate::morph::MorphProfiles;
 use crate::object::{ObjectFrame, ObjectKind, ObjectParams};
 use crate::object_set::{ObjectSet, ObjectSetId, Readoption};
 use crate::objects::Objects;
@@ -116,6 +117,7 @@ pub struct Scene {
     pub mask_radius: f32,
     pub mask_filter: Option<MaskFilter>,
     pub annotations: Annotations,
+    pub profiles: MorphProfiles,
     drifts: Drifts,
     registration: Registration,
     pub objects: Objects,
@@ -152,6 +154,7 @@ impl Scene {
             mask_radius: 0.0,
             mask_filter: None,
             annotations: Annotations::new(),
+            profiles: MorphProfiles::new(),
             drifts: Drifts::new(),
             registration: Registration::default(),
             objects: Objects::new(),
@@ -1283,6 +1286,7 @@ impl Scene {
         self.prune_mask_filter();
         self.sync_coloc_mask();
         self.retain_masks(id);
+        self.prune_morph_profiles();
     }
 
     pub fn rename_object(&mut self, id: ObjectSetId, name: &str) -> bool {
@@ -1305,6 +1309,7 @@ impl Scene {
 
     fn derive_objects(&mut self) {
         self.objects = Objects::new();
+        self.profiles.clear();
         self.ensure_traced_objects();
         self.mask = None;
         self.mask_filter = None;
@@ -1359,6 +1364,7 @@ impl Scene {
             return Ok(false);
         }
         self.settle_install(id);
+        self.prune_morph_profiles();
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(true)
@@ -1394,7 +1400,11 @@ impl Scene {
     }
 
     pub fn refresh_boolean(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
-        self.objects.refresh_boolean(id)
+        let changed = self.objects.refresh_boolean(id)?;
+        if changed {
+            self.prune_morph_profiles();
+        }
+        Ok(changed)
     }
 
     pub fn transformed_object(
@@ -1425,6 +1435,7 @@ impl Scene {
     ) -> Result<bool, grana_i18n::Fault> {
         let applied = self.objects.apply_transform(set, moved)?;
         if applied {
+            self.prune_morph_profiles();
             self.sync_masks();
         }
         Ok(applied)
@@ -1480,7 +1491,11 @@ impl Scene {
     }
 
     pub fn replan_masked(&mut self, id: ObjectSetId, strokes: Vec<MaskEdit>) -> bool {
-        self.objects.replan_masked(id, strokes)
+        let changed = self.objects.replan_masked(id, strokes);
+        if changed {
+            self.prune_morph_profiles();
+        }
+        changed
     }
 
     pub fn refresh_filtered(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
@@ -1504,6 +1519,7 @@ impl Scene {
             if let Some(set) = self.objects.get_mut(id) {
                 set.set_params(params);
             }
+            self.prune_morph_profiles();
             return Ok(true);
         }
         let tracks = filtered.tracks().map(|layer| layer.set());
@@ -1542,6 +1558,7 @@ impl Scene {
             set.set_params(params);
         }
         self.apply_curation(id)?;
+        self.prune_morph_profiles();
         Ok(true)
     }
 
@@ -1566,6 +1583,7 @@ impl Scene {
         self.prune_mask_filter();
         self.sync_coloc_mask();
         self.sync_masks();
+        self.prune_morph_profiles();
         Ok(())
     }
 
@@ -1586,7 +1604,11 @@ impl Scene {
     }
 
     pub fn replan_object(&mut self, id: ObjectSetId, edits: Vec<SurfaceEdit>) -> bool {
-        self.objects.replan(id, edits)
+        let changed = self.objects.replan(id, edits);
+        if changed {
+            self.prune_morph_profiles();
+        }
+        changed
     }
 
     pub fn edited_filament_object(
@@ -1610,7 +1632,11 @@ impl Scene {
         id: ObjectSetId,
         edits: Vec<grana_object::FilamentEdit>,
     ) -> bool {
-        self.objects.replan_filament(id, edits)
+        let changed = self.objects.replan_filament(id, edits);
+        if changed {
+            self.prune_morph_profiles();
+        }
+        changed
     }
 
     pub fn spined_object(
@@ -1634,7 +1660,11 @@ impl Scene {
         id: ObjectSetId,
         edits: Vec<grana_object::SpineEdit>,
     ) -> bool {
-        self.objects.replan_spines(id, edits)
+        let changed = self.objects.replan_spines(id, edits);
+        if changed {
+            self.prune_morph_profiles();
+        }
+        changed
     }
 
     pub fn spot_edited_object(
@@ -1658,7 +1688,11 @@ impl Scene {
         id: ObjectSetId,
         edits: Vec<grana_object::SpotEdit>,
     ) -> bool {
-        self.objects.replan_spot_edited(id, edits)
+        let changed = self.objects.replan_spot_edited(id, edits);
+        if changed {
+            self.prune_morph_profiles();
+        }
+        changed
     }
 
     pub fn duplicate_object(
@@ -2141,6 +2175,7 @@ impl Scene {
 
         self.mask_filter = self.mask_filter.map(|filter| filter.scaled(stretch));
         self.objects.scaled(stretch, &self.dataset)?;
+        self.refresh_morph_profiles()?;
         self.sync_masks();
         Ok(())
     }
@@ -2206,6 +2241,7 @@ impl Scene {
 
     fn discard_results(&mut self) {
         self.annotations.clear();
+        self.profiles.clear();
         self.drifts = Drifts::new();
         self.registration = Registration::default();
         self.overlays.clear();
@@ -2225,6 +2261,9 @@ impl Scene {
         }
         if !self.annotations.is_empty() {
             work.push(format!("{} annotations", self.annotations.len()));
+        }
+        if !self.profiles.is_empty() {
+            work.push(format!("{} morphology profiles", self.profiles.len()));
         }
         if !self.drifts.is_empty() {
             work.push("a drift correction".to_string());
@@ -2808,6 +2847,7 @@ impl Scene {
         self.bump_selections();
         self.prune_mask_filter();
         self.sync_coloc_mask();
+        self.prune_morph_profiles();
     }
 
     pub fn install_tracks(

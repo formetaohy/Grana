@@ -25,6 +25,13 @@ impl Image {
         stop: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<Option<Fingerprint>, Error> {
         let pyramid = self.pyramid();
+        let threads =
+            std::thread::available_parallelism().map_or(2, |count| (count.get() / 8).clamp(1, 4));
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|index| format!("grana-fingerprint-{index}"))
+            .build()
+            .expect("the fingerprint pool starts");
         let mut hasher = Sha256::new();
         digest_pyramid(&mut hasher, pyramid);
         for level in 0..pyramid.stored() {
@@ -36,15 +43,29 @@ impl Image {
                     if stop() {
                         return Ok(None);
                     }
-                    let digests = tiles
-                        .par_iter()
-                        .map(|ranges| {
-                            if stop() {
-                                return Err(stopped());
-                            }
-                            tile_digest(self, level, frame, channel, ranges)
+                    let digests = if tiles.len() <= 1 {
+                        tiles
+                            .iter()
+                            .map(|ranges| {
+                                if stop() {
+                                    return Err(stopped());
+                                }
+                                tile_digest(self, level, frame, channel, ranges)
+                            })
+                            .collect::<Result<Vec<_>, Error>>()
+                    } else {
+                        pool.install(|| {
+                            tiles
+                                .par_iter()
+                                .map(|ranges| {
+                                    if stop() {
+                                        return Err(stopped());
+                                    }
+                                    tile_digest(self, level, frame, channel, ranges)
+                                })
+                                .collect::<Result<Vec<_>, Error>>()
                         })
-                        .collect::<Result<Vec<_>, Error>>();
+                    };
                     let digests = match digests {
                         Ok(digests) => digests,
                         Err(_) if stop() => return Ok(None),

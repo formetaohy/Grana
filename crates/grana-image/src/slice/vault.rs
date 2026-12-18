@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use grana_store::Pages;
 use grana_volume::{BrickGrid, Extent, Pyramid, VoxelData};
-use rayon::prelude::*;
 
 use crate::Error;
 use crate::read::Read;
@@ -114,7 +113,6 @@ impl Vault {
         }
         let planes = rows
             .clone()
-            .into_par_iter()
             .map(|z| self.plane(pyramid, key(namespace, time, level, channel, z)))
             .collect::<Result<Vec<_>, Error>>()?;
         place(
@@ -504,11 +502,12 @@ fn place(
         ($($variant:ident),*) => {
             match out {
                 $(
-                    VoxelData::$variant(target) => target
-                        .par_chunks_mut(dims[0] as usize * dims[1] as usize)
-                        .zip(planes)
-                        .enumerate()
-                        .for_each(|(offset, (slab, plane))| {
+                    VoxelData::$variant(target) => {
+                        for (offset, (slab, plane)) in target
+                            .chunks_mut(dims[0] as usize * dims[1] as usize)
+                            .zip(planes)
+                            .enumerate()
+                        {
                             let z = first + offset as u32;
                             let VoxelData::$variant(source) = plane.data() else {
                                 panic!("a plane carries the format of the volume it serves");
@@ -523,7 +522,8 @@ fn place(
                                 y: &y,
                                 z,
                             });
-                        }),
+                        }
+                    }
                 )*
             }
         };

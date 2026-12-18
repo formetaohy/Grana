@@ -19,6 +19,7 @@ use crate::key::ObjectSetKey;
 use crate::label_export::LabelExport;
 use crate::localization::LocalizationSource;
 use crate::mask::MaskFilter;
+use crate::morph::MorphProfile;
 use crate::object::{ObjectKind, ObjectParams, TrackStyle};
 use crate::object_set::{ObjectSetId, Visibility};
 use crate::provenance::Provenance;
@@ -48,6 +49,7 @@ pub struct SceneState {
     mask_filter: Option<MaskFilter>,
     mask_radius: f32,
     annotations: AnnotationState,
+    profiles: Vec<MorphProfile>,
     time: u32,
     selections: Vec<SelectionState>,
     sets: Vec<SetState>,
@@ -70,6 +72,7 @@ pub struct SceneStateParts {
     pub mask_filter: Option<MaskFilter>,
     pub mask_radius: f32,
     pub annotations: AnnotationState,
+    pub profiles: Vec<MorphProfile>,
     pub time: u32,
     pub selections: Vec<SelectionState>,
     pub sets: Vec<SetState>,
@@ -93,6 +96,7 @@ impl SceneState {
             mask_filter,
             mask_radius,
             annotations,
+            profiles,
             time,
             selections,
             sets,
@@ -113,6 +117,7 @@ impl SceneState {
             mask_filter,
             mask_radius,
             annotations,
+            profiles,
             time,
             selections,
             sets,
@@ -173,6 +178,10 @@ impl SceneState {
         &self.annotations
     }
 
+    pub fn profiles(&self) -> &[MorphProfile] {
+        &self.profiles
+    }
+
     pub fn time(&self) -> u32 {
         self.time
     }
@@ -208,6 +217,7 @@ impl SceneState {
             mask_filter: self.mask_filter,
             mask_radius: self.mask_radius,
             annotations: self.annotations,
+            profiles: self.profiles,
             time: self.time,
             selections: self.selections,
             sets: self.sets,
@@ -722,6 +732,7 @@ impl Scene {
             mask_filter: self.mask_filter_held(),
             mask_radius: self.mask_radius,
             annotations: self.annotations.state(),
+            profiles: self.profiles.state(),
             time: self.time(),
             selections: self
                 .selections()
@@ -850,6 +861,7 @@ impl Scene {
         self.mask_radius = state.mask_radius;
         self.calibration_origin = state.calibration;
         self.annotations.restore(state.annotations);
+        self.profiles.restore(state.profiles);
         let mask = self.mask.and_then(|set| self.objects.get(set)).map(|set| {
             MaskKey::new(
                 set.id(),
@@ -1054,6 +1066,7 @@ impl Scene {
         hash = mix(hash, self.mask.map_or(0, ObjectSetId::raw));
         hash = mix(hash, u64::from(self.mask_radius.to_bits()));
         hash = mix(hash, self.annotations.document());
+        hash = mix(hash, self.profiles.document());
         if let Some(filter) = self.mask_filter {
             hash = mix(hash, 1);
             hash = mix(hash, filter.target().raw());

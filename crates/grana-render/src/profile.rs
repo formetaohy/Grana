@@ -1,5 +1,3 @@
-use std::cell::Cell;
-
 use grana_gpu::{Poll, Readback};
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, CommandEncoder, ComputePass, Device, Features,
@@ -130,30 +128,25 @@ impl Profile {
 
 pub(crate) struct BandTimer<'a> {
     queries: &'a QuerySet,
-    next: Cell<u32>,
+    next: &'a mut u32,
 }
 
-impl<'a> BandTimer<'a> {
-    fn new(queries: &'a QuerySet) -> Self {
-        Self {
-            queries,
-            next: Cell::new(0),
+impl BandTimer<'_> {
+    pub(crate) fn begin(&mut self, pass: &mut ComputePass<'_>) {
+        if *self.next != 0 {
+            return;
         }
-    }
-
-    pub(crate) fn begin(&self, pass: &mut ComputePass<'_>) {
-        self.next.set(1);
         pass.write_timestamp(self.queries, 0);
+        *self.next = 1;
     }
 
-    pub(crate) fn mark(&self, pass: &mut ComputePass<'_>) {
-        let index = self.next.get();
-        pass.write_timestamp(self.queries, index);
-        self.next.set(index + 1);
-    }
-
-    pub(crate) fn marks(&self) -> u32 {
-        self.next.get()
+    pub(crate) fn mark(&mut self, pass: &mut ComputePass<'_>) {
+        assert!(
+            *self.next < BAND_MARKS,
+            "a march writes at most BAND_LIMIT band timestamps"
+        );
+        pass.write_timestamp(self.queries, *self.next);
+        *self.next += 1;
     }
 }
 
@@ -268,20 +261,15 @@ impl Profiler {
         self.band_marks = 0;
     }
 
-    pub(super) fn band_timer(&self) -> Option<BandTimer<'_>> {
-        self.bands.as_ref().map(BandTimer::new)
-    }
-
-    pub(super) fn note_bands(&mut self, bands: u32) {
-        assert!(
-            bands <= BAND_MARKS,
-            "a march writes at most BAND_LIMIT band timestamps"
-        );
-        assert!(
-            bands == 0 || self.bands.is_some(),
-            "a march only reports bands when band timing is supported"
-        );
-        self.band_marks = bands;
+    pub(super) fn band_timer(&mut self) -> Option<BandTimer<'_>> {
+        let Self {
+            bands, band_marks, ..
+        } = self;
+        let queries = bands.as_ref()?;
+        Some(BandTimer {
+            queries,
+            next: band_marks,
+        })
     }
 
     pub(super) fn mark(&mut self, encoder: &mut CommandEncoder) {
@@ -416,12 +404,6 @@ impl<'a> Marks<'a> {
         self.profiler
             .as_deref_mut()
             .and_then(|profiler| profiler.band_timer())
-    }
-
-    pub(super) fn note_bands(&mut self, bands: u32) {
-        if let Some(profiler) = self.profiler.as_deref_mut() {
-            profiler.note_bands(bands);
-        }
     }
 }
 

@@ -3226,19 +3226,34 @@ impl ObjectSet {
                         || vec![None; next.object_count()],
                         |held| match_objects(held, &next, self.voxel),
                     );
+                self.source.observe(&held_ids);
+                self.source.observe(next.ids());
+                let mut taken = std::collections::BTreeSet::new();
                 let mut ids = Vec::with_capacity(next.object_count());
                 let mut carried = 0;
                 for (object, inherits) in inherits.iter().enumerate() {
-                    match inherits {
-                        Some(id) => {
-                            ids.push(*id);
-                            carried += 1;
-                        }
-                        None => ids.push(
-                            next.id_of(object)
-                                .expect("an object of a frame carries its id"),
-                        ),
+                    if let Some(id) = inherits
+                        && taken.insert(*id)
+                    {
+                        ids.push(*id);
+                        carried += 1;
+                        continue;
                     }
+                    let candidate = next
+                        .id_of(object)
+                        .expect("an object of a frame carries its id");
+                    let id = if taken.insert(candidate) {
+                        candidate
+                    } else {
+                        let fresh = self
+                            .source
+                            .commit(1)
+                            .get(0)
+                            .expect("a committed object id carries the requested object");
+                        taken.insert(fresh);
+                        fresh
+                    };
+                    ids.push(id);
                 }
                 let ids =
                     ObjectIds::checked(ids).expect("a readopted frame names every object once");

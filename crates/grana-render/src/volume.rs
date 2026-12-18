@@ -1,4 +1,5 @@
 use std::num::NonZeroU64;
+use std::ops::Range;
 
 use grana_gpu::Pipelines;
 use grana_sync::Mutex;
@@ -52,8 +53,9 @@ const SLICE_PARTS: &[Part] = &[
 ];
 
 const MARCH_TILE: u32 = 8;
-const BAND_WORKGROUPS: u32 = 4096;
-const BAND_INTEGRATED_WORKGROUPS: u32 = 512;
+const BAND_WORKGROUPS: u32 = 1024;
+const BAND_DISCRETE_START: u32 = 1024;
+const BAND_INTEGRATED_WORKGROUPS: u32 = 256;
 const BAND_MINIMUM_WORKGROUPS: u32 = 64;
 const BAND_TARGET_MS: f32 = 250.0;
 const BAND_BYTES: u64 = 16;
@@ -86,11 +88,11 @@ pub(crate) struct VolumePass {
     pick: RenderPipeline,
     band_layout: BindGroupLayout,
     bands: Mutex<Option<Bands>>,
-    queue: Queue,
     budget: u32,
     ceiling: u32,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct MarchFrame<'a> {
     pub channels: u32,
     pub scene: &'a BindGroup,
@@ -99,7 +101,6 @@ pub(crate) struct MarchFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub output: &'a BindGroup,
-    pub region: [u32; 4],
 }
 
 pub(crate) struct PickFrame<'a> {
@@ -126,13 +127,114 @@ pub(crate) struct SliceFrame<'a> {
     pub atlas: &'a BindGroup,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BandTile {
+    origin_x: u32,
+    origin_y: u32,
+    extent_x: u32,
+    extent_y: u32,
+    workgroups_x: u32,
+    workgroups_y: u32,
+}
+
+impl BandTile {
+    fn workgroups(&self) -> u32 {
+        self.workgroups_x * self.workgroups_y
+    }
+}
+
+pub(crate) struct MarchPlan {
+    tiles: Vec<BandTile>,
+}
+
+impl MarchPlan {
+    pub(crate) fn bands(&self) -> usize {
+        self.tiles.len()
+    }
+
+    pub(crate) fn chunks(
+        &self,
+        worst: Option<f32>,
+        time_budget_ms: f32,
+        work_budget: u32,
+    ) -> Vec<Range<usize>> {
+        let count = self.tiles.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let time_limit = match worst {
+            Some(millis) if millis.is_finite() && millis > 0.0 => {
+                (time_budget_ms / millis).floor().max(1.0) as usize
+            }
+            _ => 1,
+        };
+        let mut chunks = Vec::new();
+        let mut start = 0;
+        while start < count {
+            let mut end = start;
+            let mut work = 0u32;
+            while end < count {
+                let tile = self.tiles[end];
+                let next = work.saturating_add(tile.workgroups());
+                if end > start && (next > work_budget || end - start >= time_limit) {
+                    break;
+                }
+                work = next;
+                end += 1;
+            }
+            chunks.push(start..end);
+            start = end;
+        }
+        chunks
+    }
+}
+
+pub(crate) struct MarchBands {
+    group: BindGroup,
+    stride: u64,
+}
+
+impl MarchBands {
+    pub(crate) fn encode(
+        &self,
+        volume: &VolumePass,
+        encoder: &mut CommandEncoder,
+        frame: MarchFrame<'_>,
+        plan: &MarchPlan,
+        range: Range<usize>,
+        mut timer: Option<&mut BandTimer<'_>>,
+    ) {
+        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
+            label: Some("grana.volume.march.pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(if frame.channels == 1 {
+            &volume.single
+        } else {
+            &volume.march
+        });
+        pass.set_bind_group(0, frame.scene, &[]);
+        pass.set_bind_group(1, frame.level, &[]);
+        pass.set_bind_group(2, frame.atlas, &[]);
+        pass.set_bind_group(3, frame.object, &[]);
+        pass.set_bind_group(4, frame.occupancy, &[]);
+        pass.set_bind_group(5, frame.output, &[]);
+        if let Some(timer) = timer.as_mut() {
+            timer.begin(&mut pass);
+        }
+        for slot in range {
+            let tile = plan.tiles[slot];
+            pass.set_bind_group(6, &self.group, &[slot as u32 * self.stride as u32]);
+            pass.dispatch_workgroups(tile.workgroups_x, tile.workgroups_y, 1);
+            if let Some(timer) = timer.as_mut() {
+                timer.mark(&mut pass);
+            }
+        }
+    }
+}
+
 impl VolumePass {
-    pub(crate) fn new(
-        device: &Device,
-        queue: &Queue,
-        layouts: &Layouts,
-        pipelines: &Pipelines,
-    ) -> Self {
+    pub(crate) fn new(device: &Device, layouts: &Layouts, pipelines: &Pipelines) -> Self {
         let compute = |label, lanes| {
             let parts = march_parts(lanes, crate::shader::MARCH_COMPUTE);
             let module = crate::shader::module(device, label, &parts);
@@ -231,62 +333,40 @@ impl VolumePass {
             pick,
             band_layout: layouts.march_band.clone(),
             bands: Mutex::new(None),
-            queue: queue.clone(),
-            budget: ceiling,
+            budget: if discrete {
+                BAND_DISCRETE_START
+            } else {
+                BAND_MINIMUM_WORKGROUPS
+            },
             ceiling,
         }
     }
 
-    pub(crate) fn march(
-        &self,
-        device: &Device,
-        encoder: &mut CommandEncoder,
-        frame: MarchFrame<'_>,
-        timer: Option<&BandTimer<'_>>,
-    ) {
-        let workgroups_x = frame.region[2].div_ceil(MARCH_TILE);
-        let workgroups_y = frame.region[3].div_ceil(MARCH_TILE);
-        if workgroups_x == 0 || workgroups_y == 0 {
-            return;
+    pub(crate) fn plan(&self, region: [u32; 4]) -> MarchPlan {
+        MarchPlan {
+            tiles: plan_tiles(region, self.budget),
         }
-        let (band_height, count) = band_plan(workgroups_x, workgroups_y, self.budget);
-        let (group, buffer, stride) = self.band_slot(device, count);
-        for slot in 0..count {
-            let origin_y = slot as u32 * band_height * MARCH_TILE;
-            let extent_y = band_height
-                .saturating_mul(MARCH_TILE)
-                .min(frame.region[3] - origin_y);
-            let data = [0u32, origin_y, frame.region[2], extent_y];
-            self.queue
-                .write_buffer(&buffer, slot as u64 * stride, bytemuck::cast_slice(&data));
+    }
+
+    pub(crate) fn bands(&self, device: &Device, queue: &Queue, plan: &MarchPlan) -> MarchBands {
+        assert!(
+            !plan.tiles.is_empty(),
+            "a march plan holds at least one band"
+        );
+        let (group, buffer, stride) = self.band_slot(device, plan.tiles.len());
+        let mut bytes = vec![0u8; plan.tiles.len() * stride as usize];
+        for (slot, tile) in plan.tiles.iter().enumerate() {
+            let data = [tile.origin_x, tile.origin_y, tile.extent_x, tile.extent_y];
+            let words: &[u8] = bytemuck::cast_slice(&data);
+            let offset = slot * stride as usize;
+            bytes[offset..offset + words.len()].copy_from_slice(words);
         }
-        let mut pass = encoder.begin_compute_pass(&ComputePassDescriptor {
-            label: Some("grana.volume.march.pass"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(if frame.channels == 1 {
-            &self.single
-        } else {
-            &self.march
-        });
-        pass.set_bind_group(0, frame.scene, &[]);
-        pass.set_bind_group(1, frame.level, &[]);
-        pass.set_bind_group(2, frame.atlas, &[]);
-        pass.set_bind_group(3, frame.object, &[]);
-        pass.set_bind_group(4, frame.occupancy, &[]);
-        pass.set_bind_group(5, frame.output, &[]);
-        if let Some(timer) = timer {
-            timer.begin(&mut pass);
-        }
-        for slot in 0..count {
-            let first = slot as u32 * band_height;
-            let height = band_height.min(workgroups_y - first);
-            pass.set_bind_group(6, &group, &[slot as u32 * stride as u32]);
-            pass.dispatch_workgroups(workgroups_x, height, 1);
-            if let Some(timer) = timer {
-                timer.mark(&mut pass);
-            }
-        }
+        queue.write_buffer(&buffer, 0, &bytes);
+        MarchBands { group, stride }
+    }
+
+    pub(crate) fn submission_workgroups(&self) -> u32 {
+        self.ceiling * 2
     }
 
     pub(crate) fn adapt(&mut self, worst_march: Option<f32>) {
@@ -376,12 +456,59 @@ impl VolumePass {
     }
 }
 
-fn band_plan(workgroups_x: u32, workgroups_y: u32, budget: u32) -> (u32, usize) {
-    let band_height = (budget / workgroups_x)
-        .max(1)
-        .max(workgroups_y.div_ceil(BAND_LIMIT as u32));
-    let count = workgroups_y.div_ceil(band_height) as usize;
-    (band_height, count)
+fn plan_tiles(region: [u32; 4], budget: u32) -> Vec<BandTile> {
+    let width = region[2];
+    let height = region[3];
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let workgroups_x = width.div_ceil(MARCH_TILE);
+    let workgroups_y = height.div_ceil(MARCH_TILE);
+    let total = u64::from(workgroups_x) * u64::from(workgroups_y);
+    let limit = BAND_LIMIT as u64;
+    let minimum = u32::try_from(total.div_ceil(limit).max(1)).unwrap_or(u32::MAX);
+    let layout = |allowance: u32| -> (u32, u32, u32, u32) {
+        let tile_width = allowance.max(1).min(workgroups_x);
+        let tile_height = (allowance / tile_width).max(1).min(workgroups_y);
+        let columns = workgroups_x.div_ceil(tile_width);
+        let rows = workgroups_y.div_ceil(tile_height);
+        (tile_width, tile_height, columns, rows)
+    };
+    let mut low = u64::from(budget.max(minimum).max(1));
+    let mut high = total.max(low);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let allowance = u32::try_from(middle).unwrap_or(u32::MAX);
+        let (_, _, columns, rows) = layout(allowance);
+        if u64::from(columns) * u64::from(rows) <= limit {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    let allowance = u32::try_from(low).unwrap_or(u32::MAX);
+    let (tile_width, tile_height, columns, rows) = layout(allowance);
+    let mut tiles = Vec::with_capacity((columns * rows) as usize);
+    for row in 0..rows {
+        for column in 0..columns {
+            let origin_x = column * tile_width * MARCH_TILE;
+            let origin_y = row * tile_height * MARCH_TILE;
+            let extent_x = (tile_width * MARCH_TILE).min(width - origin_x);
+            let extent_y = (tile_height * MARCH_TILE).min(height - origin_y);
+            if extent_x == 0 || extent_y == 0 {
+                continue;
+            }
+            tiles.push(BandTile {
+                origin_x,
+                origin_y,
+                extent_x,
+                extent_y,
+                workgroups_x: extent_x.div_ceil(MARCH_TILE),
+                workgroups_y: extent_y.div_ceil(MARCH_TILE),
+            });
+        }
+    }
+    tiles
 }
 
 fn next_budget(current: u32, ceiling: u32, worst_march: f32) -> u32 {

@@ -704,6 +704,15 @@ impl Protocol {
             }
             self.overrides = overrides;
         }
+        for profile in &self.profiles {
+            profile.checked()?;
+            if !self.sets.iter().any(|set| set.key == profile.set) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the morphology profile names the object set {}, which the protocol does not hold",
+                    profile.set
+                )));
+            }
+        }
         Ok(self)
     }
 

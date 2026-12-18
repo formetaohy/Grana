@@ -116,6 +116,11 @@ pub enum Message {
         set: ObjectSetId,
         other: ObjectSetId,
     },
+    LocateMorphChild {
+        set: ObjectSetId,
+        object: ObjectId,
+        frame: u32,
+    },
     SetRelation {
         source: ObjectSetId,
         target: ObjectSetId,

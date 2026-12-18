@@ -15,6 +15,7 @@ pub mod header;
 pub mod inspector;
 pub mod localization;
 pub mod measure;
+pub mod morph;
 pub mod notice;
 pub mod object;
 pub mod panel;

@@ -54,6 +54,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::ObjectColoring => ("object colors", "对象着色"),
         Action::Mask => ("analysis mask", "分析掩膜"),
         Action::Annotation => ("annotation", "标注"),
+        Action::Morphology => ("morphology profile", "形态学剖面"),
         Action::TrackVisible => ("track visibility", "轨迹可见性"),
         Action::TrackThickness => ("track width", "轨迹宽度"),
         Action::TrackColoring => ("track colors", "轨迹着色"),

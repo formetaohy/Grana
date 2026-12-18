@@ -197,6 +197,21 @@ impl Protocol {
                 )));
             }
         }
+        for profile in &self.profiles {
+            profile.checked()?;
+            if profile.frame >= scene.frame_count() {
+                return Err(ProtocolError::Invalid(format!(
+                    "the morphology profile of {} names frame {}, which the dataset does not hold",
+                    profile.set, profile.frame
+                )));
+            }
+            if !self.sets.iter().any(|set| set.key == profile.set) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the morphology profile names the object set {}, which the protocol does not hold",
+                    profile.set
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -537,6 +552,28 @@ impl Protocol {
             builder.ids.insert(spec.key.clone(), id);
             masks.push(mask);
             sets.push(id);
+        }
+        if !self.profiles.is_empty() {
+            let profiles = self
+                .profiles
+                .iter()
+                .map(|spec| {
+                    let set = builder.ids[&spec.set];
+                    let object =
+                        grana_object::ObjectId::from_raw(spec.object).ok_or_else(|| {
+                            ProtocolError::Invalid(
+                                "a morphology profile names a zero object".to_string(),
+                            )
+                        })?;
+                    Ok(grana_scene::MorphProfile::new(
+                        set,
+                        object,
+                        spec.frame,
+                        spec.shape(),
+                    ))
+                })
+                .collect::<Result<Vec<_>, ProtocolError>>()?;
+            builder.scene.profiles.restore(profiles);
         }
         for relation in &self.relations {
             let source = builder.ids[&relation.source];

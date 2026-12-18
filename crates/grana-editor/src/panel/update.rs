@@ -204,6 +204,26 @@ pub fn apply(
             Message::SetBooleanOther { set, other } => {
                 workspace.boolean.insert(set, other);
             }
+            Message::LocateMorphChild { set, object, frame } => {
+                if view.scene.is_some_and(|scene| scene.time() != frame) {
+                    commands.push(Command::SetTime(frame));
+                }
+                commands.push(Command::Select(Some(grana_scene::Selection {
+                    set,
+                    item: grana_scene::Item::Object(object),
+                })));
+                if let Some(scene) = view.scene {
+                    crate::fitting::focus_object(
+                        scene,
+                        set,
+                        frame,
+                        object,
+                        panes.focus(),
+                        panes.focused_pane_mut().camera_mut(),
+                        workspace,
+                    );
+                }
+            }
             Message::SelectPair {
                 source,
                 target,

@@ -700,6 +700,47 @@ impl Session {
                     scene.annotations.clear();
                 }
             }
+            Command::CreateMorphProfile {
+                set,
+                frame,
+                object,
+                axis,
+            } => {
+                let created = match self.document.scene.as_mut() {
+                    Some(scene) => scene.morph_profile(set, frame, object, axis),
+                    None => Ok(None),
+                };
+                if let Err(detail) = created {
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        self.object_name(set),
+                        Notice::fault(detail),
+                    )));
+                }
+            }
+            Command::SetMorphAxis { id, axis } => {
+                let changed = match self.document.scene.as_mut() {
+                    Some(scene) => scene.set_morph_axis(id, axis),
+                    None => Ok(false),
+                };
+                if let Err(detail) = changed {
+                    self.notices.say(Message::error(Notice::fault(detail)));
+                }
+            }
+            Command::SetMorphStation { id, station } => {
+                let changed = match self.document.scene.as_mut() {
+                    Some(scene) => scene.set_morph_station(id, station),
+                    None => Ok(false),
+                };
+                if let Err(detail) = changed {
+                    self.notices.say(Message::error(Notice::fault(detail)));
+                }
+            }
+            Command::RemoveMorphProfile { id } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.remove_morph_profile(id);
+                }
+            }
             Command::SetTrackParams { set, params } => {
                 if let Some(target) = self.object_mut(set) {
                     target.set_track_params(params);
