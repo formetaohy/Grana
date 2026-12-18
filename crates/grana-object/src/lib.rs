@@ -11,6 +11,7 @@ mod lineage;
 mod localization;
 mod mask;
 mod mask_edit;
+mod overlap;
 mod params;
 mod polygon;
 mod relation;
@@ -40,6 +41,7 @@ pub use layout::TrackLayout;
 pub use localization::{ClusterSpec, LocalizationFilter, LocalizationSpec};
 pub use mask::{Mask, Roi, rasterize};
 pub use mask_edit::{MaskEdit, MaskMode, MaskTool};
+pub use overlap::{Overlap, overlap};
 pub use params::{
     CellParams, FilamentParams, SpineParams, SpotParams, SurfaceCut, SurfaceFilter, SurfaceParams,
     Threshold, TrackEvents, TrackParams,

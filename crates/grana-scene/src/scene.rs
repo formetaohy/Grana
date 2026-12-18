@@ -1384,6 +1384,19 @@ impl Scene {
         self.objects.filter(id, suffix, criteria)
     }
 
+    pub fn boolean_object(
+        &mut self,
+        left: ObjectSetId,
+        right: ObjectSetId,
+        operator: crate::SetOperator,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        self.objects.boolean(left, right, operator)
+    }
+
+    pub fn refresh_boolean(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+        self.objects.refresh_boolean(id)
+    }
+
     pub fn transformed_object(
         &mut self,
         id: ObjectSetId,
@@ -1438,7 +1451,8 @@ impl Scene {
                 | Provenance::Attached { .. }
                 | Provenance::Copied { .. }
                 | Provenance::Spines { .. }
-                | Provenance::Merged { .. } => {
+                | Provenance::Merged { .. }
+                | Provenance::Boolean { .. } => {
                     return Some(current);
                 }
             }

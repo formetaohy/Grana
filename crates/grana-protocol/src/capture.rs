@@ -675,6 +675,29 @@ fn source(
                 .map(|part| part_spec(scene, channels, part))
                 .collect::<Result<Vec<_>, ProtocolError>>()?,
         }),
+        Provenance::Boolean {
+            operator,
+            left,
+            right,
+        } => {
+            let left = scene.objects.get(*left).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} combines an object set that left the scene",
+                    set.name()
+                ))
+            })?;
+            let right = scene.objects.get(*right).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} combines an object set that left the scene",
+                    set.name()
+                ))
+            })?;
+            Ok(SourceSpec::Boolean {
+                operator: crate::SetOperator::of(*operator),
+                left: left.key().as_str().to_string(),
+                right: right.key().as_str().to_string(),
+            })
+        }
     }
 }
 
@@ -816,6 +839,29 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
                 .map(|nested| part_spec(scene, channels, nested))
                 .collect::<Result<Vec<_>, ProtocolError>>()?,
         },
+        Provenance::Boolean {
+            operator,
+            left,
+            right,
+        } => {
+            let left = scene.objects.get(*left).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} combines an object set that left the scene",
+                    part.name()
+                ))
+            })?;
+            let right = scene.objects.get(*right).ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} combines an object set that left the scene",
+                    part.name()
+                ))
+            })?;
+            SourceSpec::Boolean {
+                operator: crate::SetOperator::of(*operator),
+                left: left.key().as_str().to_string(),
+                right: right.key().as_str().to_string(),
+            }
+        }
     };
     Ok(PartSpec {
         name: part.name().to_string(),
@@ -1004,6 +1050,10 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
             for part in parts {
                 collect_dependencies(&part.source, derived, names);
             }
+        }
+        SourceSpec::Boolean { left, right, .. } => {
+            names.push(left.clone());
+            names.push(right.clone());
         }
         SourceSpec::Spots { .. }
         | SourceSpec::Filaments { .. }

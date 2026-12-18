@@ -679,6 +679,7 @@ pub struct Workspace {
     pub psf_threshold: f32,
     pub psf_separation: f32,
     pub plugin_params: HashMap<(String, grana_plugin_api::Capability), Vec<f32>>,
+    pub boolean: HashMap<ObjectSetId, ObjectSetId>,
     pub classifier: HashMap<ObjectSetId, Vec<Measurement>>,
     pub relation: Option<(ObjectSetId, ObjectSetId, i32)>,
     pub relation_metric: RelationMetric,
@@ -745,6 +746,7 @@ impl Default for Workspace {
             psf_threshold: 8.0,
             psf_separation: 1.5,
             plugin_params: HashMap::new(),
+            boolean: HashMap::new(),
             classifier: HashMap::new(),
             relation: None,
             relation_metric: RelationMetric::Contact,
@@ -873,6 +875,7 @@ impl Workspace {
         self.prompt = None;
         self.expanded.clear();
         self.classifier.clear();
+        self.boolean.clear();
         self.relation = None;
         self.relation_body = RelationBody::default();
         self.drag = PlotDrag::default();

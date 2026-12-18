@@ -11,6 +11,7 @@ pub enum Algorithm {
     Edit,
     Mask,
     Merge,
+    Boolean,
     Tracking,
     Colocalization,
     Plugin,
@@ -27,12 +28,13 @@ const COPY: u32 = 1;
 const EDIT: u32 = 1;
 const MASK: u32 = 1;
 const MERGE: u32 = 1;
+const BOOLEAN: u32 = 1;
 const TRACKING: u32 = 1;
 const COLOCALIZATION: u32 = 1;
 const PLUGIN: u32 = 1;
 
 impl Algorithm {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Detection,
         Self::Tracing,
         Self::Segmentation,
@@ -44,6 +46,7 @@ impl Algorithm {
         Self::Edit,
         Self::Mask,
         Self::Merge,
+        Self::Boolean,
         Self::Tracking,
         Self::Colocalization,
         Self::Plugin,
@@ -62,6 +65,7 @@ impl Algorithm {
             Self::Edit => "edit",
             Self::Mask => "mask",
             Self::Merge => "merge",
+            Self::Boolean => "boolean",
             Self::Tracking => "tracking",
             Self::Colocalization => "colocalization",
             Self::Plugin => "plugin",
@@ -81,6 +85,7 @@ impl Algorithm {
             Self::Edit => "Surface edit",
             Self::Mask => "Mask paint",
             Self::Merge => "Merge",
+            Self::Boolean => "Boolean",
             Self::Tracking => "Tracking",
             Self::Colocalization => "Colocalization",
             Self::Plugin => "Plugin",
@@ -100,6 +105,7 @@ impl Algorithm {
             Self::Edit => EDIT,
             Self::Mask => MASK,
             Self::Merge => MERGE,
+            Self::Boolean => BOOLEAN,
             Self::Tracking => TRACKING,
             Self::Colocalization => COLOCALIZATION,
             Self::Plugin => PLUGIN,

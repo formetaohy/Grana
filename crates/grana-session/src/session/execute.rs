@@ -282,6 +282,13 @@ impl Session {
             Command::MergeObjects { source, target } => {
                 self.merge_objects(source, target);
             }
+            Command::BooleanObjects {
+                left,
+                right,
+                operator,
+            } => {
+                self.boolean_objects(left, right, operator);
+            }
             Command::MergeSurfaces { set, time, objects } => {
                 self.edit_surfaces(set, time, SurfaceEditRequest::Merge(objects));
             }

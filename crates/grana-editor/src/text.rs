@@ -13,6 +13,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::ExtractFiltered => ("filtered object set", "筛选后的对象集"),
         Action::DuplicateObject => ("copy an object set", "复制对象集"),
         Action::MergeObjects => ("merge object sets", "合并对象集"),
+        Action::BooleanObjects => ("combine object sets", "组合对象集"),
         Action::EditObjects => ("edit surfaces", "编辑表面"),
         Action::FilamentEdit => ("edit filaments", "编辑丝状体"),
         Action::SpineEdit => ("edit spines", "编辑棘突"),

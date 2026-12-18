@@ -18,6 +18,7 @@ type Deletions = (ObjectSetId, Vec<(u32, Vec<ObjectId>)>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refresh {
     Filter,
+    Boolean,
     Edit,
     Seed,
     Transform,
@@ -663,6 +664,33 @@ impl Session {
                         None => return,
                     }
                 }
+                Some(Refresh::Boolean) => {
+                    let refreshed = self
+                        .document
+                        .scene
+                        .as_mut()
+                        .map(|scene| scene.refresh_boolean(set));
+                    match refreshed {
+                        Some(Ok(true)) => {
+                            if let Some(scene) = self.document.scene.as_mut() {
+                                scene.clear_tracks(set);
+                            }
+                            self.defer_relations(set);
+                            self.resume_relations(set);
+                            self.start_tracks(set);
+                        }
+                        Some(Ok(false)) => {}
+                        Some(Err(detail)) => {
+                            self.notices.say(Message::error(Notice::context(
+                                What::Applying,
+                                self.object_name(set),
+                                Notice::fault(detail),
+                            )));
+                            return;
+                        }
+                        None => return,
+                    }
+                }
                 Some(Refresh::Transform) => {
                     let transformed = self.document.scene.as_ref().and_then(|scene| {
                         scene.objects.get(set).and_then(|object| {
@@ -712,6 +740,7 @@ impl Session {
         let object = self.document.scene.as_ref()?.objects.get(set)?;
         Some(match object.provenance() {
             grana_scene::Provenance::Filtered { .. } => Refresh::Filter,
+            grana_scene::Provenance::Boolean { .. } => Refresh::Boolean,
             grana_scene::Provenance::Transformed { .. } => Refresh::Transform,
             grana_scene::Provenance::Edited { .. }
             | grana_scene::Provenance::FilamentEdited { .. }
@@ -1682,6 +1711,79 @@ impl Session {
                 selected,
             },
         );
+        true
+    }
+
+    pub(super) fn boolean_objects(
+        &mut self,
+        left: ObjectSetId,
+        right: ObjectSetId,
+        operator: grana_scene::SetOperator,
+    ) -> bool {
+        if self.replay.is_some() {
+            self.notices
+                .say(Message::error(Notice::ProtocolReplayCombinesObjectSets));
+            return false;
+        }
+        if self.busy(left) || self.busy(right) {
+            self.notices.say(Message::error(Notice::AnalysisBusy));
+            return false;
+        }
+        let subject = self.object_name(left);
+        let derived = {
+            let Some(scene) = self.document.scene.as_mut() else {
+                return false;
+            };
+            match scene.boolean_object(left, right, operator) {
+                Ok(Some(derived)) => derived,
+                Ok(None) => {
+                    self.notices
+                        .say(Message::error(Notice::fault(Fault::BooleanSourceLeft {
+                            name: subject,
+                        })));
+                    return false;
+                }
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::context(
+                        What::Applying,
+                        subject,
+                        Notice::fault(detail),
+                    )));
+                    return false;
+                }
+            }
+        };
+        let refreshed = {
+            let Some(scene) = self.document.scene.as_mut() else {
+                return false;
+            };
+            scene.refresh_boolean(derived)
+        };
+        match refreshed {
+            Ok(true) => {}
+            Ok(false) => {
+                self.remove_object(derived);
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::ObjectSetNoFilter)));
+                return false;
+            }
+            Err(detail) => {
+                let derived_name = self.object_name(derived);
+                self.remove_object(derived);
+                self.notices.say(Message::error(Notice::context(
+                    What::Applying,
+                    derived_name,
+                    Notice::fault(detail),
+                )));
+                return false;
+            }
+        }
+        self.defer_relations(derived);
+        self.resume_relations(derived);
+        self.start_tracks(derived);
+        if let Some(scene) = self.document.scene.as_ref() {
+            self.document.measure.select(derived, scene);
+        }
         true
     }
 

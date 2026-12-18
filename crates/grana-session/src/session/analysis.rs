@@ -1219,16 +1219,23 @@ impl Session {
         let Some(root) = self.detection_root(set) else {
             return;
         };
-        let merged = self
+        let provenance = self
             .document
             .scene
             .as_ref()
             .and_then(|scene| scene.objects.get(root))
-            .is_some_and(|object| object.provenance().is_merged());
-        if merged {
-            self.notices
-                .say(Message::error(Notice::MergedObjectSetCarriesDetection));
-            return;
+            .map(|object| object.provenance().clone());
+        if let Some(provenance) = provenance {
+            if provenance.is_merged() {
+                self.notices
+                    .say(Message::error(Notice::MergedObjectSetCarriesDetection));
+                return;
+            }
+            if provenance.is_boolean() {
+                self.notices
+                    .say(Message::error(Notice::BooleanObjectSetCarriesDetection));
+                return;
+            }
         }
         self.start_detect(root);
     }

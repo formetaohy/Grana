@@ -86,7 +86,9 @@ pub use objects::Objects;
 pub use overlay::Overlays;
 pub use points::{PointSampler, PointsSource};
 pub use presentation::Presentation;
-pub use provenance::{Criteria, FilterRange, IntensitySource, LassoPath, Provenance, Recipe};
+pub use provenance::{
+    Criteria, FilterRange, IntensitySource, LassoPath, Provenance, Recipe, SetOperator,
+};
 pub use registration::Registration;
 pub use relation::Relation;
 pub use revision::{GeometryId, Revision, Revisions};

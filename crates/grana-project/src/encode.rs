@@ -1109,6 +1109,16 @@ impl Encode for Provenance {
                     }
                 }
             }
+            Self::Boolean {
+                operator,
+                left,
+                right,
+            } => {
+                writer.u8(15);
+                writer.u8(operator.index());
+                writer.u64(left.raw());
+                writer.u64(right.raw());
+            }
             Self::SpotEdited { source, edits } => {
                 writer.u8(14);
                 writer.u64(source.raw());

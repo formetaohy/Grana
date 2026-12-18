@@ -32,8 +32,8 @@ use grana_scene::{
     LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState, ObjectAnchor, ObjectColor,
     ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey, Operation, Presentation,
     Provenance, RatioSpec, Recipe, Registration, RelationState, RestoreSpec, SceneState,
-    SceneStateParts, Seeds, SelectionState, SetState, SetStateParts, SmoothSpec, SurfaceEdit,
-    SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
+    SceneStateParts, Seeds, SelectionState, SetOperator, SetState, SetStateParts, SmoothSpec,
+    SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -1596,6 +1596,19 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 return Err(FAULT_VALUE);
             }
             Ok(Provenance::SpotEdited { source, edits })
+        }
+        15 => {
+            let operator = SetOperator::from_index(reader.u8()?).ok_or(FAULT_TAG)?;
+            let left = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+            let right = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+            if left == right {
+                return Err(FAULT_VALUE);
+            }
+            Ok(Provenance::Boolean {
+                operator,
+                left,
+                right,
+            })
         }
         3 => {
             let count = reader.count(1)?;

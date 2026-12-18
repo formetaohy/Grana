@@ -233,6 +233,7 @@ impl Replay {
             Step::Drift { .. }
             | Step::Register { .. }
             | Step::Filter { .. }
+            | Step::Boolean { .. }
             | Step::Copy { .. }
             | Step::Transform { .. }
             | Step::Merge { .. }
@@ -359,6 +360,15 @@ impl Replay {
                     let name = object_name(scene, set);
                     if !scene.refresh_filtered(set).map_err(ReplayError::Fault)? {
                         return Err(context_fault(name, Fault::ObjectSetNoFilter));
+                    }
+                    scene.clear_tracks(set);
+                    self.phase = Phase::Track(set);
+                    continue;
+                }
+                Step::Boolean { set, .. } => {
+                    let name = object_name(scene, set);
+                    if !scene.refresh_boolean(set).map_err(ReplayError::Fault)? {
+                        return Err(context_fault(name, Fault::SetLeft));
                     }
                     scene.clear_tracks(set);
                     self.phase = Phase::Track(set);

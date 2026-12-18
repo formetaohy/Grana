@@ -72,7 +72,8 @@ impl Session {
             | grana_scene::Provenance::SpotEdited { .. }
             | grana_scene::Provenance::Masked { .. }
             | grana_scene::Provenance::Transformed { .. }
-            | grana_scene::Provenance::Merged { .. } => return None,
+            | grana_scene::Provenance::Merged { .. }
+            | grana_scene::Provenance::Boolean { .. } => return None,
         };
         Some(Input::import(
             set,

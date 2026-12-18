@@ -25,9 +25,10 @@ pub use spec::{
     NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,
     PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec,
     ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
-    ResolvedMeasure, RestoreSpec, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec,
-    SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec,
-    TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
+    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
+    SurfaceEditSpec, TermSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec,
+    WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -504,6 +505,17 @@ impl Protocol {
                             .join(" + ");
                         text = format!("{text} · merged from {names}");
                     }
+                    SourceSpec::Boolean {
+                        operator,
+                        left,
+                        right,
+                    } => {
+                        text = format!(
+                            "{text} · {} {} and {right}",
+                            operator.label(),
+                            self.name_of(left).unwrap_or(left)
+                        );
+                    }
                     SourceSpec::Surfaces {
                         seed_source: Some(source),
                         ..
@@ -792,7 +804,8 @@ fn collect_source_files(source: &SourceSpec, files: &mut Vec<String>) {
         | SourceSpec::SpotEdited { .. }
         | SourceSpec::Spines { .. }
         | SourceSpec::Masked { .. }
-        | SourceSpec::Transformed { .. } => {}
+        | SourceSpec::Transformed { .. }
+        | SourceSpec::Boolean { .. } => {}
     }
 }
 
@@ -822,7 +835,8 @@ fn rewrite_source_files(
         | SourceSpec::SpotEdited { .. }
         | SourceSpec::Spines { .. }
         | SourceSpec::Masked { .. }
-        | SourceSpec::Transformed { .. } => {}
+        | SourceSpec::Transformed { .. }
+        | SourceSpec::Boolean { .. } => {}
     }
     Ok(())
 }

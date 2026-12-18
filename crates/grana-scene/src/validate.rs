@@ -5,7 +5,7 @@ use grana_volume::CHANNEL_LIMIT;
 
 use crate::object_set::ObjectSetId;
 use crate::state::{ItemState, SceneState, SetState};
-use crate::{ObjectColor, ObjectKind, Seeds, TrackColor};
+use crate::{ObjectColor, ObjectKind, Seeds, SetOperator, TrackColor};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneShape {
@@ -612,6 +612,24 @@ impl SceneState {
                         ));
                     }
                 }
+            }
+        }
+        if let Some((operator, left, right)) = set.provenance().boolean() {
+            if left == right || left.raw() == set.id() || right.raw() == set.id() {
+                return Err(fault(
+                    "a boolean object set combines itself or one source twice",
+                ));
+            }
+            if operator == SetOperator::Union
+                && self
+                    .sets()
+                    .iter()
+                    .find(|candidate| candidate.id() == right.raw())
+                    .is_some_and(|right| right.kind() != set.kind())
+            {
+                return Err(fault(
+                    "a boolean union combines an object set of another kind",
+                ));
             }
         }
         Ok(())

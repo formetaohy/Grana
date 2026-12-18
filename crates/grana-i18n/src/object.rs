@@ -40,6 +40,11 @@ labels! {
     clear_mask_edits => "Clear Mask Edits" / "清除掩膜编辑";
     correct_localization_drift => "Correct Drift from Localizations" / "按定位表校正漂移";
     merge_into => "Merge Into" / "合并到";
+    combine => "Combine" / "组合";
+    combine_with => "With" / "对象";
+    boolean_intersect => "Intersect" / "相交";
+    boolean_difference => "Subtract" / "差集";
+    boolean_union => "Union" / "并集";
     move_up => "Move Up" / "上移";
     move_down => "Move Down" / "下移";
     delete_set => "Delete Object Set" / "删除对象集";
@@ -143,6 +148,7 @@ messages! {
     edited_from(name: &str, edits: usize) => "{name} · {edits} edits" / "{name} · {edits} 次编辑";
     painted_from(name: &str, strokes: usize) => "{name} · {strokes} strokes" / "{name} · {strokes} 笔";
     merged_from(names: &str) => "{names}" / "{names}";
+    combined_from(operator: &str, right: &str) => "{operator} · {right}" / "{operator} · {right}";
     transformed_by(plugin: &str, name: &str) => "{name} · {plugin}" / "{name} · {plugin}";
     transform_with(plugin: &str) => "Transform · {plugin}" / "变换 · {plugin}";
     import_statistics(frames: usize, objects: usize) => "{frames}f · {objects} objects" / "{frames} 帧 · {objects} 个对象";

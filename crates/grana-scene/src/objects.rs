@@ -21,7 +21,7 @@ use crate::key::ObjectSetKey;
 use crate::localization::LocalizationSource;
 use crate::object::{ObjectFrame, ObjectKind};
 use crate::object_set::{ObjectSet, ObjectSetId, Readoption, Visibility};
-use crate::provenance::{Criteria, Provenance};
+use crate::provenance::{Criteria, Provenance, SetOperator};
 use crate::registration::Registration;
 use crate::revision::Revisions;
 use crate::segment::SegmentParams;
@@ -498,6 +498,195 @@ impl Objects {
         })
     }
 
+    pub fn boolean(
+        &mut self,
+        left: ObjectSetId,
+        right: ObjectSetId,
+        operator: SetOperator,
+    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+        if left == right {
+            return Err(grana_i18n::Fault::BooleanSameSource);
+        }
+        let (left_name, left_kind, left_color, left_position) = match self.get(left) {
+            Some(set) => (
+                set.name().to_string(),
+                set.kind(),
+                set.color(),
+                self.sets
+                    .iter()
+                    .position(|candidate| candidate.id() == left)
+                    .expect("the left source exists"),
+            ),
+            None => return Ok(None),
+        };
+        let Some((right_name, right_kind, right_position)) = self.get(right).map(|set| {
+            (
+                set.name().to_string(),
+                set.kind(),
+                self.sets
+                    .iter()
+                    .position(|candidate| candidate.id() == right)
+                    .expect("the right source exists"),
+            )
+        }) else {
+            return Ok(None);
+        };
+        if operator == SetOperator::Union && left_kind != right_kind {
+            return Err(grana_i18n::Fault::BooleanKind { name: right_name });
+        }
+        let derived = ObjectSetId::new(self.next_id);
+        let base = format!("{left_name} {} {right_name}", operator.name());
+        let mut name = base.clone();
+        let mut ordinal = 2;
+        while self.occupied(&name, None) {
+            name = format!("{base} {ordinal}");
+            ordinal += 1;
+        }
+        let key = self.key_for(&name, None);
+        let copy = self.get(left).expect("the left source exists").duplicate(
+            derived,
+            key,
+            name,
+            left_color,
+            Provenance::Boolean {
+                operator,
+                left,
+                right,
+            },
+        )?;
+        let position = left_position.max(right_position) + 1;
+        self.next_id += 1;
+        self.sets.insert(position, copy);
+        self.prune_children();
+        Ok(Some(derived))
+    }
+
+    pub(crate) fn refresh_boolean(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+        let Some(set) = self.get(id) else {
+            return Ok(false);
+        };
+        let Some((operator, left, right)) = set.provenance().boolean() else {
+            return Ok(false);
+        };
+        let name = set.name().to_string();
+        let frames = set.frame_count();
+        let Some(left_set) = self.get(left) else {
+            return Err(grana_i18n::Fault::BooleanSourceLeft { name });
+        };
+        let Some(right_set) = self.get(right) else {
+            return Err(grana_i18n::Fault::BooleanSourceLeft { name });
+        };
+        let right_name = right_set.name().to_string();
+        if right_set.frame_count() != frames {
+            return Err(grana_i18n::Fault::SetFramesMismatch { name: right_name });
+        }
+        if operator == SetOperator::Union {
+            if left_set.kind() != right_set.kind() {
+                return Err(grana_i18n::Fault::BooleanKind { name: right_name });
+            }
+            if left_set.measured_channels() != right_set.measured_channels() {
+                return Err(grana_i18n::Fault::BooleanChannels { name: right_name });
+            }
+            let aligned = (0..frames)
+                .all(|time| left_set.alignment().warp(time) == right_set.alignment().warp(time));
+            if !aligned {
+                return Err(grana_i18n::Fault::SetAlignmentMismatch { name: right_name });
+            }
+        }
+        let ids = set.id_source();
+        let params = left_set.params();
+        let mut next_frames = Vec::with_capacity(frames as usize);
+        for time in 0..frames {
+            let left_frame = left_set.frame_shared(time)?;
+            let right_frame = right_set.frame_shared(time)?;
+            let next = match operator {
+                SetOperator::Intersect | SetOperator::Difference => {
+                    let Some(left_frame) = left_frame else {
+                        next_frames.push(None);
+                        continue;
+                    };
+                    let hits = match &right_frame {
+                        Some(right_frame) => Some(grana_object::overlap(
+                            &left_frame
+                                .shape()
+                                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+                            &right_frame
+                                .shape()
+                                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+                        )),
+                        None => None,
+                    };
+                    let keep = (0..left_frame.object_count())
+                        .map(|object| {
+                            let hit = hits.as_ref().is_some_and(|overlap| overlap.left()[object]);
+                            hit == (operator == SetOperator::Intersect)
+                        })
+                        .collect::<Vec<_>>();
+                    left_frame
+                        .retain(&keep)
+                        .map_err(|error| grana_i18n::Fault::ObjectRetain {
+                            time,
+                            detail: error.to_string(),
+                        })?
+                        .map(Arc::new)
+                }
+                SetOperator::Union => {
+                    if let Some(frame) = &left_frame {
+                        ids.observe(frame.ids());
+                    }
+                    let right_kept = match (&left_frame, &right_frame) {
+                        (Some(left_frame), Some(right_frame)) => {
+                            let hits = grana_object::overlap(
+                                &left_frame.shape().map_err(|error| {
+                                    grana_i18n::Fault::external(error.to_string())
+                                })?,
+                                &right_frame.shape().map_err(|error| {
+                                    grana_i18n::Fault::external(error.to_string())
+                                })?,
+                            );
+                            let keep = hits.right().iter().map(|hit| !hit).collect::<Vec<_>>();
+                            right_frame
+                                .retain(&keep)
+                                .map_err(|error| grana_i18n::Fault::ObjectRetain {
+                                    time,
+                                    detail: error.to_string(),
+                                })?
+                                .map(Arc::new)
+                        }
+                        (None, Some(right_frame)) => Some(Arc::clone(right_frame)),
+                        _ => None,
+                    };
+                    match (left_frame, right_kept) {
+                        (None, None) => None,
+                        (Some(left_frame), None) => Some(left_frame),
+                        (None, Some(right_frame)) => {
+                            let identity = ids.commit(right_frame.object_count());
+                            Some(Arc::new(right_frame.reidentified(identity)))
+                        }
+                        (Some(left_frame), Some(right_frame)) => {
+                            if left_frame.level() != right_frame.level() {
+                                return Err(grana_i18n::Fault::SetResolutionMismatch {
+                                    name: right_name,
+                                });
+                            }
+                            let identity = ids.commit(right_frame.object_count());
+                            let fresh = right_frame.reidentified(identity);
+                            Some(Arc::new(left_frame.merge(&fresh)?))
+                        }
+                    }
+                }
+            };
+            next_frames.push(next);
+        }
+        for (time, frame) in next_frames.into_iter().enumerate() {
+            self.install_optional(id, time as u32, frame)?;
+        }
+        if let Some(set) = self.get_mut(id) {
+            set.set_params(params);
+        }
+        Ok(true)
+    }
+
     pub fn transformed(
         &mut self,
         id: ObjectSetId,
@@ -911,6 +1100,7 @@ impl Objects {
             | Provenance::Spines { .. }
             | Provenance::SpotEdited { .. }
             | Provenance::Masked { .. }
+            | Provenance::Boolean { .. }
             | Provenance::Transformed { .. } => {
                 vec![self.sets[target_index].recipe()]
             }
@@ -985,14 +1175,17 @@ impl Objects {
         while !frontier.is_empty() {
             let mut next = Vec::new();
             for set in &self.sets {
-                let derived = set
-                    .provenance()
-                    .source()
-                    .filter(|_| !matches!(set.provenance(), Provenance::Copied { .. }))
-                    .is_some_and(|source| frontier.contains(&source))
-                    || set
-                        .seed_source()
-                        .is_some_and(|source| frontier.contains(&source));
+                let derived = match set.provenance() {
+                    Provenance::Boolean { left, right, .. } => {
+                        frontier.contains(left) || frontier.contains(right)
+                    }
+                    Provenance::Copied { .. } => false,
+                    provenance => provenance
+                        .source()
+                        .is_some_and(|source| frontier.contains(&source)),
+                } || set
+                    .seed_source()
+                    .is_some_and(|source| frontier.contains(&source));
                 if derived && !ordered.contains(&set.id()) {
                     ordered.push(set.id());
                     next.push(set.id());

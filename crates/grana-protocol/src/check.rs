@@ -807,6 +807,27 @@ impl Protocol {
                 }
                 Ok(())
             }
+            SourceSpec::Boolean {
+                operator,
+                left,
+                right,
+            } => {
+                for source in [left, right] {
+                    if !earlier.contains(source) {
+                        return Err(ProtocolError::Invalid(format!(
+                            "{set} combines {source}, which does not run before it"
+                        )));
+                    }
+                }
+                if *operator == crate::SetOperator::Union
+                    && self.kind_of(left) != self.kind_of(right)
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{set} unions object sets of another kind"
+                    )));
+                }
+                Ok(())
+            }
             SourceSpec::Merged { parts } => {
                 for part in parts {
                     self.dependencies(&part.source, earlier, set)?;

@@ -112,6 +112,10 @@ pub enum Message {
     DisarmSpot,
     SetSpotTool(usize),
     SetSpotRadius(f32),
+    SetBooleanOther {
+        set: ObjectSetId,
+        other: ObjectSetId,
+    },
     SetRelation {
         source: ObjectSetId,
         target: ObjectSetId,

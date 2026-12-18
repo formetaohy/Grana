@@ -19,6 +19,7 @@ use crate::state::View;
 use crate::view;
 
 mod appearance;
+mod boolean;
 mod card;
 mod classifier;
 mod detail;
@@ -298,7 +299,7 @@ fn object<'a>(
     let width = width();
     let language = ctx.language();
     let kind = set.kind();
-    let merged = set.provenance().is_merged();
+    let merged = set.provenance().is_merged() || set.provenance().is_boolean();
     let imported = set.provenance().is_external();
     let imported_root = state
         .scene
@@ -390,6 +391,7 @@ fn object<'a>(
         children.extend(card::plugin_transforms(ctx, state, id));
         if state.access.author() {
             children.extend(relations(ctx, state, id));
+            children.extend(boolean::controls(ctx, state, id, width));
         }
         children.extend(children_section(ctx, state, id));
         if state

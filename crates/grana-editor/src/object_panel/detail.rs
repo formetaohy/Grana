@@ -49,6 +49,22 @@ pub(super) fn origin<'a>(
                 .collect::<Vec<_>>()
                 .join(" + "),
         ),
+        Provenance::Boolean {
+            operator,
+            right: other,
+            ..
+        } => {
+            let operator = match operator {
+                grana_scene::SetOperator::Intersect => {
+                    grana_i18n::object::boolean_intersect(language)
+                }
+                grana_scene::SetOperator::Difference => {
+                    grana_i18n::object::boolean_difference(language)
+                }
+                grana_scene::SetOperator::Union => grana_i18n::object::boolean_union(language),
+            };
+            grana_i18n::object::combined_from(language, operator, &name(*other))
+        }
     };
     Some(view::labelled(
         ctx,

@@ -576,6 +576,16 @@ pub enum Fault {
         derived: String,
         source: String,
     },
+    BooleanSameSource,
+    BooleanKind {
+        name: String,
+    },
+    BooleanChannels {
+        name: String,
+    },
+    BooleanSourceLeft {
+        name: String,
+    },
     RecalibrationBlocked {
         work: String,
     },
@@ -2234,6 +2244,22 @@ impl Fault {
             Self::FilterKeepsNone { derived, source } => match english {
                 true => format!("the filter of {derived} keeps no object of {source}"),
                 false => format!("{derived} 的过滤器没有保留 {source} 的任何对象"),
+            },
+            Self::BooleanSameSource => match english {
+                true => "a boolean operation combines one object set with itself".to_string(),
+                false => "布尔运算不能把同一对象集与自身组合".to_string(),
+            },
+            Self::BooleanKind { name } => match english {
+                true => format!("the boolean union combines {name} of another object kind"),
+                false => format!("布尔并集的对象 {name} 类型不同"),
+            },
+            Self::BooleanChannels { name } => match english {
+                true => format!("the boolean union combines {name} measured in another channel set"),
+                false => format!("布尔并集的对象 {name} 测量的通道不同"),
+            },
+            Self::BooleanSourceLeft { name } => match english {
+                true => format!("{name} combines an object set that left the scene"),
+                false => format!("{name} 组合的对象集已离开场景"),
             },
             Self::RecalibrationBlocked { work } => match english {
                 true => format!(

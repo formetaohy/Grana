@@ -201,6 +201,9 @@ pub fn apply(
                     };
                 }
             }
+            Message::SetBooleanOther { set, other } => {
+                workspace.boolean.insert(set, other);
+            }
             Message::SelectPair {
                 source,
                 target,

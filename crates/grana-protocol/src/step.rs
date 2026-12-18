@@ -33,6 +33,12 @@ pub enum Step {
         source: ObjectSetId,
         criteria: Criteria,
     },
+    Boolean {
+        set: ObjectSetId,
+        left: ObjectSetId,
+        right: ObjectSetId,
+        operator: grana_scene::SetOperator,
+    },
     Copy {
         set: ObjectSetId,
         source: ObjectSetId,
@@ -80,6 +86,7 @@ impl Step {
             Self::Detect { set, .. }
             | Self::Import { set }
             | Self::Filter { set, .. }
+            | Self::Boolean { set, .. }
             | Self::Copy { set, .. }
             | Self::Transform { set, .. }
             | Self::Edit { set, .. }

@@ -72,6 +72,11 @@ pub enum Command {
         source: ObjectSetId,
         target: ObjectSetId,
     },
+    BooleanObjects {
+        left: ObjectSetId,
+        right: ObjectSetId,
+        operator: grana_scene::SetOperator,
+    },
     MergeSurfaces {
         set: ObjectSetId,
         time: u32,
@@ -660,6 +665,7 @@ pub enum Action {
     ExtractFiltered,
     DuplicateObject,
     MergeObjects,
+    BooleanObjects,
     EditObjects,
     FilamentEdit,
     SpineEdit,
@@ -853,6 +859,9 @@ impl Command {
             Self::DuplicateObject(_) => Nature::Edit(Edit::new(Action::DuplicateObject)),
             Self::MergeObjects { target, .. } => {
                 Nature::Edit(Edit::targeted(Action::MergeObjects, target.raw()))
+            }
+            Self::BooleanObjects { left, .. } => {
+                Nature::Edit(Edit::targeted(Action::BooleanObjects, left.raw()))
             }
             Self::MergeSurfaces { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::EditObjects, set.raw()))

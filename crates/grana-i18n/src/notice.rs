@@ -93,6 +93,7 @@ pub enum Notice {
     MaskChannelDerivesObjectSet,
     MergeJoinsTwoEarlierTrack,
     MergedObjectSetCarriesDetection,
+    BooleanObjectSetCarriesDetection,
     MergedObjectSetOnlyChanges,
     ParentTrackEndsDaughterStarts,
     PlateMontageAlreadyRunning,
@@ -105,6 +106,7 @@ pub enum Notice {
     ProtocolReplayKeepsMaskChannels,
     ProtocolReplayKeepsSeedsStaged,
     ProtocolReplayMergesObjectSets,
+    ProtocolReplayCombinesObjectSets,
     ProtocolReplayOwnsLabelImages,
     ProtocolReplayPaintsMasks,
     RatioChannelDividesTwoDistinct,
@@ -752,6 +754,10 @@ impl Notice {
                 true => "a merged object set carries no detection to run".to_string(),
                 false => "合并的对象集没有可运行的检测".to_string(),
             },
+            Self::BooleanObjectSetCarriesDetection => match english {
+                true => "a boolean object set carries no detection to run".to_string(),
+                false => "布尔对象集没有可运行的检测".to_string(),
+            },
             Self::MergedObjectSetOnlyChanges => match english {
                 true => "a merged object set only changes its cut filters".to_string(),
                 false => "合并的对象集只改变其剪切过滤器".to_string(),
@@ -799,6 +805,10 @@ impl Notice {
             Self::ProtocolReplayMergesObjectSets => match english {
                 true => "a protocol replay merges no object sets".to_string(),
                 false => "协议回放不合并对象集".to_string(),
+            },
+            Self::ProtocolReplayCombinesObjectSets => match english {
+                true => "a protocol replay combines no object sets by hand".to_string(),
+                false => "协议回放不手工组合对象集".to_string(),
             },
             Self::ProtocolReplayOwnsLabelImages => match english {
                 true => "a protocol replay owns the label images it exports".to_string(),

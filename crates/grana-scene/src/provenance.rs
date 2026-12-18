@@ -287,6 +287,50 @@ impl IntensitySource {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetOperator {
+    Intersect,
+    Difference,
+    Union,
+}
+
+impl SetOperator {
+    pub const ALL: [Self; 3] = [Self::Intersect, Self::Difference, Self::Union];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Intersect => "intersect",
+            Self::Difference => "difference",
+            Self::Union => "union",
+        }
+    }
+
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Intersect => "intersection",
+            Self::Difference => "difference",
+            Self::Union => "union",
+        }
+    }
+
+    pub fn index(self) -> u8 {
+        match self {
+            Self::Intersect => 0,
+            Self::Difference => 1,
+            Self::Union => 2,
+        }
+    }
+
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index {
+            0 => Some(Self::Intersect),
+            1 => Some(Self::Difference),
+            2 => Some(Self::Union),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Provenance {
     Detection,
@@ -337,6 +381,11 @@ pub enum Provenance {
     Merged {
         parts: Vec<Recipe>,
     },
+    Boolean {
+        operator: SetOperator,
+        left: ObjectSetId,
+        right: ObjectSetId,
+    },
     Transformed {
         source: ObjectSetId,
         pinned: Pinned,
@@ -361,6 +410,7 @@ impl Provenance {
             | Self::SpotEdited { .. } => grana_object::Algorithm::Edit,
             Self::Masked { .. } => grana_object::Algorithm::Mask,
             Self::Merged { .. } => grana_object::Algorithm::Merge,
+            Self::Boolean { .. } => grana_object::Algorithm::Boolean,
             Self::Transformed { .. } => grana_object::Algorithm::Plugin,
         }
     }
@@ -483,6 +533,7 @@ impl Provenance {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => &[],
         }
     }
@@ -503,6 +554,7 @@ impl Provenance {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => &[],
         }
     }
@@ -523,6 +575,7 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => &[],
         }
     }
@@ -543,6 +596,7 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::SpotEdited { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => &[],
         }
     }
@@ -563,6 +617,7 @@ impl Provenance {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => None,
         }
     }
@@ -583,6 +638,7 @@ impl Provenance {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => None,
         }
     }
@@ -603,6 +659,7 @@ impl Provenance {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => None,
         }
     }
@@ -623,6 +680,7 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => None,
         }
     }
@@ -651,8 +709,24 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::SpotEdited { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => None,
         }
+    }
+
+    pub fn boolean(&self) -> Option<(SetOperator, ObjectSetId, ObjectSetId)> {
+        match self {
+            Self::Boolean {
+                operator,
+                left,
+                right,
+            } => Some((*operator, *left, *right)),
+            _ => None,
+        }
+    }
+
+    pub fn is_boolean(&self) -> bool {
+        matches!(self, Self::Boolean { .. })
     }
 
     pub fn transformed(&self) -> Option<(ObjectSetId, &Pinned, &[f32])> {
@@ -689,7 +763,8 @@ impl Provenance {
             | Self::Imported { .. }
             | Self::Interop { .. }
             | Self::Attached { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -709,6 +784,7 @@ impl Provenance {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Merged { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => None,
         }
     }
@@ -729,6 +805,7 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => &[],
         }
     }
@@ -762,6 +839,7 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => self.clone(),
         })
     }
@@ -782,6 +860,7 @@ impl Provenance {
             | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => *source == set,
+            Self::Boolean { left, right, .. } => *left == set || *right == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().references(set)),
         }
     }
@@ -802,6 +881,7 @@ impl Provenance {
             | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => *source == set,
+            Self::Boolean { left, right, .. } => *left == set || *right == set,
             Self::Merged { parts } => parts.iter().any(|part| part.provenance().depends_on(set)),
         }
     }
@@ -816,6 +896,11 @@ impl Provenance {
             Self::Spines { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::SpotEdited { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Masked { source, .. } if removed.contains(source) => *self = Self::Detection,
+            Self::Boolean { left, right, .. }
+                if removed.contains(left) || removed.contains(right) =>
+            {
+                *self = Self::Detection
+            }
             Self::Transformed { source, .. } if removed.contains(source) => *self = Self::Detection,
             Self::Merged { parts } => {
                 for part in parts {
@@ -835,6 +920,7 @@ impl Provenance {
             | Self::Spines { .. }
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
+            | Self::Boolean { .. }
             | Self::Transformed { .. } => {}
         }
     }
@@ -861,6 +947,10 @@ impl Provenance {
             | Self::SpotEdited { source, .. }
             | Self::Masked { source, .. }
             | Self::Transformed { source, .. } => sources.push(*source),
+            Self::Boolean { left, right, .. } => {
+                sources.push(*left);
+                sources.push(*right);
+            }
             Self::Merged { parts } => {
                 for part in parts {
                     part.provenance().collect_sources(sources);

@@ -1580,6 +1580,40 @@ pub enum BooleanOperator {
     Or,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetOperator {
+    Intersect,
+    Difference,
+    Union,
+}
+
+impl SetOperator {
+    pub fn operator(self) -> grana_scene::SetOperator {
+        match self {
+            Self::Intersect => grana_scene::SetOperator::Intersect,
+            Self::Difference => grana_scene::SetOperator::Difference,
+            Self::Union => grana_scene::SetOperator::Union,
+        }
+    }
+
+    pub fn of(operator: grana_scene::SetOperator) -> Self {
+        match operator {
+            grana_scene::SetOperator::Intersect => Self::Intersect,
+            grana_scene::SetOperator::Difference => Self::Difference,
+            grana_scene::SetOperator::Union => Self::Union,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Intersect => "intersect",
+            Self::Difference => "difference",
+            Self::Union => "union",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BooleanSpec {
@@ -2346,6 +2380,11 @@ pub enum SourceSpec {
     },
     Merged {
         parts: Vec<PartSpec>,
+    },
+    Boolean {
+        operator: SetOperator,
+        left: String,
+        right: String,
     },
 }
 
@@ -4991,7 +5030,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -5013,7 +5053,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -5035,7 +5076,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -5056,7 +5098,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -5131,7 +5174,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => {
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => {
                 return None;
             }
         })
@@ -5262,7 +5306,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => {}
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => {}
         }
         parameters
     }
@@ -5434,7 +5479,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => return Err(invalid()),
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => return Err(invalid()),
         }
         Ok(())
     }
@@ -5457,7 +5503,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => &[],
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => &[],
         }
     }
 
@@ -5479,7 +5526,8 @@ impl SourceSpec {
             | Self::SpotEdited { .. }
             | Self::Masked { .. }
             | Self::Transformed { .. }
-            | Self::Merged { .. } => None,
+            | Self::Merged { .. }
+            | Self::Boolean { .. } => None,
         }
     }
 
@@ -5809,6 +5857,16 @@ impl SourceSpec {
                     part.source.checked(&part.name)?;
                 }
             }
+            Self::Boolean { left, right, .. } => {
+                validate(left, &format!("the left source of {set}"))?;
+                validate(right, &format!("the right source of {set}"))?;
+                if left == right {
+                    return invalid("combines one object set with itself".to_string());
+                }
+                if left == set || right == set {
+                    return invalid("combines itself".to_string());
+                }
+            }
         }
         Ok(())
     }
@@ -5950,6 +6008,7 @@ impl Protocol {
             SourceSpec::Merged { parts } => {
                 self.kind_of_source_at(&parts.first()?.source, depth + 1)
             }
+            SourceSpec::Boolean { left, .. } => self.kind_of_key(left, depth + 1),
         }
     }
 
@@ -5985,6 +6044,7 @@ impl Protocol {
             SourceSpec::Merged { parts } => {
                 self.channel_of_source_at(&parts.first()?.source, depth + 1)
             }
+            SourceSpec::Boolean { left, .. } => self.channel_of_key(left, depth + 1),
         }
     }
 
@@ -5999,6 +6059,11 @@ impl Protocol {
                 SourceSpec::Merged { parts } => parts
                     .iter()
                     .all(|part| self.kind_of_source(&part.source) == Some(kind)),
+                SourceSpec::Boolean {
+                    operator: SetOperator::Union,
+                    right,
+                    ..
+                } => self.kind_of(right) == Some(kind),
                 _ => true,
             })
     }

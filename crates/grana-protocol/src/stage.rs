@@ -350,6 +350,15 @@ impl Protocol {
                     }
                 }
             }
+            SourceSpec::Boolean { left, right, .. } => {
+                for key in [left, right] {
+                    if !self.sets.iter().any(|set| set.key == *key) {
+                        return Err(ProtocolError::Invalid(format!(
+                            "{key} is not an object set of the protocol"
+                        )));
+                    }
+                }
+            }
             SourceSpec::Labels { label } => {
                 if label.trim().is_empty() {
                     return Err(ProtocolError::Invalid(
@@ -901,6 +910,33 @@ impl Builder<'_> {
                 self.steps.push(Step::Edit { set: id, source });
                 Ok(id)
             }
+            SourceSpec::Boolean {
+                operator,
+                left: left_key,
+                right: right_key,
+            } => {
+                let left = self.reference(left_key)?;
+                let right = self.reference(right_key)?;
+                let operator = operator.operator();
+                let id = self
+                    .scene
+                    .boolean_object(left, right, operator)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "{name} combines an object set that left the scene"
+                        ))
+                    })?;
+                self.rename(id, name, named)?;
+                self.apply_track(id, track);
+                self.steps.push(Step::Boolean {
+                    set: id,
+                    left,
+                    right,
+                    operator,
+                });
+                Ok(id)
+            }
             SourceSpec::Merged { parts } => {
                 let mut built = Vec::with_capacity(parts.len());
                 for part in parts {
@@ -1437,6 +1473,10 @@ fn ordered_steps(steps: Vec<Step>, scene: &Scene) -> Result<Vec<Step>, ProtocolE
             }
             Step::Copy { source, .. } | Step::Transform { source, .. } => {
                 dependencies[index].push(settled(&ready, *source)?)
+            }
+            Step::Boolean { left, right, .. } => {
+                dependencies[index].push(settled(&ready, *left)?);
+                dependencies[index].push(settled(&ready, *right)?);
             }
             Step::Localize { set, .. } => dependencies[index].push(settled(&ready, *set)?),
             Step::Edit { source, .. } => dependencies[index].push(settled(&ready, *source)?),
