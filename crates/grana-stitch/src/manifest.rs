@@ -31,6 +31,29 @@ struct Tile {
     content: Fingerprint,
 }
 
+fn digest(tile: &Source, cancel: &Cancel) -> Result<Option<(u64, Fingerprint)>, Error> {
+    if let Some(path) = tile.path() {
+        let held = grana_file::digested(path, cancel, &|_| false)
+            .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?
+            .ok_or_else(|| Error::new("the stitch was cancelled"))?;
+        return Ok(Some((held.bytes, held.content)));
+    }
+    if cancel.cancelled() {
+        return Err(Error::new("the stitch was cancelled"));
+    }
+    match tile {
+        Source::Remote { url, .. } => {
+            if !url.starts_with("s3://") {
+                return Ok(None);
+            }
+            grana_image::remote_digest(url)
+                .map(|digest| digest.map(|(content, bytes)| (bytes, content)))
+                .map_err(|error| Error::new(format!("failed to fingerprint {url}: {error}")))
+        }
+        Source::File { .. } => unreachable!("a file tile names its path"),
+    }
+}
+
 pub(crate) fn text(
     tiles: &[Source],
     rows: usize,
@@ -38,19 +61,16 @@ pub(crate) fn text(
     channel: usize,
     series: usize,
     cancel: &Cancel,
-) -> Result<String, Error> {
+) -> Result<Option<String>, Error> {
     let mut entries = Vec::with_capacity(tiles.len());
     for tile in tiles {
-        let path = tile
-            .path()
-            .ok_or_else(|| Error::new("every tile of a stitched mosaic is read from a file"))?;
-        let held = grana_file::digested(path, cancel, &|_| false)
-            .map_err(|error| Error::new(format!("failed to read {}: {error}", path.display())))?
-            .ok_or_else(|| Error::new("the stitch was cancelled"))?;
+        let Some((bytes, content)) = digest(tile, cancel)? else {
+            return Ok(None);
+        };
         entries.push(Tile {
             name: tile.label(),
-            bytes: held.bytes,
-            content: held.content,
+            bytes,
+            content,
         });
     }
     toml::to_string(&Manifest {
@@ -61,6 +81,7 @@ pub(crate) fn text(
         series,
         tiles: entries,
     })
+    .map(Some)
     .map_err(|error| Error::new(format!("failed to record the tile manifest: {error}")))
 }
 
@@ -90,12 +111,9 @@ pub fn current(
     }
     manifest.tiles.iter().zip(tiles).all(|(entry, tile)| {
         entry.name == tile.label()
-            && tile.path().is_some_and(|path| {
-                matches!(
-                    grana_file::digested(path, cancel, &|_| false),
-                    Ok(Some(held))
-                        if held.bytes == entry.bytes && held.content == entry.content
-                )
-            })
+            && matches!(
+                digest(tile, cancel),
+                Ok(Some((bytes, content))) if bytes == entry.bytes && content == entry.content
+            )
     })
 }

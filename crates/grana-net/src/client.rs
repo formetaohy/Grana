@@ -262,7 +262,7 @@ impl Client {
             let config = s3::configured();
             if !config.ready() {
                 return Err(Error::S3 {
-                    detail: "the s3 storage needs an endpoint, region and credentials in settings"
+                    detail: "the s3 storage needs an endpoint, region and credentials; run `grana config s3 set`"
                         .to_string(),
                 });
             }
@@ -350,7 +350,7 @@ impl Client {
         let config = s3::configured();
         if !config.ready() {
             return Err(Error::S3 {
-                detail: "the s3 storage needs an endpoint, region and credentials in settings"
+                detail: "the s3 storage needs an endpoint, region and credentials; run `grana config s3 set`"
                     .to_string(),
             });
         }

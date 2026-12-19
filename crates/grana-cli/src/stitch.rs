@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::Error;
 use crate::command::StitchArgs;
 
@@ -5,8 +7,12 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
     let grid = grid_size(&arguments.grid)
         .ok_or_else(|| Error::invalid("the grid must look like <rows>x<cols>"))?;
     let (rows, columns) = grid;
-    let folder = grana_stitch::folder(&arguments.folder)
-        .map_err(|detail| Error::failed(format!("failed to read the tiles: {detail}")))?;
+    let folder = if grana_image::is_remote(&arguments.folder) {
+        grana_stitch::folder_remote(&arguments.folder)
+    } else {
+        grana_stitch::folder(Path::new(&arguments.folder))
+    }
+    .map_err(|detail| Error::failed(format!("failed to read the tiles: {detail}")))?;
     if rows * columns != folder.count() {
         return Err(Error::invalid(format!(
             "the {columns} x {rows} grid does not cover {} tiles",

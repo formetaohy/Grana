@@ -70,6 +70,10 @@ pub fn folder(path: &Path) -> Result<Arc<Folder>, Error> {
     Ok(scanned)
 }
 
+pub fn folder_remote(url: &str) -> Result<Arc<Folder>, Error> {
+    Ok(Arc::new(unfold_remote(url)?))
+}
+
 pub(crate) fn unfold(path: &Path) -> Result<Folder, Error> {
     let files = if grana_image::is_image(path) {
         vec![path.to_path_buf()]
@@ -94,7 +98,7 @@ pub(crate) fn unfold(path: &Path) -> Result<Folder, Error> {
         .ok_or_else(|| Error::new(format!("{} holds no image tile", path.display())))?;
     let series = series_of(&files)?;
     let channels = (0..series)
-        .map(|index| channels_of(first, index))
+        .map(|index| channels_of(&Source::file(first.clone()), index))
         .collect::<Result<Vec<_>, Error>>()?;
     let (rows, columns) = default_grid(files.len());
     Ok(Folder {
@@ -106,15 +110,229 @@ pub(crate) fn unfold(path: &Path) -> Result<Folder, Error> {
     })
 }
 
-fn channels_of(path: &Path, series: usize) -> Result<Vec<String>, Error> {
-    let image = Image::open(&Source::file_series(path.to_path_buf(), series))
-        .map_err(|error| Error::new(format!("failed to open {}: {error}", path.display())))?;
+fn unfold_remote(url: &str) -> Result<Folder, Error> {
+    let tiles = remote_tiles(url)?;
+    let first = tiles
+        .first()
+        .ok_or_else(|| Error::new(format!("{url} holds no remote image tile")))?;
+    let series = remote_series_of(&tiles)?;
+    let channels = (0..series)
+        .map(|index| channels_of(first, index))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let (rows, columns) = default_grid(tiles.len());
+    Ok(Folder {
+        tiles,
+        channels,
+        series,
+        rows,
+        columns,
+    })
+}
+
+fn channels_of(tile: &Source, series: usize) -> Result<Vec<String>, Error> {
+    let source = with_series(tile, series);
+    let image = Image::open(&source)
+        .map_err(|error| Error::new(format!("failed to open {}: {error}", tile.label())))?;
     Ok(image
         .pyramid()
         .channels()
         .iter()
         .map(|channel| channel.name().to_string())
         .collect())
+}
+
+fn with_series(source: &Source, series: usize) -> Source {
+    match source {
+        Source::File {
+            path, group: None, ..
+        } => Source::file_series(path.clone(), series),
+        Source::Remote {
+            url, group: None, ..
+        } => Source::remote_series(url.clone(), series),
+        held => held.clone(),
+    }
+}
+
+fn remote_series_of(tiles: &[Source]) -> Result<usize, Error> {
+    let mut count = None;
+    for tile in tiles {
+        let Source::Remote { url, .. } = tile else {
+            return Err(Error::new(
+                "a remote mosaic holds only remote tiles".to_string(),
+            ));
+        };
+        let scenes = grana_image::remote_series_count(url)
+            .map_err(|error| Error::new(format!("failed to open {url}: {error}")))?;
+        match count {
+            None => count = Some(scenes),
+            Some(known) if known == scenes => {}
+            Some(known) => {
+                return Err(Error::new(format!(
+                    "{url} holds {scenes} series and the first tile holds {known}"
+                )));
+            }
+        }
+    }
+    count.ok_or_else(|| Error::new("a mosaic holds at least one tile".to_string()))
+}
+
+fn remote_tiles(location: &str) -> Result<Vec<Source>, Error> {
+    let location = location.trim_end_matches('/');
+    let target =
+        grana_net::Target::parse(location).map_err(|error| Error::new(error.to_string()))?;
+    if let Some((_, key)) = target.s3_parts() {
+        let listed = grana_net::Client::shared()
+            .list_objects(location)
+            .map_err(|error| Error::new(error.to_string()))?;
+        let prefix = if key.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", key.trim_end_matches('/'))
+        };
+        let mut has_root = false;
+        let mut roots: Vec<String> = Vec::new();
+        for object in &listed {
+            let Some(relative) = object.key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if relative == "zarr.json" || relative == ".zgroup" {
+                has_root = true;
+                continue;
+            }
+            for marker in ["/zarr.json", "/.zgroup"] {
+                if let Some(group) = relative.strip_suffix(marker)
+                    && !group.is_empty()
+                {
+                    roots.push(group.to_string());
+                }
+            }
+        }
+        if has_root {
+            return Ok(vec![Source::remote(location.to_string())]);
+        }
+        roots.sort_by(|left, right| {
+            left.matches('/')
+                .count()
+                .cmp(&right.matches('/').count())
+                .then_with(|| left.cmp(right))
+        });
+        let mut held: Vec<String> = Vec::new();
+        for root in roots {
+            if held.iter().any(|known| {
+                root == *known
+                    || root
+                        .strip_prefix(known.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }) {
+                continue;
+            }
+            held.push(root);
+        }
+        held.sort_by(|left, right| natural_text(left, right));
+        return Ok(held
+            .into_iter()
+            .map(|root| Source::remote(format!("{location}/{root}")))
+            .collect());
+    }
+    if Image::open(&Source::remote(location.to_string())).is_ok() {
+        return Ok(vec![Source::remote(location.to_string())]);
+    }
+    let fetched = grana_net::Client::shared()
+        .get(location, None)
+        .map_err(|error| Error::new(error.to_string()))?
+        .ok_or_else(|| {
+            Error::new(format!(
+                "{location} is neither a remote image nor a readable listing"
+            ))
+        })?;
+    let text = String::from_utf8_lossy(&fetched.bytes);
+    let mut links = Vec::new();
+    for href in hrefs(&text) {
+        if let Some(url) = resolve_link(location, href)
+            && is_zarr_url(&url)
+            && !links.contains(&url)
+        {
+            links.push(url);
+        }
+    }
+    links.sort_by(|left, right| {
+        let left = left.rsplit('/').next().unwrap_or(left);
+        let right = right.rsplit('/').next().unwrap_or(right);
+        natural_text(left, right)
+    });
+    if links.is_empty() {
+        return Err(Error::new(format!("{location} lists no remote image tile")));
+    }
+    Ok(links.into_iter().map(Source::remote).collect())
+}
+
+fn hrefs(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index + 5 <= bytes.len() {
+        if bytes[index..index + 5].eq_ignore_ascii_case(b"href=") {
+            let mut cursor = index + 5;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+                let quote = bytes[cursor];
+                let start = cursor + 1;
+                let mut end = start;
+                while end < bytes.len() && bytes[end] != quote {
+                    end += 1;
+                }
+                if end < bytes.len()
+                    && let Ok(value) = std::str::from_utf8(&bytes[start..end])
+                {
+                    found.push(value);
+                    index = end + 1;
+                    continue;
+                }
+            }
+        }
+        index += 1;
+    }
+    found
+}
+
+fn resolve_link(base: &str, link: &str) -> Option<String> {
+    let link = link.trim();
+    if link.is_empty() || link.starts_with('#') || link.contains("..") {
+        return None;
+    }
+    let link = link.split(['?', '#']).next()?;
+    if link.starts_with("http://") || link.starts_with("https://") {
+        return Some(link.trim_end_matches('/').to_string());
+    }
+    let (scheme, rest) = base.split_once("://")?;
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let host = &rest[..host_end];
+    if let Some(absolute) = link.strip_prefix('/') {
+        return Some(format!(
+            "{scheme}://{host}/{}",
+            absolute.trim_end_matches('/')
+        ));
+    }
+    if let Some(without) = link.strip_prefix("./") {
+        let base_path = &rest[host_end..];
+        let folder = base_path.trim_end_matches('/');
+        return Some(format!(
+            "{scheme}://{host}{folder}/{}",
+            without.trim_end_matches('/')
+        ));
+    }
+    let base_path = rest[host_end..].trim_end_matches('/');
+    Some(format!(
+        "{scheme}://{host}{base_path}/{}",
+        link.trim_end_matches('/')
+    ))
+}
+
+fn is_zarr_url(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.to_ascii_lowercase().ends_with(".zarr")
 }
 
 pub(crate) fn default_grid(count: usize) -> (usize, usize) {
@@ -174,6 +392,10 @@ fn natural(left: &Path, right: &Path) -> Ordering {
     let right = right
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    natural_text(&left, &right)
+}
+
+fn natural_text(left: &str, right: &str) -> Ordering {
     let mut left = left.chars().peekable();
     let mut right = right.chars().peekable();
     loop {

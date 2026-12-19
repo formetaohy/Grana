@@ -758,6 +758,54 @@ impl Session {
     pub fn views(&self) -> &[NamedView] {
         &self.document.views
     }
+    pub fn store_named_view(&mut self, name: &str, view: ViewState) -> Result<(), Fault> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Fault::external(
+                "a named view carries a non-empty name".to_string(),
+            ));
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            return Err(Fault::external(
+                "a named view is stored in an open dataset".to_string(),
+            ));
+        };
+        let time = scene.time();
+        let presentation = scene.presentation();
+        let named = NamedView::new(name, view, time, presentation);
+        match self
+            .document
+            .views
+            .iter()
+            .position(|held| held.name == name)
+        {
+            Some(index) => self.document.views[index] = named,
+            None => self.document.views.push(named),
+        }
+        self.touch();
+        Ok(())
+    }
+    pub fn apply_named_view(&mut self, name: &str) -> Result<(), Fault> {
+        let index = self
+            .document
+            .views
+            .iter()
+            .position(|view| view.name == name)
+            .ok_or_else(|| Fault::external(format!("the project holds no view named `{name}`")))?;
+        if self.apply_view(index) {
+            Ok(())
+        } else {
+            let detail = self
+                .notices
+                .top()
+                .map(|message| message.text(grana_i18n::Language::English))
+                .unwrap_or_else(|| format!("the view `{name}` could not be applied"));
+            Err(Fault::external(detail))
+        }
+    }
+    pub fn fingerprinted(&self) -> bool {
+        self.fingerprint.is_some()
+    }
     pub fn figure(&self) -> &grana_board::Figure {
         &self.document.figure
     }

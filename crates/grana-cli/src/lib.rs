@@ -8,7 +8,9 @@ mod config;
 mod deconvolve;
 mod driver;
 mod inspect;
+mod open;
 mod plugin;
+mod project;
 mod protocol;
 mod render;
 mod session;
@@ -116,6 +118,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Inspect(arguments) => inspect::run(arguments),
         Command::Render(arguments) => render::command(arguments),
         Command::Session(arguments) => session::run(arguments),
+        Command::Project { command } => project::run(command),
         Command::Analyze(arguments) => analyze::run(arguments),
         Command::Validate(arguments) => validate::run(arguments),
         Command::Protocol { command } => protocol::run(command),

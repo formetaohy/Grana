@@ -49,10 +49,18 @@ pub(super) fn halo(spec: &DerivedSpec, info: Level) -> Result<[u32; 3], Channels
                 name: spec.name().to_string(),
             })
         })?,
-        Operation::Background(background) => background
-            .radius()
-            .map_axis(spacing, |radius, step| radius / step)
-            .map(|radius| (radius.round() as u32).max(1)),
+        Operation::Background(background) => {
+            let radius = background.radius();
+            let steps = [spacing.x(), spacing.y(), spacing.z()];
+            let mut halo = [0u32; 3];
+            for axis in 0..3 {
+                if limits[axis] <= 1 {
+                    continue;
+                }
+                halo[axis] = (radius / steps[axis]).round().max(1.0) as u32;
+            }
+            halo
+        }
         Operation::PixelClassifier(classifier) => match classifier.sigma() {
             Some(sigma) => smooth_halo(spacing, sigma, extent),
             None => [0; 3],

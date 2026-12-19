@@ -115,6 +115,9 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
         request.series,
         cancel,
     )?;
+    let sidecar = manifest
+        .as_deref()
+        .map(|text| (crate::manifest::FILE, text));
     let mosaic = Mosaic::new(request, cancel)?;
     let name = request.output.file_stem().map_or_else(
         || "stitched".to_string(),
@@ -150,7 +153,7 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
         fill: Fill::FinestLevel(&fill),
         cancel,
         progress: &mut progress,
-        sidecar: Some((crate::manifest::FILE, &manifest)),
+        sidecar,
     };
     let written = grana_format::zarr::write_image(&request.output, &mut image)
         .map_err(|error| Error::new(error.to_string()))?;
@@ -477,6 +480,9 @@ pub(crate) fn at_series(source: &Source, series: usize) -> Source {
         Source::File {
             path, group: None, ..
         } => Source::file_series(path.clone(), series),
+        Source::Remote {
+            url, group: None, ..
+        } => Source::remote_series(url.clone(), series),
         held => held.clone(),
     }
 }

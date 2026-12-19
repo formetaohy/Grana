@@ -13,7 +13,7 @@ impl Session {
         self.begin_load_series(path, 0)
     }
 
-    pub(crate) fn begin_load_series(&mut self, path: PathBuf, series: usize) -> Transfer {
+    pub fn begin_load_series(&mut self, path: PathBuf, series: usize) -> Transfer {
         grana_log::info!(target: "grana::session", path = %path.display(), series, "opening an image");
         self.batch_review_pending = None;
         self.stitch = None;
@@ -41,7 +41,7 @@ impl Session {
         self.begin_remote_series(url, 0)
     }
 
-    pub(crate) fn begin_remote_series(&mut self, url: String, series: usize) -> Transfer {
+    pub fn begin_remote_series(&mut self, url: String, series: usize) -> Transfer {
         if self.reject_transfer() {
             return Transfer::Refused;
         }

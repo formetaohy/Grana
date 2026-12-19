@@ -62,8 +62,8 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
 }
 
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
-    let mut session =
-        crate::render::open(&arguments.input).map_err(|fault| Error::failed(fault.to_string()))?;
+    let mut session = crate::open::session(&arguments.input, 0)
+        .map_err(|fault| Error::failed(fault.to_string()))?;
     let protocol = session
         .capture_current_protocol()
         .map_err(|fault| Error::failed(fault.to_string()))?;

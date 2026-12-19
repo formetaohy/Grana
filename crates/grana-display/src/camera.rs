@@ -484,7 +484,35 @@ impl Camera {
         }
     }
 
+    fn plausible(state: &CameraState) -> bool {
+        state.pivot.iter().all(|value| value.is_finite())
+            && state.yaw.is_finite()
+            && state.pitch.is_finite()
+            && (-PITCH_LIMIT..=PITCH_LIMIT).contains(&state.pitch)
+            && state.distance.is_finite()
+            && state.distance > 0.0
+            && state.fov_y > 1.0f32.to_radians()
+            && state.fov_y < 179.0f32.to_radians()
+            && state.aperture.is_finite()
+            && (0.0..=APERTURE_LIMIT).contains(&state.aperture)
+            && state.focus.is_finite()
+            && state.focus > 0.0
+            && state.focus <= FOCUS_LIMIT
+    }
+
+    pub fn try_restore(&mut self, state: CameraState) -> Result<(), String> {
+        if !Self::plausible(&state) {
+            return Err("a camera state describes a plausible view".to_string());
+        }
+        self.restore(state);
+        Ok(())
+    }
+
     pub fn restore(&mut self, state: CameraState) {
+        assert!(
+            Self::plausible(&state),
+            "a camera state describes a plausible view"
+        );
         let CameraState {
             pivot,
             yaw,
@@ -496,22 +524,6 @@ impl Camera {
             focus,
             slice,
         } = state;
-        assert!(
-            pivot.iter().all(|value| value.is_finite())
-                && yaw.is_finite()
-                && pitch.is_finite()
-                && (-PITCH_LIMIT..=PITCH_LIMIT).contains(&pitch)
-                && distance.is_finite()
-                && distance > 0.0
-                && fov_y > 1.0f32.to_radians()
-                && fov_y < 179.0f32.to_radians()
-                && aperture.is_finite()
-                && (0.0..=APERTURE_LIMIT).contains(&aperture)
-                && focus.is_finite()
-                && focus > 0.0
-                && focus <= FOCUS_LIMIT,
-            "a camera state describes a plausible view"
-        );
         self.pivot = Vec3::from(pivot);
         self.yaw = yaw;
         self.pitch = pitch;

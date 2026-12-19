@@ -1,27 +1,26 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
+use grana_i18n::Fault;
 use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
 use grana_project::ViewState;
+use grana_recipe::RenderParams;
 use grana_scene::Scene;
-use grana_session::{Command, Kind as MessageKind, Session, Transfer};
+use grana_session::{Command, Session};
 use grana_volume::Projection;
 
 use crate::Error;
 use crate::bricks::ImageBricks;
 use crate::command::RenderArgs;
-use grana_i18n::Fault;
-
-const OPEN_LIMIT: Duration = Duration::from_secs(600);
-const OPEN_POLL: Duration = Duration::from_millis(10);
 
 pub(crate) struct Request {
-    pub input: PathBuf,
+    pub input: String,
     pub output: PathBuf,
+    pub series: usize,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub frame: Option<u32>,
@@ -29,6 +28,9 @@ pub(crate) struct Request {
     pub lineage: Option<String>,
     pub transparent: bool,
     pub projection: Option<Projection>,
+    pub params: Option<PathBuf>,
+    pub write_params: Option<PathBuf>,
+    pub save_view: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +46,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     let request = Request {
         input: arguments.input,
         output: arguments.output,
+        series: arguments.series.unwrap_or(0),
         width: arguments.width,
         height: arguments.height,
         frame: arguments.frame,
@@ -51,6 +54,9 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         lineage: arguments.lineage,
         transparent: arguments.transparent,
         projection: arguments.projection.map(|value| value.projection()),
+        params: arguments.params,
+        write_params: arguments.write_params,
+        save_view: arguments.save_view,
     };
     match run(&request) {
         Ok(path) => {
@@ -83,6 +89,19 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
     if request.lineage.is_some() && request.height.is_some() {
         return Err(Fault::LineageNoHeight);
     }
+    if request.lineage.is_some() && request.save_view.is_some() {
+        return Err(Fault::external(
+            "a lineage page carries no camera to save as a named view".to_string(),
+        ));
+    }
+    if request.save_view.is_some()
+        && (grana_image::is_remote(&request.input)
+            || !grana_project::is_project(Path::new(&request.input)))
+    {
+        return Err(Fault::external(
+            "saving a named view needs a grana project input".to_string(),
+        ));
+    }
     if request.output.exists() && kind == DestinationKind::Sequence {
         return Err(Fault::SequenceFolderExists {
             path: request.output.display().to_string(),
@@ -96,20 +115,51 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
             detail: error.to_string(),
         })?;
     }
+    let params = match &request.params {
+        Some(path) => {
+            RenderParams::read(path).map_err(|error| Fault::external(error.to_string()))?
+        }
+        None => RenderParams::default(),
+    };
     let opening = Instant::now();
-    let mut session = open(&request.input)?;
+    let mut session = crate::open::session(&request.input, request.series)?;
     let opened = opening.elapsed();
+    if let Some(name) = request.view.as_deref() {
+        if !session.views().iter().any(|view| view.name == name) {
+            return Err(Fault::NoViewNamed {
+                path: request.input.clone(),
+                view: name.to_string(),
+            });
+        }
+        session.apply_named_view(name)?;
+    }
+    params
+        .apply_scene(&mut session)
+        .map_err(|error| Fault::external(error.to_string()))?;
     project(&mut session, request.projection);
-    let view = named(&mut session, request.view.as_deref(), &request.input)?;
-    let scene = session.scene().expect("the opened session holds a scene");
-    let image = session.image().expect("the opened session holds an image");
+    let frames = session
+        .scene()
+        .expect("the opened session holds a scene")
+        .frame_count();
+    let frame = request.frame.or(params.frame).unwrap_or_else(|| {
+        session
+            .scene()
+            .expect("the opened session holds a scene")
+            .time()
+    });
+    if frame >= frames {
+        return Err(Fault::FrameOutside { frames, frame });
+    }
+    session.execute(Command::SetTime(frame));
+    let saved_view = session.take_view();
     let plan = if let Some(name) = &request.lineage {
+        let scene = session.scene().expect("the opened session holds a scene");
         let set = scene
             .objects
             .iter()
             .find(|set| set.name() == name)
             .ok_or_else(|| Fault::NoObjectSetNamed {
-                path: request.input.display().to_string(),
+                path: request.input.clone(),
                 set: name.clone(),
             })?
             .id();
@@ -120,6 +170,7 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
             .ok_or_else(|| Fault::NoTrackedLineage { name: name.clone() })?;
         let width = request
             .width
+            .or(params.width)
             .unwrap_or(grana_figure::lineage::DEFAULT_WIDTH);
         let page = grana_figure::lineage::page_size(tracks.set().len(), width)?;
         if grana_display::OutputSize::try_of(page[0], page[1]).is_none() {
@@ -129,20 +180,13 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
             });
         }
         let size = OutputSize::of(page[0], page[1]);
-        let time = request.frame.unwrap_or_else(|| scene.time());
-        if time >= scene.frame_count() {
-            return Err(Fault::FrameOutside {
-                frames: scene.frame_count(),
-                frame: time,
-            });
-        }
         let camera = Camera::new(35.0);
         Plan::lineage(
             request.output.clone(),
             set,
             size,
             Pose {
-                time,
+                time: frame,
                 camera: camera.state(),
                 look: None,
             },
@@ -151,13 +195,16 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
     } else {
         let mut camera = Camera::new(35.0);
         let mut timeline = session.timeline().clone();
-        if let Some(view) = &view {
+        if let Some(view) = &saved_view {
             camera.restore(view.camera);
             timeline = view.timeline.clone();
         }
-        let width = request.width.unwrap_or_else(|| default_width(&view, kind));
+        let width = request
+            .width
+            .or(params.width)
+            .unwrap_or_else(|| default_width(&saved_view, kind));
         let even = kind == DestinationKind::Movie;
-        let size = match request.height {
+        let size = match request.height.or(params.height) {
             Some(height) => {
                 OutputSize::try_of(width, height).ok_or(Fault::OutputSize { width, height })?
             }
@@ -175,27 +222,93 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
             }
         };
         let size = if even { size.even() } else { size };
-        if view.is_none() {
-            camera.fit(scene.dataset.world_size(), aspect(size.to_array()));
+        if saved_view.is_none() {
+            camera.fit(
+                session
+                    .scene()
+                    .expect("the opened session holds a scene")
+                    .dataset
+                    .world_size(),
+                aspect(size.to_array()),
+            );
         }
+        params
+            .apply_camera(&session, &mut camera, aspect(size.to_array()))
+            .map_err(|error| Fault::external(error.to_string()))?;
+        let transparent = request.transparent
+            || params.transparent.unwrap_or_else(|| {
+                saved_view
+                    .as_ref()
+                    .is_some_and(|view| view.export.transparent)
+            });
+        if let Some(path) = &request.write_params {
+            let effective = RenderParams::capture(
+                &session,
+                &camera,
+                size.width(),
+                size.height(),
+                frame,
+                transparent,
+            );
+            let text = effective
+                .to_toml()
+                .map_err(|error| Fault::external(error.to_string()))?;
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).map_err(|error| Fault::Create {
+                    path: parent.display().to_string(),
+                    detail: error.to_string(),
+                })?;
+            }
+            grana_file::write(path, text.as_bytes()).map_err(|error| Fault::Write {
+                path: path.display().to_string(),
+                detail: error.to_string(),
+            })?;
+        }
+        if let Some(name) = &request.save_view {
+            let mut export = session.export();
+            match kind {
+                DestinationKind::Movie => export.movie = size.width(),
+                DestinationKind::Image | DestinationKind::Figure | DestinationKind::Sequence => {
+                    export.image = size.width()
+                }
+                DestinationKind::Lineage => unreachable!("a lineage page saves no view"),
+            }
+            export.transparent = transparent;
+            let view = ViewState {
+                camera: camera.state(),
+                timeline: timeline.clone(),
+                export,
+            };
+            session
+                .store_named_view(name, view.clone())
+                .map_err(|fault| Fault::external(fault.to_string()))?;
+            crate::open::await_identity(&mut session, &request.input)?;
+            crate::open::save_project(&mut session, Path::new(&request.input), view)?;
+        }
+        let scene = session.scene().expect("the opened session holds a scene");
         Job {
             kind,
             output: &request.output,
             camera: &camera,
             timeline: &timeline,
             scene,
-            request,
             size,
+            frame,
+            transparent,
         }
         .plan()?
     };
+    let scene = session.scene().expect("the opened session holds a scene");
+    let image = session.image().expect("the opened session holds an image");
     let surfaces = match session.surface_cache() {
         Some(cache) => {
             Arc::new(crate::surfaces::Traced::new(cache)) as Arc<dyn grana_offline::Surfaces>
         }
         None => {
             return Err(Fault::ChannelsOpening {
-                path: request.input.display().to_string(),
+                path: request.input.clone(),
             });
         }
     };
@@ -275,8 +388,9 @@ struct Job<'a> {
     camera: &'a Camera,
     timeline: &'a Timeline,
     scene: &'a Scene,
-    request: &'a Request,
     size: OutputSize,
+    frame: u32,
+    transparent: bool,
 }
 
 impl Job<'_> {
@@ -285,20 +399,18 @@ impl Job<'_> {
         let region = self.scene.region;
         match self.kind {
             DestinationKind::Image => {
-                let frames = self.scene.frame_count();
-                let time = self.request.frame.unwrap_or(self.scene.time());
-                if time >= frames {
+                if self.frame >= self.scene.frame_count() {
                     return Err(Fault::FrameOutside {
-                        frames,
-                        frame: time,
+                        frames: self.scene.frame_count(),
+                        frame: self.frame,
                     });
                 }
                 Ok(Plan::image(
                     self.output.to_path_buf(),
                     self.size,
-                    self.request.transparent,
+                    self.transparent,
                     Pose {
-                        time,
+                        time: self.frame,
                         camera,
                         look: None,
                     },
@@ -306,20 +418,18 @@ impl Job<'_> {
                 ))
             }
             DestinationKind::Figure => {
-                let frames = self.scene.frame_count();
-                let time = self.request.frame.unwrap_or(self.scene.time());
-                if time >= frames {
+                if self.frame >= self.scene.frame_count() {
                     return Err(Fault::FrameOutside {
-                        frames,
-                        frame: time,
+                        frames: self.scene.frame_count(),
+                        frame: self.frame,
                     });
                 }
                 Ok(Plan::figure(
                     self.output.to_path_buf(),
                     self.size,
-                    self.request.transparent,
+                    self.transparent,
                     Pose {
-                        time,
+                        time: self.frame,
                         camera,
                         look: None,
                     },
@@ -335,7 +445,7 @@ impl Job<'_> {
                 Ok(Plan::movie(
                     self.output.to_path_buf(),
                     self.size,
-                    self.request.transparent,
+                    self.transparent,
                     poses,
                     self.timeline.fps(),
                     region,
@@ -351,7 +461,7 @@ impl Job<'_> {
                     self.output.to_path_buf(),
                     grana_session::slug(self.scene.dataset.name()),
                     self.size,
-                    self.request.transparent,
+                    self.transparent,
                     poses,
                     region,
                 ))
@@ -388,43 +498,6 @@ fn classify(output: &Path, lineage: bool) -> Result<DestinationKind, Fault> {
     }
 }
 
-pub(crate) fn open(input: &Path) -> Result<Session, Fault> {
-    if !input.exists() {
-        return Err(Fault::InputMissing {
-            path: input.display().to_string(),
-        });
-    }
-    let language = grana_i18n::Language::English;
-    let mut session = Session::new();
-    if !matches!(session.open_path(input.to_path_buf()), Transfer::Started) {
-        return Err(match session.message() {
-            Some(message) => Fault::external(message.text(language)),
-            None => Fault::CouldNotOpen {
-                path: input.display().to_string(),
-            },
-        });
-    }
-    let start = Instant::now();
-    loop {
-        session.poll();
-        if session.scene().is_some() {
-            return Ok(session);
-        }
-        if let Some(message) = session.message()
-            && message.kind() == MessageKind::Error
-        {
-            return Err(Fault::external(message.text(language)));
-        }
-        if start.elapsed() >= OPEN_LIMIT {
-            return Err(Fault::OpenTimeout {
-                path: input.display().to_string(),
-                seconds: OPEN_LIMIT.as_secs(),
-            });
-        }
-        std::thread::sleep(OPEN_POLL);
-    }
-}
-
 fn project(session: &mut Session, projection: Option<Projection>) {
     let Some(projection) = projection else {
         return;
@@ -435,26 +508,6 @@ fn project(session: &mut Session, projection: Option<Projection>) {
             channel,
             projection,
         });
-    }
-}
-
-fn named(
-    session: &mut Session,
-    name: Option<&str>,
-    input: &Path,
-) -> Result<Option<ViewState>, Fault> {
-    match name {
-        Some(name) => session
-            .views()
-            .iter()
-            .find(|view| view.name == name)
-            .map(|view| view.view.clone())
-            .ok_or_else(|| Fault::NoViewNamed {
-                path: input.display().to_string(),
-                view: name.to_string(),
-            })
-            .map(Some),
-        None => Ok(session.take_view()),
     }
 }
 

@@ -11,7 +11,7 @@ pub use manifest::current;
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
 pub use multiview::{Dataset, Reconstruction, Settings, View, deconvolve, deconvolve_to};
 pub use run::{Request, Summary, stitch};
-pub use tile::{Folder, folder};
+pub use tile::{Folder, folder, folder_remote};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{detail}")]

@@ -5,17 +5,12 @@ use std::time::{Duration, Instant};
 use grana_display::Camera;
 use grana_engine::{Engine, View};
 use grana_gpu::Headless;
-use grana_session::{Command, Session, Transfer};
+use grana_session::{Command, Session};
 use grana_volume::Projection;
 use serde::Deserialize;
 
-fn language() -> grana_i18n::Language {
-    grana_i18n::Language::English
-}
-
 const STEP_LIMIT: Duration = Duration::from_secs(240);
 const IDLE_POLL: Duration = Duration::from_millis(1);
-const OPEN_LIMIT: Duration = Duration::from_secs(600);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -205,7 +200,7 @@ fn plain_stem(stem: &str) -> Result<String, String> {
         .ok_or_else(|| format!("a session step image name `{stem}` is a plain file name"))
 }
 
-pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
+pub(crate) fn run(input: &str, series: usize, script: &Path) -> Result<PathBuf, String> {
     let script = read(script)?;
     if script.width == 0 || script.height == 0 {
         return Err("a session script sizes its viewport to at least one pixel".to_string());
@@ -222,10 +217,7 @@ pub(crate) fn run(input: &Path, script: &Path) -> Result<PathBuf, String> {
             script.output.display()
         )
     })?;
-    if !input.exists() {
-        return Err(format!("{} does not exist", input.display()));
-    }
-    let mut session = open(input)?;
+    let mut session = crate::open::session(input, series).map_err(|fault| fault.to_string())?;
     let headless = Headless::shared()?;
     if script
         .budget
@@ -331,36 +323,6 @@ fn read(path: &Path) -> Result<Script, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
     toml::from_str(&text).map_err(|error| format!("failed to parse {}: {error}", path.display()))
-}
-
-fn open(input: &Path) -> Result<Session, String> {
-    let mut session = Session::new();
-    if !matches!(session.open_path(input.to_path_buf()), Transfer::Started) {
-        return Err(match session.message() {
-            Some(message) => message.text(language()),
-            None => format!("{} could not be opened", input.display()),
-        });
-    }
-    let start = Instant::now();
-    loop {
-        session.poll();
-        if session.scene().is_some() {
-            return Ok(session);
-        }
-        if let Some(message) = session.message()
-            && message.kind() == grana_session::Kind::Error
-        {
-            return Err(message.text(language()));
-        }
-        if start.elapsed() >= OPEN_LIMIT {
-            return Err(format!(
-                "{} did not open within {} seconds",
-                input.display(),
-                OPEN_LIMIT.as_secs()
-            ));
-        }
-        std::thread::sleep(IDLE_POLL);
-    }
 }
 
 fn apply(

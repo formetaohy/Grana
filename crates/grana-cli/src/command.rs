@@ -22,6 +22,11 @@ pub(crate) enum Command {
     Render(RenderArgs),
     #[command(about = "Run a rendering session script and write its report")]
     Session(SessionArgs),
+    #[command(about = "Build a grana project from a dataset and a recipe script")]
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
     #[command(about = "Run an analysis protocol across datasets")]
     Analyze(AnalyzeArgs),
     #[command(about = "Validate a protocol file")]
@@ -95,10 +100,12 @@ pub(crate) struct InspectArgs {
 
 #[derive(Args)]
 pub(crate) struct RenderArgs {
-    #[arg(help = "Dataset or project to render")]
-    pub input: PathBuf,
+    #[arg(help = "Dataset path, remote url or project to render")]
+    pub input: String,
     #[arg(help = "Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames")]
     pub output: PathBuf,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
     #[arg(long, help = "Output width in pixels")]
     pub width: Option<u32>,
     #[arg(long, help = "Output height in pixels")]
@@ -113,14 +120,49 @@ pub(crate) struct RenderArgs {
     pub transparent: bool,
     #[arg(long, value_enum, help = "Channel projection")]
     pub projection: Option<ProjectionArg>,
+    #[arg(
+        long,
+        help = "Toml file overriding channels, clip, slice, camera, exposure and shading"
+    )]
+    pub params: Option<PathBuf>,
+    #[arg(
+        long = "write-params",
+        help = "Write the effective render parameters to a toml file"
+    )]
+    pub write_params: Option<PathBuf>,
+    #[arg(
+        long = "save-view",
+        help = "Save the effective view as a named view in the project input"
+    )]
+    pub save_view: Option<String>,
 }
 
 #[derive(Args)]
 pub(crate) struct SessionArgs {
-    #[arg(help = "Dataset or project to render")]
-    pub input: PathBuf,
+    #[arg(help = "Dataset path, remote url or project to render")]
+    pub input: String,
     #[arg(help = "Session script in toml")]
     pub script: PathBuf,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ProjectCommand {
+    #[command(about = "Open a dataset, apply a recipe script and save a grana project")]
+    Build(ProjectBuildArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct ProjectBuildArgs {
+    #[arg(help = "Dataset path or remote url")]
+    pub input: String,
+    #[arg(help = "Recipe script in toml")]
+    pub script: PathBuf,
+    #[arg(help = "Destination grana project file")]
+    pub output: PathBuf,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
 }
 
 #[derive(Args)]
@@ -210,8 +252,8 @@ pub(crate) struct ProtocolInitArgs {
 
 #[derive(Args)]
 pub(crate) struct ProtocolCaptureArgs {
-    #[arg(help = "Project file or dataset with an open document state")]
-    pub input: PathBuf,
+    #[arg(help = "Project file, dataset path or remote url")]
+    pub input: String,
     #[arg(
         long,
         help = "Destination protocol file; prints to stdout when omitted"
@@ -254,8 +296,8 @@ pub(crate) struct ProtocolSweepArgs {
 
 #[derive(Args)]
 pub(crate) struct StitchArgs {
-    #[arg(help = "Folder holding the tile files")]
-    pub folder: PathBuf,
+    #[arg(help = "Folder or remote url holding the tile files")]
+    pub folder: String,
     #[arg(help = "Destination ome-zarr folder")]
     pub output: PathBuf,
     #[arg(help = "Grid size as rowsxcols")]

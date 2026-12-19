@@ -29,6 +29,7 @@ grana-project = { workspace = true }
 grana-protocol = { workspace = true }
 grana-query = { workspace = true }
 grana-raster = { workspace = true }
+grana-recipe = { workspace = true }
 grana-render = { workspace = true }
 grana-scene = { workspace = true }
 grana-session = { workspace = true }

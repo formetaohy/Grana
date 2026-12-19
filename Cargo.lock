@@ -3827,6 +3827,7 @@ dependencies = [
  "grana-protocol",
  "grana-query",
  "grana-raster",
+ "grana-recipe",
  "grana-render",
  "grana-scene",
  "grana-session",
@@ -4389,6 +4390,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-recipe"
+version = "0.2.3"
+dependencies = [
+ "glam 0.30.10",
+ "grana-display",
+ "grana-i18n",
+ "grana-measure",
+ "grana-object",
+ "grana-project",
+ "grana-scene",
+ "grana-session",
+ "grana-volume",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "grana-render"
 version = "0.2.3"
 dependencies = [
@@ -4543,6 +4562,7 @@ dependencies = [
  "grana-file",
  "grana-format",
  "grana-image",
+ "grana-net",
  "grana-optics",
  "grana-restore",
  "grana-store",
