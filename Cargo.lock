@@ -3975,6 +3975,7 @@ dependencies = [
  "glam 0.30.10",
  "grana-i18n",
  "grana-measure",
+ "grana-object",
  "grana-profile",
  "grana-ui",
  "grana-volume",

@@ -660,6 +660,11 @@ impl Session {
                     scene.set_object_meshes(set, meshes);
                 }
             }
+            Command::SetObjectTrackExports { set, exports } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.set_object_track_exports(set, exports);
+                }
+            }
             Command::SetMask(source) => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_mask(source);
@@ -1181,6 +1186,8 @@ impl Session {
             }
             Command::ExportDistanceProfileCsv(set) => self.export_distance_profile_csv(set),
             Command::ExportDistanceProfileSvg(set) => effects.distance_profile = Some(set),
+            Command::ExportMorphProfileCsv(id) => self.export_morph_profile_csv(id),
+            Command::ExportMorphProfileSvg(id) => effects.morph_profile = Some(id),
             Command::AnalyzeLocalizations(set) => self.start_localizations(set),
             Command::SetLocalizationSpec { set, spec } => {
                 if let Some(scene) = self.document.scene.as_mut() {

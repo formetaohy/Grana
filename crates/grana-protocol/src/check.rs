@@ -332,6 +332,14 @@ impl Protocol {
                     )));
                 }
             }
+            for (index, export) in set.track_exports.iter().enumerate() {
+                if set.track_exports[..index].contains(export) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} carries a duplicate track export",
+                        set.name
+                    )));
+                }
+            }
             if let Some(measure) = &set.measure {
                 measure.checked(
                     &set.name,

@@ -1963,6 +1963,16 @@ impl Scene {
             .is_some_and(|set| set.set_meshes(meshes))
     }
 
+    pub fn set_object_track_exports(
+        &mut self,
+        id: ObjectSetId,
+        exports: Vec<crate::TrackExport>,
+    ) -> bool {
+        self.objects
+            .get_mut(id)
+            .is_some_and(|set| set.set_track_exports(exports))
+    }
+
     pub fn set_mask(&mut self, source: Option<ObjectSetId>) {
         if let Some(source) = source {
             assert!(

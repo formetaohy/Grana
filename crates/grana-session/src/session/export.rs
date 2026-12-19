@@ -519,6 +519,51 @@ impl Session {
         self.start_file_export(Label::DistanceProfile(name), path, text);
     }
 
+    pub(super) fn export_morph_profile_csv(&mut self, id: MorphProfileId) {
+        if self.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            self.notices
+                .say(Message::error(Notice::OpenDatasetAnalysing));
+            return;
+        };
+        if scene.profiles.get(id).is_none() {
+            return;
+        }
+        let file_name = format!(
+            "{}-morph-{}.csv",
+            crate::slug(scene.dataset.name()),
+            id.raw()
+        );
+        let title = grana_i18n::dialog::export_morph_profile_csv(self.language);
+        self.ask(
+            Inquiry::save(title, file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
+            move |session, path| {
+                if let Some(path) = path {
+                    session.write_morph_profile_csv(id, path);
+                }
+            },
+        );
+    }
+
+    fn write_morph_profile_csv(&mut self, id: MorphProfileId, path: PathBuf) {
+        let Some(scene) = self.document.scene.as_ref() else {
+            return;
+        };
+        let Some(profile) = scene.profiles.get(id) else {
+            return;
+        };
+        let name = scene
+            .objects
+            .get(profile.set())
+            .map_or_else(|| "morphology".to_string(), |set| set.name().to_string());
+        let text = grana_pipeline::morph::csv_text(profile, scene.space());
+        self.start_file_export(Label::MorphProfile(name), path, text);
+    }
+
     fn export_spatial(&mut self) {
         let Some(scene) = self.document.scene.as_ref() else {
             return;

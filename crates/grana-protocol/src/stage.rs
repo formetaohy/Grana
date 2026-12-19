@@ -555,6 +555,15 @@ impl Protocol {
                 set.set_visible(spec.visible);
                 set.set_labels(spec.labels);
             }
+            if !spec.track_exports.is_empty() {
+                builder.scene.set_object_track_exports(
+                    id,
+                    spec.track_exports
+                        .iter()
+                        .map(|export| export.export())
+                        .collect(),
+                );
+            }
             if !spec.external.is_empty() {
                 let columns = spec
                     .external

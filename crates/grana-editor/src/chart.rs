@@ -1,11 +1,10 @@
-use std::sync::Arc;
-
-use grana_chart::{Chart, DistributionStyle, Gates, Heading, Page, describe};
+use grana_chart::{Chart, DistributionStyle, Page};
 use grana_i18n::Language;
-use grana_measure::{Filter, Plot, Table};
 use grana_session::SessionView;
 
 use crate::state::Workspace;
+
+pub(crate) use grana_chart::measure::category_flags;
 
 pub(crate) use grana_report::{
     Request as ComparisonRequest, chart as comparison_chart, group_names, set_names,
@@ -25,6 +24,28 @@ pub fn distance_profile_page(
     language: Language,
 ) -> Option<Page> {
     crate::distance::page(view.scene?, set, language)
+}
+
+pub fn morph_profile_page(
+    view: &SessionView<'_>,
+    id: grana_scene::MorphProfileId,
+    language: Language,
+) -> Option<Page> {
+    let scene = view.scene?;
+    let profile = scene.profiles.get(id)?;
+    let name = scene
+        .objects
+        .get(profile.set())
+        .map_or_else(|| "profile".to_string(), |set| set.name().to_string());
+    let title = format!("{name} #{}", profile.object().raw());
+    let unit = grana_measure::Unit::length(scene.space()).suffix();
+    Some(grana_chart::morph::page(
+        profile.shape(),
+        title,
+        unit,
+        DistributionStyle::Box,
+        language,
+    ))
 }
 
 pub fn comparison_page(view: &SessionView<'_>, workspace: &Workspace) -> Option<Page> {
@@ -124,72 +145,17 @@ fn plot_page(
 ) -> Option<Chart> {
     let measure = view.measure;
     let table = measure.table()?;
-    let plot = measure.plot()?.clone();
+    let plot = measure.plot()?;
     let target = measure
         .target()
         .and_then(|id| view.scene.and_then(|scene| scene.objects.get(id)))
         .map(|set| set.name().to_string());
-    let description = describe::plot(language, &plot, table, target.as_deref());
-    let gate = match &plot {
-        Plot::Histogram(histogram) => Gates {
-            x: range(measure.filters(), histogram.column()),
-            y: None,
-            ..Gates::default()
-        },
-        Plot::Categories(categories) => Gates {
-            x_categories: category_flags(table, measure.filters(), categories.column()),
-            ..Gates::default()
-        },
-        Plot::Scatter(scatter) => Gates {
-            x: range(measure.filters(), scatter.x()),
-            y: range(measure.filters(), scatter.y()),
-            x_categories: category_flags(table, measure.filters(), scatter.x()),
-            y_categories: category_flags(table, measure.filters(), scatter.y()),
-        },
-        Plot::Distribution(distribution) => Gates {
-            x: range(measure.filters(), distribution.column()),
-            y: None,
-            ..Gates::default()
-        },
-        Plot::Trend(trend) => Gates {
-            y: range(measure.filters(), trend.column()),
-            ..Gates::default()
-        },
-        Plot::Ripley(_) | Plot::NearestNeighbour(_) => Gates::default(),
-        Plot::Enrichment(_) => Gates::default(),
-    };
-    Some(Chart {
-        heading: Heading::new(description.title, description.y, description.x)
-            .with_summary(description.summary)
-            .with_empty(description.empty)
-            .with_language(language),
+    Some(grana_chart::measure::chart(
         plot,
-        gate,
-        highlight: None,
+        table,
+        measure.filters(),
+        target.as_deref(),
         distribution,
-    })
-}
-
-fn range(filters: &[Filter], column: usize) -> Option<(f32, f32)> {
-    filters
-        .iter()
-        .find(|filter| filter.column() == column)
-        .and_then(|filter| filter.range())
-        .map(|(minimum, maximum)| (minimum as f32, maximum as f32))
-}
-
-pub(crate) fn category_flags(
-    table: &Table,
-    filters: &[Filter],
-    column: usize,
-) -> Option<Arc<[bool]>> {
-    let count = table.columns().get(column)?.categories()?.len();
-    let filter = filters.iter().find(|filter| filter.column() == column)?;
-    let selected = filter.codes()?;
-    Some(
-        (0..count)
-            .map(|code| selected.binary_search(&(code as u32)).is_ok())
-            .collect::<Vec<_>>()
-            .into(),
-    )
+        language,
+    ))
 }

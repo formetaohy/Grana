@@ -151,6 +151,48 @@ pub(super) fn appearance_fields<'a>(
             grana_i18n::object::export_meshes(language),
         ));
         children.push(ctx.button_group(buttons));
+        if set.tracks().is_some() {
+            let current = set.track_exports().to_vec();
+            let mut buttons = Vec::with_capacity(grana_scene::TrackExport::ALL.len());
+            for format in grana_scene::TrackExport::ALL {
+                let active = current.contains(&format);
+                let mut next = current
+                    .iter()
+                    .copied()
+                    .filter(|held| *held != format)
+                    .collect::<Vec<_>>();
+                if !active {
+                    next.push(format);
+                }
+                let label = match format {
+                    grana_scene::TrackExport::Geff => grana_i18n::export::geff(language),
+                    grana_scene::TrackExport::TrackMate => grana_i18n::export::trackmate(language),
+                    grana_scene::TrackExport::Ctc => grana_i18n::export::ctc(language),
+                };
+                buttons.push(
+                    view::button_with(
+                        ctx,
+                        label,
+                        if active {
+                            Role::Tonal
+                        } else {
+                            Role::SurfaceHigh
+                        },
+                        Length::Fill,
+                    )
+                    .named(&format!("object.{raw}.tracks.{}", format.key()))
+                    .press(Message::Command(Command::SetObjectTrackExports {
+                        set: id,
+                        exports: next,
+                    })),
+                );
+            }
+            children.push(view::caption(
+                ctx,
+                grana_i18n::object::export_tracks(language),
+            ));
+            children.push(ctx.button_group(buttons));
+        }
     }
     if hidden > 0 || selected.is_some() {
         let control = theme.metrics.control_height();

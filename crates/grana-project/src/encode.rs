@@ -888,6 +888,10 @@ impl Encode for SetState {
                 grana_mesh::Format::Glb => 2,
             });
         }
+        writer.count(self.track_exports().len());
+        for export in self.track_exports() {
+            writer.u8(export.index());
+        }
         self.seeds().encode(writer);
         self.frames().encode(writer);
         self.relations().encode(writer);

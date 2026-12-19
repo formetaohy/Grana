@@ -31,7 +31,7 @@ pub use spec::{
     RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec,
     SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
     SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
-    TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    TimelineSpec, TrackExportSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -1040,6 +1040,13 @@ mod tests {
         ))));
         scene.set_detection_mask(detected, Some(mask));
         assert!(scene.set_object_meshes(detected, vec![MeshFormat::Obj, MeshFormat::Stl]));
+        assert!(scene.set_object_track_exports(
+            detected,
+            vec![
+                grana_scene::TrackExport::Geff,
+                grana_scene::TrackExport::Ctc
+            ]
+        ));
         let key = |id| scene.objects.get(id).unwrap().key().as_str().to_string();
         let keys = [key(mask), key(target), key(detected)];
         let protocol = Protocol::capture(
@@ -1059,8 +1066,23 @@ mod tests {
         assert_eq!(set(&keys[1]).mask, None);
         assert_eq!(set(&keys[2]).mask.as_deref(), Some(keys[0].as_str()));
         assert_eq!(set(&keys[2]).meshes, vec![MeshFormat::Obj, MeshFormat::Stl]);
+        assert_eq!(
+            set(&keys[2]).track_exports,
+            vec![TrackExportSpec::Geff, TrackExportSpec::Ctc]
+        );
         let mut staged = Scene::new(dataset);
         let steps = parsed.stage(&mut staged).unwrap();
+        assert_eq!(
+            staged
+                .objects
+                .get(target_of(&staged, &keys[2]))
+                .unwrap()
+                .track_exports(),
+            &[
+                grana_scene::TrackExport::Geff,
+                grana_scene::TrackExport::Ctc
+            ]
+        );
         assert!(steps.steps().iter().any(|step| matches!(
             step,
             Step::Detect {

@@ -443,6 +443,10 @@ pub enum Command {
         set: ObjectSetId,
         meshes: Vec<MeshFormat>,
     },
+    SetObjectTrackExports {
+        set: ObjectSetId,
+        exports: Vec<grana_scene::TrackExport>,
+    },
     SetMask(Option<ObjectSetId>),
     SetMaskRadius(f32),
     SetMaskFilter(Option<MaskFilter>),
@@ -666,6 +670,8 @@ pub enum Command {
     ClearDistanceProfile(ObjectSetId),
     ExportDistanceProfileCsv(ObjectSetId),
     ExportDistanceProfileSvg(ObjectSetId),
+    ExportMorphProfileCsv(MorphProfileId),
+    ExportMorphProfileSvg(MorphProfileId),
     AnalyzeLocalizations(ObjectSetId),
     SetLocalizationSpec {
         set: ObjectSetId,
@@ -847,6 +853,7 @@ pub enum Action {
     ObjectParameters,
     ObjectColoring,
     ObjectMeshes,
+    ObjectTrackExports,
     Mask,
     Annotation,
     Morphology,
@@ -1247,7 +1254,9 @@ impl Command {
             }
             Self::CancelDistanceProfile(..)
             | Self::ExportDistanceProfileCsv(..)
-            | Self::ExportDistanceProfileSvg(..) => Nature::View(None),
+            | Self::ExportDistanceProfileSvg(..)
+            | Self::ExportMorphProfileCsv(..)
+            | Self::ExportMorphProfileSvg(..) => Nature::View(None),
             Self::ClusterLocalizations(set) => {
                 Nature::Edit(Edit::targeted(Action::Cluster, set.raw()))
             }
@@ -1327,6 +1336,9 @@ impl Command {
             }
             Self::SetObjectMeshes { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::ObjectMeshes, set.raw()))
+            }
+            Self::SetObjectTrackExports { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::ObjectTrackExports, set.raw()))
             }
             Self::SetAnnotationVisible { .. } => Nature::View(Some(Edit::new(Action::Annotation))),
             Self::SetTrackVisible { set, .. } => {

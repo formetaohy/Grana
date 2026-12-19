@@ -60,6 +60,7 @@ labels! {
     metallic => "Metallic" / "金属度";
     object_labels => "Object Labels" / "对象标签";
     export_meshes => "Meshes" / "网格导出";
+    export_tracks => "Tracks" / "轨迹导出";
     label_by => "Label by" / "标签依据";
     show_all => "Show All" / "全部显示";
     hide_selected => "Hide Selected" / "隐藏选中";

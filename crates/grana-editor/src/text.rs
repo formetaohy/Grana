@@ -53,6 +53,7 @@ pub(crate) fn action(language: Language, action: Action) -> &'static str {
         Action::ObjectParameters => ("object parameters", "对象参数"),
         Action::ObjectColoring => ("object colors", "对象着色"),
         Action::ObjectMeshes => ("object meshes", "对象网格"),
+        Action::ObjectTrackExports => ("object track exports", "对象轨迹导出"),
         Action::Mask => ("analysis mask", "分析掩膜"),
         Action::Annotation => ("annotation", "标注"),
         Action::Morphology => ("morphology profile", "形态学剖面"),

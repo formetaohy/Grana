@@ -42,6 +42,7 @@ mod source;
 mod state;
 mod table_request;
 mod trace;
+mod track_export;
 mod track_layer;
 mod unmix;
 mod validate;
@@ -119,6 +120,7 @@ pub use state::{
 };
 pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;
+pub use track_export::TrackExport;
 pub use track_layer::TrackLayer;
 pub use unmix::{Dye, Unmix};
 pub use validate::{SceneFault, SceneShape};

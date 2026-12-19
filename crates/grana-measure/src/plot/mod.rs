@@ -1,5 +1,6 @@
 mod bins;
 mod category;
+mod csv;
 mod distribution;
 mod histogram;
 mod scatter;

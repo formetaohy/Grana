@@ -108,6 +108,9 @@ impl App {
         if let Some(set) = effects.distance_profile {
             self.begin_distance_profile(set);
         }
+        if let Some(id) = effects.morph_profile {
+            self.begin_morph_profile(id);
+        }
         if effects.comparison {
             self.begin_comparison();
         }

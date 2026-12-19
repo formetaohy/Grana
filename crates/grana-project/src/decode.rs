@@ -1361,6 +1361,15 @@ impl Decode for SetState {
             }
             meshes.push(format);
         }
+        let export_count = reader.count(3)?;
+        let mut track_exports = Vec::with_capacity(export_count);
+        for _ in 0..export_count {
+            let format = grana_scene::TrackExport::from_index(reader.u8()?).ok_or(FAULT_SHAPE)?;
+            if track_exports.contains(&format) {
+                return Err(FAULT_SHAPE);
+            }
+            track_exports.push(format);
+        }
         let seeds = decode_seeds(reader)?;
         let frames = decode_frames(reader, kind)?;
         let relations = Vec::<RelationState>::decode(reader)?;
@@ -1418,6 +1427,7 @@ impl Decode for SetState {
             alignment,
             detection_mask,
             meshes,
+            track_exports,
             seeds,
             frames,
             relations,

@@ -11,6 +11,8 @@ mod histogram;
 mod joint;
 mod kymograph;
 mod layout;
+pub mod measure;
+pub mod morph;
 mod scatter;
 mod series;
 mod sheet;

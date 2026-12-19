@@ -2736,6 +2736,35 @@ pub struct SetSpec {
     pub(crate) measure: Option<MeasureSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) meshes: Vec<MeshFormat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) track_exports: Vec<TrackExportSpec>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackExportSpec {
+    Geff,
+    #[serde(rename = "trackmate")]
+    TrackMate,
+    Ctc,
+}
+
+impl TrackExportSpec {
+    pub fn of(export: grana_scene::TrackExport) -> Self {
+        match export {
+            grana_scene::TrackExport::Geff => Self::Geff,
+            grana_scene::TrackExport::TrackMate => Self::TrackMate,
+            grana_scene::TrackExport::Ctc => Self::Ctc,
+        }
+    }
+
+    pub fn export(self) -> grana_scene::TrackExport {
+        match self {
+            Self::Geff => grana_scene::TrackExport::Geff,
+            Self::TrackMate => grana_scene::TrackExport::TrackMate,
+            Self::Ctc => grana_scene::TrackExport::Ctc,
+        }
+    }
 }
 
 impl SetSpec {
@@ -2749,6 +2778,10 @@ impl SetSpec {
 
     pub fn meshes(&self) -> &[MeshFormat] {
         &self.meshes
+    }
+
+    pub fn track_exports(&self) -> &[TrackExportSpec] {
+        &self.track_exports
     }
 }
 

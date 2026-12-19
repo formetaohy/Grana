@@ -15,6 +15,7 @@ pub enum Label {
     MeasurementPoints(usize),
     Sholl(String),
     DistanceProfile(String),
+    MorphProfile(String),
     Colocalization,
     Relations,
     SpatialStatistics,
@@ -73,6 +74,10 @@ impl Label {
             Self::DistanceProfile(name) => match english {
                 true => format!("Exporting the distance profile of {name}"),
                 false => format!("正在导出 {name} 的距离强度剖面"),
+            },
+            Self::MorphProfile(name) => match english {
+                true => format!("Exporting the morphology profile of {name}"),
+                false => format!("正在导出 {name} 的形态剖面"),
             },
             Self::Colocalization => match english {
                 true => "Exporting colocalization statistics".to_string(),

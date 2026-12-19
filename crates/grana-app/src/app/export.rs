@@ -369,6 +369,27 @@ impl App {
         );
     }
 
+    pub(super) fn begin_morph_profile(&mut self, id: grana_scene::MorphProfileId) {
+        let language = self.workspace.language;
+        let stem = self
+            .session
+            .scene()
+            .map(|scene| {
+                format!(
+                    "{}-morph-{}",
+                    grana_session::slug(scene.dataset.name()),
+                    id.raw()
+                )
+            })
+            .unwrap_or_else(|| format!("morph-{}", id.raw()));
+        self.begin_page(
+            grana_i18n::dialog::export_morph_profile_svg(language),
+            &stem,
+            grana_i18n::morph::no_contour(language),
+            move |view, _workspace| grana_editor::morph_profile_page(view, id, language),
+        );
+    }
+
     pub(super) fn begin_comparison(&mut self) {
         let language = self.workspace.language;
         self.begin_page(

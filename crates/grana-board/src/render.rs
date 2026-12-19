@@ -40,8 +40,24 @@ pub enum Content<'a> {
         space: Space,
     },
     Chart(&'a grana_chart::Page),
+    Recorded(&'a grana_page::Recorded),
     Note,
     Unavailable(&'a str),
+}
+
+fn place_marks(
+    page: &mut grana_vector::Page,
+    slot: &Slot,
+    marks: &[grana_ui::Mark],
+    [width, height]: [u32; 2],
+) -> Result<(), grana_i18n::Fault> {
+    let scale = (slot.body.width() / width as f32).min(slot.body.height() / height as f32);
+    let offset = [
+        slot.body.min.x + (slot.body.width() - width as f32 * scale) * 0.5,
+        slot.body.min.y + (slot.body.height() - height as f32 * scale) * 0.5,
+    ];
+    let placed = grana_page::placed(marks, offset, scale);
+    grana_page::push(page, &placed)
 }
 
 pub fn panel_size(figure: &Figure) -> [u32; 2] {
@@ -138,14 +154,12 @@ pub fn page(
             Content::Chart(chart) => {
                 let marks = chart.marks();
                 let [width, height] = chart.size();
-                let scale =
-                    (slot.body.width() / width as f32).min(slot.body.height() / height as f32);
-                let offset = [
-                    slot.body.min.x + (slot.body.width() - width as f32 * scale) * 0.5,
-                    slot.body.min.y + (slot.body.height() - height as f32 * scale) * 0.5,
-                ];
-                let placed = grana_page::placed(&marks, offset, scale);
-                grana_page::push(&mut page, &placed)?;
+                place_marks(&mut page, slot, &marks, [width, height])?;
+            }
+            Content::Recorded(recorded) => {
+                let marks = recorded.marks();
+                let [width, height] = recorded.size();
+                place_marks(&mut page, slot, marks, [width, height])?;
             }
             Content::Note | Content::Unavailable(_) => {}
         }
@@ -206,7 +220,7 @@ fn draw_panel(
                 draw_scale_bar(painter, body, *world_per_point, length, *space);
             }
         }
-        Content::Chart(_) => {
+        Content::Chart(_) | Content::Recorded(_) => {
             painter.outlined(
                 body,
                 Corners::all(8.0),

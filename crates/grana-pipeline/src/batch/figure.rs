@@ -1,6 +1,7 @@
 use grana_board::{Axis as BoardAxis, Content, LegendItem, PanelKind};
 use grana_chart::DistributionStyle;
 use grana_i18n::{Fault, Language};
+use grana_page::Recorded;
 use grana_volume::Space;
 use serde::{Deserialize, Serialize};
 
@@ -9,11 +10,15 @@ use super::{Plan, Row, artifact};
 
 pub(super) const CAPTURE: &str = "figure.toml";
 
+pub(super) const PLOT_CAPTURE: &str = "figure-plot.toml";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Capture {
     pub(super) views: Vec<FigureView>,
     pub(super) legends: Vec<LegendItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) plot: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,6 +33,7 @@ pub(super) struct FigureView {
 enum Built {
     View(grana_raster::Raster, f32, Space),
     Chart(grana_chart::Page),
+    Recorded(Recorded),
     Note,
     Missing(String),
 }
@@ -46,25 +52,39 @@ pub(super) fn write(
     }
     let language = pipeline::language();
     let has_views = figure.view_panels().next().is_some();
+    let has_plot = figure
+        .panels
+        .iter()
+        .any(|panel| matches!(panel.kind, PanelKind::Plot));
+    let captured_dirs = || {
+        plan.datasets
+            .iter()
+            .enumerate()
+            .filter(|(index, dataset)| {
+                rows.get(*index)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|row| row.status.captured())
+                    && plan.output.join(dataset.folder()).join(CAPTURE).is_file()
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+    };
     let mut candidates = Vec::new();
     if has_views {
-        for (index, dataset) in plan.datasets.iter().enumerate() {
-            let captured = rows
-                .get(index)
-                .and_then(Option::as_ref)
-                .is_some_and(|row| row.status.captured());
-            if !captured {
-                continue;
-            }
-            let folder = plan.output.join(dataset.folder());
-            if folder.join(CAPTURE).is_file() {
-                candidates.push(Some(index));
-            }
-        }
-        if candidates.is_empty() {
-            candidates.push(None);
-        }
+        candidates.extend(captured_dirs().into_iter().map(Some));
+    } else if has_plot {
+        let found = captured_dirs().into_iter().find(|index| {
+            let folder = plan.output.join(plan.datasets[*index].folder());
+            std::fs::read_to_string(folder.join(CAPTURE))
+                .ok()
+                .and_then(|text| toml::from_str::<Capture>(&text).ok())
+                .is_some_and(|capture| capture.plot.is_some())
+        });
+        candidates.push(found);
     } else {
+        candidates.push(None);
+    }
+    if candidates.is_empty() {
         candidates.push(None);
     }
     let mut legends = Vec::new();
@@ -83,6 +103,12 @@ pub(super) fn write(
     let mut pages = Vec::new();
     for (slot, capture) in candidates.iter().zip(&captures) {
         let folder = slot.map(|index| plan.output.join(plan.datasets[index].folder()));
+        let plotted = capture.as_ref().and_then(|capture| {
+            let folder = folder.as_ref()?;
+            let key = capture.plot.as_ref()?;
+            let mut pages = Recorded::read(&folder.join(key)).ok()?;
+            pages.pop()
+        });
         let mut built = Vec::with_capacity(figure.panels.len());
         for panel in &figure.panels {
             let content = match &panel.kind {
@@ -104,9 +130,12 @@ pub(super) fn write(
                         Built::Missing(grana_i18n::board::missing_view(language).to_string())
                     })
                 }
-                PanelKind::Plot => {
-                    Built::Missing(grana_i18n::board::plot_unavailable(language).to_string())
-                }
+                PanelKind::Plot => match &plotted {
+                    Some(recorded) => Built::Recorded(recorded.clone()),
+                    None => {
+                        Built::Missing(grana_i18n::board::unavailable_chart(language).to_string())
+                    }
+                },
                 PanelKind::Comparison {
                     metric,
                     axis,
@@ -136,6 +165,7 @@ pub(super) fn write(
                     space: *space,
                 },
                 Built::Chart(page) => Content::Chart(page),
+                Built::Recorded(recorded) => Content::Recorded(recorded),
                 Built::Note => Content::Note,
                 Built::Missing(message) => Content::Unavailable(message.as_str()),
             })

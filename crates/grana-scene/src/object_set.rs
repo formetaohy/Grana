@@ -172,6 +172,7 @@ pub struct ObjectSet {
     alignment: Alignment,
     detection_mask: Option<ObjectSetId>,
     meshes: Vec<MeshFormat>,
+    track_exports: Vec<crate::TrackExport>,
     revision: Revision,
     shape: Revision,
     document: Revision,
@@ -235,6 +236,7 @@ impl ObjectSet {
             alignment: Alignment::identity(channel),
             detection_mask: None,
             meshes: Vec::new(),
+            track_exports: Vec::new(),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -539,6 +541,23 @@ impl ObjectSet {
             return false;
         }
         self.meshes = canonical;
+        self.document = Revision::mint();
+        true
+    }
+
+    pub fn track_exports(&self) -> &[crate::TrackExport] {
+        &self.track_exports
+    }
+
+    pub(crate) fn set_track_exports(&mut self, exports: Vec<crate::TrackExport>) -> bool {
+        let canonical = crate::TrackExport::ALL
+            .into_iter()
+            .filter(|format| exports.contains(format))
+            .collect::<Vec<_>>();
+        if self.track_exports == canonical {
+            return false;
+        }
+        self.track_exports = canonical;
         self.document = Revision::mint();
         true
     }
@@ -1410,6 +1429,7 @@ impl ObjectSet {
             alignment: self.alignment.clone(),
             detection_mask: self.detection_mask.map(|mask| mask.raw()),
             meshes: self.meshes.clone(),
+            track_exports: self.track_exports.clone(),
             seeds: self.seeds.clone(),
             frames: self
                 .frames
@@ -1475,6 +1495,7 @@ impl ObjectSet {
             alignment,
             detection_mask,
             meshes,
+            track_exports,
             seeds,
             frames,
             relations,
@@ -1531,6 +1552,7 @@ impl ObjectSet {
             alignment,
             detection_mask,
             meshes,
+            track_exports,
             revision: stamps.mint(),
             shape: stamps.mint(),
             document: Revision::FIRST,
@@ -2391,6 +2413,7 @@ impl ObjectSet {
             alignment: Alignment::identity(self.channel),
             detection_mask: None,
             meshes: Vec::new(),
+            track_exports: Vec::new(),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -2488,6 +2511,7 @@ impl ObjectSet {
             alignment: self.alignment.clone(),
             detection_mask: None,
             meshes: self.meshes.clone(),
+            track_exports: self.track_exports.clone(),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -2707,6 +2731,7 @@ impl ObjectSet {
             alignment: self.alignment.clone(),
             detection_mask: None,
             meshes: Vec::new(),
+            track_exports: Vec::new(),
             revision: stamp,
             shape: stamp,
             document: Revision::mint(),

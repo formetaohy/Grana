@@ -413,6 +413,11 @@ impl Protocol {
                     measure: (measure.set() == Some(set.id()))
                         .then(|| MeasureSpec::of(measure, scene)),
                     meshes: set.meshes().to_vec(),
+                    track_exports: set
+                        .track_exports()
+                        .iter()
+                        .map(|export| crate::TrackExportSpec::of(*export))
+                        .collect(),
                 })
             })
             .collect::<Result<Vec<_>, ProtocolError>>()?;

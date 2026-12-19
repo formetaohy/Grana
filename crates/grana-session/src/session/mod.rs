@@ -56,7 +56,8 @@ use grana_optics::Psf;
 use grana_project::{Mismatch, NamedView, Pane, Project, Source as ProjectSource, ViewState};
 use grana_scene::{
     AnnotationId, Criteria, Dataset, FilterRange, Item, Job, LassoPath, MaskExtent, Measure,
-    ObjectFrame, ObjectParams, ObjectSetId, Origin, Progress, Revision, Revisions, Scene,
+    MorphProfileId, ObjectFrame, ObjectParams, ObjectSetId, Origin, Progress, Revision, Revisions,
+    Scene,
 };
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
@@ -129,6 +130,7 @@ pub struct Effects {
     pub chart: bool,
     pub comparison: bool,
     pub distance_profile: Option<ObjectSetId>,
+    pub morph_profile: Option<MorphProfileId>,
     pub movie: Option<bool>,
     pub sequence: bool,
     pub cancel_export: bool,

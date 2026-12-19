@@ -94,6 +94,28 @@ pub(super) fn controls<'a>(
             },
         ));
         children.push(width_chart(ctx, state, &profile));
+        children.push(grana_ui::row().width(Length::Fill).gap(8.0).children(vec![
+                    view::button_with(
+                        ctx,
+                        grana_i18n::morph::export_csv(language),
+                        Role::SurfaceHigh,
+                        Length::Fill,
+                    )
+                    .named(&format!("morph.{raw}.csv"))
+                    .press(Message::Command(Command::ExportMorphProfileCsv(
+                        profile_id,
+                    ))),
+                    view::button_with(
+                        ctx,
+                        grana_i18n::morph::export_svg(language),
+                        Role::SurfaceHigh,
+                        Length::Fill,
+                    )
+                    .named(&format!("morph.{raw}.svg"))
+                    .press(Message::Command(Command::ExportMorphProfileSvg(
+                        profile_id,
+                    ))),
+                ]));
         let station = profile.station();
         let last = profile.samples().len().saturating_sub(1) as f32;
         let readout_label = grana_i18n::morph::section(language);
@@ -181,47 +203,7 @@ fn width_chart<'a>(
     let language = ctx.language();
     let unit = grana_measure::Unit::length(state.scene.space()).suffix();
     let style_kind = grana_chart::DistributionStyle::Box;
-    let (_, peak_width) = profile.peak();
-    let heading = grana_chart::Heading::new(
-        String::new(),
-        grana_i18n::morph::width_axis(language),
-        grana_i18n::morph::profile_offset(language, unit),
-    )
-    .with_summary(grana_i18n::morph::profile_summary(
-        language,
-        profile.length(),
-        unit,
-        peak_width,
-    ))
-    .with_language(language);
-    let top = profile
-        .samples()
-        .iter()
-        .map(|sample| sample.width())
-        .fold(0.0f32, f32::max)
-        .max(1.0e-4);
-    let points = profile
-        .samples()
-        .iter()
-        .map(|sample| grana_chart::CurvePoint {
-            x: sample.offset(),
-            value: sample.width(),
-            lower: sample.width(),
-            upper: sample.width(),
-        })
-        .collect::<Vec<_>>();
-    let page = grana_chart::Page::Series(Box::new(grana_chart::SeriesPage {
-        heading,
-        chart: grana_chart::SeriesChart {
-            x: grana_chart::Axis::new(0.0, profile.length().max(1.0e-4), 5),
-            y: grana_chart::Axis::new(0.0, top, 4),
-            curves: vec![grana_chart::Curve::new(String::new(), points)],
-            bands: Vec::new(),
-            notes: Vec::new(),
-            outside: Vec::new(),
-        },
-        style: style_kind,
-    }));
+    let page = grana_chart::morph::page(profile.shape(), "", unit, style_kind, language);
     let theme = *ctx.theme();
     let style = grana_chart::Style::card(&theme, style_kind).with_language(language);
     let digest = profile.samples().iter().fold(0u64, |hash, sample| {

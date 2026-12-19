@@ -11,6 +11,8 @@ labels! {
     export_sholl => "Export the Sholl analysis" / "导出 Sholl 分析";
     export_distance_profile_csv => "Export the distance profile table" / "导出距离剖面表";
     export_distance_profile_svg => "Export the distance profile chart" / "导出距离剖面图";
+    export_morph_profile_csv => "Export the morphology profile table" / "导出形态剖面表";
+    export_morph_profile_svg => "Export the morphology profile chart" / "导出形态剖面图";
     export_spatial => "Export the spatial statistics" / "导出空间统计";
     open_geff => "Open a GEFF tracking graph" / "打开 GEFF 追踪图";
     open_trackmate => "Open a TrackMate tracking file" / "打开 TrackMate 追踪文件";

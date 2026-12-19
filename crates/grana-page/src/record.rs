@@ -5,6 +5,7 @@ use grana_i18n::Fault;
 use grana_text::{Contour, Curve};
 use grana_ui::{Color, Corners, Mark, Rect, Vec2};
 
+#[derive(Clone)]
 pub struct Recorded {
     size: [u32; 2],
     marks: Vec<Mark>,

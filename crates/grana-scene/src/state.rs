@@ -416,6 +416,7 @@ pub struct SetState {
     alignment: Alignment,
     detection_mask: Option<u64>,
     meshes: Vec<grana_mesh::Format>,
+    track_exports: Vec<crate::TrackExport>,
     seeds: Seeds,
     frames: Vec<Option<Frame>>,
     relations: Vec<RelationState>,
@@ -455,6 +456,7 @@ pub struct SetStateParts {
     pub alignment: Alignment,
     pub detection_mask: Option<u64>,
     pub meshes: Vec<grana_mesh::Format>,
+    pub track_exports: Vec<crate::TrackExport>,
     pub seeds: Seeds,
     pub frames: Vec<Option<Frame>>,
     pub relations: Vec<RelationState>,
@@ -495,6 +497,7 @@ impl SetState {
             alignment,
             detection_mask,
             meshes,
+            track_exports,
             seeds,
             frames,
             relations,
@@ -532,6 +535,7 @@ impl SetState {
             alignment,
             detection_mask,
             meshes,
+            track_exports,
             seeds,
             frames,
             relations,
@@ -651,6 +655,10 @@ impl SetState {
         &self.meshes
     }
 
+    pub fn track_exports(&self) -> &[crate::TrackExport] {
+        &self.track_exports
+    }
+
     pub fn seeds(&self) -> &Seeds {
         &self.seeds
     }
@@ -712,6 +720,7 @@ impl SetState {
             alignment: self.alignment,
             detection_mask: self.detection_mask,
             meshes: self.meshes,
+            track_exports: self.track_exports,
             seeds: self.seeds,
             frames: self.frames,
             relations: self.relations,

@@ -32,7 +32,9 @@ mod transfer;
 mod view;
 pub use grana_ui::widget;
 
-pub use chart::{comparison_page, distance_profile_page, figure_chart, page as chart_page};
+pub use chart::{
+    comparison_page, distance_profile_page, figure_chart, morph_profile_page, page as chart_page,
+};
 pub use chrome::{ChromeView, WindowAction, title_band};
 pub use command::shortcut;
 pub use fitting::{

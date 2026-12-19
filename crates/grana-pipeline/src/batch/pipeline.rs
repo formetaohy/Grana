@@ -210,6 +210,9 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let mut objects = 0usize;
     let mut detail = Vec::new();
     let mut quality = Vec::new();
+    let mut pages = Vec::new();
+    let mut figure_plot = false;
+    let measured = measure.set();
     let keys = grana_report::keys(
         &scene
             .dataset
@@ -263,6 +266,23 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         };
         let file = format!("{}-{}.csv", spec.key(), spec.group().key());
         stream(&folder.join(&file), &table, &rows, &columns)?;
+        if measured == Some(sets[index]) {
+            pages.extend(
+                MeasurePlot {
+                    measure: &measure,
+                    table: &table,
+                    rows: &rows,
+                    filters: resolved
+                        .as_ref()
+                        .map_or(&[][..], |resolved| resolved.filters.as_slice()),
+                    key: spec.key(),
+                    scene: &scene,
+                    folder,
+                    language: language(),
+                }
+                .write(&mut figure_plot)?,
+            );
+        }
         objects += rows.len();
         let curation = scene
             .objects
@@ -330,7 +350,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             write(&folder.join(&file), &export.text())?;
         }
     }
-    let mut pages = Vec::new();
     if scene
         .annotations
         .iter()
@@ -366,6 +385,30 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             label: Stage::Sholl(reader.name().to_string()),
         });
         pages.extend(sholl::write(&scene, folder, language())?);
+    }
+    let morph_profiles = scene
+        .profiles
+        .entries()
+        .enumerate()
+        .filter_map(|(index, (_, profile))| {
+            let set = scene.objects.get(profile.set())?;
+            let stem = format!(
+                "morph-{index:02}-{}-o{}",
+                set.key().as_str(),
+                profile.object().raw()
+            );
+            let title = format!("{} #{}", set.name(), profile.object().raw());
+            Some((stem, title, profile.clone()))
+        })
+        .collect::<Vec<_>>();
+    for (stem, title, profile) in &morph_profiles {
+        write(
+            &folder.join(format!("{stem}.csv")),
+            &crate::morph::csv_text(profile, scene.space()),
+        )?;
+        let page = crate::morph::page(profile, title, scene.space(), language());
+        grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
+        pages.push(page);
     }
     if scene.objects.iter().any(|set| {
         matches!(
@@ -447,6 +490,14 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             }
         }
     }
+    write_track_exports(
+        &scene,
+        &sets,
+        task.protocol,
+        folder,
+        dataset.image_path(),
+        task.cancel,
+    )?;
     let mut labels = Vec::new();
     for set in scene.objects.iter() {
         if let Some(export) = set.label_export() {
@@ -470,6 +521,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let panel_size = figure.as_ref().map(grana_board::panel_size);
     let mut figure_views = Vec::new();
     let mut figure_legends = Vec::new();
+    let figure_plotted = figure_plot;
     if let Some(spec) = task.protocol.snapshot() {
         let capture = task.capture.ok_or(Fault::NoRenderer)?;
         let render = Channels::render(Arc::clone(&reader), &scene);
@@ -555,10 +607,11 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     }
     if let Some(figure) = figure.as_ref() {
         let has_views = figure.view_panels().next().is_some();
-        if !has_views || !figure_views.is_empty() {
+        if !has_views || !figure_views.is_empty() || figure_plotted {
             let capture = super::figure::Capture {
                 views: figure_views,
                 legends: figure_legends,
+                plot: figure_plotted.then(|| super::figure::PLOT_CAPTURE.to_string()),
             };
             let text = toml::to_string(&capture).map_err(|error| Fault::Serialize {
                 detail: error.to_string(),
@@ -1007,6 +1060,111 @@ fn colocalization(
 
 fn number(value: Option<f64>) -> String {
     value.map_or_else(|| "\u{2014}".to_string(), |value| format!("{value:.3}"))
+}
+
+fn write_track_exports(
+    scene: &Scene,
+    sets: &[ObjectSetId],
+    protocol: &Protocol,
+    folder: &Path,
+    image: &Path,
+    cancel: &grana_sync::Cancel,
+) -> Result<(), Fault> {
+    for (index, spec) in protocol.sets().iter().enumerate() {
+        if spec.track_exports().is_empty() {
+            continue;
+        }
+        let set = sets[index];
+        let progress: &mut dyn FnMut(usize, usize) = &mut |_, _| {};
+        for export in spec.track_exports() {
+            match export.export() {
+                grana_scene::TrackExport::Geff => {
+                    let path = folder.join(format!("{}-geff", spec.key()));
+                    let request = crate::interop::GeffRequest::new(scene, set, &path, Some(image))?;
+                    request.write(cancel, progress, &path)?;
+                }
+                grana_scene::TrackExport::TrackMate => {
+                    let path = folder.join(format!("{}-tracks.xml", spec.key()));
+                    let request = crate::interop::TrackMateRequest::new(scene, set, &path)?;
+                    request.write(cancel, progress, &path)?;
+                }
+                grana_scene::TrackExport::Ctc => {
+                    let path = folder.join(format!("{}-res_track.txt", spec.key()));
+                    crate::interop::export_ctc(scene, set, &path)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct MeasurePlot<'a> {
+    measure: &'a Measure,
+    table: &'a grana_measure::Table,
+    rows: &'a [u32],
+    filters: &'a [grana_measure::Filter],
+    key: &'a str,
+    scene: &'a Scene,
+    folder: &'a Path,
+    language: grana_i18n::Language,
+}
+
+impl MeasurePlot<'_> {
+    fn write(self, figure_plot: &mut bool) -> Result<Vec<grana_chart::Page>, Fault> {
+        let Self {
+            measure,
+            table,
+            rows,
+            filters,
+            key,
+            scene,
+            folder,
+            language,
+        } = self;
+        let Some(view) = measure.view().plot() else {
+            return Ok(Vec::new());
+        };
+        let mask = grana_measure::Mask::of(table.rows(), |row| rows.contains(&(row as u32)));
+        let (low, high) = scene.measure_bounds();
+        let window = grana_measure::Window::new(low.to_array(), high.to_array())
+            .or_else(|| grana_measure::Window::new([0.0; 3], [1.0; 3]))
+            .expect("a fallback window spans a unit box");
+        let paired = measure.target().and_then(|target| {
+            scene
+                .table(
+                    target,
+                    grana_measure::Group::Object,
+                    grana_measure::Aggregate::MEAN,
+                )
+                .ok()
+        });
+        let Some(plot) = table.plot(view, measure.axes(), &mask, window, paired.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        write(
+            &folder.join(format!("{key}-{}.csv", view.name())),
+            &plot.csv(),
+        )?;
+        let target = measure
+            .target()
+            .and_then(|id| scene.objects.get(id))
+            .map(|set| set.name().to_string());
+        let page = grana_chart::measure::page(
+            &plot,
+            table,
+            filters,
+            target.as_deref(),
+            grana_chart::DistributionStyle::Box,
+            language,
+        );
+        grana_page::write_page(&page, &folder.join(format!("{key}-{}.svg", view.name())))?;
+        grana_page::Recorded::write(
+            &folder.join(super::figure::PLOT_CAPTURE),
+            &[grana_page::Recorded::of(&page)],
+        )?;
+        *figure_plot = true;
+        Ok(vec![page])
+    }
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Fault> {
