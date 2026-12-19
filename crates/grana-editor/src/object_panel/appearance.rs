@@ -153,8 +153,12 @@ pub(super) fn appearance_fields<'a>(
         children.push(ctx.button_group(buttons));
         if set.tracks().is_some() {
             let current = set.track_exports().to_vec();
+            let kind = set.kind();
             let mut buttons = Vec::with_capacity(grana_scene::TrackExport::ALL.len());
-            for format in grana_scene::TrackExport::ALL {
+            for format in grana_scene::TrackExport::ALL
+                .into_iter()
+                .filter(|format| format.supports(kind))
+            {
                 let active = current.contains(&format);
                 let mut next = current
                     .iter()

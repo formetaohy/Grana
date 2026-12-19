@@ -132,11 +132,17 @@ pub fn compute(
     {
         return Err(Fault::ProfileVoxelSize);
     }
-    let bin_width = spacing
-        .iter()
-        .copied()
-        .fold(f32::INFINITY, f32::min)
-        .max(1.0e-4);
+    let active = [extent.x() > 1, extent.y() > 1, extent.z() > 1];
+    let active_width = (0..3)
+        .filter(|axis| active[*axis])
+        .map(|axis| spacing[axis])
+        .fold(f32::INFINITY, f32::min);
+    let bin_width = if active_width.is_finite() {
+        active_width
+    } else {
+        spacing.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+    .max(1.0e-4);
     let half = 0.5 * bin_width;
     let bins = names.len();
     let frames = source.frames();
@@ -166,15 +172,24 @@ pub fn compute(
                     let mut base_low = [0i64; 3];
                     let mut base_high = [0i64; 3];
                     for axis in 0..3 {
+                        if !active[axis] {
+                            base_low[axis] = 0;
+                            base_high[axis] = 1;
+                            continue;
+                        }
                         let limit = i64::from(limits[axis]);
                         base_low[axis] = ((low[axis].floor() as i64) - 2).clamp(0, limit);
                         base_high[axis] = ((high[axis].ceil() as i64) + 2).clamp(0, limit);
                     }
-                    if (0..3).any(|axis| base_high[axis] <= base_low[axis]) {
+                    if (0..3).any(|axis| active[axis] && base_high[axis] <= base_low[axis]) {
                         continue;
                     }
                     let pad: [i64; 3] = std::array::from_fn(|axis| {
-                        ((OUTER_BINS as f32 * bin_width / spacing[axis]).ceil() as i64) + 1
+                        if active[axis] {
+                            ((OUTER_BINS as f32 * bin_width / spacing[axis]).ceil() as i64) + 1
+                        } else {
+                            0
+                        }
                     });
                     let grid_low: [i64; 3] = std::array::from_fn(|axis| base_low[axis] - pad[axis]);
                     let grid_high: [i64; 3] =
@@ -229,11 +244,12 @@ pub fn compute(
                         continue;
                     }
                     let mut labels = vec![0i16; total];
-                    let inner_limit = ((dims[0] as f32 * spacing[0]).powi(2)
-                        + (dims[1] as f32 * spacing[1]).powi(2)
-                        + (dims[2] as f32 * spacing[2]).powi(2))
-                    .sqrt()
-                    .max(1.0e-3);
+                    let inner_limit = (0..3)
+                        .filter(|axis| active[*axis])
+                        .map(|axis| (dims[axis] as f32 * spacing[axis]).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                        .max(1.0e-3);
                     let mut complement = vec![false; total];
                     for (slot, held) in complement.iter_mut().zip(&present) {
                         *slot = !*held;
@@ -252,7 +268,10 @@ pub fn compute(
                     drop(complement);
                     let outer_limit = OUTER_BINS as f32 * bin_width
                         + half
-                        + spacing.iter().copied().fold(0.0, f32::max);
+                        + (0..3)
+                            .filter(|axis| active[*axis])
+                            .map(|axis| spacing[axis])
+                            .fold(0.0, f32::max);
                     let outer = distance_field(&present, dims, spacing, outer_limit);
                     for z in 0..dims[2] {
                         let abs_z = grid_low[2] + z as i64;

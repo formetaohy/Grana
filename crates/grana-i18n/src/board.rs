@@ -33,7 +33,6 @@ labels! {
     kind_note => "Note" / "标注";
     missing_view => "Named view missing" / "命名视图缺失";
     unavailable_chart => "Chart unavailable" / "图表不可用";
-    plot_unavailable => "Statistics chart is drawn in a project" / "统计图在工程中绘制";
     no_comparison => "No comparison data" / "没有可比较的数据";
     note_placeholder => "Note text" / "标注文本";
 }

@@ -167,7 +167,7 @@ fn sections<'a>(
                 "export.tracks.trackmate",
                 grana_i18n::export::trackmate(language),
                 Role::Tonal,
-                open && set.kind() == ObjectKind::Spots,
+                open && grana_scene::TrackExport::TrackMate.supports(set.kind()),
                 Message::Command(Command::ExportTrackMate(id)),
             ),
             super::action(

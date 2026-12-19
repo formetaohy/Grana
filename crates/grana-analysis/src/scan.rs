@@ -43,11 +43,15 @@ pub fn spot_level(
     let resolvable = (0..pyramid.level_count())
         .rev()
         .find(|index| {
-            let spacing = pyramid.level(*index).spacing();
+            let level = pyramid.level(*index);
+            let spacing = level.spacing();
+            let extent = level.extent();
+            let active = [extent.x() > 1, extent.y() > 1, extent.z() > 1];
             [spacing.x(), spacing.y(), spacing.z()]
                 .into_iter()
                 .zip(sigma)
-                .all(|(step, sigma)| sigma / step >= SIGMA_FLOOR)
+                .enumerate()
+                .all(|(axis, (step, sigma))| !active[axis] || sigma / step >= SIGMA_FLOOR)
         })
         .unwrap_or(0);
     let affordable = pyramid
@@ -267,6 +271,7 @@ impl<'a> SpotWorker<'a> {
 
 struct SpotScan {
     extent: [u32; 3],
+    active: [bool; 3],
     level: Level,
     spacing: [f32; 3],
     sigma: [f32; 3],
@@ -333,6 +338,7 @@ impl SpotScan {
         );
         let extent = level.extent();
         let extent = [extent.x(), extent.y(), extent.z()];
+        let active = extent.map(|size| size > 1);
         let spacing = level.spacing();
         let spacing = [spacing.x(), spacing.y(), spacing.z()];
         let applied = crate::applied::spot(level.spacing(), params.diameter());
@@ -370,6 +376,7 @@ impl SpotScan {
         let scale = (sigma[0] * sigma[1] * sigma[2]).powf(2.0 / 3.0);
         Self {
             extent,
+            active,
             level,
             spacing,
             sigma,
@@ -441,6 +448,7 @@ impl SpotScan {
     fn worker(&self) -> Self {
         Self {
             extent: self.extent,
+            active: self.active,
             level: self.level,
             spacing: self.spacing,
             sigma: self.sigma,
@@ -569,8 +577,20 @@ impl SpotScan {
                     let mut best = f32::NEG_INFINITY;
                     let mut best_index = base;
                     for dz in -1i64..=1 {
+                        let nz = i64::from(z) + dz;
+                        if nz < 0 || nz >= i64::from(self.extent[2]) {
+                            continue;
+                        }
                         for dy in -1i64..=1 {
+                            let ny = i64::from(y) + dy;
+                            if ny < 0 || ny >= i64::from(self.extent[1]) {
+                                continue;
+                            }
                             for dx in -1i64..=1 {
+                                let nx = i64::from(x) + dx;
+                                if nx < 0 || nx >= i64::from(self.extent[0]) {
+                                    continue;
+                                }
                                 let neighbour = (base as i64
                                     + dx * strides[0] as i64
                                     + dy * strides[1] as i64
@@ -594,6 +614,9 @@ impl SpotScan {
                     }
                     let mut voxel = [x as f32, y as f32, z as f32];
                     for axis in 0..3 {
+                        if !self.active[axis] {
+                            continue;
+                        }
                         let step = strides[axis];
                         let minus = self.response[base - step];
                         let plus = self.response[base + step];
@@ -722,6 +745,8 @@ impl SpotScan {
             self.limits.window += 1;
         }
         let reach = requested.map(|value| value.clamp(1, FIT_REACH_LIMIT));
+        let reach: [i64; 3] =
+            std::array::from_fn(|axis| if self.active[axis] { reach[axis] } else { 0 });
         let center = self.level.voxel_center(voxel);
         let mut count = 0.0f64;
         let mut sum = 0.0f64;
@@ -754,6 +779,7 @@ impl SpotScan {
                     }
                     let sample = self.level.voxel_center([x as f32, y as f32, z as f32]);
                     let squared = (0..3)
+                        .filter(|axis| self.active[*axis])
                         .map(|axis| {
                             let offset = f64::from(sample[axis] - center[axis]);
                             let sigma = f64::from(self.sigma[axis]);
@@ -785,7 +811,13 @@ impl SpotScan {
             self.limits.ratio += 1;
         }
         let ratio = ratio.clamp(FIT_MINIMUM, FIT_MAXIMUM) as f32;
-        self.sigma.map(|sigma| sigma * ratio)
+        std::array::from_fn(|axis| {
+            if self.active[axis] {
+                self.sigma[axis] * ratio
+            } else {
+                self.sigma[axis]
+            }
+        })
     }
 
     fn core(&self, index: usize) -> [Range<u32>; 3] {

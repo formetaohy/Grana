@@ -340,6 +340,23 @@ impl Protocol {
                     )));
                 }
             }
+            if !set.track_exports.is_empty() && set.track.is_none() {
+                return Err(ProtocolError::Invalid(format!(
+                    "{} carries track exports without tracking",
+                    set.name
+                )));
+            }
+            if let Some(kind) = self.kind_of(&set.key)
+                && set
+                    .track_exports
+                    .iter()
+                    .any(|export| !export.export().supports(kind))
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "{} exports tracks in a format its object kind does not support",
+                    set.name
+                )));
+            }
             if let Some(measure) = &set.measure {
                 measure.checked(
                     &set.name,

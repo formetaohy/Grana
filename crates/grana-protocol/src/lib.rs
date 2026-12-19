@@ -1072,12 +1072,10 @@ mod tests {
         );
         let mut staged = Scene::new(dataset);
         let steps = parsed.stage(&mut staged).unwrap();
+        let staged_set = staged.objects.get(target_of(&staged, &keys[2])).unwrap();
+        assert_eq!(staged_set.meshes(), &[MeshFormat::Obj, MeshFormat::Stl]);
         assert_eq!(
-            staged
-                .objects
-                .get(target_of(&staged, &keys[2]))
-                .unwrap()
-                .track_exports(),
+            staged_set.track_exports(),
             &[
                 grana_scene::TrackExport::Geff,
                 grana_scene::TrackExport::Ctc
@@ -1095,6 +1093,14 @@ mod tests {
             .mask_filter
             .expect("the staged scene keeps its filter");
         assert_eq!(filtered.target(), target_of(&staged, &keys[1]));
+        let mut invalid = parsed.clone();
+        let index = invalid
+            .sets
+            .iter()
+            .position(|set| set.key == keys[2])
+            .unwrap();
+        invalid.sets[index].track_exports = vec![TrackExportSpec::TrackMate];
+        assert!(invalid.to_toml().is_err());
     }
 
     #[test]

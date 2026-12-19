@@ -12,6 +12,7 @@ labels! {
     locate => "Locate" / "定位";
     no_child => "No child objects along this profile" / "剖面内没有子对象";
     no_contour => "No section contour" / "无截面轮廓";
+    no_profile => "No morphology profile" / "无形态学剖面";
     remove_profile => "Remove Profile" / "移除剖面";
     export_csv => "Export CSV" / "导出 CSV";
     export_svg => "Export SVG" / "导出 SVG";

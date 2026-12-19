@@ -555,6 +555,9 @@ impl Protocol {
                 set.set_visible(spec.visible);
                 set.set_labels(spec.labels);
             }
+            if !spec.meshes.is_empty() {
+                builder.scene.set_object_meshes(id, spec.meshes.clone());
+            }
             if !spec.track_exports.is_empty() {
                 builder.scene.set_object_track_exports(
                     id,

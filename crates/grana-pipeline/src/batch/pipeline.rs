@@ -213,6 +213,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let mut pages = Vec::new();
     let mut figure_plot = false;
     let measured = measure.set();
+    let figure_plot_panel = task.protocol.figure().is_some_and(|figure| {
+        figure
+            .panels
+            .iter()
+            .any(|panel| matches!(panel.kind, grana_board::PanelKind::Plot))
+    });
     let keys = grana_report::keys(
         &scene
             .dataset
@@ -279,6 +285,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     scene: &scene,
                     folder,
                     language: language(),
+                    figure_panel: figure_plot_panel,
                 }
                 .write(&mut figure_plot)?,
             );
@@ -1107,6 +1114,7 @@ struct MeasurePlot<'a> {
     scene: &'a Scene,
     folder: &'a Path,
     language: grana_i18n::Language,
+    figure_panel: bool,
 }
 
 impl MeasurePlot<'_> {
@@ -1120,15 +1128,24 @@ impl MeasurePlot<'_> {
             scene,
             folder,
             language,
+            figure_panel,
         } = self;
         let Some(view) = measure.view().plot() else {
             return Ok(Vec::new());
         };
-        let mask = grana_measure::Mask::of(table.rows(), |row| rows.contains(&(row as u32)));
+        let axes = measure.axes();
+        if axes.iter().any(|axis| *axis >= table.columns().len()) {
+            return Ok(Vec::new());
+        }
+        let mut admitted = vec![false; table.rows()];
+        for row in rows {
+            admitted[*row as usize] = true;
+        }
+        let mask = grana_measure::Mask::of(table.rows(), |row| admitted[row]);
         let (low, high) = scene.measure_bounds();
-        let window = grana_measure::Window::new(low.to_array(), high.to_array())
-            .or_else(|| grana_measure::Window::new([0.0; 3], [1.0; 3]))
-            .expect("a fallback window spans a unit box");
+        let Some(window) = grana_measure::Window::new(low.to_array(), high.to_array()) else {
+            return Ok(Vec::new());
+        };
         let paired = measure.target().and_then(|target| {
             scene
                 .table(
@@ -1138,7 +1155,7 @@ impl MeasurePlot<'_> {
                 )
                 .ok()
         });
-        let Some(plot) = table.plot(view, measure.axes(), &mask, window, paired.as_ref()) else {
+        let Some(plot) = table.plot(view, axes, &mask, window, paired.as_ref()) else {
             return Ok(Vec::new());
         };
         write(
@@ -1158,11 +1175,13 @@ impl MeasurePlot<'_> {
             language,
         );
         grana_page::write_page(&page, &folder.join(format!("{key}-{}.svg", view.name())))?;
-        grana_page::Recorded::write(
-            &folder.join(super::figure::PLOT_CAPTURE),
-            &[grana_page::Recorded::of(&page)],
-        )?;
-        *figure_plot = true;
+        if figure_panel {
+            grana_page::Recorded::write(
+                &folder.join(super::figure::PLOT_CAPTURE),
+                &[grana_page::Recorded::of(&page)],
+            )?;
+            *figure_plot = true;
+        }
         Ok(vec![page])
     }
 }

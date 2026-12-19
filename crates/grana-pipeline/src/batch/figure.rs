@@ -69,18 +69,21 @@ pub(super) fn write(
             .map(|(index, _)| index)
             .collect::<Vec<_>>()
     };
+    let captured_plot = |index: &usize| {
+        let folder = plan.output.join(plan.datasets[*index].folder());
+        std::fs::read_to_string(folder.join(CAPTURE))
+            .ok()
+            .and_then(|text| toml::from_str::<Capture>(&text).ok())
+            .is_some_and(|capture| capture.plot.is_some())
+    };
     let mut candidates = Vec::new();
     if has_views {
         candidates.extend(captured_dirs().into_iter().map(Some));
     } else if has_plot {
-        let found = captured_dirs().into_iter().find(|index| {
-            let folder = plan.output.join(plan.datasets[*index].folder());
-            std::fs::read_to_string(folder.join(CAPTURE))
-                .ok()
-                .and_then(|text| toml::from_str::<Capture>(&text).ok())
-                .is_some_and(|capture| capture.plot.is_some())
-        });
-        candidates.push(found);
+        candidates.extend(captured_dirs().into_iter().filter(captured_plot).map(Some));
+        if candidates.is_empty() {
+            candidates.push(None);
+        }
     } else {
         candidates.push(None);
     }

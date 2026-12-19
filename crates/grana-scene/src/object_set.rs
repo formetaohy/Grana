@@ -550,9 +550,10 @@ impl ObjectSet {
     }
 
     pub(crate) fn set_track_exports(&mut self, exports: Vec<crate::TrackExport>) -> bool {
+        let kind = self.kind;
         let canonical = crate::TrackExport::ALL
             .into_iter()
-            .filter(|format| exports.contains(format))
+            .filter(|format| exports.contains(format) && format.supports(kind))
             .collect::<Vec<_>>();
         if self.track_exports == canonical {
             return false;
@@ -1516,6 +1517,10 @@ impl ObjectSet {
             "an object set is not detected inside itself"
         );
         let frame_count = frames.len();
+        let track_exports = crate::TrackExport::ALL
+            .into_iter()
+            .filter(|format| track_exports.contains(format) && format.supports(kind))
+            .collect();
         let mut set = Self {
             id: ObjectSetId::new(id),
             key,

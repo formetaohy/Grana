@@ -1,3 +1,5 @@
+use crate::ObjectKind;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackExport {
     Geff,
@@ -7,6 +9,13 @@ pub enum TrackExport {
 
 impl TrackExport {
     pub const ALL: [Self; 3] = [Self::Geff, Self::TrackMate, Self::Ctc];
+
+    pub fn supports(self, kind: ObjectKind) -> bool {
+        match self {
+            Self::Geff | Self::Ctc => true,
+            Self::TrackMate => kind == ObjectKind::Spots,
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
