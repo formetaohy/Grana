@@ -261,6 +261,7 @@ impl Session {
                 effects.repaint = true;
             }
             Command::ImportTracks => self.choose_import_tracks(),
+            Command::ImportTrackMate => self.choose_import_trackmate(),
             Command::ImportLocalizations => self.choose_import_localizations(),
             Command::DetectLocalizations => {
                 self.detect_localizations();
@@ -1232,6 +1233,7 @@ impl Session {
             Command::ExportDataset => self.export_dataset(),
             Command::ExportPlate => self.export_plate(),
             Command::ExportGeff(set) => self.choose_export_geff(set),
+            Command::ExportTrackMate(set) => self.choose_export_trackmate(set),
             Command::ExportCtc(set) => self.choose_export_ctc(set),
             Command::ExportLocalizations(set) => self.choose_export_localizations(set),
             Command::CaptureProtocol => self.capture_protocol(),

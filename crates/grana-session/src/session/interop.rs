@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use grana_geometry::PackedMesh;
 use grana_interop::geff;
+use grana_interop::tracks::{self, Axes};
 use grana_interop::{Detection, Edge, Lineage, Mesh, Objects, Related, Shape};
 use grana_object::{LinkConfidence, TrackSet};
 use grana_scene::{ObjectFrame, ObjectKind, Origin, Scene};
@@ -23,11 +24,11 @@ impl Session {
             return false;
         }
         let file = path.display().to_string();
-        let kind = match geff::kind(path) {
+        let kind = match tracks::kind(path) {
             Ok(kind) => match kind {
-                geff::Kind::Points => ObjectKind::Spots,
-                geff::Kind::Surfaces => ObjectKind::Surfaces,
-                geff::Kind::Filaments => ObjectKind::Filaments,
+                grana_interop::Kind::Points => ObjectKind::Spots,
+                grana_interop::Kind::Surfaces => ObjectKind::Surfaces,
+                grana_interop::Kind::Filaments => ObjectKind::Filaments,
             },
             Err(error) => {
                 self.notices.say(Message::error(Notice::context(
@@ -38,7 +39,7 @@ impl Session {
                 return false;
             }
         };
-        let related = match geff::related_paths(path) {
+        let related = match tracks::related_paths(path) {
             Ok(related) => related,
             Err(error) => {
                 self.notices.say(Message::error(Notice::context(
@@ -117,7 +118,7 @@ impl Session {
         let frames = visible_frames(object, 0..scene.frame_count())?;
         let tracks = object.tracks().map(|layer| layer.shared_set());
         let spacing = scene.dataset.spacing();
-        let axes = geff::Axes::new(
+        let axes = Axes::new(
             [spacing.x(), spacing.y(), spacing.z()],
             scene.dataset.frame_interval(),
         );
@@ -134,6 +135,38 @@ impl Session {
             path: path.to_path_buf(),
         };
         self.tasks.geff = Some(start_graph_export(request));
+        Ok(())
+    }
+
+    pub(crate) fn export_trackmate(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
+        if self.writing() {
+            return Err(Fault::ExportAlreadyRunning);
+        }
+        let scene = self.document.scene.as_ref().ok_or(Fault::DatasetNotOpen)?;
+        let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+        if object.kind() != ObjectKind::Spots {
+            return Err(Fault::external(
+                "only spots export to TrackMate".to_string(),
+            ));
+        }
+        let frames = visible_frames(object, 0..scene.frame_count())?;
+        let tracks = object.tracks().map(|layer| layer.shared_set());
+        let spacing = scene.dataset.spacing();
+        let axes = Axes::new(
+            [spacing.x(), spacing.y(), spacing.z()],
+            scene.dataset.frame_interval(),
+        );
+        let voxel = scene.dataset.voxel_size().min_element();
+        let subject = object.name().to_string();
+        let request = TrackMateRequest {
+            frames,
+            tracks,
+            floor: (0.5 * voxel).max(1.0e-6),
+            axes,
+            name: subject.clone(),
+            path: path.to_path_buf(),
+        };
+        self.tasks.file = Some((start_trackmate_export(request), subject));
         Ok(())
     }
 
@@ -225,6 +258,20 @@ impl Session {
         );
     }
 
+    pub(super) fn choose_import_trackmate(&mut self) {
+        self.ask(
+            Inquiry::choose(grana_i18n::dialog::open_trackmate(self.language)).filter(
+                grana_i18n::dialog::filter_trackmate(self.language),
+                &["xml"],
+            ),
+            |session, path| {
+                if let Some(path) = path {
+                    session.import_tracks(&path);
+                }
+            },
+        );
+    }
+
     pub(super) fn choose_import_localizations(&mut self) {
         self.ask(
             Inquiry::choose(grana_i18n::dialog::open_localizations(self.language)).filter(
@@ -255,6 +302,33 @@ impl Session {
                 session
                     .notices
                     .say(Message::error(Notice::GraphExportFailed(
+                        path.display().to_string(),
+                        detail,
+                    )));
+            }
+        });
+    }
+
+    pub(super) fn choose_export_trackmate(&mut self, set: ObjectSetId) {
+        let Some(inquiry) = self.track_inquiry(
+            set,
+            "tracks.xml",
+            grana_i18n::dialog::export_trackmate(self.language),
+        ) else {
+            return;
+        };
+        let inquiry = inquiry.filter(
+            grana_i18n::dialog::filter_trackmate(self.language),
+            &["xml"],
+        );
+        self.ask(inquiry, move |session, path| {
+            let Some(path) = path else {
+                return;
+            };
+            if let Err(detail) = session.export_trackmate(set, &path) {
+                session
+                    .notices
+                    .say(Message::error(Notice::TrackExportFailed(
                         path.display().to_string(),
                         detail,
                     )));
@@ -371,9 +445,18 @@ struct GraphRequest {
     kind: ObjectKind,
     tracks: Option<Arc<TrackSet>>,
     floor: f32,
-    axes: geff::Axes,
+    axes: Axes,
     channels: usize,
     related: Vec<Related>,
+    name: String,
+    path: PathBuf,
+}
+
+struct TrackMateRequest {
+    frames: Vec<FrameRow>,
+    tracks: Option<Arc<TrackSet>>,
+    floor: f32,
+    axes: Axes,
     name: String,
     path: PathBuf,
 }
@@ -407,6 +490,28 @@ fn start_graph_export(request: GraphRequest) -> Writer {
         let objects = objects(&frames, kind, channels, related, total, cancel, progress)?;
         progress(total, total);
         geff::write_objects(path, &lineage, &axes, &objects)
+            .map_err(|error| Fault::external(error.to_string()))
+    })
+}
+
+fn start_trackmate_export(request: TrackMateRequest) -> Writer {
+    let TrackMateRequest {
+        frames,
+        tracks,
+        floor,
+        axes,
+        name,
+        path,
+    } = request;
+    let label = Label::Graph(name.clone());
+    Writer::start(label, path, move |cancel, progress, path| {
+        let total = frames.len() + 1;
+        let lineage = lineage(&frames, tracks.as_deref(), floor, total, cancel, progress)?;
+        if lineage.is_empty() {
+            return Err(Fault::GeffObjectsEmpty { name });
+        }
+        progress(total, total);
+        grana_interop::trackmate::write(path, &lineage, &axes)
             .map_err(|error| Fault::external(error.to_string()))
     })
 }

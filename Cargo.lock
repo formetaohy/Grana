@@ -4195,6 +4195,7 @@ version = "0.2.3"
 dependencies = [
  "grana-file",
  "grana-object",
+ "quick-xml 0.41.0",
  "serde_json",
  "thiserror 2.0.21",
  "zarrs",

@@ -28,6 +28,7 @@ labels! {
     label_archive => "Label Archive" / "标签归档";
     tracks => "Tracks" / "轨迹";
     geff => "GEFF" / "GEFF";
+    trackmate => "TrackMate" / "TrackMate";
     ctc => "Cell Tracking Challenge" / "Cell Tracking Challenge";
     localizations => "Localizations" / "定位表";
     hdf5 => "HDF5" / "HDF5";

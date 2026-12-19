@@ -1126,14 +1126,14 @@ impl Builder<'_> {
         named: bool,
         track: Option<crate::TrackSpec>,
     ) -> Result<ObjectSetId, ProtocolError> {
-        let kind = match grana_interop::geff::kind(Path::new(file))
+        let kind = match grana_interop::tracks::kind(Path::new(file))
             .map_err(|error| ProtocolError::Invalid(error.to_string()))?
         {
             grana_interop::Kind::Points => ObjectKind::Spots,
             grana_interop::Kind::Surfaces => ObjectKind::Surfaces,
             grana_interop::Kind::Filaments => ObjectKind::Filaments,
         };
-        let related = grana_interop::geff::related_paths(Path::new(file))
+        let related = grana_interop::tracks::related_paths(Path::new(file))
             .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
         let id = self.scene.import_graph(file, related, kind);
         self.rename(id, name, named)?;

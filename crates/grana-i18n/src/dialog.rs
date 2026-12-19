@@ -11,8 +11,10 @@ labels! {
     export_sholl => "Export the Sholl analysis" / "导出 Sholl 分析";
     export_spatial => "Export the spatial statistics" / "导出空间统计";
     open_geff => "Open a GEFF tracking graph" / "打开 GEFF 追踪图";
+    open_trackmate => "Open a TrackMate tracking file" / "打开 TrackMate 追踪文件";
     open_localizations => "Open a localization table" / "打开定位表";
     export_geff => "Export a GEFF tracking graph" / "导出 GEFF 追踪图";
+    export_trackmate => "Export a TrackMate tracking file" / "导出 TrackMate 追踪文件";
     export_ctc => "Export a Cell Tracking Challenge lineage" / "导出 Cell Tracking Challenge 谱系";
     export_picasso => "Export a Picasso localization table" / "导出 Picasso 定位表";
     export_composed_superres => "Export the composed super-resolution image" / "导出合成超分辨率图像";
@@ -40,6 +42,7 @@ labels! {
     filter_pixel_preset => "Pixel classifier preset" / "像素分类器预设";
     filter_psf => "Point spread function" / "点扩散函数";
     filter_localizations => "Localization table" / "定位表";
+    filter_trackmate => "TrackMate XML" / "TrackMate XML";
     filter_picasso => "Picasso HDF5" / "Picasso HDF5";
     filter_table => "Measurement table" / "测量表格";
 }

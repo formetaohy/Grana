@@ -164,6 +164,14 @@ fn sections<'a>(
             ),
             super::action(
                 ctx,
+                "export.tracks.trackmate",
+                grana_i18n::export::trackmate(language),
+                Role::Tonal,
+                open && set.kind() == ObjectKind::Spots,
+                Message::Command(Command::ExportTrackMate(id)),
+            ),
+            super::action(
+                ctx,
                 "export.tracks.ctc",
                 grana_i18n::export::ctc(language),
                 Role::Tonal,

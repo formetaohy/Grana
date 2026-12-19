@@ -251,6 +251,18 @@ fn add_menu<'a>(
     let message = if loading {
         Message::Noop
     } else {
+        Message::Command(Command::ImportTrackMate)
+    };
+    rows.push(action_row(
+        ctx,
+        "add.trackmate",
+        Icon::Target,
+        grana_i18n::object::import_trackmate(language),
+        message,
+    ));
+    let message = if loading {
+        Message::Noop
+    } else {
         Message::Command(Command::ImportLocalizations)
     };
     rows.push(action_row(

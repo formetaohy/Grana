@@ -26,6 +26,7 @@ labels! {
     detect_localizations => "Detect Localizations" / "从图像帧检测定位";
     detected_localizations => "Detected from image frames" / "由图像帧检测";
     import_geff => "GEFF Graph" / "GEFF 图谱";
+    import_trackmate => "TrackMate XML" / "TrackMate XML";
     clear_objects => "Clear Objects" / "清空对象";
     hide_set => "Hide object set" / "隐藏对象集";
     show_set => "Show object set" / "显示对象集";

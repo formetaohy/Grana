@@ -46,11 +46,13 @@ pub fn interop(
 ) -> Result<(), Fault> {
     let spacing = reader.pyramid().level(0).spacing();
     let fallback = spacing.axes();
-    let (lineage, objects) = grana_interop::geff::read_objects(Path::new(&request.file), fallback)
-        .map_err(|error| Fault::Read {
-            path: request.file.clone(),
-            detail: error.to_string(),
-        })?;
+    let (lineage, objects) =
+        grana_interop::tracks::read_objects(Path::new(&request.file), fallback).map_err(
+            |error| Fault::Read {
+                path: request.file.clone(),
+                detail: error.to_string(),
+            },
+        )?;
     let tracks = lineage
         .tracks(reader.pyramid().frame_interval())
         .map_err(|error| Fault::Read {
