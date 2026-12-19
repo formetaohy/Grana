@@ -10,4 +10,4 @@ mod yuv;
 pub use error::Error;
 pub use format::Format;
 pub use record::Recorder;
-pub use sequence::Sequence;
+pub use sequence::{Sequence, Start};

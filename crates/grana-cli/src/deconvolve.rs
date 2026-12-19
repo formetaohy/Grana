@@ -1,9 +1,43 @@
+use grana_event::{Control as Input, Stage, Stream};
 use grana_optics::{Psf, PsfParams};
 
 use crate::Error;
 use crate::command::DeconvolveArgs;
 
 pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
+    let events = arguments.events;
+    let control = arguments.control;
+    let mut stream = Stream::new(events, control);
+    let mut input = Input::new(control, grana_sync::Cancel::new());
+    stream.start(format!("deconvolve {}", arguments.xml.display()));
+    match execute(arguments, &mut stream, &mut input) {
+        Ok(text) => {
+            stream.done(false);
+            stream.line(text);
+            Ok(stream.finish())
+        }
+        Err(error) => {
+            input.poll_cancel(&mut stream);
+            if input.cancelled() {
+                stream.done(true);
+            } else {
+                stream.failed(&error);
+            }
+            let detail = error.to_string();
+            Err(match stream.streaming() {
+                true => Error::failed(detail),
+                false => Error::failed_with(detail, stream.finish()),
+            })
+        }
+    }
+}
+
+fn execute(
+    arguments: DeconvolveArgs,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<String, Error> {
+    stream.stage(Stage::Open);
     let psf = match arguments.psf {
         Some(path) => {
             if arguments.na.is_some() || arguments.wavelength.is_some() {
@@ -46,18 +80,45 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
         ));
     }
     let settings = grana_stitch::Settings::new(arguments.iterations, arguments.tikhonov);
+    let cancel = input.cancel().clone();
     let dataset = grana_stitch::load_bdv(&arguments.xml, arguments.timepoint, &|_| psf.clone())
         .map_err(|detail| Error::failed(format!("failed to read the BDV dataset: {detail}")))?;
     let views = dataset.views().len();
+    let mut current = None;
+    let mut progress = |stage: grana_stitch::Stage, done: usize, total: usize| {
+        input.poll_cancel(stream);
+        if current != Some(stage) {
+            current = Some(stage);
+            stream.stage(match stage {
+                grana_stitch::Stage::Prepare => Stage::Prepare,
+                grana_stitch::Stage::Register => Stage::Register,
+                grana_stitch::Stage::Restore => Stage::Restore,
+                grana_stitch::Stage::Write => Stage::Write,
+            });
+        }
+        stream.progress(stage.name(), done, total);
+    };
     let summary = grana_stitch::deconvolve_to(
         &dataset,
         &arguments.output,
         arguments.timepoint as u32,
         0,
         &settings,
-        &grana_exec::Cancel::new(),
+        &cancel,
+        &mut progress,
     )
-    .map_err(|error| Error::failed(format!("the multi-view deconvolution failed: {error}")))?;
+    .map_err(|error| {
+        if cancel.cancelled() {
+            Error::failed("cancelled")
+        } else {
+            Error::failed(format!("the multi-view deconvolution failed: {error}"))
+        }
+    })?;
+    drop(progress);
+    input.poll_cancel(stream);
+    if cancel.cancelled() {
+        return Err(Error::failed("cancelled"));
+    }
     grana_log::info!(
         target: "grana::deconvolve",
         output = %arguments.output.display(),

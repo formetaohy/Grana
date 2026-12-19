@@ -53,19 +53,13 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         names.resize(index + 1, String::new());
                     }
                     names[index] = name.clone();
-                    if arguments.events {
-                        stream.emit("start", format!("{index} {name}"));
-                    }
+                    stream.emit("start", format!("{index} {name}"));
                 }
                 BatchEvent::Step { index, label } => {
-                    if arguments.events {
-                        stream.emit("step", format!("{index} {}", label.text(language).trim()));
-                    }
+                    stream.emit("step", format!("{index} {}", label.text(language).trim()));
                 }
                 BatchEvent::Progress { index, done, total } => {
-                    if arguments.events {
-                        stream.emit("progress", format!("{index} {done} {total}"));
-                    }
+                    stream.progress(&index.to_string(), done, total);
                 }
                 BatchEvent::Dataset { index, outcome } => {
                     let name = names
@@ -154,9 +148,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     if cancelled {
                         failures += 1;
                     }
-                    if arguments.events {
-                        stream.emit("done", format!("cancelled={cancelled}"));
-                    }
+                    stream.done(cancelled);
                     break;
                 }
             },

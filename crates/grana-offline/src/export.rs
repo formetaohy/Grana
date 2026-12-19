@@ -85,6 +85,8 @@ pub(crate) struct Export {
     poses: Vec<Pose>,
     frame: usize,
     written: usize,
+    resumed: u32,
+    finished: Option<PathBuf>,
     attempts: u32,
     viewport: grana_engine::Viewport,
     lens: Option<(Camera, u32)>,
@@ -181,32 +183,57 @@ impl Export {
             mebibytes: (readback_bytes >> 20) as u32,
             limit: (device.limits().max_buffer_size >> 20) as u32,
         })?;
+        let mut frame = 0u32;
+        let mut resumed = 0u32;
+        let mut finished = None;
         let sink = match destination {
-            Destination::Image { path } => match kind.expect("the still was classified") {
+            Destination::Image { path } => Some(match kind.expect("the still was classified") {
                 Still::Png => Sink::Png { path: path.clone() },
                 Still::Tiff => Sink::Tiff { path: path.clone() },
-            },
-            Destination::Figure { path } => Sink::Figure { path: path.clone() },
+            }),
+            Destination::Figure { path } => Some(Sink::Figure { path: path.clone() }),
             Destination::Lineage { .. } | Destination::Chart { .. } => {
                 unreachable!("a vector page never reaches the renderer")
             }
-            Destination::Movie { path } => Sink::Movie {
+            Destination::Movie { path } => Some(Sink::Movie {
                 recorder: grana_video::Recorder::start(path, viewport.size, fps, transparent)
                     .map_err(|error| Fault::external(error.to_string()))?,
                 path: path.clone(),
-            },
-            Destination::Sequence { directory, stem } => Sink::Sequence {
-                sequence: grana_video::Sequence::start(directory, stem, poses.len() as u32)
-                    .map_err(|error| Fault::external(error.to_string()))?,
-            },
-            Destination::Picture => Sink::Picture { pixels: None },
+            }),
+            Destination::Sequence { directory, stem } => {
+                let started = grana_video::Sequence::start(
+                    directory,
+                    stem,
+                    poses.len() as u32,
+                    &plan.fingerprint(),
+                    plan.resume(),
+                )
+                .map_err(|error| Fault::external(error.to_string()))?;
+                frame = started.start;
+                resumed = started.resumed;
+                if frame == poses.len() as u32 {
+                    let path = started
+                        .sequence
+                        .finish()
+                        .map_err(|error| Fault::external(error.to_string()))?;
+                    finished = Some(path);
+                    None
+                } else {
+                    Some(Sink::Sequence {
+                        sequence: started.sequence,
+                    })
+                }
+            }
+            Destination::Picture => Some(Sink::Picture { pixels: None }),
         };
         let lens = detail_lens(&poses, viewport.size[1]);
         Ok(Self {
-            sink: Some(sink),
+            sink,
             poses,
-            frame: 0,
-            written: 0,
+            frame: frame as usize,
+            written: frame as usize,
+            resumed,
+            finished,
             attempts: 0,
             viewport,
             lens,
@@ -224,6 +251,14 @@ impl Export {
             stride,
             scratch: grana_figure::LabelScratch::default(),
         })
+    }
+
+    pub(crate) fn resumed(&self) -> u32 {
+        self.resumed
+    }
+
+    pub(crate) fn finished(&mut self) -> Option<PathBuf> {
+        self.finished.take()
     }
 
     pub(crate) fn lens(&self) -> Option<grana_engine::Lens<'_>> {

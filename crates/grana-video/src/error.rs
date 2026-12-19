@@ -20,4 +20,6 @@ pub enum Error {
     Exists { path: PathBuf },
     #[error("the frame sequence holds {index} of {frames} frames")]
     Incomplete { index: u32, frames: u32 },
+    #[error("the frame sequence at {} cannot be resumed: {detail}", path.display())]
+    Resume { path: PathBuf, detail: String },
 }

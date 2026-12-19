@@ -35,6 +35,12 @@ pub struct Job<'a> {
     pub iterations: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct JointParams {
+    pub iterations: u32,
+    pub tikhonov: f32,
+}
+
 pub(crate) const BLOCK: u32 = 4;
 
 #[derive(Clone, Copy)]
@@ -334,16 +340,16 @@ impl Restorer {
         shared: &JointGrid,
         initial: Vec<f32>,
         views: &[JointView<'_>],
-        iterations: u32,
-        tikhonov: f32,
+        params: JointParams,
         cancel: &grana_exec::Cancel,
+        progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<f32>, String> {
         assert!(
-            (1..=1000).contains(&iterations),
+            (1..=1000).contains(&params.iterations),
             "a joint restoration runs a bounded number of iterations"
         );
         assert!(
-            tikhonov.is_finite() && tikhonov >= 0.0,
+            params.tikhonov.is_finite() && params.tikhonov >= 0.0,
             "a joint restoration regularizes by a finite non-negative amount"
         );
         assert_eq!(
@@ -371,10 +377,11 @@ impl Restorer {
                 views,
                 cancel,
                 gpu::JointRun {
-                    iterations,
-                    tikhonov,
+                    iterations: params.iterations,
+                    tikhonov: params.tikhonov,
                     tile: None,
                 },
+                progress,
             );
         let health = grana_gpu::health();
         match (outcome, health) {

@@ -1,5 +1,5 @@
 use grana_display::{Camera, OutputSize};
-use grana_event::{Control as Input, Stream};
+use grana_event::{Control as Input, Stage, Stream};
 use grana_project::ViewState;
 use grana_session::Session;
 
@@ -19,15 +19,16 @@ fn build(arguments: ProjectBuildArgs) -> Result<String, Error> {
     let mut input = Input::new(control, grana_sync::Cancel::new());
     match execute(arguments, &mut stream, &mut input) {
         Ok(output) => {
-            stream.emit("done", "cancelled=false");
+            stream.done(false);
             stream.line(format!("{}\n", output.display()));
             Ok(stream.finish())
         }
         Err(error) => {
+            input.poll_cancel(&mut stream);
             if input.cancelled() {
-                stream.emit("done", "cancelled=true");
+                stream.done(true);
             } else {
-                stream.emit("failed", error.to_string());
+                stream.failed(&error);
             }
             let detail = error.to_string();
             Err(match stream.streaming() {
@@ -43,7 +44,7 @@ fn execute(
     stream: &mut Stream,
     input: &mut Input,
 ) -> Result<std::path::PathBuf, Error> {
-    stream.emit("start", format!("project build {}", arguments.input));
+    stream.start(format!("project build {}", arguments.input));
     let output = arguments.output;
     if !grana_project::is_project(&output) {
         return Err(Error::invalid("the project output ends in .grana"));
@@ -58,7 +59,7 @@ fn execute(
     let recipe = grana_recipe::Recipe::read(&arguments.script)
         .map_err(|error| Error::failed(error.to_string()))?;
     let cancel = input.cancel().clone();
-    stream.emit("step", "open");
+    stream.stage(Stage::Open);
     let series = arguments.series.unwrap_or(0);
     let mut session = crate::open::session_cancelled(&arguments.input, series, &cancel)
         .map_err(|fault| Error::failed(fault.to_string()))?;
@@ -66,12 +67,12 @@ fn execute(
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
     }
-    stream.emit("step", "recipe");
+    stream.stage(Stage::Recipe);
     recipe
         .run(&mut session, &cancel, &mut |index, total, label| {
             input.poll_cancel(stream);
-            stream.emit("step", format!("recipe {index} {label}"));
-            stream.emit("progress", format!("{} {total}", index.saturating_sub(1)));
+            stream.stage_detail(Stage::Recipe, format!("{index} {label}"));
+            stream.progress("recipe", index.saturating_sub(1), total);
         })
         .map_err(|error| {
             if cancel.cancelled() {
@@ -80,15 +81,12 @@ fn execute(
                 Error::failed(error.to_string())
             }
         })?;
-    stream.emit(
-        "progress",
-        format!("{} {}", recipe.step_count(), recipe.step_count()),
-    );
+    stream.progress("recipe", recipe.step_count(), recipe.step_count());
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
     }
-    stream.emit("step", "save");
+    stream.stage(Stage::Save);
     crate::open::await_identity_cancelled(&mut session, &arguments.input, &cancel)
         .map_err(|fault| Error::failed(fault.to_string()))?;
     let view = match session.take_view() {

@@ -1,12 +1,63 @@
+use std::collections::HashMap;
+use std::fmt;
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use grana_sync::Cancel;
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Open,
+    Prepare,
+    Recipe,
+    Render,
+    Analyze,
+    Register,
+    Restore,
+    Write,
+    Save,
+    Encode,
+    Compare,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Prepare => "prepare",
+            Self::Recipe => "recipe",
+            Self::Render => "render",
+            Self::Analyze => "analyze",
+            Self::Register => "register",
+            Self::Restore => "restore",
+            Self::Write => "write",
+            Self::Save => "save",
+            Self::Encode => "encode",
+            Self::Compare => "compare",
+        }
+    }
+}
+
+impl fmt::Display for Stage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+struct Progress {
+    last: Instant,
+    done: usize,
+    total: usize,
+}
 
 pub struct Stream {
     events: bool,
     streaming: bool,
     output: String,
+    progress: HashMap<String, Progress>,
 }
 
 impl Stream {
@@ -15,6 +66,7 @@ impl Stream {
             events,
             streaming: events || control,
             output: String::new(),
+            progress: HashMap::new(),
         }
     }
 
@@ -26,7 +78,53 @@ impl Stream {
         self.streaming
     }
 
-    pub fn emit(&mut self, kind: &str, detail: impl std::fmt::Display) {
+    pub fn start(&mut self, subject: impl fmt::Display) {
+        self.emit("start", subject);
+    }
+
+    pub fn stage(&mut self, stage: Stage) {
+        self.emit("step", stage);
+    }
+
+    pub fn stage_detail(&mut self, stage: Stage, detail: impl fmt::Display) {
+        self.emit("step", format_args!("{stage} {detail}"));
+    }
+
+    pub fn progress(&mut self, key: &str, done: usize, total: usize) {
+        if !self.events {
+            return;
+        }
+        let now = Instant::now();
+        let emit = match self.progress.get(key) {
+            None => true,
+            Some(held) => {
+                (held.done != done || held.total != total)
+                    && (done >= total || now.duration_since(held.last) >= PROGRESS_INTERVAL)
+            }
+        };
+        if !emit {
+            return;
+        }
+        self.progress.insert(
+            key.to_string(),
+            Progress {
+                last: now,
+                done,
+                total,
+            },
+        );
+        self.emit("progress", format!("{key} {done} {total}"));
+    }
+
+    pub fn done(&mut self, cancelled: bool) {
+        self.emit("done", format!("cancelled={cancelled}"));
+    }
+
+    pub fn failed(&mut self, detail: impl fmt::Display) {
+        self.emit("failed", detail);
+    }
+
+    pub fn emit(&mut self, kind: &str, detail: impl fmt::Display) {
         if self.events {
             self.line(format!("event {kind} {detail}\n"));
         }

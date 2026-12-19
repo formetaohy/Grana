@@ -314,6 +314,7 @@ impl<'a> JointWorkspace<'a> {
         iterations: u32,
         tikhonov: f32,
         cancel: &Cancel,
+        progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<f32>, String> {
         self.tikhonov = tikhonov;
         let mut front = initial;
@@ -324,7 +325,7 @@ impl<'a> JointWorkspace<'a> {
             .map(|_| vec![None; views.len()])
             .collect::<Vec<Vec<Option<Vec<f32>>>>>();
         let mut pending = VecDeque::with_capacity(READBACK_SLOTS);
-        for _ in 0..iterations {
+        for iteration in 0..iterations {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
@@ -352,6 +353,7 @@ impl<'a> JointWorkspace<'a> {
                 self.collect(finished, &mut back)?;
             }
             std::mem::swap(&mut front, &mut back);
+            progress(iteration + 1, iterations);
         }
         if front.iter().any(|value| !value.is_finite() || *value < 0.0) {
             return Err("the multi-view deconvolution diverged".to_string());

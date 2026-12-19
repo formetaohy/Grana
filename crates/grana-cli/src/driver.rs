@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use grana_display::Camera;
 use grana_engine::{Engine, View};
+use grana_event::{Control as Input, Stage, Stream};
 use grana_gpu::Headless;
 use grana_session::{Command, Session};
 use grana_volume::Projection;
@@ -200,7 +201,13 @@ fn plain_stem(stem: &str) -> Result<String, String> {
         .ok_or_else(|| format!("a session step image name `{stem}` is a plain file name"))
 }
 
-pub(crate) fn run(input: &str, series: usize, script: &Path) -> Result<PathBuf, String> {
+pub(crate) fn run(
+    input: &str,
+    series: usize,
+    script: &Path,
+    stream: &mut Stream,
+    control: &mut Input,
+) -> Result<PathBuf, String> {
     let script = read(script)?;
     if script.width == 0 || script.height == 0 {
         return Err("a session script sizes its viewport to at least one pixel".to_string());
@@ -211,13 +218,25 @@ pub(crate) fn run(input: &str, series: usize, script: &Path) -> Result<PathBuf, 
     if script.steps.is_empty() {
         return Err("a session script holds at least one step".to_string());
     }
+    control.poll_cancel(stream);
+    if control.cancelled() {
+        return Err("cancelled".to_string());
+    }
     std::fs::create_dir_all(&script.output).map_err(|error| {
         format!(
             "failed to create the folder {}: {error}",
             script.output.display()
         )
     })?;
-    let mut session = crate::open::session(input, series).map_err(|fault| fault.to_string())?;
+    stream.stage(Stage::Open);
+    let cancel = control.cancel().clone();
+    let mut session = crate::open::session_cancelled(input, series, &cancel).map_err(|fault| {
+        match fault == grana_i18n::Fault::Cancelled {
+            true => "cancelled".to_string(),
+            false => fault.to_string(),
+        }
+    })?;
+    stream.stage(Stage::Prepare);
     let headless = Headless::shared()?;
     if script
         .budget
@@ -293,11 +312,29 @@ pub(crate) fn run(input: &str, series: usize, script: &Path) -> Result<PathBuf, 
         samples,
         limit,
         output: &script.output,
+        stream,
+        control,
     };
-    let mut rows = Vec::with_capacity(script.steps.len());
+    let total = script.steps.len();
+    let mut rows = Vec::with_capacity(total);
     for (index, step) in script.steps.iter().enumerate() {
+        driver.poll();
+        if driver.cancelled() {
+            let _ = write_report(
+                &script.output.join("report.toml"),
+                &rows,
+                Some((index, "cancelled")),
+            );
+            return Err("cancelled".to_string());
+        }
+        driver
+            .stream
+            .stage_detail(Stage::Render, format!("{} {total}", index + 1));
         match driver.drive(step, index) {
-            Ok(row) => rows.push(row),
+            Ok(row) => {
+                rows.push(row);
+                driver.stream.progress("session", index + 1, total);
+            }
             Err(detail) => {
                 if let Err(error) = write_report(
                     &script.output.join("report.toml"),
@@ -512,9 +549,22 @@ struct Driver<'a> {
     samples: Driving,
     limit: Duration,
     output: &'a Path,
+    stream: &'a mut Stream,
+    control: &'a mut Input,
 }
 
 impl Driver<'_> {
+    fn poll(&mut self) {
+        let Self {
+            control, stream, ..
+        } = self;
+        control.poll_cancel(stream);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.control.cancelled()
+    }
+
     fn drive(&mut self, step: &Step, index: usize) -> Result<Row, String> {
         let size = [
             step.width.unwrap_or(self.size[0]),
@@ -540,6 +590,10 @@ impl Driver<'_> {
         const IDLE_PROOF: u32 = 12;
         loop {
             let looping = Instant::now();
+            self.poll();
+            if self.cancelled() {
+                return Err("cancelled".to_string());
+            }
             if let Some(report) = grana_gpu::health() {
                 return Err(report.detail);
             }
@@ -768,6 +822,7 @@ impl Driver<'_> {
         let raster = grana_raster::Raster::new(image_size[0], image_size[1], pixels);
         let image = format!("{stem}.png");
         let path = self.output.join(&image);
+        self.stream.stage_detail(Stage::Write, &image);
         grana_raster::write(&path, &raster)
             .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
         let time = self.session.scene().map_or(0, |scene| scene.time());
@@ -895,6 +950,10 @@ impl Driver<'_> {
         let mut iterations = 0u32;
         let started = Instant::now();
         loop {
+            self.poll();
+            if self.cancelled() {
+                return Err("cancelled".to_string());
+            }
             if let Some(report) = grana_gpu::health() {
                 return Err(report.detail);
             }

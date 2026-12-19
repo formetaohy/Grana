@@ -140,6 +140,10 @@ pub(crate) struct RenderArgs {
         help = "Save the effective view as a named view in the project input"
     )]
     pub save_view: Option<String>,
+    #[arg(long, help = "Texture budget in MiB")]
+    pub budget: Option<u64>,
+    #[arg(long, help = "Resume a frame sequence folder from its verified frames")]
+    pub resume: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -154,6 +158,10 @@ pub(crate) struct SessionArgs {
     pub script: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
 }
 
 #[derive(Subcommand)]
@@ -349,6 +357,10 @@ pub(crate) struct DeconvolveArgs {
     pub sample: f32,
     #[arg(long, default_value_t = 0.0, help = "Imaging depth in micrometres")]
     pub depth: f32,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
 }
 
 #[derive(Args)]
@@ -357,6 +369,10 @@ pub(crate) struct SynthesizeArgs {
     pub spec: PathBuf,
     #[arg(help = "Destination ome-zarr folder")]
     pub output: PathBuf,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -463,6 +479,12 @@ pub(crate) struct BenchRenderArgs {
     pub params: Option<PathBuf>,
     #[arg(long, default_value_t = 1, help = "Number of timed repetitions")]
     pub repeats: usize,
+    #[arg(long, help = "Texture budget in MiB")]
+    pub budget: Option<u64>,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
     #[arg(
         long,
         help = "Destination report toml file; prints to stdout when omitted"
@@ -484,6 +506,10 @@ pub(crate) struct BenchAnalyzeArgs {
         help = "Number of timed repetitions; later ones resume"
     )]
     pub repeats: usize,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
     #[arg(
         long,
         help = "Destination report toml file; prints to stdout when omitted"
@@ -503,6 +529,10 @@ pub(crate) struct BenchStitchArgs {
     pub series: usize,
     #[arg(long, default_value_t = 1, help = "Number of timed repetitions")]
     pub repeats: usize,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
     #[arg(
         long,
         help = "Destination report toml file; prints to stdout when omitted"

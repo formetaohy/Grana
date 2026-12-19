@@ -44,6 +44,7 @@ pub struct Task {
     pub bricks: Arc<dyn Bricks>,
     pub surfaces: Arc<dyn Surfaces>,
     pub language: grana_i18n::Language,
+    pub budget: Option<u64>,
 }
 
 pub struct NoSurfaces;

@@ -128,6 +128,7 @@ impl Capture for OfflineCapture {
             bricks: Arc::new(ImageBricks::new(rendered)),
             surfaces,
             language: grana_i18n::Language::English,
+            budget: None,
         };
         match offline.run(task, cancel, &mut |_, _| {}) {
             Outcome::Complete { .. } => Ok(()),

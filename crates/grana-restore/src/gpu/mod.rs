@@ -273,6 +273,7 @@ impl Gpu {
         views: &[JointView<'_>],
         cancel: &grana_exec::Cancel,
         run: JointRun,
+        progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<f32>, String> {
         let plan = match run.tile {
             Some(edge) => crate::tile::plan(shared, views, edge),
@@ -287,7 +288,14 @@ impl Gpu {
                 views,
                 &plan,
             )?;
-            workspace.run(views, initial, run.iterations, run.tikhonov, cancel)
+            workspace.run(
+                views,
+                initial,
+                run.iterations,
+                run.tikhonov,
+                cancel,
+                progress,
+            )
         };
         let health = grana_gpu::health();
         match (restored, health) {

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grana_event::{Control as Input, Stream};
+use grana_event::{Control as Input, Stage, Stream};
 
 use crate::Error;
 use crate::command::StitchArgs;
@@ -12,15 +12,16 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
     let mut input = Input::new(control, grana_sync::Cancel::new());
     match execute(arguments, &mut stream, &mut input) {
         Ok(text) => {
-            stream.emit("done", "cancelled=false");
+            stream.done(false);
             stream.line(text);
             Ok(stream.finish())
         }
         Err(error) => {
+            input.poll_cancel(&mut stream);
             if input.cancelled() {
-                stream.emit("done", "cancelled=true");
+                stream.done(true);
             } else {
-                stream.emit("failed", error.to_string());
+                stream.failed(&error);
             }
             let detail = error.to_string();
             Err(match stream.streaming() {
@@ -32,10 +33,7 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
 }
 
 fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Result<String, Error> {
-    stream.emit(
-        "start",
-        format!("stitch {} {}", arguments.folder, arguments.grid),
-    );
+    stream.start(format!("stitch {} {}", arguments.folder, arguments.grid));
     let cancel = input.cancel().clone();
     let grid = grid_size(&arguments.grid)
         .ok_or_else(|| Error::invalid("the grid must look like <rows>x<cols>"))?;
@@ -76,24 +74,18 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         series: arguments.series,
     };
     let mut stage = None;
-    let mut reported = (usize::MAX, 0usize);
     let mut progress = |current: grana_stitch::Stage, done: usize, total: usize| {
         input.poll_cancel(stream);
         if stage != Some(current) {
             stage = Some(current);
-            stream.emit(
-                "step",
-                match current {
-                    grana_stitch::Stage::Register => "register",
-                    grana_stitch::Stage::Write => "write",
-                },
-            );
-            reported = (usize::MAX, 0);
+            stream.stage(match current {
+                grana_stitch::Stage::Prepare => Stage::Prepare,
+                grana_stitch::Stage::Register => Stage::Register,
+                grana_stitch::Stage::Restore => Stage::Restore,
+                grana_stitch::Stage::Write => Stage::Write,
+            });
         }
-        if (done, total) != reported {
-            reported = (done, total);
-            stream.emit("progress", format!("{done} {total}"));
-        }
+        stream.progress(current.name(), done, total);
     };
     let summary = grana_stitch::stitch(&request, &cancel, &mut progress).map_err(|error| {
         if cancel.cancelled() {

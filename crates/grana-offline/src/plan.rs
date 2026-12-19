@@ -91,6 +91,8 @@ pub struct Plan {
     region: Region,
     samples: NonZeroU32,
     overlay: Overlay,
+    resume: bool,
+    fingerprint: Option<String>,
 }
 
 impl Plan {
@@ -112,7 +114,19 @@ impl Plan {
             region,
             samples,
             overlay: Overlay::Full,
+            resume: false,
+            fingerprint: None,
         }
+    }
+
+    pub fn with_resume(mut self, resume: bool) -> Self {
+        self.resume = resume;
+        self
+    }
+
+    pub fn with_fingerprint(mut self, fingerprint: String) -> Self {
+        self.fingerprint = Some(fingerprint);
+        self
     }
 
     pub fn image(
@@ -278,6 +292,33 @@ impl Plan {
 
     pub(crate) fn overlay(&self) -> Overlay {
         self.overlay
+    }
+
+    pub(crate) fn resume(&self) -> bool {
+        self.resume
+    }
+
+    pub(crate) fn fingerprint(&self) -> String {
+        let mut text = format!(
+            "{}|{}|{}|{}|{:?}",
+            self.size.width(),
+            self.size.height(),
+            self.transparent,
+            self.samples,
+            self.region
+        );
+        if let Destination::Sequence { stem, .. } = &self.destination {
+            text.push_str(&format!("|{stem}"));
+        }
+        if let Some(fingerprint) = &self.fingerprint {
+            text.push('|');
+            text.push_str(fingerprint);
+        }
+        for pose in &self.poses {
+            text.push_str(&format!("|{}|{:?}", pose.time, pose.camera));
+        }
+        let digest = grana_file::sha256_bytes(text.as_bytes());
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
 

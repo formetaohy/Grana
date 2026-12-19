@@ -5,7 +5,7 @@ use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
 use grana_optics::{Kernel, Psf};
-use grana_restore::{JointGrid, JointView, Restorer};
+use grana_restore::{JointGrid, JointParams, JointView, Restorer};
 use grana_volume::{
     Calibration, ChannelInfo, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
     VoxelSemantics,
@@ -13,7 +13,7 @@ use grana_volume::{
 use grana_warp::Warp;
 
 use crate::fusion::{self, Sampler};
-use crate::{Error, Summary};
+use crate::{Error, Stage, Summary};
 
 const LEVEL_LIMIT: usize = 6;
 const LEVEL_FLOOR: u32 = 32;
@@ -246,6 +246,7 @@ pub fn deconvolve(
     cancel: &Cancel,
 ) -> Result<Reconstruction, Error> {
     let prepared = prepare_all(dataset, time, channel)?;
+    let mut progress = |_: Stage, _: usize, _: usize| {};
     let values = restore(
         &prepared,
         dataset.extent,
@@ -253,6 +254,7 @@ pub fn deconvolve(
         dataset.origin,
         settings,
         cancel,
+        &mut progress,
     )?;
     Ok(Reconstruction {
         extent: dataset.extent,
@@ -269,16 +271,23 @@ pub fn deconvolve_to(
     channel: usize,
     settings: &Settings,
     cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
 ) -> Result<Summary, Error> {
-    let mut prepared = Vec::with_capacity(dataset.views.len());
+    let total = dataset.views.len();
+    let mut prepared = Vec::with_capacity(total);
     let mut meta = None;
-    for view in &dataset.views {
+    for (index, view) in dataset.views.iter().enumerate() {
+        if cancel.cancelled() {
+            return Err(Error::new(CANCELLED));
+        }
+        progress(Stage::Prepare, index, total);
         let (view_prepared, view_meta) = prepare(view, time, channel)?;
         if meta.is_none() {
             meta = Some(view_meta);
         }
         prepared.push(view_prepared);
     }
+    progress(Stage::Prepare, total, total);
     let meta = meta.expect("a multi-view dataset holds a view");
     let values = restore(
         &prepared,
@@ -287,6 +296,7 @@ pub fn deconvolve_to(
         dataset.origin,
         settings,
         cancel,
+        progress,
     )?;
     let extent = dataset.extent;
     let axes = [extent.x(), extent.y(), extent.z()];
@@ -339,7 +349,7 @@ pub fn deconvolve_to(
         || "deconvolved".to_string(),
         |stem| stem.to_string_lossy().into_owned(),
     );
-    let mut progress = |_: usize, _: usize| {};
+    let mut write = |done: usize, total: usize| progress(Stage::Write, done, total);
     let mut image = ImageSpec {
         name: &name,
         channels: &channels,
@@ -351,7 +361,7 @@ pub fn deconvolve_to(
         calibration: meta.calibration,
         fill: Fill::FinestLevel(&fill),
         cancel,
-        progress: &mut progress,
+        progress: &mut write,
         sidecar: None,
     };
     let written = grana_format::zarr::write_image(output, &mut image)
@@ -488,6 +498,7 @@ fn restore(
     origin: [f32; 3],
     settings: &Settings,
     cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
 ) -> Result<Vec<f32>, Error> {
     let shared = dims_of(extent);
     let count = shared[0] * shared[1] * shared[2];
@@ -498,6 +509,8 @@ fn restore(
         .collect::<Vec<_>>();
     let mut estimate = vec![0.0f32; count];
     let blend_edge = 32u32;
+    let planes = extent.z().div_ceil(blend_edge) as usize;
+    let mut blended = 0usize;
     for z in (0..extent.z()).step_by(blend_edge as usize) {
         if cancel.cancelled() {
             return Err(Error::new(CANCELLED));
@@ -521,6 +534,12 @@ fn restore(
                 }
             }
         }
+        blended += 1;
+        progress(
+            Stage::Restore,
+            blended.min(planes),
+            planes + settings.iterations as usize,
+        );
     }
     let mut joint_views = Vec::with_capacity(views.len());
     for view in views {
@@ -539,17 +558,32 @@ fn restore(
         ));
     }
     let shared_grid = JointGrid::new(dims32(extent), spacing.axes(), origin);
-    Restorer::shared()
+    let total = planes + settings.iterations as usize;
+    let base = planes;
+    let mut iterations = |done: u32, total_iterations: u32| {
+        progress(
+            Stage::Restore,
+            base + done as usize,
+            base + total_iterations as usize,
+        );
+    };
+    let restored = Restorer::shared()
         .map_err(Error::new)?
         .joint_restore(
             &shared_grid,
             estimate,
             &joint_views,
-            settings.iterations,
-            settings.tikhonov,
+            JointParams {
+                iterations: settings.iterations,
+                tikhonov: settings.tikhonov,
+            },
             cancel,
+            &mut iterations,
         )
-        .map_err(Error::new)
+        .map_err(Error::new)?;
+    drop(iterations);
+    progress(Stage::Restore, total, total);
+    Ok(restored)
 }
 
 fn dims32(extent: Extent) -> [u32; 3] {

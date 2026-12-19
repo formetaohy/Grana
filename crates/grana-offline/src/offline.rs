@@ -43,10 +43,22 @@ pub struct Offline {
     profiled: u32,
     probe_hits: u64,
     probe_misses: u64,
+    budget: u64,
+    peak_gpu_bytes: u64,
+    resumed: u32,
 }
 
 impl Offline {
     pub fn headless() -> Result<Self, Fault> {
+        Self::headless_with_budget(grana_render::DEFAULT_BUDGET)
+    }
+
+    pub fn headless_with_budget(budget: u64) -> Result<Self, Fault> {
+        if budget == 0 {
+            return Err(Fault::external(
+                "the renderer needs a positive texture budget".to_string(),
+            ));
+        }
         let outcome = (|| {
             let headless =
                 Headless::shared().map_err(|error| Fault::external(error.to_string()))?;
@@ -70,6 +82,9 @@ impl Offline {
                 profiled: 0,
                 probe_hits: 0,
                 probe_misses: 0,
+                budget,
+                peak_gpu_bytes: 0,
+                resumed: 0,
             })
         })();
         match grana_gpu::health() {
@@ -93,6 +108,18 @@ impl Offline {
 
     pub fn probe_cache(&self) -> (u64, u64) {
         (self.probe_hits, self.probe_misses)
+    }
+
+    pub fn peak_gpu_bytes(&self) -> u64 {
+        self.peak_gpu_bytes
+    }
+
+    pub fn budget(&self) -> u64 {
+        self.budget
+    }
+
+    pub fn resumed(&self) -> u32 {
+        self.resumed
     }
 
     pub fn run(
@@ -129,7 +156,10 @@ impl Offline {
             bricks,
             surfaces,
             language,
+            budget: _,
         } = task;
+        self.peak_gpu_bytes = 0;
+        self.resumed = 0;
         scene.region = plan.region();
         if let Err(detail) = plan::validate(&plan) {
             return Outcome::Failed { detail };
@@ -183,7 +213,7 @@ impl Offline {
             true => plan.samples().get(),
             false => 1,
         };
-        let allowance = match allowance(size, footprint) {
+        let allowance = match allowance(self.budget, size, footprint) {
             Ok(allowance) => allowance,
             Err(detail) => return Outcome::Failed { detail },
         };
@@ -286,6 +316,7 @@ impl Offline {
             if self.renderer.streaming() {
                 bricks_held.grow(STREAM_BYTES);
             }
+            self.record_peak(footprint.bytes());
             let reserved = layout_started.elapsed();
             self.renderer.seed_hollow(hollow);
             let first = self.renderer.first_level();
@@ -314,6 +345,12 @@ impl Offline {
                 Ok(export) => export,
                 Err(detail) => return Outcome::Failed { detail },
             };
+            self.resumed = export.resumed();
+            if let Some(path) = export.finished() {
+                let (frame, total) = export.progress();
+                progress(frame, total);
+                return Outcome::Complete { path };
+            }
             let mut ui: Canvas =
                 Canvas::new(&self.device, &self.queue, self.format, &self.pipelines);
             if let Some(report) = grana_gpu::health() {
@@ -333,7 +370,8 @@ impl Offline {
                     started.saturating_sub(reserved).as_secs_f64() * 1.0e3
                 );
             }
-            progress(0, export.progress().1);
+            let (frame, total) = export.progress();
+            progress(frame, total);
             let mut frames = grana_engine::SceneCache::new();
             let mut shown: Option<(u32, Vec<bool>)> = None;
             let mut cache = grana_engine::Cache::new();
@@ -511,10 +549,17 @@ impl Offline {
                     }
                     self.profiled += 1;
                 }
+                self.record_peak(footprint.bytes());
                 let (frame, total) = export.progress();
                 progress(frame, total);
             }
         }
+    }
+
+    fn record_peak(&mut self, export_bytes: u64) {
+        let statistics = self.renderer.statistics();
+        let total = statistics.residency().saturating_add(export_bytes);
+        self.peak_gpu_bytes = self.peak_gpu_bytes.max(total);
     }
 
     fn reserve(
@@ -673,8 +718,7 @@ fn plan_demand(plan: &plan::Plan, scene: &mut Scene) -> Demand {
     total
 }
 
-fn allowance(size: [u32; 2], footprint: Footprint) -> Result<u64, Fault> {
-    let total = grana_render::DEFAULT_BUDGET;
+fn allowance(total: u64, size: [u32; 2], footprint: Footprint) -> Result<u64, Fault> {
     let export = footprint.bytes();
     if export >= total {
         return Err(Fault::TextureBudget {

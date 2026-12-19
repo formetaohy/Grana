@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
-use grana_event::{Control as Input, Stream};
+use grana_event::{Control as Input, Stage, Stream};
 use grana_i18n::Fault;
 use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
@@ -32,6 +32,8 @@ pub(crate) struct Request {
     pub params: Option<PathBuf>,
     pub write_params: Option<PathBuf>,
     pub save_view: Option<String>,
+    pub budget: Option<u64>,
+    pub resume: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,6 +56,9 @@ pub(crate) struct RenderMetrics {
     pub statistics: grana_render::Statistics,
     pub probe_hits: u64,
     pub probe_misses: u64,
+    pub peak_gpu_bytes: u64,
+    pub budget_bytes: u64,
+    pub resumed_frames: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,9 +70,23 @@ enum DestinationKind {
     Sequence,
 }
 
+pub(crate) fn budget_bytes(budget: Option<u64>) -> Result<Option<u64>, Error> {
+    match budget {
+        None => Ok(None),
+        Some(0) => Err(Error::invalid(
+            "--budget must be a positive whole number of MiB",
+        )),
+        Some(mib) if mib > (u64::MAX >> 20) => {
+            Err(Error::invalid("--budget is too large to express in bytes"))
+        }
+        Some(mib) => Ok(Some(mib << 20)),
+    }
+}
+
 pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     let events = arguments.events;
     let control = arguments.control;
+    let budget = budget_bytes(arguments.budget)?;
     let request = Request {
         input: arguments.input,
         output: arguments.output,
@@ -82,21 +101,28 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         params: arguments.params,
         write_params: arguments.write_params,
         save_view: arguments.save_view,
+        budget,
+        resume: arguments.resume,
     };
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
+    stream.start(format!("render {}", request.input));
     match run_measured_with(&request, &mut stream, &mut input) {
-        Ok((path, _)) => {
-            stream.emit("done", "cancelled=false");
+        Ok((path, metrics)) => {
+            if metrics.resumed_frames > 0 {
+                stream.emit("resumed", metrics.resumed_frames);
+            }
+            stream.done(false);
             grana_log::info!(target: "grana::render", output = %path.display(), "the render finished");
             stream.line(format!("{}\n", path.display()));
             Ok(stream.finish())
         }
         Err(fault) => {
+            input.poll_cancel(&mut stream);
             if fault == Fault::Cancelled {
-                stream.emit("done", "cancelled=true");
+                stream.done(true);
             } else {
-                stream.emit("failed", &fault);
+                stream.failed(&fault);
             }
             grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
             let detail = fault.to_string();
@@ -108,19 +134,17 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     }
 }
 
-pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics), Fault> {
-    let mut stream = Stream::new(false, false);
-    let mut input = Input::silent();
-    run_measured_with(request, &mut stream, &mut input)
-}
-
-fn run_measured_with(
+pub(crate) fn run_measured_with(
     request: &Request,
     stream: &mut Stream,
     input: &mut Input,
 ) -> Result<(PathBuf, RenderMetrics), Fault> {
-    stream.emit("start", format!("render {}", request.input));
     let kind = classify(&request.output, request.lineage.is_some())?;
+    if request.resume && kind != DestinationKind::Sequence {
+        return Err(Fault::external(
+            "--resume applies to a frame sequence folder".to_string(),
+        ));
+    }
     if request.frame.is_some()
         && !matches!(
             kind,
@@ -151,7 +175,7 @@ fn run_measured_with(
             "saving a named view needs a grana project input".to_string(),
         ));
     }
-    if request.output.exists() && kind == DestinationKind::Sequence {
+    if request.output.exists() && kind == DestinationKind::Sequence && !request.resume {
         return Err(Fault::SequenceFolderExists {
             path: request.output.display().to_string(),
         });
@@ -170,7 +194,7 @@ fn run_measured_with(
         }
         None => RenderParams::default(),
     };
-    stream.emit("step", "open");
+    stream.stage(Stage::Open);
     let cancel = input.cancel().clone();
     let opening = Instant::now();
     let mut session = crate::open::session_cancelled(&request.input, request.series, &cancel)?;
@@ -179,7 +203,7 @@ fn run_measured_with(
     if cancel.cancelled() {
         return Err(Fault::Cancelled);
     }
-    stream.emit("step", "prepare");
+    stream.stage(Stage::Prepare);
     if let Some(name) = request.view.as_deref() {
         if !session.views().iter().any(|view| view.name == name) {
             return Err(Fault::NoViewNamed {
@@ -362,6 +386,7 @@ fn run_measured_with(
             size,
             frame,
             transparent,
+            resume: request.resume,
         }
         .plan()?
     };
@@ -377,11 +402,12 @@ fn run_measured_with(
             });
         }
     };
-    stream.emit("step", "render");
+    stream.stage(Stage::Render);
     let channels = Channels::render(Arc::clone(&image), scene);
     let decode_before = image.decode();
     let starting = Instant::now();
-    let mut offline = Offline::headless()?;
+    let budget = request.budget.unwrap_or(grana_render::DEFAULT_BUDGET);
+    let mut offline = Offline::headless_with_budget(budget)?;
     let started = starting.elapsed();
     let task = Task {
         plan,
@@ -389,15 +415,12 @@ fn run_measured_with(
         bricks: Arc::new(ImageBricks::new(Arc::new(channels))),
         surfaces,
         language: grana_i18n::Language::English,
+        budget: request.budget,
     };
     let mut shown = u32::MAX;
-    let mut reported = (u32::MAX, 0u32);
     let mut progress = |frame: u32, total: u32| {
         input.poll_cancel(stream);
-        if (frame, total) != reported {
-            reported = (frame, total);
-            stream.emit("progress", format!("{frame} {total}"));
-        }
+        stream.progress("render", frame as usize, total as usize);
         if total > 1 && frame != shown {
             shown = frame;
             grana_log::progress!("\rrendered {frame} of {total}");
@@ -444,6 +467,9 @@ fn run_measured_with(
         statistics,
         probe_hits,
         probe_misses,
+        peak_gpu_bytes: offline.peak_gpu_bytes(),
+        budget_bytes: offline.budget(),
+        resumed_frames: offline.resumed(),
     };
     grana_log::info!(
         target: "grana::render",
@@ -498,6 +524,7 @@ struct Job<'a> {
     size: OutputSize,
     frame: u32,
     transparent: bool,
+    resume: bool,
 }
 
 impl Job<'_> {
@@ -564,6 +591,13 @@ impl Job<'_> {
                     return Err(Fault::DatasetNoFrames);
                 }
                 let poses = grana_offline::frame_poses(frames, camera);
+                let fingerprint = format!(
+                    "{}|{}|{:?}|{:?}",
+                    self.scene.dataset.name(),
+                    self.scene.dataset.frame_count(),
+                    self.scene.dataset.world_size(),
+                    self.scene.state()
+                );
                 Ok(Plan::sequence(
                     self.output.to_path_buf(),
                     grana_session::slug(self.scene.dataset.name()),
@@ -571,7 +605,9 @@ impl Job<'_> {
                     self.transparent,
                     poses,
                     region,
-                ))
+                )
+                .with_resume(self.resume)
+                .with_fingerprint(fingerprint))
             }
             DestinationKind::Lineage => {
                 unreachable!("a lineage page is planned before the camera fits")

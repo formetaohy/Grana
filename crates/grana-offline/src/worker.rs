@@ -82,7 +82,8 @@ fn run(task: Task, cancel: &Cancel, sender: &grana_exec::Sender<Event>) {
         };
         return finish(outcome);
     }
-    let mut context = match Offline::headless() {
+    let budget = task.budget.unwrap_or(grana_render::DEFAULT_BUDGET);
+    let mut context = match Offline::headless_with_budget(budget) {
         Ok(context) => context,
         Err(fault) => return finish(Outcome::Failed { detail: fault }),
     };

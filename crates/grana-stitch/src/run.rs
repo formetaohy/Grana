@@ -29,8 +29,21 @@ pub struct Request {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
+    Prepare,
     Register,
+    Restore,
     Write,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Prepare => "prepare",
+            Self::Register => "register",
+            Self::Restore => "restore",
+            Self::Write => "write",
+        }
+    }
 }
 
 pub struct Summary {
