@@ -19,7 +19,6 @@ mod display;
 mod render;
 mod scene;
 
-use channel::channels;
 use display::display;
 use render::{clip, rendering, slice};
 use scene::{drift, mask, region, registration};
@@ -70,6 +69,13 @@ fn headline(
     done.checked_mul(100)
         .and_then(|percent| percent.checked_div(total))
         .map_or_else(|| text.clone(), |percent| format!("{text} · {percent}%"))
+}
+
+pub(crate) fn channels<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
+    channel::channels(ctx, state)
 }
 
 pub(crate) fn view_body<'a>(
@@ -292,14 +298,19 @@ fn plate<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elemen
         },
     );
     let caption = view::caption(ctx, &current);
+    let open = state.workspace.plate_open;
     let browse = view::button_with(
         ctx,
-        grana_i18n::inspector::browse_wells(language),
-        Role::Tonal,
+        if open {
+            grana_i18n::workspace::back_to_view(language)
+        } else {
+            grana_i18n::inspector::browse_wells(language)
+        },
+        if open { Role::SurfaceHigh } else { Role::Tonal },
         Length::Fill,
     )
     .named("plate.browse")
-    .press(Message::SetPanel(Some(crate::panel::Panel::Plate)));
+    .press(Message::SetPlate(!open));
     view::card(ctx, 6.0, vec![title, caption, browse])
 }
 

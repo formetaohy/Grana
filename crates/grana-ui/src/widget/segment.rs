@@ -13,6 +13,7 @@ use crate::theme::{Level, Theme};
 use super::PaintInfo;
 
 const TABS_HEIGHT: f32 = 32.0;
+const TABS_INSET: f32 = 3.0;
 const CELL_PAD: f32 = 22.0;
 const GROUP_GAP: f32 = 2.0;
 
@@ -58,6 +59,24 @@ pub fn tabs<'a, A>(theme: &Theme, options: &[&str], selected: usize) -> Element<
 
 fn labels(options: &[&str]) -> Vec<String> {
     options.iter().map(|option| (*option).to_string()).collect()
+}
+
+pub fn tabs_width(
+    options: &[String],
+    font: crate::theme::TypeStyle,
+    text: &mut crate::text::Text,
+) -> f32 {
+    let style = TextStyle::new(font, Color::WHITE);
+    let cells = options
+        .iter()
+        .map(|option| {
+            text.layout(option, style.font, 0.0, false, false, Align::Start)
+                .size
+                .x
+                + CELL_PAD
+        })
+        .sum::<f32>();
+    cells + GROUP_GAP * options.len().saturating_sub(1) as f32 + TABS_INSET * 2.0
 }
 
 pub(super) fn measure_segment(
@@ -110,8 +129,8 @@ fn cells(rect: Rect, widths: &[f32], fill: bool, tabs: bool) -> Vec<Rect> {
     if widths.is_empty() {
         return Vec::new();
     }
-    let gap = if tabs { 2.0 } else { GROUP_GAP };
-    let inset = if tabs { 3.0 } else { 0.0 };
+    let gap = GROUP_GAP;
+    let inset = if tabs { TABS_INSET } else { 0.0 };
     let mut left = rect.min.x + inset;
     let top = rect.min.y + inset;
     let height = (rect.height() - inset * 2.0).max(1.0);

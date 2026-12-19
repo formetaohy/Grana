@@ -11,7 +11,7 @@ use grana_ui::Key;
 use grana_volume::{Calibration, CalibrationOrigin, Spacing};
 
 use crate::overlay::Overlay;
-use crate::panel::Panel;
+use crate::panel::DATA_DEFAULT;
 use crate::prompt::Prompt;
 use crate::relation_panel::Body as RelationBody;
 use crate::stage::Stage;
@@ -740,12 +740,127 @@ pub struct Recalibration {
     pub interval: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task {
+    View,
+    Analyze,
+    Edit,
+    Compose,
+    Batch,
+}
+
+impl Task {
+    pub const ALL: [Task; 5] = [
+        Task::View,
+        Task::Analyze,
+        Task::Edit,
+        Task::Compose,
+        Task::Batch,
+    ];
+
+    pub fn available(self, authoring: bool) -> bool {
+        authoring || !matches!(self, Self::Edit | Self::Batch)
+    }
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::View => grana_i18n::workspace::view(language),
+            Self::Analyze => grana_i18n::workspace::analyze(language),
+            Self::Edit => grana_i18n::workspace::edit(language),
+            Self::Compose => grana_i18n::workspace::compose(language),
+            Self::Batch => grana_i18n::workspace::batch(language),
+        }
+    }
+
+    pub fn icon(self) -> grana_ui::Icon {
+        match self {
+            Self::View => grana_ui::Icon::Cube,
+            Self::Analyze => grana_ui::Icon::Chart,
+            Self::Edit => grana_ui::Icon::Pencil,
+            Self::Compose => grana_ui::Icon::Grid,
+            Self::Batch => grana_ui::Icon::Layers,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::View => 0,
+            Self::Analyze => 1,
+            Self::Edit => 2,
+            Self::Compose => 3,
+            Self::Batch => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataTab {
+    Statistics,
+    Tracks,
+    Colocalization,
+    Relations,
+}
+
+impl DataTab {
+    pub const ALL: [DataTab; 4] = [
+        DataTab::Statistics,
+        DataTab::Tracks,
+        DataTab::Colocalization,
+        DataTab::Relations,
+    ];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::Statistics => grana_i18n::panel::statistics(language),
+            Self::Tracks => grana_i18n::panel::tracks(language),
+            Self::Colocalization => grana_i18n::panel::colocalization(language),
+            Self::Relations => grana_i18n::panel::relations(language),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Statistics => 0,
+            Self::Tracks => 1,
+            Self::Colocalization => 2,
+            Self::Relations => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposeTab {
+    Figure,
+    Animation,
+}
+
+impl ComposeTab {
+    pub const ALL: [ComposeTab; 2] = [ComposeTab::Figure, ComposeTab::Animation];
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::Figure => grana_i18n::panel::figure(language),
+            Self::Animation => grana_i18n::panel::animation(language),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Figure => 0,
+            Self::Animation => 1,
+        }
+    }
+}
+
 pub struct Workspace {
-    pub panel: Option<Panel>,
-    pub last_panel: Panel,
+    pub task: Task,
     pub sidebar_hidden: bool,
-    pub sidebar_tab: usize,
-    pub dock_height: f32,
+    pub data_tab: DataTab,
+    pub data_open: bool,
+    pub data_height: f32,
+    pub data_width: f32,
+    pub compose_tab: ComposeTab,
+    pub plate_open: bool,
     pub playback: Playback,
     pub column_widths: HashMap<Key, f32>,
     pub track_set: Option<ObjectSetId>,
@@ -813,11 +928,14 @@ pub struct Workspace {
 impl Default for Workspace {
     fn default() -> Self {
         Self {
-            panel: None,
-            last_panel: Panel::Statistics,
+            task: Task::View,
             sidebar_hidden: false,
-            sidebar_tab: 0,
-            dock_height: Self::default_height(),
+            data_tab: DataTab::Statistics,
+            data_open: true,
+            data_height: DATA_DEFAULT,
+            data_width: 0.0,
+            compose_tab: ComposeTab::Figure,
+            plate_open: false,
             playback: Playback::default(),
             column_widths: HashMap::new(),
             track_set: None,
@@ -912,20 +1030,36 @@ impl Workspace {
         if let Some(scene) = view.scene {
             self.overlay.refresh(scene, self.language);
         }
-        match self.panel {
-            Some(Panel::Relations) => {
-                if let Some(scene) = view.scene {
-                    crate::relation_panel::prepare(
-                        scene,
-                        &mut self.relation_body,
-                        self.relation,
-                        self.relation_metric,
-                        self.relation_filter,
-                        size.x,
-                    );
-                }
+        if self.plate_open && view.plate.is_none() {
+            self.plate_open = false;
+        }
+        if !self.task.available(view.access.author()) {
+            self.task = Task::View;
+        }
+        self.data_width = (size.x
+            - if self.sidebar_hidden {
+                0.0
+            } else {
+                crate::panel::SIDEBAR_WIDTH
             }
-            Some(Panel::Batch) => crate::batch_panel::prepare(
+            - crate::panel::DATA_PADDING * 2.0)
+            .max(320.0);
+        if self.task == Task::Analyze
+            && self.data_open
+            && self.data_tab == DataTab::Relations
+            && let Some(scene) = view.scene
+        {
+            crate::relation_panel::prepare(
+                scene,
+                &mut self.relation_body,
+                self.relation,
+                self.relation_metric,
+                self.relation_filter,
+                self.data_width,
+            );
+        }
+        if self.task == Task::Batch {
+            crate::batch_panel::prepare(
                 &mut self.batch_chart,
                 view,
                 crate::batch_panel::Filter {
@@ -936,13 +1070,60 @@ impl Workspace {
                     style: self.distribution_style,
                     language: self.language,
                 },
-            ),
-            _ => {}
+            );
         }
     }
 
-    pub(crate) fn default_height() -> f32 {
-        340.0
+    pub fn viewport_active(&self) -> bool {
+        match self.task {
+            Task::View => !self.plate_open,
+            Task::Analyze | Task::Edit => true,
+            Task::Compose => self.compose_tab == ComposeTab::Animation,
+            Task::Batch => false,
+        }
+    }
+
+    pub(crate) fn show_data(&mut self, tab: DataTab) {
+        if self.task != Task::Analyze {
+            self.leave_task();
+        }
+        self.task = Task::Analyze;
+        self.data_tab = tab;
+        self.data_open = true;
+    }
+
+    pub fn switch_task(&mut self, task: Task) {
+        if self.task == task {
+            return;
+        }
+        self.leave_task();
+        self.task = task;
+    }
+
+    fn leave_task(&mut self) {
+        match self.task {
+            Task::Edit => self.clear_tools(),
+            Task::Analyze => {
+                self.seed = None;
+                self.cancel_lineage();
+            }
+            Task::View | Task::Compose | Task::Batch => {}
+        }
+    }
+
+    pub(crate) fn clear_tools(&mut self) {
+        self.annotation_tool = None;
+        self.annotation_pending = None;
+        self.annotation_extra = None;
+        self.annotation_draft.clear();
+        self.mask = None;
+        self.pixel = None;
+        self.filament = None;
+        self.filament_branch = None;
+        self.filament_draft.clear();
+        self.filament_attach = None;
+        self.spine = None;
+        self.spot = None;
     }
 
     pub fn expanded(&self, set: ObjectSetId) -> bool {
@@ -960,6 +1141,11 @@ impl Workspace {
 
     pub fn reset_document(&mut self) {
         self.cancel_lineage();
+        self.task = Task::View;
+        self.plate_open = false;
+        self.data_tab = DataTab::Statistics;
+        self.data_open = true;
+        self.compose_tab = ComposeTab::Figure;
         self.track_set = None;
         self.export_panel.set = None;
         self.export_panel.mesh_every = false;

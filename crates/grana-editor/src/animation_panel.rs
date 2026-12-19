@@ -11,18 +11,11 @@ use crate::view;
 
 const TRACK_HEIGHT: f32 = 58.0;
 
-pub(crate) fn view<'a>(
+pub(crate) fn sidebar<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
-) -> Element<'a, Message> {
-    let timeline_card = grana_ui::column()
-        .width(Length::Fill)
-        .gap(8.0)
-        .children([timeline(ctx, state)]);
-    grana_ui::row()
-        .gap(12.0)
-        .align(Align::Start)
-        .children([timeline_card])
+) -> Vec<Element<'a, Message>> {
+    vec![timeline(ctx, state)]
 }
 
 fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
@@ -67,7 +60,7 @@ fn timeline<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             );
         }
     }
-    let controls = grana_ui::row().gap(6.0).align(Align::Center).children([
+    let controls = grana_ui::column().gap(6.0).children([
         ctx.button_group(controls),
         grana_ui::text(
             format!("{position:.2} / {duration:.2} s · F{current_frame}"),
@@ -178,7 +171,7 @@ fn animations<'a>(
             ordinal += 1;
         };
         let style = TextStyle::new(theme.font(Level::Body), palette.on_surface());
-        let field = grana_ui::widget::text_field(&suggested, style, 190.0, false)
+        let field = grana_ui::widget::text_field(&suggested, style, 150.0, false)
             .key(
                 Key::new("animation.save.name")
                     .with(current as u64)
@@ -389,7 +382,7 @@ fn keyframe_list<'a>(
     for (index, key) in keys.iter().enumerate() {
         let active = selected == Some(index);
         let text = format!("{:>6.2}s · F{:>2}", key.at, key.time + 1);
-        let body = grana_ui::canvas(Length::Fixed(420.0), 26.0)
+        let body = grana_ui::canvas(Length::Fill, 26.0)
             .view(
                 (active, text),
                 move |props: &(bool, String), painter, info| {

@@ -35,6 +35,9 @@ impl App {
             }
             return;
         }
+        if !self.workspace.viewport_active() {
+            return;
+        }
         let interactions = {
             let App {
                 surface,

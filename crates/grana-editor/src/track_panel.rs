@@ -11,8 +11,7 @@ use grana_ui::{
 };
 
 use crate::message::Message;
-use crate::panel::Panel;
-use crate::state::View;
+use crate::state::{DataTab, View};
 use crate::view;
 
 const ROW: f32 = 13.0;
@@ -172,7 +171,7 @@ fn lineage_button<'a>(
         .cursor(Cursor::Pointing)
         .on_pointer(move |pointer| match pointer.phase {
             grana_ui::Phase::Down => Some(Message::SetTrackSet(Some(set))),
-            grana_ui::Phase::Up => Some(Message::SetPanel(Some(Panel::Tracks))),
+            grana_ui::Phase::Up => Some(Message::ShowData(DataTab::Tracks)),
             grana_ui::Phase::Move
             | grana_ui::Phase::Hover
             | grana_ui::Phase::Leave

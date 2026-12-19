@@ -3,8 +3,8 @@ use std::hash::{Hash, Hasher};
 use glam::Vec2;
 use grana_session::{Command, PlateView, Well};
 use grana_ui::{
-    Align, Bitmap, BuildContext, Color, Corners, Element, Icon, Key, Length, Level, Rect, Role,
-    TextStyle, TypeStyle,
+    Align, Bitmap, BuildContext, Color, Corners, Edges, Element, Icon, Key, Layout as UiLayout,
+    Length, Level, Rect, Role, TextStyle, TypeStyle,
 };
 
 use crate::message::Message;
@@ -13,6 +13,34 @@ use crate::view;
 
 const GAP: f32 = 6.0;
 const PER_ROW: usize = 6;
+const STAGE_PAD: f32 = 24.0;
+
+pub(crate) fn stage<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    rect: Rect,
+) -> Element<'a, Message> {
+    let theme = *ctx.theme();
+    let right = STAGE_PAD + crate::panel::VIEW_RAIL_WIDTH + crate::panel::MARGIN;
+    let width = (rect.width() - STAGE_PAD - right).max(320.0);
+    let column = grana_ui::column()
+        .padding(Edges {
+            left: STAGE_PAD,
+            top: STAGE_PAD,
+            right,
+            bottom: STAGE_PAD,
+        })
+        .children([view(ctx, state, width)]);
+    let scroll =
+        grana_ui::widget::scroll_list(Key::new("plate.scroll"), Length::Fill, None, 0.0, [column])
+            .at(rect);
+    let surface = grana_ui::Surface::fill(theme.palette.surface_dim());
+    Element::new(UiLayout::column())
+        .named("plate.stage")
+        .at(rect)
+        .background(surface)
+        .children([scroll])
+}
 
 pub(crate) fn view<'a>(
     ctx: &mut BuildContext<'_, Message>,

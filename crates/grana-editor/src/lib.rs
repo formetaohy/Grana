@@ -7,6 +7,7 @@ mod coloc_panel;
 mod coloring;
 mod command;
 mod distance;
+mod edit_panel;
 mod export_panel;
 mod figure_panel;
 mod fitting;
@@ -43,16 +44,17 @@ pub use fitting::{
 };
 pub use grana_chart::Page as ChartPage;
 pub use message::{Message, PlotEvent, UpdateAction};
-pub use panel::{Frame, Panel, apply, build};
+pub use panel::{Frame, apply, build};
 pub use panes::{Pane, Panes};
 pub use prompt::{Choice as PromptChoice, Prompt};
 pub use shell::STARTUP_SIZE;
 pub use stage::{CrossDrag, GrabDrag, Intent, Interaction, PaintDrag, Stage, ToolDrag};
 pub use state::{
-    AnnotationTool, CalibrationSheet, Disclosures, ExportTab, FilamentEditor, FilamentHover,
-    FilamentTool, MaskBrush, MaskBrushTool, PixelBrush, PixelBrushClass, Playback, RelationMetric,
-    RemoteField, RemoteSettings, Settings, SettingsRequest, SettingsTab, SpineEditor, SpotEditor,
-    SpotTool, StorageView, Update, UpdateFailure, UpdatePhase, UpdateRequest, View, Workspace,
+    AnnotationTool, CalibrationSheet, ComposeTab, DataTab, Disclosures, ExportTab, FilamentEditor,
+    FilamentHover, FilamentTool, MaskBrush, MaskBrushTool, PixelBrush, PixelBrushClass, Playback,
+    RelationMetric, RemoteField, RemoteSettings, Settings, SettingsRequest, SettingsTab,
+    SpineEditor, SpotEditor, SpotTool, StorageView, Task, Update, UpdateFailure, UpdatePhase,
+    UpdateRequest, View, Workspace,
 };
 
 pub(crate) const RECENT_LIMIT: usize = 5;

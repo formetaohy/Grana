@@ -729,6 +729,18 @@ impl<A> BuildContext<'_, A> {
             .size
     }
 
+    pub fn tabs_width(&mut self, labels: &[&str]) -> f32 {
+        let options = labels
+            .iter()
+            .map(|label| (*label).to_string())
+            .collect::<Vec<_>>();
+        crate::widget::tab_strip_width(
+            &options,
+            self.theme.font(crate::theme::Level::Label),
+            self.text,
+        )
+    }
+
     pub fn layout_text(
         &mut self,
         text: &str,

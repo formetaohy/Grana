@@ -1,144 +1,58 @@
 use glam::Vec2;
 use grana_session::{Command, SessionView};
-use grana_ui::{
-    Align, Axis, BuildContext, Corners, Edges, Element, Icon, IconStyle, Key, Layout as UiLayout,
-    Length, Level, Motion, Rect, Role, State, TextStyle, icon,
-};
-use grana_volume::{Calibration, CalibrationOrigin};
+use grana_ui::{BuildContext, Corners, Element, Key, Length, Motion, Rect};
 
 use crate::message::Message;
 use crate::panes::Panes;
-use crate::state::{View, Workspace};
+use crate::state::{ComposeTab, Task, View, Workspace};
 
-mod header;
+mod data;
+mod rail;
+mod sidebar;
 mod stage;
 mod timeline;
+mod topbar;
 mod update;
 
 pub(crate) use stage::remote;
 pub use update::apply;
 
 pub(crate) const MARGIN: f32 = 12.0;
-pub(crate) const GAP: f32 = 8.0;
 pub(crate) const FORM_LABEL: f32 = 70.0;
 
-pub(crate) const TOOLBAR_HEIGHT: f32 = 42.0;
+pub(crate) const TOP_INSET: f32 = 12.0;
+pub(crate) const PILL_HEIGHT: f32 = 44.0;
+pub(crate) const PILL_PAD: f32 = 5.0;
+pub(crate) const PILL_GAP: f32 = 8.0;
+pub(crate) const TOP_BAND: f32 = TOP_INSET + PILL_HEIGHT;
+pub(crate) const TOP_AREA: f32 = TOP_BAND + PILL_GAP;
 pub(crate) const SIDEBAR_WIDTH: f32 = 336.0;
 pub(crate) const SIDEBAR_PAD: f32 = 12.0;
 pub(crate) const TRANSPORT_HEIGHT: f32 = 44.0;
-pub(crate) const DOCK_HEADER: f32 = 36.0;
-pub(crate) const DOCK_DEFAULT: f32 = 332.0;
-pub(crate) const DOCK_MINIMUM: f32 = 210.0;
-pub(crate) const TOOLBAR_RIGHT: f32 = 296.0;
+pub(crate) const DATA_DEFAULT: f32 = 320.0;
+pub(crate) const DATA_MINIMUM: f32 = 200.0;
+pub(crate) const DATA_PADDING: f32 = 14.0;
+pub(crate) const DATA_HANDLE: f32 = 32.0;
 pub(crate) const STAGE_INSET: f32 = 12.0;
+pub(crate) const VIEW_RAIL_WIDTH: f32 = 44.0;
+pub(crate) const VIEW_RAIL_BUTTON: f32 = 36.0;
+pub(crate) const VIEW_RAIL_GAP: f32 = 2.0;
+pub(crate) const VIEW_RAIL_GROUP_GAP: f32 = 8.0;
+pub(crate) const VIEW_RAIL_PADDING: f32 = 4.0;
+pub(crate) const VIEW_RAIL_GLOBAL: usize = 4;
+pub(crate) const VIEW_RAIL_VIEW: usize = 2;
 
-pub(crate) fn dock_available(size: Vec2, transport: bool) -> f32 {
-    let bottom = size.y
-        - MARGIN
-        - if transport {
-            TRANSPORT_HEIGHT + GAP
-        } else {
-            0.0
-        };
-    let top = MARGIN + TOOLBAR_HEIGHT + GAP + 100.0;
-    (bottom - top).max(DOCK_MINIMUM)
+pub(crate) fn view_rail_height(viewport: bool) -> f32 {
+    let items = VIEW_RAIL_GLOBAL + if viewport { VIEW_RAIL_VIEW } else { 0 };
+    let groups = if viewport { 3 } else { 2 };
+    2.0 * VIEW_RAIL_PADDING
+        + items as f32 * VIEW_RAIL_BUTTON
+        + (items - 1) as f32 * VIEW_RAIL_GAP
+        + (groups - 1) as f32 * (VIEW_RAIL_GROUP_GAP - VIEW_RAIL_GAP)
 }
 
-fn dock_extent(workspace: &Workspace, full: Rect, transport: bool) -> f32 {
-    let stored = if workspace.dock_height > 0.0 {
-        workspace.dock_height
-    } else {
-        DOCK_DEFAULT
-    };
-    stored.clamp(DOCK_MINIMUM, dock_available(full.size(), transport))
-}
-
-fn safe_rect(workspace: &Workspace, frames: usize, full: Rect) -> Rect {
-    let transport = frames > 1;
-    let left = full.min.x
-        + MARGIN
-        + if workspace.sidebar_hidden {
-            0.0
-        } else {
-            SIDEBAR_WIDTH + GAP
-        };
-    let right = full.max.x - MARGIN;
-    let bottom = full.max.y
-        - MARGIN
-        - if transport {
-            TRANSPORT_HEIGHT + GAP
-        } else {
-            0.0
-        };
-    let floor = if workspace.panel.is_some() {
-        bottom - dock_extent(workspace, full, transport) - GAP
-    } else {
-        bottom
-    };
-    Rect::from_min_max(
-        Vec2::new(left, full.min.y + MARGIN + TOOLBAR_HEIGHT + GAP + GAP),
-        Vec2::new(right, floor),
-    )
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
-    Statistics,
-    Tracks,
-    Colocalization,
-    Relations,
-    Annotations,
-    Plate,
-    Figure,
-    Batch,
-    Animation,
-}
-
-impl Panel {
-    pub const ALL: [Panel; 9] = [
-        Panel::Statistics,
-        Panel::Tracks,
-        Panel::Colocalization,
-        Panel::Relations,
-        Panel::Annotations,
-        Panel::Plate,
-        Panel::Figure,
-        Panel::Batch,
-        Panel::Animation,
-    ];
-
-    pub(crate) const VIEWED: [Panel; 8] = [
-        Panel::Statistics,
-        Panel::Tracks,
-        Panel::Colocalization,
-        Panel::Relations,
-        Panel::Annotations,
-        Panel::Plate,
-        Panel::Figure,
-        Panel::Animation,
-    ];
-
-    pub fn available(authoring: bool) -> &'static [Panel] {
-        if authoring {
-            &Panel::ALL
-        } else {
-            &Panel::VIEWED
-        }
-    }
-
-    pub fn name(self, language: grana_i18n::Language) -> &'static str {
-        match self {
-            Self::Statistics => grana_i18n::panel::statistics(language),
-            Self::Tracks => grana_i18n::panel::tracks(language),
-            Self::Colocalization => grana_i18n::panel::colocalization(language),
-            Self::Relations => grana_i18n::panel::relations(language),
-            Self::Annotations => grana_i18n::panel::annotations(language),
-            Self::Plate => grana_i18n::panel::plate(language),
-            Self::Figure => grana_i18n::panel::figure(language),
-            Self::Batch => grana_i18n::panel::batch(language),
-            Self::Animation => grana_i18n::panel::animation(language),
-        }
-    }
+pub(crate) fn data_limit(size: Vec2) -> f32 {
+    (size.y - TOP_AREA - 180.0).max(DATA_MINIMUM)
 }
 
 #[derive(Default)]
@@ -159,9 +73,6 @@ pub fn build(
     let mut frame = Frame::default();
     apply(ui, actions, view, panes, workspace, &mut frame);
     ui.set_language(workspace.language);
-    if let Some(panel) = workspace.panel {
-        workspace.last_panel = panel;
-    }
     let full = Rect::from_min_size(Vec2::ZERO, ui.size());
     let Some(scene) = view.scene else {
         panes.assign(full);
@@ -186,15 +97,24 @@ pub fn build(
         return frame;
     };
     workspace.prepare(view, ui.size());
+    if workspace.task == Task::Analyze
+        && workspace.data_open
+        && workspace.data_tab == crate::state::DataTab::Statistics
+        && view.measure.set().is_none()
+        && view.access.author()
+        && let Some(set) = update::default_measure_set(scene)
+    {
+        frame.commands.push(Command::SetMeasureSet(Some(set)));
+    }
     let frames = scene.frame_count() as usize;
     let layout = {
         let mut ctx = ui.build();
         Layout::new(&mut ctx, workspace, frames, full)
     };
     let area = if panes.gallery() {
-        layout.safe.shrink(STAGE_INSET)
+        layout.scene.shrink(STAGE_INSET)
     } else {
-        full
+        layout.scene
     };
     panes.assign(area);
     let focused = panes.focused_pane();
@@ -238,19 +158,32 @@ fn view_elements<'a>(
     state: &'a View<'a>,
     full: Rect,
 ) -> Vec<Element<'a, Message>> {
-    let mut elements = crate::chrome::view(ctx, full, state.workspace.chrome);
-    elements.extend(stage::view(ctx, layout, state, full));
-    elements.extend(header::view(ctx, layout, state));
-    if layout.sidebar_visible {
-        elements.push(sidebar(ctx, layout, state));
+    let mut elements = stage::view(ctx, layout, state, full);
+    if elements.is_empty() {
+        elements.push(backdrop(ctx, full));
     }
+    match (state.workspace.task, state.workspace.compose_tab) {
+        (Task::View, _) if state.workspace.plate_open => {
+            elements.push(crate::plate_panel::stage(ctx, state, layout.scene));
+        }
+        (Task::Compose, ComposeTab::Figure) => {
+            elements.push(crate::figure_panel::stage(ctx, state, layout.scene));
+        }
+        (Task::Batch, _) => {
+            elements.push(crate::batch_panel::stage(ctx, state, layout.scene));
+        }
+        _ => {}
+    }
+    elements.extend(data::view(ctx, layout, state));
+    if layout.sidebar_visible {
+        elements.push(sidebar::view(ctx, layout, state));
+    }
+    elements.extend(rail::view(ctx, layout, state));
     if let Some(rect) = layout.transport {
         elements.push(timeline::transport(ctx, rect, state));
     }
-    if let Some(rect) = layout.dock {
-        elements.push(dock(ctx, rect, state));
-    }
     elements.extend(stage::toast(ctx, layout, state));
+    elements.extend(topbar::view(ctx, state, full));
     elements.extend(crate::panel::remote(ctx, full, state.workspace.remote_open));
     elements.extend(stage::remote_batch(
         ctx,
@@ -266,14 +199,25 @@ fn view_elements<'a>(
     elements
 }
 
+fn backdrop<'a>(ctx: &BuildContext<'_, Message>, full: Rect) -> Element<'a, Message> {
+    let color = ctx.theme().palette.surface_dim();
+    grana_ui::canvas(Length::Fill, full.height())
+        .view_static(move |painter, info| {
+            painter.rect(info.rect, Corners::ZERO, color);
+        })
+        .named("backdrop")
+        .at(full)
+        .blocks_pointer()
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Layout {
-    pub toolbar_left: Rect,
-    pub toolbar_right: Rect,
     pub sidebar: Rect,
-    pub safe: Rect,
+    pub scene: Rect,
+    pub rail: Rect,
     pub transport: Option<Rect>,
-    pub dock: Option<Rect>,
+    pub data: Option<Rect>,
+    pub data_handle: Option<Rect>,
     pub sidebar_visible: bool,
 }
 
@@ -284,21 +228,6 @@ impl Layout {
         frames: usize,
         full: Rect,
     ) -> Self {
-        let chrome = workspace.chrome;
-        let top = full.min.y + MARGIN;
-        let toolbar_left = Rect::from_min_size(
-            Vec2::new(full.min.x + MARGIN, top),
-            Vec2::new(SIDEBAR_WIDTH, TOOLBAR_HEIGHT),
-        );
-        let controls = if chrome.controls {
-            crate::chrome::CONTROLS_WIDTH + GAP
-        } else {
-            0.0
-        };
-        let toolbar_right = Rect::from_min_size(
-            Vec2::new(full.max.x - MARGIN - controls - TOOLBAR_RIGHT, top),
-            Vec2::new(TOOLBAR_RIGHT, TOOLBAR_HEIGHT),
-        );
         let sidebar_open = !workspace.sidebar_hidden;
         let sidebar_t = ctx.animate(
             Key::new("sidebar.open").id(),
@@ -306,351 +235,64 @@ impl Layout {
             Motion::spatial_default(),
         );
         let sidebar_visible = sidebar_t > 0.005;
-        let sidebar_slide = (1.0 - sidebar_t) * (SIDEBAR_WIDTH + MARGIN + GAP);
-        let sidebar = if sidebar_visible {
-            Rect::from_min_max(
-                Vec2::new(
-                    full.min.x + MARGIN - sidebar_slide,
-                    toolbar_left.max.y + GAP,
-                ),
-                Vec2::new(
-                    full.min.x + MARGIN + SIDEBAR_WIDTH - sidebar_slide,
-                    full.max.y - MARGIN,
-                ),
-            )
-        } else {
-            Rect::ZERO
-        };
-        let left = full.min.x
-            + MARGIN
-            + if sidebar_open {
-                SIDEBAR_WIDTH + GAP
-            } else {
-                0.0
-            };
-        let right = full.max.x - MARGIN;
-        let transport_height = if frames > 1 { TRANSPORT_HEIGHT } else { 0.0 };
-        let transport = (transport_height > 0.0).then(|| {
-            Rect::from_min_max(
-                Vec2::new(left, full.max.y - MARGIN - transport_height),
-                Vec2::new(right, full.max.y - MARGIN),
-            )
-        });
-        let dock_bottom = transport.map_or(full.max.y - MARGIN, |rect| rect.min.y - GAP);
-        let dock_open = workspace.panel.is_some();
-        let dock_t = ctx.animate(
-            Key::new("dock.open").id(),
-            if dock_open { 1.0 } else { 0.0 },
-            Motion::spatial_default(),
+        let sidebar_slide = (1.0 - sidebar_t) * SIDEBAR_WIDTH;
+        let sidebar = Rect::from_min_max(
+            Vec2::new(full.min.x - sidebar_slide, full.min.y + TOP_AREA),
+            Vec2::new(full.min.x + SIDEBAR_WIDTH - sidebar_slide, full.max.y),
         );
-        let dock_height = dock_extent(workspace, full, transport_height > 0.0);
-        let dock = (dock_t > 0.005).then(|| {
-            let height = ctx.animate(
-                Key::new("dock.height.spring").id(),
-                dock_height,
-                Motion::spatial_fast(),
-            );
-            let slide = (1.0 - dock_t) * (height + MARGIN + GAP * 2.0);
-            Rect::from_min_max(
-                Vec2::new(left, dock_bottom - height + slide),
-                Vec2::new(right, dock_bottom + slide),
+        let column_left = full.min.x + if sidebar_open { SIDEBAR_WIDTH } else { 0.0 };
+        let column = Rect::from_min_max(Vec2::new(column_left, full.min.y + TOP_AREA), full.max);
+        let mut data = None;
+        let mut data_handle = None;
+        let mut scene_bottom = column.max.y;
+        if workspace.task == Task::Analyze {
+            if workspace.data_open {
+                let height = ctx.animate(
+                    Key::new("data.height.spring").id(),
+                    workspace
+                        .data_height
+                        .clamp(DATA_MINIMUM, data_limit(full.size())),
+                    Motion::spatial_fast(),
+                );
+                let rect =
+                    Rect::from_min_max(Vec2::new(column.min.x, column.max.y - height), column.max);
+                scene_bottom = rect.min.y;
+                data = Some(rect);
+            } else {
+                let rect = Rect::from_min_max(
+                    Vec2::new(column.min.x, column.max.y - DATA_HANDLE),
+                    column.max,
+                );
+                scene_bottom = rect.min.y;
+                data_handle = Some(rect);
+            }
+        }
+        let scene = Rect::from_min_max(column.min, Vec2::new(column.max.x, scene_bottom));
+        let viewport = workspace.viewport_active();
+        let rail = Rect::from_min_size(
+            Vec2::new(scene.max.x - MARGIN - VIEW_RAIL_WIDTH, scene.min.y + MARGIN),
+            Vec2::new(VIEW_RAIL_WIDTH, view_rail_height(viewport)),
+        );
+        let transport = (frames > 1 && viewport).then(|| {
+            let width = (scene.width() - 2.0 * (MARGIN + 12.0))
+                .clamp(320.0, 560.0)
+                .min((scene.width() - 16.0).max(0.0));
+            Rect::from_min_size(
+                Vec2::new(
+                    scene.center().x - width * 0.5,
+                    scene.max.y - MARGIN - TRANSPORT_HEIGHT,
+                ),
+                Vec2::new(width, TRANSPORT_HEIGHT),
             )
         });
         Self {
-            toolbar_left,
-            toolbar_right,
             sidebar,
-            safe: safe_rect(workspace, frames, full),
+            scene,
+            rail,
             transport,
-            dock,
+            data,
+            data_handle,
             sidebar_visible,
         }
     }
-}
-
-fn sidebar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    layout: &Layout,
-    state: &'a View<'a>,
-) -> Element<'a, Message> {
-    let rect = layout.sidebar;
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let tabs_rect = Rect::from_min_size(
-        Vec2::new(rect.min.x + SIDEBAR_PAD, rect.min.y + SIDEBAR_PAD),
-        Vec2::new(
-            rect.width() - SIDEBAR_PAD * 2.0,
-            theme.metrics.control_height(),
-        ),
-    );
-    let active = state.workspace.sidebar_tab.min(1);
-    let language = ctx.language();
-    let objects_count = state.scene.objects.len();
-    let objects_label = if objects_count > 0 {
-        format!(
-            "{} · {objects_count}",
-            grana_i18n::panel::objects_tab(language)
-        )
-    } else {
-        grana_i18n::panel::objects_tab(language).to_string()
-    };
-    let tabs = crate::view::segmented_fill(
-        ctx,
-        "sidebar.tabs",
-        &[grana_i18n::panel::view_tab(language), &objects_label],
-        active,
-        Message::SetSidebarTab,
-    )
-    .at(tabs_rect);
-    let summary_rect = Rect::from_min_size(
-        Vec2::new(rect.min.x + SIDEBAR_PAD, tabs_rect.max.y + 6.0),
-        Vec2::new(rect.width() - SIDEBAR_PAD * 2.0, 26.0),
-    );
-    let dataset = &state.scene.dataset;
-    let extent = dataset.extent();
-    let channels = dataset.channels().len();
-    let frames = dataset.frame_count();
-    let dims = if frames > 1 {
-        format!(
-            "{}×{}×{} · {}C · {}T",
-            extent.x(),
-            extent.y(),
-            extent.z(),
-            channels,
-            frames
-        )
-    } else {
-        format!(
-            "{}×{}×{} · {}C",
-            extent.x(),
-            extent.y(),
-            extent.z(),
-            channels
-        )
-    };
-    let voxel = dataset.voxel_size();
-    let calibration = dataset.pyramid().calibration();
-    let note = match (state.scene.calibration_origin(), calibration) {
-        (CalibrationOrigin::Project, _) => Some(grana_i18n::panel::depth_project(language)),
-        (_, Calibration::Recorded | Calibration::Uncalibrated) => None,
-        (_, Calibration::Inferred) => Some(grana_i18n::panel::depth_inferred(language)),
-        (_, Calibration::Assumed) => Some(grana_i18n::panel::depth_assumed(language)),
-        (_, Calibration::Declared) => Some(grana_i18n::panel::depth_declared(language)),
-    };
-    let spacing = match (calibration, note) {
-        (Calibration::Uncalibrated, _) => grana_i18n::panel::uncalibrated(language).to_string(),
-        (_, Some(note)) => format!(
-            "{}×{} µm ({note})",
-            grana_measure::significant(voxel.x.into(), 4),
-            grana_measure::significant(voxel.z.into(), 4)
-        ),
-        (_, None) => format!(
-            "{}×{} µm",
-            grana_measure::significant(voxel.x.into(), 4),
-            grana_measure::significant(voxel.z.into(), 4)
-        ),
-    };
-    let mono = theme.font(Level::Monospace);
-    let authoring = state.access.author();
-    let summary = grana_ui::canvas(Length::Fill, 26.0)
-        .view(
-            (dims.clone(), spacing.clone(), authoring),
-            move |_, painter, info| {
-                painter.rect(info.rect, Corners::capsule(), palette.surface_container());
-                let inner = info.rect.shrink2(Vec2::new(12.0, 0.0));
-                let spacing_style = TextStyle::new(mono, palette.primary());
-                let spacing_right = if authoring {
-                    inner.max.x - 16.0
-                } else {
-                    inner.max.x
-                };
-                let spacing_left =
-                    (spacing_right - painter.measure(&spacing, spacing_style).x).max(inner.min.x);
-                let dims_right = (spacing_left - 8.0).max(inner.min.x);
-                painter.text_in(
-                    Rect::from_min_max(inner.min, Vec2::new(dims_right, inner.max.y)),
-                    &dims,
-                    TextStyle::new(mono, palette.on_surface_variant()).truncating(),
-                    Align::Center,
-                );
-                painter.text_in(
-                    Rect::from_min_max(
-                        Vec2::new(spacing_left, inner.min.y),
-                        Vec2::new(spacing_right, inner.max.y),
-                    ),
-                    &spacing,
-                    spacing_style.aligned(Align::End),
-                    Align::Center,
-                );
-                if authoring {
-                    icon::paint(
-                        Icon::Pencil,
-                        painter,
-                        Vec2::new(inner.max.x - 6.0, inner.center().y),
-                        13.0,
-                        palette
-                            .on_surface_variant()
-                            .lerp(palette.primary(), info.hover),
-                        IconStyle::REGULAR,
-                    );
-                }
-            },
-        )
-        .named("sidebar.summary")
-        .at(summary_rect);
-    let summary = if authoring {
-        summary
-            .press(Message::BeginCalibration)
-            .cursor(grana_ui::Cursor::Pointing)
-    } else {
-        summary
-    };
-    let body_bottom = rect.max.y - SIDEBAR_PAD;
-    let body = Rect::from_min_max(
-        Vec2::new(rect.min.x, summary_rect.max.y + 6.0),
-        Vec2::new(rect.max.x, body_bottom),
-    );
-    let mut content = vec![crate::inspector::source(ctx, state)];
-    match active {
-        0 => content.extend(crate::inspector::view_body(ctx, state)),
-        _ => content.extend(crate::inspector::objects_body(ctx, state)),
-    }
-    let column = grana_ui::column()
-        .padding(Edges {
-            left: SIDEBAR_PAD,
-            top: 4.0,
-            right: SIDEBAR_PAD,
-            bottom: 12.0,
-        })
-        .gap(8.0)
-        .children(content);
-    let scroll = grana_ui::widget::scroll_list(
-        Key::new("sidebar.scroll"),
-        Length::Fill,
-        None,
-        0.0,
-        [column],
-    )
-    .at(body);
-    let surface = theme.surface(Role::Sheet, State::Rest);
-    Element::new(UiLayout::column())
-        .named("sidebar")
-        .at(rect)
-        .background(surface)
-        .children([tabs, summary, scroll])
-}
-
-fn dock<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    rect: Rect,
-    state: &'a View<'a>,
-) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let grip = Rect::from_min_max(rect.min, Vec2::new(rect.max.x, rect.min.y + 10.0));
-    let grip_element = grana_ui::canvas(Length::Fill, 10.0)
-        .view_static(move |painter, info| {
-            let engaged = info.hover.max(info.press);
-            painter.rect(
-                Rect::from_center_size(
-                    Vec2::new(info.rect.center().x, info.rect.min.y + 5.0),
-                    Vec2::new(36.0 + 14.0 * engaged, 4.0),
-                ),
-                Corners::capsule(),
-                palette
-                    .surface_container_highest()
-                    .lerp(palette.outline(), engaged),
-            );
-        })
-        .at(grip)
-        .cursor(grana_ui::Cursor::ResizeVertical)
-        .on_drag(Axis::Column, |delta| Some(Message::SetDockHeight(-delta)));
-    let header = Rect::from_min_size(
-        rect.min + Vec2::new(14.0, 10.0),
-        Vec2::new(rect.width() - 28.0, DOCK_HEADER),
-    );
-    let close = Rect::from_center_size(
-        Vec2::new(header.max.x - 15.0, header.center().y),
-        Vec2::splat(30.0),
-    );
-    let tabs_rect = Rect::from_min_max(header.min, Vec2::new(close.min.x - 10.0, header.max.y));
-    let panels = Panel::available(state.access.author());
-    let labels = panels
-        .iter()
-        .map(|panel| panel.name(ctx.language()))
-        .collect::<Vec<_>>();
-    let panel = state.workspace.panel.unwrap_or(state.workspace.last_panel);
-    let active = panels
-        .iter()
-        .position(|candidate| *candidate == panel)
-        .unwrap_or(0);
-    let tabs = crate::view::tabs(ctx, "dock.tabs", &labels, active, move |index| {
-        Message::SetPanel(panels.get(index).copied())
-    })
-    .at(Rect::from_min_size(
-        Vec2::new(tabs_rect.min.x, header.center().y - 16.0),
-        Vec2::new(tabs_rect.width(), 32.0),
-    ));
-    let close_element = crate::view::icon_button(
-        ctx,
-        "dock.close",
-        Icon::Close,
-        30.0,
-        Role::SurfaceHigh,
-        grana_i18n::panel::close_panel(ctx.language()),
-        Message::SetPanel(None),
-    )
-    .at(close);
-    let content = Rect::from_min_max(
-        Vec2::new(rect.min.x + 14.0, header.max.y + 8.0),
-        Vec2::new(rect.max.x - 14.0, rect.max.y - 12.0),
-    );
-    let mut children = vec![grip_element, tabs, close_element];
-    match panel {
-        Panel::Statistics => children.push(clipped(
-            content,
-            crate::measure_panel::view(ctx, state, content),
-        )),
-        Panel::Tracks => children.push(clipped(
-            content,
-            crate::track_panel::view(ctx, state, content),
-        )),
-        panel => {
-            let body = match panel {
-                Panel::Colocalization => crate::coloc_panel::view(ctx, state),
-                Panel::Relations => crate::relation_panel::view(ctx, state),
-                Panel::Annotations => crate::annotation_panel::view(ctx, state),
-                Panel::Plate => crate::plate_panel::view(ctx, state, content.width()),
-                Panel::Figure => crate::figure_panel::view(ctx, state, content.width()),
-                Panel::Batch => crate::batch_panel::view(ctx, state),
-                Panel::Animation => crate::animation_panel::view(ctx, state),
-                Panel::Statistics | Panel::Tracks => {
-                    unreachable!("statistics and tracks manage their own layout")
-                }
-            };
-            children.push(
-                grana_ui::widget::scroll_list(
-                    Key::new("dock.scroll"),
-                    Length::Fill,
-                    None,
-                    0.0,
-                    [body],
-                )
-                .at(content),
-            );
-        }
-    }
-    let surface = theme.surface(Role::Sheet, State::Rest);
-    Element::new(UiLayout::column())
-        .named("dock")
-        .at(rect)
-        .background(surface)
-        .children(children)
-}
-
-fn clipped<'a>(rect: Rect, children: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    Element::new(UiLayout::column())
-        .at(rect)
-        .clipped()
-        .children(children)
 }

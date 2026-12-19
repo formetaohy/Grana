@@ -18,60 +18,34 @@ const POINT_HEADER: f32 = 15.0;
 const POINT_ROW: f32 = 17.0;
 const POINT_COLUMN: f32 = 44.0;
 
-pub(crate) fn view<'a>(
+pub(crate) fn details<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
-) -> Element<'a, Message> {
-    if !state.access.author() {
-        return list_card(ctx, state);
-    }
-    let mut left_cards = vec![tools_card(ctx, state)];
+) -> Vec<Element<'a, Message>> {
+    let mut cards = Vec::new();
     if let Some(path) = path_card(ctx, state) {
-        left_cards.push(path);
+        cards.push(path);
     }
     if let Some(text) = text_card(ctx, state) {
-        left_cards.push(text);
+        cards.push(text);
     }
     if let Some(measurement) = measurement_card(ctx, state) {
-        left_cards.push(measurement);
+        cards.push(measurement);
     }
     if let Some(selected) = selected_card(ctx, state) {
-        left_cards.push(selected);
+        cards.push(selected);
     }
-    left_cards.push(region_card(ctx, state));
-    let left = grana_ui::column()
-        .width(Length::Fixed(316.0))
-        .gap(8.0)
-        .children(left_cards);
-    let mut side_cards = Vec::new();
+    cards.push(region_card(ctx, state));
     if let Some(profile) = profile_card(ctx, state) {
-        side_cards.push(profile);
+        cards.push(profile);
     }
     if let Some(kymograph) = kymograph_card(ctx, state) {
-        side_cards.push(kymograph);
+        cards.push(kymograph);
     }
-    let right = match side_cards.is_empty() {
-        true => list_card(ctx, state).width(Length::Fill),
-        false => {
-            let side = grana_ui::column()
-                .width(Length::Fill)
-                .gap(12.0)
-                .children(side_cards);
-            grana_ui::row()
-                .width(Length::Fill)
-                .gap(12.0)
-                .align(Align::Start)
-                .children([list_card(ctx, state).width(Length::Fill), side])
-        }
-    };
-    grana_ui::row()
-        .gap(12.0)
-        .align(Align::Start)
-        .width(Length::Fill)
-        .children([left, right])
+    cards
 }
 
-fn tools_card<'a>(
+pub(crate) fn tools<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
 ) -> Element<'a, Message> {
@@ -105,7 +79,10 @@ fn tools_card<'a>(
     view::card(ctx, 8.0, vec![title, buttons])
 }
 
-fn list_card<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+pub(crate) fn list<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Element<'a, Message> {
     let scene = state.scene;
     let language = ctx.language();
     let detail = grana_i18n::annotation::placed(language, scene.annotations.len());

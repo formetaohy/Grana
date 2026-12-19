@@ -104,30 +104,53 @@ fn stamp(
     hasher.finish()
 }
 
-pub(crate) fn view<'a>(
+const STAGE_PAD: f32 = 24.0;
+
+pub(crate) fn sidebar<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
+) -> Vec<Element<'a, Message>> {
+    vec![protocol(ctx, state), output(ctx, state)]
+}
+
+pub(crate) fn stage<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    rect: Rect,
 ) -> Element<'a, Message> {
-    let col_a = grana_ui::column()
-        .width(Length::Fixed(400.0))
+    let theme = *ctx.theme();
+    let rail_pad = STAGE_PAD + crate::panel::VIEW_RAIL_WIDTH + crate::panel::MARGIN;
+    let width = (rect.width() - STAGE_PAD - rail_pad).max(360.0);
+    let left_width = 380.0_f32.min((width - 320.0).max(280.0));
+    let left = grana_ui::column()
+        .width(Length::Fixed(left_width))
         .gap(8.0)
-        .children([
-            protocol(ctx, state),
-            datasets(ctx, state),
-            sweep(ctx, state),
-        ]);
-    let col_b = grana_ui::column()
-        .width(Length::Fixed(328.0))
-        .gap(8.0)
-        .children([output(ctx, state)]);
-    let col_c = grana_ui::column()
+        .children([datasets(ctx, state), sweep(ctx, state)]);
+    let right = grana_ui::column()
         .width(Length::Fill)
         .gap(8.0)
         .children([comparison(ctx, state)]);
-    grana_ui::row()
+    let row = grana_ui::row()
         .gap(12.0)
         .align(Align::Start)
-        .children([col_a, col_b, col_c])
+        .children([left, right]);
+    let column = grana_ui::column()
+        .padding(Edges {
+            left: STAGE_PAD,
+            top: STAGE_PAD,
+            right: rail_pad,
+            bottom: STAGE_PAD,
+        })
+        .children([row]);
+    let scroll =
+        grana_ui::widget::scroll_list(Key::new("batch.scroll"), Length::Fill, None, 0.0, [column])
+            .at(rect);
+    let surface = grana_ui::Surface::fill(theme.palette.surface_dim());
+    Element::new(grana_ui::Layout::column())
+        .named("batch.stage")
+        .at(rect)
+        .background(surface)
+        .children([scroll])
 }
 
 fn protocol<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {

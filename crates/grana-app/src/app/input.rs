@@ -188,6 +188,8 @@ impl App {
                 {
                     handled = true;
                 }
+                handled |= self.workspace.mask.take().is_some();
+                handled |= self.workspace.pixel.take().is_some();
                 handled |= self.workspace.seed.take().is_some();
                 if let Some(editor) = self.workspace.filament.as_mut() {
                     if !self.workspace.filament_draft.is_empty()

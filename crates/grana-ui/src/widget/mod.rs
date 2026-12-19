@@ -37,7 +37,7 @@ pub use label::{badge, caption, color_swatch, labelled, weak};
 pub(crate) use loading::LoadingAnimator;
 pub use loading::loading;
 pub use menu::{action_row, disclosure_row, menu_row};
-pub use segment::{segmented, segmented_fill, tabs};
+pub use segment::{segmented, segmented_fill, tabs, tabs_width as tab_strip_width};
 pub use slider::{drag_value, gradient_bar, progress, range_slider, slider_readout, slider_sized};
 pub use toggle::{checkbox, toggle, toggle_row};
 

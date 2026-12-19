@@ -1,12 +1,14 @@
+use glam::Vec3;
 use grana_object::ObjectId;
 use grana_scene::Retention;
 use grana_session::{Command, SessionView};
+use grana_volume::Clip;
 
-use super::{DOCK_DEFAULT, DOCK_MINIMUM, Frame, Panel};
+use super::{DATA_MINIMUM, Frame, data_limit};
 use crate::message::{Message, UpdateAction};
 use crate::panes::Panes;
 use crate::prompt::{Choice as PromptChoice, Prompt};
-use crate::state::{CalibrationSheet, Recalibration, UpdateRequest, Workspace};
+use crate::state::{CalibrationSheet, DataTab, Recalibration, Task, UpdateRequest, Workspace};
 
 pub fn apply(
     ui: &mut grana_ui::Ui<Message>,
@@ -43,6 +45,7 @@ pub fn apply(
                     workspace.annotation_extra = None;
                     workspace.annotation_draft.clear();
                     workspace.spot = None;
+                    workspace.switch_task(Task::Edit);
                 }
                 let busy = view.io.loading.is_some()
                     && matches!(
@@ -70,20 +73,38 @@ pub fn apply(
                     commands.push(command);
                 }
             }
-            Message::SetPanel(panel) => {
-                workspace.panel = panel;
-                if let Some(panel) = panel {
-                    workspace.last_panel = panel;
-                    if panel == Panel::Statistics
-                        && view.measure.set().is_none()
-                        && view.access.author()
-                        && let Some(set) = view.scene.and_then(default_measure_set)
-                    {
-                        commands.push(Command::SetMeasureSet(Some(set)));
+            Message::SetTask(task) => {
+                if task.available(view.access.author()) {
+                    workspace.switch_task(task);
+                    if task == Task::View {
+                        workspace.plate_open = false;
                     }
                 }
             }
-            Message::SetSidebarTab(index) => workspace.sidebar_tab = index,
+            Message::ShowData(tab) => workspace.show_data(tab),
+            Message::SetDataOpen(open) => workspace.data_open = open,
+            Message::SetDataHeight(value) => {
+                let limit = data_limit(ui.size());
+                workspace.data_height = (workspace.data_height + value).clamp(DATA_MINIMUM, limit);
+            }
+            Message::SetCompose(tab) => workspace.compose_tab = tab,
+            Message::SetPlate(open) => {
+                workspace.plate_open = open && view.plate.is_some();
+                if workspace.plate_open {
+                    workspace.switch_task(Task::View);
+                }
+            }
+            Message::ToggleClip => {
+                let Some(scene) = view.scene else {
+                    continue;
+                };
+                let clip = if scene.clip.enabled() {
+                    Clip::none()
+                } else {
+                    Clip::new(Vec3::X, 0.0)
+                };
+                commands.push(Command::SetClip(clip));
+            }
             Message::SetLanguage(language) => workspace.language = language,
             Message::SetAutosave(autosave) => workspace.settings.autosave = autosave,
             Message::SetBudget(budget) => workspace.settings.budget = budget,
@@ -120,16 +141,6 @@ pub fn apply(
             Message::SetExportSet(set) => workspace.export_panel.set = Some(set),
             Message::SetExportMeshEvery(every) => workspace.export_panel.mesh_every = every,
             Message::ToggleSidebar => workspace.sidebar_hidden = !workspace.sidebar_hidden,
-            Message::SetDockHeight(value) => {
-                let height = if workspace.dock_height > 0.0 {
-                    workspace.dock_height
-                } else {
-                    DOCK_DEFAULT
-                };
-                let transport = view.scene.is_some_and(|scene| scene.frame_count() > 1);
-                let limit = super::dock_available(ui.size(), transport);
-                workspace.dock_height = (height + value).clamp(DOCK_MINIMUM, limit);
-            }
             Message::SetColumnWidth { column, width } => {
                 workspace.column_widths.insert(column, width);
             }
@@ -163,8 +174,7 @@ pub fn apply(
                 shift,
             } => {
                 workspace.relation = Some((source, target, shift));
-                workspace.panel = Some(Panel::Relations);
-                workspace.last_panel = Panel::Relations;
+                workspace.show_data(DataTab::Relations);
             }
             Message::SetRelationMetric(index) => {
                 if let Some(metric) = crate::state::RelationMetric::ALL.get(index).copied() {
@@ -358,6 +368,9 @@ pub fn apply(
             }
             Message::CancelLineage => workspace.cancel_lineage(),
             Message::SetSeed(seed) => {
+                if seed.is_some() {
+                    workspace.switch_task(Task::Analyze);
+                }
                 workspace.seed = seed;
                 if seed.is_some() {
                     workspace.annotation_tool = None;
@@ -413,6 +426,7 @@ pub fn apply(
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
                 workspace.annotation_draft.clear();
+                workspace.switch_task(Task::Edit);
             }
             Message::DisarmFilament => {
                 workspace.filament = None;
@@ -541,6 +555,7 @@ pub fn apply(
                 workspace.annotation_extra = None;
                 workspace.annotation_draft.clear();
                 workspace.spot = None;
+                workspace.switch_task(Task::Edit);
             }
             Message::DisarmSpine => workspace.spine = None,
             Message::ArmSpot(set) => {
@@ -558,6 +573,7 @@ pub fn apply(
                 workspace.annotation_pending = None;
                 workspace.annotation_extra = None;
                 workspace.annotation_draft.clear();
+                workspace.switch_task(Task::Edit);
             }
             Message::DisarmSpot => workspace.spot = None,
             Message::SetSpotTool(index) => {
@@ -593,6 +609,7 @@ pub fn apply(
                 workspace.filament = None;
                 workspace.spine = None;
                 workspace.spot = None;
+                workspace.switch_task(Task::Edit);
             }
             Message::DisarmMask => workspace.mask = None,
             Message::SetMaskTool(index) => {
@@ -630,6 +647,7 @@ pub fn apply(
                 workspace.filament = None;
                 workspace.spine = None;
                 workspace.spot = None;
+                workspace.switch_task(Task::Edit);
             }
             Message::DisarmPixel => workspace.pixel = None,
             Message::SetPixelClass(index) => {
@@ -682,6 +700,7 @@ pub fn apply(
                         workspace.filament = None;
                         workspace.spine = None;
                         workspace.spot = None;
+                        workspace.switch_task(Task::Edit);
                     }
                 }
             }
@@ -1250,7 +1269,7 @@ fn edit_figure(
     }
 }
 
-fn default_measure_set(scene: &grana_scene::Scene) -> Option<grana_scene::ObjectSetId> {
+pub(super) fn default_measure_set(scene: &grana_scene::Scene) -> Option<grana_scene::ObjectSetId> {
     scene
         .objects
         .iter()

@@ -5,8 +5,7 @@ use grana_session::Command;
 use grana_ui::Key;
 
 use crate::chrome::WindowAction;
-use crate::panel::Panel;
-use crate::state::AnnotationTool;
+use crate::state::{AnnotationTool, ComposeTab, DataTab, Task};
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlotEvent {
@@ -32,10 +31,14 @@ pub enum Message {
     Copy(String),
     Command(Command),
     Update(UpdateAction),
-    SetPanel(Option<Panel>),
-    SetSidebarTab(usize),
+    SetTask(Task),
+    ShowData(DataTab),
+    SetDataOpen(bool),
+    SetDataHeight(f32),
+    SetCompose(ComposeTab),
+    SetPlate(bool),
+    ToggleClip,
     ToggleSidebar,
-    SetDockHeight(f32),
     SetColumnWidth {
         column: Key,
         width: f32,

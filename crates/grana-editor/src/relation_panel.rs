@@ -170,7 +170,7 @@ pub(crate) fn view<'a>(
         choice,
         state.workspace.relation_metric,
         state.workspace.relation_filter,
-        ctx.size().x,
+        state.workspace.data_width.max(320.0),
     );
     let right = match matrix {
         Some(matrix) => grana_ui::row()

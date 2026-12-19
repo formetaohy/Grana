@@ -2,7 +2,7 @@ use grana_session::Command;
 use grana_ui::Icon;
 
 use crate::message::Message;
-use crate::panel::Panel;
+use crate::state::Task;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Shortcut {
@@ -43,8 +43,7 @@ pub(crate) enum Action {
     Redo,
     Fit,
     Gallery,
-    Panel(Panel),
-    ClosePanel,
+    Task(Task),
 }
 
 impl Action {
@@ -62,8 +61,7 @@ impl Action {
             Self::Redo => Message::Command(Command::Redo),
             Self::Fit => Message::FitView,
             Self::Gallery => Message::ToggleGallery,
-            Self::Panel(panel) => Message::SetPanel(Some(panel)),
-            Self::ClosePanel => Message::SetPanel(None),
+            Self::Task(task) => Message::SetTask(task),
         }
     }
 }
@@ -149,64 +147,34 @@ pub(crate) const SPECS: &[Spec] = &[
         action: Action::Gallery,
     },
     Spec {
-        id: "panel.close",
-        symbol: Icon::Close,
-        shortcut: Some(Shortcut::new('0', false)),
-        action: Action::ClosePanel,
-    },
-    Spec {
-        id: "panel.statistics",
-        symbol: Icon::Table,
+        id: "task.view",
+        symbol: Icon::Cube,
         shortcut: Some(Shortcut::new('1', false)),
-        action: Action::Panel(Panel::Statistics),
+        action: Action::Task(Task::View),
     },
     Spec {
-        id: "panel.tracks",
-        symbol: Icon::Columns,
+        id: "task.analyze",
+        symbol: Icon::Chart,
         shortcut: Some(Shortcut::new('2', false)),
-        action: Action::Panel(Panel::Tracks),
+        action: Action::Task(Task::Analyze),
     },
     Spec {
-        id: "panel.colocalization",
-        symbol: Icon::Target,
+        id: "task.edit",
+        symbol: Icon::Pencil,
         shortcut: Some(Shortcut::new('3', false)),
-        action: Action::Panel(Panel::Colocalization),
+        action: Action::Task(Task::Edit),
     },
     Spec {
-        id: "panel.relations",
+        id: "task.compose",
         symbol: Icon::Grid,
         shortcut: Some(Shortcut::new('4', false)),
-        action: Action::Panel(Panel::Relations),
+        action: Action::Task(Task::Compose),
     },
     Spec {
-        id: "panel.annotations",
-        symbol: Icon::Pencil,
-        shortcut: Some(Shortcut::new('5', false)),
-        action: Action::Panel(Panel::Annotations),
-    },
-    Spec {
-        id: "panel.plate",
-        symbol: Icon::Grid,
-        shortcut: Some(Shortcut::new('6', false)),
-        action: Action::Panel(Panel::Plate),
-    },
-    Spec {
-        id: "panel.figure",
-        symbol: Icon::Grid,
-        shortcut: Some(Shortcut::new('9', false)),
-        action: Action::Panel(Panel::Figure),
-    },
-    Spec {
-        id: "panel.batch",
+        id: "task.batch",
         symbol: Icon::Layers,
-        shortcut: Some(Shortcut::new('7', false)),
-        action: Action::Panel(Panel::Batch),
-    },
-    Spec {
-        id: "panel.animation",
-        symbol: Icon::Film,
-        shortcut: Some(Shortcut::new('8', false)),
-        action: Action::Panel(Panel::Animation),
+        shortcut: Some(Shortcut::new('5', false)),
+        action: Action::Task(Task::Batch),
     },
 ];
 

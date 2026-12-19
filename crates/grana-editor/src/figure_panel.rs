@@ -9,18 +9,16 @@ use crate::message::Message;
 use crate::state::View;
 use crate::view;
 
-const LEFT_WIDTH: f32 = 400.0;
 const PANEL_PAD: f32 = 12.0;
 
-pub(crate) fn view<'a>(
+pub(crate) fn sidebar<'a>(
     ctx: &mut BuildContext<'_, Message>,
     state: &'a View<'a>,
-    width: f32,
-) -> Element<'a, Message> {
+) -> Vec<Element<'a, Message>> {
     let language = ctx.language();
     let authoring = state.access.author();
     let figure = state.figure;
-    let left_width = LEFT_WIDTH.min((width - 24.0).max(240.0));
+    let left_width = crate::inspector::panel_width();
     let field_width = (left_width - PANEL_PAD * 2.0 - 24.0).max(120.0);
     let theme = *ctx.theme();
     let field_style = TextStyle::new(theme.font(Level::Body), theme.palette.on_surface());
@@ -176,7 +174,7 @@ pub(crate) fn view<'a>(
                 .press(message),
         );
     }
-    add.push(ctx.button_group(kind_buttons));
+    add.push(grana_ui::column().gap(4.0).children(kind_buttons));
     if state.views.is_empty() {
         add.push(view::weak(ctx, grana_i18n::board::no_views(language)));
     } else {
@@ -292,42 +290,24 @@ pub(crate) fn view<'a>(
         left.push(view::card(ctx, 8.0, list));
     }
 
-    let mut left_column = grana_ui::column()
-        .width(Length::Fixed(left_width))
-        .gap(10.0)
-        .children(left);
-    left_column = left_column.named("figure.editor");
+    left
+}
 
-    let preview_height = (ctx.theme().metrics.control_height() * 12.0).max(380.0);
-    let preview_figure = figure.clone();
-    let preview_language = language;
-    let palette = theme.palette;
-    let preview = grana_ui::canvas(Length::Fill, preview_height)
-        .named("figure.preview")
-        .view(
-            (preview_figure.document(), preview_language),
-            move |_, painter, info| {
-                paint_preview(
-                    painter,
-                    info.rect,
-                    &preview_figure,
-                    preview_language,
-                    palette,
-                );
-            },
-        );
-    let preview_title = view::card_title(
-        ctx,
-        Icon::Camera,
-        grana_i18n::board::preview(preview_language),
-        None,
-    );
-    let right = view::card(ctx, 8.0, vec![preview_title, preview]).width(Length::Fill);
-    grana_ui::row()
-        .width(Length::Fill)
-        .gap(12.0)
-        .align(Align::Start)
-        .children([left_column, right])
+pub(crate) fn stage<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+    rect: Rect,
+) -> Element<'a, Message> {
+    let language = ctx.language();
+    let figure = state.figure.clone();
+    let palette = ctx.theme().palette;
+    grana_ui::canvas(Length::Fill, rect.height())
+        .named("figure.stage")
+        .view((figure.document(), language), move |_, painter, info| {
+            painter.rect(info.rect, Corners::ZERO, palette.surface_dim());
+            paint_preview(painter, info.rect.shrink(24.0), &figure, language, palette);
+        })
+        .at(rect)
 }
 
 fn paint_preview(

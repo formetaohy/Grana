@@ -2,14 +2,16 @@ use glam::Vec2;
 use grana_ui::{Align, BuildContext, Edges, Element, Icon, Rect, Role, State};
 
 use crate::message::Message;
-use crate::panel::{MARGIN, TOOLBAR_HEIGHT};
+use crate::panel::TOP_BAND;
 
-pub(crate) const CONTROLS_WIDTH: f32 = CONTROL * 3.0 + GAP * 2.0 + PADDING * 2.0;
-pub(crate) const TITLE_HEIGHT: f32 = MARGIN + TOOLBAR_HEIGHT;
+const SHELL_MARGIN: f32 = 12.0;
+const SHELL_TOOLBAR: f32 = 42.0;
+const SHELL_CONTROL: f32 = 30.0;
+const SHELL_PADDING: f32 = 6.0;
+const SHELL_GAP: f32 = 2.0;
 
-const CONTROL: f32 = 30.0;
-const PADDING: f32 = 6.0;
-const GAP: f32 = 2.0;
+pub(crate) const CONTROL_SIZE: f32 = 34.0;
+const CONTROL_GAP: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ChromeView {
@@ -26,14 +28,7 @@ pub enum WindowAction {
 }
 
 pub fn title_band(size: Vec2) -> Rect {
-    Rect::from_min_size(Vec2::ZERO, Vec2::new(size.x, TITLE_HEIGHT))
-}
-
-pub(crate) fn controls_rect(full: Rect) -> Rect {
-    Rect::from_min_size(
-        Vec2::new(full.max.x - MARGIN - CONTROLS_WIDTH, full.min.y + MARGIN),
-        Vec2::new(CONTROLS_WIDTH, TOOLBAR_HEIGHT),
-    )
+    Rect::from_min_size(Vec2::ZERO, Vec2::new(size.x, TOP_BAND))
 }
 
 pub(crate) fn view<'a>(
@@ -43,15 +38,12 @@ pub(crate) fn view<'a>(
 ) -> Vec<Element<'a, Message>> {
     let mut elements = vec![
         Element::column()
-            .at(Rect::from_min_size(
-                full.min,
-                Vec2::new(full.width(), TITLE_HEIGHT),
-            ))
+            .at(title_band(full.size()))
             .named("window.title")
             .blocks_pointer(),
     ];
     if chrome.controls && !chrome.close_only {
-        elements.push(controls(ctx, full, chrome.maximized));
+        elements.push(shell_controls(ctx, full, chrome.maximized));
     }
     elements
 }
@@ -70,12 +62,44 @@ pub(crate) fn close_button<'a>(
     .press(Message::Window(WindowAction::Close))
 }
 
-fn controls<'a>(
+fn shell_controls<'a>(
     ctx: &mut BuildContext<'_, Message>,
     full: Rect,
     maximized: bool,
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
+    let width = SHELL_CONTROL * 3.0 + SHELL_GAP * 2.0 + SHELL_PADDING * 2.0;
+    let rect = Rect::from_min_size(
+        Vec2::new(full.max.x - SHELL_MARGIN - width, full.min.y + SHELL_MARGIN),
+        Vec2::new(width, SHELL_TOOLBAR),
+    );
+    let surface = theme.surface(Role::FloatingToolbar, State::Rest);
+    grana_ui::row()
+        .at(rect)
+        .padding(Edges::all(SHELL_PADDING))
+        .gap(SHELL_GAP)
+        .align(Align::Center)
+        .background(surface)
+        .children(window_buttons(ctx, maximized, SHELL_CONTROL))
+        .named("window.controls")
+}
+
+pub(crate) fn inline_controls<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    maximized: bool,
+) -> Element<'a, Message> {
+    grana_ui::row()
+        .gap(CONTROL_GAP)
+        .align(Align::Center)
+        .children(window_buttons(ctx, maximized, CONTROL_SIZE))
+        .named("window.buttons")
+}
+
+fn window_buttons<'a>(
+    ctx: &BuildContext<'_, Message>,
+    maximized: bool,
+    size: f32,
+) -> [Element<'a, Message>; 3] {
     let language = ctx.language();
     let symbol = if maximized {
         Icon::WindowRestore
@@ -87,33 +111,25 @@ fn controls<'a>(
     } else {
         grana_i18n::header::maximize_window(language)
     };
-    let surface = theme.surface(Role::FloatingToolbar, State::Rest);
-    grana_ui::row()
-        .at(controls_rect(full))
-        .padding(Edges::all(PADDING))
-        .gap(GAP)
-        .align(Align::Center)
-        .background(surface)
-        .children([
-            grana_ui::widget::icon_button(
-                Icon::WindowMinimize,
-                CONTROL,
-                Role::Standard,
-                grana_i18n::header::minimize_window(language),
-            )
-            .named("window.minimize")
-            .press(Message::Window(WindowAction::Minimize)),
-            grana_ui::widget::icon_button(symbol, CONTROL, Role::Standard, maximize)
-                .named("window.maximize")
-                .press(Message::Window(WindowAction::Maximize)),
-            grana_ui::widget::icon_button(
-                Icon::Close,
-                CONTROL,
-                Role::Standard,
-                grana_i18n::header::close_window(language),
-            )
-            .named("window.close")
-            .press(Message::Window(WindowAction::Close)),
-        ])
-        .named("window.controls")
+    [
+        grana_ui::widget::icon_button(
+            Icon::WindowMinimize,
+            size,
+            Role::Standard,
+            grana_i18n::header::minimize_window(language),
+        )
+        .named("window.minimize")
+        .press(Message::Window(WindowAction::Minimize)),
+        grana_ui::widget::icon_button(symbol, size, Role::Standard, maximize)
+            .named("window.maximize")
+            .press(Message::Window(WindowAction::Maximize)),
+        grana_ui::widget::icon_button(
+            Icon::Close,
+            size,
+            Role::Standard,
+            grana_i18n::header::close_window(language),
+        )
+        .named("window.close")
+        .press(Message::Window(WindowAction::Close)),
+    ]
 }

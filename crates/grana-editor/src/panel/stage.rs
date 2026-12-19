@@ -20,6 +20,9 @@ pub(super) fn view<'a>(
     state: &'a View<'a>,
     full: Rect,
 ) -> Vec<Element<'a, Message>> {
+    if !state.workspace.viewport_active() {
+        return Vec::new();
+    }
     let mut elements = Vec::new();
     let theme = *ctx.theme();
     let palette = theme.palette;
@@ -53,27 +56,15 @@ pub(super) fn view<'a>(
         if gallery {
             elements.push(crosshair_view(state, index, pane.stage().viewport()));
         }
-        elements.push(overlay_view(state, layout, index, pane.stage().viewport()));
+        elements.push(overlay_view(state, index, pane.stage().viewport()));
         if pane.camera().slice().is_none() {
-            elements.extend(region_handles(
-                state,
-                layout,
-                index,
-                pane.stage().viewport(),
-            ));
+            elements.extend(region_handles(state, index, pane.stage().viewport()));
         }
         if gallery {
             elements.push(pane_chip(ctx, state, index, pane.stage().viewport()));
         }
     }
-    elements.extend(recording_chip(ctx, layout, state));
-    elements.extend(viewer_chip(ctx, layout, state));
-    elements.extend(mask_bar(ctx, state, layout));
-    elements.extend(pixel_bar(ctx, state, layout));
-    elements.extend(annotation_bar(ctx, state, layout));
-    elements.extend(filament_bar(ctx, state, layout));
-    elements.extend(spine_bar(ctx, state, layout));
-    elements.extend(spot_bar(ctx, state, layout));
+    elements.extend(tool_chips(ctx, layout, state));
     elements
 }
 
@@ -146,506 +137,6 @@ fn pane_chip<'a>(
         .key(Key::index("stage.pane", index))
         .at(Rect::from_min_size(origin, Vec2::new(34.0, 20.0)))
         .layer(Layer::Content)
-}
-
-fn viewer_chip<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    layout: &Layout,
-    state: &'a View<'a>,
-) -> Vec<Element<'a, Message>> {
-    if state.access.author() || state.io.exporting.is_some() {
-        return Vec::new();
-    }
-    let origin = layout.safe.shrink(STAGE_INSET).min;
-    let tint = ctx.theme().palette.tertiary();
-    let language = ctx.language();
-    vec![
-        chip(
-            ctx,
-            "figure.readonly",
-            layout.safe,
-            origin,
-            Icon::Lock,
-            grana_i18n::app::read_only(language),
-            tint,
-        )
-        .tooltip(grana_i18n::app::read_only_detail(language)),
-    ]
-}
-
-fn mask_bar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
-    layout: &Layout,
-) -> Vec<Element<'a, Message>> {
-    let Some(brush) = state.workspace.mask else {
-        return Vec::new();
-    };
-    let Some(set) = state.scene.objects.get(brush.set) else {
-        return Vec::new();
-    };
-    let language = ctx.language();
-    let names = crate::state::MaskBrushTool::ALL
-        .map(|tool| crate::state::MaskBrushTool::name(tool, language));
-    let tools = crate::view::segmented_fill(
-        ctx,
-        "mask.tool",
-        &names,
-        brush.tool.index(),
-        Message::SetMaskTool,
-    );
-    let title = crate::view::card_title(
-        ctx,
-        Icon::Pencil,
-        grana_i18n::annotation::paint_mask(language),
-        Some(set.name()),
-    );
-    let mut rows = vec![title, tools];
-    if brush.tool.wand() {
-        rows.push(crate::view::slider_event(
-            ctx,
-            "mask.tolerance",
-            Some(grana_i18n::annotation::tolerance(language)),
-            brush.tolerance,
-            0.0..=0.5,
-            &format!("{:.02}", brush.tolerance),
-            Message::SetMaskTolerance,
-        ));
-    } else {
-        rows.push(crate::view::slider_event(
-            ctx,
-            "mask.radius",
-            Some(grana_i18n::annotation::radius(language)),
-            brush.radius,
-            0.1..=20.0,
-            &grana_figure::value(
-                brush.radius,
-                grana_measure::Unit::length(state.scene.space()),
-                2,
-            ),
-            Message::SetMaskRadius,
-        ));
-    }
-    let clear = crate::view::button_with(
-        ctx,
-        grana_i18n::common::clear(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-    )
-    .named("mask.clear")
-    .press(Message::Command(grana_session::Command::ClearMask(
-        brush.set,
-    )));
-    let done = crate::view::button_with(
-        ctx,
-        grana_i18n::common::done(language),
-        Role::Filled,
-        Length::Fill,
-    )
-    .named("mask.done")
-    .press(Message::DisarmMask);
-    rows.push(ctx.button_group([clear, done]));
-    let width = 264.0;
-    let height = 152.0;
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let rect = Rect::from_min_size(
-        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
-        Vec2::new(width, height),
-    );
-    floating_bar(ctx, rect, rows)
-}
-
-fn pixel_bar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
-    layout: &Layout,
-) -> Vec<Element<'a, Message>> {
-    let Some(brush) = state.workspace.pixel else {
-        return Vec::new();
-    };
-    let Some(classifier) = state
-        .scene
-        .derived()
-        .get(
-            brush
-                .channel
-                .checked_sub(state.scene.base_channels())
-                .unwrap_or(usize::MAX),
-        )
-        .and_then(|entry| entry.spec().operation().pixel_classifier())
-    else {
-        return Vec::new();
-    };
-    let language = ctx.language();
-    let name = state
-        .scene
-        .dataset
-        .channels()
-        .get(brush.channel)
-        .map_or("", |info| info.name());
-    let mut class_names = classifier.classes().to_vec();
-    class_names.push(grana_i18n::pixel::erase(language).to_string());
-    let names = class_names.iter().map(String::as_str).collect::<Vec<_>>();
-    let tools = crate::view::segmented_fill(
-        ctx,
-        "pixel.class",
-        &names,
-        brush.class.index(classifier.classes().len()),
-        Message::SetPixelClass,
-    );
-    let title = crate::view::card_title(
-        ctx,
-        Icon::Pencil,
-        grana_i18n::pixel::annotations(language),
-        Some(name),
-    );
-    let radius = crate::view::slider_event(
-        ctx,
-        "pixel.radius",
-        Some(grana_i18n::annotation::radius(language)),
-        brush.radius,
-        0.1..=20.0,
-        &grana_figure::value(
-            brush.radius,
-            grana_measure::Unit::length(state.scene.space()),
-            2,
-        ),
-        Message::SetPixelRadius,
-    );
-    let detail = match classifier.model() {
-        Some(model) => grana_i18n::pixel::fit(
-            language,
-            classifier.feature_count(),
-            model.weights().len(),
-            model.samples(),
-            model.accuracy() * 100.0,
-        ),
-        None => grana_i18n::pixel::untrained(language).to_string(),
-    };
-    let corrections = classifier
-        .strokes()
-        .iter()
-        .filter(|stroke| stroke.is_correction())
-        .count();
-    let mut detail = format!(
-        "{} · {}",
-        detail,
-        grana_i18n::pixel::strokes(language, classifier.strokes().len())
-    );
-    if corrections > 0 {
-        detail.push_str(&format!(
-            " · {}",
-            grana_i18n::pixel::corrections(language, corrections)
-        ));
-    }
-    let (output_label, output_role, next_output) = match classifier.output() {
-        grana_scene::PixelOutput::Target => (
-            grana_i18n::pixel::show_uncertainty(language),
-            Role::SurfaceHigh,
-            grana_scene::PixelOutput::Uncertainty,
-        ),
-        grana_scene::PixelOutput::Uncertainty => (
-            grana_i18n::pixel::show_target(language),
-            Role::Tonal,
-            grana_scene::PixelOutput::Target,
-        ),
-    };
-    let output = crate::view::button_with(ctx, output_label, output_role, Length::Fill)
-        .named("pixel.output")
-        .press(Message::Command(grana_session::Command::SetPixelOutput {
-            channel: brush.channel,
-            output: next_output,
-        }));
-    let clear = crate::view::button_with(
-        ctx,
-        grana_i18n::pixel::clear_strokes(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-    )
-    .named("pixel.clear")
-    .press(Message::Command(
-        grana_session::Command::ClearPixelStrokes {
-            channel: brush.channel,
-        },
-    ));
-    let train = crate::view::button_with(
-        ctx,
-        grana_i18n::pixel::train(language),
-        Role::Filled,
-        Length::Fill,
-    )
-    .named("pixel.train")
-    .press(Message::Command(
-        grana_session::Command::TrainPixelClassifier {
-            channel: brush.channel,
-            fresh: false,
-        },
-    ));
-    let done = crate::view::button_with(
-        ctx,
-        grana_i18n::common::done(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-    )
-    .named("pixel.done")
-    .press(Message::DisarmPixel);
-    let actions = ctx.button_group([clear, train, done]);
-    let rows = vec![
-        title,
-        tools,
-        radius,
-        crate::view::caption(ctx, &detail),
-        output,
-        actions,
-    ];
-    let width = 264.0;
-    let height = 222.0;
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let rect = Rect::from_min_size(
-        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
-        Vec2::new(width, height),
-    );
-    floating_bar(ctx, rect, rows)
-}
-
-fn floating_bar<'a>(
-    ctx: &BuildContext<'_, Message>,
-    rect: Rect,
-    rows: Vec<Element<'a, Message>>,
-) -> Vec<Element<'a, Message>> {
-    let theme = ctx.theme();
-    let surface = theme
-        .surface(Role::Menu, State::Rest)
-        .with_corners(Corners::all(theme.metrics.corner_xl()));
-    vec![
-        grana_ui::column()
-            .padding(Edges::all(12.0))
-            .gap(8.0)
-            .background(surface)
-            .children(rows)
-            .at(rect)
-            .layer(Layer::Popup),
-    ]
-}
-
-fn active_filament_index(
-    state: &View<'_>,
-    editor: crate::state::FilamentEditor,
-    filaments: &grana_object::FilamentSet,
-) -> Option<usize> {
-    if let Some(selection) = state.scene.selection()
-        && selection.set == editor.set
-        && let grana_scene::Item::Object(id) = selection.item
-        && let Some(index) = filaments.index_of(id)
-    {
-        return Some(index);
-    }
-    editor
-        .object
-        .filter(|index| *index < filaments.object_count())
-}
-
-fn annotation_bar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
-    layout: &Layout,
-) -> Vec<Element<'a, Message>> {
-    let Some(tool) = state.workspace.annotation_tool.filter(|tool| tool.path()) else {
-        return Vec::new();
-    };
-    let language = ctx.language();
-    let draft = &state.workspace.annotation_draft;
-    let count = draft.len();
-    let space = state.scene.space();
-    let kind = match tool {
-        crate::state::AnnotationTool::Contour => {
-            grana_scene::AnnotationKind::try_contour(draft.clone())
-        }
-        _ => grana_scene::AnnotationKind::try_polyline(draft.clone()),
-    };
-    let detail = match (&kind, tool) {
-        (Some(kind), crate::state::AnnotationTool::Contour) => {
-            grana_i18n::annotation::draft_contour(
-                language,
-                count,
-                &grana_figure::value(
-                    kind.length().unwrap_or(0.0),
-                    grana_measure::Unit::length(space),
-                    2,
-                ),
-                &grana_figure::value(
-                    kind.area().unwrap_or(0.0),
-                    grana_measure::Unit::area(space),
-                    2,
-                ),
-            )
-        }
-        (Some(kind), _) => grana_i18n::annotation::draft_path(
-            language,
-            count,
-            &grana_figure::value(
-                kind.length().unwrap_or(0.0),
-                grana_measure::Unit::length(space),
-                2,
-            ),
-        ),
-        (None, _) => grana_i18n::annotation::draft_vertices(language, count),
-    };
-    let title = crate::view::card_title(ctx, Icon::Ruler, tool.name(language), Some(&detail));
-    let cancel = crate::view::button_with(
-        ctx,
-        grana_i18n::common::cancel(language),
-        Role::SurfaceHigh,
-        Length::Fill,
-    )
-    .named("annotation.draft.cancel")
-    .press(Message::CancelAnnotationDraft);
-    let done = crate::view::button_with(
-        ctx,
-        grana_i18n::common::done(language),
-        Role::Filled,
-        Length::Fill,
-    )
-    .named("annotation.draft.done")
-    .enabled(kind.is_some())
-    .press(Message::FinishAnnotationDraft);
-    let rows = vec![title, ctx.button_group([cancel, done])];
-    let width: f32 = 340.0;
-    let height: f32 = 96.0;
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let rect = Rect::from_min_size(
-        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
-        Vec2::new(width.min(safe.width()), height),
-    );
-    floating_bar(ctx, rect, rows)
-}
-
-fn filament_bar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
-    layout: &Layout,
-) -> Vec<Element<'a, Message>> {
-    let Some(editor) = state.workspace.filament else {
-        return Vec::new();
-    };
-    let Some(set) = state.scene.objects.get(editor.set) else {
-        return Vec::new();
-    };
-    let language = ctx.language();
-    let names = crate::state::FilamentTool::ALL.map(|tool| tool.name(language));
-    let tools = crate::view::segmented_fill(
-        ctx,
-        "filament.tool",
-        &names,
-        editor.tool.index(),
-        Message::SetFilamentTool,
-    );
-    let title = crate::view::card_title(
-        ctx,
-        Icon::Pencil,
-        grana_i18n::object::edit_filaments(language),
-        Some(set.name()),
-    );
-    let mut rows = vec![title, tools];
-    let mut height = 128.0;
-    if editor.tool.drawing() {
-        let radius = crate::view::slider_event(
-            ctx,
-            "filament.radius",
-            Some(grana_i18n::object::filament_radius(language)),
-            editor.radius,
-            0.05..=20.0,
-            &grana_figure::value(
-                editor.radius,
-                grana_measure::Unit::length(state.scene.space()),
-                2,
-            ),
-            Message::SetFilamentRadius,
-        );
-        rows.push(radius);
-        height += 40.0;
-    }
-    let drafting =
-        !state.workspace.filament_draft.is_empty() || state.workspace.filament_attach.is_some();
-    if drafting {
-        let valid = match state.workspace.filament_attach {
-            Some(_) => !state.workspace.filament_draft.is_empty(),
-            None => state.workspace.filament_draft.len() >= 2,
-        };
-        let cancel = crate::view::button_with(
-            ctx,
-            grana_i18n::common::cancel(language),
-            Role::SurfaceHigh,
-            Length::Fill,
-        )
-        .named("filament.draft.cancel")
-        .press(Message::CancelFilamentDraft);
-        let finish = crate::view::button_with(
-            ctx,
-            grana_i18n::common::done(language),
-            Role::Filled,
-            Length::Fill,
-        )
-        .named("filament.draft.done")
-        .enabled(valid)
-        .press(Message::FinishFilamentDraft);
-        rows.push(ctx.button_group([cancel, finish]));
-        height += 44.0;
-    } else {
-        let done = crate::view::button_with(
-            ctx,
-            grana_i18n::common::done(language),
-            Role::Filled,
-            Length::Fill,
-        )
-        .named("filament.done")
-        .press(Message::DisarmFilament);
-        rows.push(done);
-    }
-    let width: f32 = 360.0;
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let rect = Rect::from_min_size(
-        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
-        Vec2::new(width.min(safe.width()), height),
-    );
-    floating_bar(ctx, rect, rows)
-}
-
-fn spine_bar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
-    layout: &Layout,
-) -> Vec<Element<'a, Message>> {
-    let Some(editor) = state.workspace.spine else {
-        return Vec::new();
-    };
-    let Some(set) = state.scene.objects.get(editor.set) else {
-        return Vec::new();
-    };
-    let language = ctx.language();
-    let title = crate::view::card_title(
-        ctx,
-        Icon::Sparkles,
-        grana_i18n::object::add_spine(language),
-        Some(set.name()),
-    );
-    let done = crate::view::button_with(
-        ctx,
-        grana_i18n::common::done(language),
-        Role::Filled,
-        Length::Fill,
-    )
-    .named("spine.done")
-    .press(Message::DisarmSpine);
-    let rows = vec![title, done];
-    let width: f32 = 280.0;
-    let height = 96.0;
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let rect = Rect::from_min_size(
-        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
-        Vec2::new(width.min(safe.width()), height),
-    );
-    floating_bar(ctx, rect, rows)
 }
 
 pub(crate) fn remote<'a>(
@@ -1335,64 +826,6 @@ fn dashed(painter: &mut grana_ui::Painter, from: Vec2, to: Vec2, width: f32, col
     }
 }
 
-fn spot_bar<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
-    layout: &Layout,
-) -> Vec<Element<'a, Message>> {
-    let Some(editor) = state.workspace.spot else {
-        return Vec::new();
-    };
-    let Some(set) = state.scene.objects.get(editor.set) else {
-        return Vec::new();
-    };
-    let language = ctx.language();
-    let names = crate::state::SpotTool::ALL.map(|tool| tool.name(language));
-    let tools = crate::view::segmented_fill(
-        ctx,
-        "spot.tool",
-        &names,
-        editor.tool.index(),
-        Message::SetSpotTool,
-    );
-    let title = crate::view::card_title(
-        ctx,
-        Icon::Pencil,
-        grana_i18n::object::edit_spots(language),
-        Some(set.name()),
-    );
-    let radius = crate::view::slider_event(
-        ctx,
-        "spot.radius",
-        Some(grana_i18n::object::spot_radius(language)),
-        editor.radius,
-        0.05..=20.0,
-        &grana_figure::value(
-            editor.radius,
-            grana_measure::Unit::length(state.scene.space()),
-            2,
-        ),
-        Message::SetSpotRadius,
-    );
-    let done = crate::view::button_with(
-        ctx,
-        grana_i18n::common::done(language),
-        Role::Filled,
-        Length::Fill,
-    )
-    .named("spot.done")
-    .press(Message::DisarmSpot);
-    let rows = vec![title, tools, radius, done];
-    let width: f32 = 280.0;
-    let height = 160.0;
-    let safe = layout.safe.shrink(STAGE_INSET);
-    let rect = Rect::from_min_size(
-        Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),
-        Vec2::new(width.min(safe.width()), height),
-    );
-    floating_bar(ctx, rect, rows)
-}
-
 fn viewport<'a>(
     state: &'a View<'a>,
     camera: &'a grana_display::Camera,
@@ -1565,14 +998,26 @@ fn edges(rect: Rect) -> [u32; 4] {
     ]
 }
 
-fn overlay_view<'a>(
-    state: &'a View<'a>,
-    layout: &Layout,
-    pane: usize,
-    rect: Rect,
-) -> Element<'a, Message> {
+fn active_filament_index(
+    state: &View<'_>,
+    editor: crate::state::FilamentEditor,
+    filaments: &grana_object::FilamentSet,
+) -> Option<usize> {
+    if let Some(selection) = state.scene.selection()
+        && selection.set == editor.set
+        && let grana_scene::Item::Object(id) = selection.item
+        && let Some(index) = filaments.index_of(id)
+    {
+        return Some(index);
+    }
+    editor
+        .object
+        .filter(|index| *index < filaments.object_count())
+}
+
+fn overlay_view<'a>(state: &'a View<'a>, pane: usize, rect: Rect) -> Element<'a, Message> {
     let camera = state.panes.pane(pane).camera();
-    let safe = pane_safe(state, layout, rect);
+    let safe = rect.shrink(STAGE_INSET);
     let key = OverlayKey::new(state, pane, camera, rect, safe);
     grana_ui::canvas(Length::Fill, rect.height())
         .view(key, move |_, painter, _info| {
@@ -1663,19 +1108,7 @@ fn overlay_view<'a>(
         .layer(Layer::Content)
 }
 
-fn pane_safe(state: &View<'_>, layout: &Layout, rect: Rect) -> Rect {
-    match state.panes.gallery() {
-        true => rect.shrink(STAGE_INSET),
-        false => layout.safe.shrink(STAGE_INSET),
-    }
-}
-
-fn region_handles<'a>(
-    state: &'a View<'a>,
-    layout: &Layout,
-    pane: usize,
-    rect: Rect,
-) -> Vec<Element<'a, Message>> {
+fn region_handles<'a>(state: &'a View<'a>, pane: usize, rect: Rect) -> Vec<Element<'a, Message>> {
     let labels: [Label; 0] = [];
     let annotations: [grana_figure::AnnotationItem; 0] = [];
     let camera = state.panes.pane(pane).camera();
@@ -1683,7 +1116,7 @@ fn region_handles<'a>(
         state,
         camera,
         rect,
-        pane_safe(state, layout, rect),
+        rect.shrink(STAGE_INSET),
         &labels,
         &annotations,
         None,
@@ -1724,25 +1157,107 @@ fn region_handle<'a>(pane: usize, handle: Handle) -> Element<'a, Message> {
         })
 }
 
-fn recording_chip<'a>(
+fn tool_chips<'a>(
     ctx: &mut BuildContext<'_, Message>,
     layout: &Layout,
     state: &'a View<'a>,
 ) -> Vec<Element<'a, Message>> {
-    let Some((frame, frames)) = state.io.exporting else {
-        return Vec::new();
-    };
-    let origin = layout.safe.shrink(STAGE_INSET).min;
-    let title = grana_i18n::annotation::recording(ctx.language(), frame, frames);
-    vec![chip(
-        ctx,
-        "figure.recording",
-        layout.safe,
-        origin,
-        Icon::Record,
-        &title,
-        RECORD,
-    )]
+    let pane = layout.scene.shrink(STAGE_INSET);
+    let mut origin = pane.min;
+    let mut elements = Vec::new();
+    if let Some((symbol, title)) = active_tool(ctx.language(), state) {
+        elements.push(
+            chip(
+                ctx,
+                "edit.tool",
+                pane,
+                origin,
+                symbol,
+                &title,
+                ctx.theme().palette.primary(),
+            )
+            .tooltip(grana_i18n::workspace::exit_tool(ctx.language())),
+        );
+        origin.y += 34.0;
+    }
+    if let Some((frame, frames)) = state.io.exporting {
+        let title = grana_i18n::annotation::recording(ctx.language(), frame, frames);
+        elements.push(chip(
+            ctx,
+            "figure.recording",
+            pane,
+            origin,
+            Icon::Record,
+            &title,
+            RECORD,
+        ));
+    }
+    elements
+}
+
+fn active_tool(language: grana_i18n::Language, state: &View<'_>) -> Option<(Icon, String)> {
+    if let Some(tool) = state.workspace.annotation_tool {
+        return Some((Icon::Ruler, tool.name(language).to_string()));
+    }
+    if let Some(brush) = state.workspace.mask
+        && let Some(set) = state.scene.objects.get(brush.set)
+    {
+        return Some((
+            Icon::Pencil,
+            format!(
+                "{} · {}",
+                grana_i18n::annotation::paint_mask(language),
+                set.name()
+            ),
+        ));
+    }
+    if let Some(brush) = state.workspace.pixel {
+        let name = state
+            .scene
+            .dataset
+            .channels()
+            .get(brush.channel)
+            .map_or("", |info| info.name());
+        return Some((
+            Icon::Pencil,
+            format!("{} · {name}", grana_i18n::pixel::annotations(language)),
+        ));
+    }
+    if let Some(editor) = state.workspace.filament
+        && let Some(set) = state.scene.objects.get(editor.set)
+    {
+        let label = if set.detected() == 0 {
+            grana_i18n::object::draw_filaments(language)
+        } else {
+            grana_i18n::object::edit_filaments(language)
+        };
+        return Some((Icon::Pencil, format!("{label} · {}", set.name())));
+    }
+    if let Some(editor) = state.workspace.spine
+        && let Some(set) = state.scene.objects.get(editor.set)
+    {
+        return Some((
+            Icon::Sparkles,
+            format!(
+                "{} · {}",
+                grana_i18n::object::add_spine(language),
+                set.name()
+            ),
+        ));
+    }
+    if let Some(editor) = state.workspace.spot
+        && let Some(set) = state.scene.objects.get(editor.set)
+    {
+        return Some((
+            Icon::Target,
+            format!(
+                "{} · {}",
+                grana_i18n::object::edit_spots(language),
+                set.name()
+            ),
+        ));
+    }
+    None
 }
 
 fn chip<'a>(
@@ -1795,8 +1310,10 @@ pub(super) fn toast<'a>(
         (None, None) => return Vec::new(),
     };
     let palette = ctx.theme().palette;
-    let stage = layout.safe.shrink(STAGE_INSET);
-    let ceiling = stage.max.y;
+    let stage = layout.scene.shrink(STAGE_INSET);
+    let ceiling = layout
+        .transport
+        .map_or(stage.max.y, |rect| rect.min.y - 8.0);
     let width = (stage.width() - 32.0).min(420.0);
     let style = TextStyle::new(ctx.theme().font(Level::Body), palette.on_surface()).wrapping();
     let layout_text = ctx.layout_text(&text, style, width - 56.0);
