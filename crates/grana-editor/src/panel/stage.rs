@@ -283,12 +283,14 @@ fn pixel_bar<'a>(
         .channels()
         .get(brush.channel)
         .map_or("", |info| info.name());
-    let names = crate::state::PixelBrushClass::ALL.map(|class| class.name(language));
+    let mut class_names = classifier.classes().to_vec();
+    class_names.push(grana_i18n::pixel::erase(language).to_string());
+    let names = class_names.iter().map(String::as_str).collect::<Vec<_>>();
     let tools = crate::view::segmented_fill(
         ctx,
         "pixel.class",
         &names,
-        brush.class.index(),
+        brush.class.index(classifier.classes().len()),
         Message::SetPixelClass,
     );
     let title = crate::view::card_title(
@@ -314,8 +316,8 @@ fn pixel_bar<'a>(
         Some(model) => grana_i18n::pixel::fit(
             language,
             classifier.feature_count(),
-            model.positives(),
-            model.negatives(),
+            model.weights().len(),
+            model.samples(),
             model.accuracy() * 100.0,
         ),
         None => grana_i18n::pixel::untrained(language).to_string(),

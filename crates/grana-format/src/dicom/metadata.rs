@@ -1,0 +1,418 @@
+use grana_volume::{Calibration, Spacing, VoxelFormat, name_of, tint_of};
+
+use crate::dicom::parse::{Element, Fragment, Value, collect, find, float, floats, number, text};
+
+use crate::dicom::source::Source;
+use crate::error::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Compression {
+    None,
+    Rle,
+    JpegBaseline,
+    JpegExtended,
+    JpegLossless,
+    JpegLs,
+    Jpeg2000,
+}
+
+impl Compression {
+    pub(crate) fn encapsulated(self) -> bool {
+        self != Self::None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Photometric {
+    Monochrome1,
+    Monochrome2,
+    Rgb,
+    Ybr,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Layout {
+    Native {
+        offset: u64,
+        length: u32,
+    },
+    Encapsulated {
+        offsets: Vec<u32>,
+        fragments: Vec<Fragment>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Header {
+    pub(crate) rows: u32,
+    pub(crate) columns: u32,
+    pub(crate) samples: u32,
+    pub(crate) channels: usize,
+    pub(crate) channel_names: Vec<String>,
+    pub(crate) frames: u32,
+    pub(crate) times: u32,
+    pub(crate) depths: u32,
+    pub(crate) bits_allocated: u16,
+    pub(crate) bits_stored: u16,
+    pub(crate) high_bit: u16,
+    pub(crate) signed: bool,
+    pub(crate) format: VoxelFormat,
+    pub(crate) bytes_per_sample: usize,
+    pub(crate) compression: Compression,
+    pub(crate) photometric: Photometric,
+    pub(crate) planar: bool,
+    pub(crate) invert: bool,
+    pub(crate) big_endian: bool,
+    pub(crate) layout: Layout,
+    pub(crate) spacing: Spacing,
+    pub(crate) calibration: Calibration,
+    pub(crate) frame_interval: f32,
+    pub(crate) series_name: Option<String>,
+    pub(crate) series_uid: Option<String>,
+    pub(crate) instance_number: Option<i64>,
+    pub(crate) position: Option<[f64; 3]>,
+    pub(crate) slice_spacing: Option<f32>,
+}
+
+pub(crate) fn parse(
+    source: &Source,
+    elements: &[Element],
+    big_endian: bool,
+    transfer_syntax: &str,
+) -> Result<Header, Error> {
+    let compression = compression_of(transfer_syntax).ok_or_else(|| {
+        source.fault(&format!(
+            "the DICOM transfer syntax {transfer_syntax} is not supported"
+        ))
+    })?;
+    let rows = required(source, elements, 0x0028, 0x0010, big_endian, "rows")?;
+    let columns = required(source, elements, 0x0028, 0x0011, big_endian, "columns")?;
+    if rows == 0 || columns == 0 {
+        return Err(source.fault("the DICOM image has an empty extent"));
+    }
+    let samples = number(
+        find(elements, 0x0028, 0x0002)
+            .ok_or_else(|| source.fault("the DICOM image omits SamplesPerPixel"))?,
+        big_endian,
+    )
+    .ok_or_else(|| source.fault("the DICOM SamplesPerPixel is malformed"))?
+    .max(1);
+    let photometric_text = find(elements, 0x0028, 0x0004)
+        .and_then(text)
+        .unwrap_or_else(|| {
+            if samples == 1 {
+                "MONOCHROME2".to_string()
+            } else {
+                "RGB".to_string()
+            }
+        });
+    let photometric = match photometric_text.to_ascii_uppercase().as_str() {
+        "MONOCHROME1" => Photometric::Monochrome1,
+        "MONOCHROME2" => Photometric::Monochrome2,
+        "RGB" => Photometric::Rgb,
+        "YBR_FULL" | "YBR_FULL_422" | "YBR_PARTIAL_422" | "YBR_PARTIAL_420" | "YBR_ICT"
+        | "YBR_RCT" => Photometric::Ybr,
+        other => {
+            return Err(source.fault(&format!(
+                "the DICOM photometric interpretation {other} is not supported"
+            )));
+        }
+    };
+    if samples != 1 && samples != 3 {
+        return Err(source.fault(&format!(
+            "the DICOM image stores {samples} samples per pixel; grana reads one or three"
+        )));
+    }
+    if photometric != Photometric::Monochrome1
+        && photometric != Photometric::Monochrome2
+        && samples != 3
+    {
+        return Err(
+            source.fault("a colour DICOM photometric interpretation needs three samples per pixel")
+        );
+    }
+    if matches!(
+        photometric,
+        Photometric::Monochrome1 | Photometric::Monochrome2
+    ) && samples != 1
+    {
+        return Err(source.fault("a monochrome DICOM image stores one sample per pixel"));
+    }
+    let planar =
+        match find(elements, 0x0028, 0x0006).and_then(|element| number(element, big_endian)) {
+            Some(0) | None => false,
+            Some(1) => samples > 1,
+            Some(other) => {
+                return Err(source.fault(&format!(
+                    "the DICOM planar configuration {other} is invalid"
+                )));
+            }
+        };
+    let frames = match find(elements, 0x0028, 0x0008) {
+        Some(element) => number(element, big_endian)
+            .filter(|count| *count > 0)
+            .ok_or_else(|| source.fault("the DICOM frame count is malformed"))?,
+        None => 1,
+    };
+    let bits_allocated = number(
+        find(elements, 0x0028, 0x0100)
+            .ok_or_else(|| source.fault("the DICOM image omits BitsAllocated"))?,
+        big_endian,
+    )
+    .and_then(|value| u16::try_from(value).ok())
+    .ok_or_else(|| source.fault("the DICOM BitsAllocated is malformed"))?;
+    let bytes_per_sample = match bits_allocated {
+        8 | 16 | 32 => (bits_allocated / 8) as usize,
+        other => {
+            return Err(source.fault(&format!(
+                "the DICOM image stores {other} bits per sample; grana reads 8, 16 and 32"
+            )));
+        }
+    };
+    let bits_stored = match find(elements, 0x0028, 0x0101) {
+        Some(element) => number(element, big_endian)
+            .and_then(|value| u16::try_from(value).ok())
+            .ok_or_else(|| source.fault("the DICOM BitsStored is malformed"))?,
+        None => bits_allocated,
+    };
+    let high_bit = match find(elements, 0x0028, 0x0102) {
+        Some(element) => number(element, big_endian)
+            .and_then(|value| u16::try_from(value).ok())
+            .ok_or_else(|| source.fault("the DICOM HighBit is malformed"))?,
+        None => bits_stored.saturating_sub(1),
+    };
+    if bits_stored == 0
+        || bits_stored > bits_allocated
+        || high_bit >= bits_allocated
+        || high_bit + 1 < bits_stored
+    {
+        return Err(source.fault("the DICOM bit layout is inconsistent"));
+    }
+    let signed = find(elements, 0x0028, 0x0103)
+        .and_then(|element| number(element, big_endian))
+        .unwrap_or(0)
+        == 1;
+    let format = match (bits_allocated, signed) {
+        (8, false) => VoxelFormat::U8,
+        (8, true) => VoxelFormat::I8,
+        (16, false) => VoxelFormat::U16,
+        (16, true) => VoxelFormat::I16,
+        (32, false) => VoxelFormat::U32,
+        (32, true) => VoxelFormat::I32,
+        _ => {
+            return Err(source.fault("the DICOM sample format is outside the supported range"));
+        }
+    };
+    let pixel = elements
+        .iter()
+        .find(|entry| entry.tag() == (0x7FE0, 0x0010))
+        .ok_or_else(|| source.fault("the DICOM file holds no PixelData element"))?;
+    let layout = match &pixel.value {
+        Value::Pixel { offset, length } => Layout::Native {
+            offset: *offset,
+            length: *length,
+        },
+        Value::Encapsulated { offsets, fragments } => Layout::Encapsulated {
+            offsets: offsets.clone(),
+            fragments: fragments.clone(),
+        },
+        _ => return Err(source.fault("the DICOM PixelData is malformed")),
+    };
+    if compression.encapsulated() && !matches!(layout, Layout::Encapsulated { .. }) {
+        return Err(
+            source.fault("a compressed DICOM transfer syntax needs encapsulated pixel data")
+        );
+    }
+    if !compression.encapsulated() && matches!(layout, Layout::Encapsulated { .. }) {
+        return Err(
+            source.fault("an uncompressed DICOM transfer syntax holds encapsulated pixel data")
+        );
+    }
+    if let Layout::Native { length, .. } = &layout {
+        let frame_bytes = u64::from(rows)
+            .checked_mul(u64::from(columns))
+            .and_then(|pixels| pixels.checked_mul(u64::from(samples)))
+            .and_then(|samples| samples.checked_mul(bytes_per_sample as u64))
+            .ok_or_else(|| source.fault("the DICOM frame size overflows"))?;
+        let needed = frame_bytes
+            .checked_mul(u64::from(frames))
+            .ok_or_else(|| source.fault("the DICOM pixel data size overflows"))?;
+        if u64::from(*length) < needed {
+            return Err(source.fault(&format!(
+                "the DICOM PixelData holds {length} bytes and its geometry needs {needed}"
+            )));
+        }
+    }
+    let frame_time = find(elements, 0x0018, 0x1063).and_then(float);
+    let frame_vector = find(elements, 0x0018, 0x1065)
+        .map(floats)
+        .unwrap_or_default();
+    let temporal = find(elements, 0x0020, 0x0105)
+        .and_then(|element| number(element, big_endian))
+        .filter(|value| *value > 1 && frames % *value == 0);
+    let positions = {
+        let mut collected = Vec::new();
+        collect(elements, 0x0020, 0x0032, &mut collected);
+        collected
+            .into_iter()
+            .filter_map(|element| {
+                let values = floats(element);
+                (values.len() >= 3).then(|| [values[0], values[1], values[2]])
+            })
+            .collect::<Vec<_>>()
+    };
+    let (times, depths) = match temporal {
+        Some(times) => (times, frames / times),
+        None if (frame_time.is_some() || !frame_vector.is_empty()) && positions.len() <= 1 => {
+            (frames, 1)
+        }
+        None => (1, frames),
+    };
+    let pixel_spacing = find(elements, 0x0028, 0x0030)
+        .map(floats)
+        .unwrap_or_default();
+    let mut z_mm = find(elements, 0x0018, 0x0088)
+        .and_then(float)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .or_else(|| {
+            find(elements, 0x0018, 0x0050)
+                .and_then(float)
+                .filter(|value| value.is_finite() && *value > 0.0)
+        });
+    if z_mm.is_none() && depths > 1 && positions.len() >= 2 {
+        let delta = [
+            positions[1][0] - positions[0][0],
+            positions[1][1] - positions[0][1],
+            positions[1][2] - positions[0][2],
+        ];
+        let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+        if distance.is_finite() && distance > 0.001 {
+            z_mm = Some(distance);
+        }
+    }
+    let slice_spacing = z_mm
+        .map(|value| (value * 1000.0) as f32)
+        .filter(|value| value.is_finite() && *value > 0.0);
+    let (spacing, calibration) = spacing_of(&pixel_spacing, z_mm, depths);
+    let frame_interval = if times > 1 {
+        let milliseconds = if frame_vector.len() >= frames as usize && !frame_vector.is_empty() {
+            frame_vector.iter().sum::<f64>() / frame_vector.len() as f64
+        } else {
+            frame_time.unwrap_or(1000.0)
+        };
+        let interval = milliseconds * f64::from(depths.max(1)) / 1000.0;
+        if interval.is_finite() && interval > 0.0 {
+            interval as f32
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
+    let channels = samples as usize;
+    let channel_names = (0..channels)
+        .map(|index| match photometric {
+            Photometric::Rgb | Photometric::Ybr => {
+                let suffix = ["Red", "Green", "Blue"][index.min(2)];
+                format!("{} {suffix}", name_of(0))
+            }
+            _ => name_of(index as u32),
+        })
+        .collect::<Vec<_>>();
+    let series_name = find(elements, 0x0008, 0x103e).and_then(text);
+    let series_uid = find(elements, 0x0020, 0x000e).and_then(text);
+    let instance_number = find(elements, 0x0020, 0x0013)
+        .and_then(text)
+        .and_then(|value| value.parse::<i64>().ok());
+    let position = find(elements, 0x0020, 0x0032)
+        .map(floats)
+        .unwrap_or_default();
+    let position = (position.len() >= 3).then(|| [position[0], position[1], position[2]]);
+    Ok(Header {
+        rows,
+        columns,
+        samples,
+        channels,
+        channel_names,
+        frames,
+        times,
+        depths,
+        bits_allocated,
+        bits_stored,
+        high_bit,
+        signed,
+        format,
+        bytes_per_sample,
+        compression,
+        photometric,
+        planar,
+        invert: photometric == Photometric::Monochrome1,
+        big_endian,
+        layout,
+        spacing,
+        calibration,
+        frame_interval,
+        series_name,
+        series_uid,
+        instance_number,
+        position,
+        slice_spacing,
+    })
+}
+
+fn required(
+    source: &Source,
+    elements: &[Element],
+    group: u16,
+    element: u16,
+    big_endian: bool,
+    name: &str,
+) -> Result<u32, Error> {
+    let found = find(elements, group, element)
+        .ok_or_else(|| source.fault(&format!("the DICOM image omits its {name}")))?;
+    number(found, big_endian).ok_or_else(|| source.fault(&format!("the DICOM {name} is malformed")))
+}
+
+fn compression_of(uid: &str) -> Option<Compression> {
+    Some(match uid {
+        "1.2.840.10008.1.2"
+        | "1.2.840.10008.1.2.1"
+        | "1.2.840.10008.1.2.2"
+        | "1.2.840.10008.1.2.1.99" => Compression::None,
+        "1.2.840.10008.1.2.5" => Compression::Rle,
+        "1.2.840.10008.1.2.4.50" => Compression::JpegBaseline,
+        "1.2.840.10008.1.2.4.51" => Compression::JpegExtended,
+        "1.2.840.10008.1.2.4.57" | "1.2.840.10008.1.2.4.70" => Compression::JpegLossless,
+        "1.2.840.10008.1.2.4.80" | "1.2.840.10008.1.2.4.81" => Compression::JpegLs,
+        "1.2.840.10008.1.2.4.90" | "1.2.840.10008.1.2.4.91" => Compression::Jpeg2000,
+        _ => return None,
+    })
+}
+
+fn spacing_of(pixel: &[f64], z_mm: Option<f64>, depths: u32) -> (Spacing, Calibration) {
+    let positive = |value: Option<f64>| value.filter(|value| value.is_finite() && *value > 0.0);
+    let row = positive(pixel.first().copied());
+    let column = positive(pixel.get(1).copied());
+    let (Some(row), Some(column)) = (row, column) else {
+        return (Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated);
+    };
+    let x = (column * 1000.0) as f32;
+    let y = (row * 1000.0) as f32;
+    if !(x.is_finite() && x > 0.0 && y.is_finite() && y > 0.0) {
+        return (Spacing::new(1.0, 1.0, 1.0), Calibration::Uncalibrated);
+    }
+    match z_mm
+        .map(|value| (value * 1000.0) as f32)
+        .filter(|value| value.is_finite() && *value > 0.0)
+    {
+        Some(z) => (Spacing::new(x, y, z), Calibration::Recorded),
+        None if depths > 1 => (Spacing::new(x, y, x), Calibration::Assumed),
+        None => (Spacing::new(x, y, x), Calibration::Recorded),
+    }
+}
+
+impl Header {
+    pub(crate) fn tint(&self, channel: usize) -> [f32; 3] {
+        tint_of(channel as u32)
+    }
+}

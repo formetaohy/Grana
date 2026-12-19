@@ -2863,6 +2863,52 @@ impl Scene {
         Ok(())
     }
 
+    pub fn train_labelled_classifier(
+        &mut self,
+        id: ObjectSetId,
+        features: &[Measurement],
+    ) -> Result<(), grana_i18n::Fault> {
+        if features.is_empty() {
+            return Err(grana_i18n::Fault::ClassifierFeatures);
+        }
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let colorable = set.colorable_measurements();
+        if !features.iter().all(|feature| colorable.contains(feature)) {
+            return Err(grana_i18n::Fault::ClassifierFeatureSet);
+        }
+        let column = set
+            .manual_label_column()
+            .cloned()
+            .ok_or(grana_i18n::Fault::ClassifierLabels)?;
+        let categories = column
+            .categories()
+            .expect("a manual label column is categorical")
+            .to_vec();
+        if categories.len() < 2 {
+            return Err(grana_i18n::Fault::ClassifierLabels);
+        }
+        let table = self.table(id, Group::Object, Aggregate::MEAN)?;
+        let labels = (0..table.rows())
+            .map(|row| {
+                table
+                    .observation(row)
+                    .object()
+                    .and_then(|object| column.code(object))
+            })
+            .collect::<Vec<_>>();
+        let keys = grana_measure::channel_keys(
+            &self
+                .dataset
+                .channels()
+                .iter()
+                .map(|channel| channel.name().to_string())
+                .collect::<Vec<_>>(),
+        );
+        let classifier = Classifier::train_labelled(&table, &keys, features, &labels, &categories)?;
+        self.objects.set_classifier(id, Some(classifier));
+        Ok(())
+    }
+
     pub fn clear_classifier(&mut self, id: ObjectSetId) -> bool {
         self.objects.set_classifier(id, None)
     }
@@ -2909,7 +2955,8 @@ impl Scene {
             "localizations",
             "first_frame",
             "last_frame",
-            "classifier_score",
+            grana_measure::CLASS_KEY,
+            grana_measure::PROBABILITY_KEY,
             "neighbour_um",
         ] {
             reserved.push(fixed.to_string());

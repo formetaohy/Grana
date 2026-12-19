@@ -2,6 +2,7 @@ const REGULARIZATION: f64 = 0.05;
 const ITERATIONS: usize = 32;
 const FOLDS: usize = 5;
 const SCALE_FLOOR: f64 = 1.0e-6;
+const MULTINOMIAL_ITERATIONS: usize = 40;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogisticRegression {
@@ -9,6 +10,15 @@ pub struct LogisticRegression {
     pub scale: Vec<f64>,
     pub weights: Vec<f64>,
     pub bias: f64,
+    pub accuracy: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoftmaxRegression {
+    pub mean: Vec<f64>,
+    pub scale: Vec<f64>,
+    pub weights: Vec<Vec<f64>>,
+    pub bias: Vec<f64>,
     pub accuracy: f32,
 }
 
@@ -26,12 +36,67 @@ pub fn train_logistic(samples: &[Vec<f64>], labels: &[bool]) -> Option<LogisticR
     })
 }
 
+pub fn train_softmax(
+    samples: &[Vec<f64>],
+    labels: &[usize],
+    classes: usize,
+) -> Option<SoftmaxRegression> {
+    if classes < 2 || samples.is_empty() || samples.len() != labels.len() {
+        return None;
+    }
+    let width = samples[0].len();
+    if width == 0
+        || samples.iter().any(|sample| sample.len() != width)
+        || labels.iter().any(|label| *label >= classes)
+    {
+        return None;
+    }
+    let mut counts = vec![0usize; classes];
+    for label in labels {
+        counts[*label] += 1;
+    }
+    if counts.contains(&0) {
+        return None;
+    }
+    let fit = fit_softmax(samples, labels, classes)?;
+    let accuracy = cross_validated_softmax(samples, labels, classes, &counts);
+    Some(SoftmaxRegression {
+        mean: fit.mean,
+        scale: fit.scale,
+        weights: fit.weights,
+        bias: fit.bias,
+        accuracy,
+    })
+}
+
 pub fn sigmoid(value: f64) -> f64 {
     if value >= 0.0 {
         1.0 / (1.0 + (-value).exp())
     } else {
         let exponential = value.exp();
         exponential / (1.0 + exponential)
+    }
+}
+
+pub fn softmax(logits: &[f64]) -> Vec<f64> {
+    let mut values = logits.to_vec();
+    softmax_into(&mut values);
+    values
+}
+
+pub fn softmax_into(values: &mut [f64]) {
+    let Some(maximum) = values.iter().copied().reduce(f64::max) else {
+        return;
+    };
+    let mut total = 0.0;
+    for value in values.iter_mut() {
+        *value = (*value - maximum).exp();
+        total += *value;
+    }
+    if total > 0.0 && total.is_finite() {
+        for value in values.iter_mut() {
+            *value /= total;
+        }
     }
 }
 
@@ -42,13 +107,15 @@ struct Fit {
     bias: f64,
 }
 
-fn fit(samples: &[Vec<f64>], labels: &[bool]) -> Option<Fit> {
+struct SoftmaxFit {
+    mean: Vec<f64>,
+    scale: Vec<f64>,
+    weights: Vec<Vec<f64>>,
+    bias: Vec<f64>,
+}
+
+fn standardize(samples: &[Vec<f64>]) -> (Vec<f64>, Vec<f64>) {
     let count = samples.len();
-    let positives = labels.iter().filter(|label| **label).count();
-    let negatives = count.checked_sub(positives)?;
-    if positives == 0 || negatives == 0 || count == 0 {
-        return None;
-    }
     let width = samples[0].len();
     let mut mean = vec![0.0f64; width];
     for sample in samples {
@@ -68,17 +135,33 @@ fn fit(samples: &[Vec<f64>], labels: &[bool]) -> Option<Fit> {
     for value in &mut scale {
         *value = (*value / count as f64).sqrt().max(SCALE_FLOOR);
     }
-    let design = samples
+    (mean, scale)
+}
+
+fn design(samples: &[Vec<f64>], mean: &[f64], scale: &[f64]) -> Vec<Vec<f64>> {
+    samples
         .iter()
         .map(|sample| {
-            let mut row = Vec::with_capacity(width + 1);
+            let mut row = Vec::with_capacity(sample.len() + 1);
             row.push(1.0f64);
             for (slot, value) in sample.iter().enumerate() {
                 row.push((value - mean[slot]) / scale[slot]);
             }
             row
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn fit(samples: &[Vec<f64>], labels: &[bool]) -> Option<Fit> {
+    let count = samples.len();
+    let positives = labels.iter().filter(|label| **label).count();
+    let negatives = count.checked_sub(positives)?;
+    if positives == 0 || negatives == 0 || count == 0 {
+        return None;
+    }
+    let width = samples[0].len();
+    let (mean, scale) = standardize(samples);
+    let design = design(samples, &mean, &scale);
     let weights = class_weights(labels, positives, negatives);
     let mut coefficients = vec![0.0f64; width + 1];
     for _ in 0..ITERATIONS {
@@ -101,6 +184,286 @@ fn fit(samples: &[Vec<f64>], labels: &[bool]) -> Option<Fit> {
         weights: coefficients[1..].to_vec(),
         bias: coefficients[0],
     })
+}
+
+fn fit_softmax(samples: &[Vec<f64>], labels: &[usize], classes: usize) -> Option<SoftmaxFit> {
+    let (mean, scale) = standardize(samples);
+    let design = design(samples, &mean, &scale);
+    let (weights, bias) = fit_multinomial(&design, labels, classes)?;
+    Some(SoftmaxFit {
+        mean,
+        scale,
+        weights,
+        bias,
+    })
+}
+
+fn fit_multinomial(
+    design: &[Vec<f64>],
+    labels: &[usize],
+    classes: usize,
+) -> Option<(Vec<Vec<f64>>, Vec<f64>)> {
+    let count = design.len();
+    if count == 0 || labels.len() != count || classes < 2 {
+        return None;
+    }
+    let width = design[0].len();
+    if width == 0 || design.iter().any(|row| row.len() != width) {
+        return None;
+    }
+    let mut counts = vec![0usize; classes];
+    for label in labels {
+        if *label >= classes {
+            return None;
+        }
+        counts[*label] += 1;
+    }
+    if counts.contains(&0) {
+        return None;
+    }
+    let total = count as f64;
+    let class_weights = counts
+        .iter()
+        .map(|held| total / (classes as f64 * *held as f64))
+        .collect::<Vec<_>>();
+    let free = classes - 1;
+    let size = free * width;
+    let mut coefficients = vec![0.0f64; size];
+    let mut probabilities = vec![0.0f64; classes];
+    let mut logits = vec![0.0f64; classes];
+    let mut loss = multinomial_loss(design, labels, classes, &coefficients, &class_weights);
+    for _ in 0..MULTINOMIAL_ITERATIONS {
+        let mut gradient = vec![0.0f64; size];
+        let mut hessian = vec![vec![0.0f64; size]; size];
+        for (row, label) in design.iter().zip(labels) {
+            logits.fill(0.0);
+            for (class, logit) in logits.iter_mut().enumerate().take(free) {
+                let base = class * width;
+                *logit = coefficients[base..base + width]
+                    .iter()
+                    .zip(row)
+                    .map(|(coefficient, value)| coefficient * value)
+                    .sum();
+            }
+            probabilities.copy_from_slice(&logits);
+            softmax_into(&mut probabilities);
+            let weight = class_weights[*label] / total;
+            for (class, probability) in probabilities.iter().enumerate().take(free) {
+                let residual = weight * (probability - f64::from(class == *label));
+                let base = class * width;
+                for (slot, value) in row.iter().enumerate() {
+                    gradient[base + slot] += residual * value;
+                }
+            }
+            for first in 0..free {
+                let first_base = first * width;
+                let first_probability = probabilities[first];
+                for (second, second_probability) in probabilities.iter().enumerate().take(first + 1)
+                {
+                    let second_base = second * width;
+                    let pair = if first == second {
+                        first_probability * (1.0 - first_probability)
+                    } else {
+                        -first_probability * second_probability
+                    };
+                    let curvature = weight * pair;
+                    for (a, left) in row.iter().enumerate() {
+                        for (b, right) in row.iter().enumerate() {
+                            hessian[first_base + a][second_base + b] += curvature * left * right;
+                        }
+                    }
+                }
+            }
+        }
+        for class in 0..free {
+            let base = class * width;
+            for slot in 1..width {
+                gradient[base + slot] += REGULARIZATION * coefficients[base + slot];
+                hessian[base + slot][base + slot] += REGULARIZATION;
+            }
+        }
+        for row_block in 0..free {
+            for column_block in (row_block + 1)..free {
+                let row_base = row_block * width;
+                let column_base = column_block * width;
+                for a in 0..width {
+                    for b in 0..width {
+                        let value = hessian[column_base + b][row_base + a];
+                        hessian[row_base + a][column_base + b] = value;
+                    }
+                }
+            }
+        }
+        let Some(step) = solve(&hessian, &gradient) else {
+            break;
+        };
+        let mut scale = 1.0;
+        let mut accepted = false;
+        for _ in 0..8 {
+            let next = coefficients
+                .iter()
+                .zip(&step)
+                .map(|(coefficient, delta)| coefficient - scale * delta)
+                .collect::<Vec<_>>();
+            let next_loss = multinomial_loss(design, labels, classes, &next, &class_weights);
+            if next_loss <= loss {
+                coefficients = next;
+                loss = next_loss;
+                accepted = true;
+                break;
+            }
+            scale *= 0.5;
+        }
+        if !accepted {
+            break;
+        }
+        if step.iter().all(|delta| scale * delta.abs() < 1.0e-8) {
+            break;
+        }
+    }
+    let mut weights = vec![vec![0.0f64; width - 1]; classes];
+    let mut bias = vec![0.0f64; classes];
+    for class in 0..free {
+        let base = class * width;
+        bias[class] = coefficients[base];
+        weights[class].copy_from_slice(&coefficients[base + 1..base + width]);
+    }
+    Some((weights, bias))
+}
+
+fn multinomial_loss(
+    design: &[Vec<f64>],
+    labels: &[usize],
+    classes: usize,
+    coefficients: &[f64],
+    class_weights: &[f64],
+) -> f64 {
+    let width = design[0].len();
+    let free = classes - 1;
+    let mut logits = vec![0.0f64; classes];
+    let mut probabilities = vec![0.0f64; classes];
+    let total = design.len() as f64;
+    let mut loss = 0.0;
+    for (row, label) in design.iter().zip(labels) {
+        logits.fill(0.0);
+        for (class, logit) in logits.iter_mut().enumerate().take(free) {
+            let base = class * width;
+            *logit = coefficients[base..base + width]
+                .iter()
+                .zip(row)
+                .map(|(coefficient, value)| coefficient * value)
+                .sum();
+        }
+        probabilities.copy_from_slice(&logits);
+        softmax_into(&mut probabilities);
+        loss -= class_weights[*label] * probabilities[*label].max(1.0e-300).ln();
+    }
+    loss /= total;
+    let mut penalty = 0.0;
+    for class in 0..free {
+        let base = class * width;
+        for coefficient in &coefficients[base + 1..base + width] {
+            penalty += coefficient * coefficient;
+        }
+    }
+    loss + 0.5 * REGULARIZATION * penalty
+}
+
+fn cross_validated_softmax(
+    samples: &[Vec<f64>],
+    labels: &[usize],
+    classes: usize,
+    counts: &[usize],
+) -> f32 {
+    let folds = FOLDS.min(counts.iter().copied().min().unwrap_or(1)).max(1);
+    if folds < 2 {
+        let Some(fit) = fit_softmax(samples, labels, classes) else {
+            return 0.0;
+        };
+        let total = samples.len() as f32;
+        let correct = samples
+            .iter()
+            .zip(labels)
+            .filter(|(sample, label)| {
+                let prediction =
+                    predict_softmax(sample, &fit.mean, &fit.scale, &fit.weights, &fit.bias);
+                prediction == **label
+            })
+            .count() as f32;
+        return correct / total;
+    }
+    let mut held = vec![0usize; samples.len()];
+    let mut assigned = vec![0usize; classes];
+    for (row, label) in labels.iter().enumerate() {
+        held[row] = assigned[*label] % folds;
+        assigned[*label] += 1;
+    }
+    let mut recall = vec![0.0f32; classes];
+    let mut evaluated = 0usize;
+    for fold in 0..folds {
+        let mut training = Vec::new();
+        let mut training_labels = Vec::new();
+        for row in 0..samples.len() {
+            if held[row] != fold {
+                training.push(samples[row].clone());
+                training_labels.push(labels[row]);
+            }
+        }
+        let Some(fit) = fit_softmax(&training, &training_labels, classes) else {
+            continue;
+        };
+        let mut correct = vec![0usize; classes];
+        let mut totals = vec![0usize; classes];
+        for row in 0..samples.len() {
+            if held[row] != fold {
+                continue;
+            }
+            totals[labels[row]] += 1;
+            let prediction = predict_softmax(
+                &samples[row],
+                &fit.mean,
+                &fit.scale,
+                &fit.weights,
+                &fit.bias,
+            );
+            if prediction == labels[row] {
+                correct[labels[row]] += 1;
+            }
+        }
+        for class in 0..classes {
+            if totals[class] > 0 {
+                recall[class] += correct[class] as f32 / totals[class] as f32;
+            }
+        }
+        evaluated += 1;
+    }
+    if evaluated == 0 {
+        return 0.0;
+    }
+    let evaluated = evaluated as f32;
+    recall.iter().map(|value| value / evaluated).sum::<f32>() / classes as f32
+}
+
+fn predict_softmax(
+    sample: &[f64],
+    mean: &[f64],
+    scale: &[f64],
+    weights: &[Vec<f64>],
+    bias: &[f64],
+) -> usize {
+    let mut best = 0usize;
+    let mut best_logit = f64::NEG_INFINITY;
+    for (class, weights) in weights.iter().enumerate() {
+        let mut logit = bias[class];
+        for (slot, value) in sample.iter().enumerate() {
+            logit += weights[slot] * (value - mean[slot]) / scale[slot];
+        }
+        if logit > best_logit {
+            best_logit = logit;
+            best = class;
+        }
+    }
+    best
 }
 
 fn cross_validated(

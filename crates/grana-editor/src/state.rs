@@ -157,35 +157,22 @@ pub struct MaskBrush {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelBrushClass {
-    Foreground,
-    Background,
+    Class(u32),
     Erase,
 }
 
 impl PixelBrushClass {
-    pub const ALL: [Self; 3] = [Self::Foreground, Self::Background, Self::Erase];
-
-    pub fn name(self, language: grana_i18n::Language) -> &'static str {
-        match self {
-            Self::Foreground => grana_i18n::pixel::foreground(language),
-            Self::Background => grana_i18n::pixel::background(language),
-            Self::Erase => grana_i18n::pixel::erase(language),
-        }
-    }
-
-    pub fn index(self) -> usize {
-        match self {
-            Self::Foreground => 0,
-            Self::Background => 1,
-            Self::Erase => 2,
-        }
-    }
-
     pub fn stroke(self) -> grana_scene::PixelStrokeClass {
         match self {
-            Self::Foreground => grana_scene::PixelStrokeClass::Foreground,
-            Self::Background => grana_scene::PixelStrokeClass::Background,
+            Self::Class(class) => grana_scene::PixelStrokeClass::Class(class),
             Self::Erase => grana_scene::PixelStrokeClass::Erase,
+        }
+    }
+
+    pub fn index(self, classes: usize) -> usize {
+        match self {
+            Self::Class(class) => class as usize,
+            Self::Erase => classes,
         }
     }
 }
@@ -717,6 +704,7 @@ pub struct Workspace {
     pub boolean: HashMap<ObjectSetId, ObjectSetId>,
     pub classifier: HashMap<ObjectSetId, Vec<Measurement>>,
     pub label_name: HashMap<ObjectSetId, String>,
+    pub pixel_class_name: HashMap<usize, String>,
     pub relation: Option<(ObjectSetId, ObjectSetId, i32)>,
     pub relation_metric: RelationMetric,
     pub relation_filter: f32,
@@ -787,6 +775,7 @@ impl Default for Workspace {
             boolean: HashMap::new(),
             classifier: HashMap::new(),
             label_name: HashMap::new(),
+            pixel_class_name: HashMap::new(),
             relation: None,
             relation_metric: RelationMetric::Contact,
             relation_filter: 0.0,
@@ -915,6 +904,7 @@ impl Workspace {
         self.expanded.clear();
         self.classifier.clear();
         self.label_name.clear();
+        self.pixel_class_name.clear();
         self.boolean.clear();
         self.relation = None;
         self.relation_body = RelationBody::default();

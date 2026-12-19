@@ -873,6 +873,7 @@ fn dataset_of(format: Option<Format>, name: &str, pyramid: &Pyramid) -> Dataset 
         Some(Format::Tiff) => Dataset::tiff(name, pyramid),
         Some(Format::Bdv) => Dataset::bdv(name, pyramid),
         Some(Format::Czi) => Dataset::czi(name, pyramid),
+        Some(Format::Dicom) => Dataset::dicom(name, pyramid),
         Some(Format::Nd2) => Dataset::nd2(name, pyramid),
         Some(Format::Lif) => Dataset::lif(name, pyramid),
         Some(Format::Mrc) => Dataset::mrc(name, pyramid),

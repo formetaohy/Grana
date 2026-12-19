@@ -19,6 +19,7 @@ pub enum Notice {
     ImarisSampled(ImarisSample),
     ClassifierTrained {
         measurements: usize,
+        classes: usize,
         accuracy: f32,
     },
     PixelClassifierAdded {
@@ -27,8 +28,8 @@ pub enum Notice {
     PixelClassifierNeedsChannel,
     PixelClassifierTrained {
         features: usize,
-        foreground: usize,
-        background: usize,
+        classes: usize,
+        samples: usize,
         accuracy: f32,
     },
     PixelClassifierExported(String),
@@ -459,14 +460,15 @@ impl Notice {
             },
             Self::ClassifierTrained {
                 measurements,
+                classes,
                 accuracy,
             } => match english {
                 true => format!(
-                    "trained a classifier on {measurements} measurements · {:.0}% held-out balanced accuracy",
+                    "trained a {classes}-class classifier on {measurements} measurements · {:.0}% held-out balanced accuracy",
                     f64::from(*accuracy) * 100.0
                 ),
                 false => format!(
-                    "已用 {measurements} 个测量项训练分类器 · 留出平衡准确率 {:.0}%",
+                    "已用 {measurements} 个测量项训练 {classes} 类分类器 · 留出平衡准确率 {:.0}%",
                     f64::from(*accuracy) * 100.0
                 ),
             },
@@ -480,16 +482,16 @@ impl Notice {
             },
             Self::PixelClassifierTrained {
                 features,
-                foreground,
-                background,
+                classes,
+                samples,
                 accuracy,
             } => match english {
                 true => format!(
-                    "trained a pixel classifier on {features} features from {foreground} foreground and {background} background voxels · {:.0}% held-out balanced accuracy",
+                    "trained a {classes}-class pixel classifier on {features} features from {samples} voxels · {:.0}% held-out balanced accuracy",
                     f64::from(*accuracy) * 100.0
                 ),
                 false => format!(
-                    "已用 {features} 个特征和 {foreground} 个前景、{background} 个背景体素训练像素分类器 · 留出平衡准确率 {:.0}%",
+                    "已用 {features} 个特征和 {samples} 个体素训练 {classes} 类像素分类器 · 留出平衡准确率 {:.0}%",
                     f64::from(*accuracy) * 100.0
                 ),
             },

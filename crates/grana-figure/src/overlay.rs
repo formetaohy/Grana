@@ -611,7 +611,8 @@ fn metric_label(
             );
             format!("{target} · {}", term(language, &field.label(channels)))
         }
-        ObjectColor::Score => term(language, grana_measure::SCORE_LABEL),
+        ObjectColor::ClassifierClass => term(language, grana_measure::CLASS_LABEL),
+        ObjectColor::ClassifierProbability => term(language, grana_measure::PROBABILITY_LABEL),
         ObjectColor::Coloc { pair, metric } => {
             let name = |channel: usize| {
                 channels

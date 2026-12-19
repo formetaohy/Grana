@@ -4117,6 +4117,7 @@ dependencies = [
  "oxideav-mjpeg",
  "parquet",
  "png 0.18.1",
+ "pure_jpegls",
  "quick-xml 0.41.0",
  "rayon",
  "serde_json",

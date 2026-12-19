@@ -1,5 +1,6 @@
 pub mod bdv;
 pub mod czi;
+pub mod dicom;
 mod error;
 mod file;
 pub mod ims;

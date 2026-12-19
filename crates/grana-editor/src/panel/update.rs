@@ -33,7 +33,7 @@ pub fn apply(
                     let radius = (3.0 * scene.dataset.voxel_size().min_element()).max(0.1);
                     workspace.pixel = Some(crate::state::PixelBrush {
                         channel: scene.channels.len(),
-                        class: crate::state::PixelBrushClass::Foreground,
+                        class: crate::state::PixelBrushClass::Class(0),
                         radius,
                     });
                     workspace.mask = None;
@@ -609,7 +609,7 @@ pub fn apply(
                 });
                 workspace.pixel = Some(crate::state::PixelBrush {
                     channel,
-                    class: crate::state::PixelBrushClass::Foreground,
+                    class: crate::state::PixelBrushClass::Class(0),
                     radius,
                 });
                 workspace.mask = None;
@@ -624,15 +624,40 @@ pub fn apply(
             }
             Message::DisarmPixel => workspace.pixel = None,
             Message::SetPixelClass(index) => {
-                if let Some(brush) = workspace.pixel.as_mut()
-                    && let Some(class) = crate::state::PixelBrushClass::ALL.get(index).copied()
-                {
-                    brush.class = class;
+                if let Some(brush) = workspace.pixel.as_mut() {
+                    let classes = view
+                        .scene
+                        .and_then(|scene| {
+                            scene
+                                .derived()
+                                .get(brush.channel.checked_sub(scene.base_channels())?)
+                        })
+                        .and_then(|entry| entry.spec().operation().pixel_classifier())
+                        .map_or(0, |classifier| classifier.classes().len());
+                    brush.class = if index < classes {
+                        crate::state::PixelBrushClass::Class(index as u32)
+                    } else {
+                        crate::state::PixelBrushClass::Erase
+                    };
                 }
             }
             Message::SetPixelRadius(value) => {
                 if let Some(brush) = workspace.pixel.as_mut() {
                     brush.radius = value.clamp(0.05, 50.0);
+                }
+            }
+            Message::SetPixelClassName { channel, text } => {
+                workspace.pixel_class_name.insert(channel, text);
+            }
+            Message::AddPixelClass { channel } => {
+                let name = workspace
+                    .pixel_class_name
+                    .get(&channel)
+                    .map(|text| text.trim().to_string())
+                    .unwrap_or_default();
+                if !name.is_empty() {
+                    commands.push(Command::AddPixelClass { channel, name });
+                    workspace.pixel_class_name.remove(&channel);
                 }
             }
             Message::SetAnnotationTool(tool) => {

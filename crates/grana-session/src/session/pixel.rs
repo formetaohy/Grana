@@ -50,8 +50,15 @@ impl Session {
                 let base = channels[primary].name().to_string();
                 let tint = channels[primary].tint();
                 let name = scene.unique_channel_name(&format!("{base} classifier"));
-                let spec = PixelClassifierSpec::new(features, None, Vec::new(), None)
-                    .expect("a pixel classifier reads at least one scalar channel");
+                let spec = PixelClassifierSpec::new(
+                    features,
+                    None,
+                    vec!["Foreground".to_string(), "Background".to_string()],
+                    0,
+                    Vec::new(),
+                    None,
+                )
+                .expect("a pixel classifier reads at least one scalar channel");
                 match scene.add_derived(DerivedSpec::pixel_classified(spec, name.clone(), tint)) {
                     Ok(channel) => {
                         scene.select_channel(channel);
@@ -111,6 +118,56 @@ impl Session {
                 self.channel_name(channel),
                 Notice::fault(detail),
             )));
+        }
+    }
+
+    pub(super) fn add_pixel_class(&mut self, channel: usize, name: String) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<bool, Fault> {
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let name = name.trim();
+            if name.is_empty() || spec.classes().iter().any(|held| held == name) {
+                return Err(Fault::PixelClasses);
+            }
+            let mut classes = spec.classes().to_vec();
+            classes.push(name.to_string());
+            let next = spec.with_classes(classes, spec.target())?;
+            scene.set_pixel_classifier(channel, next)
+        })();
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn set_pixel_target(&mut self, channel: usize, target: usize) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<bool, Fault> {
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let next = spec.with_target(target)?;
+            scene.set_pixel_classifier(channel, next)
+        })();
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
         }
     }
 
@@ -367,6 +424,8 @@ impl Session {
         };
         if current.channels() != expected.channels()
             || current.sigma() != expected.sigma()
+            || current.classes() != expected.classes()
+            || current.target() != expected.target()
             || current.strokes() != expected.strokes()
         {
             self.notices
@@ -389,9 +448,9 @@ impl Session {
                 self.relayout_channels();
                 self.notices
                     .say(Message::info(Notice::PixelClassifierTrained {
-                        features: model.weights().len(),
-                        foreground: model.positives(),
-                        background: model.negatives(),
+                        features: model.mean().len(),
+                        classes: model.weights().len(),
+                        samples: model.samples(),
                         accuracy: model.accuracy(),
                     }));
                 true

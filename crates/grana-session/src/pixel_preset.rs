@@ -6,7 +6,7 @@ use grana_scene::{
 };
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +15,9 @@ pub(crate) struct PixelPreset {
     channels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sigma: Option<f32>,
+    classes: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    target: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     strokes: Vec<PresetStroke>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -25,17 +28,10 @@ pub(crate) struct PixelPreset {
 #[serde(deny_unknown_fields)]
 struct PresetStroke {
     frame: u32,
-    class: PresetClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    class: Option<u32>,
     radius: f32,
     points: Vec<[f32; 3]>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum PresetClass {
-    Foreground,
-    Background,
-    Erase,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,10 +39,9 @@ enum PresetClass {
 struct PresetModel {
     mean: Vec<f64>,
     scale: Vec<f64>,
-    weights: Vec<f64>,
-    bias: f64,
-    positives: usize,
-    negatives: usize,
+    weights: Vec<Vec<f64>>,
+    bias: Vec<f64>,
+    counts: Vec<u32>,
     accuracy: f32,
 }
 
@@ -66,11 +61,7 @@ impl PixelPreset {
             .iter()
             .map(|stroke| PresetStroke {
                 frame: stroke.frame(),
-                class: match stroke.class() {
-                    PixelStrokeClass::Foreground => PresetClass::Foreground,
-                    PixelStrokeClass::Background => PresetClass::Background,
-                    PixelStrokeClass::Erase => PresetClass::Erase,
-                },
+                class: stroke.class().class(),
                 radius: stroke.radius(),
                 points: stroke.points().to_vec(),
             })
@@ -79,15 +70,16 @@ impl PixelPreset {
             mean: model.mean().to_vec(),
             scale: model.scale().to_vec(),
             weights: model.weights().to_vec(),
-            bias: model.bias(),
-            positives: model.positives(),
-            negatives: model.negatives(),
+            bias: model.bias().to_vec(),
+            counts: model.counts().iter().map(|count| *count as u32).collect(),
             accuracy: model.accuracy(),
         });
         Ok(Self {
             version: VERSION,
             channels,
             sigma: spec.sigma(),
+            classes: spec.classes().to_vec(),
+            target: spec.target(),
             strokes,
             model,
         })
@@ -96,7 +88,7 @@ impl PixelPreset {
     pub(crate) fn spec(
         &self,
         channel_names: &[String],
-        target: usize,
+        target_channel: usize,
         frames: u32,
     ) -> Result<PixelClassifierSpec, Fault> {
         if self.version != VERSION {
@@ -109,9 +101,12 @@ impl PixelPreset {
             let Some(index) = channel_names.iter().position(|candidate| candidate == name) else {
                 return Err(Fault::PixelChannelMissing { name: name.clone() });
             };
-            if index >= target {
+            if index >= target_channel {
                 return Err(Fault::DerivedReadsForward {
-                    name: channel_names.get(target).cloned().unwrap_or_default(),
+                    name: channel_names
+                        .get(target_channel)
+                        .cloned()
+                        .unwrap_or_default(),
                 });
             }
             channels.push(index);
@@ -124,9 +119,8 @@ impl PixelPreset {
                 });
             }
             let class = match stroke.class {
-                PresetClass::Foreground => PixelStrokeClass::Foreground,
-                PresetClass::Background => PixelStrokeClass::Background,
-                PresetClass::Erase => PixelStrokeClass::Erase,
+                Some(code) => PixelStrokeClass::Class(code),
+                None => PixelStrokeClass::Erase,
             };
             strokes.push(PixelStroke::new(
                 stroke.frame,
@@ -142,19 +136,26 @@ impl PixelPreset {
             .map(|model| {
                 PixelModel::restore(
                     features,
+                    self.classes.len(),
                     PixelModelState {
                         mean: model.mean.clone(),
                         scale: model.scale.clone(),
                         weights: model.weights.clone(),
-                        bias: model.bias,
-                        positives: model.positives,
-                        negatives: model.negatives,
+                        bias: model.bias.clone(),
+                        counts: model.counts.iter().map(|count| *count as usize).collect(),
                         accuracy: model.accuracy,
                     },
                 )
             })
             .transpose()?;
-        PixelClassifierSpec::new(channels, self.sigma, strokes, model)
+        PixelClassifierSpec::new(
+            channels,
+            self.sigma,
+            self.classes.clone(),
+            self.target,
+            strokes,
+            model,
+        )
     }
 
     pub(crate) fn from_toml(text: &str) -> Result<Self, Fault> {
@@ -184,4 +185,8 @@ impl PixelPreset {
         })?;
         Self::from_toml(&text)
     }
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }

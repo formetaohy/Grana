@@ -335,10 +335,20 @@ impl TableRequest {
         if let Some(classifier) = &classifier {
             match group {
                 Group::Object => {
-                    let scores = classifier.scores(&table, &keys);
-                    table = table.with_column(classifier.column(), scores);
+                    let classes = classifier.class_codes(&table, &keys);
+                    table = table.with_column(classifier.class_column(), classes);
+                    let probabilities = classifier.scores(&table, &keys);
+                    table = table.with_column(classifier.probability_column(), probabilities);
                 }
                 Group::Track | Group::Timepoint | Group::Molecule => {
+                    let classes = aggregate_classes(
+                        source.as_ref(),
+                        tracks.as_deref(),
+                        group,
+                        &table,
+                        classifier,
+                    );
+                    table = table.with_column(classifier.class_column(), classes);
                     let column = classifier.aggregate_column(aggregate);
                     let values = aggregate_scores(
                         source.as_ref(),
@@ -828,6 +838,86 @@ fn aggregate_scores(
             Some(classifier.score(objects, index, table.step()))
         }),
     }
+}
+
+fn aggregate_classes(
+    source: &dyn FrameSource,
+    tracks: Option<&TrackSet>,
+    group: Group,
+    table: &Table,
+    classifier: &grana_measure::Classifier,
+) -> Vec<Measured> {
+    let collected = match group {
+        Group::Object => Vec::new(),
+        Group::Track => {
+            let Some(tracks) = tracks else {
+                return vec![Measured::ABSENT; table.rows()];
+            };
+            let mut collected = vec![Vec::<u32>::new(); tracks.len()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                for object in 0..frame.objects().count() {
+                    let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
+                    else {
+                        continue;
+                    };
+                    let Some(row) = table.row_of_track(track) else {
+                        continue;
+                    };
+                    if let Some(code) = classifier.class_code(frame.objects(), object, table.step())
+                    {
+                        collected[row as usize].push(code);
+                    }
+                }
+            });
+            collected
+        }
+        Group::Timepoint => {
+            let rows = (0..table.rows())
+                .filter_map(|row| table.observation(row).time().map(|time| (time, row)))
+                .collect::<HashMap<_, _>>();
+            let mut collected = vec![Vec::<u32>::new(); table.rows()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                let Some(row) = rows.get(&frame.time()).copied() else {
+                    return;
+                };
+                for object in 0..frame.objects().count() {
+                    if let Some(code) = classifier.class_code(frame.objects(), object, table.step())
+                    {
+                        collected[row].push(code);
+                    }
+                }
+            });
+            collected
+        }
+        Group::Molecule => {
+            let mut rows = HashMap::with_capacity(table.rows());
+            for row in 0..table.rows() {
+                if let Some(molecule) = table.observation(row).molecule() {
+                    rows.insert(molecule, row);
+                }
+            }
+            let mut collected = vec![Vec::<u32>::new(); table.rows()];
+            source.visit_all(&mut |frame: Frame<'_>| {
+                let objects = frame.objects();
+                for index in 0..objects.count() {
+                    let Some(molecule) = objects.molecule(index) else {
+                        continue;
+                    };
+                    let Some(row) = rows.get(&molecule).copied() else {
+                        continue;
+                    };
+                    if let Some(code) = classifier.class_code(objects, index, table.step()) {
+                        collected[row].push(code);
+                    }
+                }
+            });
+            collected
+        }
+    };
+    collected
+        .into_iter()
+        .map(|codes| mode_category(&codes))
+        .collect()
 }
 
 fn aggregate_coloc(

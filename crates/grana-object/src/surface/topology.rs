@@ -1569,14 +1569,16 @@ impl Payload for SurfaceTopology {
     }
 
     fn encode_to(&self, sink: &mut dyn Write) -> std::io::Result<()> {
-        let mut writer = Encoder::writer(sink);
-        self.write(&mut writer);
-        match writer.fault() {
-            None => Ok(()),
-            Some(fault) => Err(std::io::Error::new(
-                std::io::ErrorKind::WriteZero,
-                fault.to_string(),
-            )),
+        const BUFFER: usize = 256 * 1024;
+        let mut buffered = std::io::BufWriter::with_capacity(BUFFER, sink);
+        let fault = {
+            let mut writer = Encoder::writer(&mut buffered);
+            self.write(&mut writer);
+            writer.fault().map(str::to_string)
+        };
+        match fault {
+            None => buffered.flush(),
+            Some(fault) => Err(std::io::Error::new(std::io::ErrorKind::WriteZero, fault)),
         }
     }
 

@@ -1362,15 +1362,21 @@ fn object_coloring(
     } else {
         match (&spec.key, &spec.target) {
             (Some(key), _) if key == crate::spec::IDENTITY_KEY => ObjectColor::Identity,
-            (Some(key), _) if key == grana_measure::SCORE_KEY => {
+            (Some(key), _)
+                if key == grana_measure::CLASS_KEY || key == grana_measure::PROBABILITY_KEY =>
+            {
                 let set = scene.objects.get(id).expect("the staged object set exists");
                 if set.classifier().is_none() {
                     return Err(ProtocolError::Invalid(format!(
-                        "the color names the classifier score of {}, which does not classify",
+                        "the color names a classifier metric of {}, which does not classify",
                         set.name()
                     )));
                 }
-                ObjectColor::Score
+                if key == grana_measure::CLASS_KEY {
+                    ObjectColor::ClassifierClass
+                } else {
+                    ObjectColor::ClassifierProbability
+                }
             }
             (Some(key), _) => {
                 let set = scene.objects.get(id).expect("the staged object set exists");

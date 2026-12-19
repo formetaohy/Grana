@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 pub enum Format {
     Bdv,
     Czi,
+    Dicom,
     Ims,
     Lif,
     Mrc,
@@ -18,6 +19,7 @@ impl Format {
         match self {
             Self::Bdv => "BDV dataset",
             Self::Czi => "CZI image",
+            Self::Dicom => "DICOM image",
             Self::Ims => "IMS image",
             Self::Lif => "LIF image",
             Self::Mrc => "MRC image",
@@ -31,6 +33,7 @@ impl Format {
         match self {
             Self::Bdv => "BDV",
             Self::Czi => "CZI",
+            Self::Dicom => "DICOM",
             Self::Ims => "IMS",
             Self::Lif => "LIF",
             Self::Mrc => "MRC",
@@ -44,6 +47,7 @@ impl Format {
         match self {
             Self::Bdv => "BDV data",
             Self::Czi => "CZI data",
+            Self::Dicom => "DICOM data",
             Self::Ims => "IMS data",
             Self::Lif => "LIF data",
             Self::Mrc => "MRC data",

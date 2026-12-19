@@ -1034,18 +1034,37 @@ impl Scene {
                             }
                         }
                     }
+                    hash = mix(hash, classifier.classes().len() as u64);
+                    for class in classifier.classes() {
+                        for byte in class.bytes() {
+                            hash = mix(hash, u64::from(byte));
+                        }
+                        hash = mix(hash, 1);
+                    }
+                    hash = mix(hash, classifier.target() as u64);
                     match classifier.model() {
                         Some(model) => {
                             hash = mix(hash, 1);
-                            for values in [model.mean(), model.scale(), model.weights()] {
+                            for values in [model.mean(), model.scale()] {
                                 hash = mix(hash, values.len() as u64);
                                 for value in values {
                                     hash = mix(hash, value.to_bits());
                                 }
                             }
-                            hash = mix(hash, model.bias().to_bits());
-                            hash = mix(hash, model.positives() as u64);
-                            hash = mix(hash, model.negatives() as u64);
+                            hash = mix(hash, model.weights().len() as u64);
+                            for row in model.weights() {
+                                hash = mix(hash, row.len() as u64);
+                                for value in row {
+                                    hash = mix(hash, value.to_bits());
+                                }
+                            }
+                            hash = mix(hash, model.bias().len() as u64);
+                            for value in model.bias() {
+                                hash = mix(hash, value.to_bits());
+                            }
+                            for count in model.counts() {
+                                hash = mix(hash, *count as u64);
+                            }
                             hash = mix(hash, u64::from(model.accuracy().to_bits()));
                         }
                         None => hash = mix(hash, 0),

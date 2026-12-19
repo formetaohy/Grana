@@ -17,7 +17,7 @@ const MINIMUM_SAMPLES: usize = 2;
 struct Sample {
     frame: u32,
     cell: [u32; 3],
-    label: bool,
+    label: usize,
 }
 
 impl Channels {
@@ -31,7 +31,8 @@ impl Channels {
         let frames = self.pyramid.frame_count();
         let extent = level.extent();
         let limits = [extent.x(), extent.y(), extent.z()];
-        let mut cells: BTreeMap<(u32, [u32; 3]), bool> = BTreeMap::new();
+        let classes = classifier.classes().len();
+        let mut cells: BTreeMap<(u32, [u32; 3]), u32> = BTreeMap::new();
         for stroke in classifier.strokes() {
             if stroke.frame() >= frames {
                 return Err(Fault::PixelStrokeFrame {
@@ -50,27 +51,28 @@ impl Channels {
                 );
             }
         }
-        let mut positives = Vec::new();
-        let mut negatives = Vec::new();
-        for ((frame, cell), positive) in cells {
-            if positive {
-                positives.push((frame, cell));
-            } else {
-                negatives.push((frame, cell));
+        let mut per_class = vec![Vec::new(); classes];
+        for ((frame, cell), label) in cells {
+            if let Some(held) = per_class.get_mut(label as usize) {
+                held.push((frame, cell, label as usize));
             }
         }
-        let positives = decimate(positives);
-        let negatives = decimate(negatives);
-        if positives.len() < MINIMUM_SAMPLES || negatives.len() < MINIMUM_SAMPLES {
+        let limit = (SAMPLE_LIMIT / classes).max(MINIMUM_SAMPLES);
+        let per_class = per_class
+            .into_iter()
+            .map(|held| decimate(held, limit))
+            .collect::<Vec<_>>();
+        let rows = per_class.iter().map(Vec::len).sum::<usize>();
+        if per_class.iter().any(|held| held.len() < MINIMUM_SAMPLES) {
             return Err(Fault::PixelSamples {
                 minimum: MINIMUM_SAMPLES,
-                positives: positives.len(),
-                negatives: negatives.len(),
+                classes,
+                rows,
             });
         }
         let mut tiles: BTreeMap<(u32, [u32; 3]), Vec<Sample>> = BTreeMap::new();
-        for (label, held) in [(true, positives), (false, negatives)] {
-            for (frame, cell) in held {
+        for (label, held) in per_class.into_iter().enumerate() {
+            for (frame, cell, _) in held {
                 let tile = cell.map(|value| value / TILE);
                 tiles
                     .entry((frame, tile))
@@ -81,8 +83,7 @@ impl Channels {
         let mut warps = HashMap::new();
         let mut samples = Vec::new();
         let mut labels = Vec::new();
-        let mut finite_positive = 0usize;
-        let mut finite_negative = 0usize;
+        let mut finite = vec![0usize; classes];
         for (_, mut tile) in tiles {
             if cancel.cancelled() {
                 return Err(Fault::Cancelled);
@@ -127,33 +128,29 @@ impl Channels {
             }
             for (row, sample) in rows.into_iter().zip(tile) {
                 if row.iter().all(|value| value.is_finite()) {
-                    if sample.label {
-                        finite_positive += 1;
-                    } else {
-                        finite_negative += 1;
-                    }
+                    finite[sample.label] += 1;
                     samples.push(row);
                     labels.push(sample.label);
                 }
             }
         }
-        if finite_positive < MINIMUM_SAMPLES || finite_negative < MINIMUM_SAMPLES {
+        if finite.iter().any(|count| *count < MINIMUM_SAMPLES) {
             return Err(Fault::PixelSamples {
                 minimum: MINIMUM_SAMPLES,
-                positives: finite_positive,
-                negatives: finite_negative,
+                classes,
+                rows: samples.len(),
             });
         }
-        PixelModel::fit(classifier.feature_count(), &samples, &labels)
+        PixelModel::fit(classifier.feature_count(), classes, &samples, &labels)
     }
 }
 
-fn decimate<T: Copy>(values: Vec<T>) -> Vec<T> {
-    if values.len() <= SAMPLE_LIMIT {
+fn decimate<T: Copy>(values: Vec<T>, limit: usize) -> Vec<T> {
+    if values.len() <= limit {
         return values;
     }
-    (0..SAMPLE_LIMIT)
-        .map(|index| values[index * values.len() / SAMPLE_LIMIT])
+    (0..limit)
+        .map(|index| values[index * values.len() / limit])
         .collect()
 }
 
@@ -171,7 +168,7 @@ fn ranges(tile: &[Sample]) -> (u32, [u32; 3], [std::ops::Range<u32>; 3]) {
 }
 
 fn paint(
-    cells: &mut BTreeMap<(u32, [u32; 3]), bool>,
+    cells: &mut BTreeMap<(u32, [u32; 3]), u32>,
     level: Level,
     limits: [u32; 3],
     frame: u32,
@@ -206,11 +203,8 @@ fn paint(
                     continue;
                 }
                 match class {
-                    PixelStrokeClass::Foreground => {
-                        cells.insert((frame, cell), true);
-                    }
-                    PixelStrokeClass::Background => {
-                        cells.insert((frame, cell), false);
+                    PixelStrokeClass::Class(code) => {
+                        cells.insert((frame, cell), code);
                     }
                     PixelStrokeClass::Erase => {
                         cells.remove(&(frame, cell));

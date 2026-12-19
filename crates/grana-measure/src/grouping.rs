@@ -1,4 +1,4 @@
-use crate::classifier::SCORE_KEY;
+use crate::classifier::PROBABILITY_KEY;
 use crate::column::{Column, Unit};
 use crate::measured::Measured;
 use crate::metric::Measurement;
@@ -53,7 +53,7 @@ impl Grouping {
     fn codes(&self, table: &Table, keys: &[String]) -> Option<Vec<Measured>> {
         let values = match self {
             Self::Threshold(_) => {
-                let values = table.materialize(table.column(SCORE_KEY)?);
+                let values = table.materialize(table.column(PROBABILITY_KEY)?);
                 let Self::Threshold(threshold) = self else {
                     unreachable!("the threshold grouping reads the classifier score");
                 };

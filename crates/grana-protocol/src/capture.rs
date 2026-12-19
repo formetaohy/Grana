@@ -14,11 +14,11 @@ use crate::{
     DerivedSpec, DistanceSpec, DriftSpec, EnhanceKind, EnhanceSpec, ExternalColumnSpec, FilterSpec,
     FormulaSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec,
     MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MorphologySpec,
-    NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassSpec, PixelClassifierSpec,
-    PixelModelSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
-    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
-    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec,
+    PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
+    RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
+    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec,
+    ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -281,15 +281,20 @@ impl Protocol {
                             mean: model.mean().to_vec(),
                             scale: model.scale().to_vec(),
                             weights: model.weights().to_vec(),
-                            bias: model.bias(),
-                            positives: model.positives() as u32,
-                            negatives: model.negatives() as u32,
+                            bias: model.bias().to_vec(),
+                            counts: model
+                                .counts()
+                                .iter()
+                                .map(|count| *count as u32)
+                                .collect(),
                             accuracy: model.accuracy(),
                         });
                         DerivedSpec::PixelClassifier(PixelClassifierSpec {
                             name: spec.name().to_string(),
                             tint: spec.tint(),
                             channels,
+                            classes: classifier.classes().to_vec(),
+                            target: classifier.target(),
                             sigma: classifier.sigma(),
                             strokes,
                             model,
@@ -1170,8 +1175,12 @@ fn object_color(
             key: Some(crate::spec::IDENTITY_KEY.to_string()),
             ..color
         },
-        ObjectColor::Score => ColorSpec {
-            key: Some(grana_measure::SCORE_KEY.to_string()),
+        ObjectColor::ClassifierClass => ColorSpec {
+            key: Some(grana_measure::CLASS_KEY.to_string()),
+            ..color
+        },
+        ObjectColor::ClassifierProbability => ColorSpec {
+            key: Some(grana_measure::PROBABILITY_KEY.to_string()),
             ..color
         },
         ObjectColor::Coloc { pair, metric } => ColorSpec {
@@ -1385,12 +1394,8 @@ fn lattice(warps: &[grana_warp::Warp]) -> Result<Option<LatticeSpec>, ProtocolEr
     }))
 }
 
-fn pixel_class(class: grana_scene::PixelStrokeClass) -> PixelClassSpec {
-    match class {
-        grana_scene::PixelStrokeClass::Foreground => PixelClassSpec::Foreground,
-        grana_scene::PixelStrokeClass::Background => PixelClassSpec::Background,
-        grana_scene::PixelStrokeClass::Erase => PixelClassSpec::Erase,
-    }
+fn pixel_class(class: grana_scene::PixelStrokeClass) -> Option<u32> {
+    class.class()
 }
 
 fn operator(operator: grana_scene::BooleanOperator) -> BooleanOperator {

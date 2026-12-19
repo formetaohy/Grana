@@ -7,8 +7,7 @@ use grana_volume::{ChannelInfo, Intensity, Spacing};
 
 use crate::stage::Staged;
 use crate::{
-    BooleanOperator, DerivedSpec, PixelClassSpec, Protocol, ProtocolError,
-    RestoreSpec as ProtocolRestoreSpec,
+    BooleanOperator, DerivedSpec, Protocol, ProtocolError, RestoreSpec as ProtocolRestoreSpec,
 };
 
 impl Protocol {
@@ -327,13 +326,17 @@ impl Protocol {
                                     * if classifier.sigma.is_some() { 2 } else { 1 };
                                 grana_scene::PixelModel::restore(
                                     features,
+                                    classifier.classes.len(),
                                     grana_scene::PixelModelState {
                                         mean: model.mean.clone(),
                                         scale: model.scale.clone(),
                                         weights: model.weights.clone(),
-                                        bias: model.bias,
-                                        positives: model.positives as usize,
-                                        negatives: model.negatives as usize,
+                                        bias: model.bias.clone(),
+                                        counts: model
+                                            .counts
+                                            .iter()
+                                            .map(|count| *count as usize)
+                                            .collect(),
                                         accuracy: model.accuracy,
                                     },
                                 )
@@ -348,6 +351,8 @@ impl Protocol {
                         let spec = grana_scene::PixelClassifierSpec::new(
                             channels,
                             classifier.sigma,
+                            classifier.classes.clone(),
+                            classifier.target,
                             strokes,
                             model,
                         )
@@ -376,11 +381,10 @@ fn operator(operator: BooleanOperator) -> grana_scene::BooleanOperator {
     }
 }
 
-fn class(class: PixelClassSpec) -> grana_scene::PixelStrokeClass {
+fn class(class: Option<u32>) -> grana_scene::PixelStrokeClass {
     match class {
-        PixelClassSpec::Foreground => grana_scene::PixelStrokeClass::Foreground,
-        PixelClassSpec::Background => grana_scene::PixelStrokeClass::Background,
-        PixelClassSpec::Erase => grana_scene::PixelStrokeClass::Erase,
+        Some(class) => grana_scene::PixelStrokeClass::Class(class),
+        None => grana_scene::PixelStrokeClass::Erase,
     }
 }
 

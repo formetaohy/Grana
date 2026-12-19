@@ -213,18 +213,31 @@ impl SceneState {
                 {
                     return Err(fault("a pixel classifier reads a channel it cannot see"));
                 }
-                if classifier.model().is_some_and(|model| {
-                    model.weights().len() != classifier.feature_count()
-                        || model
-                            .mean()
-                            .iter()
-                            .chain(model.scale())
-                            .chain(model.weights())
-                            .chain([&model.bias()])
-                            .any(|value| !value.is_finite())
-                        || model.scale().iter().any(|value| *value <= 0.0)
-                        || !model.accuracy().is_finite()
-                }) {
+                if classifier.classes().len() < 2
+                    || classifier.target() >= classifier.classes().len()
+                    || classifier.strokes().iter().any(|stroke| {
+                        stroke
+                            .class()
+                            .class()
+                            .is_some_and(|code| code as usize >= classifier.classes().len())
+                    })
+                    || classifier.model().is_some_and(|model| {
+                        model.weights().len() != classifier.classes().len()
+                            || model
+                                .weights()
+                                .iter()
+                                .any(|row| row.len() != classifier.feature_count())
+                            || model
+                                .mean()
+                                .iter()
+                                .chain(model.scale())
+                                .chain(model.weights().iter().flatten())
+                                .chain(model.bias())
+                                .any(|value| !value.is_finite())
+                            || model.scale().iter().any(|value| *value <= 0.0)
+                            || !model.accuracy().is_finite()
+                    })
+                {
                     return Err(fault("a pixel classifier carries malformed coefficients"));
                 }
             }
@@ -538,15 +551,23 @@ impl SceneState {
         }
         if let Some(classifier) = set.classifier().as_ref() {
             if classifier.features.is_empty()
+                || classifier.classes.len() < 2
+                || classifier.classes.iter().any(|name| name.trim().is_empty())
                 || classifier.mean.len() != classifier.features.len()
                 || classifier.scale.len() != classifier.features.len()
-                || classifier.weights.len() != classifier.features.len()
+                || classifier.weights.len() != classifier.classes.len()
+                || classifier
+                    .weights
+                    .iter()
+                    .any(|row| row.len() != classifier.features.len())
+                || classifier.bias.len() != classifier.classes.len()
+                || classifier.counts.len() != classifier.classes.len()
                 || !classifier
                     .mean
                     .iter()
                     .chain(&classifier.scale)
-                    .chain(&classifier.weights)
-                    .chain([&classifier.bias])
+                    .chain(classifier.weights.iter().flatten())
+                    .chain(&classifier.bias)
                     .all(|value| value.is_finite())
                 || !classifier.accuracy.is_finite()
                 || classifier.scale.iter().any(|value| *value <= 0.0)
@@ -825,7 +846,9 @@ fn color_applies(sets: &[SetState], set: &SetState, channels: usize, metric: Obj
                     .iter()
                     .any(|relation| relation.target() == target.raw() && relation.shift() == shift)
         }
-        ObjectColor::Score => set.classifier().is_some(),
+        ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability => {
+            set.classifier().is_some()
+        }
         ObjectColor::Coloc { pair, .. } => pair.a() < channels && pair.b() < channels,
         ObjectColor::External(index) => set
             .external()

@@ -182,14 +182,16 @@ impl App {
                 .filter(
                     grana_i18n::app::supported_files(language),
                     &[
-                        "grana", "czi", "nd2", "lif", "ims", "ome.tif", "ome.tiff", "tif", "tiff",
+                        "grana", "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff",
+                        "tif", "tiff",
                     ],
                 )
                 .filter(grana_i18n::app::grana_project(language), &["grana"])
                 .filter(
                     grana_i18n::app::microscopy_image(language),
                     &[
-                        "czi", "nd2", "lif", "ims", "ome.tif", "ome.tiff", "tif", "tiff",
+                        "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff", "tif",
+                        "tiff",
                     ],
                 ),
             |app, path| {
@@ -232,13 +234,15 @@ impl App {
                 .filter(
                     grana_i18n::app::microscopy_image(language),
                     &[
-                        "czi", "nd2", "lif", "ims", "ome.tif", "ome.tiff", "tif", "tiff",
+                        "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff", "tif",
+                        "tiff",
                     ],
                 )
                 .filter("ZEISS CZI", &["czi"])
                 .filter("Nikon ND2", &["nd2"])
                 .filter("Leica LIF", &["lif"])
                 .filter("Imaris IMS", &["ims"])
+                .filter("DICOM", &["dcm", "dicom"])
                 .filter("OME-TIFF", &["ome.tif", "ome.tiff", "tif", "tiff"]),
             |app, path| {
                 if let Some(path) = path {

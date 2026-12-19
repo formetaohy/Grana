@@ -310,11 +310,13 @@ impl Protocol {
                         set.name
                     )));
                 }
-                if color.key.as_deref() == Some(grana_measure::SCORE_KEY)
-                    && set.classifier.is_none()
+                if matches!(
+                    color.key.as_deref(),
+                    Some(grana_measure::CLASS_KEY | grana_measure::PROBABILITY_KEY)
+                ) && set.classifier.is_none()
                 {
                     return Err(ProtocolError::Invalid(format!(
-                        "{} is colored by a classifier score without a classifier",
+                        "{} is colored by a classifier metric without a classifier",
                         set.name
                     )));
                 }
@@ -329,11 +331,13 @@ impl Protocol {
             }
             if let Some(label) = &set.label {
                 label.checked(&set.name)?;
-                if label.key.as_deref() == Some(grana_measure::SCORE_KEY)
-                    && set.classifier.is_none()
+                if matches!(
+                    label.key.as_deref(),
+                    Some(grana_measure::CLASS_KEY | grana_measure::PROBABILITY_KEY)
+                ) && set.classifier.is_none()
                 {
                     return Err(ProtocolError::Invalid(format!(
-                        "{} labels its objects by a classifier score without a classifier",
+                        "{} labels its objects by a classifier metric without a classifier",
                         set.name
                     )));
                 }

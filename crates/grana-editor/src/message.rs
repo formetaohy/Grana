@@ -94,6 +94,13 @@ pub enum Message {
     DisarmPixel,
     SetPixelClass(usize),
     SetPixelRadius(f32),
+    SetPixelClassName {
+        channel: usize,
+        text: String,
+    },
+    AddPixelClass {
+        channel: usize,
+    },
     SetAnnotationTool(Option<AnnotationTool>),
     FinishAnnotationDraft,
     CancelAnnotationDraft,

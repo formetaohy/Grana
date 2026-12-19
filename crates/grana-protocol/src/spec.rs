@@ -1711,19 +1711,12 @@ impl PluginSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PixelClassSpec {
-    Foreground,
-    Background,
-    Erase,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PixelStrokeSpec {
     pub(crate) frame: u32,
-    pub(crate) class: PixelClassSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) class: Option<u32>,
     pub(crate) radius: f32,
     pub(crate) points: Vec<[f32; 3]>,
 }
@@ -1733,10 +1726,9 @@ pub struct PixelStrokeSpec {
 pub struct PixelModelSpec {
     pub(crate) mean: Vec<f64>,
     pub(crate) scale: Vec<f64>,
-    pub(crate) weights: Vec<f64>,
-    pub(crate) bias: f64,
-    pub(crate) positives: u32,
-    pub(crate) negatives: u32,
+    pub(crate) weights: Vec<Vec<f64>>,
+    pub(crate) bias: Vec<f64>,
+    pub(crate) counts: Vec<u32>,
     pub(crate) accuracy: f32,
 }
 
@@ -1746,6 +1738,9 @@ pub struct PixelClassifierSpec {
     pub(crate) name: String,
     pub(crate) tint: [f32; 3],
     pub(crate) channels: Vec<String>,
+    pub(crate) classes: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_usize_zero")]
+    pub(crate) target: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sigma: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1780,6 +1775,26 @@ impl PixelClassifierSpec {
                 )));
             }
         }
+        if self.classes.len() < 2
+            || self.classes.len() > grana_scene::PIXEL_CLASS_LIMIT
+            || self.classes.iter().any(|name| name.trim().is_empty())
+            || self
+                .classes
+                .iter()
+                .enumerate()
+                .any(|(index, name)| self.classes[..index].contains(name))
+        {
+            return Err(ProtocolError::Invalid(format!(
+                "the pixel classifier {} names at least two distinct non-empty classes",
+                self.name
+            )));
+        }
+        if self.target >= self.classes.len() {
+            return Err(ProtocolError::Invalid(format!(
+                "the pixel classifier {} maps a class outside its class list",
+                self.name
+            )));
+        }
         if let Some(sigma) = self.sigma
             && !(sigma.is_finite() && sigma > 0.0)
         {
@@ -1792,6 +1807,15 @@ impl PixelClassifierSpec {
             if !(stroke.radius.is_finite() && stroke.radius > 0.0) {
                 return Err(ProtocolError::Invalid(format!(
                     "the pixel classifier {} carries a stroke without a positive radius",
+                    self.name
+                )));
+            }
+            if stroke
+                .class
+                .is_some_and(|class| class as usize >= self.classes.len())
+            {
+                return Err(ProtocolError::Invalid(format!(
+                    "the pixel classifier {} carries a stroke of an unknown class",
                     self.name
                 )));
             }
@@ -1813,10 +1837,13 @@ impl PixelClassifierSpec {
             let features = self.feature_count();
             if model.mean.len() != features
                 || model.scale.len() != features
-                || model.weights.len() != features
+                || model.weights.len() != self.classes.len()
+                || model.weights.iter().any(|row| row.len() != features)
+                || model.bias.len() != self.classes.len()
+                || model.counts.len() != self.classes.len()
             {
                 return Err(ProtocolError::Invalid(format!(
-                    "the pixel classifier {} keeps one coefficient per feature",
+                    "the pixel classifier {} keeps one coefficient per feature and class",
                     self.name
                 )));
             }
@@ -1824,8 +1851,8 @@ impl PixelClassifierSpec {
                 .mean
                 .iter()
                 .chain(&model.scale)
-                .chain(&model.weights)
-                .chain([&model.bias])
+                .chain(model.weights.iter().flatten())
+                .chain(&model.bias)
                 .all(|value| value.is_finite())
             {
                 return Err(ProtocolError::Invalid(format!(
@@ -2773,14 +2800,13 @@ pub struct PartSpec {
 #[serde(deny_unknown_fields)]
 pub struct ClassifierSpec {
     pub(crate) features: Vec<String>,
+    pub(crate) classes: Vec<String>,
     pub(crate) mean: Vec<f64>,
     pub(crate) scale: Vec<f64>,
-    pub(crate) weights: Vec<f64>,
-    pub(crate) bias: f64,
-    #[serde(default, skip_serializing_if = "is_u32_zero")]
-    pub(crate) positives: u32,
-    #[serde(default, skip_serializing_if = "is_u32_zero")]
-    pub(crate) negatives: u32,
+    pub(crate) weights: Vec<Vec<f64>>,
+    pub(crate) bias: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) counts: Vec<u32>,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
     pub(crate) accuracy: f32,
 }
@@ -3922,12 +3948,12 @@ impl ClassifierSpec {
                 .iter()
                 .map(|feature| feature.key(keys))
                 .collect(),
+            classes: state.classes,
             mean: state.mean,
             scale: state.scale,
             weights: state.weights,
             bias: state.bias,
-            positives: state.positives as u32,
-            negatives: state.negatives as u32,
+            counts: state.counts.into_iter().map(|count| count as u32).collect(),
             accuracy: state.accuracy,
         }
     }
@@ -3954,12 +3980,12 @@ impl ClassifierSpec {
             .collect::<Result<Vec<_>, _>>()?;
         grana_measure::Classifier::restore(grana_measure::ClassifierState {
             features,
+            classes: self.classes.clone(),
             mean: self.mean.clone(),
             scale: self.scale.clone(),
             weights: self.weights.clone(),
-            bias: self.bias,
-            positives: self.positives as usize,
-            negatives: self.negatives as usize,
+            bias: self.bias.clone(),
+            counts: self.counts.iter().map(|count| *count as usize).collect(),
             accuracy: self.accuracy,
         })
         .map_err(|fault| ProtocolError::Invalid(fault.to_string()))
@@ -3974,9 +4000,25 @@ impl ClassifierSpec {
         if self.features.is_empty() {
             return invalid("trains on no measurement".to_string());
         }
+        if self.classes.len() < 2
+            || self.classes.iter().any(|name| name.trim().is_empty())
+            || self
+                .classes
+                .iter()
+                .enumerate()
+                .any(|(index, name)| self.classes[..index].contains(name))
+        {
+            return invalid("names fewer than two distinct non-empty classes".to_string());
+        }
         if self.mean.len() != self.features.len()
             || self.scale.len() != self.features.len()
-            || self.weights.len() != self.features.len()
+            || self.weights.len() != self.classes.len()
+            || self
+                .weights
+                .iter()
+                .any(|row| row.len() != self.features.len())
+            || self.bias.len() != self.classes.len()
+            || self.counts.len() != self.classes.len()
         {
             return invalid("carries coefficients of another length".to_string());
         }
@@ -3984,8 +4026,8 @@ impl ClassifierSpec {
             .mean
             .iter()
             .chain(&self.scale)
-            .chain(&self.weights)
-            .chain([&self.bias])
+            .chain(self.weights.iter().flatten())
+            .chain(&self.bias)
             .all(|value| value.is_finite())
         {
             return invalid("carries a non-finite coefficient".to_string());
@@ -4116,8 +4158,17 @@ impl MetricSpec {
                     shift: 0,
                 }
             }
-            ObjectColor::Score => Self {
-                key: Some(grana_measure::SCORE_KEY.to_string()),
+            ObjectColor::ClassifierClass => Self {
+                key: Some(grana_measure::CLASS_KEY.to_string()),
+                target: None,
+                field: None,
+                statistic: None,
+                child: false,
+                external: false,
+                shift: 0,
+            },
+            ObjectColor::ClassifierProbability => Self {
+                key: Some(grana_measure::PROBABILITY_KEY.to_string()),
                 target: None,
                 field: None,
                 statistic: None,
@@ -4237,14 +4288,23 @@ impl MetricSpec {
             });
         }
         match (&self.key, &self.target) {
-            (Some(key), None) if key == grana_measure::SCORE_KEY => {
+            (Some(key), None) if key == grana_measure::CLASS_KEY => {
                 if set.classifier().is_none() {
                     return Err(ProtocolError::Invalid(format!(
-                        "the set {} names a classifier score before it classifies",
+                        "the set {} names a classifier class before it classifies",
                         set.name()
                     )));
                 }
-                Ok(ObjectColor::Score)
+                Ok(ObjectColor::ClassifierClass)
+            }
+            (Some(key), None) if key == grana_measure::PROBABILITY_KEY => {
+                if set.classifier().is_none() {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the set {} names a classifier probability before it classifies",
+                        set.name()
+                    )));
+                }
+                Ok(ObjectColor::ClassifierProbability)
             }
             (Some(key), None) if key == IDENTITY_KEY => Ok(ObjectColor::Identity),
             (Some(key), None)

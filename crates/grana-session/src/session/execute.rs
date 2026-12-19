@@ -181,6 +181,8 @@ impl Session {
             Command::SetPixelClassifierSigma { channel, sigma } => {
                 self.set_pixel_classifier_sigma(channel, sigma);
             }
+            Command::AddPixelClass { channel, name } => self.add_pixel_class(channel, name),
+            Command::SetPixelTarget { channel, target } => self.set_pixel_target(channel, target),
             Command::TrainPixelClassifier { channel } => {
                 self.train_pixel_classifier(channel);
             }
@@ -1053,6 +1055,9 @@ impl Session {
                 self.document.measure.set_plugin(plugin);
             }
             Command::TrainClassifier { set, features } => self.train_classifier(set, features),
+            Command::TrainLabelledClassifier { set, features } => {
+                self.train_labelled_classifier(set, features);
+            }
             Command::ClearClassifier(set) => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_classifier(set);

@@ -25,7 +25,8 @@ pub enum ObjectColor {
         pair: ColocPair,
         metric: ColocMetric,
     },
-    Score,
+    ClassifierClass,
+    ClassifierProbability,
     External(u32),
     Formula(u32),
 }
@@ -37,14 +38,21 @@ impl ObjectColor {
             Self::Measurement(measurement) => measurement.unit(),
             Self::Relation { field, .. } => field.unit(),
             Self::Child { field, .. } => field.unit(),
-            Self::Coloc { .. } | Self::Score | Self::External(_) | Self::Formula(_) => Unit::Count,
+            Self::Coloc { .. }
+            | Self::ClassifierClass
+            | Self::ClassifierProbability
+            | Self::External(_)
+            | Self::Formula(_) => Unit::Count,
         }
     }
 
     pub fn categorical(self) -> bool {
         matches!(
             self,
-            Self::Identity | Self::External(_) | Self::Measurement(Measurement::SpineType)
+            Self::Identity
+                | Self::External(_)
+                | Self::Measurement(Measurement::SpineType)
+                | Self::ClassifierClass
         )
     }
 
@@ -55,7 +63,8 @@ impl ObjectColor {
             Self::Relation { field, .. } => field.decimals(),
             Self::Child { field, .. } => field.decimals(),
             Self::Coloc { .. } => 3,
-            Self::Score => 3,
+            Self::ClassifierClass => 0,
+            Self::ClassifierProbability => 3,
             Self::External(_) => 0,
             Self::Formula(_) => 3,
         }
@@ -67,7 +76,8 @@ impl ObjectColor {
             | Self::Measurement(_)
             | Self::Child { .. }
             | Self::Coloc { .. }
-            | Self::Score
+            | Self::ClassifierClass
+            | Self::ClassifierProbability
             | Self::External(_)
             | Self::Formula(_) => None,
             Self::Relation { target, shift, .. } => Some((target, shift)),
@@ -97,7 +107,9 @@ impl ObjectColor {
             Self::Coloc { .. } => {
                 panic!("an object colocalization is read from the colocalization of its set")
             }
-            Self::Score => panic!("a classifier score is read from the classifier of its set"),
+            Self::ClassifierClass | Self::ClassifierProbability => {
+                panic!("a classifier metric is read from the classifier of its set")
+            }
             Self::External(_) => {
                 panic!("an external column color is read from the external columns of its set")
             }
@@ -115,7 +127,11 @@ impl ObjectColor {
     ) -> Option<Extent> {
         if matches!(
             self,
-            Self::Score | Self::Coloc { .. } | Self::External(_) | Self::Formula(_)
+            Self::ClassifierClass
+                | Self::ClassifierProbability
+                | Self::Coloc { .. }
+                | Self::External(_)
+                | Self::Formula(_)
         ) {
             return None;
         }

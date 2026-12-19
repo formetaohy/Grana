@@ -654,12 +654,14 @@ pub enum Fault {
         key: String,
     },
     ClassifierRows,
+    ClassifierLabels,
     ClassifierSamples {
         minimum: usize,
-        positives: usize,
+        classes: usize,
         rows: usize,
     },
     ClassifierKeepFeatures,
+    ClassifierClasses,
     ClassifierWeights,
     ClassifierFinite,
     ClassifierPositiveScale,
@@ -667,10 +669,11 @@ pub enum Fault {
     PixelFeatures,
     PixelFeatureRepeat,
     PixelSmoothSigma,
+    PixelClasses,
     PixelSamples {
         minimum: usize,
-        positives: usize,
-        negatives: usize,
+        classes: usize,
+        rows: usize,
     },
     PixelWeights,
     PixelFinite,
@@ -2470,25 +2473,33 @@ impl Fault {
                 true => "a training row lies outside the measurement table".to_string(),
                 false => "训练行超出量测表范围".to_string(),
             },
+            Self::ClassifierLabels => match english {
+                true => "a labelled classifier needs a manual label column with at least two classes".to_string(),
+                false => "按手工标签训练分类器需要至少包含两个类别的手工标签列".to_string(),
+            },
             Self::ClassifierSamples {
                 minimum,
-                positives,
+                classes,
                 rows,
             } => match english {
                 true => format!(
-                    "a classifier needs at least {minimum} kept and {minimum} excluded objects with finite measurements, and the gate keeps {positives} of {rows}"
+                    "a classifier needs at least {minimum} finite samples in every class across {classes} classes, and the labels keep {rows} objects"
                 ),
                 false => format!(
-                    "分类器需要至少 {minimum} 个保留与 {minimum} 个排除且量测有限的对象，而当前门控保留了 {rows} 个中的 {positives} 个"
+                    "分类器需要 {classes} 个类别各至少 {minimum} 个量测有限的对象，而标签保留了 {rows} 个对象"
                 ),
             },
             Self::ClassifierKeepFeatures => match english {
                 true => "a classifier keeps at least one measurement".to_string(),
                 false => "分类器至少保留一个量测".to_string(),
             },
+            Self::ClassifierClasses => match english {
+                true => "a classifier names at least two distinct non-empty classes".to_string(),
+                false => "分类器至少需要两个不同且非空的类别".to_string(),
+            },
             Self::ClassifierWeights => match english {
-                true => "a classifier keeps one weight per measurement".to_string(),
-                false => "分类器为每个量测保留一个权重".to_string(),
+                true => "a classifier keeps one weight per measurement and class".to_string(),
+                false => "分类器为每个量测和类别保留一个权重".to_string(),
             },
             Self::ClassifierFinite => match english {
                 true => "a classifier keeps finite coefficients".to_string(),
@@ -2514,21 +2525,25 @@ impl Fault {
                 true => "a smoothed pixel feature blurs by a positive distance".to_string(),
                 false => "平滑像素特征需要正模糊距离".to_string(),
             },
+            Self::PixelClasses => match english {
+                true => "a pixel classifier names at least two distinct non-empty classes".to_string(),
+                false => "像素分类器至少需要两个不同且非空的类别".to_string(),
+            },
             Self::PixelSamples {
                 minimum,
-                positives,
-                negatives,
+                classes,
+                rows,
             } => match english {
                 true => format!(
-                    "a pixel classifier needs at least {minimum} foreground and {minimum} background voxels with finite features, and the annotations keep {positives} foreground and {negatives} background"
+                    "a pixel classifier needs at least {minimum} voxels with finite features in every one of {classes} classes, and the annotations keep {rows} voxels"
                 ),
                 false => format!(
-                    "像素分类器需要至少 {minimum} 个前景与 {minimum} 个背景且特征有限的体素，而标注保留了 {positives} 个前景与 {negatives} 个背景"
+                    "像素分类器需要 {classes} 个类别各至少 {minimum} 个特征有限的体素，而标注保留了 {rows} 个体素"
                 ),
             },
             Self::PixelWeights => match english {
-                true => "a pixel classifier keeps one coefficient per feature".to_string(),
-                false => "像素分类器为每个特征保留一个系数".to_string(),
+                true => "a pixel classifier keeps one coefficient per feature and class".to_string(),
+                false => "像素分类器为每个特征和类别保留一个系数".to_string(),
             },
             Self::PixelFinite => match english {
                 true => "a pixel classifier keeps finite coefficients".to_string(),

@@ -227,8 +227,12 @@ pub(super) fn appearance<'a>(
         metrics.extend(coloc_metrics(language, set, &names));
         if set.classifier().is_some() {
             metrics.push((
-                ObjectColor::Score,
-                grana_i18n::object::classifier_score(language).to_string(),
+                ObjectColor::ClassifierClass,
+                grana_i18n::object::classifier_class(language).to_string(),
+            ));
+            metrics.push((
+                ObjectColor::ClassifierProbability,
+                grana_i18n::object::classifier_probability(language).to_string(),
             ));
         }
         let extent = match state.scene.object_extent(set) {

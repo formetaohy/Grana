@@ -31,8 +31,8 @@ pub(super) fn classifier<'a>(
                 &grana_i18n::object::classifier_fit(
                     language,
                     classifier.features().len(),
-                    classifier.positives(),
-                    classifier.negatives(),
+                    classifier.classes().len(),
+                    classifier.samples(),
                     classifier.accuracy() * 100.0,
                 ),
             ));
@@ -73,6 +73,23 @@ pub(super) fn classifier<'a>(
                 }),
             ),
         );
+        if let Some(column) = set.manual_label_column()
+            && column.categories().is_some_and(|names| names.len() >= 2)
+        {
+            let label = if current.is_some() {
+                grana_i18n::object::retrain_labelled_classifier(language)
+            } else {
+                grana_i18n::object::train_labelled_classifier(language)
+            };
+            children.push(
+                view::button_with(ctx, label, Role::Filled, Length::Fill).press(Message::Command(
+                    Command::TrainLabelledClassifier {
+                        set: id,
+                        features: features.clone(),
+                    },
+                )),
+            );
+        }
         if current.is_some() {
             children.push(
                 view::button_with(

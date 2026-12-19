@@ -203,6 +203,14 @@ pub enum Command {
         channel: usize,
         sigma: Option<f32>,
     },
+    AddPixelClass {
+        channel: usize,
+        name: String,
+    },
+    SetPixelTarget {
+        channel: usize,
+        target: usize,
+    },
     TrainPixelClassifier {
         channel: usize,
     },
@@ -546,6 +554,10 @@ pub enum Command {
     SetMeasureTarget(Option<ObjectSetId>),
     SetMeasurePlugin(Option<(grana_plugin_api::Pinned, Vec<f32>)>),
     TrainClassifier {
+        set: ObjectSetId,
+        features: Vec<Measurement>,
+    },
+    TrainLabelledClassifier {
         set: ObjectSetId,
         features: Vec<Measurement>,
     },
@@ -988,6 +1000,8 @@ impl Command {
             | Self::ClearPixelStrokes { channel }
             | Self::SetPixelClassifierChannels { channel, .. }
             | Self::SetPixelClassifierSigma { channel, .. }
+            | Self::AddPixelClass { channel, .. }
+            | Self::SetPixelTarget { channel, .. }
             | Self::TrainPixelClassifier { channel } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
@@ -1118,7 +1132,7 @@ impl Command {
             Self::MergeTracks { .. } => Nature::Edit(Edit::new(Action::MergeTracks)),
             Self::ReparentTrack { .. } => Nature::Edit(Edit::new(Action::ReparentTrack)),
             Self::DetachTrack { .. } => Nature::Edit(Edit::new(Action::DetachTrack)),
-            Self::TrainClassifier { set, .. } => {
+            Self::TrainClassifier { set, .. } | Self::TrainLabelledClassifier { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::Classifier, set.raw()))
             }
             Self::ClearClassifier(set) => {

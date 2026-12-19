@@ -16,8 +16,8 @@ pub(super) fn pixel_classifier_fields<'a>(
         Some(model) => grana_i18n::pixel::fit(
             language,
             classifier.feature_count(),
-            model.positives(),
-            model.negatives(),
+            model.weights().len(),
+            model.samples(),
             model.accuracy() * 100.0,
         ),
         None => grana_i18n::pixel::untrained(language).to_string(),
@@ -32,6 +32,50 @@ pub(super) fn pixel_classifier_fields<'a>(
     if !state.access.author() {
         return children;
     }
+    let classes = classifier
+        .classes()
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (index, name.clone()))
+        .collect::<Vec<_>>();
+    children.push(crate::inspector::form_combo(
+        ctx,
+        &format!("pixel.{channel}.target"),
+        grana_i18n::pixel::output_class(language),
+        &classes,
+        Some(classifier.target()),
+        width - crate::panel::FORM_LABEL,
+        move |target| Message::Command(Command::SetPixelTarget { channel, target }),
+    ));
+    let theme = *ctx.theme();
+    let field_style = TextStyle::new(theme.font(Level::Body), theme.palette.on_surface());
+    let name = state
+        .workspace
+        .pixel_class_name
+        .get(&channel)
+        .map(String::as_str)
+        .unwrap_or("");
+    let field_width = (width - 112.0).max(120.0);
+    let field = grana_ui::widget::text_field(name, field_style, field_width, false)
+        .key(Key::new(format!("pixel.{channel}.class.name")))
+        .on_commit(move |text: &str| Message::SetPixelClassName {
+            channel,
+            text: text.to_string(),
+        });
+    let add = view::button(
+        ctx,
+        grana_i18n::pixel::add_class(language),
+        Role::SurfaceHigh,
+    )
+    .named(&format!("pixel.{channel}.class.add"))
+    .enabled(!name.trim().is_empty())
+    .press(Message::AddPixelClass { channel });
+    children.push(
+        grana_ui::row()
+            .gap(6.0)
+            .align(Align::Center)
+            .children([field, add]),
+    );
     let features_key = format!("pixel.{channel}.features");
     let current = classifier.channels();
     let names = scene

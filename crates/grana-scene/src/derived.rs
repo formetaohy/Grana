@@ -577,28 +577,39 @@ impl RestoreSpec {
 
 pub const PIXEL_STROKE_LIMIT: usize = 4096;
 
+pub const PIXEL_CLASS_LIMIT: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelStrokeClass {
-    Foreground,
-    Background,
+    Class(u32),
     Erase,
 }
 
 impl PixelStrokeClass {
+    pub const FOREGROUND: Self = Self::Class(0);
+    pub const BACKGROUND: Self = Self::Class(1);
+    pub const ERASE_CODE: u8 = 255;
+
     pub fn code(self) -> u8 {
         match self {
-            Self::Foreground => 0,
-            Self::Background => 1,
-            Self::Erase => 2,
+            Self::Class(class) if class < PIXEL_CLASS_LIMIT as u32 => class as u8,
+            Self::Class(_) => panic!("a pixel class code sits below the class limit"),
+            Self::Erase => Self::ERASE_CODE,
         }
     }
 
     pub fn from_code(code: u8) -> Option<Self> {
         match code {
-            0 => Some(Self::Foreground),
-            1 => Some(Self::Background),
-            2 => Some(Self::Erase),
+            Self::ERASE_CODE => Some(Self::Erase),
+            code if (code as usize) < PIXEL_CLASS_LIMIT => Some(Self::Class(u32::from(code))),
             _ => None,
+        }
+    }
+
+    pub fn class(self) -> Option<u32> {
+        match self {
+            Self::Class(class) => Some(class),
+            Self::Erase => None,
         }
     }
 }
@@ -632,6 +643,11 @@ impl PixelStroke {
         }
         if points.iter().flatten().any(|value| !value.is_finite()) {
             return Err(grana_i18n::Fault::PixelStrokeFinite);
+        }
+        if let PixelStrokeClass::Class(code) = class
+            && code as usize >= PIXEL_CLASS_LIMIT
+        {
+            return Err(grana_i18n::Fault::PixelClasses);
         }
         Ok(Self {
             frame,
@@ -676,10 +692,9 @@ impl PixelStroke {
 pub struct PixelModelState {
     pub mean: Vec<f64>,
     pub scale: Vec<f64>,
-    pub weights: Vec<f64>,
-    pub bias: f64,
-    pub positives: usize,
-    pub negatives: usize,
+    pub weights: Vec<Vec<f64>>,
+    pub bias: Vec<f64>,
+    pub counts: Vec<usize>,
     pub accuracy: f32,
 }
 
@@ -687,36 +702,42 @@ pub struct PixelModelState {
 pub struct PixelModel {
     mean: Vec<f64>,
     scale: Vec<f64>,
-    weights: Vec<f64>,
-    bias: f64,
-    positives: usize,
-    negatives: usize,
+    weights: Vec<Vec<f64>>,
+    bias: Vec<f64>,
+    counts: Vec<usize>,
     accuracy: f32,
 }
 
 impl PixelModel {
-    pub fn restore(features: usize, state: PixelModelState) -> Result<Self, grana_i18n::Fault> {
+    pub fn restore(
+        features: usize,
+        classes: usize,
+        state: PixelModelState,
+    ) -> Result<Self, grana_i18n::Fault> {
         let PixelModelState {
             mean,
             scale,
             weights,
             bias,
-            positives,
-            negatives,
+            counts,
             accuracy,
         } = state;
         if features == 0
+            || classes < 2
             || mean.len() != features
             || scale.len() != features
-            || weights.len() != features
+            || weights.len() != classes
+            || weights.iter().any(|row| row.len() != features)
+            || bias.len() != classes
+            || counts.len() != classes
         {
             return Err(grana_i18n::Fault::PixelWeights);
         }
         if !mean
             .iter()
             .chain(&scale)
-            .chain(&weights)
-            .chain([&bias])
+            .chain(weights.iter().flatten())
+            .chain(&bias)
             .all(|value| value.is_finite())
         {
             return Err(grana_i18n::Fault::PixelFinite);
@@ -732,35 +753,39 @@ impl PixelModel {
             scale,
             weights,
             bias,
-            positives,
-            negatives,
+            counts,
             accuracy,
         })
     }
 
     pub fn fit(
         features: usize,
+        classes: usize,
         samples: &[Vec<f64>],
-        labels: &[bool],
+        labels: &[usize],
     ) -> Result<Self, grana_i18n::Fault> {
-        let positives = labels.iter().filter(|label| **label).count();
-        let negatives = labels.len() - positives;
-        let model = grana_measure::train_logistic(samples, labels).ok_or(
+        let mut counts = vec![0usize; classes];
+        for label in labels {
+            if *label < classes {
+                counts[*label] += 1;
+            }
+        }
+        let model = grana_measure::train_softmax(samples, labels, classes).ok_or(
             grana_i18n::Fault::PixelSamples {
                 minimum: 2,
-                positives,
-                negatives,
+                classes,
+                rows: labels.len(),
             },
         )?;
         Self::restore(
             features,
+            classes,
             PixelModelState {
                 mean: model.mean,
                 scale: model.scale,
                 weights: model.weights,
                 bias: model.bias,
-                positives,
-                negatives,
+                counts,
                 accuracy: model.accuracy,
             },
         )
@@ -774,37 +799,55 @@ impl PixelModel {
         &self.scale
     }
 
-    pub fn weights(&self) -> &[f64] {
+    pub fn weights(&self) -> &[Vec<f64>] {
         &self.weights
     }
 
-    pub fn bias(&self) -> f64 {
-        self.bias
+    pub fn bias(&self) -> &[f64] {
+        &self.bias
     }
 
-    pub fn positives(&self) -> usize {
-        self.positives
+    pub fn counts(&self) -> &[usize] {
+        &self.counts
     }
 
-    pub fn negatives(&self) -> usize {
-        self.negatives
+    pub fn samples(&self) -> usize {
+        self.counts.iter().sum()
     }
 
     pub fn accuracy(&self) -> f32 {
         self.accuracy
     }
 
-    pub fn probability(&self, values: &[f32]) -> Option<f32> {
+    fn logits(&self, values: &[f32]) -> Option<Vec<f64>> {
         if values.iter().any(|value| !value.is_finite()) {
             return None;
         }
-        let logit = self.weights.iter().zip(values).enumerate().fold(
-            self.bias,
-            |total, (slot, (weight, value))| {
-                total + weight * (f64::from(*value) - self.mean[slot]) / self.scale[slot]
-            },
-        );
-        Some(grana_measure::sigmoid(logit) as f32)
+        let mut logits = self
+            .weights
+            .iter()
+            .zip(&self.bias)
+            .map(|(weights, bias)| {
+                weights.iter().zip(values).enumerate().fold(
+                    *bias,
+                    |total, (slot, (weight, value))| {
+                        total + weight * (f64::from(*value) - self.mean[slot]) / self.scale[slot]
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        grana_measure::softmax_into(&mut logits);
+        Some(logits)
+    }
+
+    pub fn probabilities(&self, values: &[f32]) -> Option<Vec<f32>> {
+        self.logits(values)
+            .map(|values| values.into_iter().map(|value| value as f32).collect())
+    }
+
+    pub fn probability(&self, values: &[f32], class: usize) -> Option<f32> {
+        self.logits(values)
+            .and_then(|probabilities| probabilities.get(class).copied().map(|value| value as f32))
     }
 }
 
@@ -812,6 +855,8 @@ impl PixelModel {
 pub struct PixelClassifierSpec {
     channels: Vec<usize>,
     sigma: Option<f32>,
+    classes: Vec<String>,
+    target: usize,
     strokes: Vec<PixelStroke>,
     model: Option<PixelModel>,
 }
@@ -820,6 +865,8 @@ impl PixelClassifierSpec {
     pub fn new(
         channels: Vec<usize>,
         sigma: Option<f32>,
+        classes: Vec<String>,
+        target: usize,
         strokes: Vec<PixelStroke>,
         model: Option<PixelModel>,
     ) -> Result<Self, grana_i18n::Fault> {
@@ -836,14 +883,41 @@ impl PixelClassifierSpec {
         {
             return Err(grana_i18n::Fault::PixelSmoothSigma);
         }
+        if classes.len() < 2
+            || classes.len() > PIXEL_CLASS_LIMIT
+            || classes.iter().any(|name| name.trim().is_empty())
+            || classes
+                .iter()
+                .enumerate()
+                .any(|(index, name)| classes[..index].contains(name))
+        {
+            return Err(grana_i18n::Fault::PixelClasses);
+        }
+        if target >= classes.len() {
+            return Err(grana_i18n::Fault::PixelClasses);
+        }
+        if strokes.iter().any(|stroke| {
+            stroke
+                .class()
+                .class()
+                .is_some_and(|code| code as usize >= classes.len())
+        }) {
+            return Err(grana_i18n::Fault::PixelClasses);
+        }
         let spec = Self {
             channels,
             sigma,
+            classes,
+            target,
             strokes,
             model,
         };
         if let Some(model) = &spec.model
-            && model.weights.len() != spec.feature_count()
+            && (model.weights.len() != spec.classes.len()
+                || model
+                    .weights
+                    .iter()
+                    .any(|row| row.len() != spec.feature_count()))
         {
             return Err(grana_i18n::Fault::PixelWeights);
         }
@@ -856,6 +930,14 @@ impl PixelClassifierSpec {
 
     pub fn sigma(&self) -> Option<f32> {
         self.sigma
+    }
+
+    pub fn classes(&self) -> &[String] {
+        &self.classes
+    }
+
+    pub fn target(&self) -> usize {
+        self.target
     }
 
     pub fn strokes(&self) -> &[PixelStroke] {
@@ -885,23 +967,67 @@ impl PixelClassifierSpec {
         Self::new(
             self.channels.clone(),
             self.sigma,
+            self.classes.clone(),
+            self.target,
             strokes,
             self.model.clone(),
         )
     }
 
     pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_i18n::Fault> {
-        Self::new(channels, self.sigma, self.strokes.clone(), None)
+        Self::new(
+            channels,
+            self.sigma,
+            self.classes.clone(),
+            self.target,
+            self.strokes.clone(),
+            None,
+        )
     }
 
     pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_i18n::Fault> {
-        Self::new(self.channels.clone(), sigma, self.strokes.clone(), None)
+        Self::new(
+            self.channels.clone(),
+            sigma,
+            self.classes.clone(),
+            self.target,
+            self.strokes.clone(),
+            None,
+        )
+    }
+
+    pub fn with_classes(
+        &self,
+        classes: Vec<String>,
+        target: usize,
+    ) -> Result<Self, grana_i18n::Fault> {
+        Self::new(
+            self.channels.clone(),
+            self.sigma,
+            classes,
+            target,
+            self.strokes.clone(),
+            None,
+        )
+    }
+
+    pub fn with_target(&self, target: usize) -> Result<Self, grana_i18n::Fault> {
+        Self::new(
+            self.channels.clone(),
+            self.sigma,
+            self.classes.clone(),
+            target,
+            self.strokes.clone(),
+            self.model.clone(),
+        )
     }
 
     pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_i18n::Fault> {
         Self::new(
             self.channels.clone(),
             self.sigma,
+            self.classes.clone(),
+            self.target,
             self.strokes.clone(),
             model,
         )
@@ -915,8 +1041,15 @@ impl PixelClassifierSpec {
             .iter()
             .map(|stroke| stroke.scaled(stretch))
             .collect();
-        Self::new(self.channels.clone(), sigma, strokes, self.model.clone())
-            .expect("a scaled pixel classifier keeps its features")
+        Self::new(
+            self.channels.clone(),
+            sigma,
+            self.classes.clone(),
+            self.target,
+            strokes,
+            self.model.clone(),
+        )
+        .expect("a scaled pixel classifier keeps its features")
     }
 }
 
@@ -1520,6 +1653,8 @@ impl DerivedSpec {
                     PixelClassifierSpec::new(
                         channels,
                         spec.sigma(),
+                        spec.classes().to_vec(),
+                        spec.target(),
                         spec.strokes().to_vec(),
                         spec.model().cloned(),
                     )

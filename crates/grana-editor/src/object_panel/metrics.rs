@@ -69,8 +69,12 @@ pub(super) fn label_metrics(
     );
     if set.classifier().is_some() {
         options.push((
-            Some(ObjectColor::Score),
-            grana_i18n::object::classifier_score(language).to_string(),
+            Some(ObjectColor::ClassifierClass),
+            grana_i18n::object::classifier_class(language).to_string(),
+        ));
+        options.push((
+            Some(ObjectColor::ClassifierProbability),
+            grana_i18n::object::classifier_probability(language).to_string(),
         ));
     }
     options

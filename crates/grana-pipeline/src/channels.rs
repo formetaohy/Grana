@@ -216,6 +216,16 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                     channel.hash(&mut hasher);
                 }
                 classifier.sigma().map(f32::to_bits).hash(&mut hasher);
+                for name in classifier.classes() {
+                    name.hash(&mut hasher);
+                }
+                classifier.target().hash(&mut hasher);
+                for stroke in classifier.strokes() {
+                    stroke.frame().hash(&mut hasher);
+                    stroke.class().code().hash(&mut hasher);
+                    stroke.radius().to_bits().hash(&mut hasher);
+                    stroke.points().len().hash(&mut hasher);
+                }
                 match classifier.model() {
                     Some(model) => {
                         true.hash(&mut hasher);
@@ -225,10 +235,14 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                         for value in model.scale() {
                             value.to_bits().hash(&mut hasher);
                         }
-                        for value in model.weights() {
+                        for class in model.weights() {
+                            for value in class {
+                                value.to_bits().hash(&mut hasher);
+                            }
+                        }
+                        for value in model.bias() {
                             value.to_bits().hash(&mut hasher);
                         }
-                        model.bias().to_bits().hash(&mut hasher);
                     }
                     None => false.hash(&mut hasher),
                 }

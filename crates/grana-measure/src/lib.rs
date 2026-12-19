@@ -29,7 +29,9 @@ mod spatial;
 mod table;
 
 pub use child::{Child, ChildField, ChildMetric};
-pub use classifier::{Classifier, ClassifierState, SCORE_KEY, SCORE_LABEL};
+pub use classifier::{
+    CLASS_KEY, CLASS_LABEL, Classifier, ClassifierState, PROBABILITY_KEY, PROBABILITY_LABEL,
+};
 pub use cluster::{ClusterSample, ClusteredWelch};
 pub use coloc::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
@@ -47,7 +49,10 @@ pub use formula::{Formula, FormulaError};
 pub use frame::{Frame, FrameSource, Kind};
 pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
 pub use lasso::Lasso;
-pub use logistic::{LogisticRegression, sigmoid, train_logistic};
+pub use logistic::{
+    LogisticRegression, SoftmaxRegression, sigmoid, softmax, softmax_into, train_logistic,
+    train_softmax,
+};
 pub use mask::Mask;
 pub use measured::Measured;
 pub use metric::{Measurement, Statistic, TrackMeasurement};

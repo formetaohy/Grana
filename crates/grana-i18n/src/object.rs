@@ -60,7 +60,8 @@ labels! {
     show_all => "Show All" / "全部显示";
     hide_selected => "Hide Selected" / "隐藏选中";
     target => "Target" / "目标";
-    classifier_score => "Classifier score" / "分类器分数";
+    classifier_class => "Classifier class" / "分类器类别";
+    classifier_probability => "Classifier probability" / "分类器概率";
     label_color => "Object label" / "对象标签";
     coloring => "Coloring" / "着色";
     color => "Color" / "颜色";
@@ -72,6 +73,8 @@ labels! {
     label_pending => "Name the label first" / "请先填写标签名称";
     train_classifier => "Train Classifier" / "训练分类器";
     retrain_classifier => "Retrain Classifier" / "重新训练分类器";
+    train_labelled_classifier => "Train from Labels" / "按标签训练";
+    retrain_labelled_classifier => "Retrain from Labels" / "按标签重新训练";
     clear_classifier => "Clear Classifier" / "清除分类器";
     object_set => "Object Set" / "对象集";
     origin => "Origin" / "来源";
@@ -148,7 +151,7 @@ messages! {
     ready_detect(channel: &str) => "{channel}" / "{channel}";
     hidden_suffix(count: usize) => " · {count} hidden" / " · {count} 隐藏";
     hidden_count(count: usize) => "{count} hidden" / "{count} 隐藏";
-    classifier_fit(measurements: usize, kept: usize, excluded: usize, percent: f32) => "{measurements}M · +{kept}/−{excluded} · {percent:.0}%" / "{measurements} 项 · +{kept}/−{excluded} · {percent:.0}%";
+    classifier_fit(measurements: usize, classes: usize, samples: usize, percent: f32) => "{measurements}M · {classes} classes · {samples} samples · {percent:.0}%" / "{measurements} 项 · {classes} 类 · {samples} 样本 · {percent:.0}%";
     measurements(count: usize) => "{count} Measurements" / "{count} 个测量项";
     gate_rows(kept: usize, total: usize) => "{kept} / {total} gated" / "已门控 {kept} / {total}";
     imported_from(label: &str) => "{label}" / "{label}";

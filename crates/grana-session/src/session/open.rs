@@ -440,6 +440,7 @@ impl Session {
             | Origin::Tiff
             | Origin::Bdv
             | Origin::Czi
+            | Origin::Dicom
             | Origin::Nd2
             | Origin::Lif
             | Origin::Mrc
@@ -669,6 +670,7 @@ impl Session {
             (false, Some(Format::Tiff)) => Dataset::tiff(opened.name, opened.pyramid),
             (false, Some(Format::Bdv)) => Dataset::bdv(opened.name, opened.pyramid),
             (false, Some(Format::Czi)) => Dataset::czi(opened.name, opened.pyramid),
+            (false, Some(Format::Dicom)) => Dataset::dicom(opened.name, opened.pyramid),
             (false, Some(Format::Nd2)) => Dataset::nd2(opened.name, opened.pyramid),
             (false, Some(Format::Lif)) => Dataset::lif(opened.name, opened.pyramid),
             (false, Some(Format::Mrc)) => Dataset::mrc(opened.name, opened.pyramid),

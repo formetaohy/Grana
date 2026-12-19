@@ -293,10 +293,13 @@ struct Reserved {
     encoded: Encoded,
 }
 
+const SINK_BUFFER: usize = 256 * 1024;
+
 struct SpillSink {
     file: Arc<File>,
     offset: u64,
     written: u64,
+    buffer: Vec<u8>,
     digester: Digester,
 }
 
@@ -306,25 +309,44 @@ impl SpillSink {
             file,
             offset,
             written: 0,
+            buffer: Vec::with_capacity(SINK_BUFFER),
             digester: Digester::new(),
         }
     }
 
-    fn finish(self) -> (Digest, u64) {
-        (self.digester.finish(), self.written)
+    fn flush_buffer(&mut self) -> std::io::Result<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let start = self.written - self.buffer.len() as u64;
+        Scratch::pwrite(&self.file, self.offset + start, &self.buffer)?;
+        self.buffer.clear();
+        Ok(())
+    }
+
+    fn finish(mut self) -> std::io::Result<(Digest, u64)> {
+        self.flush_buffer()?;
+        Ok((self.digester.finish(), self.written))
     }
 }
 
 impl Write for SpillSink {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        Scratch::pwrite(&self.file, self.offset + self.written, bytes)?;
+        if self.buffer.len() + bytes.len() > SINK_BUFFER {
+            self.flush_buffer()?;
+        }
+        if bytes.len() >= SINK_BUFFER {
+            Scratch::pwrite(&self.file, self.offset + self.written, bytes)?;
+        } else {
+            self.buffer.extend_from_slice(bytes);
+        }
         self.digester.update(bytes);
         self.written += bytes.len() as u64;
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        self.flush_buffer()
     }
 }
 
@@ -1017,7 +1039,7 @@ impl SpillStore {
             .map(|item| {
                 let mut sink = SpillSink::new(Arc::clone(&handle), item.encoded.offset);
                 match item.payload.encode_to(&mut sink) {
-                    Ok(()) => Ok(sink.finish()),
+                    Ok(()) => sink.finish(),
                     Err(error) => Err(error),
                 }
             })

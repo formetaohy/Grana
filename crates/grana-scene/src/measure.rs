@@ -1694,7 +1694,8 @@ fn highlighted(column: &grana_measure::Column) -> bool {
         || key.starts_with("sphericity")
         || key.starts_with("pearson_")
         || key.starts_with("overlap_")
-        || key.starts_with(grana_measure::SCORE_KEY)
+        || key.starts_with(grana_measure::PROBABILITY_KEY)
+        || key == grana_measure::CLASS_KEY
         || key.ends_with("_inside")
         || key.ends_with("_count")
 }

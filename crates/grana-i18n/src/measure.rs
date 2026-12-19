@@ -72,6 +72,9 @@ pub fn term(language: Language, english: &str) -> Option<String> {
         "intensity" => "强度",
         "classifier" => "分类器",
         "class" => "类别",
+        "classifier class" => "分类器类别",
+        "probability" => "概率",
+        "classifier probability" => "分类器概率",
         "Manual label" => "手工标签",
         "target" => "目标",
         "children" => "子对象",
@@ -205,6 +208,12 @@ fn phrase(language: Language, label: &str) -> Option<String> {
         let name = term(language, "classifier")?;
         if let Some(aggregate) = term(language, rest) {
             return Some(format!("{name} {aggregate}"));
+        }
+        if let Some((field, aggregate)) = rest.split_once(' ')
+            && let (Some(field), Some(aggregate)) =
+                (term(language, field), term(language, aggregate))
+        {
+            return Some(format!("{name} {field} {aggregate}"));
         }
     }
     if let Some(rest) = label.strip_prefix("ellipsoid axis ")

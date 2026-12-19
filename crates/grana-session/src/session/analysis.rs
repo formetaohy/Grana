@@ -804,6 +804,32 @@ impl Session {
             .as_mut()
             .expect("the classifier names a scene")
             .train_classifier(set, &features, &rows);
+        self.report_classifier(set, outcome);
+    }
+
+    pub(super) fn train_labelled_classifier(
+        &mut self,
+        set: ObjectSetId,
+        features: Vec<grana_measure::Measurement>,
+    ) {
+        if self.loading.is_some() || self.document.scene.is_none() {
+            return;
+        }
+        if features.is_empty() {
+            self.notices
+                .say(Message::error(Notice::ChooseAtLeastOneMeasurement));
+            return;
+        }
+        let outcome = self
+            .document
+            .scene
+            .as_mut()
+            .expect("the classifier names a scene")
+            .train_labelled_classifier(set, &features);
+        self.report_classifier(set, outcome);
+    }
+
+    fn report_classifier(&mut self, set: ObjectSetId, outcome: Result<(), Fault>) {
         match outcome {
             Ok(()) => {
                 let summary = self
@@ -814,6 +840,7 @@ impl Session {
                     .and_then(|set| set.classifier())
                     .map(|classifier| grana_i18n::notice::Notice::ClassifierTrained {
                         measurements: classifier.features().len(),
+                        classes: classifier.classes().len(),
                         accuracy: classifier.accuracy(),
                     });
                 self.notices.offer(summary.map(Message::info));

@@ -1936,13 +1936,27 @@ impl Objects {
                         .collect(),
                 ))
             }
-            ObjectColor::Score => {
+            ObjectColor::ClassifierProbability => {
                 let Some(classifier) = set.classifier() else {
                     return Ok(None);
                 };
                 Ok(Some(
                     (0..frame.object_count())
                         .map(|object| classifier.score(frame.objects(), object, step) as f32)
+                        .collect(),
+                ))
+            }
+            ObjectColor::ClassifierClass => {
+                let Some(classifier) = set.classifier() else {
+                    return Ok(None);
+                };
+                Ok(Some(
+                    (0..frame.object_count())
+                        .map(|object| {
+                            classifier
+                                .class_code(frame.objects(), object, step)
+                                .map_or(f32::NAN, |code| code as f32)
+                        })
                         .collect(),
                 ))
             }
@@ -2070,9 +2084,9 @@ impl Objects {
                     "a relation field colors the objects of its set"
                 );
             }
-            Some(ObjectColor::Score) => assert!(
+            Some(ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability) => assert!(
                 set.classifier().is_some(),
-                "a classifier score colors a classified object set"
+                "a classifier metric colors a classified object set"
             ),
             Some(ObjectColor::Coloc { pair, .. }) => {
                 assert!(
@@ -2226,8 +2240,9 @@ impl Objects {
             }
             ObjectColor::External(_)
             | ObjectColor::Identity
+            | ObjectColor::ClassifierClass
             | ObjectColor::Measurement(grana_measure::Measurement::SpineType) => Ok(None),
-            ObjectColor::Coloc { .. } | ObjectColor::Score => {
+            ObjectColor::Coloc { .. } | ObjectColor::ClassifierProbability => {
                 let Some(values) = self.metric_values(id, metric, time)? else {
                     return Ok(None);
                 };

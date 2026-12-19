@@ -707,7 +707,14 @@ fn pixel_classifier_channel(
     let Some(model) = classifier.model() else {
         return Ok(VoxelData::F32(vec![f32::NAN; count]));
     };
-    let mut logits = vec![model.bias(); count];
+    let classes = model.weights().len();
+    let target = classifier.target();
+    let mut logits = vec![0.0f64; count * classes];
+    for (class, bias) in model.bias().iter().enumerate() {
+        for index in 0..count {
+            logits[index * classes + class] = *bias;
+        }
+    }
     let mut valid = vec![true; count];
     let mut scratch = vec![0.0f32; count];
     for (slot, (channel, smooth)) in classifier.features().enumerate() {
@@ -719,24 +726,35 @@ fn pixel_classifier_channel(
         data.write_values_absent_as_nan(source.no_data(), &mut scratch);
         let mean = model.mean()[slot];
         let scale = model.scale()[slot];
-        let weight = model.weights()[slot];
+        let weights = model
+            .weights()
+            .iter()
+            .map(|row| row[slot])
+            .collect::<Vec<_>>();
         for index in 0..count {
-            if valid[index] && scratch[index].is_finite() {
-                logits[index] += weight * (f64::from(scratch[index]) - mean) / scale;
-            } else {
+            if !valid[index] || !scratch[index].is_finite() {
                 valid[index] = false;
+                continue;
+            }
+            let value = (f64::from(scratch[index]) - mean) / scale;
+            let base = index * classes;
+            for (class, weight) in weights.iter().enumerate() {
+                logits[base + class] += weight * value;
             }
         }
     }
-    let values = logits
-        .into_iter()
-        .zip(valid)
-        .map(|(logit, valid)| {
-            if valid {
-                grana_measure::sigmoid(logit) as f32
-            } else {
-                f32::NAN
+    let values = (0..count)
+        .map(|index| {
+            if !valid[index] {
+                return f32::NAN;
             }
+            let row = &logits[index * classes..(index + 1) * classes];
+            let maximum = row.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let total = row
+                .iter()
+                .map(|logit| (*logit - maximum).exp())
+                .sum::<f64>();
+            ((row[target] - maximum).exp() / total) as f32
         })
         .collect();
     Ok(VoxelData::F32(values))

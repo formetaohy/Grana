@@ -8,6 +8,7 @@ pub enum Origin {
     Tiff,
     Bdv,
     Czi,
+    Dicom,
     Nd2,
     Lif,
     Mrc,
@@ -61,6 +62,14 @@ impl Dataset {
             name: name.into(),
             pyramid,
             origin: Origin::Czi,
+        }
+    }
+
+    pub fn dicom(name: impl Into<String>, pyramid: Pyramid) -> Self {
+        Self {
+            name: name.into(),
+            pyramid,
+            origin: Origin::Dicom,
         }
     }
 

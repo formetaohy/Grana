@@ -347,6 +347,8 @@ impl Decode for DerivedSpec {
                     return Err(FAULT_VALUE);
                 }
                 let sigma = Option::<f32>::decode(reader)?;
+                let classes = Vec::<String>::decode(reader)?;
+                let target = reader.count(1)?;
                 let count = reader.count(13)?;
                 let mut strokes = Vec::with_capacity(reserve(count));
                 for _ in 0..count {
@@ -371,22 +373,25 @@ impl Decode for DerivedSpec {
                 let model = if reader.bool()? {
                     let mean = Vec::<f64>::decode(reader)?;
                     let scale = Vec::<f64>::decode(reader)?;
-                    let weights = Vec::<f64>::decode(reader)?;
-                    let bias = reader.f64()?;
-                    let positives = reader.u32()? as usize;
-                    let negatives = reader.u32()? as usize;
+                    let weights = Vec::<Vec<f64>>::decode(reader)?;
+                    let bias = Vec::<f64>::decode(reader)?;
+                    let count = reader.count(4)?;
+                    let mut counts = Vec::with_capacity(reserve(count));
+                    for _ in 0..count {
+                        counts.push(reader.u32()? as usize);
+                    }
                     let accuracy = reader.f32()?;
                     let features = channels.len() * if sigma.is_some() { 2 } else { 1 };
                     Some(
                         grana_scene::PixelModel::restore(
                             features,
+                            classes.len(),
                             grana_scene::PixelModelState {
                                 mean,
                                 scale,
                                 weights,
                                 bias,
-                                positives,
-                                negatives,
+                                counts,
                                 accuracy,
                             },
                         )
@@ -396,8 +401,10 @@ impl Decode for DerivedSpec {
                     None
                 };
                 Operation::PixelClassifier(
-                    grana_scene::PixelClassifierSpec::new(channels, sigma, strokes, model)
-                        .map_err(|_| FAULT_VALUE)?,
+                    grana_scene::PixelClassifierSpec::new(
+                        channels, sigma, classes, target, strokes, model,
+                    )
+                    .map_err(|_| FAULT_VALUE)?,
                 )
             }
             10 => {
@@ -2469,7 +2476,7 @@ impl Decode for ObjectColor {
                     field: ChildField::decode(reader)?,
                 })
             }
-            3 => Ok(Self::Score),
+            3 => Ok(Self::ClassifierClass),
             4 => {
                 let pair = ColocPair::decode(reader)?;
                 let metric = ColocMetric::from_index(reader.u8()?).ok_or(FAULT_SHAPE)?;
@@ -2478,6 +2485,7 @@ impl Decode for ObjectColor {
             5 => Ok(Self::Identity),
             6 => Ok(Self::External(reader.u32()?)),
             7 => Ok(Self::Formula(reader.u32()?)),
+            8 => Ok(Self::ClassifierProbability),
             _ => Err(FAULT_SHAPE),
         }
     }
@@ -2522,15 +2530,27 @@ impl Decode for ObjectColoc {
 
 impl Decode for ClassifierState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let features = Vec::<Measurement>::decode(reader)?;
+        let classes = Vec::<String>::decode(reader)?;
+        let mean = Vec::<f64>::decode(reader)?;
+        let scale = Vec::<f64>::decode(reader)?;
+        let weights = Vec::<Vec<f64>>::decode(reader)?;
+        let bias = Vec::<f64>::decode(reader)?;
+        let count = reader.count(4)?;
+        let mut counts = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            counts.push(reader.u32()? as usize);
+        }
+        let accuracy = reader.f32()?;
         let state = Self {
-            features: Vec::<Measurement>::decode(reader)?,
-            mean: Vec::<f64>::decode(reader)?,
-            scale: Vec::<f64>::decode(reader)?,
-            weights: Vec::<f64>::decode(reader)?,
-            bias: reader.f64()?,
-            positives: reader.u32()? as usize,
-            negatives: reader.u32()? as usize,
-            accuracy: reader.f32()?,
+            features,
+            classes,
+            mean,
+            scale,
+            weights,
+            bias,
+            counts,
+            accuracy,
         };
         grana_measure::Classifier::restore(state.clone()).map_err(|_| FAULT_VALUE)?;
         Ok(state)

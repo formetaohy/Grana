@@ -20,6 +20,7 @@ pub enum Format {
     Lif,
     Mrc,
     Ims,
+    Dicom,
     Readout,
 }
 
@@ -32,6 +33,7 @@ pub(crate) enum Reader {
     Lif(grana_format::lif::Image),
     Mrc(grana_format::mrc::Image),
     Ims(grana_format::ims::Image),
+    Dicom(grana_format::dicom::Image),
     Readout(grana_format::readout::Image),
 }
 
@@ -42,9 +44,31 @@ impl Reader {
         group: Option<&str>,
     ) -> Result<(Self, Vec<Series>), Error> {
         if path.is_dir() {
-            let root = grana_format::zarr::Root::local(path)?;
-            let (image, series) = open_zarr(root, path, series, group)?;
-            return Ok((Self::Zarr(image), series));
+            if is_zarr(path) {
+                let root = grana_format::zarr::Root::local(path)?;
+                let (image, series) = open_zarr(root, path, series, group)?;
+                return Ok((Self::Zarr(image), series));
+            }
+            if grana_format::dicom::is_directory(path) {
+                let image = grana_format::dicom::Image::open(path, series)?;
+                let scenes = image
+                    .scenes()
+                    .iter()
+                    .map(|scene| {
+                        Series::new(
+                            scene.extent(),
+                            scene.channels(),
+                            scene.frames(),
+                            scene.name().map(str::to_string),
+                        )
+                    })
+                    .collect();
+                return Ok((Self::Dicom(image), scenes));
+            }
+            return Err(Error::Unsupported {
+                path: path.to_path_buf(),
+                detail: "the folder holds no image grana can read".to_string(),
+            });
         }
         if is_czi(path)? {
             let image = grana_format::czi::Image::open(path, series)?;
@@ -126,6 +150,22 @@ impl Reader {
                 .collect();
             return Ok((Self::Ims(image), scenes));
         }
+        if grana_format::dicom::is_dicom(path) {
+            let image = grana_format::dicom::Image::open(path, series)?;
+            let scenes = image
+                .scenes()
+                .iter()
+                .map(|scene| {
+                    Series::new(
+                        scene.extent(),
+                        scene.channels(),
+                        scene.frames(),
+                        scene.name().map(str::to_string),
+                    )
+                })
+                .collect();
+            return Ok((Self::Dicom(image), scenes));
+        }
         if grana_format::bdv::is_bdv(path) {
             let image = grana_format::bdv::Image::open(path, series)?;
             let scenes = image
@@ -200,6 +240,7 @@ impl Reader {
             Self::Lif(image) => image.pyramid(),
             Self::Mrc(image) => image.pyramid(),
             Self::Ims(image) => image.pyramid(),
+            Self::Dicom(image) => image.pyramid(),
             Self::Readout(image) => image.pyramid(),
         }
     }
@@ -214,6 +255,7 @@ impl Reader {
             Self::Lif(image) => image.name(),
             Self::Mrc(image) => image.name(),
             Self::Ims(image) => image.name(),
+            Self::Dicom(image) => image.name(),
             Self::Readout(image) => image.name(),
         }
     }
@@ -228,6 +270,7 @@ impl Reader {
             Self::Lif(_) => Some(Format::Lif),
             Self::Mrc(_) => Some(Format::Mrc),
             Self::Ims(_) => Some(Format::Ims),
+            Self::Dicom(_) => Some(Format::Dicom),
             Self::Readout(_) => Some(Format::Readout),
         }
     }
@@ -242,7 +285,8 @@ impl Reader {
             | Self::Nd2(_)
             | Self::Lif(_)
             | Self::Mrc(_)
-            | Self::Ims(_) => None,
+            | Self::Ims(_)
+            | Self::Dicom(_) => None,
         }
     }
 
@@ -256,6 +300,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => None,
         }
     }
@@ -270,6 +315,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => Ok(Labels::empty()),
         }
     }
@@ -284,6 +330,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => Ok(grana_format::zarr::Tables::empty()),
         }
     }
@@ -298,6 +345,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => Ok(grana_format::zarr::Elements::empty()),
         }
     }
@@ -312,6 +360,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => None,
         }
     }
@@ -326,6 +375,7 @@ impl Reader {
             Self::Lif(image) => Some(image.stamp()),
             Self::Mrc(image) => Some(image.stamp()),
             Self::Ims(image) => Some(image.stamp()),
+            Self::Dicom(image) => Some(image.stamp()),
             Self::Readout(image) => Some(image.stamp()),
         }
     }
@@ -345,6 +395,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => Ok(None),
         }
     }
@@ -369,6 +420,7 @@ impl Reader {
             Self::Lif(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Mrc(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Ims(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
+            Self::Dicom(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
             Self::Readout(image) => Ok(image.read_region(time, level, channel, x, y, z)?),
         }
     }
@@ -399,6 +451,7 @@ impl Reader {
             | Self::Lif(_)
             | Self::Mrc(_)
             | Self::Ims(_)
+            | Self::Dicom(_)
             | Self::Readout(_) => Warp::IDENTITY,
         }
     }
@@ -422,6 +475,7 @@ impl Reader {
             Self::Lif(image) => Ok(Some(image.stamp())),
             Self::Mrc(image) => Ok(Some(image.stamp())),
             Self::Ims(image) => Ok(Some(image.stamp())),
+            Self::Dicom(image) => Ok(Some(image.stamp())),
             Self::Readout(image) => Ok(Some(image.stamp())),
         }
     }
@@ -693,7 +747,7 @@ fn is_zarr(path: &Path) -> bool {
 
 pub fn is_image(path: &Path) -> bool {
     if path.is_dir() {
-        return is_zarr(path);
+        return is_zarr(path) || grana_format::dicom::is_directory(path);
     }
     if let Some(prefix) = prefix(path, 10)
         && recognised(&prefix)
@@ -707,6 +761,9 @@ pub fn is_image(path: &Path) -> bool {
         return true;
     }
     if grana_format::ims::is_ims(path) {
+        return true;
+    }
+    if grana_format::dicom::is_dicom(path) {
         return true;
     }
     if grana_format::nd2::is_nd2(path) {
@@ -744,7 +801,13 @@ fn prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
 
 pub fn series_count(path: &Path) -> Result<usize, Error> {
     if path.is_dir() {
-        return series_count_at(&grana_format::zarr::Root::local(path)?);
+        if is_zarr(path) {
+            return series_count_at(&grana_format::zarr::Root::local(path)?);
+        }
+        if grana_format::dicom::is_directory(path) {
+            return Ok(grana_format::dicom::scene_count(path)?);
+        }
+        return Ok(1);
     }
     if is_czi(path)? {
         return Ok(grana_format::czi::scene_count(path)?);
@@ -760,6 +823,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
     }
     if grana_format::ims::is_ims(path) {
         return Ok(grana_format::ims::scene_count(path)?);
+    }
+    if grana_format::dicom::is_dicom(path) {
+        return Ok(grana_format::dicom::scene_count(path)?);
     }
     if grana_format::bdv::is_bdv(path) {
         return Ok(grana_format::bdv::xml::parse(path)?.setups.len());
@@ -785,7 +851,16 @@ fn series_count_at(root: &grana_format::zarr::Root) -> Result<usize, Error> {
 
 pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     if path.is_dir() {
-        return series_names_at(&grana_format::zarr::Root::local(path)?);
+        if is_zarr(path) {
+            return series_names_at(&grana_format::zarr::Root::local(path)?);
+        }
+        if grana_format::dicom::is_directory(path) {
+            return Ok(grana_format::dicom::scenes(path)?
+                .into_iter()
+                .map(|scene| scene.name().map(str::to_string))
+                .collect());
+        }
+        return Ok(Vec::new());
     }
     if is_czi(path)? {
         return Ok(grana_format::czi::scenes(path)?
@@ -813,6 +888,12 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
     }
     if grana_format::ims::is_ims(path) {
         return Ok(grana_format::ims::scenes(path)?
+            .into_iter()
+            .map(|scene| scene.name().map(str::to_string))
+            .collect());
+    }
+    if grana_format::dicom::is_dicom(path) {
+        return Ok(grana_format::dicom::scenes(path)?
             .into_iter()
             .map(|scene| scene.name().map(str::to_string))
             .collect());
@@ -862,7 +943,7 @@ fn series_names_at(root: &grana_format::zarr::Root) -> Result<Vec<Option<String>
 }
 
 pub fn series_group(path: &Path, series: usize) -> Result<Option<String>, Error> {
-    if !path.is_dir() {
+    if !path.is_dir() || !is_zarr(path) {
         return Ok(None);
     }
     series_group_at(&grana_format::zarr::Root::local(path)?, series)
@@ -904,7 +985,7 @@ fn series_group_at(
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
     match source {
         Source::File { path, .. } => {
-            if !path.is_dir() {
+            if !path.is_dir() || !is_zarr(path) {
                 return Ok(None);
             }
             plate_of_root(&grana_format::zarr::Root::local(path)?)
@@ -984,6 +1065,20 @@ pub fn dataset_name(path: &Path) -> String {
     }
     if name.to_ascii_lowercase().ends_with(".ims") {
         return grana_format::ims::dataset_name(Path::new(name));
+    }
+    if path.is_dir() && !is_zarr(path) && grana_format::dicom::is_directory(path) {
+        return grana_format::dicom::dataset_name(path);
+    }
+    if Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            grana_format::dicom::EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
+    {
+        return grana_format::dicom::dataset_name(Path::new(name));
     }
     if grana_format::readout::has_extension(Path::new(name)) {
         return grana_format::readout::dataset_name(Path::new(name));

@@ -24,12 +24,12 @@ pub use spec::{
     MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec,
     MetricSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec, MorphSampleSpec, MorphologyKind,
     MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec,
-    PixelClassSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec,
-    PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec,
-    RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec,
-    SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
-    SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
-    TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec,
+    ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec,
+    RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetOperator, SetSpec,
+    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec,
+    SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec,
+    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;

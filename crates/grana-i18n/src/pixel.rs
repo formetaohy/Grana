@@ -19,10 +19,13 @@ labels! {
     import => "Import Preset" / "导入预设";
     operator => "Pixel Classifier" / "像素分类器";
     invalid => "This channel cannot be annotated" / "此通道无法标注";
+    add_class => "Add Class" / "添加类别";
+    class_name => "Class name" / "类别名称";
+    output_class => "Output class" / "输出类别";
 }
 
 messages! {
-    fit(features: usize, foreground: usize, background: usize, percent: f32) => "{features}F · +{foreground}/−{background} · {percent:.0}%" / "{features} 特征 · +{foreground}/−{background} · {percent:.0}%";
+    fit(features: usize, classes: usize, samples: usize, percent: f32) => "{features}F · {classes} classes · {samples} voxels · {percent:.0}%" / "{features} 特征 · {classes} 类 · {samples} 体素 · {percent:.0}%";
     smoothing_value(sigma: f32, unit: &str) => "σ {sigma:.2} {unit}" / "σ {sigma:.2} {unit}";
     strokes(count: usize) => "{count} strokes" / "{count} 笔画";
 }

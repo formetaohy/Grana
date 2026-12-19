@@ -270,6 +270,8 @@ impl Encode for DerivedSpec {
                     writer.u32(*channel as u32);
                 }
                 classifier.sigma().encode(writer);
+                classifier.classes().to_vec().encode(writer);
+                writer.count(classifier.target());
                 writer.u32(classifier.strokes().len() as u32);
                 for stroke in classifier.strokes() {
                     writer.u32(stroke.frame());
@@ -288,9 +290,11 @@ impl Encode for DerivedSpec {
                         model.mean().to_vec().encode(writer);
                         model.scale().to_vec().encode(writer);
                         model.weights().to_vec().encode(writer);
-                        writer.f64(model.bias());
-                        writer.count(model.positives());
-                        writer.count(model.negatives());
+                        model.bias().to_vec().encode(writer);
+                        writer.count(model.counts().len());
+                        for count in model.counts() {
+                            writer.count(*count);
+                        }
                         writer.f32(model.accuracy());
                     }
                     None => writer.bool(false),
@@ -1606,7 +1610,7 @@ impl Encode for ObjectColor {
                 writer.u64(target.raw());
                 field.encode(writer);
             }
-            Self::Score => writer.u8(3),
+            Self::ClassifierClass => writer.u8(3),
             Self::Coloc { pair, metric } => {
                 writer.u8(4);
                 pair.encode(writer);
@@ -1621,6 +1625,7 @@ impl Encode for ObjectColor {
                 writer.u8(7);
                 writer.u32(*index);
             }
+            Self::ClassifierProbability => writer.u8(8),
         }
     }
 }
@@ -1628,12 +1633,15 @@ impl Encode for ObjectColor {
 impl Encode for ClassifierState {
     fn encode(&self, writer: &mut Encoder<'_>) {
         self.features.encode(writer);
+        self.classes.encode(writer);
         self.mean.encode(writer);
         self.scale.encode(writer);
         self.weights.encode(writer);
-        writer.f64(self.bias);
-        writer.count(self.positives);
-        writer.count(self.negatives);
+        self.bias.encode(writer);
+        writer.count(self.counts.len());
+        for count in &self.counts {
+            writer.count(*count);
+        }
         writer.f32(self.accuracy);
     }
 }

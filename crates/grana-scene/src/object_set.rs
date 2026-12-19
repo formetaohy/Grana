@@ -675,10 +675,16 @@ impl ObjectSet {
         }
         self.classifier = classifier;
         if self.classifier.is_none() {
-            if self.object_coloring.metric() == Some(ObjectColor::Score) {
+            if matches!(
+                self.object_coloring.metric(),
+                Some(ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability)
+            ) {
                 self.object_coloring.set_metric(None);
             }
-            if self.label == Some(ObjectColor::Score) {
+            if matches!(
+                self.label,
+                Some(ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability)
+            ) {
                 self.label = None;
             }
         }

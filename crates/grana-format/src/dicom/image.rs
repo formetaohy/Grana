@@ -1,0 +1,670 @@
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use grana_store::Pages;
+use grana_volume::{Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData};
+
+use crate::dicom::frame;
+use crate::dicom::metadata::{self, Header};
+use crate::dicom::parse;
+use crate::dicom::source::Source;
+use crate::error::{Error, Format};
+
+pub const EXTENSIONS: [&str; 2] = ["dcm", "dicom"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scene {
+    extent: Extent,
+    channels: usize,
+    frames: u32,
+    name: Option<String>,
+}
+
+impl Scene {
+    fn new(extent: Extent, channels: usize, frames: u32, name: Option<String>) -> Self {
+        Self {
+            extent,
+            channels,
+            frames,
+            name,
+        }
+    }
+
+    pub fn extent(&self) -> Extent {
+        self.extent
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    pub fn frames(&self) -> u32 {
+        self.frames
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+}
+
+struct Member {
+    source: Arc<Source>,
+    header: Arc<Header>,
+}
+
+type MemberFile = (PathBuf, Arc<Source>, Arc<Header>);
+type FrameSlot = (usize, u32);
+type Prepared = (Arc<Header>, Vec<Member>, Vec<FrameSlot>);
+
+pub struct Image {
+    name: String,
+    stamp: u64,
+    location: PathBuf,
+    scenes: Vec<Scene>,
+    pyramid: Pyramid,
+    header: Arc<Header>,
+    members: Vec<Member>,
+    frame_map: Vec<FrameSlot>,
+    frames: Arc<Pages<u32, Vec<u8>, Error>>,
+}
+
+pub fn is_dicom(path: &Path) -> bool {
+    if path.is_dir() {
+        return false;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    use std::io::Read;
+    let mut head = [0u8; 132];
+    let mut filled = 0usize;
+    while filled < head.len() {
+        match file.read(&mut head[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(_) => return false,
+        }
+    }
+    if filled >= 132 && &head[128..132] == b"DICM" {
+        return true;
+    }
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    if !EXTENSIONS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(extension))
+    {
+        return false;
+    }
+    if filled < 8 {
+        return false;
+    }
+    let little = u16::from_le_bytes([head[0], head[1]]);
+    let big = u16::from_be_bytes([head[0], head[1]]);
+    little <= 0x0010 || big <= 0x0010
+}
+
+pub fn is_directory(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        entry.file_type().is_ok_and(|kind| kind.is_file()) && extension_dicom(&entry.path())
+    })
+}
+
+fn extension_dicom(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
+}
+
+pub fn dataset_name(path: &Path) -> String {
+    let name = if path.is_dir() {
+        path.file_name()
+    } else {
+        path.file_stem()
+    };
+    name.and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("dataset")
+        .to_string()
+}
+
+pub fn scenes(path: &Path) -> Result<Vec<Scene>, Error> {
+    if path.is_dir() {
+        let groups = directory_groups(path)?;
+        let mut scenes = Vec::with_capacity(groups.len());
+        for group in groups {
+            let (header, _, _) = prepare_group(path, group)?;
+            scenes.push(scene_of(&header)?);
+        }
+        return Ok(scenes);
+    }
+    let (_, header) = load_file(path)?;
+    Ok(vec![scene_of(&header)?])
+}
+
+pub fn scene_count(path: &Path) -> Result<usize, Error> {
+    Ok(scenes(path)?.len())
+}
+
+fn scene_of(header: &Header) -> Result<Scene, Error> {
+    let extent = Extent::checked(header.columns, header.rows, header.depths).ok_or_else(|| {
+        Error::metadata(
+            Format::Dicom,
+            Path::new(""),
+            "the DICOM extent is outside the supported range",
+        )
+    })?;
+    Ok(Scene::new(
+        extent,
+        header.channels,
+        header.times,
+        header.series_name.clone(),
+    ))
+}
+
+fn load_file(path: &Path) -> Result<(Arc<Source>, Arc<Header>), Error> {
+    let mut source = Arc::new(Source::open(path)?);
+    let parsed = parse::parse(&source)?;
+    if let Some(bytes) = parsed.deflated {
+        source = Arc::new(Source::memory(path, bytes));
+    }
+    let header = metadata::parse(
+        &source,
+        &parsed.elements,
+        parsed.syntax.big(),
+        &parsed.transfer_syntax,
+    )?;
+    Ok((source, Arc::new(header)))
+}
+
+fn directory_groups(path: &Path) -> Result<Vec<Vec<MemberFile>>, Error> {
+    let entries = std::fs::read_dir(path).map_err(|error| {
+        Error::open(
+            Format::Dicom,
+            path,
+            format!("the directory cannot be read: {error}"),
+        )
+    })?;
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            Error::open(
+                Format::Dicom,
+                path,
+                format!("the directory cannot be read: {error}"),
+            )
+        })?;
+        let candidate = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) && extension_dicom(&candidate) {
+            files.push(candidate);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(Error::unsupported(
+            Format::Dicom,
+            path,
+            "the folder holds no DICOM file",
+        ));
+    }
+    let mut groups: Vec<(Option<String>, Vec<MemberFile>)> = Vec::new();
+    for file in files {
+        let (source, header) = load_file(&file)?;
+        let key = header.series_uid.clone();
+        match groups.iter_mut().find(|(held, _)| *held == key) {
+            Some((_, members)) => members.push((file, source, header)),
+            None => groups.push((key, vec![(file, source, header)])),
+        }
+    }
+    Ok(groups.into_iter().map(|(_, members)| members).collect())
+}
+
+fn prepare_group(location: &Path, mut members: Vec<MemberFile>) -> Result<Prepared, Error> {
+    if members.len() == 1 {
+        let (_, source, header) = members.pop().expect("a single member exists");
+        let frames = header.frames;
+        let frame_map = (0..frames).map(|frame| (0, frame)).collect();
+        let member = Member {
+            source,
+            header: Arc::clone(&header),
+        };
+        return Ok((header, vec![member], frame_map));
+    }
+    let positioned = members
+        .iter()
+        .all(|(_, _, header)| header.position.is_some());
+    if positioned {
+        let axis = (0..3)
+            .max_by(|left, right| {
+                let span = |axis: usize| {
+                    let low = members
+                        .iter()
+                        .filter_map(|(_, _, header)| header.position.map(|position| position[axis]))
+                        .fold(f64::INFINITY, f64::min);
+                    let high = members
+                        .iter()
+                        .filter_map(|(_, _, header)| header.position.map(|position| position[axis]))
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    high - low
+                };
+                span(*left)
+                    .partial_cmp(&span(*right))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(0);
+        members.sort_by(|left, right| {
+            left.2.position.unwrap()[axis]
+                .partial_cmp(&right.2.position.unwrap()[axis])
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| left.0.cmp(&right.0))
+        });
+    } else if members
+        .iter()
+        .all(|(_, _, header)| header.instance_number.is_some())
+    {
+        members.sort_by(|left, right| {
+            left.2
+                .instance_number
+                .cmp(&right.2.instance_number)
+                .then_with(|| left.0.cmp(&right.0))
+        });
+    }
+    let first = Arc::clone(&members[0].2);
+    for (_, _, header) in &members {
+        let same = header.rows == first.rows
+            && header.columns == first.columns
+            && header.samples == first.samples
+            && header.bits_allocated == first.bits_allocated
+            && header.bits_stored == first.bits_stored
+            && header.high_bit == first.high_bit
+            && header.signed == first.signed
+            && header.format == first.format;
+        if !same {
+            return Err(Error::metadata(
+                Format::Dicom,
+                location,
+                "the DICOM files of one series measure different samples",
+            ));
+        }
+    }
+    let total = members.iter().try_fold(0u32, |total, (_, _, header)| {
+        total.checked_add(header.frames).ok_or_else(|| {
+            Error::metadata(Format::Dicom, location, "the series frame count overflows")
+        })
+    })?;
+    let mut frame_map = Vec::with_capacity(total as usize);
+    let mut stored = Vec::with_capacity(members.len());
+    for (index, (_, source, header)) in members.into_iter().enumerate() {
+        for frame in 0..header.frames {
+            frame_map.push((index, frame));
+        }
+        stored.push(Member {
+            source,
+            header: Arc::clone(&header),
+        });
+    }
+    let mut combined = (*first).clone();
+    combined.frames = total;
+    combined.times = 1;
+    combined.depths = total;
+    combined.frame_interval = 1.0;
+    let spacing = if first.calibration.measured() {
+        let x = first.spacing.x();
+        let y = first.spacing.y();
+        let slice = first.slice_spacing.or_else(|| {
+            let positions = stored
+                .iter()
+                .filter_map(|member| member.header.position)
+                .collect::<Vec<_>>();
+            if positions.len() < 2 {
+                return None;
+            }
+            let axis = (0..3)
+                .max_by(|left, right| {
+                    let span = |axis: usize| {
+                        let low = positions
+                            .iter()
+                            .map(|position| position[axis])
+                            .fold(f64::INFINITY, f64::min);
+                        let high = positions
+                            .iter()
+                            .map(|position| position[axis])
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        high - low
+                    };
+                    span(*left)
+                        .partial_cmp(&span(*right))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(2);
+            let mut sorted = positions
+                .iter()
+                .map(|position| position[axis])
+                .collect::<Vec<_>>();
+            sorted.sort_by(|left, right| {
+                left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let deltas = sorted
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .filter(|delta| *delta > 1.0e-6)
+                .collect::<Vec<_>>();
+            if deltas.is_empty() {
+                return None;
+            }
+            let mean = deltas.iter().sum::<f64>() / deltas.len() as f64;
+            let value = (mean * 1000.0) as f32;
+            (value.is_finite() && value > 0.0).then_some(value)
+        });
+        match slice {
+            Some(z) => (Spacing::new(x, y, z), Calibration::Recorded),
+            None => (Spacing::new(x, y, x), Calibration::Assumed),
+        }
+    } else {
+        (first.spacing, first.calibration)
+    };
+    combined.spacing = spacing.0;
+    combined.calibration = spacing.1;
+    Ok((Arc::new(combined), stored, frame_map))
+}
+
+impl Image {
+    pub fn open(path: &Path, series: usize) -> Result<Self, Error> {
+        if path.is_dir() {
+            return Self::open_directory(path, series);
+        }
+        if series > 0 {
+            return Err(Error::unsupported(
+                Format::Dicom,
+                path,
+                format!("the DICOM file holds 1 image but image {series} was requested"),
+            ));
+        }
+        let (source, header) = load_file(path)?;
+        let frames = header.frames;
+        let frame_map = (0..frames).map(|frame| (0, frame)).collect();
+        let member = Member {
+            source,
+            header: Arc::clone(&header),
+        };
+        Self::assemble(
+            path,
+            path.to_path_buf(),
+            Arc::clone(&header),
+            vec![member],
+            frame_map,
+            vec![scene_of(&header)?],
+        )
+    }
+
+    fn open_directory(path: &Path, series: usize) -> Result<Self, Error> {
+        let groups = directory_groups(path)?;
+        if series >= groups.len() {
+            return Err(Error::unsupported(
+                Format::Dicom,
+                path,
+                format!(
+                    "the DICOM folder holds {} series and series {series} was requested",
+                    groups.len()
+                ),
+            ));
+        }
+        let mut selected = None;
+        let mut scenes = Vec::with_capacity(groups.len());
+        for (index, group) in groups.into_iter().enumerate() {
+            let (header, members, frame_map) = prepare_group(path, group)?;
+            scenes.push(scene_of(&header)?);
+            if index == series {
+                selected = Some((header, members, frame_map));
+            }
+        }
+        let (header, members, frame_map) = selected.expect("the selected series exists");
+        Self::assemble(path, path.to_path_buf(), header, members, frame_map, scenes)
+    }
+
+    fn assemble(
+        name_path: &Path,
+        location: PathBuf,
+        header: Arc<Header>,
+        members: Vec<Member>,
+        frame_map: Vec<(usize, u32)>,
+        scenes: Vec<Scene>,
+    ) -> Result<Self, Error> {
+        let extent =
+            Extent::checked(header.columns, header.rows, header.depths).ok_or_else(|| {
+                Error::metadata(
+                    Format::Dicom,
+                    &location,
+                    "the DICOM extent is outside the supported range",
+                )
+            })?;
+        let frames = Arc::new(Pages::new(256 << 20, |frame: &Vec<u8>| frame.len() as u64));
+        let channels = (0..header.channels)
+            .map(|channel| {
+                let mut census = Census::of(extent, header.times);
+                let reader = VoxelReader {
+                    location: &location,
+                    header: &header,
+                    members: &members,
+                    frame_map: &frame_map,
+                    cache: &frames,
+                };
+                let measured =
+                    census.measure(None, |time, ranges| reader.read(time, channel, &ranges))?;
+                Ok(ChannelInfo::measured(
+                    header.channel_names[channel].clone(),
+                    header.tint(channel),
+                    measured,
+                    header.format,
+                ))
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let calibration = if header.calibration.measured() {
+            header.calibration
+        } else {
+            Calibration::Uncalibrated
+        };
+        let pyramid = Pyramid::new(
+            vec![Level::new(extent, header.spacing)],
+            1,
+            channels,
+            header.times,
+            header.frame_interval,
+            calibration,
+        );
+        let metadata = file_stamp(name_path)?;
+        Ok(Self {
+            name: dataset_name(name_path),
+            stamp: metadata,
+            location,
+            scenes,
+            pyramid,
+            header,
+            members,
+            frame_map,
+            frames,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    pub fn scenes(&self) -> &[Scene] {
+        &self.scenes
+    }
+
+    pub fn pyramid(&self) -> &Pyramid {
+        &self.pyramid
+    }
+
+    pub fn read_region(
+        &self,
+        time: u32,
+        level: usize,
+        channel: usize,
+        x: Range<u32>,
+        y: Range<u32>,
+        z: Range<u32>,
+    ) -> Result<VoxelData, Error> {
+        self.validate(time, level, channel, &x, &y, &z)?;
+        let reader = VoxelReader {
+            location: &self.location,
+            header: &self.header,
+            members: &self.members,
+            frame_map: &self.frame_map,
+            cache: &self.frames,
+        };
+        reader.read(time, channel, &[x, y, z])
+    }
+
+    fn validate(
+        &self,
+        time: u32,
+        level: usize,
+        channel: usize,
+        x: &Range<u32>,
+        y: &Range<u32>,
+        z: &Range<u32>,
+    ) -> Result<(), Error> {
+        if level >= self.pyramid.level_count() {
+            return Err(Error::region(
+                Format::Dicom,
+                &self.location,
+                "the requested resolution level does not exist",
+            ));
+        }
+        if time >= self.pyramid.frame_count() {
+            return Err(Error::region(
+                Format::Dicom,
+                &self.location,
+                "the requested frame does not exist",
+            ));
+        }
+        if channel >= self.pyramid.channel_count() {
+            return Err(Error::region(
+                Format::Dicom,
+                &self.location,
+                "the requested channel does not exist",
+            ));
+        }
+        let extent = self.pyramid.level(0).extent();
+        let inside = x.start < x.end
+            && x.end <= extent.x()
+            && y.start < y.end
+            && y.end <= extent.y()
+            && z.start < z.end
+            && z.end <= extent.z();
+        if !inside {
+            return Err(Error::region(
+                Format::Dicom,
+                &self.location,
+                "the region lies outside the image extent",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn file_stamp(path: &Path) -> Result<u64, Error> {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        Error::open(
+            Format::Dicom,
+            path,
+            format!("the file cannot be read: {error}"),
+        )
+    })?;
+    Ok(grana_file::identity(path, &metadata))
+}
+
+struct VoxelReader<'a> {
+    location: &'a Path,
+    header: &'a Header,
+    members: &'a [Member],
+    frame_map: &'a [FrameSlot],
+    cache: &'a Pages<u32, Vec<u8>, Error>,
+}
+
+impl VoxelReader<'_> {
+    fn read(
+        &self,
+        time: u32,
+        channel: usize,
+        ranges: &[Range<u32>; 3],
+    ) -> Result<VoxelData, Error> {
+        let dimensions = [
+            ranges[0].end - ranges[0].start,
+            ranges[1].end - ranges[1].start,
+            ranges[2].end - ranges[2].start,
+        ];
+        let bytes_per_sample = self.header.bytes_per_sample;
+        let voxels = grana_volume::voxel_count(dimensions, bytes_per_sample).ok_or_else(|| {
+            Error::region(
+                Format::Dicom,
+                self.location,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
+        let total = voxels.checked_mul(bytes_per_sample).ok_or_else(|| {
+            Error::region(
+                Format::Dicom,
+                self.location,
+                "the requested region exceeds the voxel budget",
+            )
+        })?;
+        let mut out = vec![0u8; total];
+        let width = (ranges[0].end - ranges[0].start) as usize;
+        let height = (ranges[1].end - ranges[1].start) as usize;
+        let out_row = width * bytes_per_sample;
+        let slice = out_row * height;
+        let columns = self.header.columns as usize;
+        let samples = self.header.samples as usize;
+        let pixel_stride = samples * bytes_per_sample;
+        let row_stride = columns * pixel_stride;
+        for (depth_index, depth) in ranges[2].clone().enumerate() {
+            let global = time * self.header.depths + depth;
+            let (member_index, local_frame) =
+                *self.frame_map.get(global as usize).ok_or_else(|| {
+                    Error::region(
+                        Format::Dicom,
+                        self.location,
+                        "the requested frame does not exist",
+                    )
+                })?;
+            let member = &self.members[member_index];
+            let frame = self.cache.load(global, || {
+                frame::decode(&member.source, &member.header, local_frame)
+            })?;
+            for (row_index, line) in ranges[1].clone().enumerate() {
+                let target = depth_index * slice + row_index * out_row;
+                for column in 0..width {
+                    let source_x = ranges[0].start as usize + column;
+                    let at = line as usize * row_stride
+                        + source_x * pixel_stride
+                        + channel * bytes_per_sample;
+                    let to = target + column * bytes_per_sample;
+                    out[to..to + bytes_per_sample]
+                        .copy_from_slice(&frame[at..at + bytes_per_sample]);
+                }
+            }
+        }
+        Ok(VoxelData::reinterpret(self.header.format, &out))
+    }
+}

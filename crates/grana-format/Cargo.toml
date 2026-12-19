@@ -50,6 +50,7 @@ thiserror = { workspace = true }
 weezl = { workspace = true }
 zarrs = { workspace = true }
 zune-jpeg = { workspace = true }
+pure_jpegls = { workspace = true }
 zstd = { workspace = true }
 
 [dev-dependencies]
