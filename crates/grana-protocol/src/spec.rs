@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::Protocol;
 use crate::ProtocolError;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSpec {
     pub(crate) name: String,
@@ -42,7 +42,7 @@ pub struct ChannelSpec {
     pub(crate) tint: Option<[f32; 3]>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectionSpec {
     Mip,
@@ -68,14 +68,14 @@ impl ProjectionSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowSpec {
     pub(crate) low: f32,
     pub(crate) high: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -86,7 +86,7 @@ pub struct TransferSpec {
     pub(crate) identity: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StopSpec {
     pub(crate) position: f32,
@@ -94,7 +94,7 @@ pub struct StopSpec {
     pub(crate) opacity: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderSpec {
     pub(crate) exposure: f32,
@@ -103,7 +103,7 @@ pub struct RenderSpec {
     pub(crate) clip: Option<ClipSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PresentationSpec {
     pub(crate) channels: Vec<ChannelSpec>,
@@ -111,21 +111,21 @@ pub struct PresentationSpec {
     pub(crate) render: RenderSpec,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ClipSpec {
     pub(crate) normal: [f32; 3],
     pub(crate) offset: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaterialSpec {
     pub(crate) roughness: f32,
     pub(crate) metallic: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShadingSpec {
     pub(crate) ambient: f32,
@@ -145,14 +145,14 @@ fn default_elevation() -> f32 {
     grana_display::DEFAULT_ELEVATION
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PairSpec {
     pub(crate) a: String,
     pub(crate) b: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColorSpec {
     pub(crate) key: String,
@@ -163,7 +163,7 @@ pub struct ColorSpec {
     pub(crate) range: Option<[f32; 2]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FormulaSpec {
     pub(crate) label: String,
@@ -205,12 +205,13 @@ impl FormulaSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ExternalColumnSpec {
     Number {
         label: String,
         key: String,
+        #[schemars(with = "String")]
         unit: grana_measure::Unit,
         values: Vec<(u32, f64)>,
     },
@@ -357,7 +358,7 @@ impl ExternalColumnSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NamedViewSpec {
     pub(crate) name: String,
@@ -365,7 +366,7 @@ pub struct NamedViewSpec {
     pub(crate) presentation: PresentationSpec,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewSpec {
     pub(crate) camera: CameraSpec,
@@ -383,7 +384,7 @@ impl ViewSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportSpec {
     pub(crate) image: u32,
@@ -391,7 +392,7 @@ pub struct ExportSpec {
     pub(crate) transparent: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotSpec {
     pub(crate) width: u32,
@@ -412,7 +413,7 @@ impl SnapshotSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnimationSpec {
     pub(crate) name: String,
@@ -448,7 +449,7 @@ impl AnimationSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineSpec {
     pub(crate) fps: u32,
@@ -457,7 +458,7 @@ pub struct TimelineSpec {
     pub(crate) keys: Vec<KeySpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeySpec {
     pub(crate) at: f32,
@@ -467,7 +468,7 @@ pub struct KeySpec {
     pub(crate) look: Option<LookSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct LookSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -480,7 +481,7 @@ pub(crate) struct LookSpec {
     pub(crate) clip: Option<ClipSpec>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChannelLookSpec {
     pub(crate) enabled: bool,
@@ -491,7 +492,7 @@ pub(crate) struct ChannelLookSpec {
     pub(crate) window: Option<WindowSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SetLookSpec {
     pub(crate) key: String,
@@ -499,7 +500,7 @@ pub(crate) struct SetLookSpec {
     pub(crate) opacity: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CameraSpec {
     pub(crate) pivot: [f32; 3],
@@ -514,7 +515,7 @@ pub struct CameraSpec {
     pub(crate) slice: Option<SliceSpec>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SliceSpec {
     pub(crate) axis: u8,
@@ -523,7 +524,7 @@ pub struct SliceSpec {
     pub(crate) step: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RelationSpec {
     pub(crate) source: String,
@@ -533,7 +534,7 @@ pub struct RelationSpec {
     pub(crate) shift: i32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaskFilterSpec {
     pub(crate) source: String,
@@ -575,7 +576,7 @@ impl MaskFilterSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum AnnotationSpec {
     Point {
@@ -635,7 +636,7 @@ pub enum AnnotationSpec {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MorphAxisSpec {
     Principal,
@@ -645,7 +646,7 @@ pub enum MorphAxisSpec {
     Custom,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MorphSampleSpec {
     pub(crate) offset: f32,
@@ -654,7 +655,7 @@ pub struct MorphSampleSpec {
     pub(crate) perimeter: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MorphProfileSpec {
     pub(crate) set: String,
@@ -812,7 +813,7 @@ impl MorphProfileSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DistanceStatSpec {
     pub(crate) voxels: u64,
@@ -820,13 +821,13 @@ pub struct DistanceStatSpec {
     pub(crate) deviation: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DistanceBinSpec {
     pub(crate) stats: Vec<DistanceStatSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DistanceProfileSpec {
     pub(crate) set: String,
@@ -918,7 +919,7 @@ impl DistanceProfileSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {
     #[serde(default)]
@@ -930,7 +931,7 @@ pub struct ProfileSpec {
     pub(crate) samples: Vec<ProfileSampleSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSampleSpec {
     pub(crate) offset: f32,
@@ -993,7 +994,7 @@ impl ProfileSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KymographSpec {
     pub(crate) spacing: f32,
@@ -1001,7 +1002,7 @@ pub struct KymographSpec {
     pub(crate) frames: Vec<KymographFrameSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KymographFrameSpec {
     pub(crate) frame: u32,
@@ -1331,7 +1332,7 @@ impl AnnotationSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegionSpec {
     pub(crate) center: [f32; 3],
@@ -1339,7 +1340,7 @@ pub struct RegionSpec {
     pub(crate) half: [f32; 3],
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StitchSpec {
     pub(crate) rows: usize,
@@ -1405,7 +1406,7 @@ impl StitchSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MaskSpec {
     pub(crate) set: String,
@@ -1437,7 +1438,7 @@ impl MaskSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DerivedSpec {
     Mask(MaskSpec),
@@ -1543,7 +1544,7 @@ impl DerivedSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RestoreSpec {
     pub(crate) channel: String,
@@ -1560,7 +1561,7 @@ pub struct RestoreSpec {
     pub(crate) iterations: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MeasuredSpec {
     pub(crate) spacing: [f32; 3],
@@ -1646,7 +1647,7 @@ impl RestoreSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SmoothSpec {
     pub(crate) channel: String,
@@ -1675,7 +1676,7 @@ impl SmoothSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ThresholdSpec {
     pub(crate) channel: String,
@@ -1697,7 +1698,7 @@ impl ThresholdSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MedianSpec {
     pub(crate) channel: String,
@@ -1726,7 +1727,7 @@ impl MedianSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MorphologyKind {
     Dilate,
@@ -1761,7 +1762,7 @@ impl MorphologyKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MorphologySpec {
     pub(crate) channel: String,
@@ -1791,7 +1792,7 @@ impl MorphologySpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EnhanceKind {
     Gradient,
@@ -1817,7 +1818,7 @@ impl EnhanceKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EnhanceSpec {
     pub(crate) channel: String,
@@ -1847,7 +1848,7 @@ impl EnhanceSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundSpec {
     pub(crate) channel: String,
@@ -1876,7 +1877,7 @@ impl BackgroundSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RatioSpec {
     pub(crate) channel: String,
@@ -1911,7 +1912,7 @@ impl RatioSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PluginSpec {
     pub(crate) channel: String,
@@ -1919,6 +1920,7 @@ pub struct PluginSpec {
     pub(crate) tint: [f32; 3],
     pub(crate) intensity: [f32; 2],
     pub(crate) plugin: String,
+    #[schemars(with = "String")]
     pub(crate) sha256: grana_plugin_api::Digest,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) params: Vec<f32>,
@@ -1949,7 +1951,9 @@ impl PluginSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum PixelOutputSpec {
     #[default]
@@ -1977,7 +1981,7 @@ impl PixelOutputSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PixelStrokeSpec {
     pub(crate) frame: u32,
@@ -1989,7 +1993,7 @@ pub struct PixelStrokeSpec {
     pub(crate) points: Vec<[f32; 3]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PixelModelSpec {
     pub(crate) mean: Vec<f64>,
@@ -2000,7 +2004,7 @@ pub struct PixelModelSpec {
     pub(crate) accuracy: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PixelClassifierSpec {
     pub(crate) name: String,
@@ -2184,14 +2188,14 @@ fn derived_named(
     Ok(())
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TermSpec {
     pub(crate) channel: String,
     pub(crate) coefficient: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LinearSpec {
     pub(crate) terms: Vec<TermSpec>,
@@ -2236,14 +2240,14 @@ impl LinearSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BooleanOperator {
     And,
     Or,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SetOperator {
     Intersect,
@@ -2277,7 +2281,7 @@ impl SetOperator {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BooleanSpec {
     pub(crate) operator: BooleanOperator,
@@ -2317,7 +2321,7 @@ impl BooleanSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DistanceSpec {
     pub(crate) channel: String,
@@ -2360,7 +2364,7 @@ impl DistanceSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DriftSpec {
     pub(crate) channel: String,
@@ -2503,7 +2507,7 @@ impl DriftSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegistrationSpec {
     pub(crate) reference: String,
@@ -2615,13 +2619,14 @@ impl RegistrationSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LatticeSpec {
     pub(crate) dims: [u32; 3],
     pub(crate) origin: [f32; 3],
     pub(crate) step: [f32; 3],
     #[serde(default, skip_serializing_if = "grana_warp::Interpolation::is_linear")]
+    #[schemars(with = "String")]
     pub(crate) interpolation: Interpolation,
 }
 
@@ -2659,7 +2664,7 @@ impl LatticeSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum WarpSpec {
     Shift {
@@ -2674,7 +2679,7 @@ pub enum WarpSpec {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BleachSpec {
     pub(crate) channel: String,
@@ -2695,7 +2700,7 @@ impl BleachSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetSpec {
     pub(crate) key: String,
@@ -2735,6 +2740,7 @@ pub struct SetSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) measure: Option<MeasureSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<String>")]
     pub(crate) meshes: Vec<MeshFormat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) track_exports: Vec<TrackExportSpec>,
@@ -2742,7 +2748,7 @@ pub struct SetSpec {
     pub(crate) spatial: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackExportSpec {
     Geff,
@@ -2791,7 +2797,7 @@ impl SetSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MoleculesSpec {
     pub(crate) frames: [u32; 2],
@@ -2909,7 +2915,7 @@ impl MoleculesSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CompositionSpec {
     pub(crate) sets: Vec<String>,
@@ -2944,7 +2950,7 @@ impl CompositionSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SourceSpec {
     Spots {
@@ -3069,6 +3075,7 @@ pub enum SourceSpec {
     Transformed {
         source: String,
         plugin: String,
+        #[schemars(with = "String")]
         sha256: grana_plugin_api::Digest,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         params: Vec<f32>,
@@ -3083,7 +3090,7 @@ pub enum SourceSpec {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartSpec {
     pub(crate) name: String,
@@ -3092,7 +3099,7 @@ pub struct PartSpec {
     pub(crate) curation: Option<CurationSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClassifierSpec {
     pub(crate) features: Vec<String>,
@@ -3109,14 +3116,14 @@ pub struct ClassifierSpec {
     pub(crate) corrections: Vec<ClassifierCorrectionSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClassifierCorrectionSpec {
     pub(crate) object: u32,
     pub(crate) class: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum GroupSpec {
     Threshold { threshold: f32 },
@@ -3124,7 +3131,7 @@ pub enum GroupSpec {
     Category { column: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MeasureSpec {
     pub(crate) group: String,
@@ -3152,6 +3159,7 @@ pub struct MeasureSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) plugin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
     pub(crate) sha256: Option<grana_plugin_api::Digest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) plugin_params: Vec<f32>,
@@ -3163,7 +3171,7 @@ impl MeasureSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LassoSpec {
     pub(crate) x: String,
@@ -3185,7 +3193,7 @@ impl LassoSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SortSpec {
     pub(crate) column: String,
@@ -3203,7 +3211,7 @@ impl SortSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FilterSpec {
     pub(crate) column: String,
@@ -3215,7 +3223,7 @@ pub struct FilterSpec {
     pub(crate) categories: Option<Vec<u32>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CurationSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3226,21 +3234,21 @@ pub struct CurationSpec {
     pub(crate) edits: Vec<EditSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemovalSpec {
     pub(crate) frame: u32,
     pub(crate) anchors: Vec<AnchorSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HiddenSpec {
     pub(crate) frame: u32,
     pub(crate) anchors: Vec<AnchorSpec>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnchorSpec {
     pub(crate) position: [f32; 3],
@@ -3248,14 +3256,14 @@ pub struct AnchorSpec {
     pub(crate) high: [f32; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NodeSpec {
     pub(crate) frame: u32,
     pub(crate) position: [f32; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum EditSpec {
     Cut {
@@ -3476,7 +3484,7 @@ impl EditSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SurfaceEditSpec {
     Merge {
@@ -3531,7 +3539,7 @@ impl SurfaceEditSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FilamentEditSpec {
     TrimRoot {
@@ -3573,7 +3581,7 @@ pub enum FilamentEditSpec {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SpineEditSpec {
     Add {
@@ -3669,7 +3677,7 @@ impl SpineEditSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum SpotEditSpec {
     Add {
@@ -3896,7 +3904,7 @@ impl FilamentEditSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum MaskEditSpec {
     Brush {
@@ -3992,7 +4000,7 @@ fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_i18n::Fault>
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrackSpec {
     pub(crate) max_step: f32,
@@ -4040,7 +4048,7 @@ impl TrackSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColocSpec {
     pub(crate) settings: ColocSettingsSpec,
@@ -4055,7 +4063,7 @@ impl ColocSpec {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColocSettingsSpec {
     pub(crate) permutations: u32,
@@ -4068,7 +4076,7 @@ fn default_coloc_precision() -> String {
     grana_measure::ColocPrecision::default().name().to_string()
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ColocPairSpec {
     pub(crate) a: String,
@@ -6810,7 +6818,7 @@ fn is_usize_zero(value: &usize) -> bool {
     *value == 0
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OverrideSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]

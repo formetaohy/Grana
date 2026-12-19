@@ -12,7 +12,7 @@ use super::{ANALYSIS_REVISION, RESULT};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Record {
+pub struct DatasetResult {
     pub(super) protocol: ProtocolDigest,
     pub(super) build: String,
     pub(super) content: Fingerprint,
@@ -28,23 +28,109 @@ pub(super) struct Record {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Artifact {
+pub struct Artifact {
     pub(super) name: String,
     pub(super) bytes: u64,
     pub(super) content: Fingerprint,
 }
 
+impl Artifact {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn content(&self) -> Fingerprint {
+        self.content
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct LabelArtifact {
+pub struct LabelArtifact {
     pub(super) path: String,
     pub(super) bytes: u64,
     pub(super) content: Fingerprint,
 }
 
-pub(super) fn read(folder: &Path) -> Option<Record> {
+impl LabelArtifact {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn content(&self) -> Fingerprint {
+        self.content
+    }
+}
+
+impl DatasetResult {
+    pub fn read(folder: &Path) -> Result<Option<Self>, String> {
+        let path = folder.join(RESULT);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("failed to read {}: {error}", path.display())),
+        };
+        toml::from_str::<Self>(&text)
+            .map(Some)
+            .map_err(|error| format!("failed to parse {}: {error}", path.display()))
+    }
+
+    pub fn protocol(&self) -> ProtocolDigest {
+        self.protocol
+    }
+
+    pub fn build(&self) -> &str {
+        &self.build
+    }
+
+    pub fn content(&self) -> Fingerprint {
+        self.content
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn artifacts(&self) -> &[Artifact] {
+        &self.artifacts
+    }
+
+    pub fn labels(&self) -> &[LabelArtifact] {
+        &self.labels
+    }
+
+    pub fn objects(&self) -> usize {
+        self.objects
+    }
+
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+
+    pub fn quality(&self) -> &[Quality] {
+        &self.quality
+    }
+
+    pub fn voxel(&self) -> [f32; 3] {
+        self.voxel
+    }
+
+    pub fn calibration(&self) -> &str {
+        &self.calibration
+    }
+}
+
+pub(super) fn read(folder: &Path) -> Option<DatasetResult> {
     let text = std::fs::read_to_string(folder.join(RESULT)).ok()?;
-    toml::from_str::<Record>(&text).ok()
+    toml::from_str::<DatasetResult>(&text).ok()
 }
 
 pub(super) fn completed(
@@ -53,7 +139,7 @@ pub(super) fn completed(
     build: &str,
     evidence: &Evidence,
     cancel: &Cancel,
-) -> Option<Record> {
+) -> Option<DatasetResult> {
     let record = read(folder)?;
     (record.protocol == digest
         && record.build == build
@@ -129,7 +215,7 @@ pub(super) fn written_labels(folder: &Path, dataset: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(folder.join(RESULT)).ok();
     let record = text
         .as_deref()
-        .and_then(|text| toml::from_str::<Record>(text).ok());
+        .and_then(|text| toml::from_str::<DatasetResult>(text).ok());
     let Some(record) = record else {
         return Vec::new();
     };

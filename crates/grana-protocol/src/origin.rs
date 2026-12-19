@@ -9,7 +9,7 @@ const FINGERPRINT_HEX: usize = 64;
 
 const TRACE_PREFIX: usize = 12;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OriginSpec {
     pub(crate) software: String,
@@ -20,14 +20,14 @@ pub struct OriginSpec {
     pub(crate) sets: Vec<ExpectedSpec>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AlgorithmSpec {
     pub(crate) name: String,
     pub(crate) version: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExpectedSpec {
     pub(crate) set: String,

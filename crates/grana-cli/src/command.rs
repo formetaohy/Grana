@@ -26,6 +26,11 @@ pub(crate) enum Command {
     Analyze(AnalyzeArgs),
     #[command(about = "Validate a protocol file")]
     Validate(ValidateArgs),
+    #[command(about = "Create, capture, inspect and compare analysis protocols")]
+    Protocol {
+        #[command(subcommand)]
+        command: ProtocolCommand,
+    },
     #[command(about = "Stitch tiled images into an ome-zarr dataset")]
     Stitch(StitchArgs),
     #[command(about = "Deconvolve a multi-view bdv dataset")]
@@ -56,10 +61,36 @@ pub(crate) enum Command {
 
 #[derive(Args)]
 pub(crate) struct InspectArgs {
-    #[arg(help = "Dataset path or remote url")]
+    #[arg(help = "Dataset, project, batch output, result folder or csv table")]
     pub input: String,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(long, help = "Csv table to query in a batch output or result folder")]
+    pub table: Option<String>,
+    #[arg(
+        long = "where",
+        value_name = "EXPR",
+        help = "Row filter such as diameter_um>2"
+    )]
+    pub filters: Vec<String>,
+    #[arg(long, help = "Comma separated columns to keep")]
+    pub columns: Option<String>,
+    #[arg(long = "group-by", help = "Column to group rows by")]
+    pub group_by: Option<String>,
+    #[arg(
+        long = "agg",
+        value_name = "FUNC[:COLUMN]",
+        help = "Aggregate such as count, mean:diameter_um"
+    )]
+    pub aggregates: Vec<String>,
+    #[arg(long, help = "Sort rows by COLUMN or COLUMN:desc")]
+    pub sort: Option<String>,
+    #[arg(long, help = "Keep at most this many rows")]
+    pub limit: Option<usize>,
+    #[arg(long = "csv", help = "Write the queried rows to a csv file")]
+    pub csv: Option<PathBuf>,
+    #[arg(long, help = "List the csv tables in a batch output or result folder")]
+    pub tables: bool,
 }
 
 #[derive(Args)]
@@ -106,12 +137,119 @@ pub(crate) struct AnalyzeArgs {
     pub project: bool,
     #[arg(long, help = "Also export derived channels")]
     pub channels: bool,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(
+        long,
+        help = "Read pause, resume, cancel, adopt and correct commands from stdin"
+    )]
+    pub control: bool,
 }
 
 #[derive(Args)]
 pub(crate) struct ValidateArgs {
     #[arg(help = "Protocol file in toml")]
     pub protocol: PathBuf,
+    #[arg(long, help = "Earlier protocol to diff against")]
+    pub base: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ProtocolCommand {
+    #[command(about = "Write a starter protocol from a dataset and a preset")]
+    Init(ProtocolInitArgs),
+    #[command(about = "Capture a protocol from a project or open document state")]
+    Capture(ProtocolCaptureArgs),
+    #[command(about = "Print the protocol json schema or one named definition")]
+    Schema(ProtocolSchemaArgs),
+    #[command(about = "Preview the differences between two protocols")]
+    Diff(ProtocolDiffArgs),
+    #[command(about = "Write validated protocol variants that sweep one parameter")]
+    Sweep(ProtocolSweepArgs),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PresetArg {
+    Spots,
+    Surfaces,
+    Filaments,
+    Tracking,
+    Colocalization,
+}
+
+impl PresetArg {
+    pub(crate) fn preset(self) -> grana_protocol::ProtocolPreset {
+        match self {
+            Self::Spots => grana_protocol::ProtocolPreset::Spots,
+            Self::Surfaces => grana_protocol::ProtocolPreset::Surfaces,
+            Self::Filaments => grana_protocol::ProtocolPreset::Filaments,
+            Self::Tracking => grana_protocol::ProtocolPreset::Tracking,
+            Self::Colocalization => grana_protocol::ProtocolPreset::Colocalization,
+        }
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct ProtocolInitArgs {
+    #[arg(help = "Dataset path or remote url")]
+    pub input: String,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
+    #[arg(long, value_enum, default_value_t = PresetArg::Spots, help = "Analysis preset")]
+    pub preset: PresetArg,
+    #[arg(long, help = "Channel the preset detects on")]
+    pub channel: Option<String>,
+    #[arg(long, help = "Second channel of a colocalization pair")]
+    pub secondary: Option<String>,
+    #[arg(
+        long,
+        help = "Destination protocol file; prints to stdout when omitted"
+    )]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct ProtocolCaptureArgs {
+    #[arg(help = "Project file or dataset with an open document state")]
+    pub input: PathBuf,
+    #[arg(
+        long,
+        help = "Destination protocol file; prints to stdout when omitted"
+    )]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct ProtocolSchemaArgs {
+    #[arg(long = "type", help = "Named schema definition to print")]
+    pub kind: Option<String>,
+    #[arg(long, help = "Destination json file; prints to stdout when omitted")]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct ProtocolDiffArgs {
+    #[arg(help = "Earlier protocol file")]
+    pub base: PathBuf,
+    #[arg(help = "Candidate protocol file")]
+    pub candidate: PathBuf,
+}
+
+#[derive(Args)]
+pub(crate) struct ProtocolSweepArgs {
+    #[arg(help = "Protocol file in toml")]
+    pub protocol: PathBuf,
+    #[arg(
+        long,
+        help = "Workflow step id, for example set:spots or derived:smooth"
+    )]
+    pub step: String,
+    #[arg(long, help = "Workflow parameter name")]
+    pub parameter: String,
+    #[arg(long, value_delimiter = ',', help = "Comma separated values to sweep")]
+    pub values: Vec<f64>,
+    #[arg(long, help = "Destination folder for variant protocols")]
+    pub output: PathBuf,
 }
 
 #[derive(Args)]

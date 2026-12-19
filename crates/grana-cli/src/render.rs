@@ -388,7 +388,7 @@ fn classify(output: &Path, lineage: bool) -> Result<DestinationKind, Fault> {
     }
 }
 
-fn open(input: &Path) -> Result<Session, Fault> {
+pub(crate) fn open(input: &Path) -> Result<Session, Fault> {
     if !input.exists() {
         return Err(Fault::InputMissing {
             path: input.display().to_string(),

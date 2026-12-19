@@ -1,0 +1,145 @@
+use std::path::PathBuf;
+
+use grana_protocol::{Protocol, ProtocolChange};
+
+use crate::Error;
+use crate::command::{
+    ProtocolCaptureArgs, ProtocolCommand, ProtocolDiffArgs, ProtocolInitArgs, ProtocolSchemaArgs,
+    ProtocolSweepArgs,
+};
+
+pub(crate) fn run(command: ProtocolCommand) -> Result<String, Error> {
+    match command {
+        ProtocolCommand::Init(arguments) => init(arguments),
+        ProtocolCommand::Capture(arguments) => capture(arguments),
+        ProtocolCommand::Schema(arguments) => schema(arguments),
+        ProtocolCommand::Diff(arguments) => diff(arguments),
+        ProtocolCommand::Sweep(arguments) => sweep(arguments),
+    }
+}
+
+pub(crate) fn change_lines(changes: &[ProtocolChange]) -> String {
+    let mut text = String::new();
+    for change in changes {
+        text.push_str(&change.line());
+        text.push('\n');
+    }
+    text
+}
+
+fn emit(protocol: &Protocol, output: Option<PathBuf>) -> Result<String, Error> {
+    match output {
+        Some(path) => {
+            protocol.write(&path)?;
+            Ok(format!("{}\n", path.display()))
+        }
+        None => Ok(protocol.to_toml()?),
+    }
+}
+
+fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
+    let series = arguments.series.unwrap_or(0);
+    let source = if arguments.input.starts_with("s3://")
+        || arguments.input.starts_with("http://")
+        || arguments.input.starts_with("https://")
+    {
+        grana_image::Source::remote_series(arguments.input.clone(), series)
+    } else {
+        grana_image::Source::file_series(PathBuf::from(&arguments.input), series)
+    };
+    let image =
+        grana_image::Image::open(&source).map_err(|error| Error::failed(error.to_string()))?;
+    let pyramid = image.pyramid();
+    let level = pyramid.level(0);
+    let protocol = Protocol::starter(
+        pyramid.channels(),
+        level.spacing(),
+        arguments.preset.preset(),
+        arguments.channel.as_deref(),
+        arguments.secondary.as_deref(),
+    )?;
+    emit(&protocol, arguments.output)
+}
+
+fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
+    let mut session =
+        crate::render::open(&arguments.input).map_err(|fault| Error::failed(fault.to_string()))?;
+    let protocol = session
+        .capture_current_protocol()
+        .map_err(|fault| Error::failed(fault.to_string()))?;
+    emit(&protocol, arguments.output)
+}
+
+fn schema(arguments: ProtocolSchemaArgs) -> Result<String, Error> {
+    let text = Protocol::schema_text(arguments.kind.as_deref())?;
+    match arguments.output {
+        Some(path) => {
+            grana_file::write(&path, format!("{text}\n").as_bytes()).map_err(|error| {
+                Error::failed(format!("failed to write {}: {error}", path.display()))
+            })?;
+            Ok(format!("{}\n", path.display()))
+        }
+        None => Ok(format!("{text}\n")),
+    }
+}
+
+fn diff(arguments: ProtocolDiffArgs) -> Result<String, Error> {
+    let base = Protocol::read(&arguments.base)?;
+    let candidate = Protocol::read(&arguments.candidate)?;
+    let changes = base.changes(&candidate);
+    if changes.is_empty() {
+        return Ok(format!("identical {}\n", candidate.digest()));
+    }
+    let mut output = format!("changed {} changes\n", changes.len());
+    output.push_str(&change_lines(&changes));
+    Ok(output)
+}
+
+fn sweep(arguments: ProtocolSweepArgs) -> Result<String, Error> {
+    if arguments.values.is_empty() {
+        return Err(Error::invalid("--values lists at least one number"));
+    }
+    if arguments.step.trim().is_empty() || arguments.parameter.trim().is_empty() {
+        return Err(Error::invalid(
+            "--step and --parameter name a workflow step parameter",
+        ));
+    }
+    let protocol = Protocol::read(&arguments.protocol)?;
+    std::fs::create_dir_all(&arguments.output).map_err(|error| {
+        Error::failed(format!(
+            "failed to create {}: {error}",
+            arguments.output.display()
+        ))
+    })?;
+    let step = sanitize(&arguments.step);
+    let parameter = sanitize(&arguments.parameter);
+    let mut output = String::new();
+    for (index, value) in arguments.values.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(Error::invalid("--values holds finite numbers"));
+        }
+        let variant =
+            protocol
+                .clone()
+                .with_parameter(&arguments.step, &arguments.parameter, *value)?;
+        let path = arguments
+            .output
+            .join(format!("{step}-{parameter}-{index}.toml"));
+        variant.write(&path)?;
+        output.push_str(&format!("variant {index} {value} {}\n", path.display()));
+    }
+    Ok(output)
+}
+
+fn sanitize(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}

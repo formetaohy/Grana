@@ -1,11 +1,14 @@
 mod capture;
 mod check;
 mod derived;
+mod diff;
 mod origin;
 mod present;
+mod schema;
 mod spec;
 mod stage;
 mod step;
+mod template;
 mod workflow;
 
 use std::path::Path;
@@ -14,7 +17,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::Digest;
 use thiserror::Error;
 
+pub use diff::ProtocolChange;
 pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
+pub use template::ProtocolPreset;
 
 pub use spec::{
     AnchorSpec, AnimationSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator,
@@ -37,7 +42,7 @@ pub use stage::Staged;
 pub use step::Step;
 pub use workflow::{WorkflowKind, WorkflowParameter, WorkflowStep};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Protocol {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,6 +91,7 @@ pub struct Protocol {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     snapshot: Option<SnapshotSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "serde_json::Value")]
     figure: Option<grana_board::Figure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     overrides: Vec<OverrideSpec>,

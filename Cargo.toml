@@ -21,6 +21,7 @@ rayon = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+schemars = { version = "1.2", features = ["derive"] }
 toml = "1"
 arrow-array = "60.2"
 arrow-buffer = "60.2"
@@ -110,6 +111,7 @@ grana-lod = { version = "0.2.3", path = "crates/grana-lod" }
 grana-scene = { version = "0.2.3", path = "crates/grana-scene" }
 grana-project = { version = "0.2.3", path = "crates/grana-project" }
 grana-protocol = { version = "0.2.3", path = "crates/grana-protocol" }
+grana-query = { version = "0.2.3", path = "crates/grana-query" }
 grana-pipeline = { version = "0.2.3", path = "crates/grana-pipeline" }
 grana-preview = { version = "0.2.3", path = "crates/grana-preview" }
 grana-raster = { version = "0.2.3", path = "crates/grana-raster" }

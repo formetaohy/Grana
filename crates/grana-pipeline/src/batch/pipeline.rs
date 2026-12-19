@@ -28,7 +28,7 @@ use grana_protocol::{Protocol, SnapshotSpec, ViewSpec};
 use super::channel;
 use super::distance;
 use super::profile;
-use super::resume::{LabelArtifact, Record, artifact_of, build, label_of};
+use super::resume::{DatasetResult, LabelArtifact, artifact_of, build, label_of};
 use super::sholl;
 use super::{DatasetEntry, Event, RESULT, Task};
 
@@ -752,7 +752,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             })?;
     }
     let entries = dataset_artifacts(folder, task.cancel)?;
-    let record = toml::to_string(&Record {
+    let record = toml::to_string(&DatasetResult {
         protocol: task.digest,
         build: build(),
         content: task.evidence.content,

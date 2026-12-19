@@ -353,7 +353,7 @@ impl ObjectKind {
         }
     }
 
-    pub(crate) fn default_params(self, spacing: Spacing) -> ObjectParams {
+    pub fn default_params(self, spacing: Spacing) -> ObjectParams {
         match self {
             Self::Spots => {
                 let lateral = SPOT_DIAMETER * spacing.x().min(spacing.y());

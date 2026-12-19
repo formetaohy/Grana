@@ -6,7 +6,7 @@ mod column;
 mod correlation;
 pub mod csv;
 mod filter;
-mod format;
+pub mod format;
 mod formula;
 mod frame;
 mod grouping;

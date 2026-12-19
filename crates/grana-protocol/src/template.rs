@@ -1,0 +1,292 @@
+use grana_measure::ColocSettings;
+use grana_object::TrackParams;
+use grana_scene::{ObjectKind, ObjectParams};
+use grana_volume::{ChannelInfo, Spacing};
+
+use crate::{
+    ChannelSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, Protocol, ProtocolError, SetSpec,
+    SourceSpec, TrackSpec, WindowSpec,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProtocolPreset {
+    Spots,
+    Surfaces,
+    Filaments,
+    Tracking,
+    Colocalization,
+}
+
+impl ProtocolPreset {
+    pub const ALL: [Self; 5] = [
+        Self::Spots,
+        Self::Surfaces,
+        Self::Filaments,
+        Self::Tracking,
+        Self::Colocalization,
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "spots" => Some(Self::Spots),
+            "surfaces" => Some(Self::Surfaces),
+            "filaments" => Some(Self::Filaments),
+            "tracking" => Some(Self::Tracking),
+            "colocalization" => Some(Self::Colocalization),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spots => "spots",
+            Self::Surfaces => "surfaces",
+            Self::Filaments => "filaments",
+            Self::Tracking => "tracking",
+            Self::Colocalization => "colocalization",
+        }
+    }
+}
+
+impl Protocol {
+    pub fn starter(
+        channels: &[ChannelInfo],
+        spacing: Spacing,
+        preset: ProtocolPreset,
+        primary: Option<&str>,
+        secondary: Option<&str>,
+    ) -> Result<Self, ProtocolError> {
+        if channels.is_empty() {
+            return Err(ProtocolError::Invalid(
+                "the dataset holds no channel to build a protocol on".to_string(),
+            ));
+        }
+        let channel_specs = channels
+            .iter()
+            .map(|channel| {
+                let window = channel.display();
+                ChannelSpec {
+                    name: channel.name().to_string(),
+                    enabled: true,
+                    opacity: 1.0,
+                    window: WindowSpec {
+                        low: window.min(),
+                        high: window.max(),
+                    },
+                    projection: None,
+                    gamma: 1.0,
+                    equalized: false,
+                    transfer: None,
+                    tint: Some(channel.tint()),
+                }
+            })
+            .collect::<Vec<_>>();
+        let resolve = |name: Option<&str>, role: &str| -> Result<String, ProtocolError> {
+            match name {
+                Some(name) => channels
+                    .iter()
+                    .find(|channel| channel.name() == name)
+                    .map(|channel| channel.name().to_string())
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(format!(
+                            "the dataset holds no channel named {name} for {role}"
+                        ))
+                    }),
+                None => Ok(channels[0].name().to_string()),
+            }
+        };
+        let primary = resolve(primary, "the preset")?;
+        let kind = match preset {
+            ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
+                ObjectKind::Spots
+            }
+            ProtocolPreset::Surfaces => ObjectKind::Surfaces,
+            ProtocolPreset::Filaments => ObjectKind::Filaments,
+        };
+        let params = kind.default_params(spacing);
+        let source = source_of(&primary, params);
+        let key = kind.key();
+        let name = kind.name();
+        let color = match preset {
+            ProtocolPreset::Spots | ProtocolPreset::Tracking | ProtocolPreset::Colocalization => {
+                [1.0, 0.45, 0.1]
+            }
+            ProtocolPreset::Surfaces => [0.2, 0.7, 1.0],
+            ProtocolPreset::Filaments => [0.4, 1.0, 0.5],
+        };
+        let track = match preset {
+            ProtocolPreset::Tracking => {
+                let style = ObjectKind::Spots.track_style(spacing);
+                Some(track_of(style.params(), style.thickness(), style.visible()))
+            }
+            _ => None,
+        };
+        let coloc = match preset {
+            ProtocolPreset::Colocalization => {
+                let second = match secondary {
+                    Some(name) => channels
+                        .iter()
+                        .find(|channel| channel.name() == name)
+                        .map(|channel| channel.name().to_string())
+                        .ok_or_else(|| {
+                            ProtocolError::Invalid(format!(
+                                "the dataset holds no channel named {name} for the colocalization pair"
+                            ))
+                        })?,
+                    None => channels
+                        .iter()
+                        .map(|channel| channel.name().to_string())
+                        .find(|name| name != &primary)
+                        .ok_or_else(|| {
+                            ProtocolError::Invalid(
+                                "colocalization needs two channels in the dataset".to_string(),
+                            )
+                        })?,
+                };
+                let settings = ColocSettings::default();
+                Some(ColocSpec {
+                    settings: ColocSettingsSpec {
+                        permutations: settings.permutations(),
+                        block: settings.block(),
+                        precision: settings.precision().name().to_string(),
+                    },
+                    pairs: vec![ColocPairSpec {
+                        a: primary,
+                        b: second,
+                        thresholds: [0.5, 0.5],
+                    }],
+                    mask: None,
+                })
+            }
+            _ => None,
+        };
+        let set = SetSpec {
+            key: key.to_string(),
+            name: name.to_string(),
+            color,
+            visible: true,
+            labels: false,
+            label: None,
+            opacity: 1.0,
+            material: None,
+            color_by: None,
+            track_by: None,
+            classifier: None,
+            grouping: None,
+            external: Vec::new(),
+            formulas: Vec::new(),
+            object_coloc: None,
+            source,
+            mask: None,
+            track,
+            curation: None,
+            measure: None,
+            meshes: Vec::new(),
+            track_exports: Vec::new(),
+            spatial: false,
+        };
+        Protocol {
+            origin: None,
+            stitch: None,
+            region: None,
+            render: None,
+            channels: channel_specs,
+            derived: Vec::new(),
+            drifts: Vec::new(),
+            registration: None,
+            mask_radius: 0.0,
+            mask_filter: None,
+            annotations: Vec::new(),
+            profiles: Vec::new(),
+            distance_profiles: Vec::new(),
+            sets: vec![set],
+            relations: Vec::new(),
+            coloc,
+            composition: None,
+            label_images: Vec::new(),
+            view: None,
+            animations: Vec::new(),
+            selected_animation: None,
+            views: Vec::new(),
+            snapshot: None,
+            figure: None,
+            overrides: Vec::new(),
+            disabled: Vec::new(),
+        }
+        .checked()
+    }
+}
+
+fn source_of(channel: &str, params: ObjectParams) -> SourceSpec {
+    match params {
+        ObjectParams::Spots(params) => {
+            let diameter = params.diameter();
+            SourceSpec::Spots {
+                channel: channel.to_string(),
+                diameter: diameter.x(),
+                diameter_y: (diameter.y() != diameter.x()).then(|| diameter.y()),
+                diameter_z: (diameter.z() != diameter.x()).then(|| diameter.z()),
+                contrast: params.threshold(),
+            }
+        }
+        ObjectParams::Surfaces(params) => {
+            let grain = params.grain();
+            SourceSpec::Surfaces {
+                channel: channel.to_string(),
+                threshold: params.threshold().value(),
+                threshold_absolute: params.threshold().is_absolute(),
+                grain: grain.x(),
+                grain_y: (grain.y() != grain.x()).then(|| grain.y()),
+                grain_z: (grain.z() != grain.x()).then(|| grain.z()),
+                split: params.split(),
+                min_volume: params.min_volume(),
+                opening: params.opening(),
+                closing: params.closing(),
+                min_sphericity: params.min_sphericity(),
+                min_mean_intensity: params.min_mean_intensity(),
+                seeds: Vec::new(),
+                seed_source: None,
+            }
+        }
+        ObjectParams::Filaments(params) => {
+            let maximum = params.max_diameter();
+            SourceSpec::Filaments {
+                channel: channel.to_string(),
+                threshold: params.threshold().value(),
+                threshold_absolute: params.threshold().is_absolute(),
+                min_length: params.min_length(),
+                min_diameter: params.min_diameter(),
+                max_diameter: maximum.is_finite().then_some(maximum),
+                seeds: Vec::new(),
+                seed_source: None,
+            }
+        }
+        ObjectParams::Cells(_) | ObjectParams::Spines(_) => {
+            unreachable!("a starter preset detects spots, surfaces or filaments")
+        }
+    }
+}
+
+fn track_of(params: TrackParams, thickness: f32, visible: bool) -> TrackSpec {
+    let step = params.max_step();
+    let events = params.events();
+    let division = events.division_range();
+    let merge = events.merge_range();
+    TrackSpec {
+        max_step: step.x(),
+        max_step_y: (step.y() != step.x()).then(|| step.y()),
+        max_step_z: (step.z() != step.x()).then(|| step.z()),
+        max_gap: params.max_gap(),
+        division: events.division(),
+        division_range: division.x(),
+        division_range_y: (division.y() != division.x()).then(|| division.y()),
+        division_range_z: (division.z() != division.x()).then(|| division.z()),
+        merge: events.merge(),
+        merge_range: merge.x(),
+        merge_range_y: (merge.y() != merge.x()).then(|| merge.y()),
+        merge_range_z: (merge.z() != merge.x()).then(|| merge.z()),
+        merge_overlap: events.merge_overlap(),
+        thickness,
+        visible,
+    }
+}

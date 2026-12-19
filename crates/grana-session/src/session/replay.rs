@@ -76,6 +76,12 @@ impl Session {
         self.edit_protocol(|protocol| protocol.with_parameter(&step, &parameter, value));
     }
 
+    pub fn capture_current_protocol(&mut self) -> Result<Protocol, Fault> {
+        let protocol = self.protocol_of()?;
+        self.set_protocol(protocol.clone());
+        Ok(protocol)
+    }
+
     pub(super) fn capture_protocol(&mut self) {
         match self.protocol_of() {
             Ok(protocol) => self.set_protocol(protocol),

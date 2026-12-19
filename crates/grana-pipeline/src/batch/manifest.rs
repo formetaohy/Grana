@@ -105,6 +105,50 @@ impl RunDataset {
         &self.title
     }
 
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn group(&self) -> &str {
+        &self.group
+    }
+
+    pub fn scene(&self) -> usize {
+        self.scene
+    }
+
+    pub fn scene_name(&self) -> Option<&str> {
+        self.scene_name.as_deref()
+    }
+
+    pub fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    pub fn plate(&self) -> Option<&str> {
+        self.plate.as_deref()
+    }
+
+    pub fn well(&self) -> Option<WellKey> {
+        self.well
+    }
+
+    pub fn protocol(&self) -> ProtocolDigest {
+        self.protocol
+    }
+
+    pub fn voxel(&self) -> Option<[f32; 3]> {
+        self.voxel
+    }
+
+    pub fn calibration(&self) -> Option<&str> {
+        self.calibration.as_deref()
+    }
+
+    pub fn quality(&self) -> &[Quality] {
+        &self.quality
+    }
+
     pub fn status(&self) -> &str {
         &self.status
     }

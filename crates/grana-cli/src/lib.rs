@@ -9,6 +9,7 @@ mod deconvolve;
 mod driver;
 mod inspect;
 mod plugin;
+mod protocol;
 mod render;
 mod session;
 mod stitch;
@@ -117,6 +118,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Session(arguments) => session::run(arguments),
         Command::Analyze(arguments) => analyze::run(arguments),
         Command::Validate(arguments) => validate::run(arguments),
+        Command::Protocol { command } => protocol::run(command),
         Command::Stitch(arguments) => stitch::run(arguments),
         Command::Deconvolve(arguments) => deconvolve::run(arguments),
         Command::Synthesize(arguments) => synthesize::run(arguments),

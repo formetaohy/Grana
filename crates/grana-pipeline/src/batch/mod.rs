@@ -39,6 +39,7 @@ pub use grana_report::{
 pub use manifest::{
     Run, RunDataset, clear as clear_correction, read as read_run, record as record_correction,
 };
+pub use resume::{Artifact as ResultArtifact, DatasetResult, LabelArtifact as ResultLabel};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Status {

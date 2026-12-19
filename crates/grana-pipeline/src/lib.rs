@@ -18,9 +18,10 @@ pub mod surface;
 
 pub use batch::{
     Batch, BatchPoll, Comparison, ComparisonReport, ComparisonSample, Control, DatasetEntry,
-    Event as BatchEvent, Interaction, MAX_JOBS, Metric, Outcome, Plan, Quality, Run, RunDataset,
-    Significance, Status, clear_correction, dataset_name, default_jobs, discover,
-    interaction_table, read_run, record_correction, significance_table,
+    DatasetResult, Event as BatchEvent, Interaction, MAX_JOBS, Metric, Outcome, Plan, Quality,
+    ResultArtifact, ResultLabel, Run, RunDataset, Significance, Status, clear_correction,
+    dataset_name, default_jobs, discover, interaction_table, read_run, record_correction,
+    significance_table,
 };
 pub use capture::{Capture, CaptureFactory, CaptureRequest, Kind as CaptureKind};
 pub use channels::{Channels, ChannelsError, Layout};
