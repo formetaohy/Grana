@@ -62,6 +62,33 @@ jobs:
       - name: Build release binary
         run: cargo build --workspace --all-features --release --locked
 
+      - name: Benchmark thresholds
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "grana-bench"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $grana = ".\target\release\grana.exe"
+          $protocol = Join-Path $dir "spots.toml"
+          & $grana protocol init assets/data/tcyx.ome.zarr --preset spots --output $protocol
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $render = Join-Path $dir "render.toml"
+          & $grana bench render assets/data/tcyx.ome.zarr --width 128 --height 128 --frame 0 --output $render
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $analyze = Join-Path $dir "analyze.toml"
+          & $grana bench analyze $protocol assets/data/tcyx.ome.zarr --repeats 2 --output $analyze
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tiles = Join-Path $dir "tiles"
+          New-Item -ItemType Directory -Force -Path $tiles | Out-Null
+          Copy-Item assets/data/nikon_brightfield.nd2 (Join-Path $tiles "a.nd2")
+          Copy-Item assets/data/nikon_brightfield.nd2 (Join-Path $tiles "b.nd2")
+          $stitch = Join-Path $dir "stitch.toml"
+          & $grana bench stitch $tiles 1x2 --output $stitch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($report in @($render, $analyze, $stitch)) {
+            & $grana bench check $report --thresholds assets/bench/thresholds.toml
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
   tests:
     name: Tests
     runs-on: windows-latest

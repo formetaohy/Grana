@@ -33,6 +33,28 @@ pub(crate) struct Request {
     pub save_view: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DecodeMetrics {
+    pub decoded_bytes: u64,
+    pub requested_bytes: u64,
+    pub blocks: u64,
+    pub amplification: f32,
+    pub spent_ms: f64,
+    pub loading_ms: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RenderMetrics {
+    pub open_ms: f64,
+    pub start_ms: f64,
+    pub render_ms: f64,
+    pub decode: Option<DecodeMetrics>,
+    pub passes: Option<grana_render::Profile>,
+    pub statistics: grana_render::Statistics,
+    pub probe_hits: u64,
+    pub probe_misses: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DestinationKind {
     Image,
@@ -71,6 +93,10 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
 }
 
 pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
+    run_measured(request).map(|(path, _)| path)
+}
+
+pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics), Fault> {
     let kind = classify(&request.output, request.lineage.is_some())?;
     if request.frame.is_some()
         && !matches!(
@@ -136,6 +162,10 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
     params
         .apply_scene(&mut session)
         .map_err(|error| Fault::external(error.to_string()))?;
+    session
+        .scene()
+        .expect("the opened session holds a scene")
+        .check_plugins()?;
     project(&mut session, request.projection);
     let frames = session
         .scene()
@@ -313,6 +343,7 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
         }
     };
     let channels = Channels::render(Arc::clone(&image), scene);
+    let decode_before = image.decode();
     let starting = Instant::now();
     let mut offline = Offline::headless()?;
     let started = starting.elapsed();
@@ -338,6 +369,40 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
         grana_log::alert!("");
     }
     let passes = offline.passes();
+    let statistics = offline.statistics();
+    let (probe_hits, probe_misses) = offline.probe_cache();
+    let decode_after = image.decode();
+    let decode = match (decode_before, decode_after) {
+        (Some(before), Some(after)) => {
+            let decoded = after.decoded_bytes().saturating_sub(before.decoded_bytes());
+            let requested = after
+                .requested_bytes()
+                .saturating_sub(before.requested_bytes());
+            Some(DecodeMetrics {
+                decoded_bytes: decoded,
+                requested_bytes: requested,
+                blocks: after.blocks().saturating_sub(before.blocks()),
+                amplification: if requested > 0 {
+                    decoded as f32 / requested as f32
+                } else {
+                    0.0
+                },
+                spent_ms: after.spent().saturating_sub(before.spent()) as f64 / 1.0e6,
+                loading_ms: after.loading().saturating_sub(before.loading()) as f64 / 1.0e6,
+            })
+        }
+        _ => None,
+    };
+    let metrics = RenderMetrics {
+        open_ms: opened.as_secs_f64() * 1.0e3,
+        start_ms: started.as_secs_f64() * 1.0e3,
+        render_ms: rendered.as_secs_f64() * 1.0e3,
+        decode,
+        passes: passes.as_ref().map(|(profile, _)| *profile),
+        statistics,
+        probe_hits,
+        probe_misses,
+    };
     grana_log::info!(
         target: "grana::render",
         open = opened.as_secs_f64() * 1.0e3,
@@ -372,7 +437,7 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
         );
     }
     match outcome {
-        Outcome::Complete { path } => Ok(path),
+        Outcome::Complete { path } => Ok((path, metrics)),
         Outcome::Picture { .. } => Err(Fault::InternalFault {
             subject: "the offline render".to_string(),
             detail: "a render task returned a bare picture".to_string(),

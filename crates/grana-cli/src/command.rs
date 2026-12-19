@@ -57,6 +57,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PluginCommand,
     },
+    #[command(about = "Run reproducible benchmarks and compare reports")]
+    Bench {
+        #[command(subcommand)]
+        command: BenchCommand,
+    },
     #[command(about = "Update grana to the latest release")]
     Update {
         #[arg(long, help = "Only report whether a newer release exists")]
@@ -397,9 +402,124 @@ pub(crate) enum S3Command {
 }
 
 #[derive(Subcommand)]
+pub(crate) enum BenchCommand {
+    #[command(about = "Benchmark a headless render and report decode, GPU and cache metrics")]
+    Render(BenchRenderArgs),
+    #[command(about = "Benchmark a batch analysis and report cold and resumed cache metrics")]
+    Analyze(BenchAnalyzeArgs),
+    #[command(about = "Benchmark stitching a tile folder and report decode and cache metrics")]
+    Stitch(BenchStitchArgs),
+    #[command(about = "Compare a benchmark report against a baseline with a tolerance")]
+    Compare(BenchCompareArgs),
+    #[command(about = "Check a benchmark report against threshold bounds")]
+    Check(BenchCheckArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct BenchRenderArgs {
+    #[arg(help = "Dataset path or project to render")]
+    pub input: String,
+    #[arg(long, default_value_t = 512, help = "Output width in pixels")]
+    pub width: u32,
+    #[arg(long, default_value_t = 512, help = "Output height in pixels")]
+    pub height: u32,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
+    #[arg(long, help = "Zero-based frame to render")]
+    pub frame: Option<u32>,
+    #[arg(long, help = "Render with a transparent background")]
+    pub transparent: bool,
+    #[arg(long, value_enum, help = "Channel projection")]
+    pub projection: Option<ProjectionArg>,
+    #[arg(long, help = "Toml file overriding render parameters")]
+    pub params: Option<PathBuf>,
+    #[arg(long, default_value_t = 1, help = "Number of timed repetitions")]
+    pub repeats: usize,
+    #[arg(
+        long,
+        help = "Destination report toml file; prints to stdout when omitted"
+    )]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct BenchAnalyzeArgs {
+    #[arg(help = "Protocol file in toml")]
+    pub protocol: PathBuf,
+    #[arg(help = "Folder of datasets or a single dataset")]
+    pub datasets: PathBuf,
+    #[arg(long, help = "Number of concurrent dataset workers")]
+    pub jobs: Option<usize>,
+    #[arg(
+        long,
+        default_value_t = 2,
+        help = "Number of timed repetitions; later ones resume"
+    )]
+    pub repeats: usize,
+    #[arg(
+        long,
+        help = "Destination report toml file; prints to stdout when omitted"
+    )]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct BenchStitchArgs {
+    #[arg(help = "Folder or remote url holding the tile files")]
+    pub folder: String,
+    #[arg(help = "Grid size as rowsxcols")]
+    pub grid: String,
+    #[arg(long, default_value_t = 0, help = "Channel index to stitch")]
+    pub channel: usize,
+    #[arg(long, default_value_t = 0, help = "Series index to stitch")]
+    pub series: usize,
+    #[arg(long, default_value_t = 1, help = "Number of timed repetitions")]
+    pub repeats: usize,
+    #[arg(
+        long,
+        help = "Destination report toml file; prints to stdout when omitted"
+    )]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct BenchCompareArgs {
+    #[arg(help = "Baseline benchmark report")]
+    pub baseline: PathBuf,
+    #[arg(help = "Candidate benchmark report")]
+    pub candidate: PathBuf,
+    #[arg(
+        long,
+        default_value_t = 0.1,
+        help = "Allowed relative regression as a fraction such as 0.1 for 10 percent"
+    )]
+    pub tolerance: f64,
+}
+
+#[derive(Args)]
+pub(crate) struct BenchCheckArgs {
+    #[arg(help = "Benchmark report to check")]
+    pub report: PathBuf,
+    #[arg(long, help = "Threshold file in toml")]
+    pub thresholds: PathBuf,
+}
+
+#[derive(Subcommand)]
 pub(crate) enum PluginCommand {
     #[command(about = "List installed plugins")]
     List,
+    #[command(about = "Print the plugin manifest json schema or one named definition")]
+    Schema(PluginSchemaArgs),
+    #[command(about = "Validate a plugin manifest and module without installing")]
+    Validate {
+        #[arg(help = "Plugin manifest or folder")]
+        source: PathBuf,
+    },
+    #[command(about = "Install a plugin from a local folder and refresh linked plugins")]
+    Dev {
+        #[arg(help = "Plugin manifest or folder to link; omit to refresh linked plugins")]
+        source: Option<PathBuf>,
+    },
     #[command(about = "Install or replace a plugin package")]
     Install {
         #[arg(help = "Plugin manifest, folder or package")]
@@ -410,4 +530,12 @@ pub(crate) enum PluginCommand {
         #[arg(help = "Plugin name")]
         name: String,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct PluginSchemaArgs {
+    #[arg(long = "type", help = "Named schema definition to print")]
+    pub kind: Option<String>,
+    #[arg(long, help = "Destination json file; prints to stdout when omitted")]
+    pub output: Option<PathBuf>,
 }

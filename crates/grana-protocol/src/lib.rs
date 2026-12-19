@@ -3,6 +3,7 @@ mod check;
 mod derived;
 mod diff;
 mod origin;
+mod plugins;
 mod present;
 mod schema;
 mod spec;

@@ -70,6 +70,7 @@ pub(super) fn analyse(
 }
 
 fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Result<Report, Fault> {
+    task.protocol.check_plugins()?;
     let path = dataset.image_path();
     let scene = dataset.image_scene();
     let source = match path.to_str() {
@@ -102,6 +103,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let scene_name = reader.resolved_name().to_string();
     let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
     let mut replay = Replay::stage(task.protocol, &mut scene)?;
+    scene.check_plugins()?;
     let sets = replay.sets().to_vec();
     let localizations = replay.localizations();
     let mut localization_records = Vec::new();

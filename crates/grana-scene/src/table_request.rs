@@ -662,9 +662,12 @@ fn plugin_values(
             volume: value(volumes, "volume")? as f32,
         });
     }
-    let measured = runtime
-        .measure(pinned, &rows, params)
-        .map_err(|failure| invalid(failure.to_string()))?;
+    let measured = runtime.measure(pinned, &rows, params).map_err(|failure| {
+        invalid(format!(
+            "the plugin {} measure failed: {failure}",
+            pinned.name()
+        ))
+    })?;
     Ok(measured
         .into_iter()
         .map(|value| Measured::new(f64::from(value), 1))

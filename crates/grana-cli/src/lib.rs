@@ -1,4 +1,5 @@
 mod analyze;
+mod bench;
 mod bricks;
 mod cache;
 mod capture;
@@ -128,6 +129,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Cache { command } => cache::run(command),
         Command::Config { command } => config::run(command),
         Command::Plugin { command } => plugin::run(command),
+        Command::Bench { command } => bench::run(command),
         Command::Update { check } => update::run(check),
     }
 }

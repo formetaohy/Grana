@@ -3740,6 +3740,8 @@ dependencies = [
  "grana-store",
  "grana-volume",
  "grana-warp",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -3808,6 +3810,7 @@ dependencies = [
  "clap",
  "glam 0.30.10",
  "grana-animation",
+ "grana-bench",
  "grana-dir",
  "grana-display",
  "grana-engine",
@@ -3822,6 +3825,7 @@ dependencies = [
  "grana-offline",
  "grana-optics",
  "grana-pipeline",
+ "grana-plugin-api",
  "grana-plugin-host",
  "grana-project",
  "grana-protocol",
@@ -4257,6 +4261,7 @@ dependencies = [
 name = "grana-plugin-api"
 version = "0.2.3"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
  "sha2",

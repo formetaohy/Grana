@@ -14,6 +14,8 @@ use crate::host::{HostError, Plugin};
 
 const DIRECTORY: &str = "plugins";
 
+const DEV_LINK: &str = ".dev-source";
+
 #[derive(Clone)]
 enum Location {
     Directory(PathBuf),
@@ -56,11 +58,14 @@ pub struct Entry {
 
 impl Entry {
     fn of(plugin: &Plugin) -> Self {
-        let manifest = plugin.manifest();
+        Self::from_manifest(plugin.manifest(), plugin.digest())
+    }
+
+    fn from_manifest(manifest: &Manifest, digest: Digest) -> Self {
         Self {
             name: manifest.name.clone(),
             version: manifest.version,
-            digest: plugin.digest(),
+            digest,
             capabilities: manifest.capabilities,
             parameters: manifest.parameters.clone(),
         }
@@ -375,13 +380,70 @@ impl Registry {
         Ok(Manifest::read(&path)?)
     }
 
-    pub fn install(&self, source: &Path) -> Result<Entry, PluginError> {
+    fn checked(source: &Path) -> Result<(PathBuf, Manifest, Digest), PluginError> {
         let path = resolve_source(source)?;
         let manifest = Manifest::read(&path)?;
         let bytes = manifest.load(&path)?;
         let plugin = Plugin::new(manifest.clone(), bytes);
         plugin.validate()?;
-        drop(plugin);
+        Ok((path, manifest, plugin.digest()))
+    }
+
+    pub fn check(source: &Path) -> Result<Entry, PluginError> {
+        let (_, manifest, digest) = Self::checked(source)?;
+        Ok(Entry::from_manifest(&manifest, digest))
+    }
+
+    pub fn install(&self, source: &Path) -> Result<Entry, PluginError> {
+        self.install_inner(source, None)
+    }
+
+    pub fn dev(&self, source: Option<&Path>) -> Result<Vec<Entry>, PluginError> {
+        match source {
+            Some(source) => {
+                let (path, _, _) = Self::checked(source)?;
+                let link = fs::canonicalize(&path).unwrap_or(path);
+                Ok(vec![self.install_inner(&link, Some(&link))?])
+            }
+            None => self.refresh_dev(),
+        }
+    }
+
+    fn refresh_dev(&self) -> Result<Vec<Entry>, PluginError> {
+        let Some(root) = self.read().root.clone() else {
+            return Ok(Vec::new());
+        };
+        let entries = match fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(PluginError::io("read", &root, error)),
+        };
+        let mut linked = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| PluginError::io("read", &root, error))?;
+            let directory = entry.path();
+            if !directory.is_dir() {
+                continue;
+            }
+            let marker = directory.join(DEV_LINK);
+            if !marker.is_file() {
+                continue;
+            }
+            let text = fs::read_to_string(&marker)
+                .map_err(|error| PluginError::io("read", &marker, error))?;
+            linked.push(text.trim().to_string());
+        }
+        linked.sort();
+        let mut refreshed = Vec::with_capacity(linked.len());
+        for source in linked {
+            let path = PathBuf::from(&source);
+            refreshed.push(self.install_inner(&path, Some(&path))?);
+        }
+        Ok(refreshed)
+    }
+
+    fn install_inner(&self, source: &Path, link: Option<&Path>) -> Result<Entry, PluginError> {
+        let (path, manifest, _) = Self::checked(source)?;
         let root = self.read().root.clone().ok_or(PluginError::NoData)?;
         fs::create_dir_all(&root).map_err(|error| PluginError::io("create", &root, error))?;
         let stage = hidden(&root, "install", &manifest.name);
@@ -394,6 +456,11 @@ impl Registry {
             let module_source = manifest.module_path(&path);
             fs::copy(&module_source, &module_copy)
                 .map_err(|error| PluginError::io("copy", &module_source, error))?;
+            if let Some(link) = link {
+                let marker = stage.join(DEV_LINK);
+                fs::write(&marker, link.display().to_string())
+                    .map_err(|error| PluginError::io("write", &marker, error))?;
+            }
             let staged_manifest = Manifest::read(&manifest_copy)?;
             let staged_bytes = staged_manifest.load(&manifest_copy)?;
             Plugin::new(staged_manifest, staged_bytes).validate()?;
@@ -503,9 +570,8 @@ impl Registry {
             let held = state
                 .plugins
                 .get(pinned.name())
-                .ok_or_else(|| HostError::Load {
+                .ok_or_else(|| HostError::Missing {
                     name: pinned.name().to_string(),
-                    detail: "no plugin carries this name".to_string(),
                 })?;
             Arc::clone(&held.plugin)
         };

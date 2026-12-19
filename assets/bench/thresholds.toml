@@ -1,0 +1,118 @@
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "wall_ms"
+max = 120000.0
+
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "render_ms"
+max = 60000.0
+
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "decode_bytes"
+min = 1.0
+
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "decode_amplification"
+min = 0.0
+max = 4.0
+
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "gpu_total_ms"
+max = 60000.0
+optional = true
+
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "cache_hit_rate"
+min = 0.0
+max = 1.0
+
+[[check]]
+kind = "analyze"
+label = "cold"
+metric = "failed"
+max = 0.0
+
+[[check]]
+kind = "analyze"
+label = "cold"
+metric = "completed"
+min = 1.0
+
+[[check]]
+kind = "analyze"
+label = "cold"
+metric = "objects"
+min = 1.0
+
+[[check]]
+kind = "analyze"
+label = "cold"
+metric = "wall_ms"
+max = 120000.0
+
+[[check]]
+kind = "analyze"
+label = "warm-1"
+metric = "failed"
+max = 0.0
+
+[[check]]
+kind = "analyze"
+label = "warm-1"
+metric = "cancelled"
+max = 0.0
+
+[[check]]
+kind = "analyze"
+label = "warm-1"
+metric = "completed"
+min = 1.0
+
+[[check]]
+kind = "analyze"
+label = "warm-1"
+metric = "objects"
+min = 1.0
+
+[[check]]
+kind = "analyze"
+label = "warm-1"
+metric = "cache_hit_rate"
+min = 1.0
+max = 1.0
+
+[[check]]
+kind = "analyze"
+label = "warm-1"
+metric = "wall_ms"
+max = 120000.0
+
+[[check]]
+kind = "stitch"
+label = "run-1"
+metric = "wall_ms"
+max = 60000.0
+
+[[check]]
+kind = "stitch"
+label = "run-1"
+metric = "tiles"
+min = 2.0
+max = 2.0
+
+[[check]]
+kind = "stitch"
+label = "run-1"
+metric = "output_bytes"
+min = 1.0

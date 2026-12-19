@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub name: String,
@@ -22,7 +22,7 @@ pub enum Capability {
     Measure,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Parameters {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -80,7 +80,7 @@ impl Parameters {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
     pub name: String,
@@ -95,14 +95,16 @@ impl Parameter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     pub fuel: u64,
     pub memory_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     #[serde(default)]
@@ -131,10 +133,57 @@ pub enum ManifestError {
     Read { path: String, detail: String },
     #[error("failed to read the plugin module at {path}: {detail}")]
     Module { path: String, detail: String },
+    #[error("the plugin manifest schema {detail}")]
+    Schema { detail: String },
 }
 
 impl Manifest {
     pub const EXTENSION: &'static str = "plugin.toml";
+
+    pub fn schema() -> serde_json::Value {
+        serde_json::to_value(schemars::schema_for!(Manifest))
+            .expect("the plugin manifest schema serializes")
+    }
+
+    pub fn schema_named(name: &str) -> Result<serde_json::Value, ManifestError> {
+        let schema = Self::schema();
+        if name == "Manifest" {
+            return Ok(schema);
+        }
+        let definitions = schema
+            .get("$defs")
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| ManifestError::Schema {
+                detail: "holds no definitions".to_string(),
+            })?;
+        definitions
+            .get(name)
+            .cloned()
+            .ok_or_else(|| ManifestError::Schema {
+                detail: format!("holds no type named {name}"),
+            })
+    }
+
+    pub fn schema_names() -> Vec<String> {
+        let schema = Self::schema();
+        let mut names = schema
+            .get("$defs")
+            .and_then(serde_json::Value::as_object)
+            .map(|definitions| definitions.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    pub fn schema_text(name: Option<&str>) -> Result<String, ManifestError> {
+        let value = match name {
+            Some(name) => Self::schema_named(name)?,
+            None => Self::schema(),
+        };
+        serde_json::to_string_pretty(&value).map_err(|error| ManifestError::Schema {
+            detail: format!("does not serialize: {error}"),
+        })
+    }
 
     pub fn from_toml(text: &str, origin: &str) -> Result<Self, ManifestError> {
         let manifest: Self = toml::from_str(text).map_err(|error| ManifestError::Toml {

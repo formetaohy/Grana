@@ -36,6 +36,10 @@ pub struct Summary {
     series: usize,
     levels: usize,
     bytes: u64,
+    decoded_bytes: u64,
+    decode_requested_bytes: u64,
+    plane_hits: u64,
+    plane_built: u64,
     offsets: Vec<[i64; 2]>,
 }
 
@@ -72,6 +76,22 @@ impl Summary {
         self.bytes
     }
 
+    pub fn decoded_bytes(&self) -> u64 {
+        self.decoded_bytes
+    }
+
+    pub fn decode_requested_bytes(&self) -> u64 {
+        self.decode_requested_bytes
+    }
+
+    pub fn plane_hits(&self) -> u64 {
+        self.plane_hits
+    }
+
+    pub fn plane_built(&self) -> u64 {
+        self.plane_built
+    }
+
     pub fn offsets(&self) -> &[[i64; 2]] {
         &self.offsets
     }
@@ -86,6 +106,10 @@ impl Summary {
             series: parts.series,
             levels: parts.levels,
             bytes: parts.bytes,
+            decoded_bytes: parts.decoded_bytes,
+            decode_requested_bytes: parts.decode_requested_bytes,
+            plane_hits: parts.plane_hits,
+            plane_built: parts.plane_built,
             offsets: parts.offsets,
         }
     }
@@ -100,6 +124,10 @@ pub(crate) struct SummaryParts {
     pub(crate) series: usize,
     pub(crate) levels: usize,
     pub(crate) bytes: u64,
+    pub(crate) decoded_bytes: u64,
+    pub(crate) decode_requested_bytes: u64,
+    pub(crate) plane_hits: u64,
+    pub(crate) plane_built: u64,
     pub(crate) offsets: Vec<[i64; 2]>,
 }
 
@@ -125,38 +153,41 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
     );
     let levels = mosaic.levels();
     let channels = mosaic.channels();
-    let fill = |block: Block| -> Result<VoxelData, String> {
-        assert_eq!(block.level, 0, "a stitched mosaic fills its finest level");
-        if cancel.cancelled() {
-            return Err(CANCELLED.to_string());
-        }
-        let mut values = vec![0.0f32; block.voxels()];
-        mosaic.fill(
-            block.frame,
-            block.channel,
-            block.origin,
-            block.extent,
-            &mut values,
-        )?;
-        Ok(VoxelData::F32(values))
+    let written = {
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            assert_eq!(block.level, 0, "a stitched mosaic fills its finest level");
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            let mut values = vec![0.0f32; block.voxels()];
+            mosaic.fill(
+                block.frame,
+                block.channel,
+                block.origin,
+                block.extent,
+                &mut values,
+            )?;
+            Ok(VoxelData::F32(values))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut image = ImageSpec {
+            name: &name,
+            channels: &channels,
+            levels: &levels,
+            placement: mosaic.placement,
+            frames: mosaic.frames,
+            interval: Some(mosaic.interval),
+            sample: grana_volume::VoxelFormat::F32,
+            calibration: mosaic.calibration,
+            fill: Fill::FinestLevel(&fill),
+            cancel,
+            progress: &mut progress,
+            sidecar,
+        };
+        grana_format::zarr::write_image(&request.output, &mut image)
+            .map_err(|error| Error::new(error.to_string()))?
     };
-    let mut progress = |_: usize, _: usize| {};
-    let mut image = ImageSpec {
-        name: &name,
-        channels: &channels,
-        levels: &levels,
-        placement: mosaic.placement,
-        frames: mosaic.frames,
-        interval: Some(mosaic.interval),
-        sample: grana_volume::VoxelFormat::F32,
-        calibration: mosaic.calibration,
-        fill: Fill::FinestLevel(&fill),
-        cancel,
-        progress: &mut progress,
-        sidecar,
-    };
-    let written = grana_format::zarr::write_image(&request.output, &mut image)
-        .map_err(|error| Error::new(error.to_string()))?;
+    let (decoded_bytes, decode_requested_bytes, plane_hits, plane_built) = mosaic.decode_totals();
     Ok(Summary {
         width: mosaic.extent.x(),
         height: mosaic.extent.y(),
@@ -166,6 +197,10 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
         series: request.series,
         levels: levels.len(),
         bytes: written.bytes(),
+        decoded_bytes,
+        decode_requested_bytes,
+        plane_hits,
+        plane_built,
         offsets: mosaic.offsets(),
     })
 }
@@ -441,6 +476,23 @@ impl Mosaic {
             .iter()
             .map(|offset| [offset.x - self.min.x, offset.y - self.min.y])
             .collect()
+    }
+
+    fn decode_totals(&self) -> (u64, u64, u64, u64) {
+        let mut decoded = 0u64;
+        let mut requested = 0u64;
+        let mut hits = 0u64;
+        let mut built = 0u64;
+        for image in &self.images {
+            if let Some(decode) = image.decode() {
+                decoded += decode.decoded_bytes();
+                requested += decode.requested_bytes();
+            }
+            let reuse = image.plane_reuse();
+            hits += reuse.hits;
+            built += reuse.built;
+        }
+        (decoded, requested, hits, built)
     }
 
     fn fill(

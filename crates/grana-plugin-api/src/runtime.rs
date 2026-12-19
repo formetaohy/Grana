@@ -67,3 +67,13 @@ pub fn install(runtime: Arc<dyn Runtime>) -> Result<(), Installed> {
 pub fn installed() -> Option<&'static Arc<dyn Runtime>> {
     INSTALLED.get()
 }
+
+pub fn resolve(
+    plugin: &Pinned,
+    capability: Capability,
+    params: &[f32],
+) -> Result<Vec<f32>, Failure> {
+    let runtime = installed()
+        .ok_or_else(|| Failure::Refused("the plugin runtime is not installed".to_string()))?;
+    runtime.resolve(plugin, capability, params)
+}

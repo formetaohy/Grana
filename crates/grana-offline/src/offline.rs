@@ -41,6 +41,8 @@ pub struct Offline {
     pipelines: Pipelines,
     passes: Option<grana_render::Profile>,
     profiled: u32,
+    probe_hits: u64,
+    probe_misses: u64,
 }
 
 impl Offline {
@@ -66,6 +68,8 @@ impl Offline {
                 pipelines,
                 passes: None,
                 profiled: 0,
+                probe_hits: 0,
+                probe_misses: 0,
             })
         })();
         match grana_gpu::health() {
@@ -81,6 +85,14 @@ impl Offline {
         let profiled = self.profiled.max(1);
         self.passes
             .map(|total| (total.scaled(1.0 / profiled as f32), self.profiled))
+    }
+
+    pub fn statistics(&self) -> grana_render::Statistics {
+        self.renderer.statistics()
+    }
+
+    pub fn probe_cache(&self) -> (u64, u64) {
+        (self.probe_hits, self.probe_misses)
     }
 
     pub fn run(
@@ -152,6 +164,8 @@ impl Offline {
             return outcome;
         }
         let traced = std::env::var_os("GRANA_TRACE").is_some();
+        self.probe_hits = 0;
+        self.probe_misses = 0;
         let pyramid = scene.dataset.pyramid().clone();
         let size = plan.size().to_array();
         let mut demand = plan_demand(&plan, &mut scene);
@@ -538,12 +552,14 @@ impl Offline {
         let demanded = requests.volume.len();
         for (index, request) in requests.volume.iter().chain(&requests.prefetch).enumerate() {
             if held.get(request).is_some() {
+                self.probe_hits += 1;
                 wanted.push(*request);
                 continue;
             }
             if index >= demanded && bytes.saturating_add(brick) > READ_BYTES {
                 break;
             }
+            self.probe_misses += 1;
             bytes += brick;
             wanted.push(*request);
             fresh.push(*request);

@@ -1,0 +1,387 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use grana_bench::{BenchReport, BenchRun};
+use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
+use grana_protocol::Protocol;
+
+use crate::Error;
+use crate::command::{
+    BenchAnalyzeArgs, BenchCheckArgs, BenchCommand, BenchCompareArgs, BenchRenderArgs,
+    BenchStitchArgs,
+};
+
+struct Scratch {
+    path: PathBuf,
+}
+
+impl Scratch {
+    fn new(kind: &str) -> Result<Self, Error> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| Error::failed(error.to_string()))?
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("grana-bench-{kind}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&path).map_err(|error| {
+            Error::failed(format!("failed to create {}: {error}", path.display()))
+        })?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn emit(report: &BenchReport, output: Option<PathBuf>) -> Result<String, Error> {
+    let mut text = report.to_toml().map_err(Error::failed)?;
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    match output {
+        Some(path) => {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    Error::failed(format!("failed to create {}: {error}", parent.display()))
+                })?;
+            }
+            std::fs::write(&path, text).map_err(|error| {
+                Error::failed(format!("failed to write {}: {error}", path.display()))
+            })?;
+            Ok(format!("{}\n", path.display()))
+        }
+        None => Ok(text),
+    }
+}
+
+fn positive_repeats(repeats: usize) -> Result<(), Error> {
+    if repeats == 0 {
+        return Err(Error::invalid("--repeats must be a positive whole number"));
+    }
+    Ok(())
+}
+
+pub(crate) fn run(command: BenchCommand) -> Result<String, Error> {
+    match command {
+        BenchCommand::Render(arguments) => render(arguments),
+        BenchCommand::Analyze(arguments) => analyze(arguments),
+        BenchCommand::Stitch(arguments) => stitch(arguments),
+        BenchCommand::Compare(arguments) => compare(arguments),
+        BenchCommand::Check(arguments) => check(arguments),
+    }
+}
+
+fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
+    positive_repeats(arguments.repeats)?;
+    if arguments.width == 0 || arguments.height == 0 {
+        return Err(Error::invalid("--width and --height must be positive"));
+    }
+    let scratch = Scratch::new("render")?;
+    let mut report = BenchReport::new("render", arguments.input.clone(), arguments.repeats);
+    for index in 0..arguments.repeats {
+        let output = scratch.path().join(format!("render-{}.png", index + 1));
+        let request = crate::render::Request {
+            input: arguments.input.clone(),
+            output,
+            series: arguments.series.unwrap_or(0),
+            width: Some(arguments.width),
+            height: Some(arguments.height),
+            frame: arguments.frame,
+            view: None,
+            lineage: None,
+            transparent: arguments.transparent,
+            projection: arguments.projection.map(|value| value.projection()),
+            params: arguments.params.clone(),
+            write_params: None,
+            save_view: None,
+        };
+        let started = Instant::now();
+        let (_, metrics) = crate::render::run_measured(&request)
+            .map_err(|fault| Error::failed(fault.to_string()))?;
+        let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
+        let mut run = BenchRun::new(format!("run-{}", index + 1));
+        run.lower("wall_ms", wall_ms, "ms");
+        run.lower("open_ms", metrics.open_ms, "ms");
+        run.lower("start_ms", metrics.start_ms, "ms");
+        run.lower("render_ms", metrics.render_ms, "ms");
+        if let Some(decode) = metrics.decode {
+            run.lower("decode_bytes", decode.decoded_bytes as f64, "bytes");
+            run.lower(
+                "decode_requested_bytes",
+                decode.requested_bytes as f64,
+                "bytes",
+            );
+            run.lower("decode_blocks", decode.blocks as f64, "blocks");
+            run.lower(
+                "decode_amplification",
+                f64::from(decode.amplification),
+                "ratio",
+            );
+            run.lower("decode_spent_ms", decode.spent_ms, "ms");
+            run.lower("decode_loading_ms", decode.loading_ms, "ms");
+        }
+        if let Some(profile) = metrics.passes {
+            run.lower("gpu_total_ms", f64::from(profile.total()), "ms");
+            for (phase, millis) in profile.sections() {
+                run.lower(&format!("gpu_{phase}_ms"), f64::from(millis), "ms");
+            }
+        }
+        let statistics = metrics.statistics;
+        let prefetched = statistics.prefetched();
+        if prefetched > 0 {
+            run.higher(
+                "prefetch_hit_rate",
+                statistics.prefetch_hits() as f64 / prefetched as f64,
+                "ratio",
+            );
+            run.higher("prefetch_hits", statistics.prefetch_hits() as f64, "hits");
+        }
+        let probe_total = metrics.probe_hits + metrics.probe_misses;
+        if probe_total > 0 {
+            run.higher(
+                "cache_hit_rate",
+                metrics.probe_hits as f64 / probe_total as f64,
+                "ratio",
+            );
+            run.higher("cache_hits", metrics.probe_hits as f64, "hits");
+            run.lower("cache_misses", metrics.probe_misses as f64, "hits");
+        }
+        run.lower("uploads", statistics.uploads() as f64, "count");
+        run.lower("rewritten", statistics.rewritten() as f64, "count");
+        run.lower("evictions", statistics.evictions() as f64, "count");
+        run.lower("staged_bytes", statistics.staged() as f64, "bytes");
+        run.lower("payload_bytes", statistics.payload() as f64, "bytes");
+        report.push(run);
+    }
+    emit(&report, arguments.output)
+}
+
+fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
+    positive_repeats(arguments.repeats)?;
+    if arguments.jobs == Some(0) {
+        return Err(Error::invalid("--jobs must be a positive whole number"));
+    }
+    let protocol = Protocol::read(&arguments.protocol)?;
+    let datasets = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
+        Error::failed(format!(
+            "failed to read the datasets in {}: {error}",
+            arguments.datasets.display()
+        ))
+    })?;
+    if datasets.is_empty() {
+        return Err(Error::invalid(format!(
+            "{} holds no dataset",
+            arguments.datasets.display()
+        )));
+    }
+    let dataset_count = datasets.len();
+    let scratch = Scratch::new("analyze")?;
+    let mut report = BenchReport::new(
+        "analyze",
+        format!(
+            "{} on {}",
+            arguments.protocol.display(),
+            arguments.datasets.display()
+        ),
+        arguments.repeats,
+    );
+    for index in 0..arguments.repeats {
+        let started = Instant::now();
+        let running = Batch::start(Plan {
+            protocol: protocol.clone(),
+            datasets: datasets.clone(),
+            output: scratch.path().to_path_buf(),
+            jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
+            project: false,
+            channels: false,
+            capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
+            clock: grana_pipeline::Clock::default(),
+        });
+        let mut objects = 0usize;
+        let mut resumed = 0usize;
+        let mut failed = 0usize;
+        let mut completed = 0usize;
+        let cancelled = loop {
+            match running.poll() {
+                BatchPoll::Event(event) => match event {
+                    BatchEvent::Dataset { outcome, .. } => match outcome {
+                        Outcome::Complete {
+                            objects: count,
+                            resumed: hit,
+                            ..
+                        } => {
+                            objects += count;
+                            completed += 1;
+                            if hit {
+                                resumed += 1;
+                            }
+                        }
+                        Outcome::Failed { .. } => failed += 1,
+                    },
+                    BatchEvent::Failed(_) => failed += 1,
+                    BatchEvent::Done { cancelled } => break cancelled,
+                    _ => {}
+                },
+                BatchPoll::Empty => std::thread::sleep(Duration::from_millis(10)),
+                BatchPoll::Closed => {
+                    return Err(Error::failed(
+                        "the benchmark batch stopped before it finished",
+                    ));
+                }
+            }
+        };
+        let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
+        let label = if index == 0 {
+            "cold".to_string()
+        } else {
+            format!("warm-{}", index)
+        };
+        let mut run = BenchRun::new(label);
+        run.lower("wall_ms", wall_ms, "ms");
+        run.lower("failed", failed as f64, "datasets");
+        run.higher("completed", completed as f64, "datasets");
+        run.higher("objects", objects as f64, "objects");
+        run.higher(
+            "cache_hit_rate",
+            resumed as f64 / dataset_count as f64,
+            "ratio",
+        );
+        run.higher("resumed", resumed as f64, "datasets");
+        run.lower("cancelled", if cancelled { 1.0 } else { 0.0 }, "flag");
+        report.push(run);
+        if failed > 0 {
+            return Err(Error::failed(format!(
+                "the benchmark batch failed on {failed} dataset(s)"
+            )));
+        }
+    }
+    emit(&report, arguments.output)
+}
+
+fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
+    positive_repeats(arguments.repeats)?;
+    let (rows, columns) = grid_size(&arguments.grid)
+        .ok_or_else(|| Error::invalid("the grid must look like <rows>x<cols>"))?;
+    let folder = if grana_image::is_remote(&arguments.folder) {
+        grana_stitch::folder_remote(&arguments.folder)
+    } else {
+        grana_stitch::folder(Path::new(&arguments.folder))
+    }
+    .map_err(|detail| Error::failed(format!("failed to read the tiles: {detail}")))?;
+    if rows * columns != folder.count() {
+        return Err(Error::invalid(format!(
+            "the {columns} x {rows} grid does not cover {} tiles",
+            folder.count()
+        )));
+    }
+    if arguments.series >= folder.series() {
+        return Err(Error::invalid(format!(
+            "the tiles hold {} series and series {} was requested",
+            folder.series(),
+            arguments.series
+        )));
+    }
+    if arguments.channel >= folder.channels(arguments.series).len() {
+        return Err(Error::invalid(format!(
+            "the tiles name {} channels in series {} and channel {} was requested",
+            folder.channels(arguments.series).len(),
+            arguments.series,
+            arguments.channel
+        )));
+    }
+    let mut report = BenchReport::new(
+        "stitch",
+        format!("{} {}", arguments.folder, arguments.grid),
+        arguments.repeats,
+    );
+    for index in 0..arguments.repeats {
+        let scratch = Scratch::new("stitch")?;
+        let request = grana_stitch::Request {
+            tiles: folder.tiles().to_vec(),
+            output: scratch.path().join("stitched.ome.zarr"),
+            rows,
+            columns,
+            channel: arguments.channel,
+            series: arguments.series,
+        };
+        let started = Instant::now();
+        let summary = grana_stitch::stitch(&request, &grana_exec::Cancel::new())
+            .map_err(|error| Error::failed(format!("the stitch failed: {error}")))?;
+        let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
+        let mut run = BenchRun::new(format!("run-{}", index + 1));
+        run.lower("wall_ms", wall_ms, "ms");
+        run.lower("output_bytes", summary.bytes() as f64, "bytes");
+        run.lower("decode_bytes", summary.decoded_bytes() as f64, "bytes");
+        run.lower(
+            "decode_requested_bytes",
+            summary.decode_requested_bytes() as f64,
+            "bytes",
+        );
+        let plane_total = summary.plane_hits() + summary.plane_built();
+        if plane_total > 0 {
+            run.higher(
+                "plane_reuse_rate",
+                summary.plane_hits() as f64 / plane_total as f64,
+                "ratio",
+            );
+            run.higher("plane_hits", summary.plane_hits() as f64, "hits");
+            run.lower("plane_built", summary.plane_built() as f64, "planes");
+        }
+        run.higher("tiles", summary.offsets().len() as f64, "tiles");
+        report.push(run);
+    }
+    emit(&report, arguments.output)
+}
+
+fn compare(arguments: BenchCompareArgs) -> Result<String, Error> {
+    let baseline = BenchReport::read(&arguments.baseline).map_err(Error::failed)?;
+    let candidate = BenchReport::read(&arguments.candidate).map_err(Error::failed)?;
+    let comparison =
+        grana_bench::compare(&baseline, &candidate, arguments.tolerance).map_err(Error::failed)?;
+    let mut output = comparison.lines().join("\n");
+    output.push('\n');
+    if comparison.ok() {
+        Ok(output)
+    } else {
+        Err(Error::failed_with(
+            format!("{} benchmark metric(s) regressed", comparison.regressions()),
+            output,
+        ))
+    }
+}
+
+fn check(arguments: BenchCheckArgs) -> Result<String, Error> {
+    let report = BenchReport::read(&arguments.report).map_err(Error::failed)?;
+    let thresholds = grana_bench::Thresholds::read(&arguments.thresholds).map_err(Error::failed)?;
+    let comparison = grana_bench::check(&report, &thresholds).map_err(Error::failed)?;
+    let mut output = comparison.lines().join("\n");
+    output.push('\n');
+    if comparison.ok() {
+        Ok(output)
+    } else {
+        Err(Error::failed_with(
+            format!(
+                "{} benchmark threshold(s) violated",
+                comparison.regressions()
+            ),
+            output,
+        ))
+    }
+}
+
+fn grid_size(text: &str) -> Option<(usize, usize)> {
+    let (rows, columns) = text.split_once(['x', 'X'])?;
+    let rows = rows.parse().ok()?;
+    let columns = columns.parse().ok()?;
+    (rows > 0 && columns > 0).then_some((rows, columns))
+}

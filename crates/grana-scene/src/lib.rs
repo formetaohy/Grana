@@ -26,6 +26,7 @@ mod object;
 mod object_set;
 mod objects;
 mod overlay;
+mod plugin;
 mod points;
 mod presentation;
 mod provenance;
@@ -96,6 +97,7 @@ pub use object::{
 pub use object_set::{ObjectSet, ObjectSetId, Visibility};
 pub use objects::Objects;
 pub use overlay::Overlays;
+pub use plugin::{PluginUse, check_plugins};
 pub use points::{PointSampler, PointsSource};
 pub use presentation::Presentation;
 pub use provenance::{

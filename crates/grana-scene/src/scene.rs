@@ -284,6 +284,37 @@ impl Scene {
         })
     }
 
+    pub fn plugin_uses(&self) -> Vec<crate::PluginUse> {
+        let mut uses = Vec::new();
+        for entry in &self.derived {
+            if let Some(plugin) = entry.spec().operation().plugin() {
+                uses.push(crate::PluginUse::new(
+                    "channel",
+                    entry.spec().name(),
+                    plugin.pinned().clone(),
+                    grana_plugin_api::Capability::Channel,
+                    plugin.params().to_vec(),
+                ));
+            }
+        }
+        for set in self.objects.iter() {
+            if let Some((_, pinned, params)) = set.provenance().transformed() {
+                uses.push(crate::PluginUse::new(
+                    "object set",
+                    set.name(),
+                    pinned.clone(),
+                    grana_plugin_api::Capability::Transform,
+                    params.to_vec(),
+                ));
+            }
+        }
+        uses
+    }
+
+    pub fn check_plugins(&self) -> Result<(), grana_i18n::Fault> {
+        crate::check_plugins(&self.plugin_uses())
+    }
+
     pub fn derived_shared(&self) -> Vec<Arc<DerivedSpec>> {
         self.derived.iter().map(Derived::shared).collect()
     }

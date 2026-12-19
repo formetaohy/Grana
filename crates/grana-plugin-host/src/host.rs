@@ -42,6 +42,14 @@ pub enum HostError {
     InvalidOutput { name: String, detail: String },
     #[error("the plugin {name} was given invalid parameters: {detail}")]
     InvalidParameters { name: String, detail: String },
+    #[error("the plugin {name} is not installed")]
+    Missing { name: String },
+    #[error("the plugin {name} digest {found} does not match the pinned {expected}")]
+    Digest {
+        name: String,
+        found: Digest,
+        expected: Digest,
+    },
     #[error("the plugin {name} failed to load: {detail}")]
     Load { name: String, detail: String },
     #[error("the plugin {name} imports {import}, which the sandbox does not provide")]
@@ -61,6 +69,8 @@ impl HostError {
             | Self::Stopped { .. }
             | Self::InvalidOutput { .. }
             | Self::InvalidParameters { .. }
+            | Self::Missing { .. }
+            | Self::Digest { .. }
             | Self::Load { .. }
             | Self::Forbidden { .. }
             | Self::Engine { .. } => Failure::Refused(self.to_string()),
@@ -153,12 +163,10 @@ impl Plugin {
         if self.digest == expected {
             return Ok(());
         }
-        Err(HostError::Load {
+        Err(HostError::Digest {
             name: self.manifest.name.clone(),
-            detail: format!(
-                "its digest {} does not match the pinned {expected}",
-                self.digest
-            ),
+            found: self.digest,
+            expected,
         })
     }
 
@@ -170,6 +178,27 @@ impl Plugin {
             for (import, _) in component.component_type().imports(engine) {
                 if !permitted(import) {
                     return Err(format!("it imports {import}"));
+                }
+            }
+            let exports: Vec<String> = component
+                .component_type()
+                .exports(engine)
+                .map(|(name, _)| name.to_string())
+                .collect();
+            let declared = [
+                (self.manifest.capabilities.channel, "channel"),
+                (self.manifest.capabilities.transform, "transform"),
+                (self.manifest.capabilities.measure, "measure"),
+            ];
+            for (enabled, capability) in declared {
+                let interface = format!("grana:plugin/{capability}");
+                let exported = exports
+                    .iter()
+                    .any(|name| name.split('@').next() == Some(interface.as_str()));
+                if enabled && !exported {
+                    return Err(format!(
+                        "the module exports no {capability} interface required by its manifest"
+                    ));
                 }
             }
             Ok(component)

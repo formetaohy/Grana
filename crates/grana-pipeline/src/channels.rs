@@ -789,13 +789,19 @@ impl Channels {
                 let mut values = vec![0.0f32; count];
                 data.write_values_absent_as_nan(source.no_data(), &mut values);
                 let runtime = grana_plugin_api::installed().ok_or_else(|| {
-                    ChannelsError::derived(Fault::external(
-                        "the plugin runtime is not installed".to_string(),
-                    ))
+                    ChannelsError::derived(Fault::external(format!(
+                        "the plugin {} channel {} needs the plugin runtime",
+                        pinned.name(),
+                        node.spec.name()
+                    )))
                 })?;
-                let out = runtime
-                    .channel(pinned, &values, params)
-                    .map_err(|error| ChannelsError::derived(Fault::external(error.to_string())))?;
+                let out = runtime.channel(pinned, &values, params).map_err(|error| {
+                    ChannelsError::derived(Fault::external(format!(
+                        "the plugin {} channel {} failed: {error}",
+                        pinned.name(),
+                        node.spec.name()
+                    )))
+                })?;
                 if out.len() != values.len() {
                     return Err(ChannelsError::derived(Fault::external(format!(
                         "the plugin {} returned {} values for {} inputs",

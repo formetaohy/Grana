@@ -905,6 +905,16 @@ impl Measure {
         let table = match request.with_retained(self.retained_keys()).build() {
             Ok(table) => Some(Arc::new(table)),
             Err(fault) => {
+                let fault = match self.plugin.as_ref() {
+                    Some(_) => {
+                        let owner = scene.objects.get(id).map_or_else(
+                            || "an object set".to_string(),
+                            |set| format!("object set \"{}\"", set.name()),
+                        );
+                        grana_i18n::Fault::external(format!("{fault} while measuring {owner}"))
+                    }
+                    None => fault,
+                };
                 self.fault = Some(fault);
                 self.drop_table();
                 self.pending_state = None;

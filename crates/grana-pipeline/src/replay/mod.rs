@@ -407,14 +407,24 @@ impl Replay {
                     let spots = scene.transform_spots(source).map_err(ReplayError::Fault)?;
                     let runtime = grana_plugin_api::installed().ok_or_else(|| {
                         context_fault(
-                            name,
-                            Fault::external("the plugin runtime is not installed".to_string()),
+                            name.clone(),
+                            Fault::external(format!(
+                                "the plugin {} needs the plugin runtime",
+                                pinned.name()
+                            )),
                         )
                     })?;
                     let moved = runtime
                         .transform(&pinned, &spots, &params)
-                        .map_err(|error| Fault::external(error.to_string()))
-                        .map_err(ReplayError::Fault)?;
+                        .map_err(|error| {
+                            context_fault(
+                                name.clone(),
+                                Fault::external(format!(
+                                    "the plugin {} transform failed: {error}",
+                                    pinned.name()
+                                )),
+                            )
+                        })?;
                     scene.apply_transform(set, &moved)?;
                     scene.apply_curation(set)?;
                     scene.clear_tracks(set);

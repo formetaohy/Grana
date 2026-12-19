@@ -85,6 +85,7 @@ wasmtime = { version = "51", default-features = false, features = ["component-mo
 wasmtime-wasi = { version = "51" }
 grana-animation = { version = "0.2.3", path = "crates/grana-animation" }
 grana-archive = { version = "0.2.3", path = "crates/grana-archive" }
+grana-bench = { version = "0.2.3", path = "crates/grana-bench" }
 grana-assign = { version = "0.2.3", path = "crates/grana-assign" }
 grana-calibration = { version = "0.2.3", path = "crates/grana-calibration" }
 grana-chart = { version = "0.2.3", path = "crates/grana-chart" }

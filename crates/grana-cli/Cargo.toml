@@ -10,6 +10,7 @@ repository.workspace = true
 clap = { workspace = true }
 glam = { workspace = true }
 grana-animation = { workspace = true }
+grana-bench = { workspace = true }
 grana-dir = { workspace = true }
 grana-display = { workspace = true }
 grana-engine = { workspace = true }
@@ -24,6 +25,7 @@ grana-net = { workspace = true }
 grana-offline = { workspace = true }
 grana-optics = { workspace = true }
 grana-pipeline = { workspace = true }
+grana-plugin-api = { workspace = true }
 grana-plugin-host = { workspace = true }
 grana-project = { workspace = true }
 grana-protocol = { workspace = true }

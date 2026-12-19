@@ -365,6 +365,10 @@ pub fn deconvolve_to(
         series: dataset.views[0].series(),
         levels: levels.len(),
         bytes: written.bytes(),
+        decoded_bytes: 0,
+        decode_requested_bytes: 0,
+        plane_hits: 0,
+        plane_built: 0,
         offsets: Vec::new(),
     }))
 }
