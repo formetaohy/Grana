@@ -293,14 +293,6 @@ impl Corners {
         Self::all(Self::CAPSULE)
     }
 
-    pub const fn split_leading(inner: f32) -> Self {
-        Self::left(Self::CAPSULE, inner)
-    }
-
-    pub const fn split_trailing(inner: f32) -> Self {
-        Self::right(Self::CAPSULE, inner)
-    }
-
     pub fn group_vertical(
         index: usize,
         count: usize,

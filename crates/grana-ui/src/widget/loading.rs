@@ -1,15 +1,9 @@
-use glam::Vec2;
+use std::f32::consts::TAU;
 
 use crate::content::{Content, LoadingContent};
 use crate::element::{Element, Layout, Length, Size};
-use crate::node::Runtime;
 use crate::paint::Painter;
 use crate::widget::PaintInfo;
-
-mod animator;
-mod shape;
-
-pub(crate) use animator::LoadingAnimator;
 
 pub fn loading<'a, A>(size: f32) -> Element<'a, A> {
     Element::new(Layout {
@@ -19,18 +13,21 @@ pub fn loading<'a, A>(size: f32) -> Element<'a, A> {
     .with_content(Content::Loading(LoadingContent { size }))
 }
 
-pub(super) fn paint_loading(runtime: &Runtime, painter: &mut Painter, info: &PaintInfo<'_>) {
+pub(super) fn paint_loading(painter: &mut Painter, info: &PaintInfo<'_>) {
     let size = info.rect.width().min(info.rect.height());
     if size <= 0.0 {
         return;
     }
     let center = info.rect.center();
-    let animator = &runtime.loading;
-    let (sin, cos) = animator.rotation().to_radians().sin_cos();
-    let radius = size * 0.5;
-    let points = shape::morphed(animator.morph()).map(|point| {
-        let turned = Vec2::new(point.x * cos - point.y * sin, point.x * sin + point.y * cos);
-        center + turned * radius
-    });
-    painter.fill(center, &points, info.theme.palette.primary);
+    let palette = info.theme.palette;
+    let radius = size * 0.38;
+    painter.ring(center, radius, 1.5, 0.0, TAU, palette.outline_variant);
+    painter.ring(
+        center,
+        radius,
+        2.0,
+        (info.time.fract() - 0.5) * TAU,
+        TAU * 0.27,
+        palette.primary,
+    );
 }

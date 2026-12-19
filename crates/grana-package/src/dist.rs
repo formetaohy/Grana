@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use zip::write::SimpleFileOptions;
 
-const CONTENT: [&str; 2] = ["grana.exe", "LICENSE"];
+const FONT_LICENSES: [&str; 2] = ["geist.LICENSE.txt", "material-symbols.LICENSE.txt"];
 
 pub(crate) fn write(root: &Path, binary: Option<&Path>) -> io::Result<PathBuf> {
     let name = folder_name()?;
@@ -21,6 +21,12 @@ pub(crate) fn write(root: &Path, binary: Option<&Path>) -> io::Result<PathBuf> {
     std::fs::create_dir_all(&folder)?;
     std::fs::copy(&executable, folder.join(executable_name()))?;
     std::fs::copy(root.join("LICENSE"), folder.join("LICENSE"))?;
+    for name in FONT_LICENSES {
+        std::fs::copy(
+            root.join("crates/grana-text/assets").join(name),
+            folder.join(name),
+        )?;
+    }
     archive(&folder, &root.join("dist").join(format!("{name}.zip")))?;
     Ok(folder)
 }
@@ -44,7 +50,10 @@ fn archive(folder: &Path, target: &Path) -> io::Result<()> {
     let file = File::create(target)?;
     let mut zip = zip::ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for name in CONTENT {
+    for name in [executable_name(), "LICENSE"]
+        .into_iter()
+        .chain(FONT_LICENSES)
+    {
         zip.start_file(name, options).map_err(io::Error::other)?;
         let mut source = File::open(folder.join(name))?;
         io::copy(&mut source, &mut zip)?;

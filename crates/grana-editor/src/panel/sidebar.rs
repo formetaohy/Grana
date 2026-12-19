@@ -22,32 +22,27 @@ pub(crate) fn view<'a>(
         Vec2::new(rect.min.x + SIDEBAR_PAD, rect.min.y + 8.0),
         Vec2::new(rect.width() - 2.0 * SIDEBAR_PAD, 36.0),
     );
-    let heading = grana_ui::row()
-        .at(header)
-        .gap(8.0)
-        .align(Align::Center)
-        .children([
-            grana_ui::widget::icon(
-                task.icon(),
-                18.0,
-                theme.palette.primary(),
-                IconStyle::REGULAR,
-            ),
-            grana_ui::text(
-                task.name(language),
-                TextStyle::new(theme.font(Level::Title), theme.palette.on_surface()),
-            )
-            .width(Length::Fill),
-            crate::view::icon_button(
-                ctx,
-                "sidebar.collapse",
-                Icon::Sidebar,
-                30.0,
-                Role::Standard,
-                grana_i18n::header::hide_sidebar(language),
-                Message::ToggleSidebar,
-            ),
-        ]);
+    let heading = if task == Task::View {
+        summary(ctx, state).at(header)
+    } else {
+        grana_ui::row()
+            .at(header)
+            .gap(8.0)
+            .align(Align::Center)
+            .children([
+                grana_ui::widget::icon(
+                    task.icon(),
+                    18.0,
+                    theme.palette.on_surface_variant(),
+                    IconStyle::REGULAR,
+                ),
+                grana_ui::text(
+                    task.name(language),
+                    TextStyle::new(theme.font(Level::Headline), theme.palette.on_surface()),
+                )
+                .width(Length::Fill),
+            ])
+    };
     let mut body_top = header.max.y + 6.0;
     let mut elements = vec![heading];
     if task == Task::Compose {
@@ -74,7 +69,6 @@ pub(crate) fn view<'a>(
     let mut content = Vec::new();
     match task {
         Task::View => {
-            content.push(summary(ctx, state));
             content.push(crate::inspector::source(ctx, state));
             content.extend(crate::inspector::view_body(ctx, state));
         }
@@ -114,9 +108,7 @@ pub(crate) fn view<'a>(
     )
     .at(body);
     elements.push(scroll);
-    let surface = theme
-        .surface(Role::Sheet, State::Rest)
-        .with_corners(Corners::ZERO);
+    let surface = theme.surface(Role::Sheet, State::Rest);
     Element::new(UiLayout::column())
         .named("sidebar")
         .at(rect)
@@ -159,49 +151,46 @@ fn summary<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elem
         (_, Calibration::Assumed) => Some(grana_i18n::panel::depth_assumed(language)),
         (_, Calibration::Declared) => Some(grana_i18n::panel::depth_declared(language)),
     };
-    let spacing = match (calibration, note) {
-        (Calibration::Uncalibrated, _) => grana_i18n::panel::uncalibrated(language).to_string(),
-        (_, Some(note)) => format!(
-            "{}×{} µm ({note})",
-            grana_measure::significant(voxel.x.into(), 4),
-            grana_measure::significant(voxel.z.into(), 4)
-        ),
-        (_, None) => format!(
-            "{}×{} µm",
-            grana_measure::significant(voxel.x.into(), 4),
-            grana_measure::significant(voxel.z.into(), 4)
-        ),
+    let spacing = if calibration == Calibration::Uncalibrated {
+        grana_i18n::panel::uncalibrated(language).to_string()
+    } else {
+        let [x, y, z] =
+            [voxel.x, voxel.y, voxel.z].map(|n| grana_measure::significant(n.into(), 4));
+        let value = format!("{x} × {y} × {z} µm");
+        match note {
+            Some(note) => format!("{value} ({note})"),
+            None => value,
+        }
     };
     let mono = theme.font(Level::Monospace);
     let authoring = state.access.author();
-    let element = grana_ui::canvas(Length::Fill, 26.0)
+    let tooltip = format!("{dims}  ·  {spacing}");
+    let element = grana_ui::canvas(Length::Fill, 36.0)
         .view(
             (dims.clone(), spacing.clone(), authoring),
             move |_, painter, info| {
-                painter.rect(info.rect, Corners::capsule(), palette.surface_container());
-                let inner = info.rect.shrink2(Vec2::new(12.0, 0.0));
-                let spacing_style = TextStyle::new(mono, palette.primary());
-                let spacing_right = if authoring {
-                    inner.max.x - 16.0
-                } else {
-                    inner.max.x
-                };
-                let spacing_left =
-                    (spacing_right - painter.measure(&spacing, spacing_style).x).max(inner.min.x);
-                let dims_right = (spacing_left - 8.0).max(inner.min.x);
+                painter.rect(
+                    info.rect,
+                    Corners::all(theme.metrics.corner_sm()),
+                    palette.on_surface().with_alpha(if authoring {
+                        info.hover * 0.06
+                    } else {
+                        0.0
+                    }),
+                );
+                let inner = info.rect.shrink2(Vec2::new(5.0, 0.0));
+                let right = inner.max.x - if authoring { 20.0 } else { 0.0 };
+                let mid = inner.center().y;
                 painter.text_in(
-                    Rect::from_min_max(inner.min, Vec2::new(dims_right, inner.max.y)),
+                    Rect::from_min_max(inner.min, Vec2::new(right, mid)),
                     &dims,
-                    TextStyle::new(mono, palette.on_surface_variant()).truncating(),
+                    TextStyle::new(mono.semibold(), palette.on_surface()).truncating(),
                     Align::Center,
                 );
                 painter.text_in(
-                    Rect::from_min_max(
-                        Vec2::new(spacing_left, inner.min.y),
-                        Vec2::new(spacing_right, inner.max.y),
-                    ),
+                    Rect::from_min_max(Vec2::new(inner.min.x, mid), Vec2::new(right, inner.max.y)),
                     &spacing,
-                    spacing_style.aligned(Align::End),
+                    TextStyle::new(mono, palette.on_surface_variant()).truncating(),
                     Align::Center,
                 );
                 if authoring {
@@ -218,7 +207,8 @@ fn summary<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Elem
                 }
             },
         )
-        .named("sidebar.summary");
+        .named("sidebar.summary")
+        .tooltip(&tooltip);
     if authoring {
         element
             .press(Message::BeginCalibration)

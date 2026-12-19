@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $art = Join-Path $root 'installer\windows\art'
+$fonts = Join-Path $root 'crates\grana-text\assets'
 $stage = Join-Path $root 'target\installer\windows'
 if (-not $Binary) {
     $Binary = Join-Path $root 'target\release\grana.exe'
@@ -75,7 +76,7 @@ function Set-Signature([string]$Path) {
 Set-Signature $Binary
 
 $msi = Join-Path $stage 'Grana.msi'
-wix build -arch x64 -d Version=$Version -d Binary=$Binary -d Art=$art (Join-Path $PSScriptRoot 'Grana.wxs') -o $msi
+wix build -arch x64 -d Version=$Version -d Binary=$Binary -d Art=$art -d Fonts=$fonts (Join-Path $PSScriptRoot 'Grana.wxs') -o $msi
 if ($LASTEXITCODE -ne 0) {
     throw 'building the MSI package failed'
 }

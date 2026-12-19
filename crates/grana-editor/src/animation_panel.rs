@@ -254,21 +254,27 @@ fn keyframe_track<'a>(
                     Vec2::new(rect.max.x - 8.0, rect.center().y + 6.0),
                 );
                 let playhead_x = bar.min.x + bar.width() * (position / duration.max(1.0e-6));
-                let gap = 5.0;
-                let active_end = (playhead_x - gap).clamp(bar.min.x, bar.max.x);
-                if active_end > bar.min.x + 1.0 {
+                let mid = bar.center().y;
+                let start = Vec2::new(bar.min.x, mid);
+                painter.segment(
+                    start,
+                    Vec2::new(bar.max.x, mid),
+                    1.5,
+                    palette.outline_variant(),
+                );
+                painter.segment(
+                    start,
+                    Vec2::new(playhead_x, mid),
+                    1.5,
+                    palette.on_surface_variant(),
+                );
+                for i in 0..=30 {
+                    let x = bar.min.x + bar.width() * i as f32 / 30.0;
+                    let height = if i % 5 == 0 { 12.0 } else { 5.0 };
                     painter.rect(
-                        Rect::from_min_max(bar.min, Vec2::new(active_end, bar.max.y)),
-                        Corners::left(6.0, 2.0),
-                        accent.with_alpha(0.75),
-                    );
-                }
-                let inactive_start = (playhead_x + gap).clamp(bar.min.x, bar.max.x);
-                if bar.max.x > inactive_start + 1.0 {
-                    painter.rect(
-                        Rect::from_min_max(Vec2::new(inactive_start, bar.min.y), bar.max),
-                        Corners::right(6.0, 2.0),
-                        palette.surface_container_highest(),
+                        Rect::from_center_size(Vec2::new(x, mid), Vec2::new(1.0, height)),
+                        Corners::ZERO,
+                        palette.outline(),
                     );
                 }
                 let ticks = 6;
@@ -300,9 +306,9 @@ fn keyframe_track<'a>(
                 painter.rect(
                     Rect::from_center_size(
                         Vec2::new(playhead_x, bar.center().y),
-                        Vec2::new(4.0, 22.0),
+                        Vec2::new(2.0, 22.0),
                     ),
-                    Corners::capsule(),
+                    Corners::ZERO,
                     accent,
                 );
                 for (index, fraction) in &markers_paint {
@@ -388,7 +394,7 @@ fn keyframe_list<'a>(
                 move |props: &(bool, String), painter, info| {
                     let (active, text) = props;
                     if *active {
-                        painter.rect(info.rect, Corners::capsule(), palette.secondary_container());
+                        painter.rect(info.rect, Corners::all(4.0), palette.secondary_container());
                     } else if info.hover > 0.01 {
                         painter.rect(
                             info.rect,

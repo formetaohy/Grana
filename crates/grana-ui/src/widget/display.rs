@@ -83,11 +83,9 @@ pub fn card_title<'a, A>(
         title_style: TextStyle::new(theme.font(Level::Title), theme.palette.on_surface)
             .truncating(),
         detail_style: TextStyle::new(theme.font(Level::Caption), theme.palette.on_surface_variant)
-            .aligned(Align::Center)
+            .aligned(Align::End)
             .truncating(),
-        accent: theme.palette.primary,
-        pill: theme.palette.surface_container_high,
-        pill_height: 20.0,
+        accent: theme.palette.on_surface_variant,
         inset: 22.0,
     })
 }
@@ -102,11 +100,10 @@ pub fn section_header<'a, A>(theme: &Theme, title: &str, detail: Option<&str>) -
             theme.palette.on_surface_variant,
         )
         .truncating(),
-        detail_style: TextStyle::new(theme.font(Level::Caption), theme.palette.on_surface_variant)
-            .aligned(Align::Center),
-        accent: theme.palette.primary,
-        pill: theme.palette.surface_container_high,
-        pill_height: 19.0,
+        detail_style: TextStyle::new(theme.font(Level::Monospace), theme.palette.outline)
+            .aligned(Align::End)
+            .truncating(),
+        accent: theme.palette.on_surface_variant,
         inset: 4.0,
     })
 }
@@ -126,33 +123,19 @@ pub fn form_row<'a, A>(
 
 pub fn empty_state<'a, A>(theme: &Theme, symbol: Icon, title: &str) -> Element<'a, A> {
     let palette = theme.palette;
-    let art = Element::column()
-        .width(Length::Fixed(44.0))
-        .height(Length::Fixed(44.0))
-        .align(Align::Center)
-        .justify(Align::Center)
-        .background(Surface::fill(palette.secondary_container).with_corners(Corners::all(14.0)))
-        .children([super::icon::icon(
-            symbol,
-            22.0,
-            palette.on_secondary_container,
-            IconStyle::REGULAR,
-        )]);
+    let art = super::icon::icon(symbol, 26.0, palette.outline, IconStyle::REGULAR);
     let card = Element::column()
         .width(Length::Maximum(360.0))
         .padding(Edges::symmetric(24.0, 20.0))
         .gap(10.0)
         .align(Align::Center)
-        .background(
-            Surface::fill(palette.surface_container)
-                .with_corners(Corners::all(theme.metrics.corner_lg)),
-        )
         .children([
             art,
             text(
                 title,
-                TextStyle::new(theme.font(Level::Title), palette.on_surface_variant)
-                    .aligned(Align::Center),
+                TextStyle::new(theme.font(Level::Body), palette.on_surface_variant)
+                    .aligned(Align::Center)
+                    .wrapping(),
             ),
         ]);
     Element::column()
@@ -169,8 +152,6 @@ struct Heading {
     title_style: TextStyle,
     detail_style: TextStyle,
     accent: Color,
-    pill: Color,
-    pill_height: f32,
     inset: f32,
 }
 
@@ -182,8 +163,6 @@ impl std::hash::Hash for Heading {
         self.title_style.hash(state);
         self.detail_style.hash(state);
         self.accent.hash(state);
-        self.pill.hash(state);
-        self.pill_height.to_bits().hash(state);
         self.inset.to_bits().hash(state);
     }
 }
@@ -208,10 +187,12 @@ fn paint_heading(props: &Heading, painter: &mut Painter, info: CanvasInfo<'_>) {
             IconStyle::REGULAR,
         );
     }
-    let detail = props
-        .detail
-        .as_ref()
-        .map(|detail| (detail, painter.measure(detail, props.detail_style).x + 14.0));
+    let detail = props.detail.as_ref().map(|detail| {
+        (
+            detail,
+            (painter.measure(detail, props.detail_style).x + 1.0).min(rect.width() * 0.5),
+        )
+    });
     let right = match &detail {
         Some((_, width)) => rect.max.x - width - 8.0,
         None => rect.max.x,
@@ -226,15 +207,8 @@ fn paint_heading(props: &Heading, painter: &mut Painter, info: CanvasInfo<'_>) {
         Align::Center,
     );
     if let Some((detail, width)) = detail {
-        let pill = Rect::from_min_size(
-            Vec2::new(
-                rect.max.x - width,
-                rect.center().y - props.pill_height * 0.5,
-            ),
-            Vec2::new(width, props.pill_height),
-        );
-        painter.rect(pill, Corners::capsule(), props.pill);
-        painter.text_in(pill, detail, props.detail_style, Align::Center);
+        let readout = Rect::from_min_max(Vec2::new(rect.max.x - width, rect.min.y), rect.max);
+        painter.text_in(readout, detail, props.detail_style, Align::Center);
     }
 }
 

@@ -675,19 +675,17 @@ fn scale_bar(
     let left = rect.min.x + 14.0;
     let bottom = rect.max.y - 18.0;
     let color = BAR;
-    let pill = Rect::from_min_size(
-        Vec2::new(left - 10.0, bottom - 11.0),
-        Vec2::new(points + 60.0, 22.0),
-    );
+    let label = format_length(length, space);
+    let style = caption_style();
     if backdrop {
-        painter.outlined(
-            pill,
-            Corners::capsule(),
-            Fill::Solid(Color::black_alpha(0.42)),
-            grana_ui::Border {
-                width: 1.0,
-                color: Color::white_alpha(0.12),
-            },
+        let width = painter.measure(&label, style).x;
+        painter.rect(
+            Rect::from_min_size(
+                Vec2::new(left - 6.0, bottom - 10.0),
+                Vec2::new(points + width + 19.0, 20.0),
+            ),
+            Corners::all(3.0),
+            Color::black_alpha(0.56),
         );
     }
     painter.segment(
@@ -708,11 +706,7 @@ fn scale_bar(
         1.5,
         color,
     );
-    painter.text_at(
-        Vec2::new(left + points + 7.0, bottom - 7.0),
-        &format_length(length, space),
-        caption_style(),
-    );
+    painter.text_at(Vec2::new(left + points + 7.0, bottom - 7.0), &label, style);
 }
 
 fn orientation(painter: &mut Painter, rect: Rect, camera: &Camera) {

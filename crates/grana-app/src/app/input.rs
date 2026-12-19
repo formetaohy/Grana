@@ -124,6 +124,12 @@ impl App {
             return;
         }
         match event.logical_key {
+            Key::Named(NamedKey::F11) => {
+                self.dispatch(grana_editor::Message::ToggleImmersion);
+            }
+            Key::Named(NamedKey::Escape) if self.workspace.immersive => {
+                self.dispatch(grana_editor::Message::ToggleImmersion);
+            }
             Key::Named(NamedKey::Space) => self.toggle_play(),
             Key::Named(NamedKey::ArrowRight) => self.step_time(1),
             Key::Named(NamedKey::ArrowLeft) => self.step_time(-1),

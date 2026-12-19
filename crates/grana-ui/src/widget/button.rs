@@ -73,13 +73,13 @@ pub fn button_group_with_selection<'a, A>(
 ) -> Element<'a, A> {
     let buttons = buttons.into_iter().collect::<Vec<_>>();
     let count = buttons.len();
-    let inner = theme.metrics.corner_sm();
+    let inner = theme.metrics.corner_xs();
     let children = buttons
         .into_iter()
         .enumerate()
         .map(|(index, (button, selected))| {
             let corners =
-                Corners::group_horizontal(index, count, Corners::CAPSULE, inner, selected);
+                Corners::group_horizontal(index, count, theme.metrics.corner_sm(), inner, selected);
             button.shaped(corners).focus_ring(corners)
         })
         .collect::<Vec<_>>();
@@ -98,7 +98,7 @@ pub fn button_group_grid<'a, A>(
     let buttons = buttons.into_iter().collect::<Vec<_>>();
     let count = buttons.len();
     let rows = count.div_ceil(columns);
-    let inner = theme.metrics.corner_sm();
+    let inner = theme.metrics.corner_xs();
     let gap = theme.metrics.group_gap();
     let mut line = Vec::with_capacity(columns);
     let mut lines = Vec::with_capacity(rows);
@@ -107,22 +107,22 @@ pub fn button_group_grid<'a, A>(
         let column = index % columns;
         let row_len = columns.min(count - row * columns);
         let top_left = if row == 0 && column == 0 {
-            Corners::CAPSULE
+            theme.metrics.corner_sm()
         } else {
             inner
         };
         let top_right = if row == 0 && column + 1 == row_len {
-            Corners::CAPSULE
+            theme.metrics.corner_sm()
         } else {
             inner
         };
         let bottom_right = if row + 1 == rows && column + 1 == row_len {
-            Corners::CAPSULE
+            theme.metrics.corner_sm()
         } else {
             inner
         };
         let bottom_left = if row + 1 == rows && column == 0 {
-            Corners::CAPSULE
+            theme.metrics.corner_sm()
         } else {
             inner
         };
@@ -174,12 +174,8 @@ pub fn icon_button<'a, A>(symbol: Icon, size: f32, role: Role, tooltip: &str) ->
 
 pub fn split_button<'a, A: Clone>(theme: &Theme, spec: Split<'_, A>) -> Element<'a, A> {
     let inner = theme.metrics.corner_xs;
-    let lead_corners = Corners::split_leading(inner);
-    let trail_corners = if spec.open {
-        Corners::capsule()
-    } else {
-        Corners::split_trailing(inner)
-    };
+    let lead_corners = Corners::left(theme.metrics.corner_sm, inner);
+    let trail_corners = Corners::right(theme.metrics.corner_sm, inner);
     let leading = match spec.symbol {
         Some(icon) => action_button(theme, icon, spec.label, spec.role),
         None => button_width(theme, spec.label, spec.role, spec.width),
@@ -228,15 +224,7 @@ pub(super) fn measure(
 pub(super) fn paint(button: &ButtonContent, painter: &mut Painter, info: &PaintInfo<'_>) {
     let mut surface = surface(button.role, info);
     let body = info.rect;
-    if let Some(custom) = button.corners {
-        let resolved = custom.resolved(body.size());
-        let pressed = Corners::all(info.theme.metrics.corner_sm).resolved(body.size());
-        surface.corners = resolved.lerp(pressed, info.press);
-    } else {
-        let rest = Corners::capsule().resolved(body.size());
-        let pressed = Corners::all(info.theme.metrics.corner_sm).resolved(body.size());
-        surface.corners = rest.lerp(pressed, info.press);
-    }
+    surface.corners = button.corners.unwrap_or(surface.corners);
     painter.surface(body, surface);
     let optical = (surface.corners.top_left - surface.corners.top_right) * 0.12;
     let style = TextStyle::new(button.font, surface.text);
@@ -279,15 +267,7 @@ pub(super) fn paint(button: &ButtonContent, painter: &mut Painter, info: &PaintI
 pub(super) fn paint_icon(content: &IconButtonContent, painter: &mut Painter, info: &PaintInfo<'_>) {
     let mut surface = surface(content.role, info);
     let body = info.rect;
-    if let Some(custom) = content.corners {
-        let resolved = custom.resolved(body.size());
-        let pressed = Corners::all(info.theme.metrics.corner_sm).resolved(body.size());
-        surface.corners = resolved.lerp(pressed, info.press);
-    } else {
-        let rest = Corners::capsule().resolved(body.size());
-        let pressed = Corners::all(info.theme.metrics.corner_sm).resolved(body.size());
-        surface.corners = rest.lerp(pressed, info.press);
-    }
+    surface.corners = content.corners.unwrap_or(surface.corners);
     painter.surface(body, surface);
     let optical = (surface.corners.top_left - surface.corners.top_right) * 0.11;
     icon::paint(

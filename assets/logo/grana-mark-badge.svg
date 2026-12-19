@@ -1,11 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="grana-badge-title grana-badge-desc">
-  <title id="grana-badge-title">Grana — Mark Badge</title>
-  <desc id="grana-badge-desc">Grana mark badge with three layered optical slabs in Material 3 Expressive tones.</desc>
-  <rect width="512" height="512" rx="124" fill="#11151F"/>
-  <path d="M136 240 H284 A40 40 0 0 1 324 280 V364 A40 40 0 0 1 284 404 H164 A68 68 0 0 1 96 336 V280 A40 40 0 0 1 136 240 Z" fill="#174EA6"/>
-  <path d="M182 158 H322 A64 64 0 0 1 386 222 V298 A56 56 0 0 1 330 354 H190 A64 64 0 0 1 126 290 V214 A56 56 0 0 1 182 158 Z" fill="#11151F"/>
-  <path d="M182 174 H322 A48 48 0 0 1 370 222 V298 A40 40 0 0 1 330 338 H190 A48 48 0 0 1 142 290 V214 A40 40 0 0 1 182 174 Z" fill="#4C8DF6"/>
-  <path d="M228 92 H348 A84 84 0 0 1 432 176 V232 A56 56 0 0 1 376 288 H236 A64 64 0 0 1 172 224 V148 A56 56 0 0 1 228 92 Z" fill="#11151F"/>
-  <path d="M228 108 H348 A68 68 0 0 1 416 176 V232 A40 40 0 0 1 376 272 H236 A48 48 0 0 1 188 224 V148 A40 40 0 0 1 228 108 Z" fill="#78F3E0"/>
-  <rect x="1.25" y="1.25" width="509.5" height="509.5" rx="122.75" fill="none" stroke="#A8C7FA" stroke-opacity="0.25" stroke-width="2.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Grana">
+  <rect width="512" height="512" rx="92" fill="#101111"/>
+  <rect x="96" y="240" width="228" height="164" rx="24" fill="#707574"/>
+  <rect x="134" y="166" width="244" height="180" rx="32" stroke="#101111" stroke-width="16" fill="#EDEFEF"/>
+  <rect x="180" y="100" width="244" height="180" rx="32" stroke="#101111" stroke-width="16" fill="#FF642E"/>
+  <rect x="1.25" y="1.25" width="509.5" height="509.5" rx="90.75" fill="none" stroke="#EDEFEF" stroke-opacity="0.25" stroke-width="2.5"/>
 </svg>

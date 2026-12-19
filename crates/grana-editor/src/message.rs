@@ -39,6 +39,7 @@ pub enum Message {
     SetPlate(bool),
     ToggleClip,
     ToggleSidebar,
+    ToggleImmersion,
     SetColumnWidth {
         column: Key,
         width: f32,

@@ -157,15 +157,15 @@ impl Motion {
     }
 
     pub const fn spatial_fast() -> Self {
-        Self::response(0.20, 0.14)
+        Self::response(0.14, 0.0)
     }
 
     pub const fn spatial_default() -> Self {
-        Self::response(0.30, 0.12)
+        Self::response(0.19, 0.0)
     }
 
     pub const fn effect_fast() -> Self {
-        Self::response(0.12, 0.0)
+        Self::response(0.10, 0.0)
     }
 
     pub const fn effect_default() -> Self {

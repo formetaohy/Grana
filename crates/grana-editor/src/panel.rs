@@ -21,14 +21,15 @@ pub(crate) const MARGIN: f32 = 12.0;
 pub(crate) const FORM_LABEL: f32 = 70.0;
 
 pub(crate) const TOP_INSET: f32 = 12.0;
-pub(crate) const PILL_HEIGHT: f32 = 44.0;
-pub(crate) const PILL_PAD: f32 = 5.0;
-pub(crate) const PILL_GAP: f32 = 8.0;
-pub(crate) const TOP_BAND: f32 = TOP_INSET + PILL_HEIGHT;
-pub(crate) const TOP_AREA: f32 = TOP_BAND + PILL_GAP;
+pub(crate) const TOOLBAR_HEIGHT: f32 = 42.0;
+pub(crate) const TOOLBAR_PAD: f32 = 4.0;
+pub(crate) const TOOLBAR_GAP: f32 = 8.0;
+pub(crate) const TOP_BAND: f32 = TOP_INSET + TOOLBAR_HEIGHT;
+pub(crate) const TOP_AREA: f32 = TOP_BAND + TOOLBAR_GAP;
 pub(crate) const SIDEBAR_WIDTH: f32 = 336.0;
+pub(crate) const SIDEBAR_SPACE: f32 = MARGIN + SIDEBAR_WIDTH + TOOLBAR_GAP;
 pub(crate) const SIDEBAR_PAD: f32 = 12.0;
-pub(crate) const TRANSPORT_HEIGHT: f32 = 44.0;
+pub(crate) const TRANSPORT_HEIGHT: f32 = 50.0;
 pub(crate) const DATA_DEFAULT: f32 = 320.0;
 pub(crate) const DATA_MINIMUM: f32 = 200.0;
 pub(crate) const DATA_PADDING: f32 = 14.0;
@@ -40,7 +41,7 @@ pub(crate) const VIEW_RAIL_GAP: f32 = 2.0;
 pub(crate) const VIEW_RAIL_GROUP_GAP: f32 = 8.0;
 pub(crate) const VIEW_RAIL_PADDING: f32 = 4.0;
 pub(crate) const VIEW_RAIL_GLOBAL: usize = 4;
-pub(crate) const VIEW_RAIL_VIEW: usize = 2;
+pub(crate) const VIEW_RAIL_VIEW: usize = 3;
 
 pub(crate) fn view_rail_height(viewport: bool) -> f32 {
     let items = VIEW_RAIL_GLOBAL + if viewport { VIEW_RAIL_VIEW } else { 0 };
@@ -52,7 +53,7 @@ pub(crate) fn view_rail_height(viewport: bool) -> f32 {
 }
 
 pub(crate) fn data_limit(size: Vec2) -> f32 {
-    (size.y - TOP_AREA - 180.0).max(DATA_MINIMUM)
+    (size.y - TOP_AREA - view_rail_height(true) - MARGIN * 2.0 - TRANSPORT_HEIGHT).max(DATA_MINIMUM)
 }
 
 #[derive(Default)]
@@ -183,7 +184,9 @@ fn view_elements<'a>(
         elements.push(timeline::transport(ctx, rect, state));
     }
     elements.extend(stage::toast(ctx, layout, state));
-    elements.extend(topbar::view(ctx, state, full));
+    if !state.workspace.immersive {
+        elements.extend(topbar::view(ctx, state, full));
+    }
     elements.extend(crate::panel::remote(ctx, full, state.workspace.remote_open));
     elements.extend(stage::remote_batch(
         ctx,
@@ -228,32 +231,32 @@ impl Layout {
         frames: usize,
         full: Rect,
     ) -> Self {
-        let sidebar_open = !workspace.sidebar_hidden;
+        let sidebar_open = !workspace.sidebar_hidden && !workspace.immersive;
         let sidebar_t = ctx.animate(
             Key::new("sidebar.open").id(),
             if sidebar_open { 1.0 } else { 0.0 },
             Motion::spatial_default(),
         );
         let sidebar_visible = sidebar_t > 0.005;
-        let sidebar_slide = (1.0 - sidebar_t) * SIDEBAR_WIDTH;
+        let sidebar_slide = (1.0 - sidebar_t) * (SIDEBAR_WIDTH + MARGIN);
         let sidebar = Rect::from_min_max(
-            Vec2::new(full.min.x - sidebar_slide, full.min.y + TOP_AREA),
-            Vec2::new(full.min.x + SIDEBAR_WIDTH - sidebar_slide, full.max.y),
+            Vec2::new(full.min.x + MARGIN - sidebar_slide, full.min.y + TOP_AREA),
+            Vec2::new(
+                full.min.x + MARGIN + SIDEBAR_WIDTH - sidebar_slide,
+                full.max.y - MARGIN,
+            ),
         );
-        let column_left = full.min.x + if sidebar_open { SIDEBAR_WIDTH } else { 0.0 };
-        let column = Rect::from_min_max(Vec2::new(column_left, full.min.y + TOP_AREA), full.max);
+        let column_left = if sidebar_open { SIDEBAR_SPACE } else { 0.0 };
+        let top = if workspace.immersive { 0.0 } else { TOP_AREA };
+        let column = Rect::from_min_max(Vec2::new(column_left, full.min.y + top), full.max);
         let mut data = None;
         let mut data_handle = None;
         let mut scene_bottom = column.max.y;
-        if workspace.task == Task::Analyze {
+        if workspace.task == Task::Analyze && !workspace.immersive {
             if workspace.data_open {
-                let height = ctx.animate(
-                    Key::new("data.height.spring").id(),
-                    workspace
-                        .data_height
-                        .clamp(DATA_MINIMUM, data_limit(full.size())),
-                    Motion::spatial_fast(),
-                );
+                let height = workspace
+                    .data_height
+                    .clamp(DATA_MINIMUM, data_limit(full.size()));
                 let rect =
                     Rect::from_min_max(Vec2::new(column.min.x, column.max.y - height), column.max);
                 scene_bottom = rect.min.y;
@@ -267,24 +270,29 @@ impl Layout {
                 data_handle = Some(rect);
             }
         }
-        let scene = Rect::from_min_max(column.min, Vec2::new(column.max.x, scene_bottom));
         let viewport = workspace.viewport_active();
-        let rail = Rect::from_min_size(
-            Vec2::new(scene.max.x - MARGIN - VIEW_RAIL_WIDTH, scene.min.y + MARGIN),
-            Vec2::new(VIEW_RAIL_WIDTH, view_rail_height(viewport)),
-        );
-        let transport = (frames > 1 && viewport).then(|| {
-            let width = (scene.width() - 2.0 * (MARGIN + 12.0))
-                .clamp(320.0, 560.0)
-                .min((scene.width() - 16.0).max(0.0));
-            Rect::from_min_size(
-                Vec2::new(
-                    scene.center().x - width * 0.5,
-                    scene.max.y - MARGIN - TRANSPORT_HEIGHT,
-                ),
-                Vec2::new(width, TRANSPORT_HEIGHT),
+        let transport = (frames > 1 && viewport && !workspace.immersive).then(|| {
+            let inset = if sidebar_open { 0.0 } else { MARGIN };
+            let bottom = scene_bottom - MARGIN;
+            Rect::from_min_max(
+                Vec2::new(column.min.x + inset, bottom - TRANSPORT_HEIGHT),
+                Vec2::new(column.max.x - MARGIN, bottom),
             )
         });
+        let scene = Rect::from_min_max(
+            column.min,
+            Vec2::new(
+                column.max.x,
+                transport.map_or(scene_bottom, |rect| rect.min.y),
+            ),
+        );
+        let rail = Rect::from_min_size(
+            Vec2::new(
+                scene.max.x - MARGIN - VIEW_RAIL_WIDTH,
+                scene.min.y.max(MARGIN),
+            ),
+            Vec2::new(VIEW_RAIL_WIDTH, view_rail_height(viewport)),
+        );
         Self {
             sidebar,
             scene,

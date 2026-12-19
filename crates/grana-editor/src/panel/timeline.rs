@@ -1,12 +1,116 @@
+use crate::message::Message;
+use crate::state::View;
 use glam::Vec2;
 use grana_session::Command;
 use grana_ui::{
-    Align, BuildContext, Color, Corners, Element, Icon, Key, Length, Level, Motion, Pointer, Rect,
-    Role, State, TextStyle,
+    Align, BuildContext, Corners, Element, Icon, Length, Level, Phase, Pointer, Rect, Role, State,
+    TextStyle,
 };
 
-use crate::message::Message;
-use crate::state::View;
+pub(super) fn depth<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    scene: Rect,
+    axis: usize,
+    index: u32,
+    total: u32,
+) -> Element<'a, Message> {
+    let theme = *ctx.theme();
+    let p = theme.palette;
+    let label = format!("{}  {} / {}", ["X", "Y", "Z"][axis], index + 1, total);
+    let style = TextStyle::new(theme.font(Level::Monospace), p.on_surface());
+    let readout = ctx
+        .measure(&format!("Z  {total} / {total}"), style)
+        .x
+        .max(100.0);
+    let rect = Rect::from_center_size(
+        Vec2::new(scene.center().x, scene.min.y + 26.0),
+        Vec2::new(192.0 + readout, 34.0),
+    );
+    let track = Rect::from_min_max(
+        rect.min + Vec2::new(12.0, 0.0),
+        rect.max - Vec2::new(readout + 12.0, 0.0),
+    );
+    let scale = Ruler {
+        track,
+        last: total - 1,
+    };
+    let ticks = grana_ui::canvas(Length::Fill, rect.height())
+        .view((axis, index, total), move |_, painter, info| {
+            let mid = track.center().y;
+            let interval = scale.step(5.0);
+            for i in (0..total).step_by(interval as usize) {
+                let height = if (i / interval).is_multiple_of(5) {
+                    13.0
+                } else {
+                    6.0
+                };
+                painter.rect(
+                    Rect::from_center_size(Vec2::new(scale.x(i), mid), Vec2::new(1.0, height)),
+                    Corners::ZERO,
+                    p.outline(),
+                );
+            }
+            painter.rect(
+                Rect::from_center_size(
+                    Vec2::new(scale.x(index), mid),
+                    Vec2::new(2.0 + info.hover, 20.0),
+                ),
+                Corners::ZERO,
+                p.primary(),
+            );
+        })
+        .named("stage.depth")
+        .at(track)
+        .on_pointer(move |event| {
+            let chosen = scale.frame(event.position.x);
+            (matches!(event.phase, Phase::Down | Phase::Move | Phase::Up) && chosen != index)
+                .then_some(Message::SetSliceDepth(chosen as f32 / scale.last as f32))
+        });
+    let value = grana_ui::canvas(Length::Fill, rect.height())
+        .view(label, move |label, painter, info| {
+            painter.text_in(info.rect, label, style.aligned(Align::End), Align::Center);
+        })
+        .at(Rect::from_min_max(
+            Vec2::new(track.max.x + 8.0, rect.min.y),
+            rect.max - Vec2::new(12.0, 0.0),
+        ));
+    Element::column()
+        .at(rect)
+        .background(theme.surface(Role::FloatingToolbar, State::Rest))
+        .children([ticks, value])
+}
+
+#[derive(Clone, Copy)]
+struct Ruler {
+    track: Rect,
+    last: u32,
+}
+
+impl Ruler {
+    fn x(self, frame: u32) -> f32 {
+        self.track.min.x + self.track.width() * (frame as f32 / self.last as f32)
+    }
+
+    fn frame(self, x: f32) -> u32 {
+        let t = ((x - self.track.min.x) / self.track.width()).clamp(0.0, 1.0);
+        (f64::from(t) * f64::from(self.last)).round() as u32
+    }
+
+    fn step(self, spacing: f32) -> u32 {
+        let minimum = (self.last as f32 * spacing / self.track.width()).max(1.0);
+        let decade = 10.0f32.powf(minimum.log10().floor());
+        let factor = if minimum <= decade {
+            1.0
+        } else if minimum <= 2.0 * decade {
+            2.0
+        } else if minimum <= 5.0 * decade {
+            5.0
+        } else {
+            10.0
+        };
+        (factor * decade) as u32
+    }
+}
 
 pub(super) fn transport<'a>(
     ctx: &mut BuildContext<'_, Message>,
@@ -15,36 +119,25 @@ pub(super) fn transport<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let center = rect.center().y;
-    let left = rect.min.x + 8.0;
-    let controls = Rect::from_min_size(Vec2::new(left, center - 15.0), Vec2::new(106.0, 30.0));
-    let track_start = controls.max.x + 14.0;
-    let readout_width = 148.0;
-    let track_end = (rect.max.x - 10.0 - readout_width).max(track_start + 72.0);
-    let track = Rect::from_min_max(
-        Vec2::new(track_start, center - 14.0),
-        Vec2::new(track_end, center + 14.0),
-    );
-    let frame = state.scene.time();
-    let frames = state.scene.frame_count();
-    let playing = state.workspace.playback.playing;
     let language = ctx.language();
-    let previous = frame.checked_sub(1).unwrap_or(frames.saturating_sub(1));
-    let back_element = crate::view::icon_button(
-        ctx,
+    let frame = state.scene.time();
+    let count = state.scene.frame_count();
+    let last = count - 1;
+    let playing = state.workspace.playback.playing;
+    let mut control = |key, icon, role, tip, action| {
+        crate::view::icon_button(ctx, key, icon, 30.0, role, tip, action)
+    };
+    let back = control(
         "timeline.back",
         Icon::StepBack,
-        30.0,
-        Role::SurfaceHigh,
+        Role::Standard,
         grana_i18n::timeline::previous_frame(language),
-        Message::Command(Command::SetTime(previous)),
+        Message::Command(Command::SetTime(frame.checked_sub(1).unwrap_or(last))),
     );
-    let play_element = crate::view::icon_button(
-        ctx,
+    let play = control(
         "timeline.play",
         if playing { Icon::Pause } else { Icon::Play },
-        30.0,
-        Role::Filled,
+        Role::Tonal,
         if playing {
             grana_i18n::timeline::pause(language)
         } else {
@@ -52,155 +145,155 @@ pub(super) fn transport<'a>(
         },
         Message::SetPlaying(!playing),
     )
-    .width(Length::Fixed(42.0));
-    let forward_element = crate::view::icon_button(
-        ctx,
+    .width(Length::Fixed(38.0));
+    let forward = control(
         "timeline.forward",
         Icon::StepForward,
-        30.0,
-        Role::SurfaceHigh,
+        Role::Standard,
         grana_i18n::timeline::next_frame(language),
-        Message::Command(Command::SetTime((frame + 1) % frames.max(1))),
+        Message::Command(Command::SetTime((frame + 1) % count)),
     );
-    let transport_controls = ctx
-        .button_group([back_element, play_element, forward_element])
-        .at(controls);
-    let scrub = scrub_track(ctx, track, state);
-    let seconds = frame as f32 * state.scene.dataset.frame_interval();
-    let readout = format!("{:02} / {:02}  ·  {seconds:.2} s", frame + 1, frames);
-    let readout_rect = Rect::from_min_max(
-        Vec2::new(track_end + 10.0, center - 14.0),
-        Vec2::new(rect.max.x - 8.0, center + 14.0),
+    let mid = rect.center().y;
+    let keys = Rect::from_min_size(
+        Vec2::new(rect.min.x + 8.0, mid - 15.0),
+        Vec2::new(102.0, 30.0),
     );
-    let font = theme.font(Level::Monospace);
-    let readout_element =
-        grana_ui::canvas(Length::Fixed(readout_rect.width()), readout_rect.height())
-            .view(readout.clone(), move |_, painter, info| {
-                painter.rect(
-                    info.rect,
-                    Corners::capsule(),
-                    palette.surface_container_high(),
-                );
-                painter.text_in(
-                    info.rect.shrink2(Vec2::new(10.0, 0.0)),
-                    &readout,
-                    TextStyle::new(font, palette.on_surface()).aligned(Align::Center),
-                    Align::Center,
-                );
-            })
-            .at(readout_rect);
-    let surface = theme.surface(Role::FloatingToolbar, State::Rest);
-    Element::new(grana_ui::Layout::column())
-        .named("transport")
-        .at(rect)
-        .background(surface)
-        .children([transport_controls, scrub, readout_element])
-}
-
-fn scrub_track<'a>(
-    ctx: &mut BuildContext<'_, Message>,
-    rect: Rect,
-    state: &'a View<'a>,
-) -> Element<'a, Message> {
-    let theme = *ctx.theme();
-    let palette = theme.palette;
-    let metrics = theme.metrics;
-    let frame = state.scene.time();
-    let frames = state.scene.frame_count();
-    let track_h = metrics.slider_track();
-    let bar = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), track_h));
-    let position = if frames > 1 {
-        ctx.animate(
-            Key::new("timeline.spring").id(),
-            (frame as f32 / (frames - 1) as f32).clamp(0.0, 1.0),
-            Motion::spatial_fast(),
+    let controls = grana_ui::row()
+        .gap(2.0)
+        .children([back, play, forward])
+        .at(keys);
+    let seconds = frame as f64 * f64::from(state.scene.dataset.frame_interval());
+    let readout = format!("{:02} / {count:02}    {seconds:.2} s", frame + 1);
+    let mono = theme.font(Level::Monospace);
+    let style = TextStyle::new(mono, palette.on_surface()).aligned(Align::End);
+    let width = ctx
+        .measure(
+            &format!(
+                "{count:02} / {count:02}    {:.2} s",
+                last as f64 * f64::from(state.scene.dataset.frame_interval())
+            ),
+            style,
         )
-    } else {
-        0.0
-    };
-    let handle_x = bar.min.x + bar.width() * position;
-    let gap = metrics.slider_gap();
-    let outer_r = track_h * 0.5;
-    let inner_r = 2.0;
-    let ticks = frames > 1 && frames <= 48 && bar.width() / (frames - 1) as f32 >= 9.0;
-    grana_ui::canvas(Length::Fixed(rect.width()), rect.height())
-        .view((frames, position.to_bits()), move |_, painter, info| {
-            let engaged = info.hover.max(info.press);
-            let active_end = (handle_x - gap).clamp(bar.min.x, bar.max.x);
-            if active_end > bar.min.x + 1.0 {
+        .x
+        .max(126.0);
+    let display = Rect::from_min_size(
+        Vec2::new(rect.max.x - width - 16.0, mid - 12.0),
+        Vec2::new(width, 24.0),
+    );
+    let time = grana_ui::canvas(Length::Fill, 24.0)
+        .view(readout, move |value, painter, info| {
+            painter.text_in(info.rect, value, style, Align::Center);
+        })
+        .at(display);
+    let track = Rect::from_min_max(
+        Vec2::new(keys.max.x + 18.0, mid - 17.0),
+        Vec2::new(display.min.x - 24.0, mid + 17.0),
+    );
+    let ruler = Ruler { track, last };
+    let scrub = grana_ui::canvas(Length::Fill, track.height())
+        .view((count, frame), move |_, painter, info| {
+            let major = ruler.step(60.0);
+            let minor = ruler.step(6.0);
+            let y = track.max.y - 3.0;
+            let cursor = ruler.x(frame);
+            painter.segment(
+                Vec2::new(track.min.x, y),
+                Vec2::new(track.max.x, y),
+                1.0,
+                palette.outline_variant(),
+            );
+            let tick = |x: f32, height: f32| {
+                Rect::from_min_size(Vec2::new(x - 0.5, y - height), Vec2::new(1.0, height))
+            };
+            for index in (0..=last).step_by(minor as usize) {
+                let x = ruler.x(index);
                 painter.rect(
-                    Rect::from_min_max(bar.min, Vec2::new(active_end, bar.max.y)),
-                    Corners::left(outer_r, inner_r),
-                    palette.primary(),
-                );
-            }
-            let inactive_start = (handle_x + gap).clamp(bar.min.x, bar.max.x);
-            if bar.max.x > inactive_start + 1.0 {
-                painter.rect(
-                    Rect::from_min_max(Vec2::new(inactive_start, bar.min.y), bar.max),
-                    Corners::right(outer_r, inner_r),
-                    palette.surface_container_highest(),
-                );
-            }
-            if ticks {
-                let spacing = bar.width() / (frames - 1) as f32;
-                for index in 0..frames {
-                    let x = bar.min.x + spacing * index as f32;
-                    if (x - handle_x).abs() <= gap + 3.0 {
-                        continue;
-                    }
-                    let color = if x < handle_x {
-                        palette.on_primary().with_alpha(0.45)
+                    tick(x, 5.0),
+                    Corners::ZERO,
+                    if index < frame {
+                        palette.on_surface_variant()
                     } else {
-                        palette.primary().with_alpha(0.42)
-                    };
-                    painter.rect(
-                        Rect::from_center_size(Vec2::new(x, bar.center().y), Vec2::splat(3.0)),
-                        Corners::capsule(),
-                        color,
+                        palette.outline()
+                    },
+                );
+            }
+            let label = TextStyle::new(mono, palette.outline());
+            for index in (0..=last).step_by(major as usize) {
+                let x = ruler.x(index);
+                painter.rect(tick(x, 12.0), Corners::ZERO, palette.on_surface_variant());
+                let value = format!("{:02}", index + 1);
+                let end = x + 5.0 + painter.measure(&value, label).x;
+                if end <= track.max.x && !(x + 2.0..=end + 2.0).contains(&cursor) {
+                    painter.text_at(Vec2::new(x + 5.0, track.min.y), &value, label);
+                }
+            }
+            if info.inside {
+                let target = ruler.frame(info.pointer.x);
+                let x = ruler.x(target);
+                if target != frame && (x - cursor).abs() > 16.0 {
+                    painter.rect(tick(x, 17.0), Corners::ZERO, palette.on_surface());
+                    let value = format!("{:02}", target + 1);
+                    let width = painter.measure(&value, label).x + 8.0;
+                    let x = (x - width * 0.5).clamp(track.min.x, track.max.x - width);
+                    let badge = Rect::from_min_size(
+                        Vec2::new(x, track.min.y - 2.0),
+                        Vec2::new(width, 16.0),
+                    );
+                    painter.rect(badge, Corners::all(2.0), palette.on_surface());
+                    painter.text_in(
+                        badge,
+                        &value,
+                        TextStyle::new(mono, palette.surface()).aligned(Align::Center),
+                        Align::Center,
                     );
                 }
-            } else if bar.max.x > inactive_start + 8.0 {
-                painter.rect(
-                    Rect::from_center_size(
-                        Vec2::new(bar.max.x - 5.0, bar.center().y),
-                        Vec2::splat(4.0),
-                    ),
-                    Corners::capsule(),
-                    palette.primary(),
-                );
             }
-            let handle = Rect::from_center_size(
-                Vec2::new(handle_x, bar.center().y),
-                Vec2::new(4.5 + engaged * 1.2, 24.0 + engaged * 2.5),
+            let signal = palette.primary();
+            painter.rect(
+                Rect::from_center_size(Vec2::new(cursor, mid), Vec2::new(2.0 + info.press, 32.0)),
+                Corners::ZERO,
+                signal,
             );
             painter.rect(
-                handle,
-                Corners::capsule(),
-                if info.press > 0.5 {
-                    palette.primary().lerp(Color::WHITE, 0.25)
-                } else {
-                    palette.primary()
-                },
+                Rect::from_center_size(
+                    Vec2::new(cursor, track.min.y + 2.0),
+                    Vec2::new(7.0 + info.hover * 2.0, 4.0),
+                ),
+                Corners::all(1.0),
+                signal,
             );
         })
+        .at(track)
         .named("timeline.scrub")
+        .on_pointer(move |pointer: Pointer| {
+            let chosen = ruler.frame(pointer.position.x);
+            (matches!(pointer.phase, Phase::Down | Phase::Move | Phase::Up) && chosen != frame)
+                .then_some(Message::Command(Command::SetTime(chosen)))
+        });
+    Element::column()
+        .named("transport")
         .at(rect)
-        .on_pointer(seek(bar, frames, frame))
+        .background(theme.surface(Role::FloatingToolbar, State::Rest))
+        .children([controls, scrub, time])
 }
 
-fn seek(bar: Rect, frames: u32, frame: u32) -> impl Fn(Pointer) -> Option<Message> + 'static {
-    move |pointer| {
-        if frames <= 1
-            || !matches!(
-                pointer.phase,
-                grana_ui::Phase::Down | grana_ui::Phase::Move | grana_ui::Phase::Up
-            )
-        {
-            return None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ruler_maps_ticks_back_to_frames() {
+        for last in [1, 18, 35, 1000, 1_000_000] {
+            let ruler = Ruler {
+                track: Rect::from_min_size(Vec2::new(484.0, 0.0), Vec2::new(402.0, 34.0)),
+                last,
+            };
+            assert_eq!(ruler.frame(0.0), 0);
+            assert_eq!(ruler.frame(1000.0), last);
+            let step = ruler.step(6.0);
+            assert!(ruler.x(step) - ruler.x(0) >= 6.0);
+            for i in (0..=last).step_by(step as usize) {
+                assert_eq!(ruler.frame(ruler.x(i)), i);
+            }
         }
-        let value = ((pointer.position.x - bar.min.x) / bar.width().max(1.0)).clamp(0.0, 1.0);
-        let chosen = (value * (frames - 1) as f32).round() as u32;
-        (chosen != frame).then_some(Message::Command(Command::SetTime(chosen)))
     }
 }

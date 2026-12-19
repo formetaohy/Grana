@@ -34,7 +34,6 @@ pub use display::{
 pub use field::text_field;
 pub use icon::icon;
 pub use label::{badge, caption, color_swatch, labelled, weak};
-pub(crate) use loading::LoadingAnimator;
 pub use loading::loading;
 pub use menu::{action_row, disclosure_row, menu_row};
 pub use segment::{segmented, segmented_fill, tabs, tabs_width as tab_strip_width};
@@ -174,7 +173,7 @@ pub(crate) fn paint(
             None
         }
         Content::Loading(_) => {
-            loading::paint_loading(runtime, painter, info);
+            loading::paint_loading(painter, info);
             None
         }
         Content::Progress(progress) => {
@@ -261,7 +260,6 @@ pub(crate) fn animate<A>(node: &mut Node<A>, frame: &FrameAnimation, text: &mut 
         }
     }
     if matches!(node.content, Content::Loading(_)) {
-        node.runtime.loading.step(frame.elapsed);
         animating = true;
     }
     if animating {
@@ -302,8 +300,8 @@ pub(crate) fn focus_corners(content: &Content, theme: &Theme) -> Corners {
         | Content::IconButton(_)
         | Content::Segment(_)
         | Content::Tabs(_)
-        | Content::ColorSwatch(_) => Corners::capsule(),
-        Content::Checkbox(_) => Corners::all(5.0),
+        | Content::ColorSwatch(_) => Corners::all(theme.metrics.corner_sm),
+        Content::Checkbox(_) => Corners::all(theme.metrics.corner_xs),
         Content::ActionRow(row) => row.band.corners,
         Content::Slider(_)
         | Content::RangeSlider(_)

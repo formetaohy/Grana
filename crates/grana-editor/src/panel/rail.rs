@@ -14,6 +14,23 @@ pub(crate) fn view<'a>(
 ) -> Vec<Element<'a, Message>> {
     let language = ctx.language();
     let viewport = state.workspace.viewport_active();
+    if state.workspace.immersive {
+        return vec![
+            crate::view::icon_button(
+                ctx,
+                "rail.restore",
+                Icon::EyeOff,
+                VIEW_RAIL_BUTTON,
+                Role::SurfaceHigh,
+                grana_i18n::header::restore_tools(language),
+                Message::ToggleImmersion,
+            )
+            .at(grana_ui::Rect::from_min_size(
+                layout.rail.min,
+                grana_ui::Vec2::splat(VIEW_RAIL_BUTTON),
+            )),
+        ];
+    }
     let history = history_group(ctx, state);
     let mut children = vec![history];
     children.push(grana_ui::spacer(VIEW_RAIL_GROUP_GAP - VIEW_RAIL_GAP));
@@ -23,6 +40,15 @@ pub(crate) fn view<'a>(
         children.push(grana_ui::spacer(VIEW_RAIL_GROUP_GAP - VIEW_RAIL_GAP));
         children.push(fit_button(ctx, language));
         children.push(gallery_button(ctx, state, language));
+        children.push(crate::view::icon_button(
+            ctx,
+            "rail.immerse",
+            Icon::Eye,
+            VIEW_RAIL_BUTTON,
+            Role::Standard,
+            grana_i18n::header::immerse(language),
+            Message::ToggleImmersion,
+        ));
     }
     let surface = ctx.theme().surface(Role::FloatingToolbar, State::Rest);
     vec![

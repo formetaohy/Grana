@@ -305,7 +305,9 @@ pub(crate) fn stage<'a>(
         .named("figure.stage")
         .view((figure.document(), language), move |_, painter, info| {
             painter.rect(info.rect, Corners::ZERO, palette.surface_dim());
-            paint_preview(painter, info.rect.shrink(24.0), &figure, language, palette);
+            let mut preview = info.rect.shrink(24.0);
+            preview.max.x -= crate::panel::VIEW_RAIL_WIDTH + crate::panel::MARGIN;
+            paint_preview(painter, preview, &figure, language, palette);
         })
         .at(rect)
 }

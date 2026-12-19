@@ -35,6 +35,7 @@ const KIND_IMAGE: u32 = 7u;
 
 const FLAG_GRADIENT: u32 = 1u;
 const FLAG_BORDER: u32 = 2u;
+const FLAG_GLASS: u32 = 4u;
 
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
@@ -258,6 +259,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     }
 
     var color = instance.color;
+    if ((flags & FLAG_GLASS) != 0u) {
+        let local = p / max(half, vec2<f32>(1.0));
+        let light = clamp(0.5 - dot(local, vec2<f32>(0.19, 0.32)), 0.0, 1.0);
+        let rim = 1.0 - smoothstep(0.25, 1.25 * scale, -distance);
+        let sheen = light * light * 0.044 + rim * (0.10 + 0.24 * light);
+        let glass = color.rgb + vec3<f32>(0.95, 0.98, 1.0) * sheen;
+        return premultiplied(vec4<f32>(glass, color.a), mask);
+    }
     if ((flags & FLAG_GRADIENT) != 0u) {
         let t = clamp((in.position_px.y - (instance.rect.y * scale)) / max(size.y, 1.0), 0.0, 1.0);
         color = mix(color, instance.color2, t);

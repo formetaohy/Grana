@@ -209,7 +209,7 @@ fn cell<'a>(
                     Rect::from_center_size(rect.center(), Vec2::new(ink.x + 16.0, 18.0))
                 };
                 if cell.lit {
-                    painter.rect(pill, Corners::capsule(), Color::black_alpha(0.68));
+                    painter.rect(pill, Corners::all(3.0), Color::black_alpha(0.68));
                 }
                 painter.text_in(pill, &cell.label, style, Align::Center);
             }

@@ -23,17 +23,18 @@ pub(crate) fn write(dir: &Path) -> io::Result<()> {
         let suffix = suffix(scale);
         surface(scale, &palette).write(&dir.join(format!("surface{suffix}.png")))?;
         mark(scale).write(&dir.join(format!("mark{suffix}.png")))?;
-        primary(scale, palette.primary(), 22.0).write(&dir.join(format!("primary{suffix}.png")))?;
+        primary(scale, palette.on_surface(), 6.0)
+            .write(&dir.join(format!("primary{suffix}.png")))?;
         primary(
             scale,
-            palette.primary().lerp(palette.on_primary(), 0.08),
-            22.0,
+            palette.on_surface().lerp(palette.surface(), 0.08),
+            6.0,
         )
         .write(&dir.join(format!("primary-hover{suffix}.png")))?;
         primary(
             scale,
-            palette.primary().lerp(palette.on_primary(), 0.12),
-            12.0,
+            palette.on_surface().lerp(palette.surface(), 0.16),
+            6.0,
         )
         .write(&dir.join(format!("primary-pressed{suffix}.png")))?;
         primary_focus(scale, &palette).write(&dir.join(format!("primary-focus{suffix}.png")))?;
@@ -64,27 +65,27 @@ fn surface(scale: u32, palette: &Palette) -> Canvas {
     canvas.glow(
         (700.0 * size, 20.0 * size),
         520.0 * size,
-        palette.primary().with_alpha(0.11),
+        palette.on_surface().with_alpha(0.07),
     );
     canvas.glow(
         (760.0 * size, 470.0 * size),
         380.0 * size,
-        palette.tertiary().with_alpha(0.06),
+        palette.primary().with_alpha(0.04),
     );
     canvas.rounded(
         Area::new(540.0, 320.0, 300.0, 190.0).scaled(size),
-        44.0 * size,
-        Color::bytes(23, 78, 166).with_alpha(0.16),
+        16.0 * size,
+        palette.outline().with_alpha(0.075),
     );
     canvas.rounded(
         Area::new(588.0, 266.0, 264.0, 168.0).scaled(size),
-        40.0 * size,
-        Color::bytes(76, 141, 246).with_alpha(0.12),
+        16.0 * size,
+        palette.on_surface().with_alpha(0.07),
     );
     canvas.rounded(
         Area::new(636.0, 212.0, 228.0, 146.0).scaled(size),
-        36.0 * size,
-        Color::bytes(120, 243, 224).with_alpha(0.09),
+        16.0 * size,
+        palette.primary().with_alpha(0.15),
     );
     canvas
 }
@@ -110,7 +111,7 @@ fn primary(scale: u32, color: Color, radius: f32) -> Canvas {
 
 fn primary_focus(scale: u32, palette: &Palette) -> Canvas {
     let size = scale as f32;
-    let mut canvas = primary(scale, palette.primary(), 22.0);
+    let mut canvas = primary(scale, palette.on_surface(), 6.0);
     canvas.ring(
         Area::new(
             2.5 * size,
@@ -118,7 +119,7 @@ fn primary_focus(scale: u32, palette: &Palette) -> Canvas {
             (PRIMARY_WIDTH - 5.0) * size,
             (BUTTON_HEIGHT - 5.0) * size,
         ),
-        19.5 * size,
+        3.5 * size,
         1.6 * size,
         palette.on_primary().with_alpha(0.85),
     );
@@ -131,7 +132,7 @@ fn ghost(scale: u32, color: Color) -> Canvas {
     if color.alpha > 0.0 {
         canvas.rounded(
             Area::new(0.0, 0.0, GHOST_WIDTH * size, BUTTON_HEIGHT * size),
-            22.0 * size,
+            6.0 * size,
             color,
         );
     }
@@ -148,7 +149,7 @@ fn ghost_focus(scale: u32, palette: &Palette) -> Canvas {
             (GHOST_WIDTH - 3.0) * size,
             (BUTTON_HEIGHT - 3.0) * size,
         ),
-        20.5 * size,
+        4.5 * size,
         1.2 * size,
         palette.outline().with_alpha(0.9),
     );

@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use swash::FontRef;
 
-const ROBOTO_FLEX: &[u8] = include_bytes!("../assets/roboto-flex.ttf");
-const ROBOTO_MONO: &[u8] = include_bytes!("../assets/roboto-mono.ttf");
+const GEIST: &[u8] = include_bytes!("../assets/geist.ttf");
+const GEIST_MONO: &[u8] = include_bytes!("../assets/geist-mono.ttf");
 const MATERIAL_SYMBOLS: &[u8] = include_bytes!("../assets/material-symbols-rounded.ttf");
 
 pub(crate) const FALLBACK_CANDIDATES: &[&str] = &[
@@ -52,13 +52,10 @@ impl Face {
 
 pub(crate) fn primary_faces() -> Vec<(Face, String)> {
     vec![
+        (Face::embedded(GEIST, Role::Text), "Geist".to_string()),
         (
-            Face::embedded(ROBOTO_FLEX, Role::Text),
-            "Roboto Flex".to_string(),
-        ),
-        (
-            Face::embedded(ROBOTO_MONO, Role::Text),
-            "Roboto Mono".to_string(),
+            Face::embedded(GEIST_MONO, Role::Text),
+            "Geist Mono".to_string(),
         ),
         (
             Face::embedded(MATERIAL_SYMBOLS, Role::Icon),

@@ -1,15 +1,13 @@
 use grana_ui::{Border, Color, Corners, Fill, Painter, Rect, Vec2};
 
 const CANVAS: f32 = 512.0;
-const RADIUS: f32 = 124.0;
+const RADIUS: f32 = 92.0;
 const BORDER: f32 = 2.5;
 const GAP: f32 = 16.0;
 const SLAB_WIDTH: f32 = 228.0;
 const SLAB_HEIGHT: f32 = 164.0;
-const INK: Color = Color::bytes(17, 21, 31);
-const EDGE: Color = Color::bytes(168, 199, 250);
-const INK_RGB: [f32; 3] = [17.0 / 255.0, 21.0 / 255.0, 31.0 / 255.0];
-const EDGE_RGB: [f32; 3] = [168.0 / 255.0, 199.0 / 255.0, 250.0 / 255.0];
+const INK: Color = Color::bytes(16, 17, 17);
+const EDGE: Color = Color::bytes(237, 239, 239);
 const EDGE_ALPHA: f32 = 0.25;
 const SAMPLES: u32 = 4;
 
@@ -19,30 +17,26 @@ struct Slab {
     top: f32,
     corners: [f32; 4],
     color: Color,
-    rgb: [f32; 3],
 }
 
 const SLABS: [Slab; 3] = [
     Slab {
         left: 96.0,
         top: 240.0,
-        corners: [40.0, 40.0, 40.0, 68.0],
-        color: Color::bytes(23, 78, 166),
-        rgb: [23.0 / 255.0, 78.0 / 255.0, 166.0 / 255.0],
+        corners: [24.0; 4],
+        color: Color::bytes(112, 117, 116),
     },
     Slab {
         left: 142.0,
         top: 174.0,
-        corners: [40.0, 48.0, 40.0, 48.0],
-        color: Color::bytes(76, 141, 246),
-        rgb: [76.0 / 255.0, 141.0 / 255.0, 246.0 / 255.0],
+        corners: [24.0; 4],
+        color: EDGE,
     },
     Slab {
         left: 188.0,
         top: 108.0,
-        corners: [40.0, 68.0, 40.0, 48.0],
-        color: Color::bytes(120, 243, 224),
-        rgb: [120.0 / 255.0, 243.0 / 255.0, 224.0 / 255.0],
+        corners: [24.0; 4],
+        color: Color::bytes(255, 100, 46),
     },
 ];
 
@@ -144,11 +138,7 @@ fn shade(x: f32, y: f32) -> Option<[f32; 3]> {
         CANVAS - 2.0 * BORDER,
         [RADIUS - BORDER; 4],
     ) {
-        return Some([
-            INK_RGB[0] * (1.0 - EDGE_ALPHA) + EDGE_RGB[0] * EDGE_ALPHA,
-            INK_RGB[1] * (1.0 - EDGE_ALPHA) + EDGE_RGB[1] * EDGE_ALPHA,
-            INK_RGB[2] * (1.0 - EDGE_ALPHA) + EDGE_RGB[2] * EDGE_ALPHA,
-        ]);
+        return Some(rgb(INK.lerp(EDGE, EDGE_ALPHA)));
     }
     for (index, slab) in SLABS.iter().enumerate().rev() {
         if inside_round(
@@ -160,7 +150,7 @@ fn shade(x: f32, y: f32) -> Option<[f32; 3]> {
             SLAB_HEIGHT,
             slab.corners,
         ) {
-            return Some(slab.rgb);
+            return Some(rgb(slab.color));
         }
         if index > 0 {
             let [tl, tr, br, bl] = slab.corners;
@@ -173,11 +163,15 @@ fn shade(x: f32, y: f32) -> Option<[f32; 3]> {
                 SLAB_HEIGHT + 2.0 * GAP,
                 [tl + GAP, tr + GAP, br + GAP, bl + GAP],
             ) {
-                return Some(INK_RGB);
+                return Some(rgb(INK));
             }
         }
     }
-    Some(INK_RGB)
+    Some(rgb(INK))
+}
+
+fn rgb(color: Color) -> [f32; 3] {
+    [color.red, color.green, color.blue]
 }
 
 fn inside_round(

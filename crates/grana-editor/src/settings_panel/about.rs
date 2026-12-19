@@ -1,6 +1,4 @@
-use grana_ui::{
-    Align, BuildContext, Corners, Edges, Element, Fill, Icon, Length, Level, Role, State, TextStyle,
-};
+use grana_ui::{Align, BuildContext, Edges, Element, Icon, Length, Level, Role, State, TextStyle};
 
 use super::row;
 use crate::message::Message;
@@ -63,11 +61,9 @@ fn identity<'a>(ctx: &mut BuildContext<'_, Message>) -> Element<'a, Message> {
             grana_i18n::settings::version(language),
             env!("CARGO_PKG_VERSION")
         ),
-        TextStyle::new(theme.font(Level::Caption), palette.on_surface_variant()),
+        TextStyle::new(theme.font(Level::Monospace), palette.on_surface_variant()),
     );
-    let mut surface = theme.surface(Role::CardElevated, State::Rest);
-    surface.fill = Fill::Solid(palette.surface_container_high());
-    surface.corners = Corners::all(24.0);
+    let surface = theme.surface(Role::CardElevated, State::Rest);
     grana_ui::row()
         .width(Length::Fill)
         .padding(Edges::all(HERO_INSET))

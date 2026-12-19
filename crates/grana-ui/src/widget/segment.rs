@@ -137,7 +137,14 @@ fn cells(rect: Rect, widths: &[f32], fill: bool, tabs: bool) -> Vec<Rect> {
     let total_gaps = gap * (widths.len().saturating_sub(1)) as f32;
     let usable = (rect.width() - inset * 2.0 - total_gaps).max(0.0);
     let resolved = if fill {
-        vec![usable / widths.len() as f32; widths.len()]
+        let average = usable / widths.len() as f32;
+        let required = widths.iter().sum::<f32>();
+        if required <= usable && widths.iter().any(|width| *width > average) {
+            let extra = (usable - required) / widths.len() as f32;
+            widths.iter().map(|width| width + extra).collect()
+        } else {
+            vec![average; widths.len()]
+        }
     } else {
         let sum = widths.iter().sum::<f32>().max(1.0);
         if sum > usable && usable > 0.0 {
@@ -211,11 +218,7 @@ pub(crate) fn cell_at(
         .position(|cell| cell.contains(pointer))
 }
 
-pub(crate) fn pill_target(
-    content: &Content,
-    rect: Rect,
-    text: &mut crate::text::Text,
-) -> (f32, f32) {
+fn selection_target(content: &Content, rect: Rect, text: &mut crate::text::Text) -> (f32, f32) {
     let widths = measure_widths(content, text);
     let cells = cell_widths(content, rect, &widths);
     let cell = cells.get(selected(content)).copied().unwrap_or(rect);
@@ -249,11 +252,11 @@ pub(crate) fn value_segment<A>(
         Motion::spatial_fast()
     };
     let target = if dragging {
-        drag_pill(&node.content, node.rect, pointer, text)
+        drag_selection(&node.content, node.rect, pointer, text)
     } else if let Some(commit) = node.runtime.commit {
         cell_target(&node.content, node.rect, text, commit.round() as usize)
     } else {
-        pill_target(&node.content, node.rect, text)
+        selection_target(&node.content, node.rect, text)
     };
     Some((motion, target))
 }
@@ -273,16 +276,16 @@ pub(crate) fn value_tabs<A>(
         Motion::spatial_fast()
     };
     let target = if dragging {
-        drag_pill(&node.content, node.rect, pointer, text)
+        drag_selection(&node.content, node.rect, pointer, text)
     } else if let Some(commit) = node.runtime.commit {
         cell_target(&node.content, node.rect, text, commit.round() as usize)
     } else {
-        pill_target(&node.content, node.rect, text)
+        selection_target(&node.content, node.rect, text)
     };
     Some((motion, target))
 }
 
-fn drag_pill(
+fn drag_selection(
     content: &Content,
     rect: Rect,
     pointer: Vec2,
@@ -333,55 +336,31 @@ pub(super) fn paint_segment(
         .map(|option| painter.measure(option, style).x + CELL_PAD)
         .collect::<Vec<_>>();
     let cells = cells(rect, &widths, segment.fill, false);
-    let count = cells.len();
     let hovered_index = runtime.thumb as usize;
-    for (index, cell) in cells.iter().enumerate() {
-        let active = index == segment.selected;
-        let cell_hovered = index == hovered_index && info.hover > 0.01;
-        let cell_pressed = cell_hovered && info.press > 0.01;
-        let base_corners =
-            Corners::group_horizontal(index, count, Corners::CAPSULE, metrics.corner_sm, active);
-        let corners = if cell_pressed {
-            base_corners
-                .resolved(cell.size())
-                .lerp(Corners::all(metrics.corner_xs), info.press)
-        } else {
-            base_corners
-        };
-        if !active {
-            let fill = if cell_pressed {
-                palette
-                    .surface_container_highest
-                    .lerp(palette.on_surface, 0.08)
-            } else if cell_hovered {
-                palette
-                    .surface_container_high
-                    .lerp(palette.surface_container_highest, info.hover)
-            } else {
-                palette.surface_container_high
-            };
-            painter.rect(*cell, corners, fill);
-        }
-    }
-    if !cells.is_empty() {
-        let pill = Rect::from_min_size(
-            Vec2::new(runtime.value.value, rect.min.y),
-            Vec2::new(runtime.extent.value.max(1.0), rect.height()),
+    painter.rect(
+        rect,
+        Corners::all(metrics.corner_sm),
+        palette.surface_container_lowest,
+    );
+    let corners = Corners::all(metrics.corner_sm - 2.0);
+    if let Some(cell) = cells.get(hovered_index) {
+        painter.rect(
+            cell.shrink(2.0),
+            corners,
+            palette.on_surface.with_alpha(info.hover * 0.09),
         );
-        let active_hovered = segment.selected == hovered_index && info.hover > 0.01;
-        let pill_fill = if active_hovered && info.press > 0.01 {
-            palette
-                .secondary_container
-                .lerp(palette.on_secondary_container, 0.14)
-        } else if active_hovered {
-            palette
-                .secondary_container
-                .lerp(palette.on_secondary_container, 0.08 * info.hover)
-        } else {
-            palette.secondary_container
-        };
-        painter.rect(pill, Corners::capsule(), pill_fill);
     }
+    let selected = Rect::from_min_size(
+        Vec2::new(runtime.value.value, rect.min.y),
+        Vec2::new(runtime.extent.value, rect.height()),
+    )
+    .shrink(2.0);
+    painter.gradient(
+        selected,
+        corners,
+        palette.secondary_container.lerp(palette.on_surface, 0.05),
+        palette.secondary_container,
+    );
     for (index, cell) in cells.iter().enumerate() {
         let active = index == segment.selected;
         let cell_hovered = index == hovered_index && info.hover > 0.01;
@@ -420,10 +399,6 @@ pub(super) fn paint_tabs(
         .map(|option| painter.measure(option, style).x + CELL_PAD)
         .collect::<Vec<_>>();
     let cells = cells(rect, &widths, false, true);
-    if let Some(last) = cells.last() {
-        let bar = Rect::from_min_max(rect.min, Vec2::new(last.max.x + 3.0, rect.max.y));
-        painter.rect(bar, Corners::capsule(), palette.surface_container);
-    }
     for (index, cell) in cells.iter().enumerate() {
         if index != tabs.selected
             && index == runtime.thumb as usize
@@ -432,19 +407,16 @@ pub(super) fn paint_tabs(
         {
             painter.rect(
                 *cell,
-                Corners::capsule(),
+                Corners::all(info.theme.metrics.corner_sm),
                 palette.on_surface.with_alpha(0.08 * info.hover),
             );
         }
     }
-    let pill = Rect::from_min_size(
-        Vec2::new(runtime.value.value, rect.min.y + 3.0),
-        Vec2::new(
-            runtime.extent.value.max(1.0),
-            (rect.height() - 6.0).max(1.0),
-        ),
+    let indicator = Rect::from_min_size(
+        Vec2::new(runtime.value.value + CELL_PAD * 0.5, rect.max.y - 2.0),
+        Vec2::new((runtime.extent.value - CELL_PAD).max(2.0), 2.0),
     );
-    painter.rect(pill, Corners::capsule(), palette.secondary_container);
+    painter.rect(indicator, Corners::ZERO, palette.primary);
     for (index, cell) in cells.iter().enumerate() {
         let active = index == tabs.selected;
         let color = if active {
@@ -456,7 +428,9 @@ pub(super) fn paint_tabs(
             painter.text_in(
                 *cell,
                 option,
-                TextStyle::new(style.font, color).aligned(Align::Center),
+                TextStyle::new(style.font, color)
+                    .aligned(Align::Center)
+                    .truncating(),
                 Align::Center,
             );
         }

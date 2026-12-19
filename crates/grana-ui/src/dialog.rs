@@ -4,7 +4,7 @@ use crate::element::{Axis, Element, Key, Layer, Length, row, text};
 use crate::geometry::{Corners, Edges, Rect};
 use crate::icon::Icon;
 use crate::motion::Motion;
-use crate::style::{Fill, State, Surface};
+use crate::style::{State, Surface};
 use crate::text::TextStyle;
 use crate::theme::{Level, Role, Theme};
 use crate::ui::BuildContext;
@@ -46,10 +46,7 @@ pub fn sheet<A>(
 }
 
 pub fn surface(theme: &Theme) -> Surface {
-    let mut sheet = theme.surface(Role::Dialog, State::Rest);
-    sheet.fill = Fill::Solid(theme.palette.surface_container_low());
-    sheet.corners = Corners::all(theme.metrics.corner_xxl());
-    sheet
+    theme.surface(Role::Dialog, State::Rest)
 }
 
 pub fn scrim<A>(
@@ -167,7 +164,7 @@ pub fn nav_item<'a, A>(
     action: Option<A>,
 ) -> Element<'a, A> {
     let palette = theme.palette;
-    let corners = Corners::capsule();
+    let corners = Corners::all(5.0);
     let color = if selected {
         palette.on_secondary_container()
     } else {

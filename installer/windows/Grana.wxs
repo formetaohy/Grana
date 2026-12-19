@@ -22,6 +22,12 @@
           </File>
           <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
         </Component>
+        <Component Id="GeistLicense" Guid="*">
+          <File Source="$(var.Fonts)\geist.LICENSE.txt" KeyPath="yes" />
+        </Component>
+        <Component Id="SymbolLicense" Guid="*">
+          <File Source="$(var.Fonts)\material-symbols.LICENSE.txt" KeyPath="yes" />
+        </Component>
         <Component Id="Installation" Guid="*">
           <RegistryKey Root="HKLM" Key="SOFTWARE\Grana">
             <RegistryValue Name="Install" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
@@ -36,6 +42,8 @@
 
     <Feature Id="Complete" Title="Grana" Level="1">
       <ComponentRef Id="Application" />
+      <ComponentRef Id="GeistLicense" />
+      <ComponentRef Id="SymbolLicense" />
       <ComponentRef Id="Installation" />
     </Feature>
   </Package>

@@ -272,6 +272,18 @@ impl App {
     pub(super) fn report_capture(&self, path: &Path, state: &str) {
         let done = Instant::now();
         let trace = &self.trace;
+        if self.session.scene().is_none() {
+            grana_log::info!(
+                target: "grana::capture",
+                path = %path.display(),
+                %state,
+                total = done.duration_since(self.start).as_secs_f64() * 1.0e3,
+                ui = trace.ui.average(),
+                present = trace.present.average(),
+                "the capture recorded the startup window"
+            );
+            return;
+        }
         let opened = trace.opened.expect("a written capture opened its dataset");
         let engine = trace.engine.expect("a written capture built its engine");
         let drawn = trace.drawn.expect("a written capture drew its frame");

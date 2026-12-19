@@ -434,7 +434,7 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
                             Vec2::new(info.rect.max.x - 92.0, info.rect.center().y - 10.0),
                             Vec2::new(92.0, 20.0),
                         );
-                        painter.rect(badge, Corners::capsule(), tint.with_alpha(0.18));
+                        painter.rect(badge, Corners::all(3.0), tint.with_alpha(0.14));
                         painter.text_in(
                             badge,
                             &label,

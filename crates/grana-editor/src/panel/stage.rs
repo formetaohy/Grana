@@ -26,8 +26,12 @@ pub(super) fn view<'a>(
     let mut elements = Vec::new();
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let backdrop = palette.surface_dim();
     let gallery = state.panes.gallery();
+    let backdrop = if gallery {
+        palette.surface_dim()
+    } else {
+        Color::BLACK
+    };
     let frames = state
         .panes
         .iter_active()
@@ -56,7 +60,12 @@ pub(super) fn view<'a>(
         if gallery {
             elements.push(crosshair_view(state, index, pane.stage().viewport()));
         }
-        elements.push(overlay_view(state, index, pane.stage().viewport()));
+        elements.push(overlay_view(
+            state,
+            index,
+            pane.stage().viewport(),
+            layout.rail,
+        ));
         if pane.camera().slice().is_none() {
             elements.extend(region_handles(state, index, pane.stage().viewport()));
         }
@@ -65,6 +74,19 @@ pub(super) fn view<'a>(
         }
     }
     elements.extend(tool_chips(ctx, layout, state));
+    if !state.workspace.immersive
+        && let Some((axis, index, total, _)) =
+            crate::fitting::slice_position(state.scene, state.camera())
+        && total > 1
+    {
+        elements.push(super::timeline::depth(
+            ctx,
+            layout.scene,
+            axis,
+            index,
+            total,
+        ));
+    }
     elements
 }
 
@@ -125,14 +147,19 @@ fn pane_chip<'a>(
     } else {
         palette.surface_container_high()
     };
-    let font = theme.font(Level::Label);
+    let font = theme.font(Level::Monospace);
     let name = NAMES[index.min(3)];
     let origin = viewport.min + Vec2::new(STAGE_INSET, STAGE_INSET);
     grana_ui::canvas(Length::Fixed(34.0), 20.0)
         .view((index, focused, name), move |_, painter, info| {
             let rect = info.rect;
-            painter.rect(rect, Corners::capsule(), fill);
-            painter.text_in(rect, name, TextStyle::new(font, tint), Align::Center);
+            painter.rect(rect, Corners::all(3.0), fill);
+            painter.text_in(
+                rect,
+                name,
+                TextStyle::new(font, tint).aligned(Align::Center),
+                Align::Center,
+            );
         })
         .key(Key::index("stage.pane", index))
         .at(Rect::from_min_size(origin, Vec2::new(34.0, 20.0)))
@@ -1015,9 +1042,17 @@ fn active_filament_index(
         .filter(|index| *index < filaments.object_count())
 }
 
-fn overlay_view<'a>(state: &'a View<'a>, pane: usize, rect: Rect) -> Element<'a, Message> {
+fn overlay_view<'a>(
+    state: &'a View<'a>,
+    pane: usize,
+    rect: Rect,
+    rail: Rect,
+) -> Element<'a, Message> {
     let camera = state.panes.pane(pane).camera();
-    let safe = rect.shrink(STAGE_INSET);
+    let mut safe = rect.shrink(STAGE_INSET);
+    if !state.workspace.immersive && safe.intersects(rail) && safe.max.y - rail.max.y < 72.0 {
+        safe.max.x = rail.min.x - STAGE_INSET;
+    }
     let key = OverlayKey::new(state, pane, camera, rect, safe);
     grana_ui::canvas(Length::Fill, rect.height())
         .view(key, move |_, painter, _info| {

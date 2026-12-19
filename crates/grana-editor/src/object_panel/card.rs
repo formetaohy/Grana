@@ -165,15 +165,6 @@ pub(super) fn header_row<'a>(
     );
     let chevron = grana_ui::canvas(Length::Fixed(22.0), 22.0)
         .view(expanded, move |_, painter, info| {
-            painter.rect(
-                info.rect,
-                Corners::capsule(),
-                if expanded {
-                    palette.secondary_container()
-                } else {
-                    palette.surface_container_high()
-                },
-            );
             icon::chevron(
                 painter,
                 info.rect.center(),
@@ -189,7 +180,7 @@ pub(super) fn header_row<'a>(
         })
         .key(base.then("arrow.anchor"))
         .press(toggle())
-        .focus_ring(Corners::capsule())
+        .focus_ring(Corners::all(4.0))
         .cursor(grana_ui::Cursor::Pointing);
     let rows = if ctx.popup_open(menu_key) {
         object_menu(ctx, state, id, position, sets)

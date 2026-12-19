@@ -39,19 +39,33 @@ pub(crate) fn view<'a>(
     let theme = *ctx.theme();
     let palette = theme.palette;
     let shown = view.recent.len().min(crate::RECENT_LIMIT);
-    let glow = Rect::from_min_size(full.min, Vec2::new(full.width(), 0.62 * full.height()));
-    let primary = palette.primary();
-    let panel_color = palette.surface_container_low();
+    let panel_color = palette.surface();
     let mut elements = vec![
         grana_ui::canvas(Length::Fill, full.height())
             .view_static(move |painter, info| {
-                painter.rect(info.rect, Corners::ZERO, panel_color);
                 painter.gradient(
-                    glow,
+                    info.rect,
                     Corners::ZERO,
-                    panel_color.lerp(primary, 0.08),
+                    palette.surface_container_high(),
                     panel_color,
                 );
+                let start = info.rect.min + Vec2::new(PANEL_PADDING, 0.0);
+                for i in 0..=40 {
+                    let height = if i % 10 == 0 { 8.0 } else { 3.0 };
+                    let ink = if i == 0 {
+                        palette.primary()
+                    } else {
+                        palette.outline_variant()
+                    };
+                    painter.rect(
+                        Rect::from_min_size(
+                            start + Vec2::new(i as f32 * 10.0, 0.0),
+                            Vec2::new(1.0, height),
+                        ),
+                        Corners::ZERO,
+                        ink,
+                    );
+                }
             })
             .named("shell.backdrop")
             .at(full)
@@ -68,7 +82,7 @@ pub(crate) fn view<'a>(
             if let Some(recovery) = view.recovery.as_ref() {
                 children.push(recovery_block(ctx, recovery));
             }
-            children.push(open_bento(ctx, &mut popups));
+            children.push(open_source(ctx, &mut popups));
         }
     }
     if shown > 0 {
@@ -192,7 +206,7 @@ fn status_banner<'a>(ctx: &mut BuildContext<'_, Message>, status: &Status) -> El
         .children(row)
 }
 
-fn open_bento<'a>(
+fn open_source<'a>(
     ctx: &mut BuildContext<'_, Message>,
     popups: &mut Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {

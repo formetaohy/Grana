@@ -22,6 +22,9 @@ impl App {
     }
 
     pub(super) fn claim_window(&mut self, event: &WindowEvent) -> Option<Press> {
+        if self.workspace.immersive && self.chrome.edge().is_none() {
+            return None;
+        }
         let WindowEvent::MouseInput {
             state: ElementState::Pressed,
             button,

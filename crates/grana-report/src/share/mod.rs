@@ -491,34 +491,35 @@ fn style(palette: grana_ui::Palette) -> String {
         ":root{{color-scheme:dark;--surface:{surface};--surface-low:{surface_low};--surface-high:{surface_high};--on-surface:{on_surface};--variant:{on_surface_variant};--outline-variant:{outline_variant};--primary:{primary};--primary-container:{primary_container};--on-primary-container:{on_primary_container};--tertiary:{tertiary}}}\n\
 *{{box-sizing:border-box}}\n\
 html,body{{margin:0;padding:0}}\n\
-body{{background:var(--surface);color:var(--on-surface);font-family:'Segoe UI Variable Display','Segoe UI',Roboto,'Helvetica Neue',system-ui,sans-serif;font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased}}\n\
+body{{background:var(--surface);color:var(--on-surface);font-family:Geist,'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased;max-width:1680px;margin:auto}}\n\
 .masthead{{display:flex;align-items:center;gap:12px;padding:20px clamp(20px,5vw,72px) 8px;color:var(--variant);font-size:13px;letter-spacing:.08em;text-transform:uppercase}}\n\
-.mark{{width:22px;height:22px;border-radius:7px;background:var(--primary-container);box-shadow:inset 0 0 0 1px var(--outline-variant);position:relative}}\n\
-.mark::after{{content:'';position:absolute;left:6px;right:6px;top:10px;height:2px;border-radius:1px;background:var(--primary)}}\n\
+.mark{{width:22px;height:22px;position:relative}}\n\
+.mark::after{{content:'';position:absolute;left:6px;top:2px;width:14px;height:9px;border-radius:2px;background:var(--primary);box-shadow:0 0 0 1px var(--surface),-3px 4px var(--on-surface),-3px 4px 0 1px var(--surface),-6px 8px var(--variant)}}\n\
 .wordmark{{color:var(--on-surface);font-weight:600;letter-spacing:.16em}}\n\
 .tag{{margin-left:auto}}\n\
 main{{padding:8px clamp(20px,5vw,72px) 56px;display:flex;flex-direction:column;gap:20px}}\n\
 .hero{{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;align-items:stretch}}\n\
 .hero.single{{grid-template-columns:minmax(0,1fr)}}\n\
 @media (max-width:820px){{.hero{{grid-template-columns:1fr}}}}\n\
-.preview{{margin:0;border-radius:28px;overflow:hidden;background:var(--surface-low);border:1px solid var(--outline-variant);min-height:220px;display:flex;align-items:center;justify-content:center}}\n\
-.preview img{{display:block;width:100%;height:100%;object-fit:cover}}\n\
+.preview{{margin:0;border-radius:8px;overflow:hidden;background:#000;min-height:220px;display:flex;align-items:center;justify-content:center}}\n\
+.preview img{{display:block;width:100%;height:100%;object-fit:contain}}\n\
 .preview.empty{{color:var(--variant);font-size:13px}}\n\
 .lede{{display:flex;flex-direction:column;justify-content:center;gap:14px}}\n\
-h1{{margin:0;font-size:clamp(24px,3vw,36px);line-height:1.15;font-weight:600;letter-spacing:-.01em}}\n\
-h2{{margin:0;font-size:17px;font-weight:600;letter-spacing:.01em}}\n\
+h1{{margin:0;font:normal clamp(32px,4vw,60px)/1.05 Georgia,'Times New Roman',serif;letter-spacing:-.035em;overflow-wrap:anywhere}}\n\
+h2{{margin:0;font-size:20px;font-weight:550;letter-spacing:-.02em}}\n\
 .facts{{margin:0;display:flex;flex-direction:column;gap:2px;font-size:14px}}\n\
 .facts div{{display:flex;justify-content:space-between;gap:16px;padding:5px 0;border-bottom:1px solid var(--outline-variant)}}\n\
 .facts div:last-child{{border-bottom:0}}\n\
 .facts dt{{color:var(--variant)}}\n\
 .facts dd{{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}}\n\
-.card{{background:var(--surface-low);border:1px solid var(--outline-variant);border-radius:24px;padding:22px clamp(18px,3vw,30px) 20px;display:flex;flex-direction:column;gap:14px}}\n\
+.card{{background:var(--surface-low);border-radius:10px;padding:26px clamp(18px,3vw,30px);display:flex;flex-direction:column;gap:18px}}\n\
 .head{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}\n\
-.chip{{padding:3px 12px;border-radius:999px;background:var(--surface-high);color:var(--variant);font-size:12px;letter-spacing:.03em}}\n\
+.chip{{padding:3px 8px;border-radius:3px;background:var(--surface-high);color:var(--variant);font-size:12px;letter-spacing:.03em}}\n\
+.facts dd,td:not(:first-child),.chip{{font-family:'Geist Mono',Consolas,monospace}}\n\
 .head .chip:first-of-type{{background:var(--primary-container);color:var(--on-primary-container)}}\n\
 .meta{{margin:0;color:var(--variant);font-size:13.5px}}\n\
-.charts{{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}}\n\
-.chart{{border-radius:18px;overflow:hidden;background:var(--surface);min-width:0}}\n\
+.charts{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}}\n\
+.chart{{border-radius:6px;overflow:hidden;background:var(--surface);min-width:0}}\n\
 .chart svg{{display:block;width:100%;height:auto}}\n\
 .statistics{{border-top:1px solid var(--outline-variant);padding-top:12px}}\n\
 .statistics summary{{cursor:pointer;color:var(--primary);font-size:13.5px;letter-spacing:.02em}}\n\
@@ -536,9 +537,9 @@ a:hover{{border-bottom-color:var(--tertiary)}}\n\
 .files{{column-count:2;column-gap:28px;padding-left:20px}}\n\
 @media (max-width:720px){{.files{{column-count:1}}}}\n\
 .datasets{{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}}\n\
-.dataset{{border-radius:18px;background:var(--surface);border:1px solid var(--outline-variant);overflow:hidden;display:flex;flex-direction:column}}\n\
+.dataset{{border-radius:6px;background:var(--surface);overflow:hidden;display:flex;flex-direction:column}}\n\
 .dataset figure{{margin:0;aspect-ratio:16/10;background:var(--surface-high);display:flex;align-items:center;justify-content:center;color:var(--variant);font-size:12.5px}}\n\
-.dataset figure img{{display:block;width:100%;height:100%;object-fit:cover}}\n\
+.dataset figure img{{display:block;width:100%;height:100%;object-fit:contain;background:#000}}\n\
 .dataset .body{{padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px}}\n\
 .dataset h3{{margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}}\n\
 .dataset .facts{{font-size:12.5px;gap:0}}\n\

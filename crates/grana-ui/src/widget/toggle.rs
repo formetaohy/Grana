@@ -89,8 +89,8 @@ pub(crate) fn switch_rect(toggle: &ToggleContent, rect: Rect, metrics: &Metrics)
 }
 
 pub(crate) fn drag_value(rect: Rect, pointer: Vec2) -> f32 {
-    let min_x = rect.min.x + 11.0;
-    let max_x = rect.max.x - 11.0;
+    let min_x = rect.min.x + 9.0;
+    let max_x = rect.max.x - 9.0;
     ((pointer.x - min_x) / (max_x - min_x).max(1.0)).clamp(0.0, 1.0)
 }
 
@@ -161,38 +161,37 @@ pub(super) fn paint_toggle(
 fn paint_switch(runtime: &Runtime, painter: &mut Painter, info: &PaintInfo<'_>, rect: Rect) {
     let palette = info.theme.palette;
     let progress = runtime.value.value.clamp(0.0, 1.0);
-    let fill = palette
-        .surface_container_highest
-        .lerp(palette.primary, progress);
-    let border_color = palette.outline.with_alpha((1.0 - progress) * 0.9);
+    let track = rect.shrink2(Vec2::new(1.0, 4.0));
+    let intensity = if info.enabled { 1.0 } else { 0.42 };
     painter.outlined(
-        rect,
-        Corners::capsule(),
-        Fill::Solid(fill),
+        track,
+        Corners::all(4.0),
+        Fill::Solid(palette.surface_container_lowest),
         Border {
-            width: 1.5 * (1.0 - progress),
-            color: border_color,
+            width: 1.0,
+            color: palette
+                .outline_variant
+                .lerp(palette.outline, info.hover)
+                .with_alpha(intensity),
         },
     );
-    let diameter = 11.0 + 5.5 * progress + 2.0 * info.press;
-    let start_x = rect.min.x + 10.5;
-    let end_x = rect.max.x - 10.5;
-    let center_x = start_x + (end_x - start_x) * progress;
-    let center = Vec2::new(center_x, rect.center().y);
-    let thumb_rect = Rect::from_center_size(center, Vec2::splat(diameter));
-    let thumb_color = palette.outline.lerp(palette.on_primary, progress);
-    painter.rect(thumb_rect, Corners::capsule(), thumb_color);
-    if progress > 0.35 {
-        let alpha = ((progress - 0.35) / 0.65).clamp(0.0, 1.0);
-        icon::paint(
-            Icon::Check,
-            painter,
-            center,
-            11.0,
-            palette.primary.with_alpha(alpha),
-            IconStyle::REGULAR,
-        );
-    }
+    let x = rect.min.x + 9.0 + (rect.width() - 18.0) * progress;
+    let center = Vec2::new(x, rect.center().y);
+    let thumb = Rect::from_center_size(center, Vec2::new(10.0, 10.0));
+    painter.rect(
+        thumb,
+        Corners::all(2.0),
+        palette
+            .outline
+            .lerp(palette.on_surface, progress)
+            .with_alpha(intensity),
+    );
+    let led = Rect::from_center_size(Vec2::new(track.min.x + 7.0, center.y), Vec2::new(2.0, 6.0));
+    painter.rect(
+        led,
+        Corners::ZERO,
+        palette.primary.with_alpha(progress * intensity),
+    );
 }
 
 pub(super) fn paint_checkbox(
@@ -209,13 +208,13 @@ pub(super) fn paint_checkbox(
         Vec2::splat(16.0),
     );
     let outline = palette.outline.lerp(palette.on_surface, info.hover);
-    let fill = palette.primary.with_alpha(mark);
+    let fill = palette.on_surface.with_alpha(mark);
     let text_color = palette
         .on_surface_variant
         .lerp(palette.on_surface, info.hover.max(mark));
     painter.outlined(
         box_rect,
-        Corners::all(5.0),
+        Corners::all(2.5),
         Fill::Solid(fill),
         Border {
             width: 1.5 * (1.0 - mark),

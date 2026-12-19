@@ -21,6 +21,7 @@ pub(crate) const KIND_IMAGE: u32 = 7;
 
 pub(crate) const FLAG_GRADIENT: u32 = 1 << 0;
 pub(crate) const FLAG_BORDER: u32 = 1 << 1;
+const FLAG_GLASS: u32 = 1 << 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -275,6 +276,20 @@ impl<'a> Painter<'a> {
         match fill {
             Fill::None => {}
             Fill::Solid(color) => self.rect(rect, corners, color),
+            Fill::Glass(color) => {
+                let mut instance = Instance::blank(KIND_SURFACE);
+                instance.rect = [rect.min.x, rect.min.y, rect.width(), rect.height()];
+                instance.corners = corners_array(corners.resolved(rect.size()));
+                instance.color = color.to_array();
+                instance.meta[1] = FLAG_GLASS;
+                self.push(instance);
+                self.mark(Mark::Rect {
+                    rect,
+                    corners,
+                    color,
+                    clip: self.clip.rect,
+                });
+            }
             Fill::Gradient(top, bottom) => self.gradient(rect, corners, top, bottom),
             Fill::Scene(uv) => self.scene_pane(0, rect, corners, uv),
         }

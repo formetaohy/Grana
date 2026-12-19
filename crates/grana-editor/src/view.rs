@@ -53,13 +53,14 @@ pub(crate) fn disclosure_group_card<'a>(
     open: bool,
 ) -> View<'a> {
     let filled = open && !children.is_empty();
+    let vertical = if filled { CARD_PADDING } else { 5.0 };
     let radius = ctx.theme().metrics.corner_lg();
     let band = Band::new(
         Edges {
             left: CARD_PADDING,
-            top: CARD_PADDING,
+            top: vertical,
             right: CARD_PADDING,
-            bottom: if filled { CARD_GAP } else { CARD_PADDING },
+            bottom: if filled { CARD_GAP } else { vertical },
         },
         if filled {
             Corners::top(radius)
@@ -74,7 +75,12 @@ pub(crate) fn disclosure_group_card<'a>(
     }
     let surface = ctx.group_surface(slot, open);
     grana_ui::column()
-        .padding(Edges::all(CARD_PADDING))
+        .padding(Edges {
+            left: CARD_PADDING,
+            right: CARD_PADDING,
+            top: vertical,
+            bottom: vertical,
+        })
         .gap(CARD_GAP)
         .background(surface)
         .children(items)

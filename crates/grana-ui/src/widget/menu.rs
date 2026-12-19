@@ -87,7 +87,7 @@ pub(super) fn paint_menu_row(
     if row.checked {
         painter.rect(
             body,
-            Corners::capsule(),
+            Corners::all(info.theme.metrics.corner_sm),
             palette
                 .secondary_container
                 .lerp(palette.on_secondary_container, 0.08 * info.hover),
@@ -138,7 +138,7 @@ pub(super) fn paint_action_row(
         if info.hover > 0.01 {
             painter.rect(
                 info.rect.shrink2(Vec2::new(2.0, 0.0)),
-                Corners::capsule(),
+                Corners::all(info.theme.metrics.corner_sm),
                 palette.secondary_container.with_alpha(0.65 * info.hover),
             );
         }
@@ -221,17 +221,6 @@ pub(super) fn paint_action_row(
         let badge = Rect::from_center_size(
             Vec2::new(info.rect.max.x - 11.0, info.rect.center().y),
             Vec2::splat(22.0),
-        );
-        painter.rect(
-            badge,
-            Corners::capsule(),
-            if trailing.open {
-                palette.secondary_container
-            } else {
-                palette
-                    .surface_container_high
-                    .lerp(palette.surface_container_highest, runtime.hover.value)
-            },
         );
         icon::chevron(
             painter,

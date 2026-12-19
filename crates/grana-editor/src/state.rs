@@ -855,6 +855,7 @@ impl ComposeTab {
 pub struct Workspace {
     pub task: Task,
     pub sidebar_hidden: bool,
+    pub immersive: bool,
     pub data_tab: DataTab,
     pub data_open: bool,
     pub data_height: f32,
@@ -930,6 +931,7 @@ impl Default for Workspace {
         Self {
             task: Task::View,
             sidebar_hidden: false,
+            immersive: false,
             data_tab: DataTab::Statistics,
             data_open: true,
             data_height: DATA_DEFAULT,
@@ -1036,11 +1038,12 @@ impl Workspace {
         if !self.task.available(view.access.author()) {
             self.task = Task::View;
         }
+        self.immersive &= self.viewport_active();
         self.data_width = (size.x
             - if self.sidebar_hidden {
                 0.0
             } else {
-                crate::panel::SIDEBAR_WIDTH
+                crate::panel::SIDEBAR_SPACE
             }
             - crate::panel::DATA_PADDING * 2.0)
             .max(320.0);
@@ -1101,6 +1104,7 @@ impl Workspace {
     }
 
     fn leave_task(&mut self) {
+        self.immersive = false;
         match self.task {
             Task::Edit => self.clear_tools(),
             Task::Analyze => {
@@ -1140,6 +1144,7 @@ impl Workspace {
     }
 
     pub fn reset_document(&mut self) {
+        self.immersive = false;
         self.cancel_lineage();
         self.task = Task::View;
         self.plate_open = false;

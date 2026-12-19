@@ -141,6 +141,11 @@ pub fn apply(
             Message::SetExportSet(set) => workspace.export_panel.set = Some(set),
             Message::SetExportMeshEvery(every) => workspace.export_panel.mesh_every = every,
             Message::ToggleSidebar => workspace.sidebar_hidden = !workspace.sidebar_hidden,
+            Message::ToggleImmersion => {
+                if view.scene.is_some() && workspace.viewport_active() {
+                    workspace.immersive = !workspace.immersive;
+                }
+            }
             Message::SetColumnWidth { column, width } => {
                 workspace.column_widths.insert(column, width);
             }

@@ -76,7 +76,7 @@ pub(super) fn measure_badge(badge: &BadgeContent, text: &mut crate::text::Text) 
 }
 
 pub(super) fn paint_badge(badge: &BadgeContent, painter: &mut Painter, info: &PaintInfo<'_>) {
-    painter.rect(info.rect, Corners::capsule(), badge.tint.with_alpha(0.18));
+    painter.rect(info.rect, Corners::all(3.0), badge.tint.with_alpha(0.14));
     painter.text_in(
         info.rect,
         &badge.label,
@@ -120,7 +120,7 @@ pub(super) fn paint_color_swatch(
     painter: &mut Painter,
     info: &PaintInfo<'_>,
 ) {
-    let corners = Corners::capsule();
+    let corners = Corners::all(info.theme.metrics.corner_sm);
     painter.rect(info.rect, corners, Color::from_rgb_f32(swatch.color));
     painter.outlined(
         info.rect,

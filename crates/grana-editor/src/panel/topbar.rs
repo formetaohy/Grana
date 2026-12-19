@@ -6,17 +6,17 @@ use grana_ui::{
 };
 
 use crate::message::Message;
-use crate::panel::{PILL_GAP, PILL_HEIGHT, PILL_PAD, TOP_INSET};
+use crate::panel::{SIDEBAR_WIDTH, TOOLBAR_GAP, TOOLBAR_HEIGHT, TOOLBAR_PAD, TOP_INSET};
 use crate::state::{Task, View};
 use crate::view::menu;
 
 const ITEM_GAP: f32 = 4.0;
-const TITLE_LEFT: f32 = 23.0;
+const TITLE_LEFT: f32 = 34.0;
 const TITLE_TAIL: f32 = 6.0;
 const DIRTY_TAIL: f32 = 16.0;
 const DIRTY_DOT: f32 = 6.0;
 const TABS_HEIGHT: f32 = 32.0;
-const TAB_PILL_PAD: f32 = 6.0;
+const TAB_PAD: f32 = 8.0;
 const BUTTON: f32 = 34.0;
 const LEAD_MINIMUM: f32 = 110.0;
 const CONTROLS_GAP: f32 = 2.0;
@@ -35,17 +35,17 @@ pub(crate) fn view<'a>(
         .map(|task| task.name(language))
         .collect::<Vec<_>>();
     let tabs_width = ctx.tabs_width(&labels);
-    let tabs_pill = Rect::from_min_size(
+    let navigation = Rect::from_min_size(
         Vec2::new(
-            full.center().x - (tabs_width + 2.0 * TAB_PILL_PAD) * 0.5,
+            full.center().x - (tabs_width + 2.0 * TAB_PAD) * 0.5,
             full.min.y + TOP_INSET,
         ),
-        Vec2::new(tabs_width + 2.0 * TAB_PILL_PAD, PILL_HEIGHT),
+        Vec2::new(tabs_width + 2.0 * TAB_PAD, TOOLBAR_HEIGHT),
     );
     let tabs_rect = Rect::from_min_size(
         Vec2::new(
-            tabs_pill.min.x + TAB_PILL_PAD,
-            tabs_pill.min.y + (PILL_HEIGHT - TABS_HEIGHT) * 0.5,
+            navigation.min.x + TAB_PAD,
+            navigation.min.y + (TOOLBAR_HEIGHT - TABS_HEIGHT) * 0.5,
         ),
         Vec2::new(tabs_width, TABS_HEIGHT),
     );
@@ -56,13 +56,21 @@ pub(crate) fn view<'a>(
     } else {
         0.0
     };
-    let fixed =
-        2.0 * PILL_PAD + BUTTON + ITEM_GAP + theme.metrics.group_gap() + BUTTON + indicator_width;
-    let max_lead = (tabs_pill.min.x - PILL_GAP - TOP_INSET - fixed).max(LEAD_MINIMUM);
-    let lead = lead_width(ctx, &project, max_lead);
-    let left_pill = Rect::from_min_size(
+    let fixed = 2.0 * TOOLBAR_PAD
+        + BUTTON
+        + ITEM_GAP
+        + theme.metrics.group_gap()
+        + BUTTON
+        + indicator_width;
+    let max_lead = (navigation.min.x - TOOLBAR_GAP - TOP_INSET - fixed).max(LEAD_MINIMUM);
+    let lead = if state.workspace.sidebar_hidden {
+        lead_width(ctx, &project, max_lead)
+    } else {
+        (SIDEBAR_WIDTH - fixed).min(max_lead)
+    };
+    let project_area = Rect::from_min_size(
         Vec2::new(full.min.x + TOP_INSET, full.min.y + TOP_INSET),
-        Vec2::new(fixed + lead, PILL_HEIGHT),
+        Vec2::new(fixed + lead, TOOLBAR_HEIGHT),
     );
     let hidden = state.workspace.sidebar_hidden;
     let toggle = crate::view::icon_button(
@@ -70,27 +78,22 @@ pub(crate) fn view<'a>(
         "sidebar.toggle",
         Icon::Sidebar,
         BUTTON,
-        if hidden {
-            Role::SurfaceHigh
-        } else {
-            Role::Tonal
-        },
+        Role::Standard,
         if hidden {
             grana_i18n::header::show_sidebar(language)
         } else {
             grana_i18n::header::hide_sidebar(language)
         },
         Message::ToggleSidebar,
-    )
-    .shaped(Corners::capsule());
+    );
     let split = project_split(ctx, &project, lead);
     let mut left_children = vec![toggle, split];
     if let Some(indicator) = indicator {
         left_children.push(indicator);
     }
     let left = grana_ui::row()
-        .at(left_pill)
-        .padding(Edges::all(PILL_PAD))
+        .at(project_area)
+        .padding(Edges::all(TOOLBAR_PAD))
         .gap(ITEM_GAP)
         .align(Align::Center)
         .height(Length::Fill)
@@ -98,7 +101,7 @@ pub(crate) fn view<'a>(
         .children(left_children)
         .named("topbar.navigation");
     let center = Element::column()
-        .at(tabs_pill)
+        .at(navigation)
         .background(surface)
         .named("topbar.tasks");
     let active = tasks
@@ -111,9 +114,9 @@ pub(crate) fn view<'a>(
     .at(tabs_rect);
     let mut elements = vec![left, center, tab_element];
     if let Some(fraction) = progress(state) {
-        let width = 160.0_f32.min(tabs_pill.width());
+        let width = 160.0_f32.min(navigation.width());
         let rect = Rect::from_min_size(
-            Vec2::new(tabs_pill.center().x - width * 0.5, tabs_pill.max.y + 3.0),
+            Vec2::new(navigation.center().x - width * 0.5, navigation.max.y + 3.0),
             Vec2::new(width, 3.0),
         );
         let track = theme.palette.surface_container_highest();
@@ -121,13 +124,13 @@ pub(crate) fn view<'a>(
         elements.push(
             grana_ui::canvas(Length::Fill, 3.0)
                 .view(fraction.to_bits(), move |_, painter, info| {
-                    painter.rect(info.rect, Corners::capsule(), track);
+                    painter.rect(info.rect, Corners::ZERO, track);
                     painter.rect(
                         Rect::from_min_size(
                             info.rect.min,
                             Vec2::new((info.rect.width() * fraction).max(2.0), info.rect.height()),
                         ),
-                        Corners::capsule(),
+                        Corners::ZERO,
                         accent,
                     );
                 })
@@ -137,18 +140,18 @@ pub(crate) fn view<'a>(
     }
     let chrome = state.workspace.chrome;
     if chrome.controls {
-        let controls_width = 2.0 * PILL_PAD
+        let controls_width = 2.0 * TOOLBAR_PAD
             + if chrome.close_only {
                 BUTTON
             } else {
                 3.0 * crate::chrome::CONTROL_SIZE + 2.0 * CONTROLS_GAP
             };
-        let pill = Rect::from_min_size(
+        let window_area = Rect::from_min_size(
             Vec2::new(
                 full.max.x - TOP_INSET - controls_width,
                 full.min.y + TOP_INSET,
             ),
-            Vec2::new(controls_width, PILL_HEIGHT),
+            Vec2::new(controls_width, TOOLBAR_HEIGHT),
         );
         let inner = if chrome.close_only {
             crate::chrome::close_button(ctx, BUTTON)
@@ -157,8 +160,8 @@ pub(crate) fn view<'a>(
         };
         elements.push(
             grana_ui::row()
-                .at(pill)
-                .padding(Edges::all(PILL_PAD))
+                .at(window_area)
+                .padding(Edges::all(TOOLBAR_PAD))
                 .gap(CONTROLS_GAP)
                 .align(Align::Center)
                 .height(Length::Fill)
@@ -217,7 +220,7 @@ fn project(state: &View<'_>, language: grana_i18n::Language) -> Project {
 fn lead_width(ctx: &mut BuildContext<'_, Message>, project: &Project, max: f32) -> f32 {
     let full = ctx.measure(
         &project.name,
-        TextStyle::new(ctx.theme().font(Level::Label), Color::WHITE),
+        TextStyle::new(ctx.theme().font(Level::Title), Color::WHITE),
     );
     let tail = if project.dirty {
         DIRTY_TAIL
@@ -234,8 +237,8 @@ fn project_split<'a>(
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
     let palette = theme.palette;
-    let inner = theme.metrics.corner_xs();
-    let project_font = theme.font(Level::Label);
+    let corners = Corners::all(theme.metrics.corner_sm());
+    let project_font = theme.font(Level::Title);
     let dirty = project.dirty;
     let full = ctx
         .measure(&project.name, TextStyle::new(project_font, Color::WHITE))
@@ -251,32 +254,29 @@ fn project_split<'a>(
     } else {
         (full > measured).then(|| project.name.clone())
     };
-    let mark = if project.read_only {
-        Icon::Lock
-    } else {
-        Icon::Cube
-    };
+    let locked = project.read_only;
     let lead_element = grana_ui::canvas(Length::Fixed(lead_width), BUTTON)
         .view(
-            (title.clone(), dirty, full.to_bits()),
+            (title.clone(), dirty, locked, full.to_bits()),
             move |_, painter, info| {
                 let frame = info.rect;
-                let corners = Corners::split_leading(inner)
-                    .resolved(frame.size())
-                    .lerp(Corners::all(theme.metrics.corner_sm()), info.press);
                 let fill = palette
-                    .surface_container_high()
-                    .lerp(palette.surface_container_highest(), info.hover)
-                    .lerp(palette.on_surface(), 0.08 * info.press);
+                    .on_surface()
+                    .with_alpha(0.08 * info.hover + 0.06 * info.press);
                 painter.rect(frame, corners, fill);
-                icon::paint(
-                    mark,
-                    painter,
-                    Vec2::new(frame.min.x + 13.5, frame.center().y),
-                    15.0,
-                    palette.primary(),
-                    IconStyle::REGULAR,
-                );
+                let center = Vec2::new(frame.min.x + 15.0, frame.center().y);
+                if locked {
+                    icon::paint(
+                        Icon::Lock,
+                        painter,
+                        center,
+                        16.0,
+                        palette.on_surface_variant(),
+                        IconStyle::REGULAR,
+                    );
+                } else {
+                    grana_brand::paint(painter, Rect::from_center_size(center, Vec2::splat(26.0)));
+                }
                 let title_left = frame.min.x + TITLE_LEFT;
                 let width = (frame.max.x - tail - title_left).max(8.0);
                 painter.text_in(
@@ -298,13 +298,13 @@ fn project_split<'a>(
                             Vec2::splat(DIRTY_DOT),
                         ),
                         Corners::capsule(),
-                        palette.tertiary(),
+                        palette.primary(),
                     );
                 }
             },
         )
         .named("project.save")
-        .focus_ring(Corners::capsule());
+        .focus_ring(corners);
     let lead_element = if project.author {
         lead_element.press(Message::Command(Command::SaveProject))
     } else {
@@ -314,11 +314,6 @@ fn project_split<'a>(
         Some(tooltip) => lead_element.tooltip(&tooltip),
         None => lead_element,
     };
-    let trail_corners = if open {
-        Corners::capsule()
-    } else {
-        Corners::split_trailing(inner)
-    };
     let trail_icon = if open {
         Icon::ChevronUp
     } else {
@@ -327,10 +322,10 @@ fn project_split<'a>(
     let trail = grana_ui::widget::icon_button(
         trail_icon,
         BUTTON,
-        if open { Role::Tonal } else { Role::SurfaceHigh },
+        if open { Role::Tonal } else { Role::Standard },
         "",
     )
-    .shaped(trail_corners)
+    .shaped(corners)
     .key(menu_key)
     .press(Message::Noop);
     grana_ui::row()
@@ -363,7 +358,7 @@ fn status_indicator<'a>(
         return Some(
             grana_ui::canvas(Length::Fixed(BUTTON), BUTTON)
                 .view_static(move |painter, info| {
-                    painter.rect(info.rect, Corners::capsule(), fill);
+                    painter.rect(info.rect, Corners::all(5.0), fill);
                     icon::paint(
                         Icon::Globe,
                         painter,

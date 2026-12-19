@@ -5,6 +5,7 @@ use crate::geometry::Corners;
 pub enum Fill {
     None,
     Solid(Color),
+    Glass(Color),
     Gradient(Color, Color),
     Scene([f32; 4]),
 }
@@ -17,7 +18,7 @@ impl Fill {
     pub(crate) fn is_visible(self) -> bool {
         match self {
             Self::None => false,
-            Self::Solid(color) | Self::Gradient(color, _) => color.alpha > 0.0,
+            Self::Solid(color) | Self::Glass(color) | Self::Gradient(color, _) => color.alpha > 0.0,
             Self::Scene(_) => true,
         }
     }
@@ -40,6 +41,10 @@ impl Fill {
             }
             (Self::Scene(a), _) => Self::Scene(a),
             (_, Self::Scene(b)) => Self::Scene(b),
+            (Self::Glass(a), Self::Glass(b) | Self::Solid(b) | Self::Gradient(b, _))
+            | (Self::Solid(a) | Self::Gradient(a, _), Self::Glass(b)) => Self::Glass(a.lerp(b, t)),
+            (Self::Glass(a), Self::None) => Self::Glass(a.with_alpha(a.alpha * (1.0 - t))),
+            (Self::None, Self::Glass(b)) => Self::Glass(b.with_alpha(b.alpha * t)),
             (Self::None, other) => match other {
                 Self::Solid(color) => Self::Solid(color.with_alpha(color.alpha * t)),
                 Self::Gradient(a, b) => {

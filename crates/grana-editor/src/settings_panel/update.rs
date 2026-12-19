@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_ui::{
-    Align, BuildContext, Corners, Edges, Element, Fill, Icon, IconStyle, Length, Level, Rect, Role,
+    Align, BuildContext, Corners, Edges, Element, Icon, IconStyle, Length, Level, Rect, Role,
     State, TextStyle,
 };
 
@@ -81,7 +81,7 @@ fn hero<'a>(
     let badge = grana_ui::canvas(Length::Fixed(BADGE), BADGE).view(
         (badge_symbol, failed),
         move |_, painter, info| {
-            painter.rect(info.rect, Corners::capsule(), badge_fill);
+            painter.rect(info.rect, Corners::all(7.0), badge_fill);
             grana_ui::icon::paint(
                 badge_symbol,
                 painter,
@@ -141,9 +141,7 @@ fn hero<'a>(
     {
         body.push(progress(ctx, done, total));
     }
-    let mut surface = theme.surface(Role::CardElevated, State::Rest);
-    surface.fill = Fill::Solid(palette.surface_container_high());
-    surface.corners = Corners::all(24.0);
+    let surface = theme.surface(Role::CardElevated, State::Rest);
     grana_ui::column()
         .width(Length::Fill)
         .padding(Edges::all(HERO_INSET))
@@ -171,12 +169,12 @@ fn progress<'a>(
     let track = palette.on_surface().with_alpha(0.12);
     let fill = palette.primary();
     grana_ui::canvas(Length::Fill, PROGRESS).view(fraction.to_bits(), move |_, painter, info| {
-        painter.rect(info.rect, Corners::capsule(), track);
+        painter.rect(info.rect, Corners::ZERO, track);
         if fraction > 0.0 {
             let width = (info.rect.width() * fraction).max(info.rect.height());
             painter.rect(
                 Rect::from_min_size(info.rect.min, Vec2::new(width, info.rect.height())),
-                Corners::capsule(),
+                Corners::ZERO,
                 fill,
             );
         }

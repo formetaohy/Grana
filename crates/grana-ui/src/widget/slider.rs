@@ -13,16 +13,16 @@ use crate::motion::Motion;
 use crate::node::{Node, Runtime};
 use crate::paint::Painter;
 use crate::text::{Align, TextStyle};
-use crate::theme::{Level, Palette, Role, Theme};
+use crate::theme::{Level, Role, Theme};
 
 use super::PaintInfo;
 
 const ARROW_STEP: f32 = 0.01;
 const PAGE_STEP: f32 = 0.1;
 const RANGE_EDGE: f32 = 6.0;
-const RANGE_BAR: f32 = 16.0;
+const RANGE_BAR: f32 = 7.0;
 const RANGE_HANDLE: f32 = 12.0;
-const PROFILE_HEIGHT: f32 = 28.0;
+const PROFILE_HEIGHT: f32 = 44.0;
 const PROFILE_GAP: f32 = 4.0;
 
 fn range_height(histogram: bool) -> f32 {
@@ -125,7 +125,7 @@ pub fn gradient_bar<'a, A>(colors: &[Color], height: f32) -> Element<'a, A> {
     .with_content(Content::GradientBar(GradientBarContent {
         colors: colors.to_vec(),
         height,
-        radius: Corners::all(height * 0.5),
+        radius: Corners::all(2.0),
     }))
 }
 
@@ -173,6 +173,7 @@ pub(crate) fn track(
         text.layout(readout, style.font, 0.0, false, false, Align::End)
             .size
             .x
+            .max(38.0)
             + 8.0
     });
     Rect::from_min_max(
@@ -280,34 +281,24 @@ pub(crate) fn value_slider<A>(node: &Node<A>, pressed: bool) -> Option<(Motion, 
     let Content::Slider(slider) = &node.content else {
         return None;
     };
-    let motion = if pressed {
-        Motion::response(0.10, 0.0)
-    } else {
-        Motion::spatial_fast()
-    };
     let target = if pressed {
         node.runtime.drag_value
     } else {
         normalized(slider)
     };
-    Some((motion, (target, 0.0)))
+    Some((Motion::INSTANT, (target, 0.0)))
 }
 
 pub(crate) fn value_range<A>(node: &Node<A>, pressed: bool) -> Option<(Motion, (f32, f32))> {
     let Content::RangeSlider(range) = &node.content else {
         return None;
     };
-    let motion = if pressed {
-        Motion::response(0.10, 0.0)
-    } else {
-        Motion::spatial_fast()
-    };
     let target = if pressed {
         (node.runtime.drag_value, node.runtime.drag_extent)
     } else {
         range_normalized(range)
     };
-    Some((motion, target))
+    Some((Motion::INSTANT, target))
 }
 
 pub(super) fn paint_slider(
@@ -326,7 +317,7 @@ pub(super) fn paint_slider(
     let readout_width = slider.readout.as_ref().map_or(0.0, |readout| {
         let style =
             TextStyle::new(theme.font(Level::Monospace), palette.on_surface).aligned(Align::End);
-        painter.measure(readout, style).x + 8.0
+        painter.measure(readout, style).x.max(38.0) + 8.0
     });
     let rect = info.rect;
     let hit = Rect::from_min_max(
@@ -341,9 +332,6 @@ pub(super) fn paint_slider(
     let handle_w = metrics.slider_handle_width + engaged * 1.2;
     let handle_h = metrics.slider_handle_height + engaged * 2.5;
     let handle_rect = Rect::from_center_size(center, Vec2::new(handle_w, handle_h));
-    let gap = metrics.slider_gap;
-    let outer_r = track_h * 0.5;
-    let inner_r = 2.0;
     if let Some(label) = &slider.label {
         painter.text_in(
             Rect::from_min_max(
@@ -355,29 +343,21 @@ pub(super) fn paint_slider(
             Align::Center,
         );
     }
-    let active_end = (center.x - gap).clamp(bar.min.x, bar.max.x);
-    if active_end > bar.min.x + 1.0 {
-        let active_rect = Rect::from_min_max(bar.min, Vec2::new(active_end, bar.max.y));
-        painter.rect(
-            active_rect,
-            Corners::left(outer_r, inner_r),
-            palette.primary,
-        );
-    }
-    let inactive_start = (center.x + gap).clamp(bar.min.x, bar.max.x);
-    if bar.max.x > inactive_start + 1.0 {
-        let inactive_rect = Rect::from_min_max(Vec2::new(inactive_start, bar.min.y), bar.max);
-        painter.rect(
-            inactive_rect,
-            Corners::right(outer_r, inner_r),
-            palette.surface_container_highest,
-        );
-        if inactive_rect.width() > 8.0 {
-            let stop = Rect::from_center_size(
-                Vec2::new(bar.max.x - 5.0, bar.center().y),
-                Vec2::splat(4.0),
+    painter.rect(bar, Corners::ZERO, palette.outline_variant);
+    painter.rect(
+        Rect::from_min_max(bar.min, Vec2::new(center.x, bar.max.y)),
+        Corners::ZERO,
+        palette.on_surface_variant,
+    );
+    if bar.width() >= 80.0 {
+        for index in 0..=10 {
+            let x = bar.min.x + bar.width() * index as f32 / 10.0;
+            let height = if index % 5 == 0 { 4.0 } else { 2.0 };
+            painter.rect(
+                Rect::from_min_size(Vec2::new(x - 0.5, bar.max.y + 2.0), Vec2::new(1.0, height)),
+                Corners::ZERO,
+                palette.outline.with_alpha(0.65),
             );
-            painter.rect(stop, Corners::capsule(), palette.primary);
         }
     }
     if let Some(readout) = &slider.readout {
@@ -393,12 +373,8 @@ pub(super) fn paint_slider(
     }
     painter.rect(
         handle_rect,
-        Corners::capsule(),
-        if info.press > 0.5 {
-            palette.primary.lerp(Color::WHITE, 0.25)
-        } else {
-            palette.primary
-        },
+        Corners::all(0.8),
+        palette.on_surface.lerp(palette.primary, engaged),
     );
 }
 
@@ -418,21 +394,43 @@ pub(super) fn paint_range(
     let high_t = runtime.extent.value.clamp(0.0, 1.0);
     let low_x = bar.min.x + bar.width() * low_t;
     let high_x = bar.min.x + bar.width() * high_t;
+    let signal = range.gradient.last().copied().unwrap_or(palette.on_surface);
     if let Some(profile) = &range.histogram {
-        paint_profile(
-            profile,
-            bar,
-            bar.min.y - PROFILE_GAP,
-            low_t,
-            high_t,
-            painter,
-            palette,
+        let floor = bar.min.y - PROFILE_GAP;
+        let plot = Rect::from_min_max(
+            Vec2::new(bar.min.x, floor - PROFILE_HEIGHT),
+            Vec2::new(bar.max.x, floor),
         );
+        painter.rect(plot, Corners::ZERO, palette.surface_container_lowest);
+        for i in 1..4 {
+            let x = plot.min.x + i as f32 * plot.width() * 0.25;
+            painter.segment(
+                Vec2::new(x, plot.min.y),
+                Vec2::new(x, floor),
+                1.0,
+                palette.outline_variant.with_alpha(0.5),
+            );
+        }
+        profile.paint(
+            painter,
+            plot,
+            low_t..=high_t,
+            signal.lerp(Color::WHITE, 0.16),
+            palette.outline_variant,
+        );
+        for x in [low_x, high_x] {
+            painter.segment(
+                Vec2::new(x, plot.min.y),
+                Vec2::new(x, bar.min.y),
+                1.0,
+                palette.on_surface.with_alpha(0.8),
+            );
+        }
     }
     let engaged = info.engaged;
     let gap = info.theme.metrics.slider_gap;
-    let outer_r = 8.0;
-    let inner_r = 2.0;
+    let outer_r = 1.0;
+    let inner_r = 0.0;
     let left_end = (low_x - gap).clamp(bar.min.x, bar.max.x);
     if left_end > bar.min.x + 1.0 {
         painter.rect(
@@ -459,8 +457,8 @@ pub(super) fn paint_range(
         if range.gradient.len() > 1 {
             let clip = painter.clip();
             painter.push_clip(active_bar, Corners::all(inner_r));
-            let segments = range.gradient.len() - 1;
-            for (index, color) in range.gradient.iter().take(segments).enumerate() {
+            let segments = range.gradient.len();
+            for (index, color) in range.gradient.iter().enumerate() {
                 let left = active_bar.min.x + active_bar.width() * index as f32 / segments as f32;
                 let right =
                     active_bar.min.x + active_bar.width() * (index + 1) as f32 / segments as f32;
@@ -478,59 +476,54 @@ pub(super) fn paint_range(
             painter.rect(active_bar, Corners::all(inner_r), palette.primary);
         }
     }
-    let handle_color = range
-        .gradient
-        .last()
-        .copied()
-        .unwrap_or(palette.primary)
-        .lerp(Color::WHITE, 0.18);
-    let handle_size = Vec2::new(4.0 + engaged * 1.2, 22.0 + engaged * 2.0);
+    let handle_color = palette.on_surface.lerp(signal, 0.6 * engaged);
+    let handle_size = Vec2::new(3.0 + engaged, 15.0 + engaged * 2.0);
     for x in [low_x, high_x] {
         let handle = Rect::from_center_size(Vec2::new(x, bar.center().y), handle_size);
-        painter.rect(handle, Corners::capsule(), handle_color);
+        painter.rect(handle, Corners::all(0.8), handle_color);
     }
 }
 
-fn paint_profile(
-    profile: &HistogramProfile,
-    bar: Rect,
-    floor: f32,
-    low_t: f32,
-    high_t: f32,
-    painter: &mut Painter,
-    palette: Palette,
-) {
-    let peak = profile.peak();
-    if peak == 0 {
-        return;
-    }
-    let bins = profile.bins();
-    let ceiling = floor - PROFILE_HEIGHT;
-    let span = floor - ceiling;
-    let width = bar.width() / bins.len() as f32;
-    let inside = palette.primary.with_alpha(0.85);
-    let outside = palette.on_surface.with_alpha(0.14);
-    for (index, count) in bins.iter().enumerate() {
-        if *count == 0 {
-            continue;
+impl HistogramProfile {
+    pub fn paint(
+        &self,
+        painter: &mut Painter,
+        bar: Rect,
+        window: RangeInclusive<f32>,
+        inside: Color,
+        outside: Color,
+    ) {
+        let peak = self.peak();
+        if peak == 0 {
+            return;
         }
-        let height = span * (*count as f32 / peak as f32).sqrt();
-        let left = bar.min.x + width * index as f32;
-        let right = (left + width + 0.5).min(bar.max.x);
-        if right <= left {
-            continue;
+        let bins = self.bins();
+        let floor = bar.max.y;
+        let span = bar.height();
+        let width = bar.width() / bins.len() as f32;
+        for (index, count) in bins.iter().enumerate() {
+            if *count == 0 {
+                continue;
+            }
+            let height = span * (*count as f32 / peak as f32).sqrt();
+            let left = bar.min.x + width * index as f32;
+            let right = (left + width + 0.5).min(bar.max.x);
+            if right <= left {
+                continue;
+            }
+            let middle = (index as f32 + 0.5) / bins.len() as f32;
+            let color = if window.contains(&middle) {
+                inside
+            } else {
+                outside
+            };
+            painter.gradient(
+                Rect::from_min_max(Vec2::new(left, floor - height), Vec2::new(right, floor)),
+                Corners::ZERO,
+                color,
+                color.with_alpha(color.alpha * 0.39),
+            );
         }
-        let middle = (index as f32 + 0.5) / bins.len() as f32;
-        let color = if middle >= low_t && middle <= high_t {
-            inside
-        } else {
-            outside
-        };
-        painter.rect(
-            Rect::from_min_max(Vec2::new(left, floor - height), Vec2::new(right, floor)),
-            Corners::top(1.5),
-            color,
-        );
     }
 }
 
@@ -560,44 +553,14 @@ pub(super) fn paint_progress(
 ) {
     let palette = info.theme.palette;
     let rect = info.rect;
-    let center_y = rect.center().y;
-    let fraction = progress.fraction.clamp(0.0, 1.0);
-    let filled = rect.width() * fraction;
-    let gap = 4.0;
-    let active_end = (rect.min.x + filled - gap * 0.5).clamp(rect.min.x, rect.max.x);
-    if active_end > rect.min.x + 2.0 {
-        let step = 3.0;
-        let phase = info.time * 6.5;
-        let wavelength = 16.0;
-        let amplitude = 2.0;
-        let mut x = rect.min.x + 1.5;
-        while x < active_end {
-            let next_x = (x + step).min(active_end);
-            let y0 = center_y
-                + amplitude
-                    * (((x - rect.min.x) / wavelength) * std::f32::consts::TAU - phase).sin();
-            let y1 = center_y
-                + amplitude
-                    * (((next_x - rect.min.x) / wavelength) * std::f32::consts::TAU - phase).sin();
-            painter.segment(
-                Vec2::new(x, y0),
-                Vec2::new(next_x, y1),
-                2.8,
-                palette.tertiary,
-            );
-            x = next_x;
-        }
-    }
-    let inactive_start = (rect.min.x + filled + gap * 0.5).clamp(rect.min.x, rect.max.x);
-    if rect.max.x > inactive_start + 2.0 {
-        let bar = Rect::from_min_max(
-            Vec2::new(inactive_start, center_y - 2.0),
-            Vec2::new(rect.max.x, center_y + 2.0),
-        );
-        painter.rect(bar, Corners::capsule(), palette.surface_container_highest);
-        let dot = Rect::from_center_size(Vec2::new(rect.max.x - 2.0, center_y), Vec2::splat(4.0));
-        painter.rect(dot, Corners::capsule(), palette.tertiary);
-    }
+    let track = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 3.0));
+    let width = track.width() * progress.fraction.clamp(0.0, 1.0);
+    painter.rect(track, Corners::ZERO, palette.outline_variant);
+    painter.rect(
+        Rect::from_min_size(track.min, Vec2::new(width, track.height())),
+        Corners::ZERO,
+        palette.primary,
+    );
 }
 
 pub(super) fn paint_gradient_bar(
@@ -611,8 +574,8 @@ pub(super) fn paint_gradient_bar(
     let rect = info.rect;
     let clip = painter.clip();
     painter.push_clip(rect, bar.radius);
-    let segments = bar.colors.len() - 1;
-    for (index, color) in bar.colors.iter().take(segments).enumerate() {
+    let segments = bar.colors.len();
+    for (index, color) in bar.colors.iter().enumerate() {
         let left = rect.min.x + rect.width() * index as f32 / segments as f32;
         let right = rect.min.x + rect.width() * (index + 1) as f32 / segments as f32;
         painter.rect(

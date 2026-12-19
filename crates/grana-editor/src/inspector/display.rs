@@ -296,23 +296,6 @@ pub(super) fn display<'a>(
                 gamma: value.clamp(grana_volume::GAMMA_MINIMUM, grana_volume::GAMMA_MAXIMUM),
             },
         ));
-        if measurable {
-            let equalized = scene.channels[index].equalized;
-            children.push(
-                grana_ui::widget::checkbox(
-                    ctx.theme(),
-                    grana_i18n::inspector::equalize(language),
-                    equalized,
-                )
-                .key(Key::new("display.equalize"))
-                .on_toggle(move |value| {
-                    Message::Command(Command::SetChannelEqualized {
-                        channel: index,
-                        equalized: value,
-                    })
-                }),
-            );
-        }
     }
     let projection = scene.channels[index].projection();
     let modes = Projection::ALL.map(|mode| projection_label(language, mode));
@@ -341,11 +324,28 @@ pub(super) fn display<'a>(
                 })
             },
         );
-        children.push(view::form_row(
-            ctx,
-            grana_i18n::inspector::base_color(language),
-            colors,
-        ));
+        let tint_field = view::form_row(ctx, grana_i18n::inspector::base_color(language), colors);
+        if measurable {
+            let equalize = grana_ui::widget::checkbox(
+                ctx.theme(),
+                grana_i18n::inspector::equalize(language),
+                scene.channels[index].equalized,
+            )
+            .key(Key::new("display.equalize"))
+            .on_toggle(move |equalized| {
+                Message::Command(Command::SetChannelEqualized {
+                    channel: index,
+                    equalized,
+                })
+            });
+            children.push(
+                grana_ui::row()
+                    .align(Align::Center)
+                    .children([tint_field, equalize]),
+            );
+        } else {
+            children.push(tint_field);
+        }
         let mut buttons = vec![
             view::button_with(
                 ctx,
@@ -1078,7 +1078,7 @@ pub(super) fn display<'a>(
             ops,
         ));
     }
-    view::card(ctx, 8.0, children)
+    view::card(ctx, 5.0, children)
 }
 
 fn projection_label(language: grana_i18n::Language, mode: Projection) -> &'static str {
@@ -1090,16 +1090,9 @@ fn projection_label(language: grana_i18n::Language, mode: Projection) -> &'stati
 }
 
 pub(super) fn transfer_colors(transfer: &TransferFunction) -> Vec<Color> {
-    match transfer.stops() {
-        Some(stops) => stops
-            .iter()
-            .map(|stop| {
-                let [red, green, blue] = stop.color();
-                Color::rgba(red, green, blue, 1.0)
-            })
-            .collect(),
-        None if transfer.is_identity() => transfer
-            .lut(64)
+    if transfer.stops().is_some() || transfer.is_identity() {
+        transfer
+            .lut(PROFILE_COLUMNS)
             .iter()
             .map(|[red, green, blue, _]| {
                 Color::rgba(
@@ -1109,12 +1102,13 @@ pub(super) fn transfer_colors(transfer: &TransferFunction) -> Vec<Color> {
                     1.0,
                 )
             })
-            .collect(),
-        None => transfer
+            .collect()
+    } else {
+        transfer
             .colors()
             .iter()
             .map(|[red, green, blue]| Color::rgba(*red, *green, *blue, 1.0))
-            .collect(),
+            .collect()
     }
 }
 

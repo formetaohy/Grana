@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Theme xmlns="http://wixtoolset.org/schemas/v4/thmutil">
-  <Font Id="Window" Height="-14" Weight="400" Foreground="ece4e2" Background="18120f">Segoe UI Variable Text</Font>
-  <Font Id="Body" Height="-14" Weight="400" Foreground="ece4e2">Segoe UI Variable Text</Font>
-  <Font Id="BodyVariant" Height="-14" Weight="400" Foreground="d4c6c2">Segoe UI Variable Text</Font>
-  <Font Id="Caption" Height="-12" Weight="400" Foreground="9f908c">Segoe UI Variable Text</Font>
-  <Font Id="Display" Height="-28" Weight="600" Foreground="ece4e2">Segoe UI Variable Display</Font>
-  <Font Id="Headline" Height="-21" Weight="600" Foreground="ece4e2">Segoe UI Variable Display</Font>
-  <Font Id="ErrorHeadline" Height="-21" Weight="600" Foreground="b5b8f2">Segoe UI Variable Display</Font>
-  <Font Id="PrimaryButton" Height="-14" Weight="600" Foreground="6f2e06">Segoe UI Variable Text</Font>
-  <Font Id="GhostButton" Height="-14" Weight="500" Foreground="d4c6c2">Segoe UI Variable Text</Font>
+  <Font Id="Window" Height="-14" Weight="400" Foreground="efefed" Background="111110">Segoe UI Variable Text</Font>
+  <Font Id="Body" Height="-14" Weight="400" Foreground="efefed">Segoe UI Variable Text</Font>
+  <Font Id="BodyVariant" Height="-14" Weight="400" Foreground="c3c4c0">Segoe UI Variable Text</Font>
+  <Font Id="Caption" Height="-12" Weight="400" Foreground="a5a6a3">Consolas</Font>
+  <Font Id="Display" Height="-32" Weight="600" Foreground="efefed">Segoe UI Variable Display</Font>
+  <Font Id="Headline" Height="-21" Weight="600" Foreground="efefed">Segoe UI Variable Display</Font>
+  <Font Id="ErrorHeadline" Height="-21" Weight="600" Foreground="8d86ff">Segoe UI Variable Display</Font>
+  <Font Id="PrimaryButton" Height="-14" Weight="600" Foreground="111110">Segoe UI Variable Text</Font>
+  <Font Id="GhostButton" Height="-14" Weight="500" Foreground="c3c4c0">Segoe UI Variable Text</Font>
 
   <Image Id="surface" ImageFile="surface.png">
     <AlternateResolution ImageFile="surface@2x.png" />
