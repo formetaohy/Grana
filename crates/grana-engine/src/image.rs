@@ -4,13 +4,14 @@ use wgpu::{
 };
 
 pub(crate) struct ViewportImage {
+    pub(crate) id: u64,
     pub(crate) size: [u32; 2],
     pub(crate) view: TextureView,
     pub(crate) texture: Texture,
 }
 
 impl ViewportImage {
-    pub(crate) fn new(device: &Device, size: [u32; 2], format: TextureFormat) -> Self {
+    pub(crate) fn new(device: &Device, size: [u32; 2], format: TextureFormat, id: u64) -> Self {
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("grana.viewport"),
             size: Extent3d {
@@ -29,6 +30,7 @@ impl ViewportImage {
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
         Self {
+            id,
             size,
             view,
             texture,

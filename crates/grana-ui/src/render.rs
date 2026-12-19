@@ -16,6 +16,7 @@ use crate::atlas::Atlas;
 use crate::element::Layer;
 use crate::image::ImageAtlas;
 use crate::paint::{Instance, LayerBuffer};
+use crate::ui::SceneView;
 use grana_gpu::Pipelines;
 use grana_gpu::layout;
 
@@ -121,7 +122,7 @@ impl<'a> Layers<'a> {
 
 pub(crate) struct PaintFrame<'a> {
     pub target: &'a TextureView,
-    pub scenes: &'a [Option<&'a TextureView>],
+    pub scenes: &'a [Option<SceneView<'a>>],
     pub scene_changed: bool,
     pub reset: bool,
     pub damage: Damage,
@@ -226,7 +227,7 @@ pub struct Renderer {
     filtered: Filtered,
     scene_instances: Buffer,
     scene_capacity: usize,
-    scene_groups: std::collections::HashMap<(usize, usize), BindGroup>,
+    scene_groups: std::collections::HashMap<(usize, u64), BindGroup>,
 }
 
 #[derive(Default)]
@@ -609,7 +610,7 @@ impl Renderer {
         encoder: &mut CommandEncoder,
         atlases: Atlases<'_>,
         layers: Layers<'_>,
-        scenes: &[Option<&TextureView>],
+        scenes: &[Option<SceneView<'_>>],
     ) -> Texture {
         assert!(
             self.size[0] > 0 && self.size[1] > 0,
@@ -762,7 +763,7 @@ impl Renderer {
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,
-        scenes: &[Option<&TextureView>],
+        scenes: &[Option<SceneView<'_>>],
         layers: &[(&BindGroup, usize)],
     ) {
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
@@ -827,7 +828,7 @@ impl Renderer {
         *uploaded = false;
     }
 
-    fn prepare_scenes(&mut self, scenes: &[Option<&TextureView>], atlases: Atlases<'_>) {
+    fn prepare_scenes(&mut self, scenes: &[Option<SceneView<'_>>], atlases: Atlases<'_>) {
         if self.filtered.scenes.is_empty() {
             self.scene_groups.clear();
             return;
@@ -851,34 +852,38 @@ impl Renderer {
             0,
             bytemuck::cast_slice(&self.filtered.scenes),
         );
-        let mut live: Vec<(usize, usize)> = Vec::new();
+        let mut live: Vec<(usize, u64)> = Vec::new();
         for instance in &self.filtered.scenes {
             let pane = instance.meta[2] as usize;
-            let view_id = scenes
+            let image = scenes
                 .get(pane)
                 .copied()
                 .flatten()
-                .map_or(0, |view| view as *const TextureView as usize);
-            let entry = (pane, view_id);
+                .map_or(0, |scene| scene.image);
+            let entry = (pane, image);
             if !live.contains(&entry) {
                 live.push(entry);
             }
         }
         self.scene_groups.retain(|key, _| live.contains(key));
-        for (pane, view_id) in live {
-            if self.scene_groups.contains_key(&(pane, view_id)) {
+        for (pane, image) in live {
+            if self.scene_groups.contains_key(&(pane, image)) {
                 continue;
             }
-            let view = scenes.get(pane).copied().flatten().unwrap_or(&self.dummy);
+            let view = scenes
+                .get(pane)
+                .copied()
+                .flatten()
+                .map_or(&self.dummy, |scene| scene.texture);
             let group = self.ui_group(atlases, view, &self.scene_instances, &self.uniforms);
-            self.scene_groups.insert((pane, view_id), group);
+            self.scene_groups.insert((pane, image), group);
         }
     }
 
     fn paint_content<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
-        scenes: &[Option<&TextureView>],
+        scenes: &[Option<SceneView<'_>>],
         content: &BindGroup,
     ) {
         for run in &self.filtered.order {
@@ -889,9 +894,12 @@ impl Renderer {
                     pass.draw(0..6, first..end);
                 }
                 Run::Scene { pane, first, end } => {
-                    let view = scenes.get(pane).copied().flatten();
-                    let view_id = view.map_or(0, |view| view as *const TextureView as usize);
-                    let Some(group) = self.scene_groups.get(&(pane, view_id)) else {
+                    let image = scenes
+                        .get(pane)
+                        .copied()
+                        .flatten()
+                        .map_or(0, |scene| scene.image);
+                    let Some(group) = self.scene_groups.get(&(pane, image)) else {
                         continue;
                     };
                     pass.set_pipeline(&self.scene);
@@ -918,7 +926,7 @@ impl Renderer {
         &self,
         encoder: &mut CommandEncoder,
         target: &TextureView,
-        scenes: &[Option<&TextureView>],
+        scenes: &[Option<SceneView<'_>>],
         content: &BindGroup,
         layers: &[(&BindGroup, usize)],
         scissors: &[[u32; 4]],

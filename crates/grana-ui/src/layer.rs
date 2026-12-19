@@ -271,22 +271,6 @@ impl<A: Clone> Ui<A> {
                 paint(&mut painter, info);
             }
         }
-        for instance in &instances.material {
-            if instance.meta[0] == crate::paint::KIND_SCENE {
-                let rect = Rect::from_min_size(
-                    Vec2::new(instance.rect[0], instance.rect[1]),
-                    Vec2::new(instance.rect[2], instance.rect[3]),
-                );
-                let pane = instance.meta[2] as usize;
-                match self.scene_bounds.get_mut(&pane) {
-                    Some(bounds) => *bounds = bounds.union(rect),
-                    None => {
-                        self.scene_bounds.insert(pane, rect);
-                    }
-                }
-                self.scene_seen = true;
-            }
-        }
     }
 
     fn collect_layers(

@@ -712,13 +712,19 @@ impl App {
                 let mut scenes = [None; 4];
                 if let Some(engine) = self.engine.as_ref() {
                     for (index, scene) in scenes.iter_mut().enumerate().take(active) {
-                        *scene = engine.view(grana_render::SlotId::new(index as u32));
+                        *scene = engine
+                            .view(grana_render::SlotId::new(index as u32))
+                            .map(frame::scene_view);
                     }
                 }
                 surface.ui.capture(&scenes[..active.max(1)])
             }
             Source::Picture(view) => {
-                let scene = [Some(view)];
+                let scene = [Some(grana_ui::SceneView {
+                    texture: view,
+                    image: u64::MAX,
+                    revision: 0,
+                })];
                 surface.ui.capture(&scene)
             }
         };

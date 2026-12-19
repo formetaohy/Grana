@@ -5,6 +5,14 @@ use grana_render::{Delivery, FrameInfo};
 
 use super::{App, STREAM_POLL};
 
+pub(super) fn scene_view(image: grana_engine::SceneImage<'_>) -> grana_ui::SceneView<'_> {
+    grana_ui::SceneView {
+        texture: image.view,
+        image: image.id,
+        revision: image.revision,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stream {
     Engine,
@@ -255,11 +263,9 @@ impl App {
         let mut scenes = [None; 4];
         if let Some(engine) = engine.as_ref() {
             for (index, scene) in scenes.iter_mut().enumerate().take(active) {
-                let slot = grana_render::SlotId::new(index as u32);
-                surface
-                    .ui
-                    .set_scene_revision(index, engine.image_revision(slot));
-                *scene = engine.view(slot);
+                *scene = engine
+                    .view(grana_render::SlotId::new(index as u32))
+                    .map(scene_view);
             }
         }
         surface

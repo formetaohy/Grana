@@ -268,7 +268,6 @@ fn actions<'a>(
             .press(Message::Command(Command::Redo));
     let history_group = ctx.button_group([undo_element, redo_element]);
 
-    let sliced = state.camera.slice().is_some();
     let gallery = state.panes.gallery();
     let fit = crate::view::icon_button(
         ctx,
@@ -278,19 +277,6 @@ fn actions<'a>(
         Role::SurfaceHigh,
         grana_i18n::header::frame_volume(ctx.language()),
         Message::FitView,
-    );
-    let slice_btn = crate::view::icon_button(
-        ctx,
-        "view.slice.toggle",
-        Icon::Section,
-        30.0,
-        if sliced {
-            Role::Tonal
-        } else {
-            Role::SurfaceHigh
-        },
-        grana_i18n::inspector::slice_view(ctx.language()),
-        Message::ToggleSlice(!sliced),
     );
     let gallery_btn = crate::view::icon_button(
         ctx,
@@ -305,11 +291,7 @@ fn actions<'a>(
         grana_i18n::header::gallery(ctx.language()),
         Message::ToggleGallery,
     );
-    let tools_group = ctx.button_group_with_selection([
-        (fit, false),
-        (slice_btn, sliced),
-        (gallery_btn, gallery),
-    ]);
+    let tools_group = ctx.button_group_with_selection([(fit, false), (gallery_btn, gallery)]);
 
     let pending = state.io.pending > 0 || !state.jobs.is_empty();
     let mut children = Vec::new();
@@ -420,9 +402,15 @@ fn analysis<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         Message::SetPanel(Some(state.workspace.last_panel))
     };
     let label = grana_i18n::header::analysis(ctx.language());
-    grana_ui::widget::action_button(ctx.theme(), Icon::Table, label, role)
-        .named("header.analysis")
-        .press(message)
+    crate::view::icon_button(
+        ctx,
+        "header.analysis",
+        Icon::Chart,
+        ctx.theme().metrics.control_height(),
+        role,
+        label,
+        message,
+    )
 }
 
 fn export<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {

@@ -44,6 +44,13 @@ impl Content {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct SceneImage<'a> {
+    pub view: &'a TextureView,
+    pub id: u64,
+    pub revision: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picked {
     Hit(Selection),
@@ -96,6 +103,7 @@ pub struct Engine {
     keys: KeyCache,
     readback: Option<grana_gpu::Readback>,
     generation: u64,
+    image_serial: u64,
     pin: Option<usize>,
     hollow_archive: Option<Arc<grana_image::Image>>,
     hollow_time: Option<u32>,
@@ -117,6 +125,7 @@ impl Engine {
             keys: KeyCache::new(),
             readback: None,
             generation: 0,
+            image_serial: 0,
             pin: None,
             hollow_archive: None,
             hollow_time: None,
@@ -398,11 +407,20 @@ impl Engine {
             renderer,
             slots,
             cache,
+            image_serial,
             ..
         } = self;
         let slot = slots.entry(view.slot).or_default();
         if slot.image.as_ref().is_none_or(|image| image.size != size) {
-            slot.image = Some(ViewportImage::new(device, size, renderer.format()));
+            *image_serial = image_serial
+                .checked_add(1)
+                .expect("the scene image identity does not overflow");
+            slot.image = Some(ViewportImage::new(
+                device,
+                size,
+                renderer.format(),
+                *image_serial,
+            ));
         }
         let budget = match crate::demand(view.scene).splats() {
             true => grana_render::splat_budget(renderer.budget()),
@@ -457,11 +475,14 @@ impl Engine {
         resolved(id, slot, &self.renderer)
     }
 
-    pub fn view(&self, slot: SlotId) -> Option<&TextureView> {
-        self.slots
-            .get(&slot)
-            .and_then(|slot| slot.image.as_ref())
-            .map(|image| &image.view)
+    pub fn view(&self, slot: SlotId) -> Option<SceneImage<'_>> {
+        self.slots.get(&slot).and_then(|slot| {
+            slot.image.as_ref().map(|image| SceneImage {
+                view: &image.view,
+                id: image.id,
+                revision: slot.revision,
+            })
+        })
     }
 
     pub fn read_image(
@@ -533,10 +554,6 @@ impl Engine {
             );
         }
         Ok((pixels, size))
-    }
-
-    pub fn image_revision(&self, slot: SlotId) -> u64 {
-        self.slots.get(&slot).map_or(0, |slot| slot.revision)
     }
 
     pub fn info(&self, slot: SlotId) -> FrameInfo {

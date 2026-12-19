@@ -56,4 +56,4 @@ pub use scroll::Window;
 pub use style::{Border, Fill, State, Surface};
 pub use text::{Align, Text, TextLayout, TextStyle};
 pub use theme::{Level, Metrics, Palette, Role, Theme, TypeStyle, Typography};
-pub use ui::{BuildContext, Ui};
+pub use ui::{BuildContext, SceneView, Ui};

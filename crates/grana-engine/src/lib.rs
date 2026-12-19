@@ -10,7 +10,7 @@ mod view;
 mod viewport;
 
 pub use demand::demand;
-pub use engine::{Engine, Picked};
+pub use engine::{Engine, Picked, SceneImage};
 pub use frame::{FrameRequest, View, draw};
 pub use grana_render::Overlay;
 pub use overlay::overlays;

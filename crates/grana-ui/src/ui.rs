@@ -28,6 +28,13 @@ pub(crate) struct Change {
     pub scene: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct SceneView<'a> {
+    pub texture: &'a wgpu::TextureView,
+    pub image: u64,
+    pub revision: u64,
+}
+
 pub struct Ui<A = ()> {
     pub(crate) renderer: Renderer,
     pub(crate) text: Text,
@@ -43,7 +50,6 @@ pub struct Ui<A = ()> {
     pub(crate) overlay: LayerBuffer,
     pub(crate) damage: crate::paint::Damage,
     pub(crate) scene_bounds: HashMap<usize, Rect>,
-    pub(crate) scene_seen: bool,
     pub(crate) change: Change,
     pub(crate) scale: f32,
     pub(crate) size: Vec2,
@@ -75,7 +81,7 @@ pub struct Ui<A = ()> {
     pub(crate) hovered_since: Option<(NodeId, f32)>,
     pub(crate) tooltip: Option<(NodeId, String)>,
     pub(crate) clipboard: Box<dyn Clipboard>,
-    pub(crate) scene_revisions: HashMap<usize, u64>,
+    pub(crate) scene_marks: HashMap<usize, (u64, u64)>,
     pub(crate) preedit: Option<String>,
     pub(crate) animation: Vec<NodeId>,
     pub(crate) animation_scratch: Vec<NodeId>,
@@ -105,7 +111,6 @@ impl<A: Clone> Ui<A> {
             overlay: LayerBuffer::default(),
             damage: crate::paint::Damage::None,
             scene_bounds: HashMap::new(),
-            scene_seen: false,
             change: Change::default(),
             scale: 1.0,
             size: Vec2::ZERO,
@@ -137,7 +142,7 @@ impl<A: Clone> Ui<A> {
             hovered_since: None,
             tooltip: None,
             clipboard: Box::new(NullClipboard),
-            scene_revisions: HashMap::new(),
+            scene_marks: HashMap::new(),
             preedit: None,
             animation: Vec::new(),
             animation_scratch: Vec::new(),
@@ -232,12 +237,23 @@ impl<A: Clone> Ui<A> {
         }
     }
 
-    pub fn set_scene_revision(&mut self, pane: usize, revision: u64) {
-        if self.scene_revisions.get(&pane) == Some(&revision) {
-            return;
+    fn track_scenes(&mut self, scenes: &[Option<SceneView<'_>>]) {
+        if self.scene_marks.keys().any(|pane| *pane >= scenes.len()) {
+            self.scene_marks.retain(|pane, _| *pane < scenes.len());
+            self.change.scene = true;
         }
-        self.scene_revisions.insert(pane, revision);
-        self.change.scene = true;
+        for (pane, scene) in scenes.iter().enumerate() {
+            let Some(scene) = scene else {
+                if self.scene_marks.remove(&pane).is_some() {
+                    self.change.scene = true;
+                }
+                continue;
+            };
+            let mark = (scene.image, scene.revision);
+            if self.scene_marks.insert(pane, mark) != Some(mark) {
+                self.change.scene = true;
+            }
+        }
     }
 
     pub fn pointer_over_widget(&self) -> bool {
@@ -363,7 +379,6 @@ impl<A: Clone> Ui<A> {
     }
 
     pub fn present<'a>(&mut self, element: Element<'a, A>) {
-        self.scene_seen = false;
         let mut canvases: SecondaryMap<NodeId, CanvasPaint<'a>> = SecondaryMap::new();
         let removed = self.tree.apply(element, &mut canvases);
         self.prune(&removed.removed);
@@ -406,6 +421,27 @@ impl<A: Clone> Ui<A> {
             generations = current;
             self.invalidate();
         }
+        self.sync_scene_bounds();
+    }
+
+    fn sync_scene_bounds(&mut self) {
+        self.scene_bounds.clear();
+        for instance in &self.layers[Layer::Content.index()].material {
+            if instance.meta[0] != crate::paint::KIND_SCENE {
+                continue;
+            }
+            let rect = Rect::from_min_size(
+                Vec2::new(instance.rect[0], instance.rect[1]),
+                Vec2::new(instance.rect[2], instance.rect[3]),
+            );
+            let pane = instance.meta[2] as usize;
+            match self.scene_bounds.get_mut(&pane) {
+                Some(bounds) => *bounds = bounds.union(rect),
+                None => {
+                    self.scene_bounds.insert(pane, rect);
+                }
+            }
+        }
     }
 
     fn run_layout(&mut self) {
@@ -437,8 +473,9 @@ impl<A: Clone> Ui<A> {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        scenes: &[Option<&wgpu::TextureView>],
+        scenes: &[Option<SceneView<'_>>],
     ) {
+        self.track_scenes(scenes);
         let mut damage = self.damage;
         if self.change.scene {
             for bounds in self.scene_bounds.values() {
@@ -485,7 +522,7 @@ impl<A: Clone> Ui<A> {
 
     pub fn capture(
         &mut self,
-        scenes: &[Option<&wgpu::TextureView>],
+        scenes: &[Option<SceneView<'_>>],
     ) -> Result<(Vec<u8>, [u32; 2], wgpu::TextureFormat), String> {
         let mut encoder =
             self.renderer
