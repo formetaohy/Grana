@@ -1,11 +1,7 @@
 @group(1) @binding(0) var<storage, read> bricks: array<BrickRecord>;
 @group(2) @binding(0) var atlases: binding_array<texture_3d<f32>, PACK_LIMIT>;
 @group(2) @binding(1) var atlas_sampler: sampler;
-@group(2) @binding(2) var<storage, read> label_slots: array<u32>;
-@group(2) @binding(3) var<storage, read> label_segment_0: array<u32>;
-@group(2) @binding(4) var<storage, read> label_segment_1: array<u32>;
-@group(2) @binding(5) var<storage, read> label_segment_2: array<u32>;
-@group(2) @binding(6) var<storage, read> label_segment_3: array<u32>;
+@group(2) @binding(2) var label_atlases: binding_array<texture_3d<u32>, PACK_LIMIT>;
 
 const LEVEL_EXIT: f32 = 1.0e20;
 
@@ -231,46 +227,12 @@ fn empty_label_corners() -> LabelCorners {
     return LabelCorners(0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, vec3<f32>(0.0));
 }
 
-fn label_word(slot: u32, word: u32) -> u32 {
-    let segment = word / LABEL_SLOT_WORDS;
-    let index = slot * LABEL_SLOT_WORDS + (word % LABEL_SLOT_WORDS);
-    switch segment {
-        case 0u: { return label_segment_0[index]; }
-        case 1u: { return label_segment_1[index]; }
-        case 2u: { return label_segment_2[index]; }
-        case 3u: { return label_segment_3[index]; }
-        default: { return 0u; }
-    }
-}
-
 fn label_at(pack: u32, slot: u32, coord: vec3<u32>) -> u32 {
     if (slot == NO_SLOT) {
         return 0u;
     }
-    let descriptor = label_slots[slot * PACK_LIMIT + pack];
-    if (descriptor == 0xffffffffu) {
-        return 0u;
-    }
-    let voxel = coord.x + PADDED_TEXEL * (coord.y + PADDED_TEXEL * coord.z);
-    let header = label_word(slot, 0u);
-    if ((header & LABEL_RAW_FLAG) != 0u) {
-        return label_word(slot, 1u + voxel);
-    }
-    let palette_len = header & 0xffffu;
-    let bits = (header >> 16u) & 0xffu;
-    if (bits == 0u) {
-        return label_word(slot, 1u);
-    }
-    let base = 1u + palette_len;
-    let bit = voxel * bits;
-    let word = bit >> 5u;
-    let shift = bit & 31u;
-    var value = label_word(slot, base + word) >> shift;
-    if (shift != 0u) {
-        value = value | (label_word(slot, base + word + 1u) << (32u - shift));
-    }
-    let entry = value & ((1u << bits) - 1u);
-    return label_word(slot, 1u + entry);
+    let origin = slot_cell(slot) * PADDED_TEXEL;
+    return textureLoad(label_atlases[pack], origin + coord, 0).x;
 }
 
 fn label_corner(pack: u32, slot: u32, low: vec3<i32>, offset: vec3<i32>) -> u32 {

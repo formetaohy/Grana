@@ -211,6 +211,10 @@ pub enum Command {
         channel: usize,
         target: usize,
     },
+    SetPixelOutput {
+        channel: usize,
+        output: grana_scene::PixelOutput,
+    },
     TrainPixelClassifier {
         channel: usize,
     },
@@ -579,6 +583,23 @@ pub enum Command {
     TrainLabelledClassifier {
         set: ObjectSetId,
         features: Vec<String>,
+    },
+    CorrectClassifierObjects {
+        set: ObjectSetId,
+        objects: Vec<ObjectId>,
+        class: Option<u32>,
+    },
+    RefineClassifier {
+        set: ObjectSetId,
+    },
+    SampleUncertainObjects {
+        set: ObjectSetId,
+    },
+    ExportClassifierPreset {
+        set: ObjectSetId,
+    },
+    ImportClassifierPreset {
+        set: ObjectSetId,
     },
     ClearClassifier(ObjectSetId),
     SetGrouping {
@@ -1043,6 +1064,7 @@ impl Command {
             | Self::SetPixelClassifierSigma { channel, .. }
             | Self::AddPixelClass { channel, .. }
             | Self::SetPixelTarget { channel, .. }
+            | Self::SetPixelOutput { channel, .. }
             | Self::TrainPixelClassifier { channel } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
@@ -1183,8 +1205,15 @@ impl Command {
             Self::MergeTracks { .. } => Nature::Edit(Edit::new(Action::MergeTracks)),
             Self::ReparentTrack { .. } => Nature::Edit(Edit::new(Action::ReparentTrack)),
             Self::DetachTrack { .. } => Nature::Edit(Edit::new(Action::DetachTrack)),
-            Self::TrainClassifier { set, .. } | Self::TrainLabelledClassifier { set, .. } => {
+            Self::TrainClassifier { set, .. }
+            | Self::TrainLabelledClassifier { set, .. }
+            | Self::CorrectClassifierObjects { set, .. }
+            | Self::RefineClassifier { set }
+            | Self::ImportClassifierPreset { set } => {
                 Nature::Edit(Edit::targeted(Action::Classifier, set.raw()))
+            }
+            Self::SampleUncertainObjects { .. } | Self::ExportClassifierPreset { .. } => {
+                Nature::View(None)
             }
             Self::ClearClassifier(set) => {
                 Nature::Edit(Edit::targeted(Action::Classifier, set.raw()))

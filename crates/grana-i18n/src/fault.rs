@@ -676,6 +676,15 @@ pub enum Fault {
     ClassifierFinite,
     ClassifierPositiveScale,
     ClassifierAccuracy,
+    ClassifierMissing {
+        name: String,
+    },
+    ClassifierCorrectionObject {
+        object: u32,
+    },
+    ClassifierPreset {
+        detail: String,
+    },
     PixelFeatures,
     PixelFeatureRepeat,
     PixelSmoothSigma,
@@ -2538,6 +2547,18 @@ impl Fault {
             Self::ClassifierAccuracy => match english {
                 true => "a classifier records a finite accuracy".to_string(),
                 false => "分类器记录的准确度必须有限".to_string(),
+            },
+            Self::ClassifierMissing { name } => match english {
+                true => format!("the object set {name} has no classifier"),
+                false => format!("对象集 {name} 尚无分类器"),
+            },
+            Self::ClassifierCorrectionObject { object } => match english {
+                true => format!("the object set holds no object {object} to correct"),
+                false => format!("对象集没有可修正的对象 {object}"),
+            },
+            Self::ClassifierPreset { detail } => match english {
+                true => format!("the classifier preset is malformed: {detail}"),
+                false => format!("分类器预设格式错误：{detail}"),
             },
             Self::PixelFeatures => match english {
                 true => "a pixel classifier reads at least one feature channel".to_string(),

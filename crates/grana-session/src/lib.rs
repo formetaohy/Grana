@@ -1,4 +1,5 @@
 mod access;
+mod classifier_preset;
 mod command;
 mod dialog;
 mod document;

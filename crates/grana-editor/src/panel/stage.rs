@@ -322,11 +322,40 @@ fn pixel_bar<'a>(
         ),
         None => grana_i18n::pixel::untrained(language).to_string(),
     };
-    let detail = format!(
+    let corrections = classifier
+        .strokes()
+        .iter()
+        .filter(|stroke| stroke.is_correction())
+        .count();
+    let mut detail = format!(
         "{} · {}",
         detail,
         grana_i18n::pixel::strokes(language, classifier.strokes().len())
     );
+    if corrections > 0 {
+        detail.push_str(&format!(
+            " · {}",
+            grana_i18n::pixel::corrections(language, corrections)
+        ));
+    }
+    let (output_label, output_role, next_output) = match classifier.output() {
+        grana_scene::PixelOutput::Target => (
+            grana_i18n::pixel::show_uncertainty(language),
+            Role::SurfaceHigh,
+            grana_scene::PixelOutput::Uncertainty,
+        ),
+        grana_scene::PixelOutput::Uncertainty => (
+            grana_i18n::pixel::show_target(language),
+            Role::Tonal,
+            grana_scene::PixelOutput::Target,
+        ),
+    };
+    let output = crate::view::button_with(ctx, output_label, output_role, Length::Fill)
+        .named("pixel.output")
+        .press(Message::Command(grana_session::Command::SetPixelOutput {
+            channel: brush.channel,
+            output: next_output,
+        }));
     let clear = crate::view::button_with(
         ctx,
         grana_i18n::pixel::clear_strokes(language),
@@ -365,10 +394,11 @@ fn pixel_bar<'a>(
         tools,
         radius,
         crate::view::caption(ctx, &detail),
+        output,
         actions,
     ];
     let width = 264.0;
-    let height = 190.0;
+    let height = 222.0;
     let safe = layout.safe.shrink(STAGE_INSET);
     let rect = Rect::from_min_size(
         Vec2::new(safe.min.x, (safe.max.y - height).max(safe.min.y)),

@@ -15,10 +15,10 @@ use crate::{
     FormulaSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec,
     MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MorphologySpec,
     NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec,
-    PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
-    RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
-    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec,
-    ViewSpec, WarpSpec, WindowSpec,
+    PixelOutputSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
+    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
+    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -273,6 +273,7 @@ impl Protocol {
                             .map(|stroke| PixelStrokeSpec {
                                 frame: stroke.frame(),
                                 class: pixel_class(stroke.class()),
+                                correction: stroke.is_correction(),
                                 radius: stroke.radius(),
                                 points: stroke.points().to_vec(),
                             })
@@ -295,6 +296,7 @@ impl Protocol {
                             channels,
                             classes: classifier.classes().to_vec(),
                             target: classifier.target(),
+                            output: PixelOutputSpec::of(classifier.output()),
                             sigma: classifier.sigma(),
                             strokes,
                             model,

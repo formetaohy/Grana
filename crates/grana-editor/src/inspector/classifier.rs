@@ -22,13 +22,22 @@ pub(super) fn pixel_classifier_fields<'a>(
         ),
         None => grana_i18n::pixel::untrained(language).to_string(),
     };
-    children.push(view::caption(
-        ctx,
-        &format!(
-            "{status} · {}",
-            grana_i18n::pixel::strokes(language, classifier.strokes().len())
-        ),
-    ));
+    let corrections = classifier
+        .strokes()
+        .iter()
+        .filter(|stroke| stroke.is_correction())
+        .count();
+    let mut caption = format!(
+        "{status} · {}",
+        grana_i18n::pixel::strokes(language, classifier.strokes().len())
+    );
+    if corrections > 0 {
+        caption.push_str(&format!(
+            " · {}",
+            grana_i18n::pixel::corrections(language, corrections)
+        ));
+    }
+    children.push(view::caption(ctx, &caption));
     if !state.access.author() {
         return children;
     }
@@ -47,6 +56,26 @@ pub(super) fn pixel_classifier_fields<'a>(
         width - crate::panel::FORM_LABEL,
         move |target| Message::Command(Command::SetPixelTarget { channel, target }),
     ));
+    let (output_label, output_role, next_output) = match classifier.output() {
+        grana_scene::PixelOutput::Target => (
+            grana_i18n::pixel::show_uncertainty(language),
+            Role::SurfaceHigh,
+            grana_scene::PixelOutput::Uncertainty,
+        ),
+        grana_scene::PixelOutput::Uncertainty => (
+            grana_i18n::pixel::show_target(language),
+            Role::Tonal,
+            grana_scene::PixelOutput::Target,
+        ),
+    };
+    children.push(
+        view::button_with(ctx, output_label, output_role, Length::Fill)
+            .named(&format!("pixel.{channel}.output"))
+            .press(Message::Command(Command::SetPixelOutput {
+                channel,
+                output: next_output,
+            })),
+    );
     let theme = *ctx.theme();
     let field_style = TextStyle::new(theme.font(Level::Body), theme.palette.on_surface());
     let name = state

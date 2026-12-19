@@ -183,6 +183,7 @@ impl Session {
             }
             Command::AddPixelClass { channel, name } => self.add_pixel_class(channel, name),
             Command::SetPixelTarget { channel, target } => self.set_pixel_target(channel, target),
+            Command::SetPixelOutput { channel, output } => self.set_pixel_output(channel, output),
             Command::TrainPixelClassifier { channel } => {
                 self.train_pixel_classifier(channel);
             }
@@ -1071,6 +1072,15 @@ impl Session {
             Command::TrainLabelledClassifier { set, features } => {
                 self.train_labelled_classifier(set, features);
             }
+            Command::CorrectClassifierObjects {
+                set,
+                objects,
+                class,
+            } => self.correct_classifier_objects(set, objects, class),
+            Command::RefineClassifier { set } => self.refine_classifier(set),
+            Command::SampleUncertainObjects { set } => self.sample_uncertain_objects(set),
+            Command::ExportClassifierPreset { set } => self.export_classifier_preset(set),
+            Command::ImportClassifierPreset { set } => self.import_classifier_preset(set),
             Command::ClearClassifier(set) => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     scene.clear_classifier(set);

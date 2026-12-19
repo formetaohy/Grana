@@ -11,7 +11,6 @@ mod fragment;
 mod frame;
 mod image;
 mod label;
-mod label_store;
 mod layout;
 mod mask;
 mod mesh;

@@ -277,6 +277,7 @@ impl Encode for DerivedSpec {
                 for stroke in classifier.strokes() {
                     writer.u32(stroke.frame());
                     writer.u8(stroke.class().code());
+                    writer.bool(stroke.is_correction());
                     writer.f32(stroke.radius());
                     writer.u32(stroke.points().len() as u32);
                     for point in stroke.points() {
@@ -300,6 +301,7 @@ impl Encode for DerivedSpec {
                     }
                     None => writer.bool(false),
                 }
+                writer.u8(classifier.output().code());
             }
         }
     }
@@ -1710,6 +1712,11 @@ impl Encode for ClassifierState {
             writer.count(*count);
         }
         writer.f32(self.accuracy);
+        writer.count(self.corrections.len());
+        for (object, class) in &self.corrections {
+            writer.u32(object.raw());
+            writer.u32(*class);
+        }
     }
 }
 

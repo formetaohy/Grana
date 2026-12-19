@@ -2,7 +2,7 @@ use grana_volume::{
     BRICK_SIDE, BrickCoord, BrickGrid, BrickRequest, ChannelSet, Damage, OCCUPANCY_COLUMN,
     PADDED_SIDE, Pack, PackSpec, PackedBrick, Reel,
 };
-use wgpu::{BindGroupLayout, Sampler, TextureView};
+use wgpu::{Sampler, TextureView};
 
 use crate::atlas::ResidentBrick;
 use crate::brick::BrickRecord;
@@ -22,10 +22,6 @@ pub(super) enum Shortfall {
 }
 
 pub(super) struct Resources {
-    device: Device,
-    atlas_layout: BindGroupLayout,
-    atlas_sampler: Sampler,
-    dummy_view: TextureView,
     pub(super) pyramid: Pyramid,
     pub(super) atlas: Atlas,
     pub(super) arena: BrickArena,
@@ -48,11 +44,12 @@ impl Resources {
         layouts: &Layouts,
         sampler: &Sampler,
         dummy: &TextureView,
+        dummy_label: &TextureView,
         pyramid: &Pyramid,
         plan: &Plan,
     ) -> Result<Self, Shortfall> {
         match grana_gpu::scoped(device, || {
-            Self::allocate(device, layouts, sampler, dummy, pyramid, plan)
+            Self::allocate(device, layouts, sampler, dummy, dummy_label, pyramid, plan)
         }) {
             Ok(Ok(resources)) => Ok(resources),
             Ok(Err(detail)) => Err(Shortfall::Detail(detail)),
@@ -68,6 +65,7 @@ impl Resources {
         layouts: &Layouts,
         sampler: &Sampler,
         dummy: &TextureView,
+        dummy_label: &TextureView,
         pyramid: &Pyramid,
         plan: &Plan,
     ) -> Result<Self, String> {
@@ -85,6 +83,7 @@ impl Resources {
             crate::atlas::AtlasBinding {
                 layout: &layouts.atlas,
                 dummy,
+                dummy_label,
                 sampler,
             },
             pyramid.channels(),
@@ -120,10 +119,6 @@ impl Resources {
             coverage.entries(),
         );
         let resources = Self {
-            device: device.clone(),
-            atlas_layout: layouts.atlas.clone(),
-            atlas_sampler: sampler.clone(),
-            dummy_view: dummy.clone(),
             pyramid: pyramid.clone(),
             atlas,
             arena,
@@ -143,9 +138,6 @@ impl Resources {
     }
 
     pub(super) fn carry(&mut self, device: &Device, queue: &Queue, old: &Self) {
-        if self.atlas.label().enabled() || old.atlas.label().enabled() {
-            return;
-        }
         let carried = old.atlas.survivors(self.slots(), self.arena.first());
         if carried.is_empty() {
             return;
@@ -187,14 +179,12 @@ impl Resources {
             bricks,
             arena,
             occupancy,
-            atlas,
             ..
         } = self;
         for table in bricks.iter_mut().flatten() {
             table.flush(transfer, encoder, arena);
         }
         occupancy.publish(transfer, encoder);
-        atlas.publish_labels(transfer, encoder);
     }
 
     pub(super) fn surface_bytes(&self) -> u64 {
@@ -290,10 +280,6 @@ impl Resources {
         residence: &mut Residence,
     ) -> Uploaded {
         let Self {
-            device,
-            atlas_layout,
-            atlas_sampler,
-            dummy_view,
             bricks: tables,
             atlas,
             arena,
@@ -303,15 +289,6 @@ impl Resources {
             occupancy,
             ..
         } = self;
-        let needed = bricks
-            .iter()
-            .map(|(_, packed)| packed_segments(packed))
-            .max()
-            .unwrap_or(0);
-        if needed > atlas.label_segments() {
-            atlas.ensure_label_segments(device, atlas_layout, dummy_view, atlas_sampler, needed);
-        }
-        let segments_available = atlas.label_segments();
         let content = residence.content();
         let mut generation = residence.generation();
         let mut settled = Vec::new();
@@ -363,11 +340,6 @@ impl Resources {
                     dropped.push(*request);
                     continue;
                 }
-                if packed_segments(packed) > segments_available {
-                    prefetched.remove(request);
-                    dropped.push(*request);
-                    continue;
-                }
                 let BrickRequest {
                     time: held,
                     level,
@@ -383,7 +355,6 @@ impl Resources {
                     if refresh || !scope.covers(total) {
                         if packed.empty() {
                             let (times, _) = atlas.assign_hollow(held, level, index);
-                            atlas.label_mut().free_slot(slot);
                             forgotten.extend(times);
                             occupancy.reset(slot);
                             occupancy.touch(slot);
@@ -395,12 +366,7 @@ impl Resources {
                             rewritten += 1;
                             for (pack, block) in packed.packs() {
                                 let spec = &pyramid.pack_layout().packs()[pack];
-                                if spec.is_label() {
-                                    atlas.label_mut().free_pack(slot, pack);
-                                    atlas.label_mut().assign(slot, pack, block.label_words());
-                                } else {
-                                    staged.push((pack, slot, position));
-                                }
+                                staged.push((pack, slot, position));
                                 occupy(occupancy, spec, slot, block);
                             }
                             occupancy.touch(slot);
@@ -487,10 +453,7 @@ impl Resources {
             );
             released.push((brick.time, brick.level, brick.index));
         }
-        let freed = atlas.take_freed();
-        for slot in freed {
-            atlas.label_mut().free_slot(slot);
-        }
+        atlas.take_freed();
         let mut denied = Vec::new();
         for (rank, leader) in leaders.iter().enumerate() {
             let scope_end = leaders.get(rank + 1).copied().unwrap_or(missing.len());
@@ -505,14 +468,9 @@ impl Resources {
             let pending = &missing[*leader];
             let (position, packed) = (pending.position, &bricks[pending.position].1);
             occupancy.reset(slot);
-            atlas.label_mut().free_slot(slot);
             for (pack, block) in packed.packs() {
                 let spec = &pyramid.pack_layout().packs()[pack];
-                if spec.is_label() {
-                    atlas.label_mut().assign(slot, pack, block.label_words());
-                } else {
-                    staged.push((pack, slot, position));
-                }
+                staged.push((pack, slot, position));
                 occupy(occupancy, spec, slot, block);
             }
             occupancy.touch(slot);
@@ -693,15 +651,6 @@ pub(super) struct Uploaded {
     pub(super) churned: usize,
     pub(super) arrivals: Vec<Bounds>,
     pub(super) flood: bool,
-}
-
-fn packed_segments(packed: &PackedBrick) -> usize {
-    packed
-        .packs()
-        .filter(|(_, block)| block.is_label())
-        .map(|(_, block)| crate::label_store::segment_count(block.label_words().len()))
-        .max()
-        .unwrap_or(0)
 }
 
 struct Placement<'a> {

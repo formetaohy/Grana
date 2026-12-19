@@ -102,11 +102,16 @@ impl Layouts {
                     count: NonZeroU32::new(PACK_LIMIT as u32),
                 },
                 sampler(1, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE)),
-                storage(2, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
-                storage(3, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
-                storage(4, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
-                storage(5, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
-                storage(6, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE), true),
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE),
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Uint,
+                        view_dimension: TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: NonZeroU32::new(PACK_LIMIT as u32),
+                },
             ],
         });
         let shadow = device.create_bind_group_layout(&BindGroupLayoutDescriptor {

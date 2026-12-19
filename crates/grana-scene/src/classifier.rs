@@ -175,5 +175,45 @@ mod tests {
             .unwrap();
         assert_eq!(colors.len(), 4);
         assert_ne!(colors[0], colors[2]);
+        let near = ids.get(1).unwrap();
+        let uncertain = scene.uncertain_objects(set, 0, 8).unwrap();
+        assert!(!uncertain.is_empty());
+        assert!(scene.correct_classifier(set, &[near], Some(1)).unwrap());
+        assert_eq!(
+            scene
+                .objects
+                .get(set)
+                .unwrap()
+                .classifier()
+                .unwrap()
+                .correction(near),
+            Some(1)
+        );
+        let table = scene.table(set, Group::Object, Aggregate::MEAN).unwrap();
+        let column = table.column("classifier_class").unwrap();
+        let codes = table.materialize(column);
+        assert_eq!(codes[1].present().unwrap() as u32, 1);
+        let probability = table.column("classifier_probability").unwrap();
+        assert_eq!(table.materialize(probability)[1].present().unwrap(), 1.0);
+        scene.refine_classifier(set).unwrap();
+        let table = scene.table(set, Group::Object, Aggregate::MEAN).unwrap();
+        let column = table.column("classifier_class").unwrap();
+        let codes = table.materialize(column);
+        assert_eq!(codes[1].present().unwrap() as u32, 1);
+        assert!(!scene.uncertain_objects(set, 0, 8).unwrap().contains(&near));
+        assert!(scene.correct_classifier(set, &[near], None).unwrap());
+        assert_eq!(
+            scene
+                .objects
+                .get(set)
+                .unwrap()
+                .classifier()
+                .unwrap()
+                .correction(near),
+            None
+        );
+        let table = scene.table(set, Group::Object, Aggregate::MEAN).unwrap();
+        let column = table.column("classifier_class").unwrap();
+        assert_eq!(table.materialize(column)[1].present().unwrap() as u32, 1);
     }
 }

@@ -2,6 +2,7 @@ pub(crate) use grana_i18n::Fault;
 use grana_i18n::notice::Notice;
 mod analysis;
 mod batch;
+mod classifier;
 mod dataset;
 mod derived;
 mod edit;

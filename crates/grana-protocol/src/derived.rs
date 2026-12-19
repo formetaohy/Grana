@@ -304,13 +304,22 @@ impl Protocol {
                             .iter()
                             .filter(|stroke| stroke.frame < frames)
                             .map(|stroke| {
-                                grana_scene::PixelStroke::new(
-                                    stroke.frame,
-                                    class(stroke.class),
-                                    stroke.radius,
-                                    stroke.points.clone(),
-                                )
-                                .map_err(|fault| {
+                                let built = if stroke.correction {
+                                    grana_scene::PixelStroke::corrected(
+                                        stroke.frame,
+                                        class(stroke.class),
+                                        stroke.radius,
+                                        stroke.points.clone(),
+                                    )
+                                } else {
+                                    grana_scene::PixelStroke::new(
+                                        stroke.frame,
+                                        class(stroke.class),
+                                        stroke.radius,
+                                        stroke.points.clone(),
+                                    )
+                                };
+                                built.map_err(|fault| {
                                     ProtocolError::Invalid(format!(
                                         "the pixel classifier {} carries a malformed stroke: {fault}",
                                         classifier.name
@@ -356,6 +365,7 @@ impl Protocol {
                             strokes,
                             model,
                         )
+                        .and_then(|spec| spec.with_output(classifier.output.output()))
                         .map_err(|fault| {
                             ProtocolError::Invalid(format!(
                                 "the pixel classifier {} is malformed: {fault}",

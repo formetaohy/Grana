@@ -22,6 +22,10 @@ pub enum Notice {
         classes: usize,
         accuracy: f32,
     },
+    ClassifierExported(String),
+    ClassifierImported(String),
+    ClassifierUncertainSelected(usize),
+    ClassifierNoUncertain,
     PixelClassifierAdded {
         name: String,
     },
@@ -489,6 +493,22 @@ impl Notice {
                     "已用 {measurements} 个特征训练 {classes} 类分类器 · 留出平衡准确率 {:.0}%",
                     f64::from(*accuracy) * 100.0
                 ),
+            },
+            Self::ClassifierExported(path) => match english {
+                true => format!("exported the object classifier preset to {path}"),
+                false => format!("已将对象分类器预设导出到 {path}"),
+            },
+            Self::ClassifierImported(path) => match english {
+                true => format!("imported the object classifier preset from {path}"),
+                false => format!("已从 {path} 导入对象分类器预设"),
+            },
+            Self::ClassifierUncertainSelected(count) => match english {
+                true => format!("selected {count} uncertain objects"),
+                false => format!("已选中 {count} 个不确定对象"),
+            },
+            Self::ClassifierNoUncertain => match english {
+                true => "the frame holds no uncorrected objects to sample".to_string(),
+                false => "此帧没有可采样的未修正对象".to_string(),
             },
             Self::PixelClassifierAdded { name } => match english {
                 true => format!("added the pixel classifier {name}"),

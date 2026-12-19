@@ -80,6 +80,11 @@ labels! {
     train_labelled_classifier => "Train from Labels" / "按标签训练";
     retrain_labelled_classifier => "Retrain from Labels" / "按标签重新训练";
     clear_classifier => "Clear Classifier" / "清除分类器";
+    sample_uncertain => "Sample Uncertain" / "采样不确定对象";
+    incremental_retrain => "Incremental Retrain" / "增量重训";
+    clear_correction => "Clear Correction" / "清除修正";
+    export_classifier_preset => "Export Preset" / "导出预设";
+    import_classifier_preset => "Import Preset" / "导入预设";
     object_set => "Object Set" / "对象集";
     origin => "Origin" / "来源";
     curated => "Curated" / "已整理";
@@ -156,6 +161,7 @@ messages! {
     hidden_suffix(count: usize) => " · {count} hidden" / " · {count} 隐藏";
     hidden_count(count: usize) => "{count} hidden" / "{count} 隐藏";
     classifier_fit(measurements: usize, classes: usize, samples: usize, percent: f32) => "{measurements} features · {classes} classes · {samples} samples · {percent:.0}%" / "{measurements} 个特征 · {classes} 类 · {samples} 样本 · {percent:.0}%";
+    classifier_corrections(count: usize) => "{count} corrections" / "{count} 个修正";
     measurements(count: usize) => "{count} Features" / "{count} 个特征";
     gate_rows(kept: usize, total: usize) => "{kept} / {total} gated" / "已门控 {kept} / {total}";
     imported_from(label: &str) => "{label}" / "{label}";

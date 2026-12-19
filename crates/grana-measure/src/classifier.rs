@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use grana_i18n::Fault;
+use grana_object::ObjectId;
 
 use crate::column::{Column, Unit};
 use crate::measured::Measured;
@@ -11,6 +12,8 @@ pub const CLASS_LABEL: &str = "classifier class";
 pub const PROBABILITY_KEY: &str = "classifier_probability";
 pub const PROBABILITY_LABEL: &str = "classifier probability";
 const MINIMUM_SAMPLES: usize = 2;
+const CORRECTION_WEIGHT: f64 = 6.0;
+const PSEUDO_CONFIDENCE: f64 = 0.85;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Classifier {
@@ -22,6 +25,7 @@ pub struct Classifier {
     bias: Vec<f64>,
     counts: Vec<usize>,
     accuracy: f32,
+    corrections: Vec<(ObjectId, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +38,7 @@ pub struct ClassifierState {
     pub bias: Vec<f64>,
     pub counts: Vec<usize>,
     pub accuracy: f32,
+    pub corrections: Vec<(ObjectId, u32)>,
 }
 
 impl Classifier {
@@ -159,6 +164,113 @@ impl Classifier {
             bias: model.bias,
             counts,
             accuracy: model.accuracy,
+            corrections: Vec::new(),
+        })
+    }
+
+    pub fn increment(&self, table: &Table) -> Result<Self, Fault> {
+        let columns = feature_columns(table, &self.features)?;
+        if table.rows() == 0 {
+            return Err(Fault::ClassifierMeasurements);
+        }
+        let classes = self.classes.len();
+        let mut samples = Vec::new();
+        let mut labels = Vec::new();
+        let mut weights = Vec::new();
+        let mut counts = vec![0usize; classes];
+        for row in 0..table.rows() {
+            let Some(sample) = row_sample(&columns, row) else {
+                continue;
+            };
+            let corrected = table
+                .observation(row)
+                .object()
+                .and_then(|object| self.correction(object));
+            let (label, weight) = match corrected {
+                Some(code) => (code as usize, CORRECTION_WEIGHT),
+                None => {
+                    let Some((code, probability)) = self.classify_values(&sample) else {
+                        continue;
+                    };
+                    if probability < PSEUDO_CONFIDENCE {
+                        continue;
+                    }
+                    (code as usize, 1.0)
+                }
+            };
+            if label >= classes {
+                return Err(Fault::ClassifierClasses);
+            }
+            counts[label] += 1;
+            samples.push(sample);
+            labels.push(label);
+            weights.push(weight);
+        }
+        let fault = || Fault::ClassifierSamples {
+            minimum: 1,
+            classes,
+            rows: samples.len(),
+        };
+        if counts.contains(&0) {
+            return Err(fault());
+        }
+        let prior = crate::SoftmaxRegression {
+            mean: self.mean.clone(),
+            scale: self.scale.clone(),
+            weights: self.weights.clone(),
+            bias: self.bias.clone(),
+            accuracy: self.accuracy,
+        };
+        let model =
+            crate::train_softmax_weighted(&samples, &labels, classes, &weights, Some(&prior))
+                .ok_or_else(fault)?;
+        Self::restore(ClassifierState {
+            features: self.features.clone(),
+            classes: self.classes.clone(),
+            mean: model.mean,
+            scale: model.scale,
+            weights: model.weights,
+            bias: model.bias,
+            counts,
+            accuracy: model.accuracy,
+            corrections: self.corrections.clone(),
+        })
+    }
+
+    pub fn corrections(&self) -> &[(ObjectId, u32)] {
+        &self.corrections
+    }
+
+    pub fn correction(&self, object: ObjectId) -> Option<u32> {
+        self.corrections
+            .binary_search_by_key(&object, |(held, _)| *held)
+            .ok()
+            .map(|index| self.corrections[index].1)
+    }
+
+    pub fn corrected(&self, objects: &[ObjectId], class: Option<u32>) -> Result<Self, Fault> {
+        if let Some(code) = class
+            && code as usize >= self.classes.len()
+        {
+            return Err(Fault::ClassifierClasses);
+        }
+        let mut corrections = self.corrections.clone();
+        for object in objects {
+            match (
+                corrections.binary_search_by_key(object, |(held, _)| *held),
+                class,
+            ) {
+                (Ok(index), Some(code)) => corrections[index].1 = code,
+                (Ok(index), None) => {
+                    corrections.remove(index);
+                }
+                (Err(index), Some(code)) => corrections.insert(index, (*object, code)),
+                (Err(_), None) => {}
+            }
+        }
+        Ok(Self {
+            corrections,
+            ..self.clone()
         })
     }
 
@@ -245,6 +357,13 @@ impl Classifier {
         };
         (0..table.rows())
             .map(|row| {
+                if table
+                    .observation(row)
+                    .object()
+                    .is_some_and(|object| self.correction(object).is_some())
+                {
+                    return Measured::new(1.0, 1);
+                }
                 let Some(sample) = row_sample(&columns, row) else {
                     return Measured::ABSENT;
                 };
@@ -262,6 +381,13 @@ impl Classifier {
         };
         (0..table.rows())
             .map(|row| {
+                if let Some(code) = table
+                    .observation(row)
+                    .object()
+                    .and_then(|object| self.correction(object))
+                {
+                    return Measured::new(f64::from(code), 1);
+                }
                 let Some(sample) = row_sample(&columns, row) else {
                     return Measured::ABSENT;
                 };
@@ -283,6 +409,7 @@ impl Classifier {
             bias: self.bias.clone(),
             counts: self.counts.clone(),
             accuracy: self.accuracy,
+            corrections: self.corrections.clone(),
         }
     }
 
@@ -296,6 +423,7 @@ impl Classifier {
             bias,
             counts,
             accuracy,
+            corrections,
         } = state;
         if features.is_empty() {
             return Err(Fault::ClassifierKeepFeatures);
@@ -340,6 +468,17 @@ impl Classifier {
         if scale.iter().any(|value| *value <= 0.0) {
             return Err(Fault::ClassifierPositiveScale);
         }
+        if corrections
+            .iter()
+            .any(|(_, code)| *code as usize >= classes.len())
+        {
+            return Err(Fault::ClassifierClasses);
+        }
+        let mut corrections = corrections;
+        corrections.sort_unstable_by_key(|(object, _)| *object);
+        if corrections.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(Fault::ClassifierRows);
+        }
         if accuracy.is_finite() {
             Ok(Self {
                 features,
@@ -350,6 +489,7 @@ impl Classifier {
                 bias,
                 counts,
                 accuracy,
+                corrections,
             })
         } else {
             Err(Fault::ClassifierAccuracy)

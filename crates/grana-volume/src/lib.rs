@@ -58,8 +58,7 @@ pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{OCCUPANCY_COLUMN, occupancy_shader};
 pub use pack::{
-    LABEL_MAX_WORDS, LABEL_RAW_FLAG, LABEL_SEGMENTS, LABEL_SLOT_WORDS, LABEL_VOXELS, PACK,
-    PACK_LIMIT, Pack, PackKind, PackLayout, PackSpec, PackedBrick, fill_is_background, label_value,
+    PACK, PACK_LIMIT, Pack, PackKind, PackLayout, PackSpec, PackedBrick, fill_is_background,
     packed_bytes,
 };
 pub use prior::Illumination;

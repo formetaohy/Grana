@@ -370,6 +370,7 @@ pub struct Renderer {
     meshes: Option<MeshPasses>,
     splats: Option<SplatPasses>,
     dummy: TextureView,
+    dummy_label: TextureView,
     dummy_oit: Oit,
     dummy_ao: BindGroup,
 
@@ -439,6 +440,7 @@ impl Renderer {
     ) -> Result<Self, String> {
         let layouts = Layouts::new(device);
         let dummy = dummy_texture(device, queue);
+        let dummy_label = dummy_label_texture(device, queue);
         let dummy_oit = Oit::new(device, &layouts, crate::fragment::Fragment::singleton());
         let dummy_ao = crate::ao::dummy(device, queue, &layouts);
         let atlas_sampler = device.create_sampler(&SamplerDescriptor {
@@ -469,6 +471,7 @@ impl Renderer {
             splats: None,
             layouts,
             dummy,
+            dummy_label,
             dummy_oit,
             dummy_ao,
             atlas_sampler,
@@ -857,6 +860,7 @@ impl Renderer {
                 &self.layouts,
                 &self.atlas_sampler,
                 &self.dummy,
+                &self.dummy_label,
                 pyramid,
                 &plan,
             ) {
@@ -1922,6 +1926,46 @@ pub(super) fn dummy_texture(device: &Device, queue: &Queue) -> TextureView {
     );
     texture.create_view(&TextureViewDescriptor {
         label: Some("grana.atlas.dummy.view"),
+        ..Default::default()
+    })
+}
+
+pub(super) fn dummy_label_texture(device: &Device, queue: &Queue) -> TextureView {
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("grana.atlas.label.dummy"),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D3,
+        format: TextureFormat::R32Uint,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        &0u32.to_le_bytes(),
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size_of::<u32>() as u32),
+            rows_per_image: Some(1),
+        },
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    texture.create_view(&TextureViewDescriptor {
+        label: Some("grana.atlas.label.dummy.view"),
         ..Default::default()
     })
 }

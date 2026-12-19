@@ -55,7 +55,7 @@ impl PackSpec {
     pub fn texel_bytes(&self) -> usize {
         match self.kind {
             PackKind::Scalar(depth) => texels(self.channels.len()) * depth.bytes(),
-            PackKind::Label => 0,
+            PackKind::Label => size_of::<u32>(),
         }
     }
 
@@ -207,44 +207,7 @@ fn remainders(byte: &[usize], word: &[usize], packs: &mut Vec<PackSpec>) {
     }
 }
 
-pub const LABEL_RAW_FLAG: u32 = 0x8000_0000;
-
-pub const LABEL_VOXELS: usize = PADDED * PADDED * PADDED;
-
-pub const LABEL_MAX_WORDS: usize = LABEL_VOXELS + 1;
-
-pub const LABEL_SEGMENTS: usize = 4;
-
-pub const LABEL_SLOT_WORDS: u32 = (LABEL_VOXELS + 1).div_ceil(LABEL_SEGMENTS) as u32;
-
-pub fn label_value(words: &[u32], index: usize) -> u32 {
-    assert!(
-        index < LABEL_VOXELS,
-        "a label voxel lies inside the padded brick"
-    );
-    let header = words[0];
-    if header & LABEL_RAW_FLAG != 0 {
-        return words[1 + index];
-    }
-    let palette_len = (header & 0xffff) as usize;
-    let bits = (header >> 16) & 0xff;
-    if bits == 0 {
-        return words[1];
-    }
-    let base = 1 + palette_len;
-    let bit = index * bits as usize;
-    let word = bit / 32;
-    let shift = bit % 32;
-    let low = words[base + word] >> shift;
-    let high = if shift == 0 {
-        0
-    } else {
-        words[base + word + 1] << (32 - shift)
-    };
-    let mask = (1u32 << bits) - 1;
-    let entry = ((low | high) & mask) as usize;
-    words[1 + entry]
-}
+const LABEL_VOXELS: usize = PADDED * PADDED * PADDED;
 
 pub fn packed_bytes(channels: &[ChannelInfo], scope: ChannelSet) -> u64 {
     let side = PADDED_SIDE as u64;
@@ -252,12 +215,11 @@ pub fn packed_bytes(channels: &[ChannelInfo], scope: ChannelSet) -> u64 {
         .packs()
         .iter()
         .filter(|spec| spec.covers(scope))
-        .map(|spec| match spec.is_label() {
-            true => LABEL_VOXELS as u64 + (1 + CELL_COUNT) as u64 * size_of::<u32>() as u64,
-            false => {
-                side.pow(3) * spec.texel_bytes() as u64
-                    + CELL_COUNT as u64 * size_of::<f32>() as u64
-            }
+        .map(|spec| {
+            side.pow(3) * spec.texel_bytes() as u64
+                + spec.channels().len() as u64
+                    * (1 + CELL_COUNT) as u64
+                    * size_of::<(u16, u16)>() as u64
         })
         .sum()
 }
@@ -310,7 +272,7 @@ pub struct Pack {
 impl Pack {
     pub fn texel_bytes(&self) -> u32 {
         match &self.rows {
-            Rows::Label(_) => 0,
+            Rows::Label(_) => size_of::<u32>() as u32,
             _ => (texels(self.components) * self.depth.bytes()) as u32,
         }
     }
@@ -324,17 +286,7 @@ impl Pack {
     }
 
     pub fn rows(&self) -> &[u8] {
-        match &self.rows {
-            Rows::Label(_) => panic!("a label pack holds bit packed words instead of texel rows"),
-            _ => self.rows.bytes(),
-        }
-    }
-
-    pub fn label_words(&self) -> &[u32] {
-        match &self.rows {
-            Rows::Label(words) => words.as_slice(),
-            _ => panic!("a scalar pack holds texel rows instead of label words"),
-        }
+        self.rows.bytes()
     }
 
     pub fn is_label(&self) -> bool {
@@ -371,77 +323,30 @@ impl Pack {
             LABEL_VOXELS,
             "a label pack covers every voxel of its padded brick"
         );
-        let mut palette = values.clone();
-        palette.sort_unstable();
-        palette.dedup();
-        let palette_len = palette.len();
-        let bits = if palette_len <= 1 {
-            0u8
-        } else {
-            (u32::BITS - (palette_len as u32 - 1).leading_zeros()) as u8
-        };
-        let raw_words = 1 + LABEL_VOXELS;
-        let palette_words = if bits == 0 {
-            1 + palette_len
-        } else {
-            let data_words = (LABEL_VOXELS * bits as usize).div_ceil(32);
-            1 + palette_len + data_words + 1
-        };
-        let words = if palette_words >= raw_words {
-            let mut words = Vec::with_capacity(raw_words);
-            words.push(LABEL_RAW_FLAG);
-            words.extend_from_slice(&values);
-            words
-        } else {
-            let mut words = Vec::with_capacity(palette_words);
-            words.push(palette_len as u32 | (u32::from(bits) << 16));
-            words.extend_from_slice(&palette);
-            if bits == 0 {
-                words.push(0);
-            } else {
-                let lookup = palette
-                    .iter()
-                    .enumerate()
-                    .map(|(index, value)| (*value, index as u32))
-                    .collect::<std::collections::HashMap<_, _>>();
-                let data_words = (LABEL_VOXELS * bits as usize).div_ceil(32);
-                let start = words.len();
-                words.resize(start + data_words + 1, 0);
-                for (at, value) in values.iter().enumerate() {
-                    let entry = lookup[value];
-                    let bit = at * bits as usize;
-                    let word = start + bit / 32;
-                    let shift = bit % 32;
-                    words[word] |= entry << shift;
-                    if shift + bits as usize > 32 {
-                        words[word + 1] |= entry >> (32 - shift);
-                    }
-                }
-            }
-            words
-        };
         let mut ranges = vec![(u16::MAX, 0u16); 1 + CELL_COUNT];
         let slice = PADDED * PADDED;
         let mut lane = vec![0u16; slice];
         let mut fold = vec![(u16::MAX, 0u16); slice];
+        let mut empty = true;
         for z in 0..PADDED {
             let first = z * slice;
             for (slot, value) in lane.iter_mut().zip(&values[first..first + slice]) {
-                *slot = match *value != 0 {
+                let present = *value != 0;
+                *slot = match present {
                     true => u16::MAX,
                     false => 0,
                 };
+                empty &= !present;
             }
             fold_occupancy(&lane, 1, z, &mut ranges, &mut fold);
         }
         finish_ranges(&mut ranges, 1);
-        let empty = palette_len == 1 && palette[0] == 0;
         Self {
             components: 1,
             depth: Depth::Byte,
             ranges,
             empty,
-            rows: Rows::Label(Arc::new(words)),
+            rows: Rows::Label(Arc::new(values)),
         }
     }
 

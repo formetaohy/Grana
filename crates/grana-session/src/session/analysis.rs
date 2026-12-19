@@ -890,7 +890,7 @@ impl Session {
         self.report_classifier(set, outcome);
     }
 
-    fn report_classifier(&mut self, set: ObjectSetId, outcome: Result<(), Fault>) {
+    pub(super) fn report_classifier(&mut self, set: ObjectSetId, outcome: Result<(), Fault>) {
         match outcome {
             Ok(()) => {
                 let summary = self

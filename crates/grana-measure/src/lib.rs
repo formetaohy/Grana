@@ -51,7 +51,7 @@ pub use grouping::{CLASS_MAXIMUM, CLASS_MINIMUM, Grouping, Quantile, Threshold};
 pub use lasso::Lasso;
 pub use logistic::{
     LogisticRegression, SoftmaxRegression, sigmoid, softmax, softmax_into, train_logistic,
-    train_softmax,
+    train_softmax, train_softmax_weighted,
 };
 pub use mask::Mask;
 pub use measured::Measured;

@@ -100,12 +100,16 @@ impl Session {
             return;
         }
         let outcome = (|| -> Result<(), Fault> {
-            let stroke = PixelStroke::new(frame, class, radius, points)?;
             let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
             if frame >= scene.frame_count() {
                 return Err(Fault::PixelStrokeFrame { frame });
             }
             let spec = pixel_spec(scene, channel)?;
+            let stroke = if spec.model().is_some() {
+                PixelStroke::corrected(frame, class, radius, points)?
+            } else {
+                PixelStroke::new(frame, class, radius, points)?
+            };
             let mut strokes = spec.strokes().to_vec();
             strokes.push(stroke);
             let next = spec.with_strokes(strokes)?;
@@ -232,6 +236,28 @@ impl Session {
             let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
             let spec = pixel_spec(scene, channel)?;
             let next = spec.with_sigma(sigma)?;
+            scene.set_pixel_classifier(channel, next)
+        })();
+        match outcome {
+            Ok(true) => self.relayout_channels(),
+            Ok(false) => {}
+            Err(detail) => self.notices.say(Message::error(Notice::context(
+                What::Applying,
+                self.channel_name(channel),
+                Notice::fault(detail),
+            ))),
+        }
+    }
+
+    pub(super) fn set_pixel_output(&mut self, channel: usize, output: grana_scene::PixelOutput) {
+        if self.replay.is_some() {
+            self.notices.say(Message::error(Notice::ProtocolChannels));
+            return;
+        }
+        let outcome = (|| -> Result<bool, Fault> {
+            let scene = self.document.scene.as_mut().ok_or(Fault::DatasetNotOpen)?;
+            let spec = pixel_spec(scene, channel)?;
+            let next = spec.with_output(output)?;
             scene.set_pixel_classifier(channel, next)
         })();
         match outcome {
@@ -445,6 +471,7 @@ impl Session {
         };
         match scene.set_pixel_classifier(channel, next) {
             Ok(true) => {
+                scene.select_channel(channel);
                 self.relayout_channels();
                 self.notices
                     .say(Message::info(Notice::PixelClassifierTrained {

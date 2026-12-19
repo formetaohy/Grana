@@ -18,20 +18,21 @@ pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
 
 pub use spec::{
     AnchorSpec, AnimationSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator,
-    BooleanSpec, CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec,
-    ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DistanceBinSpec,
-    DistanceProfileSpec, DistanceSpec, DistanceStatSpec, DriftSpec, EditSpec, EnhanceKind,
-    EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec, FormulaSpec,
-    GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec, LassoSpec, LatticeSpec,
-    LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec,
-    MedianSpec, MetricSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec, MorphSampleSpec,
-    MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec,
-    PartSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec,
-    ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec,
-    RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetOperator, SetSpec,
-    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec,
-    SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec,
-    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    BooleanSpec, CameraSpec, ChannelSpec, ClassifierCorrectionSpec, ClassifierSpec, ColocPairSpec,
+    ColocSettingsSpec, ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec,
+    DistanceBinSpec, DistanceProfileSpec, DistanceSpec, DistanceStatSpec, DriftSpec, EditSpec,
+    EnhanceKind, EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec,
+    FormulaSpec, GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec, LassoSpec,
+    LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec,
+    MeasuredSpec, MedianSpec, MetricSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec,
+    MorphSampleSpec, MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts,
+    OverrideSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec,
+    PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
+    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
+    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
+    SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec,
+    WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -1197,6 +1198,128 @@ mod tests {
         parsed.stage(&mut staged).unwrap();
         let staged_set = staged.objects.iter().next().unwrap().id();
         assert_eq!(staged.distance_profile(staged_set), Some(&profile));
+    }
+
+    #[test]
+    fn classifier_corrections_and_pixel_output_round_trip_through_protocol_and_staging() {
+        use std::sync::Arc;
+
+        use grana_object::{IntensityTable, Spot, SpotSet};
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            1,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        let set = scene.add_object(ObjectKind::Spots, 0);
+        let ids = scene.objects.get(set).unwrap().id_source().commit(2);
+        let frame = ObjectFrame::Spots(Arc::new(SpotSet::new(
+            0,
+            ids.clone(),
+            vec![
+                Spot::new([0.0, 0.0, 0.0], 0.5, 10.0),
+                Spot::new([1.0, 0.0, 0.0], 0.5, 11.0),
+            ],
+            IntensityTable::new(1, vec![None; 2]),
+        )));
+        scene.install(set, 0, frame).unwrap();
+        let object_correction = ids.get(0).unwrap();
+        let classifier = grana_measure::Classifier::restore(grana_measure::ClassifierState {
+            features: vec!["csv_score".to_string()],
+            classes: vec!["A".to_string(), "B".to_string()],
+            mean: vec![0.0],
+            scale: vec![1.0],
+            weights: vec![vec![1.0], vec![0.0]],
+            bias: vec![0.0, 0.0],
+            counts: vec![2, 2],
+            accuracy: 1.0,
+            corrections: vec![(object_correction, 1)],
+        })
+        .unwrap();
+        scene.install_classifier(set, classifier);
+        let stroke = grana_scene::PixelStroke::new(
+            0,
+            grana_scene::PixelStrokeClass::FOREGROUND,
+            0.5,
+            vec![[0.0, 0.0, 0.0]],
+        )
+        .unwrap();
+        let correction = grana_scene::PixelStroke::corrected(
+            0,
+            grana_scene::PixelStrokeClass::BACKGROUND,
+            0.5,
+            vec![[1.0, 1.0, 0.0]],
+        )
+        .unwrap();
+        let model = grana_scene::PixelModel::restore(
+            1,
+            2,
+            grana_scene::PixelModelState {
+                mean: vec![0.5],
+                scale: vec![1.0],
+                weights: vec![vec![1.0], vec![0.0]],
+                bias: vec![0.0, 0.0],
+                counts: vec![2, 2],
+                accuracy: 1.0,
+            },
+        )
+        .unwrap();
+        let spec = grana_scene::PixelClassifierSpec::new(
+            vec![0],
+            None,
+            vec!["Foreground".to_string(), "Background".to_string()],
+            0,
+            vec![stroke, correction],
+            Some(model),
+        )
+        .unwrap()
+        .with_output(grana_scene::PixelOutput::Uncertainty)
+        .unwrap();
+        scene
+            .add_derived(grana_scene::DerivedSpec::pixel_classified(
+                spec,
+                "classifier",
+                [1.0, 0.0, 0.0],
+            ))
+            .unwrap();
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &Animations::default(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let parsed = Protocol::from_toml(&protocol.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(dataset);
+        let infos = parsed.derived_infos(staged.dataset.channels()).unwrap();
+        staged.set_derived_layout(infos).unwrap();
+        let staged_sets = parsed.stage(&mut staged).unwrap();
+        let derived = parsed.derived_specs(&staged, &staged_sets).unwrap();
+        staged.bind_derived(derived).unwrap();
+        let staged_set = staged.objects.iter().next().unwrap();
+        let classifier = staged_set.classifier().unwrap();
+        assert_eq!(classifier.correction(object_correction), Some(1));
+        let derived = staged.derived().iter().next().unwrap().spec();
+        let pixel = derived.operation().pixel_classifier().unwrap();
+        assert_eq!(pixel.output(), grana_scene::PixelOutput::Uncertainty);
+        assert_eq!(pixel.strokes().len(), 2);
+        assert!(!pixel.strokes()[0].is_correction());
+        assert!(pixel.strokes()[1].is_correction());
     }
 
     fn target_of(scene: &Scene, key: &str) -> grana_scene::ObjectSetId {

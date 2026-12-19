@@ -2,11 +2,39 @@ use std::path::Path;
 
 use grana_i18n::Fault;
 use grana_scene::{
-    PixelClassifierSpec, PixelModel, PixelModelState, PixelStroke, PixelStrokeClass,
+    PixelClassifierSpec, PixelModel, PixelModelState, PixelOutput, PixelStroke, PixelStrokeClass,
 };
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PresetOutput {
+    #[default]
+    Target,
+    Uncertainty,
+}
+
+impl PresetOutput {
+    fn is_target(&self) -> bool {
+        *self == Self::Target
+    }
+
+    fn of(output: PixelOutput) -> Self {
+        match output {
+            PixelOutput::Target => Self::Target,
+            PixelOutput::Uncertainty => Self::Uncertainty,
+        }
+    }
+
+    fn output(self) -> PixelOutput {
+        match self {
+            Self::Target => PixelOutput::Target,
+            Self::Uncertainty => PixelOutput::Uncertainty,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +46,8 @@ pub(crate) struct PixelPreset {
     classes: Vec<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     target: usize,
+    #[serde(default, skip_serializing_if = "PresetOutput::is_target")]
+    output: PresetOutput,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     strokes: Vec<PresetStroke>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30,6 +60,8 @@ struct PresetStroke {
     frame: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     class: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    correction: bool,
     radius: f32,
     points: Vec<[f32; 3]>,
 }
@@ -62,6 +94,7 @@ impl PixelPreset {
             .map(|stroke| PresetStroke {
                 frame: stroke.frame(),
                 class: stroke.class().class(),
+                correction: stroke.is_correction(),
                 radius: stroke.radius(),
                 points: stroke.points().to_vec(),
             })
@@ -80,6 +113,7 @@ impl PixelPreset {
             sigma: spec.sigma(),
             classes: spec.classes().to_vec(),
             target: spec.target(),
+            output: PresetOutput::of(spec.output()),
             strokes,
             model,
         })
@@ -122,12 +156,11 @@ impl PixelPreset {
                 Some(code) => PixelStrokeClass::Class(code),
                 None => PixelStrokeClass::Erase,
             };
-            strokes.push(PixelStroke::new(
-                stroke.frame,
-                class,
-                stroke.radius,
-                stroke.points.clone(),
-            )?);
+            strokes.push(if stroke.correction {
+                PixelStroke::corrected(stroke.frame, class, stroke.radius, stroke.points.clone())?
+            } else {
+                PixelStroke::new(stroke.frame, class, stroke.radius, stroke.points.clone())?
+            });
         }
         let features = channels.len() * if self.sigma.is_some() { 2 } else { 1 };
         let model = self
@@ -155,7 +188,8 @@ impl PixelPreset {
             self.target,
             strokes,
             model,
-        )
+        )?
+        .with_output(self.output.output())
     }
 
     pub(crate) fn from_toml(text: &str) -> Result<Self, Fault> {
@@ -189,4 +223,41 @@ impl PixelPreset {
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixel_preset_round_trips_corrections_and_output_through_toml() {
+        let stroke =
+            PixelStroke::new(0, PixelStrokeClass::Class(0), 0.5, vec![[0.0, 0.0, 0.0]]).unwrap();
+        let correction =
+            PixelStroke::corrected(0, PixelStrokeClass::Class(1), 0.5, vec![[1.0, 1.0, 0.0]])
+                .unwrap();
+        let spec = PixelClassifierSpec::new(
+            vec![0],
+            None,
+            vec!["Foreground".to_string(), "Background".to_string()],
+            0,
+            vec![stroke, correction],
+            None,
+        )
+        .unwrap()
+        .with_output(PixelOutput::Uncertainty)
+        .unwrap();
+        let names = vec!["Channel 1".to_string(), "Classifier".to_string()];
+        let preset = PixelPreset::of(&spec, &names).unwrap();
+        let parsed = PixelPreset::from_toml(&preset.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed, preset);
+        let restored = parsed.spec(&names, 1, 1).unwrap();
+        assert_eq!(restored.output(), PixelOutput::Uncertainty);
+        assert!(!restored.strokes()[0].is_correction());
+        assert!(restored.strokes()[1].is_correction());
+    }
 }

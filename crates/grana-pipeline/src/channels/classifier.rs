@@ -12,12 +12,20 @@ use super::{ChannelSource, Channels};
 const TILE: u32 = 32;
 const SAMPLE_LIMIT: usize = 16_384;
 const MINIMUM_SAMPLES: usize = 2;
+const CORRECTION_WEIGHT: f64 = 6.0;
+
+#[derive(Clone, Copy)]
+struct Cell {
+    label: u32,
+    correction: bool,
+}
 
 #[derive(Clone, Copy)]
 struct Sample {
     frame: u32,
     cell: [u32; 3],
     label: usize,
+    correction: bool,
 }
 
 impl Channels {
@@ -32,7 +40,7 @@ impl Channels {
         let extent = level.extent();
         let limits = [extent.x(), extent.y(), extent.z()];
         let classes = classifier.classes().len();
-        let mut cells: BTreeMap<(u32, [u32; 3]), u32> = BTreeMap::new();
+        let mut cells: BTreeMap<(u32, [u32; 3]), Cell> = BTreeMap::new();
         for stroke in classifier.strokes() {
             if stroke.frame() >= frames {
                 return Err(Fault::PixelStrokeFrame {
@@ -40,21 +48,18 @@ impl Channels {
                 });
             }
             for point in stroke.points() {
-                paint(
-                    &mut cells,
-                    level,
-                    limits,
-                    stroke.frame(),
-                    stroke.class(),
-                    stroke.radius(),
-                    *point,
-                );
+                paint(&mut cells, level, limits, stroke, *point);
             }
         }
         let mut per_class = vec![Vec::new(); classes];
-        for ((frame, cell), label) in cells {
-            if let Some(held) = per_class.get_mut(label as usize) {
-                held.push((frame, cell, label as usize));
+        for ((frame, cell), annotation) in cells {
+            if let Some(held) = per_class.get_mut(annotation.label as usize) {
+                held.push(Sample {
+                    frame,
+                    cell,
+                    label: annotation.label as usize,
+                    correction: annotation.correction,
+                });
             }
         }
         let limit = (SAMPLE_LIMIT / classes).max(MINIMUM_SAMPLES);
@@ -71,18 +76,16 @@ impl Channels {
             });
         }
         let mut tiles: BTreeMap<(u32, [u32; 3]), Vec<Sample>> = BTreeMap::new();
-        for (label, held) in per_class.into_iter().enumerate() {
-            for (frame, cell, _) in held {
-                let tile = cell.map(|value| value / TILE);
-                tiles
-                    .entry((frame, tile))
-                    .or_default()
-                    .push(Sample { frame, cell, label });
+        for held in per_class {
+            for sample in held {
+                let tile = sample.cell.map(|value| value / TILE);
+                tiles.entry((sample.frame, tile)).or_default().push(sample);
             }
         }
         let mut warps = HashMap::new();
         let mut samples = Vec::new();
         let mut labels = Vec::new();
+        let mut weights = Vec::new();
         let mut finite = vec![0usize; classes];
         for (_, mut tile) in tiles {
             if cancel.cancelled() {
@@ -131,6 +134,11 @@ impl Channels {
                     finite[sample.label] += 1;
                     samples.push(row);
                     labels.push(sample.label);
+                    weights.push(if sample.correction {
+                        CORRECTION_WEIGHT
+                    } else {
+                        1.0
+                    });
                 }
             }
         }
@@ -141,11 +149,43 @@ impl Channels {
                 rows: samples.len(),
             });
         }
-        PixelModel::fit(classifier.feature_count(), classes, &samples, &labels)
+        PixelModel::fit_incremental(
+            classifier.feature_count(),
+            classes,
+            &samples,
+            &labels,
+            &weights,
+            classifier.model(),
+        )
     }
 }
 
-fn decimate<T: Copy>(values: Vec<T>, limit: usize) -> Vec<T> {
+fn decimate(values: Vec<Sample>, limit: usize) -> Vec<Sample> {
+    if values.len() <= limit {
+        return values;
+    }
+    let corrections = values
+        .iter()
+        .copied()
+        .filter(|sample| sample.correction)
+        .collect::<Vec<_>>();
+    let annotations = values
+        .into_iter()
+        .filter(|sample| !sample.correction)
+        .collect::<Vec<_>>();
+    if corrections.is_empty() {
+        return sample_evenly(annotations, limit);
+    }
+    if corrections.len() >= limit {
+        return sample_evenly(corrections, limit);
+    }
+    let room = limit - corrections.len();
+    let mut kept = corrections;
+    kept.extend(sample_evenly(annotations, room));
+    kept
+}
+
+fn sample_evenly<T: Copy>(values: Vec<T>, limit: usize) -> Vec<T> {
     if values.len() <= limit {
         return values;
     }
@@ -168,14 +208,16 @@ fn ranges(tile: &[Sample]) -> (u32, [u32; 3], [std::ops::Range<u32>; 3]) {
 }
 
 fn paint(
-    cells: &mut BTreeMap<(u32, [u32; 3]), u32>,
+    cells: &mut BTreeMap<(u32, [u32; 3]), Cell>,
     level: Level,
     limits: [u32; 3],
-    frame: u32,
-    class: PixelStrokeClass,
-    radius: f32,
+    stroke: &grana_scene::PixelStroke,
     center: [f32; 3],
 ) {
+    let frame = stroke.frame();
+    let class = stroke.class();
+    let correction = stroke.is_correction();
+    let radius = stroke.radius();
     let continuous = level.voxel_of(center);
     if continuous.iter().any(|value| !value.is_finite()) {
         return;
@@ -204,7 +246,13 @@ fn paint(
                 }
                 match class {
                     PixelStrokeClass::Class(code) => {
-                        cells.insert((frame, cell), code);
+                        cells.insert(
+                            (frame, cell),
+                            Cell {
+                                label: code,
+                                correction,
+                            },
+                        );
                     }
                     PixelStrokeClass::Erase => {
                         cells.remove(&(frame, cell));

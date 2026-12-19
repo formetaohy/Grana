@@ -585,6 +585,29 @@ pub const PIXEL_STROKE_LIMIT: usize = 4096;
 pub const PIXEL_CLASS_LIMIT: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelOutput {
+    Target,
+    Uncertainty,
+}
+
+impl PixelOutput {
+    pub fn code(self) -> u8 {
+        match self {
+            Self::Target => 0,
+            Self::Uncertainty => 1,
+        }
+    }
+
+    pub fn from_code(code: u8) -> Option<Self> {
+        match code {
+            0 => Some(Self::Target),
+            1 => Some(Self::Uncertainty),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelStrokeClass {
     Class(u32),
     Erase,
@@ -623,6 +646,7 @@ impl PixelStrokeClass {
 pub struct PixelStroke {
     frame: u32,
     class: PixelStrokeClass,
+    correction: bool,
     radius: f32,
     points: Vec<[f32; 3]>,
 }
@@ -631,6 +655,25 @@ impl PixelStroke {
     pub fn new(
         frame: u32,
         class: PixelStrokeClass,
+        radius: f32,
+        points: Vec<[f32; 3]>,
+    ) -> Result<Self, grana_i18n::Fault> {
+        Self::build(frame, class, false, radius, points)
+    }
+
+    pub fn corrected(
+        frame: u32,
+        class: PixelStrokeClass,
+        radius: f32,
+        points: Vec<[f32; 3]>,
+    ) -> Result<Self, grana_i18n::Fault> {
+        Self::build(frame, class, true, radius, points)
+    }
+
+    fn build(
+        frame: u32,
+        class: PixelStrokeClass,
+        correction: bool,
         radius: f32,
         points: Vec<[f32; 3]>,
     ) -> Result<Self, grana_i18n::Fault> {
@@ -657,6 +700,7 @@ impl PixelStroke {
         Ok(Self {
             frame,
             class,
+            correction,
             radius,
             points,
         })
@@ -668,6 +712,17 @@ impl PixelStroke {
 
     pub fn class(&self) -> PixelStrokeClass {
         self.class
+    }
+
+    pub fn is_correction(&self) -> bool {
+        self.correction
+    }
+
+    pub fn with_correction(&self, correction: bool) -> Self {
+        Self {
+            correction,
+            ..self.clone()
+        }
     }
 
     pub fn radius(&self) -> f32 {
@@ -683,6 +738,7 @@ impl PixelStroke {
         Self {
             frame: self.frame,
             class: self.class,
+            correction: self.correction,
             radius,
             points: self
                 .points
@@ -769,19 +825,43 @@ impl PixelModel {
         samples: &[Vec<f64>],
         labels: &[usize],
     ) -> Result<Self, grana_i18n::Fault> {
+        let weights = vec![1.0; labels.len()];
+        Self::fit_incremental(features, classes, samples, labels, &weights, None)
+    }
+
+    pub fn fit_incremental(
+        features: usize,
+        classes: usize,
+        samples: &[Vec<f64>],
+        labels: &[usize],
+        weights: &[f64],
+        prior: Option<&Self>,
+    ) -> Result<Self, grana_i18n::Fault> {
         let mut counts = vec![0usize; classes];
         for label in labels {
             if *label < classes {
                 counts[*label] += 1;
             }
         }
-        let model = grana_measure::train_softmax(samples, labels, classes).ok_or(
-            grana_i18n::Fault::PixelSamples {
-                minimum: 2,
-                classes,
-                rows: labels.len(),
-            },
-        )?;
+        let prior = prior.map(|model| grana_measure::SoftmaxRegression {
+            mean: model.mean.clone(),
+            scale: model.scale.clone(),
+            weights: model.weights.clone(),
+            bias: model.bias.clone(),
+            accuracy: model.accuracy,
+        });
+        let model = grana_measure::train_softmax_weighted(
+            samples,
+            labels,
+            classes,
+            weights,
+            prior.as_ref(),
+        )
+        .ok_or(grana_i18n::Fault::PixelSamples {
+            minimum: if prior.is_some() { 1 } else { 2 },
+            classes,
+            rows: labels.len(),
+        })?;
         Self::restore(
             features,
             classes,
@@ -862,6 +942,7 @@ pub struct PixelClassifierSpec {
     sigma: Option<f32>,
     classes: Vec<String>,
     target: usize,
+    output: PixelOutput,
     strokes: Vec<PixelStroke>,
     model: Option<PixelModel>,
 }
@@ -914,6 +995,7 @@ impl PixelClassifierSpec {
             sigma,
             classes,
             target,
+            output: PixelOutput::Target,
             strokes,
             model,
         };
@@ -945,6 +1027,10 @@ impl PixelClassifierSpec {
         self.target
     }
 
+    pub fn output(&self) -> PixelOutput {
+        self.output
+    }
+
     pub fn strokes(&self) -> &[PixelStroke] {
         &self.strokes
     }
@@ -968,37 +1054,56 @@ impl PixelClassifierSpec {
         })
     }
 
+    pub fn with_output(&self, output: PixelOutput) -> Result<Self, grana_i18n::Fault> {
+        let mut next = Self::new(
+            self.channels.clone(),
+            self.sigma,
+            self.classes.clone(),
+            self.target,
+            self.strokes.clone(),
+            self.model.clone(),
+        )?;
+        next.output = output;
+        Ok(next)
+    }
+
     pub fn with_strokes(&self, strokes: Vec<PixelStroke>) -> Result<Self, grana_i18n::Fault> {
-        Self::new(
+        let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
             self.classes.clone(),
             self.target,
             strokes,
             self.model.clone(),
-        )
+        )?;
+        next.output = self.output;
+        Ok(next)
     }
 
     pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_i18n::Fault> {
-        Self::new(
+        let mut next = Self::new(
             channels,
             self.sigma,
             self.classes.clone(),
             self.target,
-            self.strokes.clone(),
+            self.annotations(),
             None,
-        )
+        )?;
+        next.output = self.output;
+        Ok(next)
     }
 
     pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_i18n::Fault> {
-        Self::new(
+        let mut next = Self::new(
             self.channels.clone(),
             sigma,
             self.classes.clone(),
             self.target,
-            self.strokes.clone(),
+            self.annotations(),
             None,
-        )
+        )?;
+        next.output = self.output;
+        Ok(next)
     }
 
     pub fn with_classes(
@@ -1006,36 +1111,49 @@ impl PixelClassifierSpec {
         classes: Vec<String>,
         target: usize,
     ) -> Result<Self, grana_i18n::Fault> {
-        Self::new(
+        let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
             classes,
             target,
-            self.strokes.clone(),
+            self.annotations(),
             None,
-        )
+        )?;
+        next.output = self.output;
+        Ok(next)
+    }
+
+    fn annotations(&self) -> Vec<PixelStroke> {
+        self.strokes
+            .iter()
+            .map(|stroke| stroke.with_correction(false))
+            .collect()
     }
 
     pub fn with_target(&self, target: usize) -> Result<Self, grana_i18n::Fault> {
-        Self::new(
+        let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
             self.classes.clone(),
             target,
             self.strokes.clone(),
             self.model.clone(),
-        )
+        )?;
+        next.output = self.output;
+        Ok(next)
     }
 
     pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_i18n::Fault> {
-        Self::new(
+        let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
             self.classes.clone(),
             self.target,
             self.strokes.clone(),
             model,
-        )
+        )?;
+        next.output = self.output;
+        Ok(next)
     }
 
     fn scaled(&self, stretch: Stretch) -> Self {
@@ -1046,7 +1164,7 @@ impl PixelClassifierSpec {
             .iter()
             .map(|stroke| stroke.scaled(stretch))
             .collect();
-        Self::new(
+        let mut next = Self::new(
             self.channels.clone(),
             sigma,
             self.classes.clone(),
@@ -1054,7 +1172,9 @@ impl PixelClassifierSpec {
             strokes,
             self.model.clone(),
         )
-        .expect("a scaled pixel classifier keeps its features")
+        .expect("a scaled pixel classifier keeps its features");
+        next.output = self.output;
+        next
     }
 }
 
@@ -1654,17 +1774,17 @@ impl DerivedSpec {
                     .iter()
                     .map(|channel| rebased(*channel, removed))
                     .collect::<Option<Vec<usize>>>()?;
-                Operation::PixelClassifier(
-                    PixelClassifierSpec::new(
-                        channels,
-                        spec.sigma(),
-                        spec.classes().to_vec(),
-                        spec.target(),
-                        spec.strokes().to_vec(),
-                        spec.model().cloned(),
-                    )
-                    .expect("a rebased pixel classifier keeps its features"),
+                let mut next = PixelClassifierSpec::new(
+                    channels,
+                    spec.sigma(),
+                    spec.classes().to_vec(),
+                    spec.target(),
+                    spec.strokes().to_vec(),
+                    spec.model().cloned(),
                 )
+                .expect("a rebased pixel classifier keeps its features");
+                next.output = spec.output();
+                Operation::PixelClassifier(next)
             }
             Operation::Mask { .. }
             | Operation::Restore(_)

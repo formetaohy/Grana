@@ -1966,12 +1966,42 @@ impl PluginSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PixelOutputSpec {
+    #[default]
+    Target,
+    Uncertainty,
+}
+
+impl PixelOutputSpec {
+    fn is_target(&self) -> bool {
+        *self == Self::Target
+    }
+
+    pub(crate) fn of(output: grana_scene::PixelOutput) -> Self {
+        match output {
+            grana_scene::PixelOutput::Target => Self::Target,
+            grana_scene::PixelOutput::Uncertainty => Self::Uncertainty,
+        }
+    }
+
+    pub(crate) fn output(self) -> grana_scene::PixelOutput {
+        match self {
+            Self::Target => grana_scene::PixelOutput::Target,
+            Self::Uncertainty => grana_scene::PixelOutput::Uncertainty,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PixelStrokeSpec {
     pub(crate) frame: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) class: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) correction: bool,
     pub(crate) radius: f32,
     pub(crate) points: Vec<[f32; 3]>,
 }
@@ -1996,6 +2026,8 @@ pub struct PixelClassifierSpec {
     pub(crate) classes: Vec<String>,
     #[serde(default, skip_serializing_if = "is_usize_zero")]
     pub(crate) target: usize,
+    #[serde(default, skip_serializing_if = "PixelOutputSpec::is_target")]
+    pub(crate) output: PixelOutputSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sigma: Option<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3070,6 +3102,15 @@ pub struct ClassifierSpec {
     pub(crate) counts: Vec<u32>,
     #[serde(default, skip_serializing_if = "is_f32_zero")]
     pub(crate) accuracy: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) corrections: Vec<ClassifierCorrectionSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClassifierCorrectionSpec {
+    pub(crate) object: u32,
+    pub(crate) class: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4212,10 +4253,31 @@ impl ClassifierSpec {
             bias: state.bias,
             counts: state.counts.into_iter().map(|count| count as u32).collect(),
             accuracy: state.accuracy,
+            corrections: state
+                .corrections
+                .into_iter()
+                .map(|(object, class)| ClassifierCorrectionSpec {
+                    object: object.raw(),
+                    class,
+                })
+                .collect(),
         }
     }
 
     pub fn classifier(&self) -> Result<grana_measure::Classifier, ProtocolError> {
+        let corrections = self
+            .corrections
+            .iter()
+            .map(|correction| {
+                grana_object::ObjectId::from_raw(correction.object)
+                    .map(|object| (object, correction.class))
+                    .ok_or_else(|| {
+                        ProtocolError::Invalid(
+                            "a classifier correction names no object".to_string(),
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, ProtocolError>>()?;
         grana_measure::Classifier::restore(grana_measure::ClassifierState {
             features: self.features.clone(),
             classes: self.classes.clone(),
@@ -4225,6 +4287,7 @@ impl ClassifierSpec {
             bias: self.bias.clone(),
             counts: self.counts.iter().map(|count| *count as usize).collect(),
             accuracy: self.accuracy,
+            corrections,
         })
         .map_err(|fault| ProtocolError::Invalid(fault.to_string()))
     }
@@ -4275,6 +4338,20 @@ impl ClassifierSpec {
         }
         if !self.accuracy.is_finite() {
             return invalid("records a non-finite accuracy".to_string());
+        }
+        if self.corrections.iter().any(|correction| {
+            correction.class as usize >= self.classes.len() || correction.object == 0
+        }) || self
+            .corrections
+            .iter()
+            .enumerate()
+            .any(|(index, correction)| {
+                self.corrections[..index]
+                    .iter()
+                    .any(|other| other.object == correction.object)
+            })
+        {
+            return invalid("carries a malformed correction".to_string());
         }
         if self.features.iter().any(|feature| {
             feature.trim().is_empty()

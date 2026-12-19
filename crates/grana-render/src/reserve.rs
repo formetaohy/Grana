@@ -1,7 +1,6 @@
-use grana_volume::{BrickGrid, LABEL_SLOT_WORDS, PACK_LIMIT, PADDED_SIDE, Pyramid};
+use grana_volume::{BrickGrid, PADDED_SIDE, Pyramid};
 
 use crate::brick::{self, BrickArena};
-use crate::label_store;
 use crate::occupancy;
 use crate::shadow;
 use crate::slots::Slots;
@@ -145,7 +144,7 @@ fn per_slot(pyramid: &Pyramid) -> u64 {
 }
 
 fn floor(pyramid: &Pyramid, labels: usize) -> u64 {
-    shadow::bytes() + table::bytes(labels, palette_entries(pyramid)) + label_store::DUMMY_BYTES
+    shadow::bytes() + table::bytes(labels, palette_entries(pyramid))
 }
 
 fn palette_entries(pyramid: &Pyramid) -> usize {
@@ -154,22 +153,12 @@ fn palette_entries(pyramid: &Pyramid) -> usize {
 
 pub(crate) fn slot_bytes(pyramid: &Pyramid) -> u64 {
     let texels = u64::from(PADDED_SIDE).pow(3);
-    let packing = pyramid.pack_layout();
-    let scalar = packing
+    pyramid
+        .pack_layout()
         .packs()
         .iter()
-        .filter(|spec| !spec.is_label())
-        .map(|spec| spec.texel_bytes() as u64)
-        .sum::<u64>()
-        * texels;
-    let label = match packing.has_labels() {
-        true => {
-            u64::from(LABEL_SLOT_WORDS) * size_of::<u32>() as u64
-                + PACK_LIMIT as u64 * size_of::<u32>() as u64
-        }
-        false => 0,
-    };
-    scalar + label
+        .map(|spec| texels * spec.texel_bytes() as u64)
+        .sum()
 }
 
 pub(crate) fn least(pyramid: &Pyramid, slot_bytes: u64, labels: usize) -> u64 {
@@ -191,32 +180,17 @@ pub(crate) fn brick_count(pyramid: &Pyramid) -> usize {
 }
 
 fn slot_limit(pyramid: &Pyramid, max_allocation: u64) -> usize {
-    let texels = (grana_volume::PADDED_SIDE as u64).pow(3);
-    let packing = pyramid.pack_layout();
-    let texel = packing
+    let texels = u64::from(PADDED_SIDE).pow(3);
+    let texel = pyramid
+        .pack_layout()
         .packs()
         .iter()
-        .filter(|spec| !spec.is_label())
         .map(|spec| spec.texel_bytes() as u64)
         .max()
         .unwrap_or(0);
     let usable = max_allocation.saturating_sub(max_allocation / 16);
-    let scalar = match texel > 0 {
-        true => usize::try_from(
-            (usable / (texels.saturating_mul(texel)).max(1)).max(MINIMUM_SLOTS as u64),
-        )
-        .unwrap_or(usize::MAX),
-        false => usize::MAX,
-    };
-    let label = match packing.has_labels() {
-        true => usize::try_from(
-            (usable / (u64::from(LABEL_SLOT_WORDS) * size_of::<u32>() as u64).max(1))
-                .max(MINIMUM_SLOTS as u64),
-        )
-        .unwrap_or(usize::MAX),
-        false => usize::MAX,
-    };
-    scalar.min(label)
+    usize::try_from((usable / texels.saturating_mul(texel).max(1)).max(MINIMUM_SLOTS as u64))
+        .unwrap_or(usize::MAX)
 }
 
 fn cover(wanted: usize, max_dimension: u32, limit: usize) -> Result<Slots, String> {

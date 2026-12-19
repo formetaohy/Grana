@@ -2991,6 +2991,92 @@ impl Scene {
         Ok(())
     }
 
+    pub fn correct_classifier(
+        &mut self,
+        id: ObjectSetId,
+        objects: &[ObjectId],
+        class: Option<u32>,
+    ) -> Result<bool, grana_i18n::Fault> {
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let classifier = set
+            .classifier()
+            .ok_or_else(|| grana_i18n::Fault::ClassifierMissing {
+                name: set.name().to_string(),
+            })?;
+        if objects.is_empty() {
+            return Ok(false);
+        }
+        for object in objects {
+            let held = (0..set.frame_count()).any(|time| {
+                set.frame_handle(time)
+                    .is_some_and(|frame| frame.index_of(*object).is_some())
+            });
+            if !held {
+                return Err(grana_i18n::Fault::ClassifierCorrectionObject {
+                    object: object.raw(),
+                });
+            }
+        }
+        let next = classifier.corrected(objects, class)?;
+        Ok(self.objects.set_classifier(id, Some(next)))
+    }
+
+    pub fn refine_classifier(&mut self, id: ObjectSetId) -> Result<(), grana_i18n::Fault> {
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let classifier =
+            set.classifier()
+                .cloned()
+                .ok_or_else(|| grana_i18n::Fault::ClassifierMissing {
+                    name: set.name().to_string(),
+                })?;
+        let table = self.table(id, Group::Object, Aggregate::MEAN)?;
+        let next = classifier.increment(&table)?;
+        self.objects.set_classifier(id, Some(next));
+        Ok(())
+    }
+
+    pub fn uncertain_objects(
+        &self,
+        id: ObjectSetId,
+        time: u32,
+        limit: usize,
+    ) -> Result<Vec<ObjectId>, grana_i18n::Fault> {
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let classifier = set
+            .classifier()
+            .ok_or_else(|| grana_i18n::Fault::ClassifierMissing {
+                name: set.name().to_string(),
+            })?;
+        let table = self.table(id, Group::Object, Aggregate::MEAN)?;
+        let scores = classifier.scores(&table);
+        let mut ranked = Vec::new();
+        for (row, score) in scores.into_iter().enumerate() {
+            let observation = table.observation(row);
+            if observation.time() != Some(time) {
+                continue;
+            }
+            let Some(object) = observation.object() else {
+                continue;
+            };
+            if classifier.correction(object).is_some() {
+                continue;
+            }
+            if let Some(score) = score.present() {
+                ranked.push((score, object));
+            }
+        }
+        ranked.sort_by(|left, right| {
+            left.0
+                .total_cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
+        });
+        Ok(ranked
+            .into_iter()
+            .take(limit)
+            .map(|(_, object)| object)
+            .collect())
+    }
+
     pub fn clear_classifier(&mut self, id: ObjectSetId) -> bool {
         self.objects.set_classifier(id, None)
     }

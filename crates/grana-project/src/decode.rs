@@ -368,6 +368,7 @@ impl Decode for DerivedSpec {
                     let frame = reader.u32()?;
                     let class =
                         grana_scene::PixelStrokeClass::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
+                    let correction = reader.bool()?;
                     let radius = finite(reader.f32()?)?;
                     let count = reader.count(12)?;
                     let mut points = Vec::with_capacity(reserve(count));
@@ -378,10 +379,12 @@ impl Decode for DerivedSpec {
                             finite(reader.f32()?)?,
                         ]);
                     }
-                    strokes.push(
+                    let stroke = if correction {
+                        grana_scene::PixelStroke::corrected(frame, class, radius, points)
+                    } else {
                         grana_scene::PixelStroke::new(frame, class, radius, points)
-                            .map_err(|_| FAULT_VALUE)?,
-                    );
+                    };
+                    strokes.push(stroke.map_err(|_| FAULT_VALUE)?);
                 }
                 let model = if reader.bool()? {
                     let mean = Vec::<f64>::decode(reader)?;
@@ -413,10 +416,12 @@ impl Decode for DerivedSpec {
                 } else {
                     None
                 };
+                let output = grana_scene::PixelOutput::from_code(reader.u8()?).ok_or(FAULT_TAG)?;
                 Operation::PixelClassifier(
                     grana_scene::PixelClassifierSpec::new(
                         channels, sigma, classes, target, strokes, model,
                     )
+                    .and_then(|spec| spec.with_output(output))
                     .map_err(|_| FAULT_VALUE)?,
                 )
             }
@@ -2704,6 +2709,13 @@ impl Decode for ClassifierState {
             counts.push(reader.u32()? as usize);
         }
         let accuracy = reader.f32()?;
+        let count = reader.count(4)?;
+        let mut corrections = Vec::with_capacity(reserve(count));
+        for _ in 0..count {
+            let object = ObjectId::from_raw(reader.u32()?).ok_or(FAULT_VALUE)?;
+            let class = reader.u32()?;
+            corrections.push((object, class));
+        }
         let state = Self {
             features,
             classes,
@@ -2713,6 +2725,7 @@ impl Decode for ClassifierState {
             bias,
             counts,
             accuracy,
+            corrections,
         };
         grana_measure::Classifier::restore(state.clone()).map_err(|_| FAULT_VALUE)?;
         Ok(state)
@@ -3859,5 +3872,82 @@ mod tests {
         let mut reader = Reader::new(&mut source, bytes.len(), store, &cancel, &mut progress);
         let decoded = DistanceProfileEntry::decode(&mut reader).unwrap();
         assert_eq!(decoded, entry);
+    }
+
+    #[test]
+    fn classifier_corrections_and_pixel_output_round_trip_through_the_project_codec() {
+        use grana_scene::{
+            DerivedSpec, PixelClassifierSpec, PixelModel, PixelModelState, PixelOutput,
+            PixelStroke, PixelStrokeClass,
+        };
+
+        let state = ClassifierState {
+            features: vec!["csv_score".to_string()],
+            classes: vec!["A".to_string(), "B".to_string()],
+            mean: vec![0.0],
+            scale: vec![1.0],
+            weights: vec![vec![1.0], vec![0.0]],
+            bias: vec![0.0, 0.0],
+            counts: vec![2, 2],
+            accuracy: 1.0,
+            corrections: vec![(ObjectId::new(4), 1)],
+        };
+        let mut bytes = Vec::new();
+        state.encode(&mut Encoder::memory(&mut bytes));
+        let cancel = grana_sync::Cancel::new();
+        let mut source: &[u8] = &bytes;
+        let mut progress = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            grana_store::SpillStore::memory(),
+            &cancel,
+            &mut progress,
+        );
+        let decoded = ClassifierState::decode(&mut reader).unwrap();
+        assert_eq!(decoded, state);
+
+        let stroke =
+            PixelStroke::new(0, PixelStrokeClass::FOREGROUND, 0.5, vec![[0.0, 0.0, 0.0]]).unwrap();
+        let correction =
+            PixelStroke::corrected(0, PixelStrokeClass::BACKGROUND, 0.5, vec![[1.0, 1.0, 0.0]])
+                .unwrap();
+        let model = PixelModel::restore(
+            1,
+            2,
+            PixelModelState {
+                mean: vec![0.5],
+                scale: vec![1.0],
+                weights: vec![vec![1.0], vec![0.0]],
+                bias: vec![0.0, 0.0],
+                counts: vec![2, 2],
+                accuracy: 1.0,
+            },
+        )
+        .unwrap();
+        let spec = PixelClassifierSpec::new(
+            vec![0],
+            None,
+            vec!["Foreground".to_string(), "Background".to_string()],
+            0,
+            vec![stroke, correction],
+            Some(model),
+        )
+        .unwrap()
+        .with_output(PixelOutput::Uncertainty)
+        .unwrap();
+        let derived = DerivedSpec::pixel_classified(spec, "classifier", [1.0, 0.0, 0.0]);
+        let mut bytes = Vec::new();
+        derived.encode(&mut Encoder::memory(&mut bytes));
+        let mut source: &[u8] = &bytes;
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            grana_store::SpillStore::memory(),
+            &cancel,
+            &mut progress,
+        );
+        let decoded = DerivedSpec::decode(&mut reader).unwrap();
+        assert_eq!(decoded, derived);
     }
 }

@@ -41,13 +41,49 @@ pub fn train_softmax(
     labels: &[usize],
     classes: usize,
 ) -> Option<SoftmaxRegression> {
-    if classes < 2 || samples.is_empty() || samples.len() != labels.len() {
+    let weights = vec![1.0; samples.len()];
+    train_softmax_weighted(samples, labels, classes, &weights, None)
+}
+
+pub fn train_softmax_weighted(
+    samples: &[Vec<f64>],
+    labels: &[usize],
+    classes: usize,
+    sample_weights: &[f64],
+    prior: Option<&SoftmaxRegression>,
+) -> Option<SoftmaxRegression> {
+    if classes < 2
+        || samples.is_empty()
+        || samples.len() != labels.len()
+        || samples.len() != sample_weights.len()
+    {
         return None;
     }
     let width = samples[0].len();
     if width == 0
         || samples.iter().any(|sample| sample.len() != width)
         || labels.iter().any(|label| *label >= classes)
+        || sample_weights
+            .iter()
+            .any(|weight| !(weight.is_finite() && *weight >= 0.0))
+        || sample_weights.iter().sum::<f64>() <= 0.0
+    {
+        return None;
+    }
+    if let Some(prior) = prior
+        && (prior.mean.len() != width
+            || prior.scale.len() != width
+            || prior.weights.len() != classes
+            || prior.weights.iter().any(|row| row.len() != width)
+            || prior.bias.len() != classes
+            || !prior
+                .mean
+                .iter()
+                .chain(&prior.scale)
+                .chain(prior.weights.iter().flatten())
+                .chain(&prior.bias)
+                .all(|value| value.is_finite())
+            || prior.scale.iter().any(|value| *value <= 0.0))
     {
         return None;
     }
@@ -58,7 +94,7 @@ pub fn train_softmax(
     if counts.contains(&0) {
         return None;
     }
-    let fit = fit_softmax(samples, labels, classes)?;
+    let fit = fit_softmax_weighted(samples, labels, classes, sample_weights, prior)?;
     let accuracy = cross_validated_softmax(samples, labels, classes, &counts);
     Some(SoftmaxRegression {
         mean: fit.mean,
@@ -186,10 +222,20 @@ fn fit(samples: &[Vec<f64>], labels: &[bool]) -> Option<Fit> {
     })
 }
 
-fn fit_softmax(samples: &[Vec<f64>], labels: &[usize], classes: usize) -> Option<SoftmaxFit> {
-    let (mean, scale) = standardize(samples);
+fn fit_softmax_weighted(
+    samples: &[Vec<f64>],
+    labels: &[usize],
+    classes: usize,
+    sample_weights: &[f64],
+    prior: Option<&SoftmaxRegression>,
+) -> Option<SoftmaxFit> {
+    let (mean, scale) = match prior {
+        Some(prior) => (prior.mean.clone(), prior.scale.clone()),
+        None => standardize(samples),
+    };
     let design = design(samples, &mean, &scale);
-    let (weights, bias) = fit_multinomial(&design, labels, classes)?;
+    let initial = prior.map(|prior| prior_coefficients(prior, classes, design[0].len()));
+    let (weights, bias) = fit_multinomial(&design, labels, classes, sample_weights, initial)?;
     Some(SoftmaxFit {
         mean,
         scale,
@@ -198,13 +244,29 @@ fn fit_softmax(samples: &[Vec<f64>], labels: &[usize], classes: usize) -> Option
     })
 }
 
+fn prior_coefficients(prior: &SoftmaxRegression, classes: usize, width: usize) -> Vec<f64> {
+    let free = classes - 1;
+    let mut coefficients = vec![0.0f64; free * width];
+    for class in 0..free {
+        let base = class * width;
+        coefficients[base] = prior.bias[class] - prior.bias[classes - 1];
+        for slot in 0..width - 1 {
+            coefficients[base + 1 + slot] =
+                prior.weights[class][slot] - prior.weights[classes - 1][slot];
+        }
+    }
+    coefficients
+}
+
 fn fit_multinomial(
     design: &[Vec<f64>],
     labels: &[usize],
     classes: usize,
+    sample_weights: &[f64],
+    initial: Option<Vec<f64>>,
 ) -> Option<(Vec<Vec<f64>>, Vec<f64>)> {
     let count = design.len();
-    if count == 0 || labels.len() != count || classes < 2 {
+    if count == 0 || labels.len() != count || sample_weights.len() != count || classes < 2 {
         return None;
     }
     let width = design[0].len();
@@ -226,16 +288,36 @@ fn fit_multinomial(
         .iter()
         .map(|held| total / (classes as f64 * *held as f64))
         .collect::<Vec<_>>();
+    let weight_total = design
+        .iter()
+        .zip(labels)
+        .zip(sample_weights)
+        .map(|((_, label), sample)| class_weights[*label] * sample)
+        .sum::<f64>();
+    if weight_total <= 0.0 {
+        return None;
+    }
     let free = classes - 1;
     let size = free * width;
-    let mut coefficients = vec![0.0f64; size];
+    let mut coefficients = initial.unwrap_or_else(|| vec![0.0f64; size]);
+    if coefficients.len() != size {
+        return None;
+    }
     let mut probabilities = vec![0.0f64; classes];
     let mut logits = vec![0.0f64; classes];
-    let mut loss = multinomial_loss(design, labels, classes, &coefficients, &class_weights);
+    let mut loss = multinomial_loss(
+        design,
+        labels,
+        classes,
+        &coefficients,
+        &class_weights,
+        sample_weights,
+        weight_total,
+    );
     for _ in 0..MULTINOMIAL_ITERATIONS {
         let mut gradient = vec![0.0f64; size];
         let mut hessian = vec![vec![0.0f64; size]; size];
-        for (row, label) in design.iter().zip(labels) {
+        for ((row, label), sample_weight) in design.iter().zip(labels).zip(sample_weights) {
             logits.fill(0.0);
             for (class, logit) in logits.iter_mut().enumerate().take(free) {
                 let base = class * width;
@@ -247,7 +329,7 @@ fn fit_multinomial(
             }
             probabilities.copy_from_slice(&logits);
             softmax_into(&mut probabilities);
-            let weight = class_weights[*label] / total;
+            let weight = class_weights[*label] * sample_weight / weight_total;
             for (class, probability) in probabilities.iter().enumerate().take(free) {
                 let residual = weight * (probability - f64::from(class == *label));
                 let base = class * width;
@@ -305,7 +387,15 @@ fn fit_multinomial(
                 .zip(&step)
                 .map(|(coefficient, delta)| coefficient - scale * delta)
                 .collect::<Vec<_>>();
-            let next_loss = multinomial_loss(design, labels, classes, &next, &class_weights);
+            let next_loss = multinomial_loss(
+                design,
+                labels,
+                classes,
+                &next,
+                &class_weights,
+                sample_weights,
+                weight_total,
+            );
             if next_loss <= loss {
                 coefficients = next;
                 loss = next_loss;
@@ -337,14 +427,15 @@ fn multinomial_loss(
     classes: usize,
     coefficients: &[f64],
     class_weights: &[f64],
+    sample_weights: &[f64],
+    weight_total: f64,
 ) -> f64 {
     let width = design[0].len();
     let free = classes - 1;
     let mut logits = vec![0.0f64; classes];
     let mut probabilities = vec![0.0f64; classes];
-    let total = design.len() as f64;
     let mut loss = 0.0;
-    for (row, label) in design.iter().zip(labels) {
+    for ((row, label), sample_weight) in design.iter().zip(labels).zip(sample_weights) {
         logits.fill(0.0);
         for (class, logit) in logits.iter_mut().enumerate().take(free) {
             let base = class * width;
@@ -356,9 +447,9 @@ fn multinomial_loss(
         }
         probabilities.copy_from_slice(&logits);
         softmax_into(&mut probabilities);
-        loss -= class_weights[*label] * probabilities[*label].max(1.0e-300).ln();
+        loss -= class_weights[*label] * sample_weight * probabilities[*label].max(1.0e-300).ln();
     }
-    loss /= total;
+    loss /= weight_total;
     let mut penalty = 0.0;
     for class in 0..free {
         let base = class * width;
@@ -376,8 +467,9 @@ fn cross_validated_softmax(
     counts: &[usize],
 ) -> f32 {
     let folds = FOLDS.min(counts.iter().copied().min().unwrap_or(1)).max(1);
+    let unit = vec![1.0; samples.len()];
     if folds < 2 {
-        let Some(fit) = fit_softmax(samples, labels, classes) else {
+        let Some(fit) = fit_softmax_weighted(samples, labels, classes, &unit, None) else {
             return 0.0;
         };
         let total = samples.len() as f32;
@@ -409,7 +501,14 @@ fn cross_validated_softmax(
                 training_labels.push(labels[row]);
             }
         }
-        let Some(fit) = fit_softmax(&training, &training_labels, classes) else {
+        let training_weights = vec![1.0; training.len()];
+        let Some(fit) = fit_softmax_weighted(
+            &training,
+            &training_labels,
+            classes,
+            &training_weights,
+            None,
+        ) else {
             continue;
         };
         let mut correct = vec![0usize; classes];

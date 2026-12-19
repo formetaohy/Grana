@@ -1052,10 +1052,12 @@ impl Scene {
                         }
                         None => hash = mix(hash, 0),
                     }
+                    hash = mix(hash, u64::from(classifier.output().code()));
                     hash = mix(hash, classifier.strokes().len() as u64);
                     for stroke in classifier.strokes() {
                         hash = mix(hash, u64::from(stroke.frame()));
                         hash = mix(hash, u64::from(stroke.class().code()));
+                        hash = mix(hash, u64::from(u8::from(stroke.is_correction())));
                         hash = mix(hash, u64::from(stroke.radius().to_bits()));
                         hash = mix(hash, stroke.points().len() as u64);
                         for point in stroke.points() {

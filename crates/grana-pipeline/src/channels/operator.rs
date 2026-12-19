@@ -782,7 +782,10 @@ fn pixel_classifier_channel(
                 .iter()
                 .map(|logit| (*logit - maximum).exp())
                 .sum::<f64>();
-            ((row[target] - maximum).exp() / total) as f32
+            match classifier.output() {
+                grana_scene::PixelOutput::Target => ((row[target] - maximum).exp() / total) as f32,
+                grana_scene::PixelOutput::Uncertainty => (1.0 - 1.0 / total) as f32,
+            }
         })
         .collect();
     Ok(VoxelData::F32(values))

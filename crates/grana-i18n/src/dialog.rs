@@ -25,9 +25,11 @@ labels! {
     open_protocol => "Open an analysis protocol" / "打开分析协议";
     save_protocol => "Save the analysis protocol" / "保存分析协议";
     open_pixel_preset => "Open a pixel classifier preset" / "打开像素分类器预设";
+    open_classifier_preset => "Open an object classifier preset" / "打开对象分类器预设";
     install_plugin => "Choose a plugin folder" / "选择插件文件夹";
     open_table => "Open a measurement table" / "打开测量表格";
     save_pixel_preset => "Save the pixel classifier preset" / "保存像素分类器预设";
+    save_classifier_preset => "Save the object classifier preset" / "保存对象分类器预设";
     open_psf => "Open a point spread function" / "打开点扩散函数";
     save_psf => "Save the point spread function" / "保存点扩散函数";
     export_dataset => "Export the dataset as an OME-Zarr or OME-TIFF archive" / "将数据集导出为 OME-Zarr 或 OME-TIFF 归档";
@@ -42,6 +44,7 @@ labels! {
     filter_label_archive => "Grana label archive" / "Grana 标签归档";
     filter_protocol => "grana protocol" / "Grana 协议";
     filter_pixel_preset => "Pixel classifier preset" / "像素分类器预设";
+    filter_classifier_preset => "Object classifier preset" / "对象分类器预设";
     filter_psf => "Point spread function" / "点扩散函数";
     filter_localizations => "Localization table" / "定位表";
     filter_trackmate => "TrackMate XML" / "TrackMate XML";

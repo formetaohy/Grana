@@ -511,7 +511,6 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
     var cursor = begin + clamp(phase, 0.0, 1.0) * walk.stride;
     var edge = begin;
     var iterations = 0u;
-    let indexed = frame.packs.z != 0u;
     loop {
         if (iterations >= frame.march_bound.x || cursor >= finish || !inside_volume(walk_voxel(walk, cursor))) {
             break;
@@ -538,7 +537,7 @@ fn march_volume(pixel: vec2<i32>, resolution: Resolution, phase: f32) -> March {
                 held = cell;
                 occupied = occupied_cell(walk.spot, cell);
             }
-            if (!occupied && !indexed) {
+            if (!occupied) {
                 let span = cell_span(walk.spot, voxel, walk.ray.rate);
                 cursor += min(max(span, walk.stride), walk.exit - cursor);
                 continue;

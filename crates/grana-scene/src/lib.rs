@@ -62,10 +62,11 @@ pub use derived::{
     DistanceSpec, ENHANCE_HALO_LIMIT, EnhanceKind, EnhanceSpec, GAUSSIAN_REACH, LinearSpec,
     MEDIAN_HALO_LIMIT, MORPHOLOGY_HALO_LIMIT, MaskChannel, MedianSpec, MorphologyKind,
     MorphologySpec, Operation, PIXEL_CLASS_LIMIT, PIXEL_STROKE_LIMIT, PixelClassifierSpec,
-    PixelModel, PixelModelState, PixelStroke, PixelStrokeClass, PluginSpec, RatioSpec, RestoreSpec,
-    SmoothSpec, Term, ThresholdSpec, derived_infos, distance_halo, distance_info, distance_limit,
-    enhancement_halo, enhancement_limit, linear_is_identity, mask_info, mask_intensity,
-    median_halo, morphology_halo, morphology_limit, pixel_classifier_info, presence_info,
+    PixelModel, PixelModelState, PixelOutput, PixelStroke, PixelStrokeClass, PluginSpec, RatioSpec,
+    RestoreSpec, SmoothSpec, Term, ThresholdSpec, derived_infos, distance_halo, distance_info,
+    distance_limit, enhancement_halo, enhancement_limit, linear_is_identity, mask_info,
+    mask_intensity, median_halo, morphology_halo, morphology_limit, pixel_classifier_info,
+    presence_info,
 };
 pub use distance::{DistanceProfileEntry, DistanceProfiles};
 pub use drift::Drift;

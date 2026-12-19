@@ -59,12 +59,10 @@ pub(crate) enum Part<'a> {
 
 pub(crate) fn constants_shader() -> String {
     format!(
-        "const LEVEL_LIMIT: u32 = {}u;\nconst PACK: u32 = {}u;\nconst CHANNEL_LIMIT: u32 = {}u;\nconst PACK_LIMIT: u32 = CHANNEL_LIMIT;\nconst LABEL_VOXELS: u32 = {}u;\nconst LABEL_SLOT_WORDS: u32 = {}u;\nconst LABEL_RAW_FLAG: u32 = 0x80000000u;",
+        "const LEVEL_LIMIT: u32 = {}u;\nconst PACK: u32 = {}u;\nconst CHANNEL_LIMIT: u32 = {}u;\nconst PACK_LIMIT: u32 = CHANNEL_LIMIT;",
         crate::window::LEVEL_LIMIT,
         grana_volume::PACK as u32,
         grana_volume::CHANNEL_LIMIT as u32,
-        grana_volume::LABEL_VOXELS as u32,
-        grana_volume::LABEL_SLOT_WORDS,
     )
 }
 

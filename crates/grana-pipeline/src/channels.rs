@@ -220,11 +220,18 @@ fn spec_digest<'a>(specs: impl IntoIterator<Item = &'a DerivedSpec>) -> u64 {
                     name.hash(&mut hasher);
                 }
                 classifier.target().hash(&mut hasher);
+                classifier.output().code().hash(&mut hasher);
                 for stroke in classifier.strokes() {
                     stroke.frame().hash(&mut hasher);
                     stroke.class().code().hash(&mut hasher);
+                    stroke.is_correction().hash(&mut hasher);
                     stroke.radius().to_bits().hash(&mut hasher);
                     stroke.points().len().hash(&mut hasher);
+                    for point in stroke.points() {
+                        for value in point {
+                            value.to_bits().hash(&mut hasher);
+                        }
+                    }
                 }
                 match classifier.model() {
                     Some(model) => {

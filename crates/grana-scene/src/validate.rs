@@ -607,6 +607,19 @@ impl SceneState {
                     .all(|value| value.is_finite())
                 || !classifier.accuracy.is_finite()
                 || classifier.scale.iter().any(|value| *value <= 0.0)
+                || classifier
+                    .corrections
+                    .iter()
+                    .any(|(_, code)| *code as usize >= classifier.classes.len())
+                || classifier
+                    .corrections
+                    .iter()
+                    .enumerate()
+                    .any(|(index, (object, _))| {
+                        classifier.corrections[..index]
+                            .iter()
+                            .any(|(other, _)| other == object)
+                    })
             {
                 return Err(fault("a classifier keeps finite coefficients per feature"));
             }
