@@ -56,6 +56,8 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     for (index, dataset) in plan.datasets.iter().enumerate() {
         preview = preview.step("dataset", format!("{index} {}", dataset.label()));
     }
+    let mut stream = Stream::new(arguments.events, arguments.control);
+    stream.emit("plan", preview.event());
     if arguments.dry_run {
         return Ok(preview.dry_run());
     }
@@ -66,7 +68,6 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let running = Batch::start(plan);
     let control = running.control();
     let mut input = Input::new(arguments.control, control.cancel_token());
-    let mut stream = Stream::new(arguments.events, arguments.control);
     let language = grana_i18n::Language::English;
     let mut names = Vec::new();
     let mut failures = 0usize;

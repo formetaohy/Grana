@@ -116,6 +116,7 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
             "write",
             format!("write ome-zarr to {}", request.output.display()),
         );
+    stream.emit("plan", plan.event());
     if arguments.dry_run {
         return Ok(plan.dry_run());
     }

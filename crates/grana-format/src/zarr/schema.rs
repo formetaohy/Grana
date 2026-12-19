@@ -27,8 +27,8 @@ impl Schema {
         }
     }
 
-    pub(crate) fn placed(rotated: bool) -> Self {
-        if rotated { Self::Named } else { Self::Direct }
+    pub(crate) fn placed(_rotated: bool) -> Self {
+        Self::Named
     }
 
     pub(crate) fn version(self) -> &'static str {

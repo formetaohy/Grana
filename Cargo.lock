@@ -4061,6 +4061,7 @@ dependencies = [
  "thiserror 2.0.21",
  "weezl 0.2.1",
  "zarrs",
+ "zip 9.4.1",
  "zstd 0.13.6",
  "zune-jpeg",
 ]

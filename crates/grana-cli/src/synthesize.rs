@@ -73,6 +73,7 @@ fn execute(
             "write",
             format!("write ome-zarr to {}", arguments.output.display()),
         );
+    stream.emit("plan", plan.event());
     if arguments.dry_run {
         return Ok(plan.dry_run());
     }

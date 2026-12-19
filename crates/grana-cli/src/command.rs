@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     about = "Microscopy visualization and analysis for AI agents",
     arg_required_else_help = true,
-    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, progress, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nPlans:\n  stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -24,12 +24,12 @@ pub(crate) enum Command {
     Inspect(InspectArgs),
     #[command(
         about = "Render a dataset or project to an image, figure, movie or frame sequence",
-        after_help = "Examples:\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana render dataset.ome.zarr movie.mp4 --width 512 --params render.toml\n  grana render dataset.ome.zarr movie.mp4 --resume --events\n  grana render project.grana frames/ --resume --events\n  grana verify out.png"
+        after_help = "Examples:\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana render dataset.ome.zarr out.png --dry-run\n  grana render dataset.ome.zarr movie.mp4 --width 512 --params render.toml\n  grana render dataset.ome.zarr movie.mp4 --resume --events\n  grana render project.grana frames/ --resume --events\n  grana verify out.png"
     )]
     Render(RenderArgs),
     #[command(
         about = "Run a rendering session script and write its report",
-        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --events --control"
+        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --dry-run\n  grana session dataset.ome.zarr script.toml --events --control"
     )]
     Session(SessionArgs),
     #[command(
@@ -211,6 +211,11 @@ pub(crate) struct RenderArgs {
         help = "Resume a frame sequence folder or movie file from its verified frame checkpoints"
     )]
     pub resume: bool,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -225,6 +230,11 @@ pub(crate) struct SessionArgs {
     pub script: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -423,7 +433,7 @@ pub(crate) struct ProtocolSweepArgs {
 pub(crate) struct StitchArgs {
     #[arg(help = "Folder or remote url holding the tile files")]
     pub folder: String,
-    #[arg(help = "Destination ome-zarr folder")]
+    #[arg(help = "Destination ome-zarr folder or .ozx single-file archive")]
     pub output: PathBuf,
     #[arg(help = "Grid size as rowsxcols, for example 2x3")]
     pub grid: String,
@@ -446,7 +456,7 @@ pub(crate) struct StitchArgs {
 pub(crate) struct DeconvolveArgs {
     #[arg(help = "bdv xml dataset descriptor")]
     pub xml: PathBuf,
-    #[arg(help = "Destination ome-zarr folder")]
+    #[arg(help = "Destination ome-zarr folder or .ozx single-file archive")]
     pub output: PathBuf,
     #[arg(long, help = "Point spread function file in toml")]
     pub psf: Option<PathBuf>,
@@ -489,7 +499,7 @@ pub(crate) struct DeconvolveArgs {
 pub(crate) struct SynthesizeArgs {
     #[arg(help = "Synthesis spec in toml")]
     pub spec: PathBuf,
-    #[arg(help = "Destination ome-zarr folder")]
+    #[arg(help = "Destination ome-zarr folder or .ozx single-file archive")]
     pub output: PathBuf,
     #[arg(
         long = "dry-run",

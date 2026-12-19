@@ -132,6 +132,7 @@ pub fn run() -> i32 {
     grana_plugin_host::Registry::install_runtime();
     let notify = !matches!(&arguments.command, Command::Update { .. });
     let outcome = execute(arguments.command);
+    grana_net::persist();
     grana_gpu::persist();
     match outcome {
         Ok(output) => {

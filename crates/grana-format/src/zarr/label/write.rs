@@ -198,6 +198,7 @@ pub fn write_group(path: &Path, group: &str, mut spec: LabelSpec<'_>) -> Result<
             "the labels are published, but the version they replace cannot be dropped: {error}"
         ))
     })?;
+    crate::zarr::consolidate::refresh(path).map_err(&fail)?;
     Ok(Written {
         path: root,
         name: spec.name.to_string(),
@@ -221,7 +222,14 @@ pub fn write_archive(path: &Path, archive: ArchiveSpec<'_>) -> Result<Written, E
         detail,
     };
     identity(&label).map_err(&fail)?;
-    if path.is_file() {
+    let archive = crate::zarr::ozx::is_archive(path);
+    if archive {
+        if path.is_dir() {
+            return Err(fail(
+                "the label archive destination is a folder".to_string(),
+            ));
+        }
+    } else if path.is_file() {
         return Err(fail("the label archive destination is a file".to_string()));
     }
     let frame =
@@ -229,6 +237,43 @@ pub fn write_archive(path: &Path, archive: ArchiveSpec<'_>) -> Result<Written, E
     let layout = layout(&frame, &label).map_err(&fail)?;
     let expected = crate::zarr::space::label_space(&frame.levels, label.frames.len(), label.labels);
     grana_file::require(path, expected).map_err(|error| fail(error.to_string()))?;
+    if archive {
+        let staging = crate::zarr::ozx::staging_path(path).map_err(&fail)?;
+        let outcome = (|| -> Result<Written, Error> {
+            let label_group = format!("/{}", label.name);
+            build(&staging, &label_group, &frame, &layout, &mut label).map_err(&fail)?;
+            if label.cancelled() {
+                return Err(fail(CANCELLED.to_string()));
+            }
+            let root = json!({
+                "zarr_format": 3,
+                "node_type": "group",
+                "attributes": {
+                    "ome": {
+                        "version": frame.version,
+                        "labels": [label.name],
+                    },
+                },
+            });
+            let root_bytes = serde_json::to_vec(&root).map_err(|error| fail(error.to_string()))?;
+            std::fs::write(staging.join("zarr.json"), root_bytes).map_err(|error| {
+                fail(format!(
+                    "failed to write the label archive metadata: {error}"
+                ))
+            })?;
+            crate::zarr::consolidate::refresh(&staging).map_err(&fail)?;
+            let bytes = crate::zarr::ozx::pack(&staging, path).map_err(&fail)?;
+            Ok(Written {
+                path: path.to_path_buf(),
+                name: label.name.to_string(),
+                labels: label.labels,
+                frames: label.frames.len(),
+                bytes,
+            })
+        })();
+        let _ = std::fs::remove_dir_all(&staging);
+        return outcome;
+    }
     let atomic = grana_file::Atomic::directory(path).map_err(|error| fail(error.to_string()))?;
     let staging = atomic.staging();
     let label_group = format!("/{}", label.name);
@@ -252,6 +297,7 @@ pub fn write_archive(path: &Path, archive: ArchiveSpec<'_>) -> Result<Written, E
             "failed to write the label archive metadata: {error}"
         ))
     })?;
+    crate::zarr::consolidate::refresh(staging).map_err(&fail)?;
     let bytes = grana_file::bytes(staging)
         .map_err(|error| fail(format!("failed to measure the written labels: {error}")))?;
     atomic.commit().map_err(|error| {

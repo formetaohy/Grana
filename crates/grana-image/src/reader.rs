@@ -70,6 +70,11 @@ impl Reader {
                 detail: "the folder holds no image grana can read".to_string(),
             });
         }
+        if grana_format::zarr::is_archive(path) {
+            let root = grana_format::zarr::Root::local(path)?;
+            let (image, series) = open_zarr(root, path, series, group)?;
+            return Ok((Self::Zarr(image), series));
+        }
         if is_czi(path)? {
             let image = grana_format::czi::Image::open(path, series)?;
             let scenes = image
@@ -749,6 +754,9 @@ pub fn is_image(path: &Path) -> bool {
     if path.is_dir() {
         return is_zarr(path) || grana_format::dicom::is_directory(path);
     }
+    if grana_format::zarr::is_archive(path) {
+        return true;
+    }
     if let Some(prefix) = prefix(path, 10)
         && recognised(&prefix)
     {
@@ -809,6 +817,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
         }
         return Ok(1);
     }
+    if grana_format::zarr::is_archive(path) {
+        return series_count_at(&grana_format::zarr::Root::local(path)?);
+    }
     if is_czi(path)? {
         return Ok(grana_format::czi::scene_count(path)?);
     }
@@ -861,6 +872,9 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
                 .collect());
         }
         return Ok(Vec::new());
+    }
+    if grana_format::zarr::is_archive(path) {
+        return series_names_at(&grana_format::zarr::Root::local(path)?);
     }
     if is_czi(path)? {
         return Ok(grana_format::czi::scenes(path)?
@@ -943,7 +957,12 @@ fn series_names_at(root: &grana_format::zarr::Root) -> Result<Vec<Option<String>
 }
 
 pub fn series_group(path: &Path, series: usize) -> Result<Option<String>, Error> {
-    if !path.is_dir() || !is_zarr(path) {
+    let zarr = if path.is_dir() {
+        is_zarr(path)
+    } else {
+        grana_format::zarr::is_archive(path)
+    };
+    if !zarr {
         return Ok(None);
     }
     series_group_at(&grana_format::zarr::Root::local(path)?, series)
@@ -967,45 +986,72 @@ pub fn remote_digest(url: &str) -> Result<Option<(grana_volume::Fingerprint, u64
         path: PathBuf::from(url),
         detail: error.to_string(),
     })?;
-    let Some((_, root)) = target.s3_parts() else {
-        return Err(Error::Unsupported {
-            path: PathBuf::from(url),
-            detail: "the remote dataset keeps no listed s3 objects".to_string(),
-        });
-    };
-    let listed = grana_net::Client::shared()
-        .list_objects(url)
-        .map_err(|error| Error::Unsupported {
+    let entries = if let Some((_, root)) = target.s3_parts() {
+        let listed = grana_net::Client::shared()
+            .list_objects(url)
+            .map_err(|error| Error::Unsupported {
+                path: PathBuf::from(url),
+                detail: error.to_string(),
+            })?;
+        let prefix = if root.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", root.trim_end_matches('/'))
+        };
+        listed
+            .into_iter()
+            .filter_map(|object| {
+                object
+                    .key
+                    .strip_prefix(&prefix)
+                    .map(|key| (key.to_string(), object.size, object.etag, None))
+            })
+            .collect::<Vec<_>>()
+    } else {
+        let root = grana_format::zarr::Root::remote(url).map_err(|error| Error::Unsupported {
             path: PathBuf::from(url),
             detail: error.to_string(),
         })?;
-    let prefix = if root.is_empty() {
-        String::new()
-    } else {
-        format!("{}/", root.trim_end_matches('/'))
+        let keys = root.keys().map_err(|error| Error::Unsupported {
+            path: PathBuf::from(url),
+            detail: error.to_string(),
+        })?;
+        use rayon::prelude::*;
+        let client = grana_net::Client::shared();
+        keys.into_par_iter()
+            .map(|key| {
+                let location = target.join(&key);
+                let presence = client
+                    .probe(&location)
+                    .map_err(|error| Error::Unsupported {
+                        path: PathBuf::from(url),
+                        detail: error.to_string(),
+                    })?;
+                Ok(match presence {
+                    grana_net::Presence::Missing => (key, 0, None, None),
+                    grana_net::Presence::Object {
+                        size,
+                        etag,
+                        last_modified,
+                    } => (key, size.unwrap_or(0), etag, last_modified),
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?
     };
-    let mut entries = listed
-        .into_iter()
-        .filter_map(|object| {
-            object
-                .key
-                .strip_prefix(&prefix)
-                .map(|key| (key.to_string(), object.size, object.etag))
-        })
-        .collect::<Vec<_>>();
+    let mut entries = entries;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     let mut hasher = Sha256::new();
     hasher.update((entries.len() as u64).to_le_bytes());
     let mut bytes = 0u64;
-    for (key, size, etag) in &entries {
+    for (key, size, etag, last_modified) in &entries {
         hasher.update((key.len() as u64).to_le_bytes());
         hasher.update(key.as_bytes());
         hasher.update(size.to_le_bytes());
-        match etag {
-            Some(etag) => {
+        match etag.as_deref().or(last_modified.as_deref()) {
+            Some(validator) => {
                 hasher.update([1u8]);
-                hasher.update((etag.len() as u64).to_le_bytes());
-                hasher.update(etag.as_bytes());
+                hasher.update((validator.len() as u64).to_le_bytes());
+                hasher.update(validator.as_bytes());
             }
             None => hasher.update([0u8]),
         }
@@ -1049,7 +1095,12 @@ fn series_group_at(
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
     match source {
         Source::File { path, .. } => {
-            if !path.is_dir() || !is_zarr(path) {
+            let zarr = if path.is_dir() {
+                is_zarr(path)
+            } else {
+                grana_format::zarr::is_archive(path)
+            };
+            if !zarr {
                 return Ok(None);
             }
             plate_of_root(&grana_format::zarr::Root::local(path)?)
@@ -1059,7 +1110,12 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
 }
 
 pub fn plate_at(path: &Path) -> Result<Option<Plate>, Error> {
-    if !path.is_dir() || !is_zarr(path) {
+    let zarr = if path.is_dir() {
+        is_zarr(path)
+    } else {
+        grana_format::zarr::is_archive(path)
+    };
+    if !zarr {
         return Ok(None);
     }
     plate_of_root(&grana_format::zarr::Root::local(path)?)

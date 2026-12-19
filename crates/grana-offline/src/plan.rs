@@ -40,6 +40,10 @@ pub(crate) enum Destination {
         directory: PathBuf,
         stem: String,
     },
+    Frames {
+        directory: PathBuf,
+        stem: String,
+    },
     Picture,
 }
 
@@ -248,6 +252,24 @@ impl Plan {
         )
     }
 
+    pub(crate) fn chunk(&self, destination: Destination, poses: Vec<Pose>, suffix: &str) -> Self {
+        Self {
+            destination,
+            size: self.size,
+            transparent: self.transparent,
+            poses,
+            fps: self.fps,
+            region: self.region,
+            samples: self.samples,
+            overlay: self.overlay,
+            resume: false,
+            fingerprint: Some(match &self.fingerprint {
+                Some(fingerprint) => format!("{fingerprint}|{suffix}"),
+                None => suffix.to_string(),
+            }),
+        }
+    }
+
     pub fn picture(size: OutputSize, pose: Pose, region: Region, samples: NonZeroU32) -> Self {
         let mut plan = Self::common(
             Destination::Picture,
@@ -298,9 +320,18 @@ impl Plan {
         self.resume
     }
 
-    pub(crate) fn fingerprint(&self) -> String {
+    pub fn output_size(&self) -> [u32; 2] {
+        self.size.to_array()
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.poses.len()
+    }
+
+    pub fn fingerprint(&self) -> String {
         let kind = match &self.destination {
             Destination::Sequence { stem, .. } => format!("sequence|{stem}"),
+            Destination::Frames { stem, .. } => format!("frames|{stem}"),
             Destination::Movie { .. } => format!("movie|{}", self.fps),
             Destination::Image { .. } => "image".to_string(),
             Destination::Figure { .. } => "figure".to_string(),
@@ -427,6 +458,7 @@ pub(crate) fn validate(plan: &Plan) -> Result<(), Fault> {
         | Destination::Chart { .. }
         | Destination::Movie { .. }
         | Destination::Sequence { .. }
+        | Destination::Frames { .. }
         | Destination::Picture => false,
     };
     if wide {

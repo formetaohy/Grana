@@ -2,6 +2,7 @@ mod archive;
 mod axes;
 mod chunk;
 mod collection;
+mod consolidate;
 mod draft;
 mod element;
 mod error;
@@ -15,6 +16,7 @@ mod matrix;
 mod metadata;
 mod naming;
 mod outline;
+mod ozx;
 mod parallel;
 mod plan;
 mod root;
@@ -44,6 +46,7 @@ pub use label::{
     write_archive as write_label_archive, write_group_labels,
 };
 pub use outline::Outline;
+pub use ozx::is_archive;
 pub use root::Root;
 pub use space::{image_space, label_space};
 pub use spatial::{Elements, Points, PolygonShape, ShapeRef, Shapes, images as spatial_images};

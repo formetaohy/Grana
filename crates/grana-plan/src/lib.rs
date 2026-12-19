@@ -182,6 +182,17 @@ impl Plan {
         self
     }
 
+    pub fn event(&self) -> String {
+        format!(
+            "{} {} {} {} steps={}",
+            self.operation,
+            self.state.name(),
+            self.fingerprint,
+            self.target,
+            self.steps.len()
+        )
+    }
+
     pub fn dry_run(&self) -> String {
         let mut output = format!(
             "plan {}\nfingerprint {}\nstate {}\ntarget {}\n",

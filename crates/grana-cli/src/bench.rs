@@ -201,10 +201,12 @@ fn render_report(
                 save_view: None,
                 budget: budget_bytes,
                 resume: false,
+                dry_run: false,
             };
             let started = Instant::now();
-            let (_, metrics) = match crate::render::run_measured_with(&request, stream, input) {
-                Ok(outcome) => outcome,
+            let metrics = match crate::render::run_measured_with(&request, stream, input) {
+                Ok(crate::render::RenderRun::Rendered { metrics, .. }) => metrics,
+                Ok(_) => return Err(Error::failed("the benchmark render returned no metrics")),
                 Err(fault) => {
                     let cancelled = fault == grana_i18n::Fault::Cancelled || input.cancelled();
                     let detail = match cancelled {

@@ -50,6 +50,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 weezl = { workspace = true }
 zarrs = { workspace = true }
+zip = { workspace = true }
 zune-jpeg = { workspace = true }
 pure_jpegls = { workspace = true }
 zstd = { workspace = true }

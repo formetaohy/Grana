@@ -1,30 +1,77 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grana_archive::ImageSpec;
 
 use crate::zarr::error::Error;
 use crate::zarr::label::{self, LabelSpec};
+use crate::zarr::ozx;
 use crate::zarr::write;
+
+static STAGING: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Archive {
     root: PathBuf,
-    atomic: grana_file::Atomic,
+    staging: PathBuf,
+    atomic: Option<grana_file::Atomic>,
+    cleanup: Option<PathBuf>,
+    archive: bool,
     group: Option<String>,
     version: Option<String>,
     labels: Vec<String>,
 }
 
+impl Drop for Archive {
+    fn drop(&mut self) {
+        if let Some(path) = self.cleanup.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 impl Archive {
     pub fn create(path: &Path, expected: u64) -> Result<Self, Error> {
+        let archive = ozx::is_archive(path);
+        if archive {
+            if path.is_dir() {
+                return Err(fault(path, "the destination is a folder".to_string()));
+            }
+            grana_file::require(path, expected).map_err(|error| fault(path, error.to_string()))?;
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("dataset");
+            let staging = path.with_file_name(format!(
+                ".{name}.{}-{}.ozx.part",
+                std::process::id(),
+                STAGING.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&staging)
+                .map_err(|error| fault(path, format!("failed to stage the archive: {error}")))?;
+            return Ok(Self {
+                root: path.to_path_buf(),
+                staging: staging.clone(),
+                atomic: None,
+                cleanup: Some(staging),
+                archive: true,
+                group: None,
+                version: None,
+                labels: Vec::new(),
+            });
+        }
         if path.is_file() {
             return Err(fault(path, "the destination is a file".to_string()));
         }
         grana_file::require(path, expected).map_err(|error| fault(path, error.to_string()))?;
         let atomic =
             grana_file::Atomic::directory(path).map_err(|error| fault(path, error.to_string()))?;
+        let staging = atomic.staging().to_path_buf();
         Ok(Self {
             root: path.to_path_buf(),
-            atomic,
+            staging,
+            atomic: Some(atomic),
+            cleanup: None,
+            archive: false,
             group: None,
             version: None,
             labels: Vec::new(),
@@ -33,7 +80,7 @@ impl Archive {
 
     pub fn image(&mut self, spec: &mut ImageSpec<'_>) -> Result<(), Error> {
         spec.check();
-        write::build(self.atomic.staging(), spec).map_err(|detail| fault(&self.root, detail))?;
+        write::build(&self.staging, spec).map_err(|detail| fault(&self.root, detail))?;
         if spec.cancelled() {
             return Err(fault(&self.root, write::CANCELLED.to_string()));
         }
@@ -42,7 +89,7 @@ impl Archive {
 
     pub fn labels(&mut self, group: &str, spec: LabelSpec<'_>) -> Result<(), Error> {
         let name = spec.name.to_string();
-        let version = label::write_inside(self.atomic.staging(), group, spec)
+        let version = label::write_inside(&self.staging, group, spec)
             .map_err(|detail| fault(&self.root, detail))?;
         match &self.version {
             Some(held) => assert_eq!(
@@ -62,27 +109,31 @@ impl Archive {
         Ok(())
     }
 
-    pub fn commit(self) -> Result<u64, Error> {
-        let Self {
-            root,
-            atomic,
-            group,
-            version,
-            labels,
-        } = self;
-        if let (Some(version), Some(group)) = (version, group) {
-            label::write_index(atomic.staging(), &group, &version, &labels)
-                .map_err(|detail| fault(&root, detail))?;
+    pub fn commit(mut self) -> Result<u64, Error> {
+        if let (Some(version), Some(group)) = (&self.version, &self.group) {
+            label::write_index(&self.staging, group, version, &self.labels)
+                .map_err(|detail| fault(&self.root, detail))?;
         }
+        crate::zarr::consolidate::refresh(&self.staging)
+            .map_err(|detail| fault(&self.root, detail))?;
+        if self.archive {
+            let bytes =
+                ozx::pack(&self.staging, &self.root).map_err(|detail| fault(&self.root, detail))?;
+            if let Some(path) = self.cleanup.take() {
+                let _ = std::fs::remove_dir_all(path);
+            }
+            return Ok(bytes);
+        }
+        let atomic = self.atomic.take().expect("the directory archive is open");
         let bytes = grana_file::bytes(atomic.staging()).map_err(|error| {
             fault(
-                &root,
+                &self.root,
                 format!("failed to measure the written dataset: {error}"),
             )
         })?;
         atomic.commit().map_err(|error| {
             fault(
-                &root,
+                &self.root,
                 format!("failed to move the dataset into place: {error}"),
             )
         })?;

@@ -54,6 +54,13 @@ pub(crate) enum Sink {
         transparent: bool,
         timing: Timing,
     },
+    Frames {
+        directory: PathBuf,
+        stem: String,
+        transparent: bool,
+        next: u32,
+        timing: Timing,
+    },
     Picture {
         pixels: Option<(Vec<u8>, [u32; 2])>,
     },
@@ -145,7 +152,9 @@ fn flush_movie(
 impl Sink {
     pub(crate) fn timing(&self) -> Timing {
         match self {
-            Self::Movie { timing, .. } | Self::Sequence { timing, .. } => *timing,
+            Self::Movie { timing, .. }
+            | Self::Sequence { timing, .. }
+            | Self::Frames { timing, .. } => *timing,
             Self::Png { .. } | Self::Tiff { .. } | Self::Figure { .. } | Self::Picture { .. } => {
                 Timing::default()
             }
@@ -281,6 +290,28 @@ impl Sink {
                 }
                 Ok(())
             }
+            Self::Frames {
+                directory,
+                stem,
+                transparent,
+                next,
+                timing,
+            } => {
+                let started = Instant::now();
+                let rgba = crate::quantize::rgba8(picture, *transparent);
+                let png = grana_video::encode_rgba_png(size, &rgba)
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                timing.encode_ms += started.elapsed().as_secs_f64() * 1.0e3;
+                let started = Instant::now();
+                let path = directory.join(format!("{stem}-{:04}-t{time:04}.png", *next));
+                *next += 1;
+                grana_file::write(&path, &png).map_err(|error| Fault::Write {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })?;
+                timing.write_ms += started.elapsed().as_secs_f64() * 1.0e3;
+                Ok(())
+            }
         }
     }
 
@@ -317,6 +348,9 @@ impl Sink {
                     .map_err(|error| Fault::external(error.to_string()))?;
                 Ok((Output::Path(path), elapsed))
             }
+            Self::Frames {
+                directory, timing, ..
+            } => Ok((Output::Path(directory), timing)),
             Self::Picture { pixels } => {
                 let (pixels, size) = pixels.expect("a picture sink stored its frame");
                 Ok((Output::Picture { pixels, size }, Timing::default()))
@@ -349,7 +383,7 @@ impl Sink {
                 let _ = flush_sequence(&mut sequence, &mut pending, size, samples, &mut elapsed);
                 sequence.discard();
             }
-            Self::Picture { .. } => {}
+            Self::Frames { .. } | Self::Picture { .. } => {}
         }
     }
 }

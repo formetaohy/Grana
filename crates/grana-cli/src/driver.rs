@@ -201,14 +201,23 @@ fn plain_stem(stem: &str) -> Result<String, String> {
         .ok_or_else(|| format!("a session step image name `{stem}` is a plain file name"))
 }
 
+pub(crate) enum SessionRun {
+    Complete { path: PathBuf, fingerprint: String },
+    Planned(grana_plan::Plan),
+    UpToDate(grana_plan::Plan),
+}
+
 pub(crate) fn run(
     input: &str,
     series: usize,
-    script: &Path,
+    script_path: &Path,
     stream: &mut Stream,
     control: &mut Input,
-) -> Result<PathBuf, String> {
-    let script = read(script)?;
+    dry_run: bool,
+) -> Result<SessionRun, String> {
+    let script_bytes = std::fs::read(script_path)
+        .map_err(|error| format!("failed to read {}: {error}", script_path.display()))?;
+    let script = read(script_path)?;
     if script.width == 0 || script.height == 0 {
         return Err("a session script sizes its viewport to at least one pixel".to_string());
     }
@@ -218,16 +227,12 @@ pub(crate) fn run(
     if script.steps.is_empty() {
         return Err("a session script holds at least one step".to_string());
     }
+    grana_plan::validate_target("session", &script.output, grana_plan::Shape::Directory)
+        .map_err(|error| error.to_string())?;
     control.poll_cancel(stream);
     if control.cancelled() {
         return Err("cancelled".to_string());
     }
-    std::fs::create_dir_all(&script.output).map_err(|error| {
-        format!(
-            "failed to create the folder {}: {error}",
-            script.output.display()
-        )
-    })?;
     stream.stage(Stage::Open);
     let cancel = control.cancel().clone();
     let mut session = crate::open::session_cancelled(input, series, &cancel).map_err(|fault| {
@@ -235,6 +240,64 @@ pub(crate) fn run(
             true => "cancelled".to_string(),
             false => fault.to_string(),
         }
+    })?;
+    let script_digest = grana_file::sha256_bytes(&script_bytes);
+    let script_digest = script_digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let scene = session.scene().map(|scene| format!("{:?}", scene.state()));
+    let identity = session
+        .image()
+        .and_then(|image| image.identity())
+        .unwrap_or(0);
+    let fingerprint = grana_plan::Fingerprint::new("session")
+        .field("input", input.as_bytes())
+        .field("series", series.to_string())
+        .field("script", script_digest)
+        .field("output", script.output.to_string_lossy().as_bytes())
+        .field("scene", scene.unwrap_or_default())
+        .field("identity", identity.to_string())
+        .finish();
+    let state = grana_plan::State::of("session", &script.output, &fingerprint);
+    let mut preview = grana_plan::Plan::new("session", &script.output, fingerprint.clone(), state)
+        .step("open", format!("{input} series {series}"))
+        .step(
+            "prepare",
+            format!(
+                "{}x{} {} step(s)",
+                script.width,
+                script.height,
+                script.steps.len()
+            ),
+        );
+    for (index, step) in script.steps.iter().enumerate() {
+        let label = step
+            .name
+            .clone()
+            .or_else(|| step.image.clone())
+            .unwrap_or_else(|| format!("step {}", index + 1));
+        preview = preview.step("render", format!("{} {label}", index + 1));
+    }
+    preview = preview.step(
+        "write",
+        format!(
+            "write report to {}",
+            script.output.join("report.toml").display()
+        ),
+    );
+    stream.emit("plan", preview.event());
+    if dry_run {
+        return Ok(SessionRun::Planned(preview));
+    }
+    if state == grana_plan::State::UpToDate {
+        return Ok(SessionRun::UpToDate(preview));
+    }
+    std::fs::create_dir_all(&script.output).map_err(|error| {
+        format!(
+            "failed to create the folder {}: {error}",
+            script.output.display()
+        )
     })?;
     stream.stage(Stage::Prepare);
     let headless = Headless::shared()?;
@@ -353,7 +416,7 @@ pub(crate) fn run(
     }
     let path = script.output.join("report.toml");
     write_report(&path, &rows, None)?;
-    Ok(path)
+    Ok(SessionRun::Complete { path, fingerprint })
 }
 
 fn read(path: &Path) -> Result<Script, String> {

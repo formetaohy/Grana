@@ -639,7 +639,7 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
                 measured,
             }),
         ),
-        "omero": { "channels": omero(spec.channels) },
+        "omero": omero(spec.channels),
     });
     let mut attributes = serde_json::Map::new();
     attributes.insert("ome".to_string(), ome);

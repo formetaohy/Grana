@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use grana_net::{Client, Presence, Span, Target, Transfer};
 use grana_store::Pages;
 use grana_sync::Mutex;
+use zarrs::array::{Array, ArraySubset};
 use zarrs::filesystem::FilesystemStore;
 use zarrs::storage::byte_range::{ByteRange, ByteRangeIterator};
 use zarrs::storage::{
@@ -15,6 +16,7 @@ use zarrs::storage::{
 };
 
 use crate::zarr::Error;
+use crate::zarr::ozx::{self, ZipStore};
 use crate::zarr::witness::{self, Local};
 
 const BLOCK_LIMIT: u64 = 64 << 20;
@@ -29,17 +31,32 @@ pub struct Root {
 #[derive(Clone)]
 enum Store {
     Local(Arc<FilesystemStore>),
+    Zip(Arc<ZipStore>),
     Remote(Arc<RemoteStore>),
 }
 
 #[derive(Clone)]
 enum Origin {
     Local(PathBuf),
+    Archive(PathBuf),
     Remote { target: Target },
 }
 
 impl Root {
     pub fn local(path: &Path) -> Result<Self, Error> {
+        if path.is_file() {
+            if !ozx::is_archive(path) {
+                return Err(Error::Open {
+                    path: path.display().to_string(),
+                    detail: "the destination is a file that is not an .ozx archive".to_string(),
+                });
+            }
+            let store = ZipStore::open(path)?;
+            return Ok(Self {
+                store: Store::Zip(store),
+                origin: Origin::Archive(path.to_path_buf()),
+            });
+        }
         grana_file::recover(path).map_err(|error| Error::Open {
             path: path.display().to_string(),
             detail: format!("failed to recover the dataset: {error}"),
@@ -69,20 +86,20 @@ impl Root {
     pub fn path(&self) -> Option<&Path> {
         match &self.origin {
             Origin::Local(path) => Some(path),
-            Origin::Remote { .. } => None,
+            Origin::Archive(_) | Origin::Remote { .. } => None,
         }
     }
 
     pub fn display(&self) -> String {
         match &self.origin {
-            Origin::Local(path) => path.display().to_string(),
+            Origin::Local(path) | Origin::Archive(path) => path.display().to_string(),
             Origin::Remote { target } => target.display().to_string(),
         }
     }
 
     pub fn transfer(&self) -> Option<Arc<Transfer>> {
         match &self.store {
-            Store::Local(_) => None,
+            Store::Local(_) | Store::Zip(_) => None,
             Store::Remote(store) => Some(Arc::clone(&store.transfer)),
         }
     }
@@ -93,7 +110,7 @@ impl Root {
 
     pub(crate) fn name_at(&self, group: &str) -> String {
         let name = match &self.origin {
-            Origin::Local(path) => path
+            Origin::Local(path) | Origin::Archive(path) => path
                 .join(group.trim_start_matches('/'))
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -101,7 +118,8 @@ impl Root {
             Origin::Remote { .. } => self.tag(group).rsplit('/').next().map(str::to_string),
         };
         let name = name.unwrap_or_else(|| "OME-Zarr".to_string());
-        let name = name.strip_suffix(".zarr").unwrap_or(&name);
+        let name = name.strip_suffix(".ozx").unwrap_or(&name);
+        let name = name.strip_suffix(".zarr").unwrap_or(name);
         let name = name.strip_suffix(".ome").unwrap_or(name);
         if name.is_empty() {
             "OME-Zarr".to_string()
@@ -112,7 +130,7 @@ impl Root {
 
     pub fn tag(&self, group: &str) -> String {
         match &self.origin {
-            Origin::Local(path) => path
+            Origin::Local(path) | Origin::Archive(path) => path
                 .join(group.trim_start_matches('/'))
                 .display()
                 .to_string(),
@@ -133,6 +151,9 @@ impl Root {
                 let root = self.path().expect("a local root names its directory");
                 Witness::Local(Local::new(root))
             }
+            Store::Zip(store) => Witness::Archive {
+                store: Arc::clone(store),
+            },
             Store::Remote(store) => Witness::Remote {
                 store: Arc::clone(store),
                 tag: self.tag(directory),
@@ -189,9 +210,106 @@ impl Root {
         Ok(found.into_iter().collect())
     }
 
+    pub fn keys(&self) -> Result<Vec<String>, Error> {
+        let mut keys = BTreeSet::new();
+        let readable = self.readable();
+        for marker in ["zarr.json", ".zgroup", ".zattrs", ".zmetadata"] {
+            let key = StoreKey::new(marker).map_err(|error| Error::Open {
+                path: self.display(),
+                detail: error.to_string(),
+            })?;
+            if readable
+                .get(&key)
+                .map_err(|error| Error::Read {
+                    array: self.display(),
+                    detail: error.to_string(),
+                })?
+                .is_some()
+            {
+                keys.insert(marker.to_string());
+            }
+        }
+        self.collect_keys("", &mut keys)?;
+        Ok(keys.into_iter().collect())
+    }
+
+    fn collect_keys(&self, group: &str, keys: &mut BTreeSet<String>) -> Result<(), Error> {
+        for child in self.children(group)? {
+            let path = if group.is_empty() {
+                child
+            } else {
+                format!("{}/{}", group.trim_matches('/'), child)
+            };
+            let metadata_key =
+                StoreKey::new(format!("{path}/zarr.json")).map_err(|error| Error::Open {
+                    path: self.tag(&path),
+                    detail: error.to_string(),
+                })?;
+            let metadata = self
+                .readable()
+                .get(&metadata_key)
+                .map_err(|error| Error::Read {
+                    array: self.tag(&path),
+                    detail: error.to_string(),
+                })?;
+            let Some(metadata) = metadata else {
+                continue;
+            };
+            keys.insert(format!("{path}/zarr.json"));
+            let document: serde_json::Value =
+                serde_json::from_slice(&metadata).map_err(|error| Error::Metadata {
+                    path: self.tag(&path),
+                    detail: format!("the zarr metadata is not valid json: {error}"),
+                })?;
+            match document
+                .get("node_type")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("array") => {
+                    let array =
+                        Array::open(self.readable(), &format!("/{path}")).map_err(|error| {
+                            Error::Open {
+                                path: self.tag(&path),
+                                detail: error.to_string(),
+                            }
+                        })?;
+                    let shape = array.shape();
+                    if shape.contains(&0) {
+                        continue;
+                    }
+                    let ranges = shape.iter().map(|length| 0..*length).collect::<Vec<_>>();
+                    let subset = ArraySubset::new_with_ranges(&ranges);
+                    let Some(chunks) =
+                        array
+                            .chunks_in_array_subset(&subset)
+                            .map_err(|error| Error::Read {
+                                array: self.tag(&path),
+                                detail: error.to_string(),
+                            })?
+                    else {
+                        continue;
+                    };
+                    for indices in chunks.indices() {
+                        keys.insert(array.chunk_key(&indices).as_str().to_string());
+                    }
+                }
+                Some("group") => self.collect_keys(&path, keys)?,
+                Some(other) => {
+                    return Err(Error::Unsupported {
+                        path: self.tag(&path),
+                        detail: format!("the zarr node type `{other}` is not supported"),
+                    });
+                }
+                None => {}
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn readable(&self) -> Arc<dyn ReadableStorageTraits> {
         match &self.store {
             Store::Local(store) => store.clone(),
+            Store::Zip(store) => store.clone(),
             Store::Remote(store) => store.clone(),
         }
     }
@@ -199,6 +317,7 @@ impl Root {
     pub(crate) fn listable(&self) -> Arc<dyn ReadableListableStorageTraits> {
         match &self.store {
             Store::Local(store) => store.clone(),
+            Store::Zip(store) => store.clone(),
             Store::Remote(store) => store.clone(),
         }
     }
@@ -206,6 +325,9 @@ impl Root {
 
 pub(crate) enum Witness {
     Local(Local),
+    Archive {
+        store: Arc<ZipStore>,
+    },
     Remote {
         store: Arc<RemoteStore>,
         tag: String,
@@ -236,6 +358,21 @@ impl Witness {
                             hash = witness::mix(hash, &length.to_le_bytes());
                             hash = witness::mix(hash, &modified.to_le_bytes());
                             hash = witness::mix(hash, &created.to_le_bytes());
+                        }
+                        None => hash = witness::mix(hash, &[0]),
+                    }
+                }
+                Ok(Some(hash))
+            }
+            Self::Archive { store } => {
+                let mut hash = witness::START;
+                for key in keys {
+                    hash = witness::mix(hash, key.as_bytes());
+                    match store.entry(&key) {
+                        Some((size, crc32)) => {
+                            hash = witness::mix(hash, &[1]);
+                            hash = witness::mix(hash, &size.to_le_bytes());
+                            hash = witness::mix(hash, &crc32.to_le_bytes());
                         }
                         None => hash = witness::mix(hash, &[0]),
                     }
@@ -421,13 +558,23 @@ impl RemoteStore {
         let mut hierarchy = BTreeMap::<String, BTreeSet<String>>::new();
         for key in keys {
             let key = key.trim_matches('/');
+            if key.is_empty() {
+                continue;
+            }
             let path = ["/zarr.json", "/.zgroup", "/.zattrs", "/.zarray"]
                 .iter()
                 .find_map(|suffix| key.strip_suffix(suffix))
-                .or_else(|| (key == "zarr.json").then_some(""))
-                .ok_or_else(|| format!("the consolidated metadata names an unknown key `{key}`"))?;
+                .or_else(|| {
+                    matches!(key, "zarr.json" | ".zgroup" | ".zattrs" | ".zarray").then_some("")
+                })
+                .unwrap_or(key);
             if path.is_empty() {
                 continue;
+            }
+            if path.ends_with(".json") || path.ends_with(".zarray") || path.ends_with(".zgroup") {
+                return Err(format!(
+                    "the consolidated metadata names an unknown key `{key}`"
+                ));
             }
             let (parent, child) = match path.rsplit_once('/') {
                 Some((parent, child)) => (parent, child),

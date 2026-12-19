@@ -20,16 +20,19 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
         &arguments.script,
         &mut stream,
         &mut input,
+        arguments.dry_run,
     ) {
-        Ok(path) => {
+        Ok(crate::driver::SessionRun::Complete { path, fingerprint }) => {
             if let Some(folder) = path.parent() {
-                grana_artifact::record_path("session", folder)
+                grana_artifact::record_path_with("session", folder, Some(&fingerprint))
                     .map_err(|error| Error::failed(format!("the session finished but {error}")))?;
             }
             stream.done(false);
             stream.line(format!("{}\n", path.display()));
             Ok(stream.finish())
         }
+        Ok(crate::driver::SessionRun::Planned(plan)) => Ok(plan.dry_run()),
+        Ok(crate::driver::SessionRun::UpToDate(plan)) => Ok(plan.up_to_date()),
         Err(detail) => {
             if input.cancelled() {
                 stream.done(true);

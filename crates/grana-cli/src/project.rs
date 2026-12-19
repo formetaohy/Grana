@@ -230,6 +230,7 @@ fn execute(
         preview = preview.step("recipe", format!("{} {label}", position + 1));
     }
     preview = preview.step("save", format!("write project to {}", output.display()));
+    stream.emit("plan", preview.event());
     if arguments.dry_run {
         return Ok(preview.dry_run());
     }

@@ -260,6 +260,7 @@ impl SpatialStore {
             }),
         )
         .map_err(|detail| fault(&root, detail))?;
+        crate::zarr::consolidate::refresh(staging).map_err(|detail| fault(&root, detail))?;
         let bytes = grana_file::bytes(staging)
             .map_err(|error| fault(&root, format!("failed to measure the store: {error}")))?;
         atomic.commit().map_err(|error| {

@@ -261,6 +261,19 @@ impl Export {
                     })
                 }
             }
+            Destination::Frames { directory, stem } => {
+                std::fs::create_dir_all(directory).map_err(|error| Fault::Write {
+                    path: directory.display().to_string(),
+                    detail: error.to_string(),
+                })?;
+                Some(Sink::Frames {
+                    directory: directory.clone(),
+                    stem: stem.clone(),
+                    transparent,
+                    next: 0,
+                    timing: Timing::default(),
+                })
+            }
             Destination::Picture => Some(Sink::Picture { pixels: None }),
         };
         let lens = detail_lens(&poses, viewport.size[1]);

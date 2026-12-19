@@ -29,7 +29,35 @@ pub(crate) struct Axis {
     unit: Option<AxisUnit>,
     declared: Option<String>,
     discrete: Option<bool>,
+    orientation: Option<String>,
 }
+
+const ANATOMICAL_ORIENTATIONS: [&str; 24] = [
+    "left-to-right",
+    "right-to-left",
+    "anterior-to-posterior",
+    "posterior-to-anterior",
+    "inferior-to-superior",
+    "superior-to-inferior",
+    "dorsal-to-ventral",
+    "ventral-to-dorsal",
+    "dorsal-to-palmar",
+    "palmar-to-dorsal",
+    "dorsal-to-plantar",
+    "plantar-to-dorsal",
+    "rostral-to-caudal",
+    "caudal-to-rostral",
+    "cranial-to-caudal",
+    "caudal-to-cranial",
+    "proximal-to-distal",
+    "distal-to-proximal",
+    "superficial-to-deep",
+    "deep-to-superficial",
+    "apical-to-basal",
+    "basal-to-apical",
+    "apex-to-base",
+    "base-to-apex",
+];
 
 impl Axis {
     pub(crate) fn name(&self) -> &str {
@@ -79,6 +107,12 @@ impl Axis {
         }
         if let Some(discrete) = self.discrete {
             axis.insert("discrete".to_string(), Value::Bool(discrete));
+        }
+        if let Some(orientation) = &self.orientation {
+            axis.insert(
+                "orientation".to_string(),
+                serde_json::json!({ "type": "anatomical", "value": orientation }),
+            );
         }
         Value::Object(axis)
     }
@@ -379,6 +413,7 @@ fn spatial_draft_layout(
             unit: None,
             declared: Some(if spec.channel { "channel" } else { "space" }.to_string()),
             discrete: None,
+            orientation: None,
         })
         .collect::<Vec<_>>();
     let transforms =
@@ -418,6 +453,7 @@ fn spatial_draft_layout(
             unit: None,
             declared: Some(if spec.channel { "channel" } else { "space" }.to_string()),
             discrete: None,
+            orientation: None,
         })
         .collect::<Vec<_>>();
     let frame = Frame {
@@ -1638,12 +1674,47 @@ fn axis_of(path: &str, value: &Value) -> Result<Axis, Error> {
             ));
         }
     };
+    let orientation = match value.get("orientation") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(entry)) => {
+            if kind != AxisKind::Space {
+                return Err(metadata_error(
+                    path,
+                    format!("the non-spatial axis `{name}` carries an orientation"),
+                ));
+            }
+            let domain = entry.get("type").and_then(Value::as_str);
+            if domain != Some("anatomical") {
+                return Err(metadata_error(
+                    path,
+                    format!("the orientation of axis `{name}` is not anatomical"),
+                ));
+            }
+            let direction = entry.get("value").and_then(Value::as_str);
+            let Some(direction) = direction
+                .filter(|value| ANATOMICAL_ORIENTATIONS.iter().any(|known| known == value))
+            else {
+                return Err(metadata_error(
+                    path,
+                    format!("the orientation of axis `{name}` is not a known direction"),
+                ));
+            };
+            Some(direction.to_string())
+        }
+        Some(_) => {
+            return Err(metadata_error(
+                path,
+                format!("the axis `{name}` orientation is not a json object"),
+            ));
+        }
+    };
     Ok(Axis {
         name: name.to_string(),
         kind,
         unit,
         declared,
         discrete,
+        orientation,
     })
 }
 

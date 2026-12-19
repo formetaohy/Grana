@@ -1,18 +1,22 @@
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::thread::sleep;
 use std::time::Duration;
 
-use grana_sync::Cancel;
+use grana_sync::{Cancel, Mutex};
 use quick_xml::Reader;
 use quick_xml::events::Event as XmlEvent;
+use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
 use crate::Error;
 use crate::s3;
 
+const CACHE_LIMIT: usize = 4096;
+const CACHE_FILE: &str = "http-cache.toml";
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -117,8 +121,98 @@ impl Validators {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct CacheEntry {
+    url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_modified: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct CacheFile {
+    #[serde(default, rename = "entry")]
+    entries: Vec<CacheEntry>,
+}
+
+#[derive(Default)]
+struct HttpCache {
+    entries: HashMap<String, CacheEntry>,
+    dirty: bool,
+}
+
+impl HttpCache {
+    fn load() -> Self {
+        let Some(path) = cache_path() else {
+            return Self::default();
+        };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(file) = toml::from_str::<CacheFile>(&text) else {
+            return Self::default();
+        };
+        let entries = file
+            .entries
+            .into_iter()
+            .filter(|entry| entry.etag.is_some() || entry.last_modified.is_some())
+            .map(|entry| (entry.url.clone(), entry))
+            .collect();
+        Self {
+            entries,
+            dirty: false,
+        }
+    }
+
+    fn presence(&self, url: &str) -> Option<Presence> {
+        let entry = self.entries.get(url)?;
+        Some(Presence::Object {
+            size: entry.size,
+            etag: entry.etag.clone(),
+            last_modified: entry.last_modified.clone(),
+        })
+    }
+
+    fn remember(&mut self, url: &str, presence: &Presence) {
+        match presence {
+            Presence::Missing => {
+                if self.entries.remove(url).is_some() {
+                    self.dirty = true;
+                }
+            }
+            Presence::Object {
+                size,
+                etag,
+                last_modified,
+            } if etag.is_some() || last_modified.is_some() => {
+                let entry = CacheEntry {
+                    url: url.to_string(),
+                    size: *size,
+                    etag: etag.clone(),
+                    last_modified: last_modified.clone(),
+                };
+                if self.entries.get(url) != Some(&entry) {
+                    self.entries.insert(url.to_string(), entry);
+                    self.dirty = true;
+                }
+            }
+            Presence::Object { .. } => {}
+        }
+    }
+}
+
+fn cache_path() -> Option<PathBuf> {
+    grana_dir::cache().map(|root| root.join(CACHE_FILE))
+}
+
+static SHARED: OnceLock<Arc<Client>> = OnceLock::new();
+
 pub struct Client {
     agent: Agent,
+    cache: Mutex<HttpCache>,
 }
 
 enum Outcome<S, T> {
@@ -226,12 +320,64 @@ impl Client {
             .build();
         Self {
             agent: Agent::new_with_config(config),
+            cache: Mutex::new(HttpCache::load()),
         }
     }
 
     pub fn shared() -> Arc<Self> {
-        static SHARED: OnceLock<Arc<Client>> = OnceLock::new();
         Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
+    }
+
+    pub fn persist() {
+        if let Some(client) = SHARED.get() {
+            client.save_cache();
+        }
+    }
+
+    fn save_cache(&self) {
+        let mut entries = {
+            let cache = self
+                .cache
+                .lock_or_reset(|held| *held = HttpCache::default());
+            if !cache.dirty {
+                return;
+            }
+            cache.entries.values().cloned().collect::<Vec<_>>()
+        };
+        let Some(path) = cache_path() else {
+            return;
+        };
+        entries.sort_by(|left, right| left.url.cmp(&right.url));
+        if entries.len() > CACHE_LIMIT {
+            entries.truncate(CACHE_LIMIT);
+        }
+        let file = CacheFile { entries };
+        let Ok(text) = toml::to_string_pretty(&file) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if grana_file::write(&path, text.as_bytes()).is_ok() {
+            let mut cache = self
+                .cache
+                .lock_or_reset(|held| *held = HttpCache::default());
+            cache.dirty = false;
+        }
+    }
+
+    fn cached(&self, url: &str) -> Option<Presence> {
+        let cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.presence(url)
+    }
+
+    fn remember(&self, url: &str, presence: &Presence) {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.remember(url, presence);
     }
 
     pub fn get(&self, url: &str, span: Option<Span>) -> Result<Option<Fetch>, Error> {
@@ -248,7 +394,8 @@ impl Client {
     }
 
     pub fn probe(&self, url: &str) -> Result<Presence, Error> {
-        attempt((), |()| self.head(url))
+        let cached = self.cached(url);
+        attempt((), |()| self.head(url, cached.as_ref()))
     }
 
     fn prepare(
@@ -529,7 +676,7 @@ impl Client {
             return changed(url, wanted, store);
         }
         if seen.header().is_some() {
-            *validators = seen;
+            *validators = seen.clone();
         }
         let want = match span {
             Some(span) => match expected(url, &response, span) {
@@ -541,14 +688,32 @@ impl Client {
         if let Some(want) = want {
             store.expect(base.saturating_add(want));
         }
+        let observed_size = if status == 206 {
+            range_of(&response).and_then(|range| range.total)
+        } else {
+            header(&response, "content-length").and_then(|value| value.parse().ok())
+        };
+        let observed_etag = seen.etag.clone();
+        let observed_last_modified = seen.last_modified.clone();
         match read(&mut response, url, want, &mut store, limit) {
-            Body::Complete => Outcome::Ready(Some((store, base))),
+            Body::Complete => {
+                let size = observed_size.or_else(|| (status != 206).then(|| store.held()));
+                self.remember(
+                    url,
+                    &Presence::Object {
+                        size,
+                        etag: observed_etag,
+                        last_modified: observed_last_modified,
+                    },
+                );
+                Outcome::Ready(Some((store, base)))
+            }
             Body::Truncated(error) => Outcome::Retry(error, store),
             Body::Refused(error) => Outcome::Refuse(error),
         }
     }
 
-    fn head(&self, url: &str) -> Outcome<(), Presence> {
+    fn head(&self, url: &str, cached: Option<&Presence>) -> Outcome<(), Presence> {
         let prepared = match Self::prepare("HEAD", url, &[], &[]) {
             Ok(prepared) => prepared,
             Err(error) => return Outcome::Refuse(error),
@@ -557,28 +722,38 @@ impl Client {
         for (name, value) in &prepared.headers {
             request = request.header(name.as_str(), value.as_str());
         }
+        request = conditional(request, cached);
         let response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, ()),
         };
         let status = response.status().as_u16();
+        if status == 304 {
+            return match cached {
+                Some(presence) => Outcome::Ready(presence.clone()),
+                None => Outcome::Refuse(status_error(url, status)),
+            };
+        }
         if matches!(status, 404 | 410) {
+            self.remember(url, &Presence::Missing);
             return Outcome::Ready(Presence::Missing);
         }
         if retryable(status) {
             return Outcome::Retry(status_error(url, status), ());
         }
         if matches!(status, 403 | 405 | 501) {
-            return self.head_ranged(url);
+            return self.head_ranged(url, cached);
         }
         if !(200..300).contains(&status) {
             return Outcome::Refuse(status_error(url, status));
         }
         let size = header(&response, "content-length").and_then(|value| value.parse().ok());
-        Outcome::Ready(presence(&response, size))
+        let presence = presence(&response, size);
+        self.remember(url, &presence);
+        Outcome::Ready(presence)
     }
 
-    fn head_ranged(&self, url: &str) -> Outcome<(), Presence> {
+    fn head_ranged(&self, url: &str, cached: Option<&Presence>) -> Outcome<(), Presence> {
         let range = Span::Between(0, 0).header();
         let extra = [("range", range.clone())];
         let prepared = match Self::prepare("GET", url, &[], &extra) {
@@ -595,12 +770,20 @@ impl Client {
         if !url.starts_with("s3://") {
             request = request.header("Range", &range);
         }
+        request = conditional(request, cached);
         let response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, ()),
         };
         let status = response.status().as_u16();
+        if status == 304 {
+            return match cached {
+                Some(presence) => Outcome::Ready(presence.clone()),
+                None => Outcome::Refuse(status_error(url, status)),
+            };
+        }
         if matches!(status, 404 | 410) {
+            self.remember(url, &Presence::Missing);
             return Outcome::Ready(Presence::Missing);
         }
         if retryable(status) {
@@ -613,8 +796,30 @@ impl Client {
             206 => range_of(&response).and_then(|range| range.total),
             _ => header(&response, "content-length").and_then(|value| value.parse().ok()),
         };
-        Outcome::Ready(presence(&response, size))
+        let presence = presence(&response, size);
+        self.remember(url, &presence);
+        Outcome::Ready(presence)
     }
+}
+
+fn conditional<B>(
+    mut request: ureq::RequestBuilder<B>,
+    cached: Option<&Presence>,
+) -> ureq::RequestBuilder<B> {
+    let Some(Presence::Object {
+        etag,
+        last_modified,
+        ..
+    }) = cached
+    else {
+        return request;
+    };
+    if let Some(etag) = etag {
+        request = request.header("If-None-Match", etag.as_str());
+    } else if let Some(last_modified) = last_modified {
+        request = request.header("If-Modified-Since", last_modified.as_str());
+    }
+    request
 }
 
 impl Default for Client {
