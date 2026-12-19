@@ -173,6 +173,10 @@ impl Pyramid {
         self.orientations
     }
 
+    pub fn anatomy(&self) -> crate::Anatomy {
+        crate::Anatomy::of(self.levels[0].basis(), self.orientations)
+    }
+
     pub fn with_orientations(mut self, orientations: [Option<Orientation>; 3]) -> Pyramid {
         self.orientations = orientations;
         self

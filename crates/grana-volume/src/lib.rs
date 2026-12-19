@@ -58,7 +58,10 @@ pub use lod::{LEVEL_MARGIN, LodMeter, level_union, lod_shader};
 pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{OCCUPANCY_COLUMN, occupancy_shader};
-pub use orientation::{Directions, Orientation};
+pub use orientation::{
+    Anatomical, Anatomy, Convention, Directions, DisplayOrientation, ORIENTATION_KEY, Orientation,
+    ViewKind,
+};
 pub use pack::{
     PACK, PACK_LIMIT, Pack, PackKind, PackLayout, PackSpec, PackedBrick, fill_is_background,
     packed_bytes,

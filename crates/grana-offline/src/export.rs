@@ -2,11 +2,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use grana_canvas::Canvas;
-use grana_display::Camera;
+use grana_display::{Camera, CameraState};
 use grana_gpu::{Poll, Readback};
 use grana_render::{Delivery, FrameInfo, Renderer};
 use grana_scene::Scene;
 use grana_video::Timing;
+use grana_volume::{Convention, DisplayOrientation, ViewKind};
 use wgpu::{
     CommandEncoderDescriptor, Device, Queue, Texture, TextureFormat, TextureView,
     TextureViewDescriptor,
@@ -96,6 +97,7 @@ pub(crate) struct Export {
     transparent: bool,
     overlay_mode: Overlay,
     language: grana_i18n::Language,
+    convention: Convention,
     figure: Option<Format>,
     draw: (Texture, TextureView),
     overlay: (Texture, TextureView),
@@ -113,6 +115,7 @@ pub(crate) struct Setup<'a> {
     pub(crate) levels: Vec<usize>,
     pub(crate) language: grana_i18n::Language,
     pub(crate) samples: u32,
+    pub(crate) metadata: Option<&'a str>,
 }
 
 impl Export {
@@ -123,6 +126,7 @@ impl Export {
             levels,
             language,
             samples,
+            metadata,
         } = setup;
         let destination = plan.destination();
         let size = plan.size();
@@ -199,15 +203,16 @@ impl Export {
                 unreachable!("a vector page never reaches the renderer")
             }
             Destination::Movie { path } => {
-                let started = grana_video::MovieFrames::start(
+                let started = grana_video::MovieFrames::start(grana_video::MovieSpec {
                     path,
-                    viewport.size,
+                    size: viewport.size,
                     fps,
                     transparent,
-                    poses.len() as u32,
-                    &plan.fingerprint(),
-                    plan.resume(),
-                )
+                    frames: poses.len() as u32,
+                    fingerprint: &plan.fingerprint(),
+                    metadata,
+                    resume: plan.resume(),
+                })
                 .map_err(|error| Fault::external(error.to_string()))?;
                 frame = started.start;
                 resumed = started.resumed;
@@ -292,6 +297,7 @@ impl Export {
             transparent,
             overlay_mode,
             language,
+            convention: plan.convention(),
             figure,
             draw: (draw, draw_view),
             overlay: (overlay, overlay_view),
@@ -458,6 +464,7 @@ impl Export {
         let camera = camera(&pose.camera);
         let physical = camera.world_per_point(self.viewport.size[1] as f32, camera.distance());
         let transparent = self.transparent;
+        let orientation = display_orientation(scene, &pose.camera, self.convention);
         let mut sink = self.sink.take().expect("the export is alive");
         let readback = &mut self.readback;
         let started = std::time::Instant::now();
@@ -466,7 +473,14 @@ impl Export {
             if picture.blank() {
                 return Err(Fault::BlackFrame);
             }
-            sink.push(pose.time, picture, scene, physical, transparent)
+            sink.push(
+                pose.time,
+                picture,
+                scene,
+                physical,
+                transparent,
+                &orientation,
+            )
         });
         if std::env::var_os("GRANA_TRACE").is_some() {
             eprintln!(
@@ -555,6 +569,7 @@ impl Export {
                 scale_bar: full,
                 space: drawn.scene.space(),
                 directions,
+                anatomy: drawn.scene.dataset.pyramid().anatomy(),
             };
             let instances = figure::instances(ui, figure, &mut self.scratch);
             let scale = self.viewport.pixels_per_point;
@@ -635,6 +650,7 @@ impl Export {
             scale_bar: self.overlay_mode == Overlay::Full,
             space: drawn.scene.space(),
             directions,
+            anatomy: drawn.scene.dataset.pyramid().anatomy(),
         };
         let marks = figure::marks(ui, figure, &mut self.scratch);
         let transparent = self.transparent;
@@ -680,6 +696,31 @@ fn slice_directions(
         .pyramid()
         .slice_directions(slice.right().to_array(), slice.up().to_array());
     (!directions.is_empty()).then_some(directions)
+}
+
+pub(crate) fn display_orientation(
+    scene: &Scene,
+    state: &CameraState,
+    convention: Convention,
+) -> String {
+    let pyramid = scene.dataset.pyramid();
+    let anatomy = pyramid.anatomy();
+    let view = camera(state);
+    let (kind, right, up) = match state.slice {
+        Some(slice) => (ViewKind::Slice, slice.right(), slice.up()),
+        None => (ViewKind::Volume, view.right(), view.up()),
+    };
+    let directions = anatomy.screen_directions(right, up);
+    let convention = match (kind, directions.left, directions.right) {
+        (ViewKind::Slice, Some("R"), Some("L"))
+        | (ViewKind::Slice, Some("R"), _)
+        | (ViewKind::Slice, _, Some("L")) => Convention::Radiological,
+        (ViewKind::Slice, Some("L"), _) | (ViewKind::Slice, _, Some("R")) => {
+            Convention::Neurological
+        }
+        _ => convention,
+    };
+    DisplayOrientation::new(convention, kind, anatomy, right, up).encode()
 }
 
 pub(crate) struct Context<'a> {

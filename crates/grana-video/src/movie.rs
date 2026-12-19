@@ -41,6 +41,7 @@ pub(crate) struct Movie {
     chunks: Vec<Chunk>,
     media: Option<MediaBox>,
     format: Format,
+    metadata: Option<String>,
 }
 
 struct Chunk {
@@ -71,6 +72,7 @@ impl Movie {
         size: [u32; 2],
         fps: u32,
         format: Format,
+        metadata: Option<&str>,
     ) -> Result<Self, Error> {
         if u16::try_from(size[0]).is_err() || u16::try_from(size[1]).is_err() {
             return Err(Error::Size { size });
@@ -97,6 +99,7 @@ impl Movie {
             chunks: Vec::new(),
             media: None,
             format,
+            metadata: metadata.map(str::to_string),
         })
     }
 
@@ -211,7 +214,11 @@ impl Movie {
         let minf = boxed(*b"minf", [vmhd, dinf, stbl].concat());
         let mdia = boxed(*b"mdia", [mdhd, hdlr, minf].concat());
         let trak = boxed(*b"trak", [tkhd, mdia].concat());
-        boxed(*b"moov", [mvhd, trak].concat())
+        let mut children = [mvhd, trak].concat();
+        if let Some(metadata) = &self.metadata {
+            children.extend_from_slice(&udta(metadata));
+        }
+        boxed(*b"moov", children)
     }
 
     fn stbl(&self, codec: &Codec) -> Vec<u8> {
@@ -388,6 +395,25 @@ fn dinf() -> Vec<u8> {
     push_u32(&mut dref, 1);
     dref.extend_from_slice(&full_box(*b"url ", 0, 1, Vec::new()));
     boxed(*b"dinf", full_box(*b"dref", 0, 0, dref))
+}
+
+fn udta(metadata: &str) -> Vec<u8> {
+    let mut handler = Vec::new();
+    push_u32(&mut handler, 0);
+    handler.extend_from_slice(b"mdir");
+    for _ in 0..3 {
+        push_u32(&mut handler, 0);
+    }
+    handler.extend_from_slice(b"\0");
+    let hdlr = full_box(*b"hdlr", 0, 0, handler);
+    let mut data = Vec::new();
+    push_u32(&mut data, 1);
+    push_u32(&mut data, 0);
+    data.extend_from_slice(metadata.as_bytes());
+    let item = boxed([0xa9, b'c', b'm', b't'], boxed(*b"data", data));
+    let ilst = boxed(*b"ilst", item);
+    let meta = full_box(*b"meta", 0, 0, [hdlr, ilst].concat());
+    boxed(*b"udta", meta)
 }
 
 fn video_entry(kind: [u8; 4], depth: u16, size: [u32; 2], children: Vec<u8>) -> Vec<u8> {

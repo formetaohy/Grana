@@ -375,6 +375,7 @@ pub fn write_dataset(
         cancel,
         progress: &mut image_progress,
         sidecar: None,
+        metadata: &[],
     };
     let mut written = 0usize;
     match format {

@@ -196,6 +196,7 @@ fn render_report(
                 lineage: None,
                 transparent: arguments.transparent,
                 projection: arguments.projection.map(|value| value.projection()),
+                convention: None,
                 params: arguments.params.clone(),
                 write_params: None,
                 save_view: None,

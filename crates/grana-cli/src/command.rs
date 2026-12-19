@@ -191,7 +191,13 @@ pub(crate) struct RenderArgs {
     pub projection: Option<ProjectionArg>,
     #[arg(
         long,
-        help = "Toml file overriding channels, clip, slice, camera, exposure and shading"
+        value_enum,
+        help = "Anatomical display convention: neurological puts the anatomical right on screen right, radiological mirrors lateral slices"
+    )]
+    pub convention: Option<ConventionArg>,
+    #[arg(
+        long,
+        help = "Toml file overriding channels, clip, slice, camera, exposure, convention and shading"
     )]
     pub params: Option<PathBuf>,
     #[arg(
@@ -358,6 +364,21 @@ impl PresetArg {
             Self::Filaments => grana_protocol::ProtocolPreset::Filaments,
             Self::Tracking => grana_protocol::ProtocolPreset::Tracking,
             Self::Colocalization => grana_protocol::ProtocolPreset::Colocalization,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ConventionArg {
+    Neurological,
+    Radiological,
+}
+
+impl ConventionArg {
+    pub(crate) fn convention(self) -> grana_volume::Convention {
+        match self {
+            Self::Neurological => grana_volume::Convention::Neurological,
+            Self::Radiological => grana_volume::Convention::Radiological,
         }
     }
 }

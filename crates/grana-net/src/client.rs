@@ -16,14 +16,17 @@ use crate::Error;
 use crate::s3;
 
 const CACHE_LIMIT: usize = 4096;
-const CACHE_FILE: &str = "http-cache.toml";
-const BODY_DIR: &str = "http-bodies";
+const CACHE_DIR: &str = "http-cache";
+const ENTRY_DIR: &str = "entries";
+const BODY_DIR: &str = "bodies";
 const BODY_CACHE_LIMIT: u64 = 512 << 20;
 const BODY_ENTRY_LIMIT: u64 = 64 << 20;
-const RANGE_DIR: &str = "http-ranges";
+const RANGE_DIR: &str = "ranges";
 const RANGE_CACHE_LIMIT: u64 = 512 << 20;
 const RANGE_ENTRY_LIMIT: u64 = 64 << 20;
 const RANGE_CACHE_COUNT: usize = 65_536;
+const LOCK_FILE: &str = "lock";
+const ORPHAN_AGE: Duration = Duration::from_secs(3600);
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -176,16 +179,12 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct CacheFile {
-    #[serde(default, rename = "entry")]
-    entries: Vec<CacheEntry>,
-}
-
 #[derive(Default)]
 struct HttpCache {
     entries: HashMap<String, CacheEntry>,
-    dirty: bool,
+    body_bytes: u64,
+    range_bytes: u64,
+    range_count: usize,
 }
 
 fn now() -> u64 {
@@ -215,12 +214,24 @@ fn cache_root() -> Option<PathBuf> {
     grana_dir::cache()
 }
 
-fn cache_path() -> Option<PathBuf> {
-    cache_root().map(|root| root.join(CACHE_FILE))
+fn cache_directory() -> Option<PathBuf> {
+    cache_root().map(|root| root.join(CACHE_DIR))
+}
+
+fn entry_directory() -> Option<PathBuf> {
+    cache_directory().map(|directory| directory.join(ENTRY_DIR))
+}
+
+fn entry_name(url: &str) -> String {
+    format!("{}.toml", hex(&grana_file::sha256_bytes(url.as_bytes())))
+}
+
+fn entry_location(url: &str) -> Option<PathBuf> {
+    entry_directory().map(|directory| directory.join(entry_name(url)))
 }
 
 fn body_directory() -> Option<PathBuf> {
-    cache_path().map(|path| path.with_file_name(BODY_DIR))
+    cache_directory().map(|directory| directory.join(BODY_DIR))
 }
 
 fn body_location(name: &str) -> Option<PathBuf> {
@@ -228,11 +239,42 @@ fn body_location(name: &str) -> Option<PathBuf> {
 }
 
 fn range_directory() -> Option<PathBuf> {
-    cache_path().map(|path| path.with_file_name(RANGE_DIR))
+    cache_directory().map(|directory| directory.join(RANGE_DIR))
 }
 
 fn range_location(name: &str) -> Option<PathBuf> {
     range_directory().map(|directory| directory.join(name))
+}
+
+fn read_entry(url: &str) -> Option<CacheEntry> {
+    let path = entry_location(url)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let entry = toml::from_str::<CacheEntry>(&text).ok()?;
+    (entry.url == url).then_some(entry)
+}
+
+fn write_entry_at(directory: &Path, entry: &CacheEntry) {
+    let path = directory.join(entry_name(&entry.url));
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let Ok(text) = toml::to_string_pretty(entry) else {
+        return;
+    };
+    let _ = grana_file::write(&path, text.as_bytes());
+}
+
+fn write_entry(entry: &CacheEntry) {
+    let Some(directory) = entry_directory() else {
+        return;
+    };
+    write_entry_at(&directory, entry);
+}
+
+fn delete_entry(url: &str) {
+    if let Some(path) = entry_location(url) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 impl CacheEntry {
@@ -277,31 +319,57 @@ impl RangeEntry {
     }
 }
 
+fn blank_entry(url: &str) -> CacheEntry {
+    CacheEntry {
+        url: url.to_string(),
+        size: None,
+        etag: None,
+        last_modified: None,
+        body: None,
+        body_bytes: None,
+        body_sha256: None,
+        ranges: Vec::new(),
+        accessed: 0,
+    }
+}
+
 impl HttpCache {
     fn load() -> Self {
-        let Some(path) = cache_path() else {
-            return Self::default();
-        };
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        let Ok(file) = toml::from_str::<CacheFile>(&text) else {
-            return Self::default();
-        };
-        let entries = file
-            .entries
-            .into_iter()
-            .filter(|entry| entry.etag.is_some() || entry.last_modified.is_some())
-            .map(|entry| (entry.url.clone(), entry))
-            .collect();
-        Self {
-            entries,
-            dirty: false,
+        Self::default()
+    }
+
+    fn entry(&mut self, url: &str) -> Option<&CacheEntry> {
+        if !self.entries.contains_key(url)
+            && let Some(entry) = read_entry(url)
+        {
+            self.entries.insert(url.to_string(), entry);
+        }
+        self.entries.get(url)
+    }
+
+    fn flush(&self, url: &str) {
+        if let Some(entry) = self.entries.get(url) {
+            write_entry(entry);
         }
     }
 
-    fn presence(&self, url: &str) -> Option<Presence> {
-        let entry = self.entries.get(url)?;
+    fn prune_if_needed(&mut self) {
+        if self.entries.len() <= CACHE_LIMIT
+            && self.body_bytes <= BODY_CACHE_LIMIT
+            && self.range_bytes <= RANGE_CACHE_LIMIT
+            && self.range_count <= RANGE_CACHE_COUNT
+        {
+            return;
+        }
+        prune();
+        self.entries.clear();
+        self.body_bytes = 0;
+        self.range_bytes = 0;
+        self.range_count = 0;
+    }
+
+    fn presence(&mut self, url: &str) -> Option<Presence> {
+        let entry = self.entry(url)?;
         Some(Presence::Object {
             size: entry.size,
             etag: entry.etag.clone(),
@@ -310,22 +378,24 @@ impl HttpCache {
     }
 
     fn cached_body(&mut self, url: &str) -> Option<(Presence, Validators)> {
-        let entry = self.entries.get_mut(url)?;
+        let entry = self.entry(url)?;
         if !entry.has_body() || !entry.body_present() {
             return None;
         }
-        entry.accessed = now();
         let presence = Presence::Object {
             size: entry.size,
             etag: entry.etag.clone(),
             last_modified: entry.last_modified.clone(),
         };
         let validators = entry.validators();
+        if let Some(entry) = self.entries.get_mut(url) {
+            entry.accessed = now();
+        }
         Some((presence, validators))
     }
 
     fn load_body(&mut self, url: &str) -> Option<Vec<u8>> {
-        let entry = self.entries.get(url)?;
+        let entry = self.entry(url)?;
         if !entry.has_body() {
             return None;
         }
@@ -338,11 +408,14 @@ impl HttpCache {
             || hex(&grana_file::sha256_bytes(&bytes)) != expected_sha
         {
             if let Some(entry) = self.entries.get_mut(url) {
+                if let Some(bytes) = entry.body_bytes {
+                    self.body_bytes = self.body_bytes.saturating_sub(bytes);
+                }
                 entry.body = None;
                 entry.body_bytes = None;
                 entry.body_sha256 = None;
-                self.dirty = true;
             }
+            self.flush(url);
             let _ = std::fs::remove_file(path);
             return None;
         }
@@ -365,35 +438,50 @@ impl HttpCache {
         if std::fs::create_dir_all(&directory).is_err() {
             return false;
         }
-        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(url.as_bytes())));
+        let digest = hex(&grana_file::sha256_bytes(bytes));
+        let mut key = Vec::new();
+        key.extend_from_slice(url.as_bytes());
+        key.push(0);
+        if let Some(etag) = &validators.etag {
+            key.extend_from_slice(etag.as_bytes());
+        }
+        key.push(0);
+        if let Some(last_modified) = &validators.last_modified {
+            key.extend_from_slice(last_modified.as_bytes());
+        }
+        key.push(0);
+        key.extend_from_slice(digest.as_bytes());
+        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
         let Some(path) = body_location(&name) else {
             return false;
         };
-        if grana_file::write(&path, bytes).is_err() {
+        if !path.is_file() && grana_file::write(&path, bytes).is_err() {
             return false;
         }
-        let digest = hex(&grana_file::sha256_bytes(bytes));
+        if !self.entries.contains_key(url) {
+            self.entries.insert(url.to_string(), blank_entry(url));
+        }
+        let previous = self
+            .entries
+            .get(url)
+            .and_then(|entry| entry.body_bytes)
+            .unwrap_or(0);
         let entry = self
             .entries
-            .entry(url.to_string())
-            .or_insert_with(|| CacheEntry {
-                url: url.to_string(),
-                size: None,
-                etag: None,
-                last_modified: None,
-                body: None,
-                body_bytes: None,
-                body_sha256: None,
-                ranges: Vec::new(),
-                accessed: 0,
-            });
+            .get_mut(url)
+            .expect("the entry was inserted above");
         entry.etag = validators.etag.clone();
         entry.last_modified = validators.last_modified.clone();
         entry.body = Some(name);
         entry.body_bytes = Some(bytes.len() as u64);
         entry.body_sha256 = Some(digest);
         entry.accessed = now();
-        self.dirty = true;
+        self.body_bytes = self
+            .body_bytes
+            .saturating_sub(previous)
+            .saturating_add(bytes.len() as u64);
+        self.flush(url);
+        self.prune_if_needed();
         true
     }
 
@@ -401,9 +489,15 @@ impl HttpCache {
         match presence {
             Presence::Missing => {
                 if let Some(entry) = self.entries.remove(url) {
-                    remove_range_files(&entry.ranges);
-                    self.dirty = true;
+                    if let Some(bytes) = entry.body_bytes {
+                        self.body_bytes = self.body_bytes.saturating_sub(bytes);
+                    }
+                    for range in &entry.ranges {
+                        self.range_bytes = self.range_bytes.saturating_sub(range.bytes);
+                        self.range_count = self.range_count.saturating_sub(1);
+                    }
                 }
+                delete_entry(url);
             }
             Presence::Object {
                 size,
@@ -411,20 +505,44 @@ impl HttpCache {
                 last_modified,
             } if etag.is_some() || last_modified.is_some() => {
                 let stamp = now();
-                let existing = self.entries.get_mut(url);
-                if let Some(existing) = existing {
-                    if existing.size == *size
+                if self.entry(url).is_none() {
+                    let entry = CacheEntry {
+                        url: url.to_string(),
+                        size: *size,
+                        etag: etag.clone(),
+                        last_modified: last_modified.clone(),
+                        body: None,
+                        body_bytes: None,
+                        body_sha256: None,
+                        ranges: Vec::new(),
+                        accessed: stamp,
+                    };
+                    self.entries.insert(url.to_string(), entry);
+                    self.flush(url);
+                    return;
+                }
+                let unchanged = self.entry(url).is_some_and(|existing| {
+                    existing.size == *size
                         && existing.etag == *etag
                         && existing.last_modified == *last_modified
+                });
+                if unchanged {
+                    if let Some(existing) = self.entries.get_mut(url)
+                        && existing.accessed != stamp
                     {
-                        if existing.accessed != stamp {
-                            existing.accessed = stamp;
-                            self.dirty = true;
-                        }
-                        return;
+                        existing.accessed = stamp;
+                        self.flush(url);
                     }
-                    remove_range_files(&existing.ranges);
-                    existing.ranges.clear();
+                    return;
+                }
+                if let Some(existing) = self.entries.get_mut(url) {
+                    if let Some(bytes) = existing.body_bytes {
+                        self.body_bytes = self.body_bytes.saturating_sub(bytes);
+                    }
+                    for range in &existing.ranges {
+                        self.range_bytes = self.range_bytes.saturating_sub(range.bytes);
+                        self.range_count = self.range_count.saturating_sub(1);
+                    }
                 }
                 let entry = CacheEntry {
                     url: url.to_string(),
@@ -438,7 +556,7 @@ impl HttpCache {
                     accessed: stamp,
                 };
                 self.entries.insert(url.to_string(), entry);
-                self.dirty = true;
+                self.flush(url);
             }
             Presence::Object { .. } => {}
         }
@@ -446,7 +564,7 @@ impl HttpCache {
 
     fn cached_range(&mut self, url: &str, range: &str) -> Option<Validators> {
         let held = {
-            let entry = self.entries.get(url)?;
+            let entry = self.entry(url)?;
             entry
                 .ranges
                 .iter()
@@ -460,13 +578,17 @@ impl HttpCache {
             self.remove_range(url, range);
             return None;
         }
+        if let Some(entry) = self.entries.get_mut(url)
+            && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
+        {
+            found.accessed = now();
+        }
         Some(held.validators())
     }
 
     fn load_range(&mut self, url: &str, range: &str) -> Option<Vec<u8>> {
         let held = self
-            .entries
-            .get(url)?
+            .entry(url)?
             .ranges
             .iter()
             .find(|held| held.range == range)?
@@ -484,11 +606,10 @@ impl HttpCache {
             self.remove_range(url, range);
             return None;
         }
-        let stamp = now();
         if let Some(entry) = self.entries.get_mut(url)
             && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
         {
-            found.accessed = stamp;
+            found.accessed = now();
         }
         bytes
     }
@@ -522,31 +643,24 @@ impl HttpCache {
         let Some(path) = range_location(&name) else {
             return false;
         };
-        if grana_file::write(&path, bytes).is_err() {
+        if !path.is_file() && grana_file::write(&path, bytes).is_err() {
             return false;
         }
         let digest = hex(&grana_file::sha256_bytes(bytes));
+        if !self.entries.contains_key(url) {
+            self.entries.insert(url.to_string(), blank_entry(url));
+        }
+        let previous = self
+            .entries
+            .get(url)
+            .and_then(|entry| entry.ranges.iter().find(|held| held.range == range))
+            .map(|held| held.bytes);
         let entry = self
             .entries
-            .entry(url.to_string())
-            .or_insert_with(|| CacheEntry {
-                url: url.to_string(),
-                size: None,
-                etag: None,
-                last_modified: None,
-                body: None,
-                body_bytes: None,
-                body_sha256: None,
-                ranges: Vec::new(),
-                accessed: 0,
-            });
+            .get_mut(url)
+            .expect("the entry was inserted above");
         if let Some(position) = entry.ranges.iter().position(|held| held.range == range) {
-            let previous = entry.ranges.remove(position);
-            if previous.body != name
-                && let Some(old) = range_location(&previous.body)
-            {
-                let _ = std::fs::remove_file(old);
-            }
+            entry.ranges.remove(position);
         }
         entry.ranges.push(RangeEntry {
             range: range.to_string(),
@@ -557,7 +671,20 @@ impl HttpCache {
             sha256: digest,
             accessed: now(),
         });
-        self.dirty = true;
+        match previous {
+            Some(previous) => {
+                self.range_bytes = self
+                    .range_bytes
+                    .saturating_sub(previous)
+                    .saturating_add(bytes.len() as u64);
+            }
+            None => {
+                self.range_bytes = self.range_bytes.saturating_add(bytes.len() as u64);
+                self.range_count += 1;
+            }
+        }
+        self.flush(url);
+        self.prune_if_needed();
         true
     }
 
@@ -567,18 +694,165 @@ impl HttpCache {
             Some(entry.ranges.remove(position))
         });
         if let Some(removed) = removed {
-            if let Some(path) = range_location(&removed.body) {
-                let _ = std::fs::remove_file(path);
+            self.range_bytes = self.range_bytes.saturating_sub(removed.bytes);
+            self.range_count = self.range_count.saturating_sub(1);
+            self.flush(url);
+        }
+    }
+
+    fn forget_body(&mut self, url: &str) {
+        if let Some(entry) = self.entries.get_mut(url) {
+            if let Some(bytes) = entry.body_bytes {
+                self.body_bytes = self.body_bytes.saturating_sub(bytes);
             }
-            self.dirty = true;
+            entry.body = None;
+            entry.body_bytes = None;
+            entry.body_sha256 = None;
+            self.flush(url);
         }
     }
 }
 
-fn remove_range_files(ranges: &[RangeEntry]) {
-    for range in ranges {
-        if let Some(path) = range_location(&range.body) {
-            let _ = std::fs::remove_file(path);
+pub fn clear_cache() -> std::io::Result<u64> {
+    let Some(root) = cache_directory() else {
+        return Ok(0);
+    };
+    if !root.exists() {
+        return Ok(0);
+    }
+    let bytes = grana_file::bytes(&root)?;
+    std::fs::remove_dir_all(root)?;
+    Ok(bytes)
+}
+
+fn prune() {
+    let Some(directory) = cache_directory() else {
+        return;
+    };
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let lock = directory.join(LOCK_FILE);
+    let Ok(_lease) = grana_file::Lease::acquire(&lock) else {
+        return;
+    };
+    let entry_dir = directory.join(ENTRY_DIR);
+    let body_dir = directory.join(BODY_DIR);
+    let range_dir = directory.join(RANGE_DIR);
+    let mut entries = Vec::new();
+    if let Ok(files) = std::fs::read_dir(&entry_dir) {
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("toml") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            match toml::from_str::<CacheEntry>(&text) {
+                Ok(entry) => entries.push(entry),
+                Err(_) => {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+    }
+    entries.sort_by(|left, right| {
+        right
+            .accessed
+            .cmp(&left.accessed)
+            .then_with(|| left.url.cmp(&right.url))
+    });
+    if entries.len() > CACHE_LIMIT {
+        for entry in entries.split_off(CACHE_LIMIT) {
+            let _ = std::fs::remove_file(entry_dir.join(entry_name(&entry.url)));
+        }
+    }
+    let mut changed = std::collections::HashSet::new();
+    let mut body_total = 0u64;
+    for entry in &mut entries {
+        let Some(bytes) = entry.body_bytes else {
+            continue;
+        };
+        if entry.body.is_none() || entry.body_sha256.is_none() {
+            entry.body = None;
+            entry.body_bytes = None;
+            entry.body_sha256 = None;
+            changed.insert(entry.url.clone());
+            continue;
+        }
+        if body_total.saturating_add(bytes) <= BODY_CACHE_LIMIT {
+            body_total += bytes;
+            continue;
+        }
+        entry.body = None;
+        entry.body_bytes = None;
+        entry.body_sha256 = None;
+        changed.insert(entry.url.clone());
+    }
+    let mut order = Vec::new();
+    for (entry_index, entry) in entries.iter().enumerate() {
+        for (range_index, range) in entry.ranges.iter().enumerate() {
+            order.push((range.accessed, entry_index, range_index));
+        }
+    }
+    order.sort_by_key(|left| std::cmp::Reverse(left.0));
+    let mut kept_ranges = std::collections::HashSet::new();
+    let mut range_total = 0u64;
+    let mut range_count = 0usize;
+    for (_, entry_index, range_index) in order {
+        let range = &entries[entry_index].ranges[range_index];
+        if range_count >= RANGE_CACHE_COUNT
+            || range_total.saturating_add(range.bytes) > RANGE_CACHE_LIMIT
+        {
+            continue;
+        }
+        range_total += range.bytes;
+        range_count += 1;
+        kept_ranges.insert((entry_index, range_index));
+    }
+    for (entry_index, entry) in entries.iter_mut().enumerate() {
+        let before = entry.ranges.len();
+        let mut index = 0usize;
+        entry.ranges.retain(|_| {
+            let kept = kept_ranges.contains(&(entry_index, index));
+            index += 1;
+            kept
+        });
+        if entry.ranges.len() != before {
+            changed.insert(entry.url.clone());
+        }
+    }
+    for entry in &entries {
+        if changed.contains(&entry.url) {
+            write_entry_at(&entry_dir, entry);
+        }
+    }
+    let kept_bodies = entries
+        .iter()
+        .filter_map(|entry| entry.body.clone())
+        .collect::<std::collections::HashSet<_>>();
+    let kept_range_files = entries
+        .iter()
+        .flat_map(|entry| entry.ranges.iter().map(|range| range.body.clone()))
+        .collect::<std::collections::HashSet<_>>();
+    for (directory, kept) in [(&body_dir, &kept_bodies), (&range_dir, &kept_range_files)] {
+        let Ok(files) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            if kept.contains(&name) || grana_file::artifact(&file.file_name()) {
+                continue;
+            }
+            let old = file
+                .metadata()
+                .ok()
+                .and_then(|metadata| grana_file::age(&metadata))
+                .is_some_and(|age| age >= ORPHAN_AGE);
+            if old {
+                let _ = std::fs::remove_file(file.path());
+            }
         }
     }
 }
@@ -703,118 +977,8 @@ impl Client {
         Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
     }
 
-    pub fn persist() {
-        if let Some(client) = SHARED.get() {
-            client.save_cache();
-        }
-    }
-
-    fn save_cache(&self) {
-        let mut entries = {
-            let cache = self
-                .cache
-                .lock_or_reset(|held| *held = HttpCache::default());
-            if !cache.dirty {
-                return;
-            }
-            cache.entries.values().cloned().collect::<Vec<_>>()
-        };
-        let Some(path) = cache_path() else {
-            return;
-        };
-        entries.sort_by(|left, right| {
-            right
-                .accessed
-                .cmp(&left.accessed)
-                .then_with(|| left.url.cmp(&right.url))
-        });
-        if entries.len() > CACHE_LIMIT {
-            entries.truncate(CACHE_LIMIT);
-        }
-        let mut body_total = 0u64;
-        for entry in &mut entries {
-            let Some(bytes) = entry.body_bytes else {
-                continue;
-            };
-            if body_total.saturating_add(bytes) <= BODY_CACHE_LIMIT {
-                body_total += bytes;
-                continue;
-            }
-            entry.body = None;
-            entry.body_bytes = None;
-            entry.body_sha256 = None;
-        }
-        let kept = entries
-            .iter()
-            .filter_map(|entry| entry.body.clone())
-            .collect::<std::collections::HashSet<_>>();
-        let mut order = Vec::new();
-        for (entry_index, entry) in entries.iter().enumerate() {
-            for (range_index, range) in entry.ranges.iter().enumerate() {
-                order.push((range.accessed, entry_index, range_index));
-            }
-        }
-        order.sort_by_key(|left| std::cmp::Reverse(left.0));
-        let mut kept_ranges = std::collections::HashSet::new();
-        let mut range_total = 0u64;
-        let mut range_count = 0usize;
-        for (_, entry_index, range_index) in order {
-            let range = &entries[entry_index].ranges[range_index];
-            if range_count >= RANGE_CACHE_COUNT
-                || range_total.saturating_add(range.bytes) > RANGE_CACHE_LIMIT
-            {
-                continue;
-            }
-            range_total += range.bytes;
-            range_count += 1;
-            kept_ranges.insert((
-                entries[entry_index].url.clone(),
-                range.range.clone(),
-                range.body.clone(),
-            ));
-        }
-        for entry in &mut entries {
-            let url = entry.url.clone();
-            entry.ranges.retain(|range| {
-                kept_ranges.contains(&(url.clone(), range.range.clone(), range.body.clone()))
-            });
-        }
-        let kept_range_files = entries
-            .iter()
-            .flat_map(|entry| entry.ranges.iter().map(|range| range.body.clone()))
-            .collect::<std::collections::HashSet<_>>();
-        let file = CacheFile { entries };
-        let Ok(text) = toml::to_string_pretty(&file) else {
-            return;
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if grana_file::write(&path, text.as_bytes()).is_ok() {
-            let mut cache = self
-                .cache
-                .lock_or_reset(|held| *held = HttpCache::default());
-            cache.dirty = false;
-            for (directory, kept) in [
-                (body_directory(), &kept),
-                (range_directory(), &kept_range_files),
-            ] {
-                if let Some(directory) = directory
-                    && let Ok(files) = std::fs::read_dir(&directory)
-                {
-                    for file in files.flatten() {
-                        let name = file.file_name().to_string_lossy().into_owned();
-                        if !kept.contains(&name) {
-                            let _ = std::fs::remove_file(file.path());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     fn cached(&self, url: &str) -> Option<Presence> {
-        let cache = self
+        let mut cache = self
             .cache
             .lock_or_reset(|held| *held = HttpCache::default());
         cache.presence(url)
@@ -873,12 +1037,7 @@ impl Client {
         let mut cache = self
             .cache
             .lock_or_reset(|held| *held = HttpCache::default());
-        if let Some(entry) = cache.entries.get_mut(url) {
-            entry.body = None;
-            entry.body_bytes = None;
-            entry.body_sha256 = None;
-            cache.dirty = true;
-        }
+        cache.forget_body(url);
     }
 
     fn remember(&self, url: &str, presence: &Presence) {
@@ -1898,15 +2057,22 @@ mod tests {
             .unwrap();
         assert_eq!(fetched.bytes.len(), 1024);
         assert_eq!(fetched.resumed, 0);
-        first.save_cache();
-        assert!(root.join(CACHE_FILE).is_file());
+        let cache = root.join(CACHE_DIR);
+        assert!(cache.join(ENTRY_DIR).is_dir());
+        assert!(cache.join(RANGE_DIR).is_dir());
         let second = Client::new();
-        let resumed = second
+        let full = second.get(&url, None).unwrap().unwrap();
+        assert_eq!(full.bytes.len(), 2048);
+        let third = Client::new();
+        let resumed = third
             .get(&url, Some(Span::Between(0, 1023)))
             .unwrap()
             .unwrap();
         assert_eq!(resumed.bytes, fetched.bytes);
         assert_eq!(resumed.resumed, 1024);
+        let body = third.get(&url, None).unwrap().unwrap();
+        assert_eq!(body.bytes, full.bytes);
+        assert!(cache.join(BODY_DIR).is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

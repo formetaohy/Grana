@@ -272,7 +272,7 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
             let Some(found) = decode::children(root, &tables_group)? else {
                 return Err(decode::metadata_error(
                     &origin,
-                    "the remote tables group cannot be enumerated without consolidated metadata, a table list or a grana manifest",
+                    "the remote tables group cannot be enumerated without consolidated metadata, a table list, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing",
                 ));
             };
             if found.is_empty() {

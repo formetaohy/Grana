@@ -228,6 +228,7 @@ pub fn synthesize_with(
         cancel,
         progress,
         sidecar: None,
+        metadata: &[],
     };
     grana_format::zarr::write_image(output, &mut image)
         .map_err(|error| Error::Write(error.to_string()))?;

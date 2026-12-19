@@ -12,7 +12,7 @@ use grana_project::ViewState;
 use grana_recipe::RenderParams;
 use grana_scene::Scene;
 use grana_session::{Command, Session};
-use grana_volume::Projection;
+use grana_volume::{Convention, Projection};
 
 use crate::Error;
 use crate::bricks::ImageBricks;
@@ -29,6 +29,7 @@ pub(crate) struct Request {
     pub lineage: Option<String>,
     pub transparent: bool,
     pub projection: Option<Projection>,
+    pub convention: Option<Convention>,
     pub params: Option<PathBuf>,
     pub write_params: Option<PathBuf>,
     pub save_view: Option<String>,
@@ -135,6 +136,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         lineage: arguments.lineage,
         transparent: arguments.transparent,
         projection: arguments.projection.map(|value| value.projection()),
+        convention: arguments.convention.map(|value| value.convention()),
         params: arguments.params,
         write_params: arguments.write_params,
         save_view: arguments.save_view,
@@ -245,12 +247,14 @@ pub(crate) fn run_measured_with(
             path: request.output.display().to_string(),
         });
     }
-    let params = match &request.params {
+    let mut params = match &request.params {
         Some(path) => {
             RenderParams::read(path).map_err(|error| Fault::external(error.to_string()))?
         }
         None => RenderParams::default(),
     };
+    let convention = request.convention.or(params.convention).unwrap_or_default();
+    params.convention = Some(convention);
     stream.stage(Stage::Open);
     let cancel = input.cancel().clone();
     let opening = Instant::now();
@@ -392,6 +396,7 @@ pub(crate) fn run_measured_with(
                 size.height(),
                 frame,
                 transparent,
+                convention,
             );
             let text = effective
                 .to_toml()
@@ -426,6 +431,7 @@ pub(crate) fn run_measured_with(
             frame,
             transparent,
             resume: request.resume,
+            convention,
         }
         .plan()?
     };
@@ -448,6 +454,7 @@ pub(crate) fn run_measured_with(
                 .to_string(),
         )
         .field("params", params_digest)
+        .field("convention", convention.name())
         .field("plan", plan.fingerprint())
         .field(
             "scene",
@@ -769,6 +776,7 @@ struct Job<'a> {
     frame: u32,
     transparent: bool,
     resume: bool,
+    convention: Convention,
 }
 
 impl Job<'_> {
@@ -793,7 +801,8 @@ impl Job<'_> {
                         look: None,
                     },
                     region,
-                ))
+                )
+                .with_convention(self.convention))
             }
             DestinationKind::Figure => {
                 if self.frame >= self.scene.frame_count() {
@@ -812,7 +821,8 @@ impl Job<'_> {
                         look: None,
                     },
                     region,
-                ))
+                )
+                .with_convention(self.convention))
             }
             DestinationKind::Movie => {
                 let poses =
@@ -836,6 +846,7 @@ impl Job<'_> {
                     region,
                 )
                 .with_resume(self.resume)
+                .with_convention(self.convention)
                 .with_fingerprint(fingerprint))
             }
             DestinationKind::Sequence => {
@@ -860,6 +871,7 @@ impl Job<'_> {
                     region,
                 )
                 .with_resume(self.resume)
+                .with_convention(self.convention)
                 .with_fingerprint(fingerprint))
             }
             DestinationKind::Lineage => {

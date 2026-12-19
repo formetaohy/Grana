@@ -11,7 +11,7 @@ mod yuv;
 
 pub use error::Error;
 pub use format::Format;
-pub use frames::{MovieFrames, MovieStart, encode_rgba_png};
+pub use frames::{MovieFrames, MovieSpec, MovieStart, encode_rgba_png, encode_rgba_png_with_text};
 pub use record::Recorder;
 pub use recovery::{Recovery, diagnose_movie, diagnose_sequence};
 pub use sequence::{Sequence, Start};

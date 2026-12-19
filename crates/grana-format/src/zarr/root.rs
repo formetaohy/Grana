@@ -21,6 +21,7 @@ use crate::zarr::witness::{self, Local};
 
 const BLOCK_LIMIT: u64 = 64 << 20;
 const PROBE_TTL: Duration = Duration::from_secs(60);
+const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"];
 
 #[derive(Clone)]
 pub struct Root {
@@ -582,37 +583,12 @@ impl RemoteStore {
         let trimmed = group.trim_matches('/');
         self.children_optional(trimmed)?.ok_or_else(|| {
             format!(
-                "the remote group `{trimmed}` cannot be enumerated without consolidated metadata, element metadata or a grana manifest"
+                "the remote group `{trimmed}` cannot be enumerated without consolidated metadata, element metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing"
             )
         })
     }
 
-    fn children_optional(&self, group: &str) -> Result<Option<Vec<String>>, String> {
-        let trimmed = group.trim_matches('/');
-        let consolidated = {
-            let mut held = self
-                .hierarchy
-                .lock_or_reset(|held| *held = Hierarchy::Unloaded);
-            if matches!(*held, Hierarchy::Unloaded) {
-                *held = match self.load_consolidated()? {
-                    Some(hierarchy) => Hierarchy::Loaded(hierarchy),
-                    None => Hierarchy::Absent,
-                };
-            }
-            match &*held {
-                Hierarchy::Loaded(hierarchy) => {
-                    return Ok(Some(
-                        hierarchy
-                            .get(trimmed)
-                            .map(|names| names.iter().cloned().collect())
-                            .unwrap_or_default(),
-                    ));
-                }
-                Hierarchy::Absent => false,
-                Hierarchy::Unloaded => unreachable!("the hierarchy loaded"),
-            }
-        };
-        let _ = consolidated;
+    fn derived_children(&self, trimmed: &str) -> Result<Option<Vec<String>>, String> {
         {
             let held = self
                 .derived
@@ -667,8 +643,32 @@ impl RemoteStore {
                     .unwrap_or_default(),
             ));
         }
+        Ok(None)
+    }
+
+    fn children_optional(&self, group: &str) -> Result<Option<Vec<String>>, String> {
+        let trimmed = group.trim_matches('/');
+        {
+            let mut held = self
+                .hierarchy
+                .lock_or_reset(|held| *held = Hierarchy::Unloaded);
+            if matches!(*held, Hierarchy::Unloaded) {
+                *held = match self.load_consolidated()? {
+                    Some(hierarchy) => Hierarchy::Loaded(hierarchy),
+                    None => Hierarchy::Absent,
+                };
+            }
+            if let Hierarchy::Loaded(hierarchy) = &*held {
+                return Ok(Some(
+                    hierarchy
+                        .get(trimmed)
+                        .map(|names| names.iter().cloned().collect())
+                        .unwrap_or_default(),
+                ));
+            }
+        }
+        let derived = self.derived_children(trimmed)?;
         if self.target.s3_parts().is_some() {
-            const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"];
             let location = if trimmed.is_empty() {
                 self.target.display().to_string()
             } else {
@@ -678,14 +678,17 @@ impl RemoteStore {
                 .client
                 .list_children(&location)
                 .map_err(|error| error.to_string())?;
-            return Ok(Some(
+            let mut names = derived.unwrap_or_default();
+            names.extend(
                 listed
                     .into_iter()
-                    .filter(|name| !MARKERS.contains(&name.as_str()))
-                    .collect(),
-            ));
+                    .filter(|name| !MARKERS.contains(&name.as_str())),
+            );
+            names.sort();
+            names.dedup();
+            return Ok(Some(names));
         }
-        Ok(None)
+        Ok(derived)
     }
 
     fn metadata_attributes(
@@ -776,6 +779,13 @@ impl RemoteStore {
             self.derive_spatialdata(&attributes, &mut derived, &mut names)?;
         }
         if names.is_empty() {
+            if attributes
+                .get("encoding-type")
+                .and_then(serde_json::Value::as_str)
+                == Some("dict")
+            {
+                return Ok(None);
+            }
             let leaf = [
                 "encoding-type",
                 "encoding-version",

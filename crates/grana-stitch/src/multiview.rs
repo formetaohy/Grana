@@ -364,6 +364,7 @@ pub fn deconvolve_to(
         cancel,
         progress: &mut write,
         sidecar: None,
+        metadata: &[],
     };
     let written = grana_format::zarr::write_image(output, &mut image)
         .map_err(|error| Error::new(error.to_string()))?;

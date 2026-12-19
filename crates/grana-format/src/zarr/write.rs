@@ -775,6 +775,7 @@ mod tests {
             cancel: &cancel,
             progress: &mut progress,
             sidecar: None,
+            metadata: &[],
         };
         write_image(&path, &mut spec).unwrap();
         let image = crate::zarr::Image::open(&path).unwrap();

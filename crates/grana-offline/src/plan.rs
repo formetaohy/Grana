@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use grana_animation::Look;
 use grana_display::{Camera, CameraState, OutputSize};
 use grana_i18n::Fault;
-use grana_volume::{Pyramid, Region};
+use grana_volume::{Convention, Pyramid, Region};
 
 const WIDE_CEILING: u64 = 1 << 30;
 
@@ -97,6 +97,7 @@ pub struct Plan {
     overlay: Overlay,
     resume: bool,
     fingerprint: Option<String>,
+    convention: Convention,
 }
 
 impl Plan {
@@ -120,11 +121,17 @@ impl Plan {
             overlay: Overlay::Full,
             resume: false,
             fingerprint: None,
+            convention: Convention::default(),
         }
     }
 
     pub fn with_resume(mut self, resume: bool) -> Self {
         self.resume = resume;
+        self
+    }
+
+    pub fn with_convention(mut self, convention: Convention) -> Self {
+        self.convention = convention;
         self
     }
 
@@ -267,6 +274,7 @@ impl Plan {
                 Some(fingerprint) => format!("{fingerprint}|{suffix}"),
                 None => suffix.to_string(),
             }),
+            convention: self.convention,
         }
     }
 
@@ -320,6 +328,10 @@ impl Plan {
         self.resume
     }
 
+    pub(crate) fn convention(&self) -> Convention {
+        self.convention
+    }
+
     pub fn output_size(&self) -> [u32; 2] {
         self.size.to_array()
     }
@@ -340,13 +352,14 @@ impl Plan {
             Destination::Picture => "picture".to_string(),
         };
         let mut text = format!(
-            "{}|{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{}|{}|{}|{:?}",
             kind,
             self.size.width(),
             self.size.height(),
             self.transparent,
             self.fps,
             self.samples,
+            self.convention.name(),
             self.region
         );
         if let Some(fingerprint) = &self.fingerprint {

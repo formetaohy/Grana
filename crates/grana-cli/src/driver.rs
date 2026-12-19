@@ -7,7 +7,7 @@ use grana_engine::{Engine, View};
 use grana_event::{Control as Input, Stage, Stream};
 use grana_gpu::Headless;
 use grana_session::{Command, Session};
-use grana_volume::Projection;
+use grana_volume::{Convention, DisplayOrientation, ORIENTATION_KEY, Projection, ViewKind};
 use serde::Deserialize;
 
 const STEP_LIMIT: Duration = Duration::from_secs(240);
@@ -23,6 +23,7 @@ pub(crate) struct Script {
     timeout: Option<u64>,
     delivery: Option<String>,
     samples: Option<u32>,
+    convention: Option<String>,
     steps: Vec<Step>,
 }
 
@@ -227,6 +228,14 @@ pub(crate) fn run(
     if script.steps.is_empty() {
         return Err("a session script holds at least one step".to_string());
     }
+    let convention = match script.convention.as_deref() {
+        Some(name) => Convention::from_name(name).ok_or_else(|| {
+            format!(
+                "a session script names the convention `{name}`; use neurological or radiological"
+            )
+        })?,
+        None => Convention::default(),
+    };
     grana_plan::validate_target("session", &script.output, grana_plan::Shape::Directory)
         .map_err(|error| error.to_string())?;
     control.poll_cancel(stream);
@@ -370,6 +379,7 @@ pub(crate) fn run(
         headless: &headless,
         session: &mut session,
         camera: Camera::new(35.0),
+        convention,
         size,
         budget,
         samples,
@@ -430,6 +440,7 @@ fn apply(
     camera: &mut Camera,
     step: &Step,
     size: [u32; 2],
+    convention: Convention,
 ) -> Result<(), String> {
     if let Some(projection) = step.projection.as_deref() {
         let projection = parse_projection(projection).ok_or_else(|| {
@@ -487,7 +498,7 @@ fn apply(
         };
         let pyramid = scene.dataset.pyramid();
         let level = pyramid.level(0);
-        let frame = pyramid.slice_frame(axis);
+        let frame = pyramid.slice_frame(axis, convention);
         if camera.slice().is_none_or(|slice| slice.axis() != axis) {
             let index = frame.count() / 2;
             camera.set_slice(grana_display::Slice::new(
@@ -608,6 +619,7 @@ struct Driver<'a> {
     headless: &'a Headless,
     session: &'a mut Session,
     camera: Camera,
+    convention: Convention,
     size: [u32; 2],
     budget: u64,
     samples: Driving,
@@ -639,7 +651,7 @@ impl Driver<'_> {
         }
         self.engine.reset_cadence();
         self.engine.set_level_pin(step.level);
-        apply(self.session, &mut self.camera, step, size)?;
+        apply(self.session, &mut self.camera, step, size, self.convention)?;
         let started = Instant::now();
         let mut iterations = 0u32;
         let mut info = grana_render::FrameInfo::default();
@@ -887,8 +899,30 @@ impl Driver<'_> {
         let image = format!("{stem}.png");
         let path = self.output.join(&image);
         self.stream.stage_detail(Stage::Write, &image);
-        grana_raster::write(&path, &raster)
-            .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+        let orientation = self
+            .session
+            .scene()
+            .map(|scene| {
+                let (kind, right, up) = match self.camera.slice() {
+                    Some(slice) => (ViewKind::Slice, slice.right(), slice.up()),
+                    None => (ViewKind::Volume, self.camera.right(), self.camera.up()),
+                };
+                DisplayOrientation::new(
+                    self.convention,
+                    kind,
+                    scene.dataset.pyramid().anatomy(),
+                    right,
+                    up,
+                )
+                .encode()
+            })
+            .unwrap_or_default();
+        grana_raster::write_with_text(
+            &path,
+            &raster,
+            Some((ORIENTATION_KEY, orientation.as_str())),
+        )
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
         let time = self.session.scene().map_or(0, |scene| scene.time());
         Ok(Row {
             name: step.name.clone().unwrap_or(stem),

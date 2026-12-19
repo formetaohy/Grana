@@ -11,6 +11,7 @@ pub const COLOR_TABLES: &str = "channels";
 pub const PRIOR: &str = "prior";
 
 pub const APPEARANCE: &str = "appearance";
+pub const DISPLAY_ORIENTATION: &str = "display_orientation";
 
 const MARKER: &str = "1";
 

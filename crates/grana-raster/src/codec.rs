@@ -37,6 +37,10 @@ pub fn read(path: &Path) -> Result<Raster, Error> {
 }
 
 pub fn encode(raster: &Raster) -> Result<Vec<u8>, Error> {
+    encode_with_text(raster, None)
+}
+
+pub fn encode_with_text(raster: &Raster, text: Option<(&str, &str)>) -> Result<Vec<u8>, Error> {
     let mut buffer = Vec::new();
     let fault = |detail: String| Error::Encode { detail };
     {
@@ -45,6 +49,11 @@ pub fn encode(raster: &Raster) -> Result<Vec<u8>, Error> {
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
         configure_png(&mut encoder);
+        if let Some((key, value)) = text {
+            encoder
+                .add_itxt_chunk(key.to_string(), value.to_string())
+                .map_err(|error| fault(error.to_string()))?;
+        }
         let mut writer = encoder
             .write_header()
             .map_err(|error| fault(error.to_string()))?;
@@ -67,7 +76,15 @@ fn straight(pixels: &[u8]) -> Vec<u8> {
 }
 
 pub fn write(path: &Path, raster: &Raster) -> Result<(), Error> {
-    let bytes = encode(raster)?;
+    write_with_text(path, raster, None)
+}
+
+pub fn write_with_text(
+    path: &Path,
+    raster: &Raster,
+    text: Option<(&str, &str)>,
+) -> Result<(), Error> {
+    let bytes = encode_with_text(raster, text)?;
     grana_file::write(path, &bytes).map_err(|error| Error::Write {
         path: path.to_path_buf(),
         detail: error.to_string(),
@@ -116,9 +133,10 @@ pub fn encode16_stream(
     size: [u32; 2],
     samples: usize,
     row: Stream16Row<'_>,
+    text: Option<(&str, &str)>,
 ) -> Result<Vec<u8>, Error> {
     let mut buffer = Vec::new();
-    encode16_into(&mut buffer, size, samples, row)?;
+    encode16_into(&mut buffer, size, samples, row, text)?;
     Ok(buffer)
 }
 
@@ -127,6 +145,7 @@ pub fn write16_stream(
     size: [u32; 2],
     samples: usize,
     row: Stream16Row<'_>,
+    text: Option<(&str, &str)>,
 ) -> Result<(), Error> {
     let write = |detail: String| Error::Write {
         path: path.to_path_buf(),
@@ -134,7 +153,7 @@ pub fn write16_stream(
     };
     let atomic = grana_file::Atomic::file(path).map_err(|error| write(error.to_string()))?;
     let file = std::fs::File::create(atomic.staging()).map_err(|error| write(error.to_string()))?;
-    encode16_into(BufWriter::new(file), size, samples, row)
+    encode16_into(BufWriter::new(file), size, samples, row, text)
         .map_err(|error| write(error.to_string()))?;
     atomic.commit().map_err(|error| write(error.to_string()))
 }
@@ -144,6 +163,7 @@ fn encode16_into(
     size: [u32; 2],
     samples: usize,
     row: Stream16Row<'_>,
+    text: Option<(&str, &str)>,
 ) -> Result<(), Error> {
     assert!(
         size[0] > 0 && size[1] > 0,
@@ -163,6 +183,11 @@ fn encode16_into(
     encoder.set_depth(png::BitDepth::Sixteen);
     encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
     configure_png(&mut encoder);
+    if let Some((key, value)) = text {
+        encoder
+            .add_itxt_chunk(key.to_string(), value.to_string())
+            .map_err(|error| fault(error.to_string()))?;
+    }
     let mut writer = encoder
         .write_header()
         .map_err(|error| fault(error.to_string()))?;

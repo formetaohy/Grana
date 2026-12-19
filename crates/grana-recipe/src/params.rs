@@ -4,7 +4,7 @@ use glam::Vec3;
 use grana_display::{Camera, CameraProjection, CameraState, Shading};
 use grana_scene::Scene;
 use grana_session::{Command, Session};
-use grana_volume::{Clip, GAMMA_MAXIMUM, GAMMA_MINIMUM, Intensity, Projection};
+use grana_volume::{Clip, Convention, GAMMA_MAXIMUM, GAMMA_MINIMUM, Intensity, Projection};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
@@ -28,6 +28,8 @@ pub struct RenderParams {
     pub clip: Option<ClipParams>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slice: Option<SliceParams>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub convention: Option<Convention>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<CameraParams>,
     #[serde(default, rename = "channel", skip_serializing_if = "Vec::is_empty")]
@@ -307,7 +309,7 @@ impl RenderParams {
                     .ok_or_else(|| Error::detail("the session holds no scene".to_string()))?;
                 let pyramid = scene.dataset.pyramid();
                 let level = pyramid.level(0);
-                let frame = pyramid.slice_frame(axis);
+                let frame = pyramid.slice_frame(axis, self.convention.unwrap_or_default());
                 let last = frame.count().saturating_sub(1);
                 let index = if last == 0 {
                     0
@@ -375,6 +377,7 @@ impl RenderParams {
         height: u32,
         frame: u32,
         transparent: bool,
+        convention: Convention,
     ) -> Self {
         let scene = session
             .scene()
@@ -384,7 +387,10 @@ impl RenderParams {
             let pyramid = scene.dataset.pyramid();
             let level = pyramid.level(0);
             let index = level.slice_index(slice.axis(), state.pivot);
-            let last = pyramid.slice_frame(slice.axis()).count().saturating_sub(1);
+            let last = pyramid
+                .slice_frame(slice.axis(), convention)
+                .count()
+                .saturating_sub(1);
             SliceParams {
                 axis: Some(slice.axis()),
                 depth: Some(if last == 0 {
@@ -421,6 +427,7 @@ impl RenderParams {
             shading: Some(ShadingParams::of(scene.shading)),
             clip: Some(ClipParams { normal, offset }),
             slice,
+            convention: Some(convention),
             camera: Some(CameraParams::of(state)),
             channels,
         }

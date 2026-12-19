@@ -81,6 +81,7 @@ pub struct ImageSpec<'a> {
     pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
     pub sidecar: Option<(&'a str, &'a str)>,
+    pub metadata: &'a [(&'a str, &'a str)],
 }
 
 impl ImageSpec<'_> {

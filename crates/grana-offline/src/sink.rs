@@ -5,8 +5,8 @@ use grana_archive::{Channel, Fill, ImageSpec};
 use grana_render::Pixels;
 use grana_scene::Scene;
 use grana_sync::Cancel;
-use grana_video::{MovieFrames, Sequence, Timing, encode_rgba_png};
-use grana_volume::{Extent, Level, Spacing, VoxelData};
+use grana_video::{MovieFrames, Sequence, Timing, encode_rgba_png_with_text};
+use grana_volume::{Extent, Level, ORIENTATION_KEY, Spacing, VoxelData};
 use rayon::prelude::*;
 
 use grana_i18n::Fault;
@@ -41,14 +41,14 @@ pub(crate) enum Sink {
     },
     Movie {
         frames: MovieFrames,
-        pending: Vec<(u32, Vec<u8>)>,
+        pending: Vec<(u32, Vec<u8>, String)>,
         size: [u32; 2],
         transparent: bool,
         timing: Timing,
     },
     Sequence {
         sequence: Sequence,
-        pending: Vec<(u32, Vec<u16>)>,
+        pending: Vec<(u32, Vec<u16>, String)>,
         size: [u32; 2],
         samples: usize,
         transparent: bool,
@@ -83,7 +83,7 @@ fn quantize16(picture: Pixels<'_>, size: [u32; 2], samples: usize, transparent: 
 
 fn flush_sequence(
     sequence: &mut Sequence,
-    pending: &mut Vec<(u32, Vec<u16>)>,
+    pending: &mut Vec<(u32, Vec<u16>, String)>,
     size: [u32; 2],
     samples: usize,
     timing: &mut Timing,
@@ -95,12 +95,17 @@ fn flush_sequence(
     let started = Instant::now();
     let encoded = pending
         .par_iter()
-        .map(|(time, data)| {
-            let png = grana_raster::encode16_stream(size, samples, &mut |line, out| {
-                let start = line as usize * stride;
-                out.copy_from_slice(&data[start..start + stride]);
-                Ok(())
-            })
+        .map(|(time, data, orientation)| {
+            let png = grana_raster::encode16_stream(
+                size,
+                samples,
+                &mut |line, out| {
+                    let start = line as usize * stride;
+                    out.copy_from_slice(&data[start..start + stride]);
+                    Ok(())
+                },
+                Some((ORIENTATION_KEY, orientation.as_str())),
+            )
             .map_err(|error| Fault::external(error.to_string()))?;
             Ok((*time, png))
         })
@@ -120,7 +125,7 @@ fn flush_sequence(
 
 fn flush_movie(
     frames: &mut MovieFrames,
-    pending: &mut Vec<(u32, Vec<u8>)>,
+    pending: &mut Vec<(u32, Vec<u8>, String)>,
     size: [u32; 2],
     timing: &mut Timing,
 ) -> Result<(), Fault> {
@@ -130,8 +135,8 @@ fn flush_movie(
     let started = Instant::now();
     let encoded = pending
         .par_iter()
-        .map(|(time, rgba)| {
-            encode_rgba_png(size, rgba)
+        .map(|(time, rgba, orientation)| {
+            encode_rgba_png_with_text(size, rgba, Some((ORIENTATION_KEY, orientation.as_str())))
                 .map(|png| (*time, png))
                 .map_err(|error| Fault::external(error.to_string()))
         })
@@ -168,6 +173,7 @@ impl Sink {
         scene: &Scene,
         physical: f32,
         transparent: bool,
+        orientation: &str,
     ) -> Result<(), Fault> {
         let size = picture.size();
         match self {
@@ -179,10 +185,16 @@ impl Sink {
                     transparent,
                     false,
                 );
-                grana_raster::write16_stream(path, size, quantizer.samples(), &mut |line, row| {
-                    quantizer.row16(line, picture.row(line), row);
-                    Ok(())
-                })
+                grana_raster::write16_stream(
+                    path,
+                    size,
+                    quantizer.samples(),
+                    &mut |line, row| {
+                        quantizer.row16(line, picture.row(line), row);
+                        Ok(())
+                    },
+                    Some((ORIENTATION_KEY, orientation)),
+                )
                 .map_err(|error| Fault::Write {
                     path: path.display().to_string(),
                     detail: error.to_string(),
@@ -234,6 +246,7 @@ impl Sink {
                 };
                 let cancel = Cancel::new();
                 let mut progress = |_: usize, _: usize| {};
+                let metadata = [(grana_archive::DISPLAY_ORIENTATION, orientation)];
                 grana_format::tiff::write_archive(
                     path,
                     &mut ImageSpec {
@@ -245,11 +258,12 @@ impl Sink {
                         interval: Some(scene.dataset.frame_interval()),
                         sample: grana_volume::VoxelFormat::U16,
                         calibration: scene.dataset.pyramid().calibration(),
-                        orientations: [None; 3],
+                        orientations: scene.dataset.pyramid().orientations(),
                         fill: Fill::EveryLevel(&fill),
                         cancel: &cancel,
                         progress: &mut progress,
                         sidecar: None,
+                        metadata: &metadata,
                     },
                 )
                 .map(|_| ())
@@ -270,7 +284,7 @@ impl Sink {
                 timing,
             } => {
                 let rgba = crate::quantize::rgba8(picture, *transparent);
-                pending.push((time, rgba));
+                pending.push((time, rgba, orientation.to_string()));
                 if pending.len() >= chunk_limit(*size, 4) {
                     flush_movie(frames, pending, *size, timing)?;
                 }
@@ -285,7 +299,7 @@ impl Sink {
                 timing,
             } => {
                 let data = quantize16(picture, *size, *samples, *transparent);
-                pending.push((time, data));
+                pending.push((time, data, orientation.to_string()));
                 if pending.len() >= chunk_limit(*size, (*samples as u64) * 2) {
                     flush_sequence(sequence, pending, *size, *samples, timing)?;
                 }
@@ -300,8 +314,9 @@ impl Sink {
             } => {
                 let started = Instant::now();
                 let rgba = crate::quantize::rgba8(picture, *transparent);
-                let png = grana_video::encode_rgba_png(size, &rgba)
-                    .map_err(|error| Fault::external(error.to_string()))?;
+                let png =
+                    encode_rgba_png_with_text(size, &rgba, Some((ORIENTATION_KEY, orientation)))
+                        .map_err(|error| Fault::external(error.to_string()))?;
                 timing.encode_ms += started.elapsed().as_secs_f64() * 1.0e3;
                 let started = Instant::now();
                 let path = directory.join(format!("{stem}-{:04}-t{time:04}.png", *next));

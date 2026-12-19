@@ -440,6 +440,9 @@ impl Image {
             .unwrap_or_else(|| dataset_name(path));
         let stored = pyramid_levels.len();
         let stamp = files.stamp();
+        let orientations = [0, 1, 2].map(|axis| {
+            lookup(&format!("orientation.{axis}")).and_then(grana_volume::Orientation::from_name)
+        });
         Ok(Self {
             path: path.to_path_buf(),
             name,
@@ -451,7 +454,8 @@ impl Image {
                 interval,
                 placement,
                 calibration,
-            ),
+            )
+            .with_orientations(orientations),
             levels,
             series: declared,
             files,

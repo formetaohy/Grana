@@ -1,4 +1,11 @@
 use glam::Vec3;
+use serde::{Deserialize, Serialize};
+
+use crate::Basis;
+
+const DIRECTION_THRESHOLD: f32 = 0.5;
+
+pub const ORIENTATION_KEY: &str = "grana-orientation";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Orientation {
@@ -28,6 +35,44 @@ pub enum Orientation {
     BaseToApex,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Convention {
+    #[default]
+    Neurological,
+    Radiological,
+}
+
+impl Convention {
+    pub const ALL: [Self; 2] = [Self::Neurological, Self::Radiological];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Neurological => "neurological",
+            Self::Radiological => "radiological",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|held| held.name() == name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewKind {
+    Slice,
+    Volume,
+}
+
+impl ViewKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Slice => "slice",
+            Self::Volume => "volume",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Directions {
     pub left: Option<&'static str>,
@@ -39,6 +84,165 @@ pub struct Directions {
 impl Directions {
     pub fn is_empty(self) -> bool {
         self.left.is_none() && self.right.is_none() && self.up.is_none() && self.down.is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anatomical {
+    direction: Vec3,
+    negative: &'static str,
+    positive: &'static str,
+}
+
+impl Anatomical {
+    pub fn direction(self) -> Vec3 {
+        self.direction
+    }
+
+    pub fn negative(self) -> &'static str {
+        self.negative
+    }
+
+    pub fn positive(self) -> &'static str {
+        self.positive
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Anatomy {
+    axes: [Option<Anatomical>; 3],
+}
+
+impl Anatomy {
+    pub fn of(basis: Basis, orientations: [Option<Orientation>; 3]) -> Self {
+        let axes = [0, 1, 2].map(|axis| {
+            let orientation = orientations[axis]?;
+            let column = Vec3::from(basis.column(axis));
+            let length = column.length();
+            (length > 0.0).then(|| Anatomical {
+                direction: column / length,
+                negative: orientation.source_label(),
+                positive: orientation.target_label(),
+            })
+        });
+        Self { axes }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.axes.iter().all(Option::is_none)
+    }
+
+    pub fn axes(self) -> impl Iterator<Item = Anatomical> {
+        self.axes.into_iter().flatten()
+    }
+
+    pub fn screen_directions(self, right: Vec3, up: Vec3) -> Directions {
+        let mut directions = Directions::default();
+        let horizontal = self.axes.iter().flatten().max_by(|left, right_axis| {
+            left.direction
+                .dot(right)
+                .abs()
+                .total_cmp(&right_axis.direction.dot(right).abs())
+        });
+        if let Some(axis) = horizontal {
+            let dot = axis.direction.dot(right);
+            if dot.abs() >= DIRECTION_THRESHOLD {
+                let (negative, positive) = if dot > 0.0 {
+                    (axis.negative, axis.positive)
+                } else {
+                    (axis.positive, axis.negative)
+                };
+                directions.left = Some(negative);
+                directions.right = Some(positive);
+            }
+        }
+        let vertical = self.axes.iter().flatten().max_by(|left, right_axis| {
+            left.direction
+                .dot(up)
+                .abs()
+                .total_cmp(&right_axis.direction.dot(up).abs())
+        });
+        if let Some(axis) = vertical {
+            let dot = axis.direction.dot(up);
+            if dot.abs() >= DIRECTION_THRESHOLD {
+                let (negative, positive) = if dot > 0.0 {
+                    (axis.negative, axis.positive)
+                } else {
+                    (axis.positive, axis.negative)
+                };
+                directions.down = Some(negative);
+                directions.up = Some(positive);
+            }
+        }
+        directions
+    }
+
+    pub fn encode(self) -> String {
+        self.axes
+            .iter()
+            .enumerate()
+            .filter_map(|(axis, held)| {
+                held.map(|held| format!("{axis}:{}/{}", held.negative, held.positive))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DisplayOrientation {
+    convention: Convention,
+    kind: ViewKind,
+    anatomy: Anatomy,
+    directions: Directions,
+}
+
+impl DisplayOrientation {
+    pub fn new(
+        convention: Convention,
+        kind: ViewKind,
+        anatomy: Anatomy,
+        right: Vec3,
+        up: Vec3,
+    ) -> Self {
+        Self {
+            convention,
+            kind,
+            anatomy,
+            directions: anatomy.screen_directions(right, up),
+        }
+    }
+
+    pub fn convention(self) -> Convention {
+        self.convention
+    }
+
+    pub fn directions(self) -> Directions {
+        self.directions
+    }
+
+    pub fn encode(self) -> String {
+        let mut parts = vec![
+            format!("convention={}", self.convention.name()),
+            format!("view={}", self.kind.name()),
+        ];
+        let anatomy = self.anatomy.encode();
+        if !anatomy.is_empty() {
+            parts.push(format!("axes={anatomy}"));
+        }
+        if let Some(label) = self.directions.left {
+            parts.push(format!("left={label}"));
+        }
+        if let Some(label) = self.directions.right {
+            parts.push(format!("right={label}"));
+        }
+        if let Some(label) = self.directions.up {
+            parts.push(format!("up={label}"));
+        }
+        if let Some(label) = self.directions.down {
+            parts.push(format!("down={label}"));
+        }
+        parts.join("; ")
     }
 }
 
@@ -135,6 +339,10 @@ impl Orientation {
             "inferior" | "ventral" | "palmar" | "plantar" | "deep" | "basal" | "base" => -Vec3::Z,
             other => panic!("the orientation target `{other}` has no anatomical vector"),
         }
+    }
+
+    pub fn lateral(self) -> bool {
+        self.vector().x.abs() > DIRECTION_THRESHOLD
     }
 }
 

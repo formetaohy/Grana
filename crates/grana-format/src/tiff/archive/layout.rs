@@ -420,6 +420,17 @@ fn annotations(spec: &ImageSpec<'_>) -> String {
     if let Some(text) = grana_archive::appearance_text(&appearances) {
         entries.push((grana_archive::APPEARANCE.to_string(), text));
     }
+    for (axis, orientation) in spec.orientations.iter().enumerate() {
+        if let Some(orientation) = orientation {
+            entries.push((
+                format!("orientation.{axis}"),
+                orientation.name().to_string(),
+            ));
+        }
+    }
+    for (key, value) in spec.metadata {
+        entries.push((key.to_string(), value.to_string()));
+    }
     for (key, value) in entries {
         xml.push_str(&format!(
             "   <Value><M>{}</M><S>{}</S></Value>\n",

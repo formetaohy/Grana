@@ -108,8 +108,16 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
             ));
         }
         None => {
+            let Some(names) = children(root, &path)? else {
+                return Err(metadata_error(
+                    &origin,
+                    format!(
+                        "the remote `{slot}` frame cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing"
+                    ),
+                ));
+            };
             let mut held = Vec::new();
-            for name in children(root, &path)?.unwrap_or_default() {
+            for name in names {
                 if name != index_name {
                     held.push((name.clone(), column(root, &path, &name)?));
                 }
@@ -265,7 +273,15 @@ pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Ve
     if !present(root, &path)? {
         return Ok(Vec::new());
     }
-    Ok(children(root, &path)?.unwrap_or_default())
+    let origin = root.tag(&path);
+    children(root, &path)?.ok_or_else(|| {
+        metadata_error(
+            &origin,
+            format!(
+                "the remote `{slot}` mapping cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing"
+            ),
+        )
+    })
 }
 
 pub(super) fn text_attributes(

@@ -75,7 +75,7 @@ impl Recorder {
             Format::H264 => Compressor::Lossy(Box::new(Encoder::new(size, fps)?)),
         };
         let clip = Clip {
-            movie: Movie::create(path, size, fps, format)?,
+            movie: Movie::create(path, size, fps, format, None)?,
             compressor,
         };
         let aborted = Cancel::new();

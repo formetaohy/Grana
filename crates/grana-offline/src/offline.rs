@@ -340,6 +340,9 @@ impl Offline {
             self.renderer.set_profiling(true);
             self.passes = None;
             self.profiled = 0;
+            let metadata = plan.poses().first().map(|pose| {
+                crate::export::display_orientation(&scene, &pose.camera, plan.convention())
+            });
             let mut export = match Export::start(
                 &plan,
                 crate::export::Setup {
@@ -348,6 +351,7 @@ impl Offline {
                     levels,
                     language,
                     samples,
+                    metadata: metadata.as_deref(),
                 },
             ) {
                 Ok(export) => export,

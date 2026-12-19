@@ -270,6 +270,7 @@ fn write_stack(
             cancel,
             progress: &mut progress,
             sidecar: None,
+            metadata: &[],
         },
     )
     .map_err(|error| Fault::Write {

@@ -8,7 +8,7 @@ use grana_display::{CATEGORICAL, Camera, Palette};
 use grana_i18n::Language;
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, Scene};
-use grana_volume::{Clip, Directions, Region, Space};
+use grana_volume::{Anatomy, Clip, Directions, Region, Space};
 
 use crate::annotation::{self, Item as AnnotationItem};
 use crate::labels::{self, Label, LabelScratch};
@@ -191,6 +191,7 @@ pub struct Viewport<'a> {
     pub filament: Option<&'a crate::filament::FilamentOverlay<'a>>,
     pub fault: Option<&'a str>,
     pub space: Space,
+    pub anatomy: Anatomy,
 }
 
 pub struct Handle {
@@ -225,6 +226,8 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
             backdrop: true,
             scale: true,
             directions: None,
+            anatomy: Anatomy::default(),
+            camera: None,
         },
     );
     if let Some(fault) = overlay.fault {
@@ -247,7 +250,7 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
         );
         painter.text_at(origin, &text, style);
     }
-    orientation(painter, overlay.safe, overlay.camera);
+    orientation(painter, overlay.safe, overlay.camera, overlay.anatomy);
     if !overlay.labels.is_empty() {
         let mut scratch = overlay.labels_scratch.borrow_mut();
         let placed = labels::volume_labels(
@@ -365,10 +368,12 @@ pub fn handles(overlay: &Viewport<'_>) -> Vec<Handle> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Frame {
+pub(crate) struct Frame<'a> {
     pub(crate) backdrop: bool,
     pub(crate) scale: bool,
     pub(crate) directions: Option<Directions>,
+    pub(crate) anatomy: Anatomy,
+    pub(crate) camera: Option<&'a Camera>,
 }
 
 pub(crate) fn figure(
@@ -378,7 +383,7 @@ pub(crate) fn figure(
     space: Space,
     legends: &[Legend],
     caption: Option<&Placed>,
-    frame: Frame,
+    frame: Frame<'_>,
 ) {
     if frame.scale {
         scale_bar(painter, rect, world_per_point, space, frame.backdrop);
@@ -386,6 +391,12 @@ pub(crate) fn figure(
     paint_caption(painter, rect, caption, frame.backdrop);
     paint_legends(painter, rect, legends, frame.backdrop);
     paint_directions(painter, rect, frame.directions, frame.backdrop);
+    if let Some(camera) = frame.camera
+        && camera.slice().is_none()
+        && !frame.anatomy.is_empty()
+    {
+        orientation(painter, rect, camera, frame.anatomy);
+    }
 }
 
 fn paint_directions(
@@ -762,7 +773,7 @@ fn scale_bar(
     painter.text_at(Vec2::new(left + points + 7.0, bottom - 7.0), &label, style);
 }
 
-fn orientation(painter: &mut Painter, rect: Rect, camera: &Camera) {
+fn orientation(painter: &mut Painter, rect: Rect, camera: &Camera, anatomy: Anatomy) {
     if rect.width() < 240.0 || rect.height() < 200.0 {
         return;
     }
@@ -770,6 +781,26 @@ fn orientation(painter: &mut Painter, rect: Rect, camera: &Camera) {
     let right = camera.right();
     let up = camera.up();
     let forward = camera.forward();
+    let mut painted = 0usize;
+    for (index, axis) in anatomy.axes().enumerate() {
+        painted += 1;
+        let direction = Vec2::new(axis.direction().dot(right), -axis.direction().dot(up));
+        let behind = axis.direction().dot(forward) > 0.0;
+        let tint = AXIS[index % AXIS.len()].with_alpha(if behind { 0.32 } else { 0.95 });
+        for (label, sign, alpha) in [(axis.positive(), 1.0, 1.0), (axis.negative(), -1.0, 0.55)] {
+            let color = tint.with_alpha(tint.alpha * alpha);
+            let tip = center + direction * (sign * AXIS_RADIUS);
+            painter.segment(center, tip, 1.6, color);
+            painter.text_at(
+                tip + direction * (sign * 5.0) - Vec2::new(3.0, 5.5),
+                label,
+                TextStyle::new(TypeStyle::new(10.5, 600.0, 13.0), color),
+            );
+        }
+    }
+    if painted > 0 {
+        return;
+    }
     for (index, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
         let direction = Vec2::new(axis.dot(right), -axis.dot(up));
         let behind = axis.dot(forward) > 0.0;

@@ -10,7 +10,7 @@ use grana_sync::Cancel;
 use grana_video::Timing;
 
 use crate::checkpoint::{self, ChunkRecord, Chunks, FrameFile, hex};
-use crate::export::Footprint;
+use crate::export::{Footprint, display_orientation};
 use crate::offline::{Offline, Outcome};
 use crate::plan::{Destination, Plan, Pose};
 use crate::task::{Bricks, Surfaces, Task};
@@ -181,6 +181,11 @@ pub fn run(
         Sequence(grana_video::Sequence),
         Movie(grana_video::MovieFrames),
     }
+    let metadata = task
+        .plan
+        .poses()
+        .first()
+        .map(|pose| display_orientation(&task.scene, &pose.camera, task.plan.convention()));
     let (mut sink, start, resumed) = match task.plan.destination() {
         Destination::Sequence { directory, stem } => {
             let started = match grana_video::Sequence::start(
@@ -234,15 +239,16 @@ pub fn run(
             (Final::Sequence(started.sequence), start, started.resumed)
         }
         Destination::Movie { path } => {
-            let started = match grana_video::MovieFrames::start(
+            let started = match grana_video::MovieFrames::start(grana_video::MovieSpec {
                 path,
                 size,
                 fps,
                 transparent,
-                total as u32,
-                &fingerprint,
-                task.plan.resume(),
-            ) {
+                frames: total as u32,
+                fingerprint: &fingerprint,
+                metadata: metadata.as_deref(),
+                resume: task.plan.resume(),
+            }) {
                 Ok(started) => started,
                 Err(error) => {
                     return ParallelOutcome {

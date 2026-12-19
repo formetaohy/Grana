@@ -207,6 +207,7 @@ pub fn stitch(
             cancel,
             progress: &mut report,
             sidecar,
+            metadata: &[],
         };
         grana_format::zarr::write_image(&request.output, &mut image)
             .map_err(|error| Error::new(error.to_string()))?

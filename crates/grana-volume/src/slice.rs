@@ -1,6 +1,6 @@
 use glam::Vec3;
 
-use crate::{Basis, Directions, Level, Orientation, Pyramid};
+use crate::{Basis, Convention, Directions, Level, Orientation, Pyramid};
 
 const ORTHOGONAL_TOLERANCE: f32 = 1.0e-4;
 
@@ -87,7 +87,7 @@ impl Level {
 }
 
 impl Pyramid {
-    pub fn slice_frame(&self, axis: usize) -> SliceFrame {
+    pub fn slice_frame(&self, axis: usize, convention: Convention) -> SliceFrame {
         let level = self.level(0);
         let frame = level.slice_frame(axis);
         let orientations = self.orientations();
@@ -106,12 +106,17 @@ impl Pyramid {
             return frame;
         }
         let (right_target, up_target) = targets(orientations[horizontal], orientations[vertical]);
-        let right_flipped = match (orientations[horizontal], right_target) {
+        let mut right_flipped = match (orientations[horizontal], right_target) {
             (Some(orientation), Some(target)) => {
                 (orientation.vector() * horizontal_sign).dot(target) < 0.0
             }
             _ => false,
         };
+        if convention == Convention::Radiological
+            && orientations[horizontal].is_some_and(Orientation::lateral)
+        {
+            right_flipped = !right_flipped;
+        }
         let up_flipped = match (orientations[vertical], up_target) {
             (Some(orientation), Some(target)) => {
                 (orientation.vector() * vertical_sign).dot(target) < 0.0
@@ -128,32 +133,8 @@ impl Pyramid {
     }
 
     pub fn slice_directions(&self, right: [f32; 3], up: [f32; 3]) -> Directions {
-        let basis = self.level(0).basis();
-        let orientations = self.orientations();
-        let mut directions = Directions::default();
-        if let Some((axis, sign)) = aligned_axis(&basis, Vec3::from(right))
-            && let Some(orientation) = orientations[axis]
-        {
-            let (negative, positive) = if sign > 0.0 {
-                (orientation.source_label(), orientation.target_label())
-            } else {
-                (orientation.target_label(), orientation.source_label())
-            };
-            directions.left = Some(negative);
-            directions.right = Some(positive);
-        }
-        if let Some((axis, sign)) = aligned_axis(&basis, Vec3::from(up))
-            && let Some(orientation) = orientations[axis]
-        {
-            let (negative, positive) = if sign > 0.0 {
-                (orientation.source_label(), orientation.target_label())
-            } else {
-                (orientation.target_label(), orientation.source_label())
-            };
-            directions.down = Some(negative);
-            directions.up = Some(positive);
-        }
-        directions
+        self.anatomy()
+            .screen_directions(Vec3::from(right), Vec3::from(up))
     }
 }
 

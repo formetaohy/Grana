@@ -27,6 +27,8 @@ struct Manifest {
     frames: u32,
     fingerprint: String,
     complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metadata: Option<String>,
     #[serde(default, rename = "frame")]
     records: Vec<FrameRecord>,
 }
@@ -39,6 +41,17 @@ struct FrameRecord {
     file: String,
     bytes: u64,
     sha256: String,
+}
+
+pub struct MovieSpec<'a> {
+    pub path: &'a Path,
+    pub size: [u32; 2],
+    pub fps: u32,
+    pub transparent: bool,
+    pub frames: u32,
+    pub fingerprint: &'a str,
+    pub metadata: Option<&'a str>,
+    pub resume: bool,
 }
 
 pub struct MovieStart {
@@ -55,6 +68,7 @@ pub struct MovieFrames {
     transparent: bool,
     frames: u32,
     fingerprint: String,
+    metadata: Option<String>,
     next: u32,
     records: Vec<FrameRecord>,
 }
@@ -80,15 +94,7 @@ pub(crate) fn checkpoint_directory(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}.frames"))
 }
 
-fn fresh(
-    path: &Path,
-    directory: PathBuf,
-    size: [u32; 2],
-    fps: u32,
-    transparent: bool,
-    frames: u32,
-    fingerprint: &str,
-) -> Result<MovieFrames, Error> {
+fn fresh(spec: &MovieSpec<'_>, directory: PathBuf) -> Result<MovieFrames, Error> {
     if directory.exists() {
         std::fs::remove_dir_all(&directory).map_err(|error| Error::Write {
             path: directory.clone(),
@@ -100,13 +106,14 @@ fn fresh(
         detail: error.to_string(),
     })?;
     let held = MovieFrames {
-        path: path.to_path_buf(),
+        path: spec.path.to_path_buf(),
         directory,
-        size,
-        fps,
-        transparent,
-        frames,
-        fingerprint: fingerprint.to_string(),
+        size: spec.size,
+        fps: spec.fps,
+        transparent: spec.transparent,
+        frames: spec.frames,
+        fingerprint: spec.fingerprint.to_string(),
+        metadata: spec.metadata.map(str::to_string),
         next: 0,
         records: Vec::new(),
     };
@@ -146,6 +153,7 @@ fn manifest(frames: &MovieFrames, complete: bool) -> Manifest {
         frames: frames.frames,
         fingerprint: frames.fingerprint.clone(),
         complete,
+        metadata: frames.metadata.clone(),
         records: frames.records.clone(),
     }
 }
@@ -193,6 +201,14 @@ fn decode_png(path: &Path, size: [u32; 2]) -> Result<Vec<u8>, Error> {
 }
 
 pub fn encode_rgba_png(size: [u32; 2], rgba: &[u8]) -> Result<Vec<u8>, Error> {
+    encode_rgba_png_with_text(size, rgba, None)
+}
+
+pub fn encode_rgba_png_with_text(
+    size: [u32; 2],
+    rgba: &[u8],
+    text: Option<(&str, &str)>,
+) -> Result<Vec<u8>, Error> {
     if rgba.len() != (u64::from(size[0]) * u64::from(size[1]) * 4) as usize {
         return Err(Error::Encode(
             "a movie frame does not cover its size".to_string(),
@@ -205,6 +221,11 @@ pub fn encode_rgba_png(size: [u32; 2], rgba: &[u8]) -> Result<Vec<u8>, Error> {
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
         grana_raster::configure_png(&mut encoder);
+        if let Some((key, value)) = text {
+            encoder
+                .add_itxt_chunk(key.to_string(), value.to_string())
+                .map_err(|error| Error::Encode(error.to_string()))?;
+        }
         let mut writer = encoder
             .write_header()
             .map_err(|error| Error::Encode(error.to_string()))?;
@@ -219,19 +240,11 @@ pub fn encode_rgba_png(size: [u32; 2], rgba: &[u8]) -> Result<Vec<u8>, Error> {
 }
 
 impl MovieFrames {
-    pub fn start(
-        path: &Path,
-        size: [u32; 2],
-        fps: u32,
-        transparent: bool,
-        frames: u32,
-        fingerprint: &str,
-        resume: bool,
-    ) -> Result<MovieStart, Error> {
-        assert!(frames > 0, "a movie holds at least one frame");
-        let directory = checkpoint_directory(path);
-        if !resume {
-            let held = fresh(path, directory, size, fps, transparent, frames, fingerprint)?;
+    pub fn start(spec: MovieSpec<'_>) -> Result<MovieStart, Error> {
+        assert!(spec.frames > 0, "a movie holds at least one frame");
+        let directory = checkpoint_directory(spec.path);
+        if !spec.resume {
+            let held = fresh(&spec, directory)?;
             return Ok(MovieStart {
                 frames: held,
                 start: 0,
@@ -246,7 +259,7 @@ impl MovieFrames {
         }
         let manifest_path = directory.join(MANIFEST);
         if !manifest_path.is_file() {
-            let held = fresh(path, directory, size, fps, transparent, frames, fingerprint)?;
+            let held = fresh(&spec, directory)?;
             return Ok(MovieStart {
                 frames: held,
                 start: 0,
@@ -256,17 +269,17 @@ impl MovieFrames {
         let held = match read_manifest(&manifest_path) {
             Ok(held)
                 if held.version == VERSION
-                    && held.size == size
-                    && held.fps == fps
-                    && held.transparent == transparent
-                    && held.frames == frames
-                    && held.fingerprint == fingerprint
-                    && !(held.complete && held.records.len() != frames as usize) =>
+                    && held.size == spec.size
+                    && held.fps == spec.fps
+                    && held.transparent == spec.transparent
+                    && held.frames == spec.frames
+                    && held.fingerprint == spec.fingerprint
+                    && !(held.complete && held.records.len() != spec.frames as usize) =>
             {
                 held
             }
             _ => {
-                let held = fresh(path, directory, size, fps, transparent, frames, fingerprint)?;
+                let held = fresh(&spec, directory)?;
                 return Ok(MovieStart {
                     frames: held,
                     start: 0,
@@ -302,17 +315,18 @@ impl MovieFrames {
             }
         }
         let held = MovieFrames {
-            path: path.to_path_buf(),
+            path: spec.path.to_path_buf(),
             directory,
-            size,
-            fps,
-            transparent,
-            frames,
-            fingerprint: fingerprint.to_string(),
+            size: spec.size,
+            fps: spec.fps,
+            transparent: spec.transparent,
+            frames: spec.frames,
+            fingerprint: spec.fingerprint.to_string(),
+            metadata: spec.metadata.map(str::to_string).or(held.metadata),
             next,
             records,
         };
-        write_manifest(&held.directory, &manifest(&held, next == frames))?;
+        write_manifest(&held.directory, &manifest(&held, next == spec.frames))?;
         Ok(MovieStart {
             frames: held,
             start: next,
@@ -381,7 +395,13 @@ impl MovieFrames {
         match format {
             Format::Png => {
                 let started = Instant::now();
-                let mut movie = Movie::create(&self.path, self.size, self.fps, format)?;
+                let mut movie = Movie::create(
+                    &self.path,
+                    self.size,
+                    self.fps,
+                    format,
+                    self.metadata.as_deref(),
+                )?;
                 for record in &self.records {
                     let path = self.directory.join(&record.file);
                     let bytes = std::fs::read(&path).map_err(|error| Error::Write {
@@ -425,7 +445,13 @@ impl MovieFrames {
                     ));
                 }
                 let started = Instant::now();
-                let mut movie = Movie::create(&self.path, self.size, self.fps, format)?;
+                let mut movie = Movie::create(
+                    &self.path,
+                    self.size,
+                    self.fps,
+                    format,
+                    self.metadata.as_deref(),
+                )?;
                 for held in &encoded {
                     for sample in &held.samples {
                         movie.sample(&sample.bytes, sample.key)?;
@@ -528,6 +554,27 @@ pub(crate) fn diagnose(path: &Path) -> Option<Recovery> {
 mod tests {
     use super::*;
 
+    fn start(
+        path: &Path,
+        size: [u32; 2],
+        fps: u32,
+        transparent: bool,
+        frames: u32,
+        fingerprint: &str,
+        resume: bool,
+    ) -> Result<MovieStart, Error> {
+        MovieFrames::start(MovieSpec {
+            path,
+            size,
+            fps,
+            transparent,
+            frames,
+            fingerprint,
+            metadata: None,
+            resume,
+        })
+    }
+
     fn rgba(size: [u32; 2], shade: u8) -> Vec<u8> {
         let mut pixels = vec![0u8; (size[0] * size[1] * 4) as usize];
         for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -543,7 +590,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let size = [16, 16];
         let path = base.join("movie.mp4");
-        let started = MovieFrames::start(&path, size, 1, false, 3, "fp", false).unwrap();
+        let started = start(&path, size, 1, false, 3, "fp", false).unwrap();
         assert_eq!(started.start, 0);
         let mut frames = started.frames;
         frames
@@ -554,7 +601,7 @@ mod tests {
             .unwrap();
         drop(frames);
         assert!(!path.exists());
-        let resumed = MovieFrames::start(&path, size, 1, false, 3, "fp", true).unwrap();
+        let resumed = start(&path, size, 1, false, 3, "fp", true).unwrap();
         assert_eq!(resumed.start, 2);
         assert_eq!(resumed.resumed, 2);
         let mut frames = resumed.frames;
@@ -576,7 +623,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let size = [16, 16];
         let path = base.join("movie.mp4");
-        let started = MovieFrames::start(&path, size, 10, false, 2, "fp", false).unwrap();
+        let started = start(&path, size, 10, false, 2, "fp", false).unwrap();
         let mut frames = started.frames;
         frames
             .push_png(0, &encode_rgba_png(size, &rgba(size, 20)).unwrap())
@@ -589,7 +636,7 @@ mod tests {
         assert_eq!(report.total(), 2);
         assert_eq!(report.damaged(), &[0]);
         assert!(!report.stale());
-        let resumed = MovieFrames::start(&path, size, 10, false, 2, "fp", true).unwrap();
+        let resumed = start(&path, size, 10, false, 2, "fp", true).unwrap();
         assert_eq!(resumed.start, 0);
         assert_eq!(resumed.resumed, 0);
         assert!(!directory.join("frame-0000.png").exists());
@@ -605,7 +652,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let size = [16, 16];
         let path = base.join("movie.mp4");
-        let started = MovieFrames::start(&path, size, 1, false, 2, "fp", false).unwrap();
+        let started = start(&path, size, 1, false, 2, "fp", false).unwrap();
         let mut frames = started.frames;
         frames
             .push_png(0, &encode_rgba_png(size, &rgba(size, 20)).unwrap())
@@ -618,18 +665,18 @@ mod tests {
         assert_eq!(report.total(), 2);
         assert_eq!(report.orphans(), 1);
         assert!(!report.stale());
-        let resumed = MovieFrames::start(&path, size, 1, false, 2, "fp", true).unwrap();
+        let resumed = start(&path, size, 1, false, 2, "fp", true).unwrap();
         assert_eq!(resumed.start, 1);
         assert!(!directory.join("orphan.png").exists());
         drop(resumed);
-        let stale = MovieFrames::start(&path, size, 1, false, 2, "other", true).unwrap();
+        let stale = start(&path, size, 1, false, 2, "other", true).unwrap();
         assert_eq!(stale.start, 0);
         assert_eq!(stale.resumed, 0);
         drop(stale);
         assert!(!directory.join("frame-0000.png").exists());
         std::fs::remove_file(directory.join("manifest.toml")).unwrap();
         std::fs::write(directory.join("frame-0000.png"), b"orphan").unwrap();
-        let orphan = MovieFrames::start(&path, size, 1, false, 2, "fp", true).unwrap();
+        let orphan = start(&path, size, 1, false, 2, "fp", true).unwrap();
         assert_eq!(orphan.start, 0);
         assert!(!directory.join("frame-0000.png").exists());
         drop(orphan);
