@@ -1370,6 +1370,7 @@ impl Decode for SetState {
             }
             track_exports.push(format);
         }
+        let spatialdata = reader.bool()?;
         let seeds = decode_seeds(reader)?;
         let frames = decode_frames(reader, kind)?;
         let relations = Vec::<RelationState>::decode(reader)?;
@@ -1428,6 +1429,7 @@ impl Decode for SetState {
             detection_mask,
             meshes,
             track_exports,
+            spatialdata,
             seeds,
             frames,
             relations,

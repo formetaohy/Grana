@@ -381,6 +381,7 @@ pub enum Notice {
     WroteDatasetTiff(usize, usize, u32, usize, String),
     WroteDatasetRegionZarr(usize, usize, u32, usize, String),
     WroteDatasetRegionTiff(usize, usize, u32, usize, String),
+    WroteSpatialData(usize, usize, usize, usize, String),
 }
 
 impl Notice {
@@ -1885,6 +1886,10 @@ impl Notice {
             Self::WroteDatasetRegionTiff(channels, labels, frames, levels, path) => match english {
                 true => format!("wrote {channels} channels and {labels} labels over {frames} frames at {levels} resolutions inside the region to an OME-TIFF archive {path}"),
                 false => format!("已把区域内 {channels} 个通道、{labels} 个标签、{frames} 帧、{levels} 级分辨率写出到 OME-TIFF 归档 {path}"),
+            },
+            Self::WroteSpatialData(channels, labels, geometries, tables, path) => match english {
+                true => format!("wrote {channels} channels, {labels} labels, {geometries} geometries and {tables} tables to a SpatialData store {path}"),
+                false => format!("已写出 {channels} 个通道、{labels} 个标签、{geometries} 个几何与 {tables} 个测量表到 SpatialData 存储 {path}"),
             },
         }
     }

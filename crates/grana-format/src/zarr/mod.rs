@@ -23,6 +23,7 @@ mod schema;
 mod shape;
 mod space;
 mod spatial;
+mod spatial_write;
 mod tables;
 mod tile;
 mod transform;
@@ -46,6 +47,10 @@ pub use outline::Outline;
 pub use root::Root;
 pub use space::{image_space, label_space};
 pub use spatial::{Elements, Points, PolygonShape, ShapeRef, Shapes, images as spatial_images};
+pub use spatial_write::{
+    CircleRow, LabelFill, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec,
+    SpatialImageSpec, SpatialLabelSpec, SpatialStore, TableColumn, TableSpec,
+};
 pub use tables::{Cell, DataFrame, Embed, Matrix, Table, Tables};
 pub use tile::{Decode, drain as drain_decode};
 pub use write::write_image;

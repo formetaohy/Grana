@@ -516,11 +516,11 @@ fn vector(path: &str, value: &Value, key: &str, count: usize) -> Result<Vec<f64>
         .collect()
 }
 
-pub(crate) fn dataset_scale(
+pub(crate) fn dataset_transform(
     path: &str,
     entry: &Value,
     dimensions: usize,
-) -> Result<Vec<f64>, Error> {
+) -> Result<(Vec<f64>, Vec<f64>), Error> {
     let transforms = entry
         .get("coordinateTransformations")
         .and_then(Value::as_array)
@@ -550,7 +550,7 @@ pub(crate) fn dataset_scale(
         ));
     }
     let scale = vector(path, first, "scale", dimensions)?;
-    if let Some(second) = transforms.get(1) {
+    let translation = if let Some(second) = transforms.get(1) {
         if second.get("type").and_then(Value::as_str) != Some("translation") {
             return Err(metadata_error(
                 path,
@@ -563,9 +563,11 @@ pub(crate) fn dataset_scale(
                 "a spatial raster level translation carries coordinate systems",
             ));
         }
-        let _ = vector(path, second, "translation", dimensions)?;
-    }
-    Ok(scale)
+        vector(path, second, "translation", dimensions)?
+    } else {
+        vec![0.0; dimensions]
+    };
+    Ok((scale, translation))
 }
 
 pub(crate) fn specs_from_attributes(

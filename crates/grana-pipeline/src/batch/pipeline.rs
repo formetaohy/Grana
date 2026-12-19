@@ -207,6 +207,30 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     if task.channels {
         channel::write(task, &scene, &channels, folder)?;
     }
+    let spatial_sets = task
+        .protocol
+        .sets()
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| spec.spatial())
+        .map(|(index, _)| sets[index])
+        .collect::<Vec<_>>();
+    if !spatial_sets.is_empty() {
+        let _ = task.events.send(Event::Step {
+            index: task.index,
+            label: Stage::SpatialData(reader.name().to_string()),
+        });
+        let prepared = crate::SpatialExport::prepare(&scene, Arc::clone(&channels), &spatial_sets)?;
+        let path = folder.join(format!("{}.spatialdata.zarr", slug(&name)));
+        let mut progress = |done: usize, total: usize| {
+            let _ = task.events.send(Event::Progress {
+                index: task.index,
+                done,
+                total,
+            });
+        };
+        prepared.write(&path, task.cancel, &mut progress)?;
+    }
     let mut objects = 0usize;
     let mut detail = Vec::new();
     let mut quality = Vec::new();

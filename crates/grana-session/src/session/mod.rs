@@ -33,6 +33,7 @@ mod recover;
 mod replay;
 mod scene_import;
 mod seed;
+mod spatial;
 mod state;
 mod stitch;
 mod surface;

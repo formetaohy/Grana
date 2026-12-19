@@ -10,6 +10,7 @@ pub enum Label {
     Meshes,
     Montage,
     Dataset,
+    SpatialData,
     Package,
     Provenance,
     MeasurementPoints(usize),
@@ -54,6 +55,10 @@ impl Label {
             Self::Dataset => match english {
                 true => "Exporting the dataset".to_string(),
                 false => "正在导出数据集".to_string(),
+            },
+            Self::SpatialData => match english {
+                true => "Exporting SpatialData".to_string(),
+                false => "正在导出 SpatialData".to_string(),
             },
             Self::Package => match english {
                 true => "Exporting the share package".to_string(),

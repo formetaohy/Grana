@@ -418,6 +418,7 @@ impl Protocol {
                         .iter()
                         .map(|export| crate::TrackExportSpec::of(*export))
                         .collect(),
+                    spatial: set.spatialdata(),
                 })
             })
             .collect::<Result<Vec<_>, ProtocolError>>()?;

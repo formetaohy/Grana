@@ -298,7 +298,7 @@ pub(crate) fn parse(
     })
 }
 
-const DRAFT_VERSION: &str = "0.5-dev-spatialdata";
+pub(crate) const DRAFT_VERSION: &str = "0.5-dev-spatialdata";
 
 fn spatial_element_version(
     path: &str,
@@ -437,7 +437,7 @@ fn spatial_draft_layout(
     let mut datasets = Vec::with_capacity(entries.len());
     for entry in entries {
         let name = path_of(path, entry)?;
-        let scale = crate::zarr::draft::dataset_scale(path, entry, frame.source.len())?;
+        let (scale, _) = crate::zarr::draft::dataset_transform(path, entry, frame.source.len())?;
         let local = Affine::scale(&scale);
         let total = frame
             .global

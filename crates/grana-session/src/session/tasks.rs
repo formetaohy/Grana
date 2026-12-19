@@ -13,6 +13,7 @@ use super::montage::Montage;
 use super::package::Export as Package;
 use super::preview::Previews;
 use super::provenance::Export as Provenance;
+use super::spatial::SpatialDataExport;
 use crate::document::Document;
 use crate::document::Outcome as DocumentOutcome;
 use crate::document::Target as DocumentTarget;
@@ -66,6 +67,10 @@ pub(super) enum Completion {
     Dataset {
         subject: String,
         outcome: Result<Summary, Fault>,
+    },
+    SpatialData {
+        subject: String,
+        outcome: Result<grana_pipeline::SpatialSummary, Fault>,
     },
     Montage(Result<PathBuf, Fault>),
     Superres(Result<PathBuf, Fault>),
@@ -179,6 +184,7 @@ pub(super) struct Tasks {
     pub provenance: Option<Provenance>,
     pub package: Option<Package>,
     pub dataset: Option<DatasetExport>,
+    pub spatialdata: Option<SpatialDataExport>,
     pub montage: Option<Montage>,
     pub batch: Option<Progress<Result<super::batch::Scan, Fault>>>,
     pub superres: Option<Writer>,
@@ -459,6 +465,28 @@ impl Tasks {
                 }
             }
         }
+        if let Some(slot) = self.spatialdata.as_mut() {
+            stepped |= slot.stepped();
+            match slot.poll() {
+                Poll::Event(outcome) => {
+                    let subject = slot.subject();
+                    self.spatialdata = None;
+                    completions.push(Completion::SpatialData { subject, outcome });
+                }
+                Poll::Empty => {}
+                Poll::Closed => {
+                    let subject = slot.subject();
+                    self.spatialdata = None;
+                    completions.push(Completion::SpatialData {
+                        subject,
+                        outcome: Err(Fault::InternalFault {
+                            subject: "the SpatialData export".to_string(),
+                            detail: "the worker stopped before the store was written".to_string(),
+                        }),
+                    });
+                }
+            }
+        }
         if let Some(slot) = self.montage.as_mut() {
             stepped |= slot.stepped();
             match slot.poll() {
@@ -566,6 +594,7 @@ impl Tasks {
             || self.provenance.is_some()
             || self.package.is_some()
             || self.dataset.is_some()
+            || self.spatialdata.is_some()
             || self.montage.is_some()
             || self.superres.is_some()
     }
@@ -653,6 +682,10 @@ impl Tasks {
             let (done, total) = dataset.progress();
             return Some((dataset.label(), done, total));
         }
+        if let Some(spatialdata) = self.spatialdata.as_ref() {
+            let (done, total) = spatialdata.progress();
+            return Some((spatialdata.label(), done, total));
+        }
         if let Some(superres) = self.superres.as_ref() {
             let (done, total) = superres.progress();
             return Some((superres.label(), done, total));
@@ -733,6 +766,7 @@ impl Tasks {
         self.provenance = None;
         self.package = None;
         self.dataset = None;
+        self.spatialdata = None;
         self.montage = None;
         self.batch = None;
         self.superres = None;
@@ -772,6 +806,9 @@ impl Session {
             Completion::Provenance(outcome) => self.finish_provenance(outcome),
             Completion::Package(outcome) => self.finish_package(outcome),
             Completion::Dataset { subject, outcome } => self.finish_dataset(subject, outcome),
+            Completion::SpatialData { subject, outcome } => {
+                self.finish_spatialdata(subject, outcome)
+            }
             Completion::Montage(outcome) => self.finish_montage(outcome),
             Completion::Superres(outcome) => self.finish_superres(outcome),
             Completion::Autosave(outcome) => self.finish_autosave(outcome),

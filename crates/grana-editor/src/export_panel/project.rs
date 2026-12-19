@@ -40,21 +40,31 @@ pub(super) fn sections<'a>(
         project_name.as_deref(),
         vec![project_actions],
     );
-    let buttons = vec![super::action(
-        ctx,
-        "export.dataset.archive",
-        grana_i18n::export::export_archive(language),
-        Role::Tonal,
-        idle,
-        Message::Command(Command::ExportDataset),
-    )];
+    let buttons = vec![
+        super::action(
+            ctx,
+            "export.dataset.archive",
+            grana_i18n::export::export_archive(language),
+            Role::Tonal,
+            idle,
+            Message::Command(Command::ExportDataset),
+        ),
+        super::action(
+            ctx,
+            "export.dataset.spatialdata",
+            grana_i18n::export::spatialdata(language),
+            Role::Tonal,
+            idle,
+            Message::Command(Command::ExportSpatialData),
+        ),
+    ];
     let dataset_actions = super::action_group(ctx, "export.dataset.actions", buttons);
     let dataset = super::card(
         ctx,
         "export.dataset",
         Icon::Layers,
         grana_i18n::export::dataset(language),
-        Some("OME-Zarr / OME-TIFF"),
+        Some("OME-Zarr / OME-TIFF / SpatialData"),
         vec![dataset_actions],
     );
     let buttons = vec![super::action(

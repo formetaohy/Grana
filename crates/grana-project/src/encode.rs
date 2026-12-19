@@ -892,6 +892,7 @@ impl Encode for SetState {
         for export in self.track_exports() {
             writer.u8(export.index());
         }
+        writer.bool(self.spatialdata());
         self.seeds().encode(writer);
         self.frames().encode(writer);
         self.relations().encode(writer);

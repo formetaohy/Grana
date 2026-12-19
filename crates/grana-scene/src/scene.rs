@@ -1973,6 +1973,12 @@ impl Scene {
             .is_some_and(|set| set.set_track_exports(exports))
     }
 
+    pub fn set_object_spatialdata(&mut self, id: ObjectSetId, spatialdata: bool) -> bool {
+        self.objects
+            .get_mut(id)
+            .is_some_and(|set| set.set_spatialdata(spatialdata))
+    }
+
     pub fn set_mask(&mut self, source: Option<ObjectSetId>) {
         if let Some(source) = source {
             assert!(

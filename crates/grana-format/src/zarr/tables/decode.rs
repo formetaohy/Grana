@@ -285,6 +285,10 @@ pub(super) fn text_attributes(
         if held.iter().any(|(key, _)| key == name) {
             continue;
         }
+        if let Some(text) = scalar_text(root, &path, name)? {
+            held.push((name.to_string(), text));
+            continue;
+        }
         if let Ok(values) = column(root, &path, name)
             && let Some(Cell::Text(text)) = values.first()
         {
@@ -313,6 +317,10 @@ pub(super) fn copy_attributes(
         }
         let child = hcs::join(&path, key);
         if !present(root, &child)? {
+            continue;
+        }
+        if let Some(text) = scalar_text(root, &path, key)? {
+            held.insert(key.to_string(), Value::String(text));
             continue;
         }
         let values = column(root, &path, key)?;
@@ -344,6 +352,34 @@ pub(super) fn copy_attributes(
         held.insert(key.to_string(), value);
     }
     Ok(Some(held))
+}
+
+fn scalar_text(root: &Root, group: &str, name: &str) -> Result<Option<String>, Error> {
+    let path = hcs::join(group, name);
+    let origin = root.tag(&path);
+    let Ok(array) = open_array(root, &path) else {
+        return Ok(None);
+    };
+    if !array.shape().is_empty() {
+        return Ok(None);
+    }
+    if array.data_type() != &string() {
+        return Err(metadata_error(
+            &origin,
+            "the spatialdata_attrs scalar is not a string",
+        ));
+    }
+    let values = array
+        .retrieve_array_subset::<Vec<String>>(&ArraySubset::new_with_shape(vec![]))
+        .map_err(|error| Error::Read {
+            array: origin.clone(),
+            detail: error.to_string(),
+        })?;
+    values
+        .into_iter()
+        .next()
+        .map(Some)
+        .ok_or_else(|| metadata_error(&origin, "the spatialdata_attrs scalar is empty"))
 }
 
 fn encoding(origin: &str, attributes: &Map<String, Value>) -> Result<String, Error> {

@@ -173,6 +173,7 @@ pub struct ObjectSet {
     detection_mask: Option<ObjectSetId>,
     meshes: Vec<MeshFormat>,
     track_exports: Vec<crate::TrackExport>,
+    spatialdata: bool,
     revision: Revision,
     shape: Revision,
     document: Revision,
@@ -237,6 +238,7 @@ impl ObjectSet {
             detection_mask: None,
             meshes: Vec::new(),
             track_exports: Vec::new(),
+            spatialdata: false,
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -559,6 +561,19 @@ impl ObjectSet {
             return false;
         }
         self.track_exports = canonical;
+        self.document = Revision::mint();
+        true
+    }
+
+    pub fn spatialdata(&self) -> bool {
+        self.spatialdata
+    }
+
+    pub(crate) fn set_spatialdata(&mut self, spatialdata: bool) -> bool {
+        if self.spatialdata == spatialdata {
+            return false;
+        }
+        self.spatialdata = spatialdata;
         self.document = Revision::mint();
         true
     }
@@ -1431,6 +1446,7 @@ impl ObjectSet {
             detection_mask: self.detection_mask.map(|mask| mask.raw()),
             meshes: self.meshes.clone(),
             track_exports: self.track_exports.clone(),
+            spatialdata: self.spatialdata,
             seeds: self.seeds.clone(),
             frames: self
                 .frames
@@ -1497,6 +1513,7 @@ impl ObjectSet {
             detection_mask,
             meshes,
             track_exports,
+            spatialdata,
             seeds,
             frames,
             relations,
@@ -1558,6 +1575,7 @@ impl ObjectSet {
             detection_mask,
             meshes,
             track_exports,
+            spatialdata,
             revision: stamps.mint(),
             shape: stamps.mint(),
             document: Revision::FIRST,
@@ -2419,6 +2437,7 @@ impl ObjectSet {
             detection_mask: None,
             meshes: Vec::new(),
             track_exports: Vec::new(),
+            spatialdata: false,
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -2517,6 +2536,7 @@ impl ObjectSet {
             detection_mask: None,
             meshes: self.meshes.clone(),
             track_exports: self.track_exports.clone(),
+            spatialdata: self.spatialdata,
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -2737,6 +2757,7 @@ impl ObjectSet {
             detection_mask: None,
             meshes: Vec::new(),
             track_exports: Vec::new(),
+            spatialdata: false,
             revision: stamp,
             shape: stamp,
             document: Revision::mint(),

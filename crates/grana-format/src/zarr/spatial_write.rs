@@ -1,0 +1,1200 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use grana_archive::{Channel, Filler};
+use grana_sync::Cancel;
+use grana_volume::{Calibration, Level, VoxelFormat};
+use serde_json::{Map, Value, json};
+use zarrs::array::codec::ZstdCodec;
+use zarrs::array::{
+    Array, ArrayBuilder, ArrayBytes, ArraySubset, DataType, Element, FillValue, data_type,
+};
+use zarrs::filesystem::FilesystemStore;
+
+use crate::zarr::Error;
+use crate::zarr::chunk::Chunk;
+use crate::zarr::metadata::DRAFT_VERSION;
+use crate::zarr::naming;
+use crate::zarr::parallel;
+use crate::zarr::plan::Located;
+use crate::zarr::shape;
+
+mod shapes;
+mod table;
+
+const CANCELLED: &str = "the write was cancelled";
+const LABEL_LIMIT: usize = u32::MAX as usize;
+
+#[derive(Clone, Debug)]
+pub struct CircleRow {
+    pub row_id: i64,
+    pub center: [f64; 2],
+    pub radius: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct PolygonRow {
+    pub row_id: i64,
+    pub parts: Vec<Vec<Vec<[f64; 2]>>>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ShapeKind {
+    Circles(Vec<CircleRow>),
+    Polygons(Vec<PolygonRow>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ShapesSpec {
+    pub name: String,
+    pub kind: ShapeKind,
+}
+
+#[derive(Clone, Debug)]
+pub struct PointRow {
+    pub row_id: i64,
+    pub position: [f64; 3],
+}
+
+#[derive(Clone, Debug)]
+pub struct PointsSpec {
+    pub name: String,
+    pub rows: Vec<PointRow>,
+}
+
+#[derive(Clone, Debug)]
+pub enum TableColumn {
+    Numeric {
+        name: String,
+        values: Vec<f64>,
+    },
+    Integer {
+        name: String,
+        values: Vec<i64>,
+    },
+    Categorical {
+        name: String,
+        categories: Vec<String>,
+        codes: Vec<i32>,
+    },
+}
+
+impl TableColumn {
+    fn name(&self) -> &str {
+        match self {
+            Self::Numeric { name, .. }
+            | Self::Integer { name, .. }
+            | Self::Categorical { name, .. } => name,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TableSpec {
+    pub name: String,
+    pub region: String,
+    pub region_key: String,
+    pub instance_key: String,
+    pub rows: usize,
+    pub columns: Vec<TableColumn>,
+}
+
+pub struct SpatialImageSpec<'a> {
+    pub name: &'a str,
+    pub channels: &'a [Channel<'a>],
+    pub levels: &'a [Level],
+    pub placement: [f32; 3],
+    pub sample: VoxelFormat,
+    pub calibration: Calibration,
+    pub fill: &'a Filler<'a>,
+    pub cancel: &'a Cancel,
+    pub progress: &'a mut dyn FnMut(usize, usize),
+}
+
+pub type LabelFill<'a> =
+    dyn Fn(usize, u32, [u32; 3], [u32; 3], &mut [u32]) -> Result<(), String> + Send + Sync + 'a;
+
+pub struct SpatialLabelSpec<'a> {
+    pub name: &'a str,
+    pub labels: usize,
+    pub color: [f32; 3],
+    pub opacity: f32,
+    pub properties: &'a [(u32, String)],
+    pub levels: &'a [Level],
+    pub placement: [f32; 3],
+    pub fill: &'a LabelFill<'a>,
+    pub cancel: &'a Cancel,
+    pub progress: &'a mut dyn FnMut(usize, usize),
+}
+
+pub struct SpatialStore {
+    root: PathBuf,
+    atomic: grana_file::Atomic,
+    labels: Vec<String>,
+    names: HashSet<String>,
+}
+
+impl SpatialStore {
+    pub fn create(path: &Path) -> Result<Self, Error> {
+        if path.is_file() {
+            return Err(fault(path, "the destination is a file".to_string()));
+        }
+        let atomic =
+            grana_file::Atomic::directory(path).map_err(|error| fault(path, error.to_string()))?;
+        write_group(atomic.staging(), Path::new("images"), json!({}))
+            .map_err(|detail| fault(path, detail))?;
+        Ok(Self {
+            root: path.to_path_buf(),
+            atomic,
+            labels: Vec::new(),
+            names: HashSet::new(),
+        })
+    }
+
+    fn staging(&self) -> &Path {
+        self.atomic.staging()
+    }
+
+    fn claim(&mut self, name: &str) -> Result<(), Error> {
+        if !naming::valid(name) {
+            return Err(fault(
+                &self.root,
+                format!("the SpatialData element name `{name}` is not valid"),
+            ));
+        }
+        if !self.names.insert(naming::fold(name)) {
+            return Err(fault(
+                &self.root,
+                format!("the SpatialData name `{name}` is used twice"),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn image(&mut self, spec: &mut SpatialImageSpec<'_>) -> Result<(), Error> {
+        self.claim(spec.name)?;
+        image(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
+    }
+
+    pub fn label(&mut self, spec: &mut SpatialLabelSpec<'_>) -> Result<(), Error> {
+        self.claim(spec.name)?;
+        label(self.staging(), spec).map_err(|detail| fault(&self.root, detail))?;
+        self.labels.push(spec.name.to_string());
+        Ok(())
+    }
+
+    pub fn shapes(&mut self, spec: &ShapesSpec) -> Result<(), Error> {
+        self.claim(&spec.name)?;
+        write_group(self.staging(), Path::new("shapes"), json!({}))
+            .map_err(|detail| fault(&self.root, detail))?;
+        let (axes, transform) = element_transform(&["x", "y"]);
+        write_group(
+            self.staging(),
+            &Path::new("shapes").join(&spec.name),
+            json!({
+                "encoding-type": "ngff:shapes",
+                "axes": axes,
+                "coordinateTransformations": [transform],
+                "spatialdata_attrs": { "version": "0.3" },
+            }),
+        )
+        .map_err(|detail| fault(&self.root, detail))?;
+        shapes::shapes(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
+    }
+
+    pub fn points(&mut self, spec: &PointsSpec) -> Result<(), Error> {
+        self.claim(&spec.name)?;
+        write_group(self.staging(), Path::new("points"), json!({}))
+            .map_err(|detail| fault(&self.root, detail))?;
+        let (axes, transform) = element_transform(&["x", "y", "z"]);
+        write_group(
+            self.staging(),
+            &Path::new("points").join(&spec.name),
+            json!({
+                "encoding-type": "ngff:points",
+                "axes": axes,
+                "coordinateTransformations": [transform],
+                "spatialdata_attrs": { "version": "0.2" },
+            }),
+        )
+        .map_err(|detail| fault(&self.root, detail))?;
+        shapes::points(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
+    }
+
+    pub fn table(&mut self, spec: &TableSpec) -> Result<(), Error> {
+        self.claim(&spec.name)?;
+        write_group(self.staging(), Path::new("tables"), json!({}))
+            .map_err(|detail| fault(&self.root, detail))?;
+        table::write(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
+    }
+
+    pub fn commit(self) -> Result<u64, Error> {
+        let Self {
+            root,
+            atomic,
+            labels,
+            ..
+        } = self;
+        let staging = atomic.staging();
+        if !labels.is_empty() {
+            write_group(
+                staging,
+                Path::new("labels"),
+                json!({
+                    "ome": {
+                        "labels": labels,
+                    }
+                }),
+            )
+            .map_err(|detail| fault(&root, detail))?;
+        }
+        write_group(
+            staging,
+            Path::new(""),
+            json!({
+                "spatialdata_attrs": {
+                    "version": "0.2",
+                    "spatialdata_software_version": format!("grana {}", env!("CARGO_PKG_VERSION")),
+                },
+            }),
+        )
+        .map_err(|detail| fault(&root, detail))?;
+        let bytes = grana_file::bytes(staging)
+            .map_err(|error| fault(&root, format!("failed to measure the store: {error}")))?;
+        atomic.commit().map_err(|error| {
+            fault(
+                &root,
+                format!("failed to move the store into place: {error}"),
+            )
+        })?;
+        Ok(bytes)
+    }
+}
+
+fn fault(path: &Path, detail: String) -> Error {
+    Error::Write {
+        path: path.display().to_string(),
+        detail,
+    }
+}
+
+pub(super) fn write_group(root: &Path, group: &Path, attributes: Value) -> Result<(), String> {
+    let directory = if group.as_os_str().is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(group)
+    };
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let text = json!({
+        "zarr_format": 3,
+        "node_type": "group",
+        "attributes": attributes,
+    });
+    let bytes = serde_json::to_vec(&text).map_err(|error| error.to_string())?;
+    std::fs::write(directory.join("zarr.json"), bytes).map_err(|error| error.to_string())
+}
+
+fn encoding_attributes(kind: &str, version: &str) -> Map<String, Value> {
+    let mut attributes = Map::new();
+    attributes.insert("encoding-type".to_string(), Value::String(kind.to_string()));
+    attributes.insert(
+        "encoding-version".to_string(),
+        Value::String(version.to_string()),
+    );
+    attributes
+}
+
+pub(super) fn write_string_array(
+    root: &Path,
+    path: &Path,
+    values: &[String],
+) -> Result<(), String> {
+    let store = store(root)?;
+    let len = values.len() as u64;
+    let array = ArrayBuilder::new(vec![len], vec![len.max(1)], data_type::string(), "")
+        .attributes(encoding_attributes("string-array", "0.2.0"))
+        .dimension_names(Some(vec!["values".to_string()]))
+        .build(store, &group_path(path))
+        .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    if !values.is_empty() {
+        array
+            .store_array_subset(&ArraySubset::new_with_shape(vec![len]), values)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_scalar_string(root: &Path, path: &Path, value: &str) -> Result<(), String> {
+    let store = store(root)?;
+    let array = ArrayBuilder::new(
+        Vec::<u64>::new(),
+        Vec::<u64>::new(),
+        data_type::string(),
+        "",
+    )
+    .attributes(encoding_attributes("string", "0.2.0"))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    let values = [value.to_string()];
+    array
+        .store_array_subset(&ArraySubset::new_with_shape(vec![]), values.as_slice())
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub(super) fn write_f64_array(root: &Path, path: &Path, values: &[f64]) -> Result<(), String> {
+    let store = store(root)?;
+    let len = values.len() as u64;
+    let array = ArrayBuilder::new(
+        vec![len],
+        vec![len.clamp(1, 4096)],
+        data_type::float64(),
+        FillValue::from(0.0f64),
+    )
+    .attributes(encoding_attributes("array", "0.2.0"))
+    .dimension_names(Some(vec!["values".to_string()]))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    if !values.is_empty() {
+        array
+            .store_array_subset(&ArraySubset::new_with_shape(vec![len]), values)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_i32_array(root: &Path, path: &Path, values: &[i32]) -> Result<(), String> {
+    let store = store(root)?;
+    let len = values.len() as u64;
+    let array = ArrayBuilder::new(
+        vec![len],
+        vec![len.clamp(1, 4096)],
+        data_type::int32(),
+        FillValue::from(0i32),
+    )
+    .attributes(encoding_attributes("array", "0.2.0"))
+    .dimension_names(Some(vec!["values".to_string()]))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    if !values.is_empty() {
+        array
+            .store_array_subset(&ArraySubset::new_with_shape(vec![len]), values)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_i64_array(root: &Path, path: &Path, values: &[i64]) -> Result<(), String> {
+    let store = store(root)?;
+    let len = values.len() as u64;
+    let array = ArrayBuilder::new(
+        vec![len],
+        vec![len.clamp(1, 4096)],
+        data_type::int64(),
+        FillValue::from(0i64),
+    )
+    .attributes(encoding_attributes("array", "0.2.0"))
+    .dimension_names(Some(vec!["values".to_string()]))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    if !values.is_empty() {
+        array
+            .store_array_subset(&ArraySubset::new_with_shape(vec![len]), values)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn store(root: &Path) -> Result<Arc<FilesystemStore>, String> {
+    FilesystemStore::new(root)
+        .map(Arc::new)
+        .map_err(|error| format!("failed to open the store: {error}"))
+}
+
+fn group_path(path: &Path) -> String {
+    let mut text = String::new();
+    for component in path.components() {
+        let part = component.as_os_str().to_string_lossy();
+        text.push('/');
+        text.push_str(&part);
+    }
+    text
+}
+
+fn element_transform(axes: &[&str]) -> (Vec<Value>, Value) {
+    let specs = axes.iter().map(|axis| json!(axis)).collect::<Vec<_>>();
+    let input_axes = axes
+        .iter()
+        .map(|axis| match *axis {
+            "c" => json!({ "name": "c", "type": "channel" }),
+            other => json!({ "name": other, "type": "space", "unit": "micrometer" }),
+        })
+        .collect::<Vec<_>>();
+    let output_axes = ["x", "y", "z"]
+        .into_iter()
+        .filter(|axis| axes.contains(axis))
+        .map(|axis| json!({ "name": axis, "type": "space", "unit": "micrometer" }))
+        .collect::<Vec<_>>();
+    let mut rows = vec![vec![0.0; axes.len() + 1]; output_axes.len()];
+    for (row, axis) in output_axes.iter().enumerate() {
+        let name = axis["name"].as_str().expect("an output axis is named");
+        let input = axes
+            .iter()
+            .position(|held| *held == name)
+            .expect("an output axis names an input axis");
+        rows[row][input] = 1.0;
+    }
+    (
+        specs,
+        json!({
+            "type": "affine",
+            "input": { "name": "physical", "axes": input_axes },
+            "output": { "name": "global", "axes": output_axes },
+            "affine": rows,
+        }),
+    )
+}
+
+struct RasterTransform {
+    axes: Vec<Value>,
+    input_axes: Vec<Value>,
+    output_axes: Vec<Value>,
+    rows: Vec<Vec<f64>>,
+    datasets: Vec<Value>,
+}
+
+fn raster_transform(
+    levels: &[Level],
+    placement: [f32; 3],
+    image: bool,
+) -> Result<RasterTransform, String> {
+    if levels.is_empty() {
+        return Err("a SpatialData raster holds at least one level".to_string());
+    }
+    let first = levels[0].basis();
+    let columns = [0, 1, 2].map(|axis| first.column(axis).map(f64::from));
+    let axes = if image {
+        ["c", "z", "y", "x"].as_slice()
+    } else {
+        ["z", "y", "x"].as_slice()
+    };
+    let axis_json = axes
+        .iter()
+        .map(|axis| {
+            let kind = if *axis == "c" { "channel" } else { "space" };
+            json!({ "name": axis, "type": kind })
+        })
+        .collect::<Vec<_>>();
+    let input_axes = axes
+        .iter()
+        .map(|axis| match *axis {
+            "c" => json!({ "name": "c", "type": "channel" }),
+            other => json!({ "name": other, "type": "space", "unit": "micrometer" }),
+        })
+        .collect::<Vec<_>>();
+    let output_axes = ["x", "y", "z"]
+        .into_iter()
+        .map(|axis| json!({ "name": axis, "type": "space", "unit": "micrometer" }))
+        .collect::<Vec<_>>();
+    let centre = levels[0].voxel_center([0.0, 0.0, 0.0]);
+    let origin =
+        [0, 1, 2].map(|component| f64::from(placement[component]) + f64::from(centre[component]));
+    let mut rows = vec![vec![0.0; axes.len() + 1]; 3];
+    for component in 0..3 {
+        let bz = columns[2][component];
+        let by = columns[1][component];
+        let bx = columns[0][component];
+        rows[component] = if image {
+            vec![0.0, bz, by, bx, origin[component]]
+        } else {
+            vec![bz, by, bx, origin[component]]
+        };
+    }
+    let base = shape::extent(levels[0]);
+    let mut datasets = Vec::with_capacity(levels.len());
+    for (level_index, level) in levels.iter().enumerate() {
+        let extent = shape::extent(*level);
+        let ratio = [0, 1, 2].map(|axis| f64::from(base[axis]) / f64::from(extent[axis]));
+        let scale = if image {
+            vec![1.0, ratio[2], ratio[1], ratio[0]]
+        } else {
+            vec![ratio[2], ratio[1], ratio[0]]
+        };
+        datasets.push(json!({
+            "path": level_index.to_string(),
+            "coordinateTransformations": [{ "type": "scale", "scale": scale }],
+        }));
+    }
+    Ok(RasterTransform {
+        axes: axis_json,
+        input_axes,
+        output_axes,
+        rows,
+        datasets,
+    })
+}
+
+fn multiscale(name: &str, transform: RasterTransform) -> Value {
+    json!([{
+        "name": name,
+        "axes": transform.axes,
+        "datasets": transform.datasets,
+        "coordinateTransformations": [{
+            "type": "affine",
+            "input": { "name": "physical", "axes": transform.input_axes },
+            "output": { "name": "global", "axes": transform.output_axes },
+            "affine": transform.rows,
+        }],
+    }])
+}
+
+fn image(root: &Path, spec: &mut SpatialImageSpec<'_>) -> Result<(), String> {
+    assert!(
+        !spec.name.trim().is_empty(),
+        "a SpatialData image carries a name"
+    );
+    assert!(
+        !spec.channels.is_empty(),
+        "a SpatialData image carries at least one channel"
+    );
+    assert!(
+        !spec.levels.is_empty(),
+        "a SpatialData image carries at least one level"
+    );
+    assert!(
+        spec.placement.iter().all(|value| value.is_finite()),
+        "a SpatialData image is placed at a finite origin"
+    );
+    assert!(
+        spec.channels.iter().all(|channel| {
+            !channel.name.trim().is_empty()
+                && channel.window.span() > 0.0
+                && channel.background.is_finite()
+                && channel.background >= channel.data.min()
+                && channel.background <= channel.data.max()
+                && (channel.color_table.is_none() || spec.sample == VoxelFormat::U8)
+        }),
+        "a SpatialData channel is displayable"
+    );
+    let first_fill = spec.channels[0].no_data;
+    assert!(
+        spec.channels.iter().all(|channel| {
+            channel.no_data.format() == spec.sample && channel.no_data.same(first_fill)
+        }),
+        "every SpatialData channel shares the sample format and fill value"
+    );
+    let transform = raster_transform(spec.levels, spec.placement, true)?;
+    let multiscales = multiscale(spec.name, transform);
+    let mut attributes = Map::new();
+    attributes.insert(
+        "ome".to_string(),
+        json!({
+            "version": DRAFT_VERSION,
+            "multiscales": multiscales,
+            "omero": super::write::omero(spec.channels),
+        }),
+    );
+    attributes.insert("spatialdata_attrs".to_string(), json!({ "version": "0.3" }));
+    attributes.insert(
+        grana_archive::ANNOTATION.to_string(),
+        Value::Object(super::write::annotations(spec.channels, spec.calibration)),
+    );
+    let group = Path::new("images").join(spec.name);
+    write_group(root, &group, Value::Object(attributes))?;
+    let store = store(root)?;
+    let channels = spec.channels.len();
+    let sample = spec.sample;
+    let no_data = first_fill;
+    let fill_value = super::write::fill_value(no_data);
+    let data_type = super::write::sample_type(sample);
+    let mut plans = Vec::with_capacity(spec.levels.len());
+    let mut element_total = 0usize;
+    for level in spec.levels {
+        let extent = shape::extent(*level);
+        let block_shape = shape::shard(extent);
+        let counts = [
+            extent[0].div_ceil(block_shape[0]) as usize,
+            extent[1].div_ceil(block_shape[1]) as usize,
+            extent[2].div_ceil(block_shape[2]) as usize,
+        ];
+        let chunks = channels * counts[0] * counts[1] * counts[2];
+        element_total += chunks;
+        plans.push((extent, block_shape, counts, chunks));
+    }
+    let mut base = 0usize;
+    for (level_index, (extent, block_shape, counts, level_total)) in plans.iter().enumerate() {
+        if spec.cancel.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let block = Chunk::new(*block_shape);
+        let inner = shape::inner(*extent);
+        let array_shape = vec![
+            channels as u64,
+            u64::from(extent[2]),
+            u64::from(extent[1]),
+            u64::from(extent[0]),
+        ];
+        let chunk_shape = vec![
+            1u64,
+            u64::from(block_shape[2]),
+            u64::from(block_shape[1]),
+            u64::from(block_shape[0]),
+        ];
+        let subchunk_shape = vec![
+            1u64,
+            u64::from(inner[2]),
+            u64::from(inner[1]),
+            u64::from(inner[0]),
+        ];
+        let array = ArrayBuilder::new(
+            array_shape,
+            chunk_shape,
+            data_type.clone(),
+            fill_value.clone(),
+        )
+        .subchunk_shape(subchunk_shape)
+        .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(3, false))])
+        .dimension_names(Some(
+            ["c", "z", "y", "x"]
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect::<Vec<_>>(),
+        ))
+        .build(
+            store.clone(),
+            &group_path(&group.join(level_index.to_string())),
+        )
+        .map_err(|error| error.to_string())?;
+        array.store_metadata().map_err(|error| error.to_string())?;
+        let fill = spec.fill;
+        let cancel = spec.cancel;
+        let progress: &mut dyn FnMut(usize, usize) = &mut *spec.progress;
+        let level_base = base;
+        let total = element_total;
+        let mut report = |done: usize, _total: usize| progress(level_base + done, total);
+        parallel::write_each(*level_total, &mut report, |index| {
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            let spatial_chunks = counts[0] * counts[1] * counts[2];
+            let channel = index / spatial_chunks;
+            let held = index % spatial_chunks;
+            let cx = held % counts[0];
+            let cy = (held % (counts[0] * counts[1])) / counts[0];
+            let cz = held / (counts[0] * counts[1]);
+            let origin = [
+                (cx * block_shape[0] as usize) as u32,
+                (cy * block_shape[1] as usize) as u32,
+                (cz * block_shape[2] as usize) as u32,
+            ];
+            let length = [
+                block_shape[0].min(extent[0] - origin[0]),
+                block_shape[1].min(extent[1] - origin[1]),
+                block_shape[2].min(extent[2] - origin[2]),
+            ];
+            let located = Located {
+                frame: 0,
+                channel: channel as u32,
+                coords: [cx as u32, cy as u32, cz as u32],
+                origin,
+                length,
+            };
+            let data = super::write::staged(block, &located, level_index, sample, fill, no_data)?;
+            array
+                .store_chunk(
+                    &[channel as u64, cz as u64, cy as u64, cx as u64],
+                    ArrayBytes::new_flen(data.to_le_bytes()),
+                )
+                .map_err(|error| format!("failed to write a chunk: {error}"))?;
+            Ok((block.voxels() * sample.bytes()) as u64)
+        })?;
+        base += *level_total;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelKind {
+    U16,
+    U32,
+}
+
+impl LabelKind {
+    fn of(labels: usize) -> Self {
+        if labels <= usize::from(u16::MAX) {
+            Self::U16
+        } else {
+            Self::U32
+        }
+    }
+
+    fn data_type(self) -> DataType {
+        match self {
+            Self::U16 => data_type::uint16(),
+            Self::U32 => data_type::uint32(),
+        }
+    }
+
+    fn fill(self) -> FillValue {
+        match self {
+            Self::U16 => FillValue::from(0u16),
+            Self::U32 => FillValue::from(0u32),
+        }
+    }
+}
+
+trait Sample: Element + Copy + Default {
+    fn of(value: u32) -> Result<Self, String>;
+}
+
+impl Sample for u16 {
+    fn of(value: u32) -> Result<Self, String> {
+        u16::try_from(value)
+            .map_err(|_| format!("a uint16 label image cannot hold the label {value}"))
+    }
+}
+
+impl Sample for u32 {
+    fn of(value: u32) -> Result<Self, String> {
+        Ok(value)
+    }
+}
+
+fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
+    assert!(
+        !spec.name.trim().is_empty() && !spec.name.contains('/') && !spec.name.contains('\\'),
+        "a SpatialData label image name is a path segment"
+    );
+    if spec.labels == 0 {
+        return Err("a SpatialData label image holds at least one label".to_string());
+    }
+    if spec.labels > LABEL_LIMIT {
+        return Err(format!(
+            "a SpatialData label image addresses at most {LABEL_LIMIT} labels"
+        ));
+    }
+    assert!(
+        spec.color.iter().all(|value| (0.0..=1.0).contains(value)),
+        "a SpatialData label color is a unit rgb triple"
+    );
+    assert!(
+        (0.0..=1.0).contains(&spec.opacity),
+        "a SpatialData label opacity is a unit fraction"
+    );
+    assert!(
+        !spec.levels.is_empty(),
+        "a SpatialData label image holds at least one level"
+    );
+    let transform = raster_transform(spec.levels, spec.placement, false)?;
+    let multiscales = multiscale(spec.name, transform);
+    let colors = (1..=spec.labels)
+        .map(|label| {
+            json!({
+                "label-value": label,
+                "rgba": [
+                    (spec.color[0] * 255.0).round() as u8,
+                    (spec.color[1] * 255.0).round() as u8,
+                    (spec.color[2] * 255.0).round() as u8,
+                    (spec.opacity * 255.0).round() as u8,
+                ],
+            })
+        })
+        .collect::<Vec<_>>();
+    let properties = spec
+        .properties
+        .iter()
+        .map(|(label, name)| json!({ "label-value": label, "name": name }))
+        .collect::<Vec<_>>();
+    let group = Path::new("labels").join(spec.name);
+    write_group(
+        root,
+        &group,
+        json!({
+            "ome": {
+                "version": DRAFT_VERSION,
+                "multiscales": multiscales,
+                "image-label": {
+                    "version": "0.5",
+                    "colors": colors,
+                    "properties": properties,
+                },
+            },
+            "spatialdata_attrs": { "version": "0.3" },
+        }),
+    )?;
+    let store = store(root)?;
+    let kind = LabelKind::of(spec.labels);
+    let mut plans = Vec::with_capacity(spec.levels.len());
+    let mut element_total = 0usize;
+    for level in spec.levels {
+        let extent = shape::extent(*level);
+        let block_shape = shape::shard(extent);
+        let counts = [
+            extent[0].div_ceil(block_shape[0]) as usize,
+            extent[1].div_ceil(block_shape[1]) as usize,
+            extent[2].div_ceil(block_shape[2]) as usize,
+        ];
+        let chunks = counts[0] * counts[1] * counts[2];
+        element_total += chunks;
+        plans.push((extent, block_shape, counts, chunks));
+    }
+    let mut base = 0usize;
+    for (level_index, (extent, block_shape, counts, level_total)) in plans.iter().enumerate() {
+        if spec.cancel.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let block = Chunk::new(*block_shape);
+        let inner = shape::inner(*extent);
+        let array_shape = vec![
+            u64::from(extent[2]),
+            u64::from(extent[1]),
+            u64::from(extent[0]),
+        ];
+        let chunk_shape = vec![
+            u64::from(block_shape[2]),
+            u64::from(block_shape[1]),
+            u64::from(block_shape[0]),
+        ];
+        let subchunk_shape = vec![
+            u64::from(inner[2]),
+            u64::from(inner[1]),
+            u64::from(inner[0]),
+        ];
+        let array = ArrayBuilder::new(array_shape, chunk_shape, kind.data_type(), kind.fill())
+            .subchunk_shape(subchunk_shape)
+            .bytes_to_bytes_codecs(vec![Arc::new(ZstdCodec::new(3, false))])
+            .dimension_names(Some(
+                ["z", "y", "x"]
+                    .iter()
+                    .map(|name| (*name).to_string())
+                    .collect::<Vec<_>>(),
+            ))
+            .build(
+                store.clone(),
+                &group_path(&group.join(level_index.to_string())),
+            )
+            .map_err(|error| error.to_string())?;
+        array.store_metadata().map_err(|error| error.to_string())?;
+        let fill = spec.fill;
+        let cancel = spec.cancel;
+        let progress: &mut dyn FnMut(usize, usize) = &mut *spec.progress;
+        let level_base = base;
+        let total = element_total;
+        let mut report = |done: usize, _total: usize| progress(level_base + done, total);
+        let context = LabelLevel {
+            array: &array,
+            block,
+            extent: *extent,
+            counts: *counts,
+            fill,
+            cancel,
+            level: level_index,
+        };
+        match kind {
+            LabelKind::U16 => write_label_level::<u16>(&context, &mut report)?,
+            LabelKind::U32 => write_label_level::<u32>(&context, &mut report)?,
+        }
+        base += *level_total;
+    }
+    Ok(())
+}
+
+struct LabelLevel<'a> {
+    array: &'a Array<FilesystemStore>,
+    block: Chunk,
+    extent: [u32; 3],
+    counts: [usize; 3],
+    fill: &'a LabelFill<'a>,
+    cancel: &'a Cancel,
+    level: usize,
+}
+
+fn write_label_level<T>(
+    level: &LabelLevel<'_>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(), String>
+where
+    T: Element + Copy + Default + Sample,
+{
+    let total = level.counts[0] * level.counts[1] * level.counts[2];
+    let shape = level.block.shape();
+    parallel::write_each(total, progress, |index| {
+        if level.cancel.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let cx = index % level.counts[0];
+        let cy = (index % (level.counts[0] * level.counts[1])) / level.counts[0];
+        let cz = index / (level.counts[0] * level.counts[1]);
+        let origin_xyz = [
+            (cx * shape[0] as usize) as u32,
+            (cy * shape[1] as usize) as u32,
+            (cz * shape[2] as usize) as u32,
+        ];
+        let length_xyz = [
+            shape[0].min(level.extent[0] - origin_xyz[0]),
+            shape[1].min(level.extent[1] - origin_xyz[1]),
+            shape[2].min(level.extent[2] - origin_xyz[2]),
+        ];
+        let voxels = length_xyz[0] as usize * length_xyz[1] as usize * length_xyz[2] as usize;
+        let mut region = vec![0u32; voxels];
+        (level.fill)(level.level, 0, origin_xyz, length_xyz, &mut region)?;
+        let mut samples = Vec::with_capacity(voxels);
+        for value in region {
+            samples.push(T::of(value)?);
+        }
+        let mut data = vec![T::default(); level.block.voxels()];
+        level.block.stage(length_xyz, &samples, &mut data);
+        level
+            .array
+            .store_chunk(&[cz as u64, cy as u64, cx as u64], data)
+            .map_err(|error| error.to_string())?;
+        Ok((level.block.voxels() * size_of::<T>()) as u64)
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_archive::Block;
+    use grana_volume::{Extent, Intensity, NoData, Spacing, VoxelData};
+
+    #[test]
+    fn spatial_store_round_trips_through_the_reader() {
+        let root =
+            std::env::temp_dir().join(format!("grana-spatial-write-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let levels = vec![
+            Level::new(Extent::new(4, 3, 2), Spacing::new(0.5, 0.7, 1.5)),
+            Level::new(Extent::new(2, 2, 1), Spacing::new(1.0, 1.05, 3.0)),
+        ];
+        let placement = [1.0, 2.0, 3.0];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 2000.0),
+            window: Intensity::new(0.0, 2000.0),
+            background: 100.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: grana_volume::VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            let length = block.extent;
+            let mut data = Vec::with_capacity((length[0] * length[1] * length[2]) as usize);
+            for z in 0..length[2] {
+                for y in 0..length[1] {
+                    for x in 0..length[0] {
+                        data.push(
+                            (block.origin[0]
+                                + x
+                                + 10 * (block.origin[1] + y)
+                                + 100 * (block.origin[2] + z)) as u16,
+                        );
+                    }
+                }
+            }
+            Ok(VoxelData::U16(data))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut store = SpatialStore::create(&root).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "img-t0000",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement,
+            sample: VoxelFormat::U16,
+            calibration: Calibration::Recorded,
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        let label_fill = |_: usize,
+                          _: u32,
+                          origin: [u32; 3],
+                          extent: [u32; 3],
+                          data: &mut [u32]|
+         -> Result<(), String> {
+            for z in 0..extent[2] {
+                for y in 0..extent[1] {
+                    for x in 0..extent[0] {
+                        let index = (x + extent[0] * (y + extent[1] * z)) as usize;
+                        data[index] = 1 + ((origin[0] + x + origin[1] + y) % 2);
+                    }
+                }
+            }
+            Ok(())
+        };
+        let properties = vec![(1, "Object 1".to_string()), (2, "Object 2".to_string())];
+        let mut label_progress = |_: usize, _: usize| {};
+        let mut label = SpatialLabelSpec {
+            name: "spots-t0000",
+            labels: 2,
+            color: [1.0, 0.0, 0.0],
+            opacity: 1.0,
+            properties: &properties,
+            levels: &levels,
+            placement,
+            fill: &label_fill,
+            cancel: &cancel,
+            progress: &mut label_progress,
+        };
+        store.label(&mut label).unwrap();
+        store
+            .shapes(&ShapesSpec {
+                name: "shapes-spots".to_string(),
+                kind: ShapeKind::Polygons(vec![PolygonRow {
+                    row_id: 7,
+                    parts: vec![vec![vec![
+                        [0.0, 0.0],
+                        [2.0, 0.0],
+                        [2.0, 2.0],
+                        [0.0, 2.0],
+                        [0.0, 0.0],
+                    ]]],
+                }]),
+            })
+            .unwrap();
+        store
+            .points(&PointsSpec {
+                name: "points-spots".to_string(),
+                rows: vec![PointRow {
+                    row_id: 8,
+                    position: [1.5, 2.5, 3.5],
+                }],
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "shapes-spots-table".to_string(),
+                region: "shapes-spots".to_string(),
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 1,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["shapes-spots".to_string()],
+                        codes: vec![0],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![7],
+                    },
+                    TableColumn::Numeric {
+                        name: "area_um2".to_string(),
+                        values: vec![4.0],
+                    },
+                    TableColumn::Categorical {
+                        name: "class".to_string(),
+                        categories: vec!["A".to_string(), "B".to_string()],
+                        codes: vec![1],
+                    },
+                ],
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "points-spots-table".to_string(),
+                region: "points-spots".to_string(),
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 1,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["points-spots".to_string()],
+                        codes: vec![0],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![8],
+                    },
+                ],
+            })
+            .unwrap();
+        store.commit().unwrap();
+
+        let root_handle = crate::zarr::Root::local(&root).unwrap();
+        assert_eq!(
+            crate::zarr::group_kind(&root_handle).unwrap(),
+            crate::zarr::GroupKind::Spatial
+        );
+        assert_eq!(
+            crate::zarr::spatial_images(&root_handle).unwrap(),
+            vec!["img-t0000".to_string()]
+        );
+        let reader = crate::zarr::Image::open_spatial(root_handle, "/images/img-t0000").unwrap();
+        let pyramid = reader.pyramid();
+        assert_eq!(pyramid.channel_count(), 1);
+        assert_eq!(pyramid.frame_count(), 1);
+        assert_eq!(pyramid.level(0).extent(), Extent::new(4, 3, 2));
+        assert_eq!(pyramid.level(1).extent(), Extent::new(2, 2, 1));
+        for (got, want) in pyramid.placement().into_iter().zip([1.0f32, 2.0, 3.0]) {
+            assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
+        }
+        let spacing = pyramid.level(0).spacing();
+        for (got, want) in spacing.axes().into_iter().zip([0.5f32, 0.7, 1.5]) {
+            assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
+        }
+        let data = reader.read_region(0, 0, 0, 1..3, 0..2, 0..2).unwrap();
+        let VoxelData::U16(values) = data else {
+            panic!("expected uint16 voxels");
+        };
+        assert_eq!(values[0], 1);
+        assert_eq!(values[1], 2);
+        assert_eq!(values[2], 11);
+        assert_eq!(values[4], 101);
+        let labels = reader.labels().unwrap();
+        let names = labels.names().map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(names, vec!["spots-t0000".to_string()]);
+        let label = labels.get("spots-t0000").unwrap();
+        assert_eq!(label.frames(), 1);
+        let read = label.read(0, 0, &[0..2, 0..1, 0..1], [0, 0, 0]).unwrap();
+        assert_eq!(read, vec![1, 2]);
+        let elements = reader.elements().unwrap();
+        assert_eq!(elements.shapes().len(), 1);
+        assert_eq!(elements.shapes()[0].name(), "shapes-spots");
+        assert_eq!(elements.shapes()[0].len(), 1);
+        assert_eq!(
+            elements.shapes()[0].row_ids(),
+            &[crate::zarr::Cell::Number(7.0)]
+        );
+        assert_eq!(elements.points().len(), 1);
+        assert_eq!(elements.points()[0].name(), "points-spots");
+        assert_eq!(elements.points()[0].positions(), &[[1.5, 2.5, 3.5]]);
+        let tables = reader.tables().unwrap();
+        let table = tables.get("shapes-spots-table").unwrap();
+        assert_eq!(table.row_count(), 1);
+        assert_eq!(table.region_names, vec!["shapes-spots".to_string()]);
+        assert_eq!(
+            table.instance_values(),
+            Some(vec![crate::zarr::Cell::Number(7.0)])
+        );
+        assert_eq!(
+            table.obs.column("area_um2"),
+            Some(&[crate::zarr::Cell::Number(4.0)][..])
+        );
+        assert_eq!(
+            table.obs.column("class"),
+            Some(&[crate::zarr::Cell::Text("B".to_string())][..])
+        );
+        let table = tables.get("points-spots-table").unwrap();
+        assert_eq!(table.row_count(), 1);
+        assert_eq!(
+            table.instance_values(),
+            Some(vec![crate::zarr::Cell::Number(8.0)])
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -13,6 +13,7 @@ pub mod profile;
 pub mod replay;
 pub mod run;
 pub mod sholl;
+pub mod spatial;
 pub mod surface;
 
 pub use batch::{
@@ -34,4 +35,5 @@ pub use run::{
     ColocRequest, DetectRequest, DetectSources, DriftRequest, ObjectColocRequest, RegisterRequest,
 };
 pub use sholl::Sweep;
+pub use spatial::{SpatialExport, SpatialSummary};
 pub use surface::Surface;

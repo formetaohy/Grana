@@ -197,6 +197,28 @@ pub(super) fn appearance_fields<'a>(
             ));
             children.push(ctx.button_group(buttons));
         }
+        let active = set.spatialdata();
+        children.push(view::caption(
+            ctx,
+            grana_i18n::object::export_spatialdata(language),
+        ));
+        children.push(
+            view::button_with(
+                ctx,
+                grana_i18n::export::spatialdata(language),
+                if active {
+                    Role::Tonal
+                } else {
+                    Role::SurfaceHigh
+                },
+                Length::Fill,
+            )
+            .named(&format!("object.{raw}.spatialdata"))
+            .press(Message::Command(Command::SetObjectSpatialData {
+                set: id,
+                spatialdata: !active,
+            })),
+        );
     }
     if hidden > 0 || selected.is_some() {
         let control = theme.metrics.control_height();

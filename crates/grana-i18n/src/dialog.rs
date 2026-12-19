@@ -35,6 +35,7 @@ labels! {
     open_psf => "Open a point spread function" / "打开点扩散函数";
     save_psf => "Save the point spread function" / "保存点扩散函数";
     export_dataset => "Export the dataset as an OME-Zarr or OME-TIFF archive" / "将数据集导出为 OME-Zarr 或 OME-TIFF 归档";
+    export_spatialdata => "Export the dataset as a SpatialData store" / "将数据集导出为 SpatialData 存储";
     export_every_mesh => "Export every object mesh" / "导出全部对象网格";
     export_every_mesh_folders => "Export every object mesh into folders" / "将全部对象网格导出到多个文件夹";
     export_every_mesh_folder => "Export every object mesh into a folder" / "将全部对象网格导出到文件夹";
@@ -42,6 +43,7 @@ labels! {
     filter_png => "PNG" / "PNG";
     filter_ome_tiff => "OME-TIFF" / "OME-TIFF";
     filter_ome_zarr => "OME-Zarr" / "OME-Zarr";
+    filter_spatialdata => "SpatialData" / "SpatialData";
     filter_ome_tiff_pyramid => "OME-TIFF pyramid" / "OME-TIFF 金字塔";
     filter_label_archive => "Grana label archive" / "Grana 标签归档";
     filter_protocol => "grana protocol" / "Grana 协议";

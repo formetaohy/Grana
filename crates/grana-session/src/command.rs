@@ -447,6 +447,10 @@ pub enum Command {
         set: ObjectSetId,
         exports: Vec<grana_scene::TrackExport>,
     },
+    SetObjectSpatialData {
+        set: ObjectSetId,
+        spatialdata: bool,
+    },
     SetMask(Option<ObjectSetId>),
     SetMaskRadius(f32),
     SetMaskFilter(Option<MaskFilter>),
@@ -732,6 +736,7 @@ pub enum Command {
     ExportLabelArchive(ObjectSetId),
     ExportAllLabels,
     ExportDataset,
+    ExportSpatialData,
     ExportPlate,
     CaptureProtocol,
     ApplyProtocol,
@@ -854,6 +859,7 @@ pub enum Action {
     ObjectColoring,
     ObjectMeshes,
     ObjectTrackExports,
+    ObjectSpatialData,
     Mask,
     Annotation,
     Morphology,
@@ -1340,6 +1346,9 @@ impl Command {
             Self::SetObjectTrackExports { set, .. } => {
                 Nature::Edit(Edit::targeted(Action::ObjectTrackExports, set.raw()))
             }
+            Self::SetObjectSpatialData { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::ObjectSpatialData, set.raw()))
+            }
             Self::SetAnnotationVisible { .. } => Nature::View(Some(Edit::new(Action::Annotation))),
             Self::SetTrackVisible { set, .. } => {
                 Nature::View(Some(Edit::targeted(Action::TrackVisible, set.raw())))
@@ -1443,6 +1452,7 @@ impl Command {
             Self::ExportLabelArchive(..) => Nature::View(None),
             Self::ExportAllLabels => Nature::View(None),
             Self::ExportDataset => Nature::View(None),
+            Self::ExportSpatialData => Nature::View(None),
             Self::ExportPlate => Nature::View(None),
             Self::CancelStitch => Nature::View(None),
             Self::ExportMovie { .. } => Nature::View(None),

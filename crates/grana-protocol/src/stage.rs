@@ -567,6 +567,9 @@ impl Protocol {
                         .collect(),
                 );
             }
+            if spec.spatial {
+                builder.scene.set_object_spatialdata(id, true);
+            }
             if !spec.external.is_empty() {
                 let columns = spec
                     .external

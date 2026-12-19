@@ -665,6 +665,11 @@ impl Session {
                     scene.set_object_track_exports(set, exports);
                 }
             }
+            Command::SetObjectSpatialData { set, spatialdata } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.set_object_spatialdata(set, spatialdata);
+                }
+            }
             Command::SetMask(source) => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_mask(source);
@@ -1259,6 +1264,7 @@ impl Session {
             Command::ExportLabelArchive(set) => self.export_label_archive(set),
             Command::ExportAllLabels => self.export_all_labels(),
             Command::ExportDataset => self.export_dataset(),
+            Command::ExportSpatialData => self.export_spatialdata(),
             Command::ExportPlate => self.export_plate(),
             Command::ExportGeff(set) => self.choose_export_geff(set),
             Command::ExportTrackMate(set) => self.choose_export_trackmate(set),

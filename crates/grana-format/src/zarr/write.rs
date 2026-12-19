@@ -267,7 +267,7 @@ fn request(plan: usize, located: &Located) -> Block {
     }
 }
 
-fn staged(
+pub(crate) fn staged(
     block: Chunk,
     located: &Located,
     level: usize,
@@ -511,7 +511,7 @@ fn slab(extent: [u32; 3]) -> u32 {
     }
 }
 
-fn sample_type(sample: VoxelFormat) -> zarrs::array::DataType {
+pub(crate) fn sample_type(sample: VoxelFormat) -> zarrs::array::DataType {
     match sample {
         VoxelFormat::U8 => data_type::uint8(),
         VoxelFormat::U16 => data_type::uint16(),
@@ -526,7 +526,7 @@ fn sample_type(sample: VoxelFormat) -> zarrs::array::DataType {
     }
 }
 
-fn fill_value(no_data: NoData) -> FillValue {
+pub(crate) fn fill_value(no_data: NoData) -> FillValue {
     match no_data {
         NoData::U8(value) => FillValue::from(value),
         NoData::U16(value) => FillValue::from(value),
@@ -625,8 +625,33 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             crate::zarr::schema::dataset(schema, &level.to_string(), &scale, &translation)
         })
         .collect::<Vec<_>>();
-    let channels = spec
-        .channels
+    let ome = json!({
+        "version": schema.version(),
+        "multiscales": crate::zarr::schema::multiscales(
+            schema,
+            spec.name,
+            &axes,
+            datasets,
+            rotated.then_some(crate::zarr::schema::Display {
+                matrix,
+                dropped: vec![0, 1],
+                spatial: 3,
+                measured,
+            }),
+        ),
+        "omero": { "channels": omero(spec.channels) },
+    });
+    let mut attributes = serde_json::Map::new();
+    attributes.insert("ome".to_string(), ome);
+    attributes.insert(
+        grana_archive::ANNOTATION.to_string(),
+        Value::Object(annotations(spec.channels, spec.calibration)),
+    );
+    attributes
+}
+
+pub(crate) fn omero(channels: &[grana_archive::Channel<'_>]) -> Value {
+    let channels = channels
         .iter()
         .map(|channel| {
             json!({
@@ -646,27 +671,15 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             })
         })
         .collect::<Vec<_>>();
-    let ome = json!({
-        "version": schema.version(),
-        "multiscales": crate::zarr::schema::multiscales(
-            schema,
-            spec.name,
-            &axes,
-            datasets,
-            rotated.then_some(crate::zarr::schema::Display {
-                matrix,
-                dropped: vec![0, 1],
-                spatial: 3,
-                measured,
-            }),
-        ),
-        "omero": { "channels": channels },
-    });
-    let mut attributes = serde_json::Map::new();
-    attributes.insert("ome".to_string(), ome);
-    let mut grana = grana_archive::annotation_values(spec.calibration);
-    let tables = spec
-        .channels
+    json!({ "channels": channels })
+}
+
+pub(crate) fn annotations(
+    channels: &[grana_archive::Channel<'_>],
+    calibration: grana_volume::Calibration,
+) -> serde_json::Map<String, Value> {
+    let mut grana = grana_archive::annotation_values(calibration);
+    let tables = channels
         .iter()
         .map(|channel| channel.color_table)
         .collect::<Vec<_>>();
@@ -676,8 +689,7 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             grana_archive::color_table_values(&tables),
         );
     }
-    let priors = spec
-        .channels
+    let priors = channels
         .iter()
         .map(|channel| grana_archive::ChannelPrior {
             illumination: channel.illumination,
@@ -690,8 +702,7 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             grana_archive::prior_values(&priors),
         );
     }
-    let appearances = spec
-        .channels
+    let appearances = channels
         .iter()
         .map(|channel| channel.appearance)
         .collect::<Vec<_>>();
@@ -701,8 +712,7 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
             grana_archive::appearance_values(&appearances),
         );
     }
-    attributes.insert(grana_archive::ANNOTATION.to_string(), Value::Object(grana));
-    attributes
+    grana
 }
 
 fn tint(value: f32) -> u8 {

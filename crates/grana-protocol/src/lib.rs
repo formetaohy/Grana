@@ -648,6 +648,9 @@ impl Protocol {
                         .join(" and ");
                     text = format!("{text} · exports {formats}");
                 }
+                if set.spatial {
+                    text = format!("{text} · exports SpatialData");
+                }
                 text
             })
             .collect::<Vec<_>>()
@@ -1039,6 +1042,7 @@ mod tests {
             1.0,
         ))));
         scene.set_detection_mask(detected, Some(mask));
+        assert!(scene.set_object_spatialdata(detected, true));
         assert!(scene.set_object_meshes(detected, vec![MeshFormat::Obj, MeshFormat::Stl]));
         assert!(scene.set_object_track_exports(
             detected,
@@ -1066,6 +1070,8 @@ mod tests {
         assert_eq!(set(&keys[1]).mask, None);
         assert_eq!(set(&keys[2]).mask.as_deref(), Some(keys[0].as_str()));
         assert_eq!(set(&keys[2]).meshes, vec![MeshFormat::Obj, MeshFormat::Stl]);
+        assert!(set(&keys[2]).spatial);
+        assert!(!set(&keys[0]).spatial);
         assert_eq!(
             set(&keys[2]).track_exports,
             vec![TrackExportSpec::Geff, TrackExportSpec::Ctc]
@@ -1073,6 +1079,14 @@ mod tests {
         let mut staged = Scene::new(dataset);
         let steps = parsed.stage(&mut staged).unwrap();
         let staged_set = staged.objects.get(target_of(&staged, &keys[2])).unwrap();
+        assert!(staged_set.spatialdata());
+        assert!(
+            !staged
+                .objects
+                .get(target_of(&staged, &keys[0]))
+                .unwrap()
+                .spatialdata()
+        );
         assert_eq!(staged_set.meshes(), &[MeshFormat::Obj, MeshFormat::Stl]);
         assert_eq!(
             staged_set.track_exports(),

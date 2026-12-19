@@ -46,6 +46,7 @@ labels! {
     plate => "Plate Map" / "孔板图";
     dataset => "Dataset Archive" / "数据集归档";
     export_archive => "Export Archive" / "导出归档";
+    spatialdata => "SpatialData" / "SpatialData";
     share => "Share Package" / "分享包";
     export_share => "Export Share Package" / "导出分享包";
     save_project => "Save Project" / "保存项目";

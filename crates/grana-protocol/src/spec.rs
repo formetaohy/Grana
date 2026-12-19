@@ -2738,6 +2738,8 @@ pub struct SetSpec {
     pub(crate) meshes: Vec<MeshFormat>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) track_exports: Vec<TrackExportSpec>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) spatial: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2782,6 +2784,10 @@ impl SetSpec {
 
     pub fn track_exports(&self) -> &[TrackExportSpec] {
         &self.track_exports
+    }
+
+    pub fn spatial(&self) -> bool {
+        self.spatial
     }
 }
 

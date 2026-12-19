@@ -28,6 +28,7 @@ pub enum Stage {
     SuperResolutionCompose(String),
     SuperResolutionRender(String),
     LabelImage(String),
+    SpatialData(String),
     Colocalizing { first: String, second: String },
     ColocalizingObjects(String),
 }
@@ -131,6 +132,10 @@ impl Stage {
             Self::LabelImage(name) => match english {
                 true => format!("Writing the label image of {name}"),
                 false => format!("正在写出 {name} 的标签图像"),
+            },
+            Self::SpatialData(name) => match english {
+                true => format!("Exporting SpatialData for {name}"),
+                false => format!("正在导出 {name} 的 SpatialData"),
             },
             Self::Colocalizing { first, second } => match english {
                 true => format!("Colocalizing {first} with {second}"),
