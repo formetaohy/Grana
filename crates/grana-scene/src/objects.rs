@@ -286,6 +286,32 @@ impl Objects {
         id
     }
 
+    pub fn localized(
+        &mut self,
+        channel: usize,
+        params: grana_object::LocalizationParams,
+        dataset: &Dataset,
+    ) -> ObjectSetId {
+        assert!(
+            channel < dataset.channels().len(),
+            "every object set names an existing channel"
+        );
+        let id = ObjectSetId::new(self.next_id);
+        self.next_id += 1;
+        let mut ordinal = 1;
+        let mut name = format!("Localizations {ordinal}");
+        while self.occupied(&name, None) {
+            ordinal += 1;
+            name = format!("Localizations {ordinal}");
+        }
+        let key = self.key_for(&name, None);
+        let color = PALETTE[(id.raw() as usize - 1) % PALETTE.len()];
+        let mut set = ObjectSet::new(id, key, ObjectKind::Spots, name, channel, color, dataset);
+        set.set_provenance(Provenance::localized(params));
+        self.sets.push(set);
+        id
+    }
+
     fn key_for(&self, name: &str, except: Option<ObjectSetId>) -> ObjectSetKey {
         let slug = slug(name).to_ascii_lowercase();
         let trimmed = slug.trim_matches(|character| character == '-' || character == '_');
@@ -1102,6 +1128,7 @@ impl Objects {
             | Provenance::Segmented { .. }
             | Provenance::Imported { .. }
             | Provenance::Interop { .. }
+            | Provenance::Localized { .. }
             | Provenance::Attached { .. }
             | Provenance::Filtered { .. }
             | Provenance::Copied { .. }

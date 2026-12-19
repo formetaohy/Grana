@@ -623,6 +623,20 @@ fn source(
             },
             None => SourceSpec::External { file: file.clone() },
         }),
+        Provenance::Localized { params } => {
+            let localizations = set.localization().ok_or_else(|| {
+                ProtocolError::Invalid(format!(
+                    "{} carries no localization source to capture",
+                    set.name()
+                ))
+            })?;
+            Ok(SourceSpec::FrameLocalizations {
+                channel: channels[set.channel()].clone(),
+                diameter: params.diameter(),
+                contrast: params.contrast(),
+                molecules: crate::MoleculesSpec::of(localizations),
+            })
+        }
         Provenance::Attached { .. } | Provenance::Traced { .. } => {
             Err(ProtocolError::Invalid(format!(
                 "{} is derived from its dataset and does not belong to a protocol",
@@ -787,6 +801,12 @@ fn part_spec(scene: &Scene, channels: &[String], part: &Recipe) -> Result<PartSp
             label: label.clone(),
         },
         Provenance::Interop { file, .. } => SourceSpec::External { file: file.clone() },
+        Provenance::Localized { .. } => {
+            return Err(ProtocolError::Invalid(format!(
+                "{} localizes from frames and cannot be a merged part",
+                part.name()
+            )));
+        }
         Provenance::Attached { .. } | Provenance::Traced { .. } => {
             return Err(ProtocolError::Invalid(format!(
                 "{} is derived from its dataset and does not belong to a protocol",
@@ -1131,6 +1151,7 @@ fn collect_dependencies(source: &SourceSpec, derived: &[DerivedSpec], names: &mu
         | SourceSpec::Labels { .. }
         | SourceSpec::External { .. }
         | SourceSpec::Localizations { .. }
+        | SourceSpec::FrameLocalizations { .. }
         | SourceSpec::Empty { .. } => {}
     }
 }

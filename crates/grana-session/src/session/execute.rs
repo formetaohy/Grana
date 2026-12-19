@@ -259,6 +259,9 @@ impl Session {
             }
             Command::ImportTracks => self.choose_import_tracks(),
             Command::ImportLocalizations => self.choose_import_localizations(),
+            Command::DetectLocalizations => {
+                self.detect_localizations();
+            }
             Command::RenameObject { set, name } => {
                 let renamed = self
                     .document

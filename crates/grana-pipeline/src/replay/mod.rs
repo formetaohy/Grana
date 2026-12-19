@@ -460,6 +460,7 @@ impl Replay {
             Work::Detect(_)
             | Work::ImportLabels(_)
             | Work::ImportLocalizations(_)
+            | Work::DetectLocalizations(_)
             | Work::Edit(_) => {
                 let set = work.set().expect("an installed object set names its set");
                 self.phase = Phase::Track(set);

@@ -25,6 +25,7 @@ pub enum Work {
     Detect(DetectWork),
     ImportLabels(ImportLabelsWork),
     ImportLocalizations(ImportLocalizationsWork),
+    DetectLocalizations(DetectLocalizationsWork),
     ImportInterop(ImportInteropWork),
     Clusters(ClustersWork),
     Localize(LocalizeWork),
@@ -46,6 +47,7 @@ impl Work {
             Self::Detect(work) => Job::Detect(work.set),
             Self::ImportLabels(work) => Job::Import(work.set),
             Self::ImportLocalizations(work) => Job::Import(work.set),
+            Self::DetectLocalizations(work) => Job::Import(work.set),
             Self::ImportInterop(work) => Job::Import(work.set),
             Self::Clusters(work) => Job::Clusters(work.set),
             Self::Localize(work) => Job::Localizations(work.set),
@@ -71,6 +73,7 @@ impl Work {
             Self::Detect(work) => work.stage.clone(),
             Self::ImportLabels(work) => work.stage.clone(),
             Self::ImportLocalizations(work) => work.stage.clone(),
+            Self::DetectLocalizations(work) => work.stage.clone(),
             Self::ImportInterop(work) => work.stage.clone(),
             Self::Clusters(work) => work.stage.clone(),
             Self::Localize(work) => work.stage.clone(),
@@ -92,6 +95,7 @@ impl Work {
             Self::Detect(work) => Some(work.set),
             Self::ImportLabels(work) => Some(work.set),
             Self::ImportLocalizations(work) => Some(work.set),
+            Self::DetectLocalizations(work) => Some(work.set),
             Self::ImportInterop(work) => Some(work.set),
             Self::Clusters(work) => Some(work.set),
             Self::Localize(work) => Some(work.set),
@@ -111,6 +115,7 @@ impl Work {
             Self::Detect(work) => work.run(cancel, sink),
             Self::ImportLabels(work) => work.run(cancel, sink),
             Self::ImportLocalizations(work) => work.run(cancel, sink),
+            Self::DetectLocalizations(work) => work.run(cancel, sink),
             Self::ImportInterop(work) => work.run(cancel, sink),
             Self::Clusters(work) => work.run(cancel, sink),
             Self::Localize(work) => work.run(cancel, sink),
@@ -139,6 +144,7 @@ impl Work {
             Self::Detect(work) => work.apply(scene, event),
             Self::ImportLabels(work) => work.apply(scene, event),
             Self::ImportLocalizations(work) => work.apply(scene, event),
+            Self::DetectLocalizations(work) => work.apply(scene, event),
             Self::ImportInterop(work) => work.apply(scene, event),
             Self::Clusters(work) => work.apply(scene, event),
             Self::Localize(work) => work.apply(scene, event),
@@ -160,6 +166,7 @@ impl Work {
             Self::Detect(work) => work.settle(scene),
             Self::ImportLabels(work) => work.settle(scene),
             Self::ImportLocalizations(work) => work.settle(scene),
+            Self::DetectLocalizations(work) => work.settle(scene),
             Self::ImportInterop(work) => work.settle(scene),
             Self::Clusters(work) => work.settle(scene),
             Self::Localize(_) => Ok(Applied::None),
@@ -342,6 +349,81 @@ impl ImportLocalizationsWork {
             .is_none_or(|object| object.localization().is_none())
         {
             return Err(Fault::LocalizationEmpty {
+                name: self.name.clone(),
+            });
+        }
+        scene.align(self.set);
+        scene.rebuild_molecule_tracks(self.set)?;
+        scene.apply_curation(self.set)?;
+        Ok(Applied::None)
+    }
+}
+
+pub struct DetectLocalizationsWork {
+    set: ObjectSetId,
+    name: String,
+    stage: Stage,
+    channels: Arc<Channels>,
+    request: Mutex<Option<run::DetectLocalizationRequest>>,
+}
+
+impl DetectLocalizationsWork {
+    pub(super) fn new(
+        set: ObjectSetId,
+        name: String,
+        channels: Arc<Channels>,
+        request: run::DetectLocalizationRequest,
+    ) -> Self {
+        Self {
+            set,
+            stage: Stage::Detecting(name.clone()),
+            name,
+            channels,
+            request: Mutex::new(Some(request)),
+        }
+    }
+
+    fn run(&self, cancel: &Cancel, sink: &mut dyn FnMut(Event)) -> Result<(), Fault> {
+        let request = self
+            .request
+            .lock_or_reset(|slot| *slot = None)
+            .take()
+            .expect("a replay localization detection runs once");
+        run::detect_localization(&self.channels, request, cancel, sink)
+    }
+
+    fn apply(&self, scene: &mut Scene, event: Event) -> Result<Applied, Fault> {
+        match event {
+            Event::Frame { time, frame } => {
+                scene.install(self.set, time, frame)?;
+            }
+            Event::Localization {
+                pixel,
+                width,
+                height,
+                volume,
+                photons,
+                alignment,
+            } => {
+                let spec = grana_object::LocalizationSpec::cover(scene.frame_count());
+                scene.set_localization(
+                    self.set,
+                    LocalizationSource::new(pixel, width, height, volume, photons, spec),
+                );
+                scene.objects.align(self.set, alignment);
+            }
+            _ => {}
+        }
+        Ok(Applied::None)
+    }
+
+    fn settle(&self, scene: &mut Scene) -> Result<Applied, Fault> {
+        if scene
+            .objects
+            .get(self.set)
+            .is_none_or(|object| object.localization().is_none())
+        {
+            return Err(Fault::LocalizationDetectEmpty {
                 name: self.name.clone(),
             });
         }

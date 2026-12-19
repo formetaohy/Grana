@@ -331,6 +331,19 @@ impl Protocol {
                     )));
                 }
             }
+            SourceSpec::FrameLocalizations {
+                channel: name,
+                molecules,
+                ..
+            } => {
+                channel(names, name)?;
+                if molecules.frames[1] >= frames {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the localization detection renders the frame {} and the dataset holds {frames}",
+                        molecules.frames[1]
+                    )));
+                }
+            }
             SourceSpec::Edited { source, edits } => {
                 if !self.sets.iter().any(|set| set.key == *source) {
                     return Err(ProtocolError::Invalid(format!(
@@ -772,6 +785,15 @@ impl Builder<'_> {
                 file,
                 molecules,
             } => self.localizations(channel, file, molecules, name, named, track),
+            SourceSpec::FrameLocalizations {
+                channel,
+                diameter,
+                contrast,
+                molecules,
+            } => {
+                let params = grana_object::LocalizationParams::new(*diameter, *contrast);
+                self.frame_localizations(channel, params, molecules, name, named, track)
+            }
             SourceSpec::Filtered {
                 source: reference,
                 group,
@@ -1134,6 +1156,27 @@ impl Builder<'_> {
         self.scene.select_channel(channel);
         let id = self.scene.import_localizations(file);
         self.scene.select_channel(previous);
+        self.rename(id, name, named)?;
+        self.apply_track(id, track);
+        self.steps.push(Step::Import { set: id });
+        self.steps.push(Step::Localize {
+            set: id,
+            molecules: *molecules,
+        });
+        Ok(id)
+    }
+
+    fn frame_localizations(
+        &mut self,
+        name_of: &str,
+        params: grana_object::LocalizationParams,
+        molecules: &crate::MoleculesSpec,
+        name: &str,
+        named: bool,
+        track: Option<crate::TrackSpec>,
+    ) -> Result<ObjectSetId, ProtocolError> {
+        let channel = channel(self.names, name_of)?;
+        let id = self.scene.localize_frames(channel, params);
         self.rename(id, name, named)?;
         self.apply_track(id, track);
         self.steps.push(Step::Import { set: id });

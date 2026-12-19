@@ -127,6 +127,7 @@ impl Input {
 pub enum ImportSource {
     Label(String),
     File(String),
+    Localized(grana_object::LocalizationParams),
 }
 
 #[derive(Clone, Debug, PartialEq)]

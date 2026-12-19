@@ -260,6 +260,18 @@ fn add_menu<'a>(
         grana_i18n::object::import_localizations(language),
         message,
     ));
+    let message = if loading {
+        Message::Noop
+    } else {
+        Message::Command(Command::DetectLocalizations)
+    };
+    rows.push(action_row(
+        ctx,
+        "add.detect_localizations",
+        Icon::Target,
+        grana_i18n::object::detect_localizations(language),
+        message,
+    ));
     vec![view::menu(ctx, Key::new("objects.add"), 192.0, rows)]
 }
 

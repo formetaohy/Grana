@@ -23,6 +23,8 @@ labels! {
     import_table => "Import Table" / "导入表格";
     import_tracks => "Import Tracks" / "导入轨迹";
     import_localizations => "Import Localizations" / "导入定位表";
+    detect_localizations => "Detect Localizations" / "从图像帧检测定位";
+    detected_localizations => "Detected from image frames" / "由图像帧检测";
     import_geff => "GEFF Graph" / "GEFF 图谱";
     clear_objects => "Clear Objects" / "清空对象";
     hide_set => "Hide object set" / "隐藏对象集";

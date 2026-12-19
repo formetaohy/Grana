@@ -8,9 +8,10 @@ use grana_object::SurfaceCut;
 use grana_scene::{Alignment, ObjectKind, ObjectParams, ObjectSetId, Provenance, Scene};
 
 use super::work::{
-    CalibrateWork, ClustersWork, ColocFields, ColocWork, DetectJob, DetectWork, DriftWork,
-    EditTarget, EditWork, ImportInteropWork, ImportLabelsWork, ImportLocalizationsWork,
-    LocalizeWork, ObjectColocWork, RecutWork, RegisterWork, RelationSpec, RelationWork, TrackWork,
+    CalibrateWork, ClustersWork, ColocFields, ColocWork, DetectJob, DetectLocalizationsWork,
+    DetectWork, DriftWork, EditTarget, EditWork, ImportInteropWork, ImportLabelsWork,
+    ImportLocalizationsWork, LocalizeWork, ObjectColocWork, RecutWork, RegisterWork, RelationSpec,
+    RelationWork, TrackWork,
 };
 use super::{Env, ReplayError, Work};
 use crate::run;
@@ -200,6 +201,17 @@ pub fn import(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
                     set, name, channels, request,
                 )))
             }
+        }
+        Provenance::Localized { params } => {
+            let alignment = Alignment::new(
+                channel,
+                scene.drift(channel).cloned().unwrap_or_default(),
+                scene.registration().clone(),
+            );
+            let request = run::DetectLocalizationRequest::new(channel, params, alignment, ids);
+            Ok(Work::DetectLocalizations(DetectLocalizationsWork::new(
+                set, name, channels, request,
+            )))
         }
         _ => Err(ReplayError::Notice(Notice::OnlyImportedObjectSetReads)),
     }

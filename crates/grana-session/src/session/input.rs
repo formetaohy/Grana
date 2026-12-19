@@ -60,6 +60,9 @@ impl Session {
             grana_scene::Provenance::Interop { file, .. } => {
                 crate::input::ImportSource::File(file.clone())
             }
+            grana_scene::Provenance::Localized { params } => {
+                crate::input::ImportSource::Localized(*params)
+            }
             grana_scene::Provenance::Detection
             | grana_scene::Provenance::Traced { .. }
             | grana_scene::Provenance::Segmented { .. }

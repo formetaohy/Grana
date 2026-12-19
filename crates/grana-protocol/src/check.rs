@@ -448,9 +448,12 @@ impl Protocol {
                         "the super-resolution composition names the missing object set {key}"
                     )));
                 };
-                if !matches!(set.source, SourceSpec::Localizations { .. }) {
+                if !matches!(
+                    set.source,
+                    SourceSpec::Localizations { .. } | SourceSpec::FrameLocalizations { .. }
+                ) {
                     return Err(ProtocolError::Invalid(format!(
-                        "the super-resolution composition layers {key}, which reads no localization table"
+                        "the super-resolution composition layers {key}, which reads no localization source"
                     )));
                 }
             }
@@ -819,6 +822,7 @@ impl Protocol {
             | SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
             | SourceSpec::Localizations { .. }
+            | SourceSpec::FrameLocalizations { .. }
             | SourceSpec::Empty { .. } => Ok(()),
             SourceSpec::Filtered { source, .. }
             | SourceSpec::Copy { source }

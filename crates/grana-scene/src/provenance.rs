@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 
 use grana_i18n::Fault;
 use grana_measure::{Filter, FilterRule, Group, Lasso, Table};
-use grana_object::{FilamentEdit, MaskEdit, ObjectIds, SpineEdit, SpotEdit, SurfaceEdit, TrackSet};
+use grana_object::{
+    FilamentEdit, LocalizationParams, MaskEdit, ObjectIds, SpineEdit, SpotEdit, SurfaceEdit,
+    TrackSet,
+};
 use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
@@ -347,6 +350,9 @@ pub enum Provenance {
         file: String,
         related: Vec<String>,
     },
+    Localized {
+        params: LocalizationParams,
+    },
     Attached {
         file: String,
         intensities: IntensitySource,
@@ -401,6 +407,7 @@ impl Provenance {
             Self::Segmented { .. } => grana_object::Algorithm::Segmentation,
             Self::Imported { .. } => grana_object::Algorithm::Import,
             Self::Interop { .. } => grana_object::Algorithm::Interop,
+            Self::Localized { .. } => grana_object::Algorithm::Detection,
             Self::Attached { .. } => grana_object::Algorithm::Attachment,
             Self::Filtered { .. } => grana_object::Algorithm::Filter,
             Self::Copied { .. } => grana_object::Algorithm::Copy,
@@ -463,6 +470,17 @@ impl Provenance {
         }
     }
 
+    pub fn localized(params: LocalizationParams) -> Self {
+        Self::Localized { params }
+    }
+
+    pub fn localization_params(&self) -> Option<LocalizationParams> {
+        match self {
+            Self::Localized { params } => Some(*params),
+            _ => None,
+        }
+    }
+
     pub fn attached(file: &str, intensities: IntensitySource) -> Self {
         Self::Attached {
             file: file.to_string(),
@@ -506,6 +524,10 @@ impl Provenance {
         }
     }
 
+    pub fn is_localized(&self) -> bool {
+        matches!(self, Self::Localized { .. })
+    }
+
     pub fn intensities(&self) -> Option<IntensitySource> {
         match self {
             Self::Attached { intensities, .. } => Some(*intensities),
@@ -525,6 +547,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -546,6 +569,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -567,6 +591,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -588,6 +613,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -609,6 +635,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -630,6 +657,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -651,6 +679,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -672,6 +701,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -701,6 +731,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -762,6 +793,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Merged { .. }
             | Self::Boolean { .. } => None,
@@ -776,6 +808,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
@@ -797,6 +830,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -832,6 +866,7 @@ impl Provenance {
             | Self::Traced { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Copied { .. }
             | Self::Edited { .. }
@@ -851,6 +886,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. } => false,
             Self::Filtered { source, .. }
             | Self::Copied { source }
@@ -872,6 +908,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Copied { .. } => false,
             Self::Filtered { source, .. }
@@ -912,6 +949,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. }
             | Self::Filtered { .. }
             | Self::Copied { .. }
@@ -938,6 +976,7 @@ impl Provenance {
             | Self::Segmented { .. }
             | Self::Imported { .. }
             | Self::Interop { .. }
+            | Self::Localized { .. }
             | Self::Attached { .. } => {}
             Self::Filtered { source, .. }
             | Self::Copied { source }

@@ -1451,6 +1451,18 @@ impl Scene {
             .import_localizations(file, self.selected, &self.dataset)
     }
 
+    pub fn localize_frames(
+        &mut self,
+        channel: usize,
+        params: grana_object::LocalizationParams,
+    ) -> ObjectSetId {
+        assert!(
+            channel < self.channels.len(),
+            "a localization detection names an existing channel"
+        );
+        self.objects.localized(channel, params, &self.dataset)
+    }
+
     pub fn object_state(&self, id: ObjectSetId) -> Option<SetState> {
         self.objects.set_state(id)
     }
@@ -1660,6 +1672,7 @@ impl Scene {
                 | Provenance::Segmented { .. }
                 | Provenance::Imported { .. }
                 | Provenance::Interop { .. }
+                | Provenance::Localized { .. }
                 | Provenance::Attached { .. }
                 | Provenance::Copied { .. }
                 | Provenance::Spines { .. }

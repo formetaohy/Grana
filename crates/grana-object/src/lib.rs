@@ -39,7 +39,7 @@ pub use identity::{ObjectId, ObjectIdSource, ObjectIds, TrackId, TrackIdSource, 
 pub use intensity::{IntensityTable, SampleAccumulator, SampleShape, SampleStatistics};
 pub use label::LabelRaster;
 pub use layout::TrackLayout;
-pub use localization::{ClusterSpec, LocalizationFilter, LocalizationSpec};
+pub use localization::{ClusterSpec, LocalizationFilter, LocalizationParams, LocalizationSpec};
 pub use mask::{Mask, Roi, rasterize};
 pub use mask_edit::{MaskEdit, MaskMode, MaskTool};
 pub use morph::{

@@ -84,6 +84,26 @@ impl Session {
         true
     }
 
+    pub fn detect_localizations(&mut self) -> bool {
+        if self.loading.is_some() {
+            return false;
+        }
+        if !self.analysable() {
+            return false;
+        }
+        let recording = self.begin_change(Edit::new(Action::AddObject));
+        let Some(scene) = self.document.scene.as_mut() else {
+            return false;
+        };
+        let channel = scene.selected;
+        let set = scene.localize_frames(channel, grana_object::LocalizationParams::default());
+        self.start_import(set);
+        if let Some(recording) = recording {
+            self.commit_edit(recording);
+        }
+        true
+    }
+
     pub(crate) fn export_geff(&mut self, set: ObjectSetId, path: &Path) -> Result<(), Fault> {
         if self.writing() {
             return Err(Fault::ExportAlreadyRunning);

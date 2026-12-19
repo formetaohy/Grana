@@ -1120,6 +1120,11 @@ impl Encode for Provenance {
                     writer.string(path);
                 }
             }
+            Self::Localized { params } => {
+                writer.u8(16);
+                writer.f32(params.diameter());
+                writer.f32(params.contrast());
+            }
             Self::Attached { file, intensities } => {
                 writer.u8(9);
                 writer.string(file);

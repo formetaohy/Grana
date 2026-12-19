@@ -57,6 +57,55 @@ impl Default for LocalizationFilter {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocalizationParams {
+    diameter: f32,
+    contrast: f32,
+}
+
+impl LocalizationParams {
+    pub const DIAMETER_MINIMUM: f32 = 20.0;
+    pub const DIAMETER_MAXIMUM: f32 = 5000.0;
+    pub const CONTRAST_MINIMUM: f32 = 0.0;
+    pub const CONTRAST_MAXIMUM: f32 = 100.0;
+    pub const DEFAULT_DIAMETER: f32 = 300.0;
+    pub const DEFAULT_CONTRAST: f32 = 5.0;
+
+    pub fn checked(diameter: f32, contrast: f32) -> Option<Self> {
+        (diameter.is_finite()
+            && (Self::DIAMETER_MINIMUM..=Self::DIAMETER_MAXIMUM).contains(&diameter)
+            && contrast.is_finite()
+            && (Self::CONTRAST_MINIMUM..=Self::CONTRAST_MAXIMUM).contains(&contrast))
+        .then_some(Self { diameter, contrast })
+    }
+
+    pub fn new(diameter: f32, contrast: f32) -> Self {
+        Self::checked(diameter, contrast).expect("localization detection parameters lie in range")
+    }
+
+    pub fn diameter(&self) -> f32 {
+        self.diameter
+    }
+
+    pub fn contrast(&self) -> f32 {
+        self.contrast
+    }
+
+    pub fn at_diameter(&self, diameter: f32) -> Self {
+        Self::new(diameter, self.contrast)
+    }
+
+    pub fn at_contrast(&self, contrast: f32) -> Self {
+        Self::new(self.diameter, contrast)
+    }
+}
+
+impl Default for LocalizationParams {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_DIAMETER, Self::DEFAULT_CONTRAST)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LocalizationSpec {
     frames: [u32; 2],
     pixel: f32,

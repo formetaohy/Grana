@@ -18,6 +18,9 @@ pub(super) fn origin<'a>(
         Provenance::Segmented { .. } => grana_i18n::object::segments(language).to_string(),
         Provenance::Imported { label } => grana_i18n::object::imported_from(language, label),
         Provenance::Interop { file, .. } => grana_i18n::object::imported_from(language, file),
+        Provenance::Localized { .. } => {
+            grana_i18n::object::detected_localizations(language).to_string()
+        }
         Provenance::Attached { file, .. } => grana_i18n::object::attached_from(language, file),
         Provenance::Filtered { source, .. } => {
             grana_i18n::object::filtered_from(language, &name(*source))

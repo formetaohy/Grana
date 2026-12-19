@@ -2733,6 +2733,12 @@ pub enum SourceSpec {
         file: String,
         molecules: MoleculesSpec,
     },
+    FrameLocalizations {
+        channel: String,
+        diameter: f32,
+        contrast: f32,
+        molecules: MoleculesSpec,
+    },
     Empty {
         object: String,
         channel: String,
@@ -5547,9 +5553,10 @@ impl MeasureSpec {
 impl SourceSpec {
     pub fn kind(&self) -> Option<ObjectKind> {
         match self {
-            Self::Spots { .. } | Self::External { .. } | Self::Localizations { .. } => {
-                Some(ObjectKind::Spots)
-            }
+            Self::Spots { .. }
+            | Self::External { .. }
+            | Self::Localizations { .. }
+            | Self::FrameLocalizations { .. } => Some(ObjectKind::Spots),
             Self::Surfaces { .. } | Self::Segments { .. } | Self::Labels { .. } => {
                 Some(ObjectKind::Surfaces)
             }
@@ -5577,6 +5584,7 @@ impl SourceSpec {
             | Self::Cells { channel, .. }
             | Self::Segments { channel, .. }
             | Self::Localizations { channel, .. }
+            | Self::FrameLocalizations { channel, .. }
             | Self::Empty { channel, .. } => Some(channel),
             Self::Labels { .. }
             | Self::External { .. }
@@ -5599,6 +5607,7 @@ impl SourceSpec {
             Self::Spots { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::FrameLocalizations { .. }
             | Self::Empty { .. }
             | Self::Surfaces { .. }
             | Self::Filaments { .. }
@@ -5628,6 +5637,7 @@ impl SourceSpec {
             | Self::Labels { .. }
             | Self::Spines { .. }
             | Self::Empty { .. }
+            | Self::FrameLocalizations { .. }
             | Self::Filtered { .. }
             | Self::Copy { .. }
             | Self::Edited { .. }
@@ -5642,7 +5652,9 @@ impl SourceSpec {
 
     pub fn molecules(&self) -> Option<&MoleculesSpec> {
         match self {
-            Self::Localizations { molecules, .. } => Some(molecules),
+            Self::Localizations { molecules, .. } | Self::FrameLocalizations { molecules, .. } => {
+                Some(molecules)
+            }
             _ => None,
         }
     }
@@ -5703,6 +5715,7 @@ impl SourceSpec {
             | Self::Segments { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::FrameLocalizations { .. }
             | Self::Empty { .. }
             | Self::Spines { .. }
             | Self::Filtered { .. }
@@ -5825,6 +5838,23 @@ impl SourceSpec {
                 parameters.push(("min_volume", f64::from(*min_volume)));
             }
             Self::Localizations { molecules, .. } => {
+                parameters.push(("pixel", f64::from(molecules.pixel)));
+                parameters.push(("blur", f64::from(molecules.blur)));
+                parameters.push(("depth", f64::from(molecules.depth)));
+                optional(&mut parameters, "min_photons", molecules.min_photons);
+                optional(&mut parameters, "max_precision", molecules.max_precision);
+                parameters.push(("radius", f64::from(molecules.radius)));
+                parameters.push(("dark", f64::from(molecules.dark)));
+                parameters.push(("minimum", f64::from(molecules.minimum)));
+            }
+            Self::FrameLocalizations {
+                diameter,
+                contrast,
+                molecules,
+                ..
+            } => {
+                parameters.push(("diameter", f64::from(*diameter)));
+                parameters.push(("contrast", f64::from(*contrast)));
                 parameters.push(("pixel", f64::from(molecules.pixel)));
                 parameters.push(("blur", f64::from(molecules.blur)));
                 parameters.push(("depth", f64::from(molecules.depth)));
@@ -6008,6 +6038,34 @@ impl SourceSpec {
                     _ => return Err(invalid()),
                 }
             }
+            Self::FrameLocalizations {
+                diameter,
+                contrast,
+                molecules,
+                ..
+            } => {
+                if optional(&mut molecules.min_photons, parameter, "min_photons", value)?
+                    || optional(
+                        &mut molecules.max_precision,
+                        parameter,
+                        "max_precision",
+                        value,
+                    )?
+                {
+                    return Ok(());
+                }
+                match parameter {
+                    "diameter" => *diameter = float(value, parameter)?,
+                    "contrast" => *contrast = float(value, parameter)?,
+                    "pixel" => molecules.pixel = float(value, parameter)?,
+                    "blur" => molecules.blur = float(value, parameter)?,
+                    "depth" => molecules.depth = float(value, parameter)?,
+                    "radius" => molecules.radius = float(value, parameter)?,
+                    "dark" => molecules.dark = count(value, parameter)?,
+                    "minimum" => molecules.minimum = count(value, parameter)?,
+                    _ => return Err(invalid()),
+                }
+            }
             Self::Labels { .. }
             | Self::External { .. }
             | Self::Spines { .. }
@@ -6035,6 +6093,7 @@ impl SourceSpec {
             | Self::Labels { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::FrameLocalizations { .. }
             | Self::Spines { .. }
             | Self::Empty { .. }
             | Self::Filtered { .. }
@@ -6059,6 +6118,7 @@ impl SourceSpec {
             | Self::Labels { .. }
             | Self::External { .. }
             | Self::Localizations { .. }
+            | Self::FrameLocalizations { .. }
             | Self::Spines { .. }
             | Self::Empty { .. }
             | Self::Filtered { .. }
@@ -6292,6 +6352,20 @@ impl SourceSpec {
             } => {
                 validate(channel, &format!("the channel of {set}"))?;
                 validate(file, &format!("the localization table of {set}"))?;
+                molecules.checked(set)?;
+            }
+            Self::FrameLocalizations {
+                channel,
+                diameter,
+                contrast,
+                molecules,
+            } => {
+                validate(channel, &format!("the channel of {set}"))?;
+                if grana_object::LocalizationParams::checked(*diameter, *contrast).is_none() {
+                    return invalid(
+                        "needs supported localization detection parameters".to_string(),
+                    );
+                }
                 molecules.checked(set)?;
             }
             Self::Filtered {
@@ -6545,6 +6619,7 @@ impl Protocol {
             | SourceSpec::Labels { .. }
             | SourceSpec::External { .. }
             | SourceSpec::Localizations { .. }
+            | SourceSpec::FrameLocalizations { .. }
             | SourceSpec::Empty { .. }
             | SourceSpec::Spines { .. } => source.kind(),
             SourceSpec::Filtered { source, .. }
@@ -6579,6 +6654,7 @@ impl Protocol {
             | SourceSpec::Filaments { .. }
             | SourceSpec::Cells { .. }
             | SourceSpec::Segments { .. }
+            | SourceSpec::FrameLocalizations { .. }
             | SourceSpec::Empty { .. } => source.channel(),
             SourceSpec::Labels { .. }
             | SourceSpec::External { .. }

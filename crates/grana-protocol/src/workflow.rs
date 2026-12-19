@@ -562,6 +562,9 @@ fn source_detail(source: &SourceSpec) -> String {
         SourceSpec::Localizations { channel, file, .. } => {
             format!("localizations · {channel} · {file}")
         }
+        SourceSpec::FrameLocalizations {
+            channel, diameter, ..
+        } => format!("localizations · {channel} · {diameter:.0} nm"),
         SourceSpec::Empty { object, channel } => format!("{object} · {channel}"),
         SourceSpec::Filtered { source, .. } => format!("filtered from {source}"),
         SourceSpec::Copy { source } => format!("copy of {source}"),

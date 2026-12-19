@@ -31,6 +31,7 @@ mod labelled;
 mod level;
 mod localization;
 mod localization_cluster;
+mod localization_detect;
 mod localization_drift;
 mod localization_image;
 mod localization_report;
@@ -52,6 +53,7 @@ pub use self::localization::{
     ClusterPlan, LocalizationRequest, RenderPlan, cluster_plan, localization, render_plan,
 };
 pub use self::localization_cluster::{LocalizationClusterRequest, localization_cluster};
+pub use self::localization_detect::{DetectLocalizationRequest, detect_localization};
 pub use self::localization_drift::{LocalizationDriftRequest, localization_drift};
 pub use self::localization_image::{
     CompositionSource, LocalizationCompositionRequest, LocalizationImageRequest,

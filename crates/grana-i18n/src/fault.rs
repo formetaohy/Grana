@@ -322,6 +322,9 @@ pub enum Fault {
     LocalizationEmpty {
         name: String,
     },
+    LocalizationDetectEmpty {
+        name: String,
+    },
     PhotonMissing {
         name: String,
     },
@@ -1699,6 +1702,10 @@ impl Fault {
             Self::LocalizationEmpty { name } => match english {
                 true => format!("the localization table of {name} holds no localization"),
                 false => format!("{name} 的定位表没有定位点"),
+            },
+            Self::LocalizationDetectEmpty { name } => match english {
+                true => format!("detecting {name} found no localization in the image frames"),
+                false => format!("{name} 的图像帧中没有检测到定位点"),
             },
             Self::PhotonMissing { name } => match english {
                 true => format!(

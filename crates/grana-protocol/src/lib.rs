@@ -497,6 +497,21 @@ impl Protocol {
                             set.name, molecules.pixel
                         )
                     }
+                    (SourceSpec::FrameLocalizations {
+                        molecules,
+                        channel,
+                        ..
+                    }, _) => {
+                        let clustered = if molecules.clustered {
+                            " clustered"
+                        } else {
+                            ""
+                        };
+                        format!(
+                            "{} from the image frames of {channel}{clustered} at {:.0} nm/px",
+                            set.name, molecules.pixel
+                        )
+                    }
                     (_, Some(channel)) => format!("{} on {channel}", set.name),
                     (_, None) => format!("{} on an unknown channel", set.name),
                 };
@@ -568,6 +583,7 @@ impl Protocol {
                     | SourceSpec::Labels { .. }
                     | SourceSpec::External { .. }
                     | SourceSpec::Localizations { .. }
+                    | SourceSpec::FrameLocalizations { .. }
                     | SourceSpec::Empty { .. } => {}
                 }
                 if let Some(measure) = &set.measure {
@@ -829,6 +845,7 @@ fn collect_source_files(source: &SourceSpec, files: &mut Vec<String>) {
         | SourceSpec::Cells { .. }
         | SourceSpec::Segments { .. }
         | SourceSpec::Labels { .. }
+        | SourceSpec::FrameLocalizations { .. }
         | SourceSpec::Empty { .. }
         | SourceSpec::Filtered { .. }
         | SourceSpec::Copy { .. }
@@ -861,6 +878,7 @@ fn rewrite_source_files(
         | SourceSpec::Cells { .. }
         | SourceSpec::Segments { .. }
         | SourceSpec::Labels { .. }
+        | SourceSpec::FrameLocalizations { .. }
         | SourceSpec::Empty { .. }
         | SourceSpec::Filtered { .. }
         | SourceSpec::Copy { .. }

@@ -1881,6 +1881,13 @@ fn decode_provenance(reader: &mut Reader<'_>, depth: usize) -> Result<Provenance
                 grana_scene::IntensitySource::from_index(reader.u8()?).ok_or(FAULT_TAG)?;
             Ok(Provenance::Attached { file, intensities })
         }
+        16 => {
+            let diameter = finite(reader.f32()?)?;
+            let contrast = finite(reader.f32()?)?;
+            let params =
+                grana_object::LocalizationParams::checked(diameter, contrast).ok_or(FAULT_VALUE)?;
+            Ok(Provenance::Localized { params })
+        }
         10 => Ok(Provenance::Traced {
             channel: reader.count(1)?,
         }),

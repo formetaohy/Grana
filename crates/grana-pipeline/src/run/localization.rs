@@ -78,7 +78,7 @@ pub fn cluster_plan(scene: &Scene, set: ObjectSetId) -> Result<ClusterPlan, Faul
 }
 
 const TILE: u32 = 64;
-const SAMPLE_LEVEL: usize = 0;
+pub(super) const SAMPLE_LEVEL: usize = 0;
 
 pub struct LocalizationRequest {
     file: String,
@@ -198,7 +198,7 @@ fn spots(
     )))
 }
 
-fn intensities(
+pub(super) fn intensities(
     reader: &Channels,
     time: u32,
     spots: &[Spot],
