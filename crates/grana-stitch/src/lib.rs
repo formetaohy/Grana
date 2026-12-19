@@ -7,7 +7,7 @@ mod run;
 mod tile;
 
 pub use bdv::{load, load_bdv};
-pub use manifest::current;
+pub use manifest::{current, fingerprint};
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
 pub use multiview::{Dataset, Reconstruction, Settings, View, deconvolve, deconvolve_to};
 pub use run::{Request, Stage, Summary, stitch};

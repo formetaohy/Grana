@@ -34,6 +34,7 @@ grana-measure = { workspace = true }
 grana-object = { workspace = true }
 grana-optics = { workspace = true }
 grana-page = { workspace = true }
+grana-plan = { workspace = true }
 grana-profile = { workspace = true }
 grana-project = { workspace = true }
 grana-protocol = { workspace = true }

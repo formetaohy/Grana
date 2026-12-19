@@ -144,6 +144,19 @@ impl Spec {
     }
 }
 
+pub fn check_file(spec: &Path) -> Result<(), Error> {
+    let text = std::fs::read_to_string(spec)
+        .map_err(|error| Error::Read(spec.display().to_string(), error.to_string()))?;
+    let parsed: Spec = toml::from_str(&text)
+        .map_err(|error| Error::Parse(spec.display().to_string(), error.to_string()))?;
+    if Extent::checked(parsed.extent[0], parsed.extent[1], parsed.extent[2]).is_none() {
+        return Err(Error::Write(
+            "the synthetic extent is outside the supported range".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn synthesize_file(spec: &Path, output: &Path) -> Result<(), Error> {
     let cancel = grana_sync::Cancel::new();
     let mut progress = |_: usize, _: usize| {};

@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     about = "Microscopy visualization and analysis for AI agents",
     arg_required_else_help = true,
-    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, progress, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana verify results/"
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, progress, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nPlans:\n  stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -34,7 +34,7 @@ pub(crate) enum Command {
     Session(SessionArgs),
     #[command(
         about = "Build a grana project from a dataset and a recipe script",
-        after_help = "Examples:\n  grana project build dataset.ome.zarr recipe.toml project.grana\n  grana project build dataset.ome.zarr recipe.toml project.grana --events"
+        after_help = "Examples:\n  grana project build dataset.ome.zarr recipe.toml project.grana\n  grana project build dataset.ome.zarr recipe.toml project.grana --dry-run\n  grana project build dataset.ome.zarr recipe.toml project.grana --events"
     )]
     Project {
         #[command(subcommand)]
@@ -42,7 +42,7 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Run an analysis protocol across datasets",
-        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana verify results/"
+        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --dry-run\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana verify results/"
     )]
     Analyze(AnalyzeArgs),
     #[command(
@@ -60,17 +60,17 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Stitch tiled images into an ome-zarr dataset",
-        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --events --control\n  grana verify stitched.ome.zarr"
+        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --dry-run\n  grana stitch tiles/ stitched.ome.zarr 2x3 --events --control\n  grana verify stitched.ome.zarr"
     )]
     Stitch(StitchArgs),
     #[command(
         about = "Deconvolve a multi-view bdv dataset",
-        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events"
+        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events"
     )]
     Deconvolve(DeconvolveArgs),
     #[command(
         about = "Write a synthetic ome-zarr dataset from a toml spec",
-        after_help = "Examples:\n  grana synthesize spec.toml out.ome.zarr\n  grana synthesize spec.toml out.ome.zarr --events --control"
+        after_help = "Examples:\n  grana synthesize spec.toml out.ome.zarr\n  grana synthesize spec.toml out.ome.zarr --dry-run\n  grana synthesize spec.toml out.ome.zarr --events --control"
     )]
     Synthesize(SynthesizeArgs),
     #[command(
@@ -78,6 +78,11 @@ pub(crate) enum Command {
         after_help = "Examples:\n  grana verify out.png\n  grana verify frames/\n  grana verify results/"
     )]
     Verify(VerifyArgs),
+    #[command(
+        about = "Check directories, graphics adapter, plugin runtime, trust policy and remote credentials",
+        after_help = "Examples:\n  grana doctor\nDoctor is read-only; failed checks exit with code 1 and print fix commands."
+    )]
+    Doctor,
     #[command(
         about = "Clear derived caches",
         after_help = "Examples:\n  grana cache clear"
@@ -250,6 +255,11 @@ pub(crate) struct ProjectBuildArgs {
         help = "Resume from the project checkpoint written after each recipe step"
     )]
     pub resume: bool,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -270,6 +280,11 @@ pub(crate) struct AnalyzeArgs {
     pub project: bool,
     #[arg(long, help = "Also export derived channels")]
     pub channels: bool,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(
@@ -416,6 +431,11 @@ pub(crate) struct StitchArgs {
     pub channel: usize,
     #[arg(long, default_value_t = 0, help = "Series index to stitch")]
     pub series: usize,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -454,6 +474,11 @@ pub(crate) struct DeconvolveArgs {
     pub sample: f32,
     #[arg(long, default_value_t = 0.0, help = "Imaging depth in micrometres")]
     pub depth: f32,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -466,6 +491,11 @@ pub(crate) struct SynthesizeArgs {
     pub spec: PathBuf,
     #[arg(help = "Destination ome-zarr folder")]
     pub output: PathBuf,
+    #[arg(
+        long = "dry-run",
+        help = "Print the validated plan and fingerprint without writing"
+    )]
+    pub dry_run: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -785,7 +815,7 @@ pub(crate) enum PluginCommand {
     },
     #[command(
         about = "Update installed plugins from their configured release channel or an offline package",
-        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin channel set stable ./plugins.index.toml\n  grana plugin update my-plugin --dry-run\n  grana plugin update my-plugin --channel stable\n  grana plugin update my-plugin --archive my-plugin.tar.gz\n  grana plugin update my-plugin --version 2\nA channel source ending in .index.toml is a repository index listing plugins, versions, sources and sha256 digests; batch updates roll back every plugin if one fails."
+        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin channel set stable ./plugins.index.toml\n  grana plugin update my-plugin --dry-run\n  grana plugin update my-plugin --channel stable\n  grana plugin update my-plugin --archive my-plugin.tar.gz\n  grana plugin update my-plugin --version 2\nA channel source ending in .index.toml is a signed repository index listing plugins, versions, sources and sha256 digests; sign it with `grana plugin sign-index`, keep its revision increasing, and batch updates roll back every plugin if one fails."
     )]
     Update {
         #[arg(help = "Installed plugin to update; omit to update every installed plugin")]
@@ -883,6 +913,22 @@ pub(crate) enum PluginCommand {
     )]
     Sign {
         #[arg(help = "Plugin manifest or folder")]
+        source: PathBuf,
+        #[arg(long, help = "Signing key file created by keygen")]
+        key: PathBuf,
+        #[arg(
+            long,
+            default_value = "stable",
+            help = "Release channel recorded in the signature"
+        )]
+        channel: String,
+    },
+    #[command(
+        about = "Sign a plugin repository index with an ed25519 key",
+        after_help = "Examples:\n  grana plugin sign-index plugins.index.toml --key signing-key.toml --channel stable\nIndexes need a positive revision and a trusted signature from a key allowed for the update channel."
+    )]
+    SignIndex {
+        #[arg(help = "Plugin repository index ending in .index.toml")]
         source: PathBuf,
         #[arg(long, help = "Signing key file created by keygen")]
         key: PathBuf,

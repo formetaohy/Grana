@@ -61,6 +61,8 @@ impl Entry {
 pub struct Manifest {
     format: u32,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
     #[serde(default, rename = "file")]
     files: Vec<Entry>,
 }
@@ -68,6 +70,10 @@ pub struct Manifest {
 impl Manifest {
     pub fn kind(&self) -> &str {
         &self.kind
+    }
+
+    pub fn fingerprint(&self) -> Option<&str> {
+        self.fingerprint.as_deref()
     }
 
     pub fn files(&self) -> &[Entry] {
@@ -275,10 +281,18 @@ pub fn locate(target: &Path) -> Result<Located, Error> {
 }
 
 pub fn record_path(kind: &str, target: &Path) -> Result<PathBuf, Error> {
+    record_path_with(kind, target, None)
+}
+
+pub fn record_path_with(
+    kind: &str,
+    target: &Path,
+    fingerprint: Option<&str>,
+) -> Result<PathBuf, Error> {
     if target.is_dir() {
-        record_directory(kind, target)
+        record_directory_with(kind, target, fingerprint)
     } else if target.is_file() {
-        record_file(kind, target)
+        record_file_with(kind, target, fingerprint)
     } else {
         Err(Error::MissingTarget {
             path: target.display().to_string(),
@@ -287,6 +301,10 @@ pub fn record_path(kind: &str, target: &Path) -> Result<PathBuf, Error> {
 }
 
 pub fn record_file(kind: &str, file: &Path) -> Result<PathBuf, Error> {
+    record_file_with(kind, file, None)
+}
+
+fn record_file_with(kind: &str, file: &Path, fingerprint: Option<&str>) -> Result<PathBuf, Error> {
     if !file.is_file() {
         return Err(Error::MissingTarget {
             path: file.display().to_string(),
@@ -303,6 +321,7 @@ pub fn record_file(kind: &str, file: &Path) -> Result<PathBuf, Error> {
     let manifest = Manifest {
         format: FORMAT,
         kind: kind.to_string(),
+        fingerprint: fingerprint.map(str::to_string),
         files: vec![entry],
     };
     let path = sidecar(file);
@@ -311,6 +330,14 @@ pub fn record_file(kind: &str, file: &Path) -> Result<PathBuf, Error> {
 }
 
 pub fn record_directory(kind: &str, directory: &Path) -> Result<PathBuf, Error> {
+    record_directory_with(kind, directory, None)
+}
+
+fn record_directory_with(
+    kind: &str,
+    directory: &Path,
+    fingerprint: Option<&str>,
+) -> Result<PathBuf, Error> {
     if !directory.is_dir() {
         return Err(Error::MissingTarget {
             path: directory.display().to_string(),
@@ -323,11 +350,23 @@ pub fn record_directory(kind: &str, directory: &Path) -> Result<PathBuf, Error> 
     let manifest = Manifest {
         format: FORMAT,
         kind: kind.to_string(),
+        fingerprint: fingerprint.map(str::to_string),
         files,
     };
     manifest.checked(&manifest_path)?;
     write(&manifest_path, &manifest)?;
     Ok(manifest_path)
+}
+
+pub fn current(target: &Path, kind: &str, fingerprint: &str) -> bool {
+    let Ok(located) = locate(target) else {
+        return false;
+    };
+    let manifest = located.manifest();
+    if manifest.kind != kind || manifest.fingerprint.as_deref() != Some(fingerprint) {
+        return false;
+    }
+    located.verify().ok()
 }
 
 fn write(path: &Path, manifest: &Manifest) -> Result<(), Error> {
@@ -520,10 +559,13 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("a.txt"), b"alpha").unwrap();
         std::fs::write(folder.join("b.txt"), b"beta").unwrap();
-        let manifest = record_directory("test", &folder).unwrap();
+        let manifest = record_path_with("test", &folder, Some("fingerprint")).unwrap();
         assert_eq!(manifest, folder.join(MANIFEST));
         let located = locate(&folder).unwrap();
+        assert_eq!(located.manifest().fingerprint(), Some("fingerprint"));
         assert!(located.verify().ok());
+        assert!(current(&folder, "test", "fingerprint"));
+        assert!(!current(&folder, "test", "other"));
         std::fs::write(folder.join("a.txt"), b"changed").unwrap();
         let report = located.verify();
         assert!(!report.ok());

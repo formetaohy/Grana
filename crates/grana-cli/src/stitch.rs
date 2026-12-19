@@ -86,6 +86,42 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         channel: arguments.channel,
         series: arguments.series,
     };
+    grana_plan::validate_target("stitch", &request.output, grana_plan::Shape::Directory)
+        .map_err(|error| Error::failed(error.to_string()))?;
+    let fingerprint = grana_stitch::fingerprint(
+        &request.tiles,
+        rows,
+        columns,
+        arguments.channel,
+        arguments.series,
+        &cancel,
+    )
+    .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
+    let state = grana_plan::State::of("stitch", &request.output, &fingerprint);
+    let plan = grana_plan::Plan::new("stitch", &request.output, fingerprint.clone(), state)
+        .step(
+            "prepare",
+            format!(
+                "{} tiles {}x{} channel {} series {}",
+                folder.count(),
+                rows,
+                columns,
+                arguments.channel,
+                arguments.series
+            ),
+        )
+        .step("register", "estimate tile overlaps")
+        .step("restore", "restore tile intensities")
+        .step(
+            "write",
+            format!("write ome-zarr to {}", request.output.display()),
+        );
+    if arguments.dry_run {
+        return Ok(plan.dry_run());
+    }
+    if state == grana_plan::State::UpToDate {
+        return Ok(plan.up_to_date());
+    }
     let mut stage = None;
     let mut progress = |current: grana_stitch::Stage, done: usize, total: usize| {
         input.poll_cancel(stream);
@@ -120,7 +156,7 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         tiles = summary.offsets().len(),
         "the stitched volume was written"
     );
-    grana_artifact::record_path("stitch", &arguments.output)
+    grana_artifact::record_path_with("stitch", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the stitch finished but {error}")))?;
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
     Ok(format!(

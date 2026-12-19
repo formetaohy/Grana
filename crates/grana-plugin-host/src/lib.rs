@@ -15,6 +15,7 @@ pub use audit::AuditEntry;
 pub use channel::Channel;
 pub use diagnostic::Diagnostic;
 pub use host::{HostError, MeasureData, Plugin, SpotData};
+pub use index::sign_index;
 pub use lock::Lock;
 pub use registry::{Entry, PluginError, Registry, UpdateBatch, UpdateOutcome, UpdatePreview};
-pub use trust::{SignatureStatus, TrustedKey, generate_key, sign_package};
+pub use trust::{SignatureStatus, TrustPolicy, TrustedKey, generate_key, sign_package};

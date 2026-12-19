@@ -33,6 +33,67 @@ pub struct Headless {
     graphics: Arc<Graphics>,
 }
 
+#[derive(Clone, Debug)]
+pub struct GpuAdapter {
+    name: String,
+    backend: String,
+    vendor: u32,
+    device: u32,
+    kind: String,
+    supported: bool,
+}
+
+impl GpuAdapter {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    pub fn vendor(&self) -> u32 {
+        self.vendor
+    }
+
+    pub fn device(&self) -> u32 {
+        self.device
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    pub fn supported(&self) -> bool {
+        self.supported
+    }
+}
+
+pub fn adapters() -> Vec<GpuAdapter> {
+    let adapters = pollster::block_on(instance().enumerate_adapters(BACKEND));
+    adapters
+        .into_iter()
+        .map(|adapter| {
+            let info = adapter.get_info();
+            GpuAdapter {
+                name: info.name,
+                backend: format!("{:?}", info.backend),
+                vendor: info.vendor,
+                device: info.device,
+                kind: format!("{:?}", info.device_type),
+                supported: adapter.features().contains(REQUIRED_FEATURES),
+            }
+        })
+        .collect()
+}
+
+pub fn adapter_filter() -> Option<String> {
+    std::env::var("GRANA_GPU_ADAPTER")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LostKind {
     Lost,

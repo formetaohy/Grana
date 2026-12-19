@@ -7,6 +7,7 @@ mod capture_plan;
 mod command;
 mod config;
 mod deconvolve;
+mod doctor;
 mod driver;
 mod inspect;
 mod open;
@@ -189,6 +190,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Deconvolve(arguments) => deconvolve::run(arguments),
         Command::Synthesize(arguments) => synthesize::run(arguments),
         Command::Verify(arguments) => verify::run(arguments),
+        Command::Doctor => doctor::run(),
         Command::Cache { command } => cache::run(command),
         Command::Config { command } => config::run(command),
         Command::Plugin { command } => plugin::run(command),

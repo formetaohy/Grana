@@ -105,7 +105,7 @@ pub(crate) fn download(url: &str) -> Result<Vec<u8>, PluginError> {
     Ok(fetched.bytes)
 }
 
-fn maybe_download(url: &str) -> Result<Option<Vec<u8>>, PluginError> {
+pub(crate) fn maybe_download(url: &str) -> Result<Option<Vec<u8>>, PluginError> {
     let client = grana_net::Client::shared();
     let fetched = client.get(url, None).map_err(|error| PluginError::Source {
         origin: url.to_string(),

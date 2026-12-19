@@ -386,6 +386,31 @@ pub enum PluginError {
         name: String,
         version: u32,
     },
+    #[error("the plugin index {origin} needs a trusted ed25519 signature")]
+    IndexUnsigned { origin: String },
+    #[error("the plugin index {origin} signature is invalid: {detail}")]
+    IndexSignature { origin: String, detail: String },
+    #[error(
+        "the plugin index {origin} revision {offered} on channel {channel} is older than the accepted revision {accepted}"
+    )]
+    IndexRollback {
+        origin: String,
+        channel: String,
+        accepted: u64,
+        offered: u64,
+    },
+    #[error(
+        "the plugin index {origin} revision {revision} on channel {channel} carries digest {offered}, not the accepted digest {accepted}"
+    )]
+    IndexConflict {
+        origin: String,
+        channel: String,
+        revision: u64,
+        accepted: Digest,
+        offered: Digest,
+    },
+    #[error("the plugin index state file at {path} is not valid: {detail}")]
+    IndexState { path: String, detail: String },
     #[error("the plugin batch update failed and could not roll back {name}: {detail}")]
     Rollback { name: String, detail: String },
 }
@@ -521,12 +546,22 @@ impl PluginError {
                 "install an older package with `grana plugin rollback <name>` or pass --version <version> to pin a downgrade"
             }
             Self::Index { .. } => {
-                "fix the plugin index toml; list plugins with [[plugin]] and versions with [[plugin.version]] fields version, source and digest"
+                "fix the plugin index toml; set format = 1, a positive revision, and list plugins with [[plugin]] and versions with [[plugin.version]] fields version, source and digest"
             }
             Self::IndexMissing { .. } => {
                 "add the plugin to the index or configure a channel source that lists it"
             }
             Self::IndexVersion { .. } => "add the requested version to the index or omit --version",
+            Self::IndexUnsigned { .. } => {
+                "sign the index with `grana plugin sign-index <index> --key <key> --channel <channel>` and trust its key with `grana plugin trust add <name> <public-key>`"
+            }
+            Self::IndexSignature { .. } => {
+                "re-sign the index after changing its plugins, revision or channel"
+            }
+            Self::IndexRollback { .. } | Self::IndexConflict { .. } => {
+                "serve an index with a higher revision; remove the plugin index state file only to reset the accepted revision"
+            }
+            Self::IndexState { .. } => "fix or remove the plugin index state file",
             Self::Rollback { .. } => {
                 "inspect the plugin folder and archived snapshots, then reinstall the affected plugin"
             }
@@ -1004,6 +1039,11 @@ impl Registry {
         trust::list(&root)
     }
 
+    pub fn trust_policy(&self) -> Result<trust::TrustPolicy, PluginError> {
+        let root = self.root_dir()?;
+        trust::policy(&root)
+    }
+
     pub fn audit(&self, limit: usize) -> Result<Vec<AuditEntry>, PluginError> {
         let root = self.root_dir()?;
         audit::list(&root, limit)
@@ -1381,7 +1421,7 @@ impl Registry {
             };
             let (resolved, manifest, digest, signature) = if index::is_index(&origin) {
                 let selected = {
-                    let index = indexes.load(&origin)?;
+                    let index = indexes.load(&root, &origin, &channel)?;
                     index.select(&name, version)?.clone()
                 };
                 let resolved = source::resolve(selected.source())?;
@@ -2043,16 +2083,25 @@ mod tests {
         let repo = base.join("repo");
         fs::create_dir_all(&repo).unwrap();
         let index = repo.join("plugins.index.toml");
-        fs::write(
-            &index,
+        let index_text = |revision: u32| {
             format!(
-                "format = 1\n\n[[plugin]]\nname = \"reference\"\n\n[[plugin.version]]\nversion = 2\nsource = \"../v2/reference/source-reference/reference.plugin.toml\"\ndigest = \"{digest}\"\n\n[[plugin]]\nname = \"helper\"\n\n[[plugin.version]]\nversion = 2\nsource = \"../v2/helper/source-helper/helper.plugin.toml\"\ndigest = \"{digest}\"\n"
-            ),
-        )
-        .unwrap();
+                "format = 1\nrevision = {revision}\n\n[[plugin]]\nname = \"reference\"\n\n[[plugin.version]]\nversion = 2\nsource = \"../v2/reference/source-reference/reference.plugin.toml\"\ndigest = \"{digest}\"\n\n[[plugin]]\nname = \"helper\"\n\n[[plugin.version]]\nversion = 2\nsource = \"../v2/helper/source-helper/helper.plugin.toml\"\ndigest = \"{digest}\"\n"
+            )
+        };
+        fs::write(&index, index_text(2)).unwrap();
         registry
             .channel_set("stable", &index.display().to_string())
             .unwrap();
+        assert!(matches!(
+            registry.preview_update(None, Some("stable"), None, None, None),
+            Err(PluginError::IndexUnsigned { .. })
+        ));
+        let key_path = base.join("index-key.toml");
+        let index_public = generate_key(&key_path).unwrap();
+        registry
+            .trust_add("indexer", &index_public, &["stable".to_string()])
+            .unwrap();
+        crate::index::sign_index(&index, &key_path, "stable").unwrap();
         let previews = registry
             .preview_update(None, Some("stable"), None, None, None)
             .unwrap();
@@ -2096,6 +2145,40 @@ mod tests {
         assert!(batch.outcomes().iter().all(UpdateOutcome::changed));
         assert_eq!(registry.entry("reference").unwrap().version(), 2);
         assert_eq!(registry.entry("helper").unwrap().version(), 2);
+
+        fs::write(&index, index_text(1)).unwrap();
+        crate::index::sign_index(&index, &key_path, "stable").unwrap();
+        assert!(matches!(
+            registry.preview_update(None, Some("stable"), None, None, None),
+            Err(PluginError::IndexRollback {
+                accepted: 2,
+                offered: 1,
+                ..
+            })
+        ));
+        fs::write(&index, index_text(2)).unwrap();
+        crate::index::sign_index(&index, &key_path, "stable").unwrap();
+        let previews = registry
+            .preview_update(None, Some("stable"), None, None, None)
+            .unwrap();
+        assert!(previews.iter().all(|preview| !preview.changed()));
+
+        let mut changed = index_text(2);
+        changed.push_str("\n# changed and re-signed at the same revision\n");
+        fs::write(&index, changed).unwrap();
+        crate::index::sign_index(&index, &key_path, "stable").unwrap();
+        assert!(matches!(
+            registry.preview_update(None, Some("stable"), None, None, None),
+            Err(PluginError::IndexConflict { revision: 2, .. })
+        ));
+
+        let mut tampered = index_text(2);
+        tampered.push_str("\n# changed without re-signing\n");
+        fs::write(&index, tampered).unwrap();
+        assert!(matches!(
+            registry.preview_update(None, Some("stable"), None, None, None),
+            Err(PluginError::IndexSignature { .. })
+        ));
         fs::remove_dir_all(&base).unwrap();
     }
 

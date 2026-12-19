@@ -28,8 +28,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             "point the datasets argument at a folder of datasets or a single dataset path",
         ));
     }
-    let dataset_count = datasets.len();
-    let running = Batch::start(Plan {
+    grana_plan::validate_target("analyze", &arguments.output, grana_plan::Shape::Directory)
+        .map_err(|error| Error::failed(error.to_string()))?;
+    let plan = Plan {
         protocol,
         datasets,
         output: arguments.output.clone(),
@@ -38,7 +39,31 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         channels: arguments.channels,
         capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
         clock: grana_pipeline::Clock::default(),
-    });
+    };
+    let fingerprint = plan
+        .fingerprint(&grana_sync::Cancel::new())
+        .map_err(|fault| Error::failed(fault.to_string()))?;
+    let state = grana_plan::State::of("analyze", &plan.output, &fingerprint);
+    let mut preview = grana_plan::Plan::new("analyze", &plan.output, fingerprint.clone(), state)
+        .step(
+            "protocol",
+            format!("digest {} jobs {}", plan.protocol.digest(), plan.jobs),
+        )
+        .step(
+            "options",
+            format!("project={} channels={}", plan.project, plan.channels),
+        );
+    for (index, dataset) in plan.datasets.iter().enumerate() {
+        preview = preview.step("dataset", format!("{index} {}", dataset.label()));
+    }
+    if arguments.dry_run {
+        return Ok(preview.dry_run());
+    }
+    if state == grana_plan::State::UpToDate {
+        return Ok(preview.up_to_date());
+    }
+    let dataset_count = plan.datasets.len();
+    let running = Batch::start(plan);
     let control = running.control();
     let mut input = Input::new(arguments.control, control.cancel_token());
     let mut stream = Stream::new(arguments.events, arguments.control);
@@ -169,7 +194,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         }
     }
     let recorded = if arguments.output.is_dir() {
-        grana_artifact::record_directory("analyze", &arguments.output)
+        grana_artifact::record_path_with("analyze", &arguments.output, Some(&fingerprint))
     } else {
         Ok(std::path::PathBuf::new())
     };

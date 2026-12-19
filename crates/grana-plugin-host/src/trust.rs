@@ -54,6 +54,22 @@ fn default_channels() -> Vec<String> {
     vec![DEFAULT_CHANNEL.to_string()]
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrustPolicy {
+    require_signature: bool,
+    keys: usize,
+}
+
+impl TrustPolicy {
+    pub fn require_signature(self) -> bool {
+        self.require_signature
+    }
+
+    pub fn keys(self) -> usize {
+        self.keys
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeyFile {
@@ -68,6 +84,18 @@ struct SignatureFile {
     format: u32,
     algorithm: String,
     channel: String,
+    public_key: String,
+    signature: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IndexSignatureFile {
+    format: u32,
+    algorithm: String,
+    channel: String,
+    revision: u64,
+    digest: Digest,
     public_key: String,
     signature: String,
 }
@@ -218,6 +246,41 @@ fn payload(manifest: &Manifest, digest: Digest, channel: &str) -> String {
     )
 }
 
+fn index_payload(revision: u64, digest: Digest, channel: &str) -> String {
+    format!(
+        "grana-plugin-index-v1\n{channel}\n{revision}\n{}",
+        digest.hex()
+    )
+}
+
+fn load_key(key_path: &Path) -> Result<SigningKey, PluginError> {
+    let text =
+        fs::read_to_string(key_path).map_err(|error| PluginError::io("read", key_path, error))?;
+    let key = toml::from_str::<KeyFile>(&text).map_err(|error| PluginError::Key {
+        name: key_path.display().to_string(),
+        detail: format!("the key file is not valid toml: {error}"),
+    })?;
+    if key.format != FORMAT {
+        return Err(PluginError::Key {
+            name: key_path.display().to_string(),
+            detail: format!("format {} is not supported", key.format),
+        });
+    }
+    let secret = parse_hex::<32>(&key.private_key).ok_or_else(|| PluginError::Key {
+        name: key_path.display().to_string(),
+        detail: "the private key holds 64 hexadecimal digits".to_string(),
+    })?;
+    let signing = SigningKey::from_bytes(&secret);
+    let public = signing.verifying_key().to_bytes();
+    if normalize_key(&key.public_key).as_deref() != Some(hex(&public).as_str()) {
+        return Err(PluginError::Key {
+            name: key_path.display().to_string(),
+            detail: "the public key does not match the private key".to_string(),
+        });
+    }
+    Ok(signing)
+}
+
 fn read_trust(root: &Path) -> Result<TrustFile, PluginError> {
     read_trust_opt(Some(root))
 }
@@ -288,6 +351,14 @@ fn write_trust(root: &Path, file: &TrustFile) -> Result<(), PluginError> {
 
 pub(crate) fn list(root: &Path) -> Result<Vec<TrustedKey>, PluginError> {
     Ok(read_trust(root)?.keys)
+}
+
+pub(crate) fn policy(root: &Path) -> Result<TrustPolicy, PluginError> {
+    let file = read_trust(root)?;
+    Ok(TrustPolicy {
+        require_signature: file.require_signature,
+        keys: file.keys.len(),
+    })
 }
 
 pub(crate) fn add(
@@ -390,30 +461,8 @@ pub fn sign_package(source: &Path, key_path: &Path, channel: &str) -> Result<Pat
     let manifest = Manifest::read(&manifest_path)?;
     let bytes = manifest.load(&manifest_path)?;
     let digest = Digest::of(&bytes);
-    let text =
-        fs::read_to_string(key_path).map_err(|error| PluginError::io("read", key_path, error))?;
-    let key = toml::from_str::<KeyFile>(&text).map_err(|error| PluginError::Key {
-        name: key_path.display().to_string(),
-        detail: format!("the key file is not valid toml: {error}"),
-    })?;
-    if key.format != FORMAT {
-        return Err(PluginError::Key {
-            name: key_path.display().to_string(),
-            detail: format!("format {} is not supported", key.format),
-        });
-    }
-    let secret = parse_hex::<32>(&key.private_key).ok_or_else(|| PluginError::Key {
-        name: key_path.display().to_string(),
-        detail: "the private key holds 64 hexadecimal digits".to_string(),
-    })?;
-    let signing = SigningKey::from_bytes(&secret);
+    let signing = load_key(key_path)?;
     let public = signing.verifying_key().to_bytes();
-    if normalize_key(&key.public_key).as_deref() != Some(hex(&public).as_str()) {
-        return Err(PluginError::Key {
-            name: key_path.display().to_string(),
-            detail: "the public key does not match the private key".to_string(),
-        });
-    }
     let signature = signing.sign(payload(&manifest, digest, channel).as_bytes());
     let file = SignatureFile {
         format: FORMAT,
@@ -430,6 +479,146 @@ pub fn sign_package(source: &Path, key_path: &Path, channel: &str) -> Result<Pat
     grana_file::write(&path, text.as_bytes())
         .map_err(|error| PluginError::io("write", &path, error))?;
     Ok(path)
+}
+
+pub(crate) fn sign_index(
+    source: &Path,
+    bytes: &[u8],
+    revision: u64,
+    key_path: &Path,
+    channel: &str,
+) -> Result<PathBuf, PluginError> {
+    if !valid_channel(channel) {
+        return Err(PluginError::Key {
+            name: key_path.display().to_string(),
+            detail: "the channel is a plain name of at most 64 characters".to_string(),
+        });
+    }
+    let digest = Digest::of(bytes);
+    let signing = load_key(key_path)?;
+    let public = signing.verifying_key().to_bytes();
+    let signature = signing.sign(index_payload(revision, digest, channel).as_bytes());
+    let file = IndexSignatureFile {
+        format: FORMAT,
+        algorithm: ALGORITHM.to_string(),
+        channel: channel.to_string(),
+        revision,
+        digest,
+        public_key: hex(&public),
+        signature: hex(&signature.to_bytes()),
+    };
+    let path = crate::index::signature_path(source);
+    let text = toml::to_string_pretty(&file).map_err(|error| PluginError::Signature {
+        name: source.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    grana_file::write(&path, text.as_bytes())
+        .map_err(|error| PluginError::io("write", &path, error))?;
+    Ok(path)
+}
+
+pub(crate) fn verify_index(
+    root: &Path,
+    origin: &str,
+    text: Option<&str>,
+    digest: Digest,
+    revision: u64,
+    channel: &str,
+) -> Result<String, PluginError> {
+    let Some(text) = text else {
+        return Err(PluginError::IndexUnsigned {
+            origin: origin.to_string(),
+        });
+    };
+    let signature_file = toml::from_str::<IndexSignatureFile>(text).map_err(|error| {
+        PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: format!("the signature is not valid toml: {error}"),
+        }
+    })?;
+    if signature_file.format != FORMAT || signature_file.algorithm != ALGORITHM {
+        return Err(PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: format!(
+                "the signature uses format {} and algorithm {}",
+                signature_file.format, signature_file.algorithm
+            ),
+        });
+    }
+    if !valid_channel(&signature_file.channel) {
+        return Err(PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: "the signed channel is not a plain name".to_string(),
+        });
+    }
+    if signature_file.channel != channel {
+        return Err(PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: format!(
+                "the signature names channel {}, not the requested channel {channel}",
+                signature_file.channel
+            ),
+        });
+    }
+    if signature_file.revision != revision {
+        return Err(PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: format!(
+                "the signature names revision {}, but the index is revision {revision}",
+                signature_file.revision
+            ),
+        });
+    }
+    if signature_file.digest != digest {
+        return Err(PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: "the signature digest does not match the index bytes".to_string(),
+        });
+    }
+    let public =
+        parse_hex::<32>(&signature_file.public_key).ok_or_else(|| PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: "the public key holds 64 hexadecimal digits".to_string(),
+        })?;
+    let signature_bytes =
+        parse_hex::<64>(&signature_file.signature).ok_or_else(|| PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: "the signature holds 128 hexadecimal digits".to_string(),
+        })?;
+    let verifying =
+        VerifyingKey::from_bytes(&public).map_err(|error| PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: format!("the public key is not a valid ed25519 key: {error}"),
+        })?;
+    let signature = Signature::from_bytes(&signature_bytes);
+    verifying
+        .verify_strict(
+            index_payload(revision, digest, channel).as_bytes(),
+            &signature,
+        )
+        .map_err(|_| PluginError::IndexSignature {
+            origin: origin.to_string(),
+            detail: "the ed25519 signature does not match the index digest, revision or channel"
+                .to_string(),
+        })?;
+    let file = read_trust(root)?;
+    let public_hex = hex(&public);
+    let key = file
+        .keys
+        .iter()
+        .find(|key| key.public_key.eq_ignore_ascii_case(&public_hex))
+        .ok_or_else(|| PluginError::Untrusted {
+            name: origin.to_string(),
+            public_key: public_hex.clone(),
+        })?;
+    if !key.channels.iter().any(|allowed| allowed == channel) {
+        return Err(PluginError::Channel {
+            name: origin.to_string(),
+            channel: channel.to_string(),
+            key: key.name.clone(),
+        });
+    }
+    Ok(key.name.clone())
 }
 
 pub(crate) fn verify(

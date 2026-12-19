@@ -147,6 +147,31 @@ pub struct Plan {
     pub clock: grana_interop::Clock,
 }
 
+impl Plan {
+    pub fn fingerprint(&self, cancel: &Cancel) -> Result<String, Fault> {
+        let mut fingerprint = grana_plan::Fingerprint::new("analyze")
+            .field("protocol", self.protocol.digest().to_string())
+            .field("project", self.project.to_string())
+            .field("channels", self.channels.to_string());
+        for dataset in &self.datasets {
+            let excluded =
+                written_labels(&self.output.join(dataset.folder()), dataset.image_path());
+            let Some(evidence) = digested(dataset.image_path(), &excluded, cancel)? else {
+                return Err(Fault::Cancelled);
+            };
+            fingerprint = fingerprint
+                .field("dataset", dataset.label())
+                .field("path", dataset.path().to_string_lossy().as_bytes())
+                .field("group", dataset.group())
+                .field("scene", dataset.scene().to_string())
+                .field("scenes", dataset.scenes().to_string())
+                .field("content", evidence.content.hex())
+                .field("bytes", evidence.bytes.to_string());
+        }
+        Ok(fingerprint.finish())
+    }
+}
+
 pub enum Event {
     Started {
         index: usize,

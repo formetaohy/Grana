@@ -85,6 +85,38 @@ pub(crate) fn text(
     .map_err(|error| Error::new(format!("failed to record the tile manifest: {error}")))
 }
 
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+pub fn fingerprint(
+    tiles: &[Source],
+    rows: usize,
+    columns: usize,
+    channel: usize,
+    series: usize,
+    cancel: &Cancel,
+) -> Result<String, Error> {
+    let mut text = format!(
+        "grana-stitch-v1\n{rows}\n{columns}\n{channel}\n{series}\n{}",
+        env!("CARGO_PKG_VERSION")
+    );
+    for tile in tiles {
+        match digest(tile, cancel)? {
+            Some((bytes, content)) => {
+                text.push_str(&format!("\n{}|{}|{}", tile.label(), bytes, content.hex()))
+            }
+            None => text.push_str(&format!("\n{}|remote", tile.label())),
+        }
+    }
+    Ok(hex(&grana_file::sha256_bytes(text.as_bytes())))
+}
+
 pub fn current(
     output: &Path,
     tiles: &[Source],

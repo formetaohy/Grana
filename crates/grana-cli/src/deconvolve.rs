@@ -32,13 +32,32 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
 fn execute(
     arguments: DeconvolveArgs,
     stream: &mut Stream,
     input: &mut Input,
 ) -> Result<String, Error> {
     stream.stage(Stage::Open);
-    let psf = match arguments.psf {
+    let xml_bytes = std::fs::read(&arguments.xml).map_err(|error| {
+        Error::hinted(
+            format!(
+                "failed to read the BDV xml {}: {error}",
+                arguments.xml.display()
+            ),
+            "check the BDV xml path and its permissions",
+        )
+    })?;
+    let xml_digest = hex(&grana_file::sha256_bytes(&xml_bytes));
+    let (psf, psf_key) = match &arguments.psf {
         Some(path) => {
             if arguments.na.is_some() || arguments.wavelength.is_some() {
                 return Err(Error::invalid_hint(
@@ -46,11 +65,21 @@ fn execute(
                     "pass either --psf <file> or both --na and --wavelength, not both forms",
                 ));
             }
-            Psf::read_file(&path).map_err(|detail| {
+            let bytes = std::fs::read(path).map_err(|error| {
+                Error::failed(format!(
+                    "failed to read the point spread function {}: {error}",
+                    path.display()
+                ))
+            })?;
+            let psf = Psf::read_file(path).map_err(|detail| {
                 Error::failed(format!(
                     "failed to read the point spread function: {detail}"
                 ))
-            })?
+            })?;
+            (
+                psf,
+                format!("file:{}", hex(&grana_file::sha256_bytes(&bytes))),
+            )
         }
         None => {
             let (Some(na), Some(wavelength)) = (arguments.na, arguments.wavelength) else {
@@ -71,7 +100,15 @@ fn execute(
                     "check --na, --wavelength, --immersion, --sample and --depth",
                 ));
             };
-            Psf::theoretical(params)
+            let key = format!(
+                "params:{}:{}:{}:{}:{}",
+                na.to_bits(),
+                wavelength.to_bits(),
+                arguments.immersion.to_bits(),
+                arguments.sample.to_bits(),
+                arguments.depth.to_bits()
+            );
+            (Psf::theoretical(params), key)
         }
     };
     if !(1..=1000).contains(&arguments.iterations)
@@ -83,6 +120,12 @@ fn execute(
             "use 1 to 1000 iterations and a finite non-negative --tikhonov",
         ));
     }
+    grana_plan::validate_target(
+        "deconvolve",
+        &arguments.output,
+        grana_plan::Shape::Directory,
+    )
+    .map_err(|error| Error::failed(error.to_string()))?;
     let settings = grana_stitch::Settings::new(arguments.iterations, arguments.tikhonov);
     let cancel = input.cancel().clone();
     let dataset = grana_stitch::load_bdv(&arguments.xml, arguments.timepoint, &|_| psf.clone())
@@ -93,6 +136,60 @@ fn execute(
             )
         })?;
     let views = dataset.views().len();
+    let mut view_key = String::new();
+    for view in dataset.views() {
+        let source = view.source();
+        let metadata = source
+            .path()
+            .and_then(|path| std::fs::metadata(path).ok())
+            .map(|metadata| format!("{}:{}", metadata.len(), grana_file::modified(&metadata)))
+            .unwrap_or_default();
+        view_key.push_str(&format!("|{}|{}|{metadata}", source.label(), view.series()));
+    }
+    let extent = dataset.extent();
+    let spacing = dataset.spacing();
+    let fingerprint = grana_plan::Fingerprint::new("deconvolve")
+        .field("xml", xml_digest)
+        .field("timepoint", arguments.timepoint.to_string())
+        .field("iterations", arguments.iterations.to_string())
+        .field("tikhonov", arguments.tikhonov.to_bits().to_string())
+        .field("psf", psf_key)
+        .field("views", view_key)
+        .field(
+            "extent",
+            format!("{}:{}:{}", extent.x(), extent.y(), extent.z()),
+        )
+        .field(
+            "spacing",
+            format!("{}:{}:{}", spacing.x(), spacing.y(), spacing.z()),
+        )
+        .field("origin", format!("{:?}", dataset.origin()))
+        .finish();
+    let state = grana_plan::State::of("deconvolve", &arguments.output, &fingerprint);
+    let plan = grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state)
+        .step(
+            "open",
+            format!("{} views at timepoint {}", views, arguments.timepoint),
+        )
+        .step(
+            "prepare",
+            format!(
+                "{} iterations damping {}",
+                arguments.iterations, arguments.tikhonov
+            ),
+        )
+        .step("register", "map registered views onto the joint grid")
+        .step("restore", "run joint Richardson-Lucy iterations")
+        .step(
+            "write",
+            format!("write ome-zarr to {}", arguments.output.display()),
+        );
+    if arguments.dry_run {
+        return Ok(plan.dry_run());
+    }
+    if state == grana_plan::State::UpToDate {
+        return Ok(plan.up_to_date());
+    }
     let mut current = None;
     let mut progress = |stage: grana_stitch::Stage, done: usize, total: usize| {
         input.poll_cancel(stream);
@@ -137,7 +234,7 @@ fn execute(
         views,
         "the deconvolved volume was written"
     );
-    grana_artifact::record_path("deconvolve", &arguments.output)
+    grana_artifact::record_path_with("deconvolve", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
     Ok(format!(

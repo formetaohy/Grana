@@ -461,6 +461,15 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                 grana_plugin_host::sign_package(&source, &key, &channel).map_err(plugin_error)?;
             Ok(format!("signed {}\n", path.display()))
         }
+        PluginCommand::SignIndex {
+            source,
+            key,
+            channel,
+        } => {
+            let path =
+                grana_plugin_host::sign_index(&source, &key, &channel).map_err(plugin_error)?;
+            Ok(format!("signed {}\n", path.display()))
+        }
         PluginCommand::Export { name, output } => {
             let path = registry.export(&name, &output).map_err(plugin_error)?;
             Ok(format!("exported {}\n", path.display()))

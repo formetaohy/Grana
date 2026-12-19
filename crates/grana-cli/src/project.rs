@@ -22,7 +22,7 @@ fn build(arguments: ProjectBuildArgs) -> Result<String, Error> {
     match execute(arguments, &mut stream, &mut input) {
         Ok(output) => {
             stream.done(false);
-            stream.line(format!("{}\n", output.display()));
+            stream.line(output);
             Ok(stream.finish())
         }
         Err(error) => {
@@ -137,7 +137,7 @@ fn execute(
     arguments: ProjectBuildArgs,
     stream: &mut Stream,
     input: &mut Input,
-) -> Result<PathBuf, Error> {
+) -> Result<String, Error> {
     stream.start(format!("project build {}", arguments.input));
     let output = arguments.output;
     if !grana_project::is_project(&output) {
@@ -146,12 +146,13 @@ fn execute(
             "choose an output path such as project.grana",
         ));
     }
-    if let Some(parent) = output.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            Error::failed(format!("failed to create {}: {error}", parent.display()))
-        })?;
+    grana_plan::validate_target("project build", &output, grana_plan::Shape::File)
+        .map_err(|error| Error::failed(error.to_string()))?;
+    if !grana_image::is_remote(&arguments.input) && !Path::new(&arguments.input).exists() {
+        return Err(Error::hinted(
+            format!("the dataset {} does not exist", arguments.input),
+            "pass an existing dataset path or a reachable remote url",
+        ));
     }
     let text = std::fs::read_to_string(&arguments.script).map_err(|error| {
         Error::hinted(
@@ -165,22 +166,86 @@ fn execute(
     let recipe_key = key(&text);
     let recipe = grana_recipe::Recipe::parse(&text, &arguments.script.display().to_string())
         .map_err(|error| Error::failed(error.to_string()))?;
-    let cancel = input.cancel().clone();
     let series = arguments.series.unwrap_or(0);
     let input_key = key(&format!("{}|{series}", arguments.input));
     let total = recipe.step_count();
+    let recipe_digest = hex(&grana_file::sha256_bytes(text.as_bytes()));
+    let input_fingerprint = if grana_image::is_remote(&arguments.input) {
+        match grana_image::remote_digest(&arguments.input) {
+            Ok(Some((content, bytes))) => {
+                format!("remote:{bytes}:{}", content.hex())
+            }
+            _ => format!("remote:{}", arguments.input),
+        }
+    } else {
+        let cancel = grana_sync::Cancel::new();
+        match grana_file::digested(Path::new(&arguments.input), &cancel, &|_| false) {
+            Ok(Some(held)) => format!("local:{}:{}", held.bytes, held.content.hex()),
+            Ok(None) => return Err(Error::failed("cancelled")),
+            Err(error) => {
+                return Err(Error::failed(format!(
+                    "failed to fingerprint {}: {error}",
+                    arguments.input
+                )));
+            }
+        }
+    };
+    let fingerprint = grana_plan::Fingerprint::new("project build")
+        .field("input", input_fingerprint)
+        .field("series", series.to_string())
+        .field("recipe", recipe_digest)
+        .field("steps", total.to_string())
+        .finish();
+    let resume_checkpoint = if arguments.resume {
+        match find_checkpoint(&output, &input_key, &recipe_key, total)? {
+            Some(checkpoint) => Some(checkpoint),
+            None => {
+                return Err(Error::hinted(
+                    format!(
+                        "no checkpoint for {} matches this input and recipe",
+                        output.display()
+                    ),
+                    "run `grana project build` without --resume to start from the first step",
+                ));
+            }
+        }
+    } else {
+        None
+    };
+    let state = match grana_plan::State::of("project", &output, &fingerprint) {
+        grana_plan::State::UpToDate => grana_plan::State::UpToDate,
+        _ if resume_checkpoint.is_some() => grana_plan::State::Resume,
+        other => other,
+    };
+    let start = resume_checkpoint
+        .as_ref()
+        .map_or(0usize, |(steps, _)| *steps);
+    let mut preview = grana_plan::Plan::new("project build", &output, fingerprint.clone(), state)
+        .step("open", format!("{} series {series}", arguments.input));
+    if start > 0 {
+        preview = preview.step("resume", format!("from step {start} of {total}"));
+    }
+    for position in start..total {
+        let label = recipe.step_label(position).expect("a recipe step exists");
+        preview = preview.step("recipe", format!("{} {label}", position + 1));
+    }
+    preview = preview.step("save", format!("write project to {}", output.display()));
+    if arguments.dry_run {
+        return Ok(preview.dry_run());
+    }
+    if state == grana_plan::State::UpToDate {
+        return Ok(preview.up_to_date());
+    }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            Error::failed(format!("failed to create {}: {error}", parent.display()))
+        })?;
+    }
+    let cancel = input.cancel().clone();
     let mut previous: Option<PathBuf> = None;
-    let mut start = 0usize;
-    let mut session = if arguments.resume {
-        let Some((steps, path)) = find_checkpoint(&output, &input_key, &recipe_key, total)? else {
-            return Err(Error::hinted(
-                format!(
-                    "no checkpoint for {} matches this input and recipe",
-                    output.display()
-                ),
-                "run `grana project build` without --resume to start from the first step",
-            ));
-        };
+    let mut session = if let Some((steps, path)) = resume_checkpoint {
         stream.emit("resumed", steps);
         stream.stage(Stage::Open);
         let loaded = crate::open::session_cancelled(&path.to_string_lossy(), 0, &cancel)
@@ -190,7 +255,6 @@ fn execute(
             return Err(Error::failed("cancelled"));
         }
         previous = Some(path);
-        start = steps;
         loaded
     } else {
         clear_checkpoints(&output);
@@ -257,9 +321,9 @@ fn execute(
         let _ = std::fs::remove_file(previous);
     }
     clear_checkpoints(&output);
-    grana_artifact::record_path("project", &output)
+    grana_artifact::record_path_with("project", &output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the project was saved but {error}")))?;
-    Ok(output)
+    Ok(format!("{}\n", output.display()))
 }
 
 fn default_view(session: &Session) -> ViewState {

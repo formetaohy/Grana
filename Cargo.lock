@@ -3911,6 +3911,7 @@ dependencies = [
  "grana-offline",
  "grana-optics",
  "grana-pipeline",
+ "grana-plan",
  "grana-plugin-api",
  "grana-plugin-host",
  "grana-project",
@@ -4322,6 +4323,7 @@ dependencies = [
  "grana-object",
  "grana-optics",
  "grana-page",
+ "grana-plan",
  "grana-plugin-api",
  "grana-plugin-host",
  "grana-plugin-reference",
@@ -4349,6 +4351,15 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "zarrs",
+]
+
+[[package]]
+name = "grana-plan"
+version = "0.2.3"
+dependencies = [
+ "grana-artifact",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
