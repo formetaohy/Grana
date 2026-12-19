@@ -60,13 +60,7 @@ pub fn current() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("package version must be semantic")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    UpToDate { current: Version },
-    Updated { from: Version, to: Version },
-}
-
-pub fn run() -> Result<Outcome, Error> {
+pub fn run() -> Result<String, Error> {
     let current = current();
     let platform = platform()?;
     let install_dir = executable_directory()?;
@@ -74,7 +68,7 @@ pub fn run() -> Result<Outcome, Error> {
     let agent = agent(Duration::from_secs(30), Duration::from_secs(300));
     let release = latest_release(&agent)?;
     if release.version <= current {
-        return Ok(Outcome::UpToDate { current });
+        return Ok(format!("grana {current} is up to date\n"));
     }
     let archive_name = format!("grana-{}-{platform}.tar.gz", release.version);
     let base = format!("{RELEASE_DOWNLOAD}/{}", release.tag);
@@ -89,10 +83,7 @@ pub fn run() -> Result<Outcome, Error> {
     fs::create_dir(&staging)?;
     extract(&archive, &staging, &files)?;
     replace_installation(&install_dir, &staging, &files)?;
-    Ok(Outcome::Updated {
-        from: current,
-        to: release.version,
-    })
+    Ok(format!("updated grana {current} -> {}\n", release.version))
 }
 
 pub fn check() -> Result<Option<Version>, Error> {

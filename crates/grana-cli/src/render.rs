@@ -10,12 +10,10 @@ use grana_project::ViewState;
 use grana_scene::Scene;
 use grana_session::{Command, Kind as MessageKind, Session, Transfer};
 use grana_volume::Projection;
-use serde::Serialize;
 
 use crate::Error;
 use crate::bricks::ImageBricks;
 use crate::command::RenderArgs;
-use crate::output::Reply;
 use grana_i18n::Fault;
 
 const OPEN_LIMIT: Duration = Duration::from_secs(600);
@@ -42,34 +40,7 @@ enum DestinationKind {
     Sequence,
 }
 
-impl DestinationKind {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Image => "image",
-            Self::Figure => "figure",
-            Self::Lineage => "lineage",
-            Self::Movie => "movie",
-            Self::Sequence => "sequence",
-        }
-    }
-}
-
-pub(crate) struct Rendered {
-    pub path: PathBuf,
-    pub kind: &'static str,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Serialize)]
-struct RenderResult {
-    output: String,
-    kind: &'static str,
-    width: u32,
-    height: u32,
-}
-
-pub(crate) fn command(arguments: RenderArgs) -> Result<Reply, Error> {
+pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     let request = Request {
         input: arguments.input,
         output: arguments.output,
@@ -82,19 +53,9 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<Reply, Error> {
         projection: arguments.projection.map(|value| value.projection()),
     };
     match run(&request) {
-        Ok(rendered) => {
-            grana_log::info!(target: "grana::render", output = %rendered.path.display(), "the render finished");
-            let output = rendered.path.display().to_string();
-            let text = format!("{output}\n");
-            Reply::new(
-                text,
-                RenderResult {
-                    output,
-                    kind: rendered.kind,
-                    width: rendered.width,
-                    height: rendered.height,
-                },
-            )
+        Ok(path) => {
+            grana_log::info!(target: "grana::render", output = %path.display(), "the render finished");
+            Ok(format!("{}\n", path.display()))
         }
         Err(fault) => {
             grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
@@ -103,7 +64,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<Reply, Error> {
     }
 }
 
-pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
+pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
     let kind = classify(&request.output, request.lineage.is_some())?;
     if request.frame.is_some()
         && !matches!(
@@ -142,7 +103,7 @@ pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
     let view = named(&mut session, request.view.as_deref(), &request.input)?;
     let scene = session.scene().expect("the opened session holds a scene");
     let image = session.image().expect("the opened session holds an image");
-    let (plan, size) = if let Some(name) = &request.lineage {
+    let plan = if let Some(name) = &request.lineage {
         let set = scene
             .objects
             .iter()
@@ -176,19 +137,16 @@ pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
             });
         }
         let camera = Camera::new(35.0);
-        (
-            Plan::lineage(
-                request.output.clone(),
-                set,
-                size,
-                Pose {
-                    time,
-                    camera: camera.state(),
-                    look: None,
-                },
-                scene.region,
-            ),
+        Plan::lineage(
+            request.output.clone(),
+            set,
             size,
+            Pose {
+                time,
+                camera: camera.state(),
+                look: None,
+            },
+            scene.region,
         )
     } else {
         let mut camera = Camera::new(35.0);
@@ -220,7 +178,7 @@ pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
         if view.is_none() {
             camera.fit(scene.dataset.world_size(), aspect(size.to_array()));
         }
-        let plan = Job {
+        Job {
             kind,
             output: &request.output,
             camera: &camera,
@@ -229,8 +187,7 @@ pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
             request,
             size,
         }
-        .plan()?;
-        (plan, size)
+        .plan()?
     };
     let surfaces = match session.surface_cache() {
         Some(cache) => {
@@ -302,12 +259,7 @@ pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
         );
     }
     match outcome {
-        Outcome::Complete { path } => Ok(Rendered {
-            path,
-            kind: kind.name(),
-            width: size.width(),
-            height: size.height(),
-        }),
+        Outcome::Complete { path } => Ok(path),
         Outcome::Picture { .. } => Err(Fault::InternalFault {
             subject: "the offline render".to_string(),
             detail: "a render task returned a bare picture".to_string(),

@@ -1,63 +1,9 @@
-use std::path::Path;
 use std::sync::Arc;
-
-use serde::Serialize;
 
 use crate::Error;
 use crate::command::AnalyzeArgs;
-use crate::output::Reply;
 
-#[derive(Serialize)]
-struct DatasetRow {
-    name: String,
-    status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    objects: Option<usize>,
-    detail: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resumed: Option<bool>,
-}
-
-#[derive(Serialize)]
-struct ComparisonRow {
-    group: String,
-    key: String,
-    name: String,
-    kind: String,
-    objects: usize,
-    images: usize,
-}
-
-#[derive(Serialize)]
-struct TestRow {
-    group_a: String,
-    group_b: String,
-    key: String,
-    name: String,
-    kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    frame: Option<u32>,
-    p: f64,
-    q: f64,
-    rank_p: f64,
-    rank_q: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    effect: Option<f64>,
-    significant: bool,
-}
-
-#[derive(Serialize)]
-struct AnalyzeResult {
-    output: String,
-    failures: usize,
-    datasets: Vec<DatasetRow>,
-    comparisons: Vec<ComparisonRow>,
-    tests: Vec<TestRow>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    errors: Vec<String>,
-}
-
-pub(crate) fn run(arguments: AnalyzeArgs) -> Result<Reply, Error> {
+pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     use grana_pipeline::{Batch, BatchEvent, Outcome, Plan, discover};
     use grana_protocol::Protocol;
 
@@ -80,7 +26,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<Reply, Error> {
     let running = Batch::start(Plan {
         protocol,
         datasets,
-        output: arguments.output.clone(),
+        output: arguments.output,
         jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
         project: arguments.project,
         channels: arguments.channels,
@@ -89,12 +35,8 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<Reply, Error> {
     });
     let language = grana_i18n::Language::English;
     let mut names = Vec::new();
-    let mut text = String::new();
+    let mut output = String::new();
     let mut failures = 0usize;
-    let mut dataset_rows = Vec::new();
-    let mut comparisons = Vec::new();
-    let mut tests = Vec::new();
-    let mut errors = Vec::new();
     loop {
         match running.poll() {
             grana_pipeline::BatchPoll::Event(event) => match event {
@@ -117,33 +59,21 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<Reply, Error> {
                             detail,
                             resumed,
                         } => {
-                            let detail = detail.trim().to_string();
                             let suffix = match resumed {
                                 true => " (resumed)",
                                 false => "",
                             };
-                            text.push_str(&format!(
-                                "ok {name} {objects} objects {detail}{suffix}\n"
+                            output.push_str(&format!(
+                                "ok {name} {objects} objects {}{suffix}\n",
+                                detail.trim()
                             ));
-                            dataset_rows.push(DatasetRow {
-                                name,
-                                status: "complete",
-                                objects: Some(objects),
-                                detail,
-                                resumed: Some(resumed),
-                            });
                         }
                         Outcome::Failed { detail } => {
-                            let detail = detail.text(language).trim().to_string();
-                            text.push_str(&format!("failed {name} {detail}\n"));
+                            output.push_str(&format!(
+                                "failed {name} {}\n",
+                                detail.text(language).trim()
+                            ));
                             failures += 1;
-                            dataset_rows.push(DatasetRow {
-                                name,
-                                status: "failed",
-                                objects: None,
-                                detail,
-                                resumed: None,
-                            });
                         }
                     }
                 }
@@ -154,46 +84,20 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<Reply, Error> {
                             true => String::new(),
                             false => format!("{} ", row.group),
                         };
-                        text.push_str(&format!(
+                        output.push_str(&format!(
                             "comparison {group}{} ({kind}) {} objects {} images\n",
                             row.name, row.objects, row.images
                         ));
-                        comparisons.push(ComparisonRow {
-                            group: row.group.clone(),
-                            key: row.key.clone(),
-                            name: row.name.clone(),
-                            kind: row.kind.clone(),
-                            objects: row.objects,
-                            images: row.images,
-                        });
                     }
-                    for test in &report.tests {
-                        tests.push(TestRow {
-                            group_a: test.group_a.clone(),
-                            group_b: test.group_b.clone(),
-                            key: test.key.clone(),
-                            name: test.name.clone(),
-                            kind: test.kind.clone(),
-                            frame: test.frame,
-                            p: test.p(),
-                            q: test.q(),
-                            rank_p: test.rank_p(),
-                            rank_q: test.rank_q(),
-                            effect: test.effect,
-                            significant: test.significant(),
-                        });
-                        if test.significant() {
-                            text.push_str(&format!(
-                                "{}\n",
-                                grana_session::significance_test(language, &test.group_a, test)
-                            ));
-                        }
+                    for test in report.tests.iter().filter(|test| test.significant()) {
+                        output.push_str(&format!(
+                            "{}\n",
+                            grana_session::significance_test(language, &test.group_a, test)
+                        ));
                     }
                 }
                 BatchEvent::Failed(detail) => {
-                    let detail = detail.text(language).trim().to_string();
-                    text.push_str(&format!("failed {detail}\n"));
-                    errors.push(detail);
+                    output.push_str(&format!("failed {}\n", detail.text(language).trim()));
                     failures += 1;
                 }
                 BatchEvent::Done { cancelled } => {
@@ -207,58 +111,18 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<Reply, Error> {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             grana_pipeline::BatchPoll::Closed => {
-                let reply = build_reply(
-                    text,
-                    &arguments.output,
-                    failures,
-                    dataset_rows,
-                    comparisons,
-                    tests,
-                    errors,
-                )?;
                 return Err(Error::failed_with(
                     "the batch stopped before it finished",
-                    reply,
+                    output,
                 ));
             }
         }
     }
-    let reply = build_reply(
-        text,
-        &arguments.output,
-        failures,
-        dataset_rows,
-        comparisons,
-        tests,
-        errors,
-    )?;
     if failures > 0 {
         return Err(Error::failed_with(
             format!("{failures} batch item(s) failed"),
-            reply,
+            output,
         ));
     }
-    Ok(reply)
-}
-
-fn build_reply(
-    text: String,
-    output: &Path,
-    failures: usize,
-    datasets: Vec<DatasetRow>,
-    comparisons: Vec<ComparisonRow>,
-    tests: Vec<TestRow>,
-    errors: Vec<String>,
-) -> Result<Reply, Error> {
-    Reply::new(
-        text,
-        AnalyzeResult {
-            output: output.display().to_string(),
-            failures,
-            datasets,
-            comparisons,
-            tests,
-            errors,
-        },
-    )
+    Ok(output)
 }

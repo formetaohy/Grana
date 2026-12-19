@@ -1,23 +1,9 @@
-use serde::Serialize;
-
 use grana_optics::{Psf, PsfParams};
 
 use crate::Error;
 use crate::command::DeconvolveArgs;
-use crate::output::Reply;
 
-#[derive(Serialize)]
-struct DeconvolveResult {
-    output: String,
-    width: u32,
-    height: u32,
-    depth: u32,
-    views: usize,
-    levels: usize,
-    bytes: u64,
-}
-
-pub(crate) fn run(arguments: DeconvolveArgs) -> Result<Reply, Error> {
+pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     let psf = match arguments.psf {
         Some(path) => {
             if arguments.na.is_some() || arguments.wavelength.is_some() {
@@ -82,24 +68,12 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<Reply, Error> {
         "the deconvolved volume was written"
     );
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
-    let output = arguments.output.display().to_string();
-    let text = format!(
-        "deconvolved {}x{}x{} {views} views {} levels {mebibytes:.1} MiB\n{output}\n",
+    Ok(format!(
+        "deconvolved {}x{}x{} {views} views {} levels {mebibytes:.1} MiB\n{}\n",
         summary.width(),
         summary.height(),
         summary.depth(),
         summary.levels(),
-    );
-    Reply::new(
-        text,
-        DeconvolveResult {
-            output,
-            width: summary.width(),
-            height: summary.height(),
-            depth: summary.depth(),
-            views,
-            levels: summary.levels(),
-            bytes: summary.bytes(),
-        },
-    )
+        arguments.output.display()
+    ))
 }

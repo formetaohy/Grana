@@ -8,10 +8,8 @@ mod config;
 mod deconvolve;
 mod driver;
 mod inspect;
-mod output;
 mod plugin;
 mod render;
-mod schema;
 mod session;
 mod stitch;
 mod surfaces;
@@ -22,23 +20,15 @@ mod validate;
 use clap::Parser;
 
 use crate::command::{Arguments, Command};
-use crate::output::{Format, Reply};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error("{detail}")]
-    Failed {
-        detail: String,
-        report: Option<Box<Reply>>,
-    },
+    Failed { detail: String, output: String },
     #[error("{detail}")]
     Invalid { detail: String },
     #[error(transparent)]
     Update(#[from] grana_update::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
     #[error(transparent)]
     Protocol(#[from] grana_protocol::ProtocolError),
 }
@@ -47,14 +37,14 @@ impl Error {
     pub(crate) fn failed(detail: impl Into<String>) -> Self {
         Self::Failed {
             detail: detail.into(),
-            report: None,
+            output: String::new(),
         }
     }
 
-    pub(crate) fn failed_with(detail: impl Into<String>, report: Reply) -> Self {
+    pub(crate) fn failed_with(detail: impl Into<String>, output: String) -> Self {
         Self::Failed {
             detail: detail.into(),
-            report: Some(Box::new(report)),
+            output,
         }
     }
 
@@ -64,26 +54,11 @@ impl Error {
         }
     }
 
-    fn report(&self) -> Option<&Reply> {
+    fn output(&self) -> &str {
         match self {
-            Self::Failed { report, .. } => report.as_deref(),
-            _ => None,
+            Self::Failed { output, .. } => output,
+            _ => "",
         }
-    }
-
-    fn code(&self) -> &'static str {
-        match self {
-            Self::Failed { .. } => "failed",
-            Self::Invalid { .. } => "invalid",
-            Self::Update(_) => "update",
-            Self::Io(_) => "io",
-            Self::Json(_) => "json",
-            Self::Protocol(_) => "protocol",
-        }
-    }
-
-    fn exit_code(&self) -> i32 {
-        1
     }
 }
 
@@ -94,62 +69,38 @@ pub fn run() -> i32 {
     };
     let _log = grana_log::start();
     grana_plugin_host::Registry::install_runtime();
-    let schema = matches!(arguments.command, Command::Schema { .. });
-    let format = if arguments.json || schema {
-        Format::Json
-    } else {
-        Format::Text
-    };
     let notify = !matches!(&arguments.command, Command::Update { .. });
     let outcome = execute(arguments.command);
     grana_gpu::persist();
     match outcome {
-        Ok(reply) => {
-            output::emit(&reply, format);
-            if notify && format == Format::Text {
+        Ok(output) => {
+            print!("{output}");
+            if notify {
                 print_update_notification();
             }
             0
         }
         Err(error) => {
-            output::emit_error(&error, format);
-            error.exit_code()
+            if !error.output().is_empty() {
+                print!("{}", error.output());
+            }
+            eprintln!("error {error}");
+            1
         }
     }
 }
 
 fn parse_failure(error: clap::Error) -> i32 {
     let code = error.exit_code();
-    let help = matches!(
+    let _ = error.print();
+    if matches!(
         error.kind(),
-        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-    );
-    let shown = help
-        || matches!(
-            error.kind(),
-            clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-        );
-    let json = std::env::args_os()
-        .skip(1)
-        .any(|argument| argument.to_str() == Some("--json"));
-    if shown && (help || !json) {
-        let _ = error.print();
+        clap::error::ErrorKind::DisplayHelp
+            | clap::error::ErrorKind::DisplayVersion
+            | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+    ) {
         print_update_notification();
-        return code;
     }
-    if !json {
-        let _ = error.print();
-        return code;
-    }
-    let message = error.to_string();
-    let reply = serde_json::json!({
-        "ok": false,
-        "error": {
-            "code": "usage",
-            "message": message.trim(),
-        },
-    });
-    println!("{reply}");
     code
 }
 
@@ -159,7 +110,7 @@ fn print_update_notification() {
     }
 }
 
-fn execute(command: Command) -> Result<Reply, Error> {
+fn execute(command: Command) -> Result<String, Error> {
     match command {
         Command::Inspect(arguments) => inspect::run(arguments),
         Command::Render(arguments) => render::command(arguments),
@@ -173,6 +124,5 @@ fn execute(command: Command) -> Result<Reply, Error> {
         Command::Config { command } => config::run(command),
         Command::Plugin { command } => plugin::run(command),
         Command::Update { check } => update::run(check),
-        Command::Schema { command } => schema::run(command.as_deref()),
     }
 }

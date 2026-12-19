@@ -10,12 +10,6 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     arg_required_else_help = true
 )]
 pub(crate) struct Arguments {
-    #[arg(
-        long,
-        global = true,
-        help = "Emit one machine readable json document on stdout"
-    )]
-    pub json: bool,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -57,11 +51,6 @@ pub(crate) enum Command {
     Update {
         #[arg(long, help = "Only report whether a newer release exists")]
         check: bool,
-    },
-    #[command(about = "Print the machine readable command schema")]
-    Schema {
-        #[arg(help = "Command to describe; omit for every command")]
-        command: Option<String>,
     },
 }
 
