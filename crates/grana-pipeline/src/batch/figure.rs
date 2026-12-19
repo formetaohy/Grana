@@ -2,7 +2,7 @@ use grana_board::{Axis as BoardAxis, Content, LegendItem, PanelKind};
 use grana_chart::DistributionStyle;
 use grana_i18n::{Fault, Language};
 use grana_page::Recorded;
-use grana_volume::Space;
+use grana_volume::{ORIENTATION_KEY, Space};
 use serde::{Deserialize, Serialize};
 
 use super::pipeline;
@@ -104,8 +104,20 @@ pub(super) fn write(
         captures.push(capture);
     }
     let mut pages = Vec::new();
+    let mut orientations = Vec::new();
     for (slot, capture) in candidates.iter().zip(&captures) {
         let folder = slot.map(|index| plan.output.join(plan.datasets[index].folder()));
+        if let (Some(folder), Some(capture)) = (&folder, capture) {
+            for view in &capture.views {
+                if let Ok(Some(orientation)) =
+                    grana_raster::text(&folder.join(&view.file), ORIENTATION_KEY)
+                    && !orientation.is_empty()
+                    && !orientations.contains(&orientation)
+                {
+                    orientations.push(orientation);
+                }
+            }
+        }
         let plotted = capture.as_ref().and_then(|capture| {
             let folder = folder.as_ref()?;
             let key = capture.plot.as_ref()?;
@@ -178,22 +190,30 @@ pub(super) fn write(
     if pages.is_empty() {
         return Ok(pages);
     }
-    grana_board::write(
+    let metadata = if orientations.is_empty() {
+        Vec::new()
+    } else {
+        vec![(ORIENTATION_KEY.to_string(), orientations.join(" | "))]
+    };
+    grana_board::write_with_metadata(
         &plan.output.join(artifact::FIGURE_PDF),
         grana_board::Format::Pdf,
         &pages,
+        &metadata,
     )?;
     produced.push(artifact::FIGURE_PDF);
-    grana_board::write(
+    grana_board::write_with_metadata(
         &plan.output.join(artifact::FIGURE_PNG),
         grana_board::Format::Png,
         &pages[..1],
+        &metadata,
     )?;
     produced.push(artifact::FIGURE_PNG);
-    grana_board::write(
+    grana_board::write_with_metadata(
         &plan.output.join(artifact::FIGURE_SVG),
         grana_board::Format::Svg,
         &pages[..1],
+        &metadata,
     )?;
     produced.push(artifact::FIGURE_SVG);
     Ok(pages)

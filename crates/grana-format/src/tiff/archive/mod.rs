@@ -348,3 +348,81 @@ impl Sink {
         Ok(end)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_archive::{Block, Channel};
+    use grana_sync::Cancel;
+    use grana_volume::{
+        Calibration, Extent, Intensity, Level, NoData, Orientation, Spacing, VoxelData,
+        VoxelFormat, VoxelSemantics,
+    };
+
+    #[test]
+    fn tiff_archive_round_trips_orientation_and_display_metadata() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-tiff-orientation-{}-{}.ome.tif",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let levels = [Level::new(
+            Extent::new(4, 4, 1),
+            Spacing::new(0.5, 0.5, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 2000.0),
+            window: Intensity::new(0.0, 2000.0),
+            background: 100.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let orientations = [
+            Some(Orientation::RightToLeft),
+            Some(Orientation::AnteriorToPosterior),
+            Some(Orientation::InferiorToSuperior),
+        ];
+        let display = "convention=neurological; view=slice; axes=0:R/L,1:A/P,2:I/S; left=R; right=L; up=S; down=I";
+        let metadata = [(grana_archive::DISPLAY_ORIENTATION, display)];
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U16(vec![1; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        write_archive(
+            &path,
+            &mut ImageSpec {
+                name: "oriented",
+                channels: std::slice::from_ref(&channel),
+                levels: &levels,
+                placement: [0.0; 3],
+                frames: 1,
+                interval: Some(1.0),
+                sample: VoxelFormat::U16,
+                calibration: Calibration::Recorded,
+                orientations,
+                fill: Fill::EveryLevel(&fill),
+                cancel: &cancel,
+                progress: &mut progress,
+                sidecar: None,
+                metadata: &metadata,
+            },
+        )
+        .unwrap();
+        let image = crate::tiff::Image::open(&path, 0).unwrap();
+        assert_eq!(image.pyramid().orientations(), orientations);
+        assert_eq!(
+            image.annotation(grana_archive::DISPLAY_ORIENTATION),
+            Some(display)
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
+}

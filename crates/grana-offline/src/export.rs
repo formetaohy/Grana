@@ -7,7 +7,7 @@ use grana_gpu::{Poll, Readback};
 use grana_render::{Delivery, FrameInfo, Renderer};
 use grana_scene::Scene;
 use grana_video::Timing;
-use grana_volume::{Convention, DisplayOrientation, ViewKind};
+use grana_volume::{Convention, DisplayOrientation, ORIENTATION_KEY, ViewKind};
 use wgpu::{
     CommandEncoderDescriptor, Device, Queue, Texture, TextureFormat, TextureView,
     TextureViewDescriptor,
@@ -678,7 +678,9 @@ impl Export {
             size, image,
         )));
         grana_page::push(&mut page, &marks)?;
-        grana_page::write_document(&path, format, &grana_vector::Document::of(page))?;
+        let orientation = display_orientation(drawn.scene, &drawn.pose.camera, self.convention);
+        let document = grana_vector::Document::of(page).with_metadata(ORIENTATION_KEY, orientation);
+        grana_page::write_document(&path, format, &document)?;
         self.frame += 1;
         self.written += 1;
         self.attempts = 0;

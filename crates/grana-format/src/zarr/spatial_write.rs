@@ -63,7 +63,7 @@ pub struct PointsSpec {
     pub rows: Vec<PointRow>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TableColumn {
     Numeric {
         name: String,
@@ -81,7 +81,7 @@ pub enum TableColumn {
 }
 
 impl TableColumn {
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Self::Numeric { name, .. }
             | Self::Integer { name, .. }
@@ -90,14 +90,40 @@ impl TableColumn {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableMatrix {
+    pub rows: usize,
+    pub columns: usize,
+    pub values: Vec<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableEmbed {
+    Matrix(TableMatrix),
+    Frame(Vec<TableColumn>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableUns {
+    Text(String),
+    Number(f64),
+    Boolean(bool),
+    Texts(Vec<String>),
+    Numbers(Vec<f64>),
+}
+
 #[derive(Clone, Debug)]
 pub struct TableSpec {
     pub name: String,
-    pub region: String,
+    pub regions: Vec<String>,
     pub region_key: String,
     pub instance_key: String,
     pub rows: usize,
     pub columns: Vec<TableColumn>,
+    pub variables: Vec<String>,
+    pub layers: Vec<(String, TableMatrix)>,
+    pub obsm: Vec<(String, TableEmbed)>,
+    pub uns: Vec<(String, TableUns)>,
 }
 
 pub struct SpatialImageSpec<'a> {
@@ -302,8 +328,38 @@ impl SpatialStore {
             }
         }
         self.link(&format!("{element}/var"), "_index");
+        if !spec.layers.is_empty() {
+            self.link(&element, "layers");
+            let layers = format!("{element}/layers");
+            for (name, _) in &spec.layers {
+                self.link(&layers, name);
+            }
+        }
+        if !spec.obsm.is_empty() {
+            self.link(&element, "obsm");
+            let obsm = format!("{element}/obsm");
+            for (name, embed) in &spec.obsm {
+                self.link(&obsm, name);
+                if let TableEmbed::Frame(columns) = embed {
+                    let group = format!("{obsm}/{name}");
+                    self.link(&group, "_index");
+                    for column in columns {
+                        let column_name = column.name();
+                        self.link(&group, column_name);
+                        if matches!(column, TableColumn::Categorical { .. }) {
+                            let path = format!("{group}/{column_name}");
+                            self.link(&path, "categories");
+                            self.link(&path, "codes");
+                        }
+                    }
+                }
+            }
+        }
         let uns = format!("{element}/uns");
         self.link(&uns, "spatialdata_attrs");
+        for (name, _) in &spec.uns {
+            self.link(&uns, name);
+        }
         let attributes = format!("{uns}/spatialdata_attrs");
         self.link(&attributes, "region");
         self.link(&attributes, "region_key");
@@ -476,6 +532,74 @@ pub(super) fn write_f64_array(root: &Path, path: &Path, values: &[f64]) -> Resul
             .store_array_subset(&ArraySubset::new_with_shape(vec![len]), values)
             .map_err(|error| error.to_string())?;
     }
+    Ok(())
+}
+
+pub(super) fn write_f64_matrix(
+    root: &Path,
+    path: &Path,
+    matrix: &TableMatrix,
+) -> Result<(), String> {
+    let store = store(root)?;
+    let rows = matrix.rows as u64;
+    let columns = matrix.columns as u64;
+    let array = ArrayBuilder::new(
+        vec![rows, columns],
+        vec![rows.clamp(1, 1024), columns.clamp(1, 1024)],
+        data_type::float64(),
+        FillValue::from(0.0f64),
+    )
+    .attributes(encoding_attributes("array", "0.2.0"))
+    .dimension_names(Some(vec!["rows".to_string(), "columns".to_string()]))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    if rows > 0 && columns > 0 {
+        array
+            .store_array_subset(
+                &ArraySubset::new_with_shape(vec![rows, columns]),
+                matrix.values.as_slice(),
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_scalar_f64(root: &Path, path: &Path, value: f64) -> Result<(), String> {
+    let store = store(root)?;
+    let array = ArrayBuilder::new(
+        Vec::<u64>::new(),
+        Vec::<u64>::new(),
+        data_type::float64(),
+        FillValue::from(0.0f64),
+    )
+    .attributes(encoding_attributes("numeric-scalar", "0.2.0"))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    let values = [value];
+    array
+        .store_array_subset(&ArraySubset::new_with_shape(vec![]), values.as_slice())
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub(super) fn write_scalar_bool(root: &Path, path: &Path, value: bool) -> Result<(), String> {
+    let store = store(root)?;
+    let array = ArrayBuilder::new(
+        Vec::<u64>::new(),
+        Vec::<u64>::new(),
+        data_type::bool(),
+        FillValue::from(false),
+    )
+    .attributes(encoding_attributes("numeric-scalar", "0.2.0"))
+    .build(store, &group_path(path))
+    .map_err(|error| error.to_string())?;
+    array.store_metadata().map_err(|error| error.to_string())?;
+    let values = [value];
+    array
+        .store_array_subset(&ArraySubset::new_with_shape(vec![]), values.as_slice())
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1225,7 +1349,7 @@ mod tests {
         store
             .table(&TableSpec {
                 name: "shapes-spots-table".to_string(),
-                region: "shapes-spots".to_string(),
+                regions: vec!["shapes-spots".to_string()],
                 region_key: "region".to_string(),
                 instance_key: "object".to_string(),
                 rows: 1,
@@ -1249,12 +1373,16 @@ mod tests {
                         codes: vec![1],
                     },
                 ],
+                variables: Vec::new(),
+                layers: Vec::new(),
+                obsm: Vec::new(),
+                uns: Vec::new(),
             })
             .unwrap();
         store
             .table(&TableSpec {
                 name: "points-spots-table".to_string(),
-                region: "points-spots".to_string(),
+                regions: vec!["points-spots".to_string()],
                 region_key: "region".to_string(),
                 instance_key: "object".to_string(),
                 rows: 1,
@@ -1268,6 +1396,70 @@ mod tests {
                         name: "object".to_string(),
                         values: vec![8],
                     },
+                ],
+                variables: Vec::new(),
+                layers: Vec::new(),
+                obsm: Vec::new(),
+                uns: Vec::new(),
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "combined-table".to_string(),
+                regions: vec!["shapes-spots".to_string(), "points-spots".to_string()],
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 2,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["shapes-spots".to_string(), "points-spots".to_string()],
+                        codes: vec![0, 1],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![7, 8],
+                    },
+                    TableColumn::Numeric {
+                        name: "area_um2".to_string(),
+                        values: vec![4.0, 1.5],
+                    },
+                ],
+                variables: vec!["area".to_string(), "intensity".to_string()],
+                layers: vec![(
+                    "scaled".to_string(),
+                    TableMatrix {
+                        rows: 2,
+                        columns: 2,
+                        values: vec![1.0, 2.0, 3.0, 4.0],
+                    },
+                )],
+                obsm: vec![
+                    (
+                        "centroid".to_string(),
+                        TableEmbed::Matrix(TableMatrix {
+                            rows: 2,
+                            columns: 3,
+                            values: vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0],
+                        }),
+                    ),
+                    (
+                        "meta".to_string(),
+                        TableEmbed::Frame(vec![TableColumn::Numeric {
+                            name: "score".to_string(),
+                            values: vec![0.25, 0.75],
+                        }]),
+                    ),
+                ],
+                uns: vec![
+                    ("method".to_string(), TableUns::Text("mean".to_string())),
+                    ("scale".to_string(), TableUns::Number(2.0)),
+                    ("flag".to_string(), TableUns::Boolean(true)),
+                    (
+                        "labels".to_string(),
+                        TableUns::Texts(vec!["a".to_string(), "b".to_string()]),
+                    ),
+                    ("weights".to_string(), TableUns::Numbers(vec![0.5, 1.5])),
                 ],
             })
             .unwrap();
@@ -1344,6 +1536,63 @@ mod tests {
             table.instance_values(),
             Some(vec![crate::zarr::Cell::Number(8.0)])
         );
+        assert!(table.layers.is_empty());
+        assert!(table.obsm.is_empty());
+        assert!(table.uns.is_empty());
+        let combined = tables.get("combined-table").unwrap();
+        assert_eq!(
+            combined.region_names,
+            vec!["shapes-spots".to_string(), "points-spots".to_string()]
+        );
+        assert_eq!(combined.row_count(), 2);
+        assert_eq!(
+            combined.var.index,
+            vec![
+                crate::zarr::Cell::Text("area".to_string()),
+                crate::zarr::Cell::Text("intensity".to_string())
+            ]
+        );
+        assert_eq!(combined.layers.len(), 1);
+        assert_eq!(combined.layers[0].0, "scaled");
+        assert_eq!(combined.layers[0].1.rows(), 2);
+        assert_eq!(combined.layers[0].1.cols(), 2);
+        assert_eq!(combined.layers[0].1.value(1, 0), 3.0);
+        assert_eq!(combined.obsm.len(), 2);
+        assert_eq!(combined.obsm[0].0, "centroid");
+        assert_eq!(combined.obsm[0].1.rows(), 2);
+        match &combined.obsm[1].1 {
+            crate::zarr::Embed::Frame(frame) => {
+                assert_eq!(
+                    frame.column("score"),
+                    Some(
+                        &[
+                            crate::zarr::Cell::Number(0.25),
+                            crate::zarr::Cell::Number(0.75)
+                        ][..]
+                    )
+                );
+            }
+            other => panic!("expected a frame obsm, got {other:?}"),
+        }
+        assert_eq!(
+            combined.uns,
+            vec![
+                ("flag".to_string(), crate::zarr::Uns::Boolean(true)),
+                (
+                    "labels".to_string(),
+                    crate::zarr::Uns::Texts(vec!["a".to_string(), "b".to_string()])
+                ),
+                (
+                    "method".to_string(),
+                    crate::zarr::Uns::Text("mean".to_string())
+                ),
+                ("scale".to_string(), crate::zarr::Uns::Number(2.0)),
+                (
+                    "weights".to_string(),
+                    crate::zarr::Uns::Numbers(vec![0.5, 1.5])
+                ),
+            ]
+        );
         crate::zarr::validate_spatial(&root).unwrap();
         let root_json = root.join("zarr.json");
         let mut document: Value =
@@ -1380,12 +1629,18 @@ mod tests {
         assert_eq!(elements.points().len(), 1);
         assert_eq!(elements.points()[0].positions(), &[[1.5, 2.5, 3.5]]);
         let tables = reader.tables().unwrap();
-        assert_eq!(tables.tables().len(), 2);
+        assert_eq!(tables.tables().len(), 3);
         assert_eq!(tables.get("shapes-spots-table").unwrap().row_count(), 1);
         assert_eq!(
             tables.get("points-spots-table").unwrap().instance_values(),
             Some(vec![crate::zarr::Cell::Number(8.0)])
         );
+        let combined = tables.get("combined-table").unwrap();
+        assert_eq!(combined.row_count(), 2);
+        assert_eq!(combined.region_names.len(), 2);
+        assert_eq!(combined.layers.len(), 1);
+        assert_eq!(combined.obsm.len(), 2);
+        assert_eq!(combined.uns.len(), 5);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -834,6 +834,24 @@ impl Driver<'_> {
             Some(image) => plain_stem(image)?,
             None => format!("{:02}", index + 1),
         };
+        let orientation = self
+            .session
+            .scene()
+            .map(|scene| {
+                let (kind, right, up) = match self.camera.slice() {
+                    Some(slice) => (ViewKind::Slice, slice.right(), slice.up()),
+                    None => (ViewKind::Volume, self.camera.right(), self.camera.up()),
+                };
+                DisplayOrientation::new(
+                    self.convention,
+                    kind,
+                    scene.dataset.pyramid().anatomy(),
+                    right,
+                    up,
+                )
+                .encode()
+            })
+            .unwrap_or_default();
         let audit = match step.audit {
             Some(true) => {
                 if self.samples.interactive() {
@@ -859,8 +877,12 @@ impl Driver<'_> {
                     reference.pixels.clone(),
                 );
                 let path = self.output.join(format!("{stem}-reference.png"));
-                grana_raster::write(&path, &raster)
-                    .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                grana_raster::write_with_text(
+                    &path,
+                    &raster,
+                    Some((ORIENTATION_KEY, orientation.as_str())),
+                )
+                .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
                 let (mut audit, map) = deviations(&pixels, &reference.pixels);
                 audit.tiles = reference.tiles;
                 audit.resident = reference.resident;
@@ -868,8 +890,12 @@ impl Driver<'_> {
                 audit.iterations = reference.iterations;
                 let heatmap = grana_raster::Raster::new(image_size[0], image_size[1], map);
                 let path = self.output.join(format!("{stem}-deviation.png"));
-                grana_raster::write(&path, &heatmap)
-                    .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                grana_raster::write_with_text(
+                    &path,
+                    &heatmap,
+                    Some((ORIENTATION_KEY, orientation.as_str())),
+                )
+                .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
                 if dual {
                     let natural = self.reference(size, None)?;
                     let raster = grana_raster::Raster::new(
@@ -878,8 +904,12 @@ impl Driver<'_> {
                         natural.pixels.clone(),
                     );
                     let path = self.output.join(format!("{stem}-natural.png"));
-                    grana_raster::write(&path, &raster)
-                        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                    grana_raster::write_with_text(
+                        &path,
+                        &raster,
+                        Some((ORIENTATION_KEY, orientation.as_str())),
+                    )
+                    .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
                     let (mut secondary, map) = deviations(&pixels, &natural.pixels);
                     secondary.tiles = natural.tiles;
                     secondary.resident = natural.resident;
@@ -887,8 +917,12 @@ impl Driver<'_> {
                     secondary.iterations = natural.iterations;
                     let heatmap = grana_raster::Raster::new(image_size[0], image_size[1], map);
                     let path = self.output.join(format!("{stem}-natural-deviation.png"));
-                    grana_raster::write(&path, &heatmap)
-                        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+                    grana_raster::write_with_text(
+                        &path,
+                        &heatmap,
+                        Some((ORIENTATION_KEY, orientation.as_str())),
+                    )
+                    .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
                     audit.natural = Some(Box::new(secondary));
                 }
                 Some(audit)
@@ -899,24 +933,6 @@ impl Driver<'_> {
         let image = format!("{stem}.png");
         let path = self.output.join(&image);
         self.stream.stage_detail(Stage::Write, &image);
-        let orientation = self
-            .session
-            .scene()
-            .map(|scene| {
-                let (kind, right, up) = match self.camera.slice() {
-                    Some(slice) => (ViewKind::Slice, slice.right(), slice.up()),
-                    None => (ViewKind::Volume, self.camera.right(), self.camera.up()),
-                };
-                DisplayOrientation::new(
-                    self.convention,
-                    kind,
-                    scene.dataset.pyramid().anatomy(),
-                    right,
-                    up,
-                )
-                .encode()
-            })
-            .unwrap_or_default();
         grana_raster::write_with_text(
             &path,
             &raster,

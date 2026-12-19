@@ -10,7 +10,7 @@ use crate::zarr::Error;
 use crate::zarr::element;
 use crate::zarr::hcs;
 use crate::zarr::root::Root;
-use crate::zarr::tables::{Cell, DataFrame, Embed, Matrix};
+use crate::zarr::tables::{Cell, DataFrame, Embed, Matrix, Uns};
 
 const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
 const ELEMENT_LIMIT: u64 = 1 << 24;
@@ -265,6 +265,116 @@ pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error
                 )),
             }
         }
+    }
+}
+
+pub(super) fn uns(root: &Root, group: &str) -> Result<Vec<(String, Uns)>, Error> {
+    uns_mapping(root, &hcs::join(group, "uns"), true)
+}
+
+fn uns_mapping(
+    root: &Root,
+    path: &str,
+    skip_attributes: bool,
+) -> Result<Vec<(String, Uns)>, Error> {
+    if !present(root, path)? {
+        return Ok(Vec::new());
+    }
+    let origin = root.tag(path);
+    let names = children(root, path)?.ok_or_else(|| {
+        metadata_error(
+            &origin,
+            "the remote `uns` mapping cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing",
+        )
+    })?;
+    let mut held = Vec::new();
+    for name in names {
+        if skip_attributes && name == "spatialdata_attrs" {
+            continue;
+        }
+        let child = hcs::join(path, &name);
+        held.push((name, uns_value(root, &child)?));
+    }
+    Ok(held)
+}
+
+fn uns_value(root: &Root, path: &str) -> Result<Uns, Error> {
+    let origin = root.tag(path);
+    match open_array(root, path) {
+        Ok(array) => uns_array(&origin, &array),
+        Err(_) => {
+            let attributes = attributes(root, path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            if encoding == "dict" {
+                return uns_mapping(root, path, false).map(Uns::Mapping);
+            }
+            Err(unsupported(
+                &origin,
+                format!("the uns entry is encoded as `{encoding}`"),
+            ))
+        }
+    }
+}
+
+fn uns_array(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Uns, Error> {
+    let shape = array.shape();
+    let data_type = array.data_type();
+    if data_type == &string() {
+        let values = array
+            .retrieve_array_subset::<Vec<String>>(&whole(array))
+            .map_err(|error| Error::Read {
+                array: origin.to_string(),
+                detail: error.to_string(),
+            })?;
+        return match shape.len() {
+            0 => values
+                .into_iter()
+                .next()
+                .map(Uns::Text)
+                .ok_or_else(|| metadata_error(origin, "the uns string scalar is empty")),
+            1 => Ok(Uns::Texts(values)),
+            _ => Err(metadata_error(
+                origin,
+                "a uns string entry is not a scalar or list",
+            )),
+        };
+    }
+    let is_bool = data_type == &zarrs::array::data_type::bool();
+    let element = element::of(origin, array)?;
+    if element.components() != 1 {
+        return Err(unsupported(origin, "a uns entry holds complex values"));
+    }
+    let data = element::retrieve(array, &whole(array), origin)?;
+    let values = numbers(&data);
+    if is_bool {
+        let flags = values
+            .into_iter()
+            .map(|value| value != 0.0)
+            .collect::<Vec<_>>();
+        return match shape.len() {
+            0 => flags
+                .into_iter()
+                .next()
+                .map(Uns::Boolean)
+                .ok_or_else(|| metadata_error(origin, "the uns boolean scalar is empty")),
+            1 => Ok(Uns::Booleans(flags)),
+            _ => Err(metadata_error(
+                origin,
+                "a uns boolean entry is not a scalar or list",
+            )),
+        };
+    }
+    match shape.len() {
+        0 => values
+            .into_iter()
+            .next()
+            .map(Uns::Number)
+            .ok_or_else(|| metadata_error(origin, "the uns numeric scalar is empty")),
+        1 => Ok(Uns::Numbers(values)),
+        _ => Err(metadata_error(
+            origin,
+            "a uns numeric entry is not a scalar or list",
+        )),
     }
 }
 

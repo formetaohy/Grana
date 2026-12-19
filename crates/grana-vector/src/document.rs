@@ -220,6 +220,7 @@ impl Page {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
     pages: Vec<Page>,
+    metadata: Vec<(String, String)>,
 }
 
 impl Document {
@@ -228,7 +229,10 @@ impl Document {
     }
 
     pub fn of(page: Page) -> Self {
-        Self { pages: vec![page] }
+        Self {
+            pages: vec![page],
+            metadata: Vec::new(),
+        }
     }
 
     pub fn pages(&self) -> &[Page] {
@@ -237,5 +241,23 @@ impl Document {
 
     pub fn push(&mut self, page: Page) {
         self.pages.push(page);
+    }
+
+    pub fn with_metadata(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.set_metadata(key, value);
+        self
+    }
+
+    pub fn set_metadata(&mut self, key: impl Into<String>, value: impl Into<String>) {
+        let key = key.into();
+        let value = value.into();
+        match self.metadata.iter_mut().find(|(held, _)| *held == key) {
+            Some((_, held)) => *held = value,
+            None => self.metadata.push((key, value)),
+        }
+    }
+
+    pub fn metadata(&self) -> &[(String, String)] {
+        &self.metadata
     }
 }

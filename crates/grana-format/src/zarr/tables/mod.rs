@@ -169,6 +169,17 @@ impl Embed {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Uns {
+    Text(String),
+    Number(f64),
+    Boolean(bool),
+    Texts(Vec<String>),
+    Numbers(Vec<f64>),
+    Booleans(Vec<bool>),
+    Mapping(Vec<(String, Uns)>),
+}
+
 #[derive(Clone, Debug)]
 pub struct Table {
     pub name: String,
@@ -185,6 +196,7 @@ pub struct Table {
     pub varm: Vec<(String, Embed)>,
     pub varp: Vec<(String, Matrix)>,
     pub obsp: Vec<(String, Matrix)>,
+    pub uns: Vec<(String, Uns)>,
 }
 
 impl Table {
@@ -505,6 +517,7 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         agree(&origin, &format!("obsp/{entry}"), matrix.cols(), rows)?;
         obsp.push((entry, matrix));
     }
+    let uns = decode::uns(root, &group)?;
     Ok(Table {
         name: name.to_string(),
         kind,
@@ -520,6 +533,7 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         varm,
         varp,
         obsp,
+        uns,
     })
 }
 

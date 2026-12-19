@@ -299,6 +299,13 @@ fn prepare_group(location: &Path, mut members: Vec<MemberFile>) -> Result<Prepar
                 "the DICOM files of one series measure different samples",
             ));
         }
+        if header.orientations != first.orientations {
+            return Err(Error::metadata(
+                Format::Dicom,
+                location,
+                "the DICOM files of one series carry different image orientations",
+            ));
+        }
     }
     let total = members.iter().try_fold(0u32, |total, (_, _, header)| {
         total.checked_add(header.frames).ok_or_else(|| {
@@ -484,7 +491,8 @@ impl Image {
             header.times,
             header.frame_interval,
             calibration,
-        );
+        )
+        .with_orientations(header.orientations);
         let metadata = file_stamp(name_path)?;
         Ok(Self {
             name: dataset_name(name_path),
@@ -666,5 +674,197 @@ impl VoxelReader<'_> {
             }
         }
         Ok(VoxelData::reinterpret(self.header.format, &out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_volume::Orientation;
+
+    fn element(group: u16, tag: u16, vr: [u8; 2], value: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&group.to_le_bytes());
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&vr);
+        let long = matches!(
+            &vr,
+            b"OB"
+                | b"OD"
+                | b"OF"
+                | b"OL"
+                | b"OV"
+                | b"OW"
+                | b"SQ"
+                | b"SV"
+                | b"UC"
+                | b"UN"
+                | b"UR"
+                | b"UT"
+                | b"UV"
+        );
+        if long {
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        } else {
+            out.extend_from_slice(&(value.len() as u16).to_le_bytes());
+        }
+        out.extend_from_slice(value);
+        out
+    }
+
+    fn text(group: u16, tag: u16, vr: [u8; 2], value: &str) -> Vec<u8> {
+        let mut bytes = value.as_bytes().to_vec();
+        if bytes.len() % 2 == 1 {
+            bytes.push(b' ');
+        }
+        element(group, tag, vr, &bytes)
+    }
+
+    fn number(group: u16, tag: u16, value: u16) -> Vec<u8> {
+        element(group, tag, *b"US", &value.to_le_bytes())
+    }
+
+    fn sequence(group: u16, tag: u16, items: Vec<Vec<u8>>) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for item in items {
+            payload.extend_from_slice(&0xFFFEu16.to_le_bytes());
+            payload.extend_from_slice(&0xE000u16.to_le_bytes());
+            payload.extend_from_slice(&(item.len() as u32).to_le_bytes());
+            payload.extend_from_slice(&item);
+        }
+        element(group, tag, *b"SQ", &payload)
+    }
+
+    fn iop(value: &str) -> Vec<u8> {
+        text(0x0020, 0x0037, *b"DS", value)
+    }
+
+    fn dicom(
+        rows: u16,
+        columns: u16,
+        frames: u32,
+        orientation: Option<&str>,
+        per_frame: Option<&[&str]>,
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(number(0x0028, 0x0010, rows));
+        bytes.extend(number(0x0028, 0x0011, columns));
+        bytes.extend(number(0x0028, 0x0002, 1));
+        bytes.extend(text(0x0028, 0x0004, *b"CS", "MONOCHROME2"));
+        bytes.extend(number(0x0028, 0x0100, 8));
+        bytes.extend(number(0x0028, 0x0101, 8));
+        bytes.extend(number(0x0028, 0x0102, 7));
+        bytes.extend(number(0x0028, 0x0103, 0));
+        if frames > 1 {
+            bytes.extend(text(0x0028, 0x0008, *b"IS", &frames.to_string()));
+        }
+        if let Some(orientation) = orientation {
+            bytes.extend(iop(orientation));
+        }
+        if let Some(values) = per_frame {
+            let items = values
+                .iter()
+                .map(|value| sequence(0x0020, 0x9113, vec![iop(value)]))
+                .collect();
+            bytes.extend(sequence(0x5200, 0x9230, items));
+        }
+        let pixels = vec![7u8; rows as usize * columns as usize * frames as usize];
+        bytes.extend(element(0x7FE0, 0x0010, *b"OB", &pixels));
+        bytes
+    }
+
+    fn root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "grana-dicom-orientation-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn dicom_orientation_patient_sets_pyramid_axes() {
+        let folder = root("single");
+        let path = folder.join("axial.dcm");
+        std::fs::write(&path, dicom(4, 5, 1, Some("1\\0\\0\\0\\1\\0"), None)).unwrap();
+        let image = Image::open(&path, 0).unwrap();
+        assert_eq!(
+            image.pyramid().orientations(),
+            [
+                Some(Orientation::RightToLeft),
+                Some(Orientation::AnteriorToPosterior),
+                Some(Orientation::InferiorToSuperior),
+            ]
+        );
+        let sagittal = folder.join("sagittal.dcm");
+        std::fs::write(&sagittal, dicom(4, 5, 1, Some("0\\1\\0\\0\\0\\-1"), None)).unwrap();
+        let image = Image::open(&sagittal, 0).unwrap();
+        assert_eq!(
+            image.pyramid().orientations(),
+            [
+                Some(Orientation::AnteriorToPosterior),
+                Some(Orientation::SuperiorToInferior),
+                Some(Orientation::LeftToRight),
+            ]
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn dicom_multiframe_sequence_orientation_is_consistent() {
+        let folder = root("frames");
+        let path = folder.join("stack.dcm");
+        let values = ["1\\0\\0\\0\\1\\0", "1\\0\\0\\0\\1\\0"];
+        std::fs::write(&path, dicom(4, 5, 2, None, Some(&values))).unwrap();
+        let image = Image::open(&path, 0).unwrap();
+        assert_eq!(
+            image.pyramid().orientations(),
+            [
+                Some(Orientation::RightToLeft),
+                Some(Orientation::AnteriorToPosterior),
+                Some(Orientation::InferiorToSuperior),
+            ]
+        );
+        let mixed = folder.join("mixed.dcm");
+        let values = ["1\\0\\0\\0\\1\\0", "0\\1\\0\\0\\0\\-1"];
+        std::fs::write(&mixed, dicom(4, 5, 2, None, Some(&values))).unwrap();
+        assert!(Image::open(&mixed, 0).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn dicom_series_orientation_must_agree() {
+        let folder = root("series");
+        std::fs::write(
+            folder.join("a.dcm"),
+            dicom(4, 5, 1, Some("1\\0\\0\\0\\1\\0"), None),
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("b.dcm"),
+            dicom(4, 5, 1, Some("1\\0\\0\\0\\1\\0"), None),
+        )
+        .unwrap();
+        let image = Image::open(&folder, 0).unwrap();
+        assert_eq!(
+            image.pyramid().orientations(),
+            [
+                Some(Orientation::RightToLeft),
+                Some(Orientation::AnteriorToPosterior),
+                Some(Orientation::InferiorToSuperior),
+            ]
+        );
+        std::fs::write(
+            folder.join("b.dcm"),
+            dicom(4, 5, 1, Some("0\\1\\0\\0\\0\\-1"), None),
+        )
+        .unwrap();
+        assert!(Image::open(&folder, 0).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

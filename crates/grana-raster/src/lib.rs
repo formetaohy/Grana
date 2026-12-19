@@ -8,7 +8,7 @@ mod text;
 
 pub use bitmap::Bitmap;
 pub use codec::{
-    configure_png, encode, encode_with_text, encode16_stream, read, write, write_stream,
+    configure_png, encode, encode_with_text, encode16_stream, read, text, write, write_stream,
     write_with_text, write16_stream,
 };
 pub use error::Error;

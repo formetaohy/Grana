@@ -54,8 +54,9 @@ pub use spatial::{
 };
 pub use spatial_write::{
     CircleRow, LabelFill, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec,
-    SpatialImageSpec, SpatialLabelSpec, SpatialStore, TableColumn, TableSpec,
+    SpatialImageSpec, SpatialLabelSpec, SpatialStore, TableColumn, TableEmbed, TableMatrix,
+    TableSpec, TableUns,
 };
-pub use tables::{Cell, DataFrame, Embed, Matrix, Table, Tables};
+pub use tables::{Cell, DataFrame, Embed, Matrix, Table, Tables, Uns};
 pub use tile::{Decode, drain as drain_decode};
 pub use write::write_image;

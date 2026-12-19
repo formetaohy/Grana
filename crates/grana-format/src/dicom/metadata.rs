@@ -1,4 +1,4 @@
-use grana_volume::{Calibration, Spacing, VoxelFormat, name_of, tint_of};
+use grana_volume::{Calibration, Orientation, Spacing, VoxelFormat, name_of, tint_of};
 
 use crate::dicom::parse::{Element, Fragment, Value, collect, find, float, floats, number, text};
 
@@ -72,6 +72,7 @@ pub(crate) struct Header {
     pub(crate) instance_number: Option<i64>,
     pub(crate) position: Option<[f64; 3]>,
     pub(crate) slice_spacing: Option<f32>,
+    pub(crate) orientations: [Option<Orientation>; 3],
 }
 
 pub(crate) fn parse(
@@ -328,6 +329,7 @@ pub(crate) fn parse(
         .map(floats)
         .unwrap_or_default();
     let position = (position.len() >= 3).then(|| [position[0], position[1], position[2]]);
+    let orientations = orientation_of(source, elements)?;
     Ok(Header {
         rows,
         columns,
@@ -357,6 +359,82 @@ pub(crate) fn parse(
         instance_number,
         position,
         slice_spacing,
+        orientations,
+    })
+}
+
+fn orientation_of(
+    source: &Source,
+    elements: &[Element],
+) -> Result<[Option<Orientation>; 3], Error> {
+    let mut collected = Vec::new();
+    collect(elements, 0x0020, 0x0037, &mut collected);
+    let Some(first) = collected.first() else {
+        return Ok([None; 3]);
+    };
+    let reference = direction_cosines(source, first)?;
+    for element in collected.iter().skip(1) {
+        let held = direction_cosines(source, element)?;
+        if held
+            .iter()
+            .zip(reference)
+            .any(|(left, right)| (left - right).abs() > 1.0e-4)
+        {
+            return Err(source.fault(
+                "the DICOM frames carry different image orientations; split them into separate series",
+            ));
+        }
+    }
+    Ok(orientations_of(reference))
+}
+
+fn direction_cosines(source: &Source, element: &Element) -> Result<[f64; 6], Error> {
+    let values = floats(element);
+    if values.len() < 6 {
+        return Err(source.fault("the DICOM ImageOrientationPatient holds fewer than six values"));
+    }
+    let values: [f64; 6] = [
+        values[0], values[1], values[2], values[3], values[4], values[5],
+    ];
+    let length = |slice: &[f64]| -> f64 {
+        (slice[0] * slice[0] + slice[1] * slice[1] + slice[2] * slice[2]).sqrt()
+    };
+    let row = length(&values[0..3]);
+    let column = length(&values[3..6]);
+    if row < 1.0e-6 || column < 1.0e-6 {
+        return Err(source.fault("the DICOM ImageOrientationPatient names a zero direction"));
+    }
+    Ok(values)
+}
+
+fn orientations_of(values: [f64; 6]) -> [Option<Orientation>; 3] {
+    let row = [-values[0], -values[1], values[2]];
+    let column = [-values[3], -values[4], values[5]];
+    let normal = [
+        row[1] * column[2] - row[2] * column[1],
+        row[2] * column[0] - row[0] * column[2],
+        row[0] * column[1] - row[1] * column[0],
+    ];
+    [row, column, normal].map(axis_orientation)
+}
+
+fn axis_orientation(vector: [f64; 3]) -> Option<Orientation> {
+    let magnitude = vector.map(f64::abs);
+    let axis = (0..3).max_by(|left, right| {
+        magnitude[*left]
+            .partial_cmp(&magnitude[*right])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    if magnitude[axis] < 0.5 {
+        return None;
+    }
+    Some(match (axis, vector[axis] > 0.0) {
+        (0, true) => Orientation::LeftToRight,
+        (0, false) => Orientation::RightToLeft,
+        (1, true) => Orientation::PosteriorToAnterior,
+        (1, false) => Orientation::AnteriorToPosterior,
+        (2, true) => Orientation::InferiorToSuperior,
+        _ => Orientation::SuperiorToInferior,
     })
 }
 

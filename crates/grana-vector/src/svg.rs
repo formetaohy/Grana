@@ -3,17 +3,31 @@ use std::fmt::Write as _;
 use grana_text::{Contour, Curve};
 
 use crate::base64;
-use crate::document::{Cap, Item, Page, Paint, Picture, Rect, Rgba};
+use crate::document::{Cap, Document, Item, Page, Paint, Picture, Rect, Rgba};
 use crate::number::{byte, text};
 
 pub fn write(page: &Page) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{}",
-        write_inline(page, "")
+        write_page(page, "", &[])
+    )
+}
+
+pub fn write_document(document: &Document) -> String {
+    let [page] = document.pages() else {
+        panic!("an SVG document holds exactly one page");
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{}",
+        write_page(page, "", document.metadata())
     )
 }
 
 pub fn write_inline(page: &Page, namespace: &str) -> String {
+    write_page(page, namespace, &[])
+}
+
+fn write_page(page: &Page, namespace: &str, metadata: &[(String, String)]) -> String {
     let width = text(page.width());
     let height = text(page.height());
     let mut svg = String::new();
@@ -21,6 +35,14 @@ pub fn write_inline(page: &Page, namespace: &str) -> String {
         svg,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}pt\" height=\"{height}pt\" viewBox=\"0 0 {width} {height}\">"
     );
+    for (key, value) in metadata {
+        let _ = writeln!(
+            svg,
+            "<metadata id=\"{}\">{}</metadata>",
+            xml(key),
+            xml(value)
+        );
+    }
     let clips = clips(page);
     let gradients = gradients(page);
     if !clips.is_empty() || !gradients.is_empty() {
@@ -201,4 +223,19 @@ fn hex(color: Rgba) -> String {
         byte(color.green),
         byte(color.blue)
     )
+}
+
+fn xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }

@@ -48,13 +48,31 @@ pub fn write(
     format: Format,
     pages: &[grana_vector::Page],
 ) -> Result<PathBuf, grana_i18n::Fault> {
+    write_with_metadata(path, format, pages, &[])
+}
+
+pub fn write_with_metadata(
+    path: &Path,
+    format: Format,
+    pages: &[grana_vector::Page],
+    metadata: &[(String, String)],
+) -> Result<PathBuf, grana_i18n::Fault> {
     assert!(
         !pages.is_empty(),
         "a figure document holds at least one page"
     );
     match format {
         Format::Png => {
-            grana_page::write_raster(path, &pages[0])?;
+            let raster = grana_page::rasterize(&pages[0])?;
+            let text = metadata
+                .first()
+                .map(|(key, value)| (key.as_str(), value.as_str()));
+            grana_raster::write_with_text(path, &raster, text).map_err(|error| {
+                grana_i18n::Fault::Write {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                }
+            })?;
             Ok(path.to_path_buf())
         }
         Format::Svg => {
@@ -64,7 +82,11 @@ pub fn write(
                     pages: pages.len(),
                 });
             }
-            let bytes = grana_vector::write_svg(&pages[0]);
+            let mut document = grana_vector::Document::of(pages[0].clone());
+            for (key, value) in metadata {
+                document.set_metadata(key.clone(), value.clone());
+            }
+            let bytes = grana_vector::write_svg_document(&document);
             grana_file::write(path, bytes.as_bytes()).map_err(|error| {
                 grana_i18n::Fault::Write {
                     path: path.display().to_string(),
@@ -77,6 +99,9 @@ pub fn write(
             let mut document = grana_vector::Document::new();
             for page in pages {
                 document.push(page.clone());
+            }
+            for (key, value) in metadata {
+                document.set_metadata(key.clone(), value.clone());
             }
             grana_page::write_document(path, grana_page::Format::Pdf, &document)
         }
@@ -129,15 +154,34 @@ mod tests {
         let page = page(&figure, &contents, &legends, grana_i18n::Language::English).unwrap();
         let root = std::env::temp_dir().join(format!("grana-board-test-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
+        let metadata = [(
+            grana_volume::ORIENTATION_KEY.to_string(),
+            "convention=neurological; view=slice; axes=0:R/L,1:A/P,2:I/S; left=R; right=L; up=S; down=I"
+                .to_string(),
+        )];
         for format in Format::ALL {
             let path = root.join(format!("plate.{}", format.extension()));
-            write(&path, format, std::slice::from_ref(&page)).unwrap();
+            write_with_metadata(&path, format, std::slice::from_ref(&page), &metadata).unwrap();
             let bytes = std::fs::read(&path).unwrap();
             assert!(bytes.len() > 32);
             match format {
-                Format::Png => assert_eq!(&bytes[..4], &[0x89, b'P', b'N', b'G']),
-                Format::Svg => assert!(bytes.starts_with(b"<?xml")),
-                Format::Pdf => assert!(bytes.starts_with(b"%PDF")),
+                Format::Png => {
+                    assert_eq!(&bytes[..4], &[0x89, b'P', b'N', b'G']);
+                    assert_eq!(
+                        grana_raster::text(&path, grana_volume::ORIENTATION_KEY)
+                            .unwrap()
+                            .as_deref(),
+                        Some(metadata[0].1.as_str())
+                    );
+                }
+                Format::Svg => {
+                    assert!(bytes.starts_with(b"<?xml"));
+                    assert!(String::from_utf8_lossy(&bytes).contains(&metadata[0].1));
+                }
+                Format::Pdf => {
+                    assert!(bytes.starts_with(b"%PDF"));
+                    assert!(String::from_utf8_lossy(&bytes).contains(&metadata[0].1));
+                }
             }
         }
         std::fs::remove_dir_all(&root).unwrap();

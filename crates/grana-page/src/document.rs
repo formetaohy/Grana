@@ -25,7 +25,7 @@ pub fn write_document(path: &Path, format: Format, document: &Document) -> Resul
     );
     let bytes = match format {
         Format::Svg => match document.pages() {
-            [page] => grana_vector::write_svg(page).into_bytes(),
+            [_] => grana_vector::write_svg_document(document).into_bytes(),
             pages => {
                 return Err(Fault::SvgPages {
                     path: path.display().to_string(),

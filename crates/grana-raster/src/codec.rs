@@ -8,6 +8,30 @@ pub fn configure_png<W: Write>(encoder: &mut png::Encoder<'_, W>) {
     encoder.set_filter(png::Filter::Adaptive);
 }
 
+pub fn text(path: &Path, key: &str) -> Result<Option<String>, Error> {
+    let file = std::fs::File::open(path).map_err(|error| Error::Read {
+        path: path.to_path_buf(),
+        detail: error.to_string(),
+    })?;
+    let decoder = png::Decoder::new(BufReader::new(file));
+    let reader = decoder.read_info().map_err(|error| Error::Read {
+        path: path.to_path_buf(),
+        detail: error.to_string(),
+    })?;
+    let info = reader.info();
+    if let Some(chunk) = info.utf8_text.iter().find(|chunk| chunk.keyword == key) {
+        return chunk.get_text().map(Some).map_err(|error| Error::Read {
+            path: path.to_path_buf(),
+            detail: error.to_string(),
+        });
+    }
+    Ok(info
+        .uncompressed_latin1_text
+        .iter()
+        .find(|chunk| chunk.keyword == key)
+        .map(|chunk| chunk.text.clone()))
+}
+
 pub fn read(path: &Path) -> Result<Raster, Error> {
     let file = std::fs::File::open(path).map_err(|error| Error::Read {
         path: path.to_path_buf(),

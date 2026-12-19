@@ -74,6 +74,7 @@ pub struct Image {
     series: Vec<Series>,
     files: Fileset,
     stamp: u64,
+    annotations: Vec<(String, String)>,
 }
 
 struct LevelPages {
@@ -460,11 +461,19 @@ impl Image {
             series: declared,
             files,
             stamp,
+            annotations: ome.map(|ome| ome.annotations.clone()).unwrap_or_default(),
         })
     }
 
     pub fn stamp(&self) -> u64 {
         self.stamp
+    }
+
+    pub fn annotation(&self, key: &str) -> Option<&str> {
+        self.annotations
+            .iter()
+            .find(|(held, _)| held == key)
+            .map(|(_, value)| value.as_str())
     }
 
     pub fn name(&self) -> &str {

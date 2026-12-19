@@ -654,11 +654,15 @@ fn table_spec(layer: &TableLayer) -> Result<TableSpec, Fault> {
     }
     Ok(TableSpec {
         name: layer.name.clone(),
-        region: layer.region.clone(),
+        regions: vec![layer.region.clone()],
         region_key: "region".to_string(),
         instance_key: "object".to_string(),
         rows,
         columns: specs,
+        variables: Vec::new(),
+        layers: Vec::new(),
+        obsm: Vec::new(),
+        uns: Vec::new(),
     })
 }
 

@@ -77,9 +77,24 @@ pub fn write(document: &Document) -> Vec<u8> {
             shadings,
         });
     }
+    let metadata = if document.metadata().is_empty() {
+        None
+    } else {
+        let object = next;
+        next += 1;
+        Some(object)
+    };
     let count = next;
     let mut bodies: Vec<Vec<u8>> = vec![Vec::new(); count as usize];
-    bodies[1] = b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
+    bodies[1] = match metadata {
+        Some(object) => {
+            format!("<< /Type /Catalog /Pages 2 0 R /Metadata {object} 0 R >>").into_bytes()
+        }
+        None => b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+    };
+    if let Some(object) = metadata {
+        bodies[object as usize] = metadata_stream(document.metadata());
+    }
     let kids = layouts
         .iter()
         .map(|layout| format!("{} 0 R", layout.page))
@@ -496,4 +511,45 @@ fn flate(bytes: &[u8]) -> Vec<u8> {
         .write_all(bytes)
         .expect("the flate stream accepts its bytes");
     encoder.finish().expect("the flate stream finishes")
+}
+
+fn metadata_stream(metadata: &[(String, String)]) -> Vec<u8> {
+    let mut packet = String::from(
+        "<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  <rdf:Description rdf:about=\"\" xmlns:grana=\"https://grana.dev/ns/1.0/\">\n   <grana:metadata>\n    <rdf:Bag>\n",
+    );
+    for (key, value) in metadata {
+        let _ = writeln!(
+            packet,
+            "     <rdf:li grana:key=\"{}\">{}</rdf:li>",
+            xml(key),
+            xml(value)
+        );
+    }
+    packet.push_str(
+        "    </rdf:Bag>\n   </grana:metadata>\n  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>",
+    );
+    let bytes = packet.as_bytes();
+    let mut body = format!(
+        "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n",
+        bytes.len()
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(b"\nendstream");
+    body
+}
+
+fn xml(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
