@@ -56,6 +56,7 @@ pub(super) fn write(
             frames,
             interval: scene.dataset.frame_interval(),
             calibration: scene.dataset.pyramid().calibration(),
+            orientations: scene.dataset.pyramid().orientations(),
             drift,
             labels,
         },

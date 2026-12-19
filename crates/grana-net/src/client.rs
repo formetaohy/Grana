@@ -20,6 +20,10 @@ const CACHE_FILE: &str = "http-cache.toml";
 const BODY_DIR: &str = "http-bodies";
 const BODY_CACHE_LIMIT: u64 = 512 << 20;
 const BODY_ENTRY_LIMIT: u64 = 64 << 20;
+const RANGE_DIR: &str = "http-ranges";
+const RANGE_CACHE_LIMIT: u64 = 512 << 20;
+const RANGE_ENTRY_LIMIT: u64 = 64 << 20;
+const RANGE_CACHE_COUNT: usize = 65_536;
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -148,6 +152,22 @@ struct CacheEntry {
     body_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     body_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ranges: Vec<RangeEntry>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    accessed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct RangeEntry {
+    range: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_modified: Option<String>,
+    body: String,
+    bytes: u64,
+    sha256: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     accessed: u64,
 }
@@ -184,8 +204,19 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+#[cfg(test)]
+static TEST_CACHE: OnceLock<PathBuf> = OnceLock::new();
+
+fn cache_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = TEST_CACHE.get() {
+        return Some(root.clone());
+    }
+    grana_dir::cache()
+}
+
 fn cache_path() -> Option<PathBuf> {
-    grana_dir::cache().map(|root| root.join(CACHE_FILE))
+    cache_root().map(|root| root.join(CACHE_FILE))
 }
 
 fn body_directory() -> Option<PathBuf> {
@@ -194,6 +225,14 @@ fn body_directory() -> Option<PathBuf> {
 
 fn body_location(name: &str) -> Option<PathBuf> {
     body_directory().map(|directory| directory.join(name))
+}
+
+fn range_directory() -> Option<PathBuf> {
+    cache_path().map(|path| path.with_file_name(RANGE_DIR))
+}
+
+fn range_location(name: &str) -> Option<PathBuf> {
+    range_directory().map(|directory| directory.join(name))
 }
 
 impl CacheEntry {
@@ -219,6 +258,22 @@ impl CacheEntry {
             etag: self.etag.clone(),
             last_modified: self.last_modified.clone(),
         }
+    }
+}
+
+impl RangeEntry {
+    fn validators(&self) -> Validators {
+        Validators {
+            etag: self.etag.clone(),
+            last_modified: self.last_modified.clone(),
+        }
+    }
+
+    fn body_present(&self) -> bool {
+        range_location(&self.body).is_some_and(|path| {
+            std::fs::metadata(&path)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == self.bytes)
+        })
     }
 }
 
@@ -329,6 +384,7 @@ impl HttpCache {
                 body: None,
                 body_bytes: None,
                 body_sha256: None,
+                ranges: Vec::new(),
                 accessed: 0,
             });
         entry.etag = validators.etag.clone();
@@ -344,7 +400,8 @@ impl HttpCache {
     fn remember(&mut self, url: &str, presence: &Presence) {
         match presence {
             Presence::Missing => {
-                if self.entries.remove(url).is_some() {
+                if let Some(entry) = self.entries.remove(url) {
+                    remove_range_files(&entry.ranges);
                     self.dirty = true;
                 }
             }
@@ -355,16 +412,19 @@ impl HttpCache {
             } if etag.is_some() || last_modified.is_some() => {
                 let stamp = now();
                 let existing = self.entries.get_mut(url);
-                if let Some(existing) = existing
-                    && existing.size == *size
-                    && existing.etag == *etag
-                    && existing.last_modified == *last_modified
-                {
-                    if existing.accessed != stamp {
-                        existing.accessed = stamp;
-                        self.dirty = true;
+                if let Some(existing) = existing {
+                    if existing.size == *size
+                        && existing.etag == *etag
+                        && existing.last_modified == *last_modified
+                    {
+                        if existing.accessed != stamp {
+                            existing.accessed = stamp;
+                            self.dirty = true;
+                        }
+                        return;
                     }
-                    return;
+                    remove_range_files(&existing.ranges);
+                    existing.ranges.clear();
                 }
                 let entry = CacheEntry {
                     url: url.to_string(),
@@ -374,12 +434,151 @@ impl HttpCache {
                     body: None,
                     body_bytes: None,
                     body_sha256: None,
+                    ranges: Vec::new(),
                     accessed: stamp,
                 };
                 self.entries.insert(url.to_string(), entry);
                 self.dirty = true;
             }
             Presence::Object { .. } => {}
+        }
+    }
+
+    fn cached_range(&mut self, url: &str, range: &str) -> Option<Validators> {
+        let held = {
+            let entry = self.entries.get(url)?;
+            entry
+                .ranges
+                .iter()
+                .find(|held| held.range == range)
+                .cloned()?
+        };
+        if held.etag.is_none() && held.last_modified.is_none() {
+            return None;
+        }
+        if !held.body_present() {
+            self.remove_range(url, range);
+            return None;
+        }
+        Some(held.validators())
+    }
+
+    fn load_range(&mut self, url: &str, range: &str) -> Option<Vec<u8>> {
+        let held = self
+            .entries
+            .get(url)?
+            .ranges
+            .iter()
+            .find(|held| held.range == range)?
+            .clone();
+        let Some(path) = range_location(&held.body) else {
+            self.remove_range(url, range);
+            return None;
+        };
+        let bytes = std::fs::read(&path).ok();
+        let valid = bytes.as_ref().is_some_and(|bytes| {
+            bytes.len() as u64 == held.bytes && hex(&grana_file::sha256_bytes(bytes)) == held.sha256
+        });
+        if !valid {
+            let _ = std::fs::remove_file(path);
+            self.remove_range(url, range);
+            return None;
+        }
+        let stamp = now();
+        if let Some(entry) = self.entries.get_mut(url)
+            && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
+        {
+            found.accessed = stamp;
+        }
+        bytes
+    }
+
+    fn store_range(
+        &mut self,
+        url: &str,
+        range: &str,
+        bytes: &[u8],
+        validators: &Validators,
+    ) -> bool {
+        if bytes.len() as u64 > RANGE_ENTRY_LIMIT {
+            return false;
+        }
+        let Some(validator) = validators.header() else {
+            return false;
+        };
+        let Some(directory) = range_directory() else {
+            return false;
+        };
+        if std::fs::create_dir_all(&directory).is_err() {
+            return false;
+        }
+        let mut key = Vec::new();
+        key.extend_from_slice(url.as_bytes());
+        key.push(0);
+        key.extend_from_slice(range.as_bytes());
+        key.push(0);
+        key.extend_from_slice(validator.as_bytes());
+        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
+        let Some(path) = range_location(&name) else {
+            return false;
+        };
+        if grana_file::write(&path, bytes).is_err() {
+            return false;
+        }
+        let digest = hex(&grana_file::sha256_bytes(bytes));
+        let entry = self
+            .entries
+            .entry(url.to_string())
+            .or_insert_with(|| CacheEntry {
+                url: url.to_string(),
+                size: None,
+                etag: None,
+                last_modified: None,
+                body: None,
+                body_bytes: None,
+                body_sha256: None,
+                ranges: Vec::new(),
+                accessed: 0,
+            });
+        if let Some(position) = entry.ranges.iter().position(|held| held.range == range) {
+            let previous = entry.ranges.remove(position);
+            if previous.body != name
+                && let Some(old) = range_location(&previous.body)
+            {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+        entry.ranges.push(RangeEntry {
+            range: range.to_string(),
+            etag: validators.etag.clone(),
+            last_modified: validators.last_modified.clone(),
+            body: name,
+            bytes: bytes.len() as u64,
+            sha256: digest,
+            accessed: now(),
+        });
+        self.dirty = true;
+        true
+    }
+
+    fn remove_range(&mut self, url: &str, range: &str) {
+        let removed = self.entries.get_mut(url).and_then(|entry| {
+            let position = entry.ranges.iter().position(|held| held.range == range)?;
+            Some(entry.ranges.remove(position))
+        });
+        if let Some(removed) = removed {
+            if let Some(path) = range_location(&removed.body) {
+                let _ = std::fs::remove_file(path);
+            }
+            self.dirty = true;
+        }
+    }
+}
+
+fn remove_range_files(ranges: &[RangeEntry]) {
+    for range in ranges {
+        if let Some(path) = range_location(&range.body) {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -549,6 +748,41 @@ impl Client {
             .iter()
             .filter_map(|entry| entry.body.clone())
             .collect::<std::collections::HashSet<_>>();
+        let mut order = Vec::new();
+        for (entry_index, entry) in entries.iter().enumerate() {
+            for (range_index, range) in entry.ranges.iter().enumerate() {
+                order.push((range.accessed, entry_index, range_index));
+            }
+        }
+        order.sort_by_key(|left| std::cmp::Reverse(left.0));
+        let mut kept_ranges = std::collections::HashSet::new();
+        let mut range_total = 0u64;
+        let mut range_count = 0usize;
+        for (_, entry_index, range_index) in order {
+            let range = &entries[entry_index].ranges[range_index];
+            if range_count >= RANGE_CACHE_COUNT
+                || range_total.saturating_add(range.bytes) > RANGE_CACHE_LIMIT
+            {
+                continue;
+            }
+            range_total += range.bytes;
+            range_count += 1;
+            kept_ranges.insert((
+                entries[entry_index].url.clone(),
+                range.range.clone(),
+                range.body.clone(),
+            ));
+        }
+        for entry in &mut entries {
+            let url = entry.url.clone();
+            entry.ranges.retain(|range| {
+                kept_ranges.contains(&(url.clone(), range.range.clone(), range.body.clone()))
+            });
+        }
+        let kept_range_files = entries
+            .iter()
+            .flat_map(|entry| entry.ranges.iter().map(|range| range.body.clone()))
+            .collect::<std::collections::HashSet<_>>();
         let file = CacheFile { entries };
         let Ok(text) = toml::to_string_pretty(&file) else {
             return;
@@ -561,13 +795,18 @@ impl Client {
                 .cache
                 .lock_or_reset(|held| *held = HttpCache::default());
             cache.dirty = false;
-            if let Some(directory) = body_directory()
-                && let Ok(files) = std::fs::read_dir(&directory)
-            {
-                for file in files.flatten() {
-                    let name = file.file_name().to_string_lossy().into_owned();
-                    if !kept.contains(&name) {
-                        let _ = std::fs::remove_file(file.path());
+            for (directory, kept) in [
+                (body_directory(), &kept),
+                (range_directory(), &kept_range_files),
+            ] {
+                if let Some(directory) = directory
+                    && let Ok(files) = std::fs::read_dir(&directory)
+                {
+                    for file in files.flatten() {
+                        let name = file.file_name().to_string_lossy().into_owned();
+                        if !kept.contains(&name) {
+                            let _ = std::fs::remove_file(file.path());
+                        }
                     }
                 }
             }
@@ -593,6 +832,34 @@ impl Client {
             .cache
             .lock_or_reset(|held| *held = HttpCache::default());
         cache.load_body(url)
+    }
+
+    fn cached_range(&self, url: &str, range: &str) -> Option<Validators> {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.cached_range(url, range)
+    }
+
+    fn load_range(&self, url: &str, range: &str) -> Option<Vec<u8>> {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.load_range(url, range)
+    }
+
+    fn store_range(&self, url: &str, range: &str, bytes: &[u8], validators: &Validators) {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.store_range(url, range, bytes, validators);
+    }
+
+    fn forget_range(&self, url: &str, range: &str) {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.remove_range(url, range);
     }
 
     fn store_body(&self, url: &str, bytes: &[u8], validators: &Validators) {
@@ -622,9 +889,20 @@ impl Client {
     }
 
     pub fn get(&self, url: &str, span: Option<Span>) -> Result<Option<Fetch>, Error> {
-        let cached = match span {
-            None => self.cached_body(url),
-            Some(_) => None,
+        let range_key = span.map(Span::header);
+        let cached = match (span, &range_key) {
+            (None, _) => self.cached_body(url),
+            (Some(_), Some(range)) => self.cached_range(url, range).map(|validators| {
+                (
+                    Presence::Object {
+                        size: None,
+                        etag: validators.etag.clone(),
+                        last_modified: validators.last_modified.clone(),
+                    },
+                    validators,
+                )
+            }),
+            (Some(_), None) => None,
         };
         let mut revalidated = false;
         let mut validators = cached
@@ -645,7 +923,11 @@ impl Client {
             )
         })?;
         if revalidated {
-            if let Some(bytes) = self.load_body(url) {
+            let body = match &range_key {
+                Some(range) => self.load_range(url, range),
+                None => self.load_body(url),
+            };
+            if let Some(bytes) = body {
                 return Ok(Some(Fetch {
                     resumed: bytes.len() as u64,
                     bytes,
@@ -653,7 +935,10 @@ impl Client {
                     last_modified: validators.last_modified,
                 }));
             }
-            self.forget_body(url);
+            match &range_key {
+                Some(range) => self.forget_range(url, range),
+                None => self.forget_body(url),
+            }
             let mut validators = Validators::default();
             let mut revalidated = false;
             let fetched = attempt(Vec::new(), |held| {
@@ -670,9 +955,7 @@ impl Client {
                 )
             })?;
             return Ok(fetched.map(|(bytes, resumed)| {
-                if span.is_none() {
-                    self.store_body(url, &bytes, &validators);
-                }
+                self.store(url, &range_key, &bytes, &validators);
                 Fetch {
                     bytes,
                     resumed,
@@ -682,9 +965,7 @@ impl Client {
             }));
         }
         Ok(fetched.map(|(bytes, resumed)| {
-            if span.is_none() {
-                self.store_body(url, &bytes, &validators);
-            }
+            self.store(url, &range_key, &bytes, &validators);
             Fetch {
                 bytes,
                 resumed,
@@ -692,6 +973,15 @@ impl Client {
                 last_modified: validators.last_modified,
             }
         }))
+    }
+
+    fn store(&self, url: &str, range: &Option<String>, bytes: &[u8], validators: &Validators) {
+        match range {
+            Some(range) => {
+                self.store_range(url, range, bytes, validators);
+            }
+            None => self.store_body(url, bytes, validators),
+        }
     }
 
     pub fn probe(&self, url: &str) -> Result<Presence, Error> {
@@ -1500,4 +1790,123 @@ fn xml_text(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn parse_range(range: Option<&str>) -> Option<(usize, usize)> {
+        let rest = range?.strip_prefix("bytes=")?;
+        let (start, end) = rest.split_once('-')?;
+        Some((start.parse().ok()?, end.parse().ok()?))
+    }
+
+    fn serve_object() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let body = (0..2048u32)
+                .map(|value| (value % 251) as u8)
+                .collect::<Vec<_>>();
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while let Ok(read) = stream.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request);
+                let mut lines = text.lines();
+                let first = lines.next().unwrap_or("");
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+                let mut range = None;
+                let mut conditional = false;
+                for line in lines {
+                    let Some((name, value)) = line.split_once(':') else {
+                        continue;
+                    };
+                    let name = name.trim().to_ascii_lowercase();
+                    let value = value.trim();
+                    if name == "range" {
+                        range = Some(value.to_string());
+                    }
+                    if name == "if-none-match" && value == "\"v1\"" {
+                        conditional = true;
+                    }
+                }
+                let response = if path != "/object" {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                } else if conditional && range.is_some() {
+                    b"HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                } else if let Some((start, end)) = parse_range(range.as_deref()) {
+                    if end >= body.len() || start > end {
+                        b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    } else {
+                        let slice = &body[start..=end];
+                        let head = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                            slice.len(),
+                            body.len()
+                        );
+                        let mut out = head.into_bytes();
+                        if method != "HEAD" {
+                            out.extend_from_slice(slice);
+                        }
+                        out
+                    }
+                } else {
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let mut out = head.into_bytes();
+                    if method != "HEAD" {
+                        out.extend_from_slice(&body);
+                    }
+                    out
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        format!("http://{address}/object")
+    }
+
+    #[test]
+    fn range_body_cache_reuses_on_304_across_clients() {
+        let root =
+            std::env::temp_dir().join(format!("grana-net-range-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        TEST_CACHE.set(root.clone()).unwrap();
+        let url = serve_object();
+        let first = Client::new();
+        let fetched = first
+            .get(&url, Some(Span::Between(0, 1023)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched.bytes.len(), 1024);
+        assert_eq!(fetched.resumed, 0);
+        first.save_cache();
+        assert!(root.join(CACHE_FILE).is_file());
+        let second = Client::new();
+        let resumed = second
+            .get(&url, Some(Span::Between(0, 1023)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(resumed.bytes, fetched.bytes);
+        assert_eq!(resumed.resumed, 1024);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

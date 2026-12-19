@@ -87,6 +87,12 @@ impl Axis {
         self.unit
     }
 
+    pub(crate) fn orientation(&self) -> Option<grana_volume::Orientation> {
+        self.orientation
+            .as_deref()
+            .and_then(grana_volume::Orientation::from_name)
+    }
+
     pub(crate) fn json(&self) -> Value {
         let kind = match self.kind {
             AxisKind::Space => "space",
@@ -401,21 +407,33 @@ fn spatial_draft_layout(
         }
     }
     let specs = crate::zarr::draft::element_axes(path, multiscale.get("axes"), label_image)?;
+    let raw_axes = multiscale
+        .get("axes")
+        .and_then(Value::as_array)
+        .expect("the element axes were validated");
     let axes = specs
         .iter()
-        .map(|spec| Axis {
-            name: spec.name.clone(),
-            kind: if spec.channel {
-                AxisKind::Channel
-            } else {
-                AxisKind::Space
-            },
-            unit: None,
-            declared: Some(if spec.channel { "channel" } else { "space" }.to_string()),
-            discrete: None,
-            orientation: None,
+        .zip(raw_axes)
+        .map(|(spec, raw)| {
+            let orientation = axis_orientation(path, raw)?;
+            Ok(Axis {
+                name: spec.name.clone(),
+                kind: if spec.channel {
+                    AxisKind::Channel
+                } else {
+                    AxisKind::Space
+                },
+                unit: None,
+                declared: Some(if spec.channel { "channel" } else { "space" }.to_string()),
+                discrete: None,
+                orientation: if spec.channel {
+                    None
+                } else {
+                    orientation.map(|value| value.name().to_string())
+                },
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, Error>>()?;
     let transforms =
         crate::zarr::draft::transforms(path, multiscale.get("coordinateTransformations"), &specs)?;
     let source_spatial = specs
@@ -1169,7 +1187,9 @@ fn length(vector: &[f64; 3]) -> f64 {
 pub(crate) fn standard_axes(measured: bool) -> Result<Vec<Axis>, String> {
     axes_of(
         "the label archive",
-        Some(&Value::Array(crate::zarr::schema::axes(measured))),
+        Some(&Value::Array(crate::zarr::schema::axes(
+            measured, [None; 3],
+        ))),
     )
     .map_err(|error| error.to_string())
 }
@@ -1674,10 +1694,47 @@ fn axis_of(path: &str, value: &Value) -> Result<Axis, Error> {
             ));
         }
     };
-    let orientation = match value.get("orientation") {
-        None | Some(Value::Null) => None,
+    let orientation = orientation_of(
+        path,
+        name,
+        kind == AxisKind::Space,
+        value.get("orientation"),
+    )?;
+    Ok(Axis {
+        name: name.to_string(),
+        kind,
+        unit,
+        declared,
+        discrete,
+        orientation,
+    })
+}
+
+pub(crate) fn axis_orientation(
+    path: &str,
+    axis: &Value,
+) -> Result<Option<grana_volume::Orientation>, Error> {
+    let name = axis.get("name").and_then(Value::as_str).unwrap_or("?");
+    let declared = axis.get("type").and_then(Value::as_str);
+    let spatial = match declared {
+        Some("space") => true,
+        Some(_) => false,
+        None => matches!(name, "x" | "y" | "z"),
+    };
+    let orientation = orientation_of(path, name, spatial, axis.get("orientation"))?;
+    Ok(orientation.and_then(|name| grana_volume::Orientation::from_name(&name)))
+}
+
+fn orientation_of(
+    path: &str,
+    name: &str,
+    spatial: bool,
+    value: Option<&Value>,
+) -> Result<Option<String>, Error> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
         Some(Value::Object(entry)) => {
-            if kind != AxisKind::Space {
+            if !spatial {
                 return Err(metadata_error(
                     path,
                     format!("the non-spatial axis `{name}` carries an orientation"),
@@ -1699,23 +1756,13 @@ fn axis_of(path: &str, value: &Value) -> Result<Axis, Error> {
                     format!("the orientation of axis `{name}` is not a known direction"),
                 ));
             };
-            Some(direction.to_string())
+            Ok(Some(direction.to_string()))
         }
-        Some(_) => {
-            return Err(metadata_error(
-                path,
-                format!("the axis `{name}` orientation is not a json object"),
-            ));
-        }
-    };
-    Ok(Axis {
-        name: name.to_string(),
-        kind,
-        unit,
-        declared,
-        discrete,
-        orientation,
-    })
+        Some(_) => Err(metadata_error(
+            path,
+            format!("the axis `{name}` orientation is not a json object"),
+        )),
+    }
 }
 
 fn unit_of(path: &str, kind: AxisKind, unit: &str) -> Result<AxisUnit, Error> {

@@ -1,6 +1,6 @@
 use glam::Vec2;
 use grana_canvas::{Canvas, Instance, Mark, Rect};
-use grana_volume::Space;
+use grana_volume::{Directions, Space};
 
 use crate::annotation::{self, Placed as PlacedAnnotation};
 use crate::labels::{self, Placed as PlacedLabel};
@@ -13,6 +13,7 @@ pub struct Contents<'a> {
     pub labels: &'a [PlacedLabel],
     pub annotations: &'a [PlacedAnnotation],
     pub scale_bar: bool,
+    pub directions: Option<Directions>,
 }
 
 pub fn instances(
@@ -42,6 +43,7 @@ pub fn instances(
             overlay::Frame {
                 backdrop,
                 scale: contents.scale_bar,
+                directions: contents.directions,
             },
         );
         labels::paint(painter, rect, contents.labels);
@@ -76,6 +78,7 @@ pub fn marks(
             overlay::Frame {
                 backdrop,
                 scale: contents.scale_bar,
+                directions: contents.directions,
             },
         );
         labels::paint(painter, rect, contents.labels);

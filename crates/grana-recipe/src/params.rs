@@ -305,8 +305,9 @@ impl RenderParams {
                 let scene = session
                     .scene()
                     .ok_or_else(|| Error::detail("the session holds no scene".to_string()))?;
-                let level = scene.dataset.pyramid().level(0);
-                let frame = level.slice_frame(axis);
+                let pyramid = scene.dataset.pyramid();
+                let level = pyramid.level(0);
+                let frame = pyramid.slice_frame(axis);
                 let last = frame.count().saturating_sub(1);
                 let index = if last == 0 {
                     0
@@ -380,9 +381,10 @@ impl RenderParams {
             .expect("capturing render parameters reads an open scene");
         let state = camera.state();
         let slice = state.slice.map(|slice| {
-            let level = scene.dataset.pyramid().level(0);
+            let pyramid = scene.dataset.pyramid();
+            let level = pyramid.level(0);
             let index = level.slice_index(slice.axis(), state.pivot);
-            let last = level.slice_frame(slice.axis()).count().saturating_sub(1);
+            let last = pyramid.slice_frame(slice.axis()).count().saturating_sub(1);
             SliceParams {
                 axis: Some(slice.axis()),
                 depth: Some(if last == 0 {

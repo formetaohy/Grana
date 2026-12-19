@@ -11,7 +11,7 @@ use grana_i18n::Fault;
 use grana_measure::{Aggregate, Column, Group, Table};
 use grana_scene::{ObjectSetId, ObjectSource, Scene, slug};
 use grana_sync::Cancel;
-use grana_volume::{Calibration, Level, NoData, VoxelData, VoxelFormat};
+use grana_volume::{Calibration, Level, NoData, Orientation, VoxelData, VoxelFormat};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
@@ -88,6 +88,7 @@ pub struct SpatialExport {
     placement: [f32; 3],
     frames: u32,
     calibration: Calibration,
+    orientations: [Option<Orientation>; 3],
     drift: Vec<Warps>,
     labels: Vec<SpatialLabel>,
     geometries: Vec<GeometryLayer>,
@@ -165,6 +166,7 @@ impl SpatialExport {
         let frames = scene.frame_count();
         let placement = scene.dataset.pyramid().placement();
         let calibration = scene.dataset.pyramid().calibration();
+        let orientations = scene.dataset.pyramid().orientations();
         let drift = (0..frames).map(|time| scene.drift_warps(time)).collect();
         let name = scene.dataset.name().to_string();
         let mut registry = Registry::new();
@@ -233,6 +235,7 @@ impl SpatialExport {
             placement,
             frames,
             calibration,
+            orientations,
             drift,
             labels,
             geometries,
@@ -255,6 +258,7 @@ impl SpatialExport {
             placement,
             frames,
             calibration,
+            orientations,
             drift,
             labels,
             geometries,
@@ -331,6 +335,7 @@ impl SpatialExport {
                 placement,
                 sample,
                 calibration,
+                orientations,
                 fill: &filler,
                 cancel,
                 progress: &mut report,
@@ -369,6 +374,7 @@ impl SpatialExport {
                     properties: &properties,
                     levels: &levels,
                     placement,
+                    orientations,
                     fill: &fill,
                     cancel,
                     progress: &mut report,

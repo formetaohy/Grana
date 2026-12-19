@@ -214,6 +214,19 @@ impl Root {
         Ok(found.into_iter().collect())
     }
 
+    pub(crate) fn children_optional(&self, group: &str) -> Result<Option<Vec<String>>, Error> {
+        if let Store::Remote(store) = &self.store {
+            let trimmed = group.trim_matches('/');
+            return store
+                .children_optional(trimmed)
+                .map_err(|detail| Error::Open {
+                    path: self.tag(group),
+                    detail,
+                });
+        }
+        self.children(group).map(Some)
+    }
+
     pub fn keys(&self) -> Result<Vec<String>, Error> {
         let mut keys = BTreeSet::new();
         let readable = self.readable();
@@ -567,6 +580,15 @@ fn fingerprint(presence: &Presence) -> String {
 impl RemoteStore {
     fn children(&self, group: &str) -> Result<Vec<String>, String> {
         let trimmed = group.trim_matches('/');
+        self.children_optional(trimmed)?.ok_or_else(|| {
+            format!(
+                "the remote group `{trimmed}` cannot be enumerated without consolidated metadata, element metadata or a grana manifest"
+            )
+        })
+    }
+
+    fn children_optional(&self, group: &str) -> Result<Option<Vec<String>>, String> {
+        let trimmed = group.trim_matches('/');
         let consolidated = {
             let mut held = self
                 .hierarchy
@@ -579,10 +601,12 @@ impl RemoteStore {
             }
             match &*held {
                 Hierarchy::Loaded(hierarchy) => {
-                    return Ok(hierarchy
-                        .get(trimmed)
-                        .map(|names| names.iter().cloned().collect())
-                        .unwrap_or_default());
+                    return Ok(Some(
+                        hierarchy
+                            .get(trimmed)
+                            .map(|names| names.iter().cloned().collect())
+                            .unwrap_or_default(),
+                    ));
                 }
                 Hierarchy::Absent => false,
                 Hierarchy::Unloaded => unreachable!("the hierarchy loaded"),
@@ -593,12 +617,38 @@ impl RemoteStore {
             let held = self
                 .derived
                 .lock_or_reset(|held| *held = Derived::default());
-            if held.attempted.contains(trimmed) {
-                return Ok(held
-                    .entries
-                    .get(trimmed)
-                    .map(|names| names.iter().cloned().collect())
-                    .unwrap_or_default());
+            if held.attempted.contains(trimmed) || held.entries.contains_key(trimmed) {
+                return Ok(Some(
+                    held.entries
+                        .get(trimmed)
+                        .map(|names| names.iter().cloned().collect())
+                        .unwrap_or_default(),
+                ));
+            }
+        }
+        if !trimmed.is_empty() {
+            let root_pending = {
+                let held = self
+                    .derived
+                    .lock_or_reset(|held| *held = Derived::default());
+                !held.attempted.contains("")
+            };
+            if root_pending && let Some(derived) = self.derive_group("")? {
+                let mut held = self
+                    .derived
+                    .lock_or_reset(|held| *held = Derived::default());
+                held.attempted.insert(String::new());
+                for (parent, names) in derived {
+                    held.entries.entry(parent).or_default().extend(names);
+                }
+                if held.entries.contains_key(trimmed) {
+                    return Ok(Some(
+                        held.entries
+                            .get(trimmed)
+                            .map(|names| names.iter().cloned().collect())
+                            .unwrap_or_default(),
+                    ));
+                }
             }
         }
         let derived = self.derive_group(trimmed)?;
@@ -610,11 +660,12 @@ impl RemoteStore {
             for (parent, names) in derived {
                 held.entries.entry(parent).or_default().extend(names);
             }
-            return Ok(held
-                .entries
-                .get(trimmed)
-                .map(|names| names.iter().cloned().collect())
-                .unwrap_or_default());
+            return Ok(Some(
+                held.entries
+                    .get(trimmed)
+                    .map(|names| names.iter().cloned().collect())
+                    .unwrap_or_default(),
+            ));
         }
         if self.target.s3_parts().is_some() {
             const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"];
@@ -627,14 +678,14 @@ impl RemoteStore {
                 .client
                 .list_children(&location)
                 .map_err(|error| error.to_string())?;
-            return Ok(listed
-                .into_iter()
-                .filter(|name| !MARKERS.contains(&name.as_str()))
-                .collect());
+            return Ok(Some(
+                listed
+                    .into_iter()
+                    .filter(|name| !MARKERS.contains(&name.as_str()))
+                    .collect(),
+            ));
         }
-        Err(format!(
-            "the remote group `{trimmed}` cannot be enumerated without consolidated metadata or OME metadata"
-        ))
+        Ok(None)
     }
 
     fn metadata_attributes(
@@ -678,7 +729,7 @@ impl RemoteStore {
     ) -> Result<Option<BTreeMap<String, BTreeSet<String>>>, String> {
         let mut derived = BTreeMap::<String, BTreeSet<String>>::new();
         let Some(attributes) = self.metadata_attributes(group)? else {
-            return Ok(None);
+            return self.derive_parts(group);
         };
         let fields = attributes
             .get("ome")
@@ -722,11 +773,7 @@ impl RemoteStore {
             }
         }
         if group.is_empty() && attributes.contains_key("spatialdata_attrs") {
-            for kind in ["images", "labels", "shapes", "points", "tables"] {
-                if self.metadata_attributes(kind)?.is_some() {
-                    names.insert(kind.to_string());
-                }
-            }
+            self.derive_spatialdata(&attributes, &mut derived, &mut names)?;
         }
         if names.is_empty() {
             let leaf = [
@@ -740,6 +787,198 @@ impl RemoteStore {
             return Ok(leaf.then_some(derived));
         }
         derived.entry(group.to_string()).or_default().extend(names);
+        Ok(Some(derived))
+    }
+
+    fn derive_spatialdata(
+        &self,
+        attributes: &serde_json::Map<String, serde_json::Value>,
+        derived: &mut BTreeMap<String, BTreeSet<String>>,
+        names: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        const KINDS: [&str; 5] = ["images", "labels", "shapes", "points", "tables"];
+        for kind in KINDS {
+            if self.metadata_attributes(kind)?.is_some() {
+                names.insert(kind.to_string());
+                derived
+                    .entry(String::new())
+                    .or_default()
+                    .insert(kind.to_string());
+            }
+        }
+        if let Some(children) = attributes
+            .get(grana_archive::ANNOTATION)
+            .and_then(|value| value.get("children"))
+            .and_then(serde_json::Value::as_object)
+        {
+            for (parent, value) in children {
+                let Some(list) = value.as_array() else {
+                    continue;
+                };
+                let parent = parent.trim_matches('/').to_string();
+                for child in list.iter().filter_map(serde_json::Value::as_str) {
+                    let child = child.trim_matches('/');
+                    if child.is_empty() || child.contains('/') {
+                        continue;
+                    }
+                    derived
+                        .entry(parent.clone())
+                        .or_default()
+                        .insert(child.to_string());
+                    if parent.is_empty() {
+                        names.insert(child.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(labels) = self.metadata_attributes("labels")? {
+            let fields = labels
+                .get("ome")
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or(&labels);
+            if let Some(list) = fields.get("labels").and_then(serde_json::Value::as_array) {
+                for name in list.iter().filter_map(serde_json::Value::as_str) {
+                    if !name.is_empty() && !name.contains('/') {
+                        derived
+                            .entry("labels".to_string())
+                            .or_default()
+                            .insert(name.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(tables) = self.metadata_attributes("tables")?
+            && let Some(list) = tables.get("tables").and_then(serde_json::Value::as_array)
+        {
+            for name in list.iter().filter_map(serde_json::Value::as_str) {
+                if !name.is_empty() && !name.contains('/') {
+                    derived
+                        .entry("tables".to_string())
+                        .or_default()
+                        .insert(name.to_string());
+                }
+            }
+        }
+        let known_tables = derived
+            .get("tables")
+            .map(|held| held.iter().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for table in known_tables {
+            let Some(attrs) = self.metadata_attributes(&format!("tables/{table}"))? else {
+                continue;
+            };
+            let mut regions = Vec::new();
+            match attrs.get("region") {
+                Some(serde_json::Value::String(name)) => regions.push(name.clone()),
+                Some(serde_json::Value::Array(list)) => {
+                    for name in list.iter().filter_map(serde_json::Value::as_str) {
+                        regions.push(name.to_string());
+                    }
+                }
+                _ => {}
+            }
+            for region in regions {
+                if region.is_empty() || region.contains('/') {
+                    continue;
+                }
+                for kind in ["images", "labels", "shapes", "points"] {
+                    if self
+                        .metadata_attributes(&format!("{kind}/{region}"))?
+                        .is_some()
+                    {
+                        derived
+                            .entry(kind.to_string())
+                            .or_default()
+                            .insert(region.clone());
+                    }
+                }
+            }
+        }
+        for kind in KINDS {
+            let elements = derived
+                .get(kind)
+                .map(|held| held.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_default();
+            for name in elements {
+                let path = format!("{kind}/{name}");
+                match kind {
+                    "images" | "labels" => {
+                        if let Some(attrs) = self.metadata_attributes(&path)? {
+                            let fields = attrs
+                                .get("ome")
+                                .and_then(serde_json::Value::as_object)
+                                .unwrap_or(&attrs);
+                            let mut paths = Vec::new();
+                            collect_paths(fields, &mut paths);
+                            let mut direct = BTreeSet::new();
+                            for entry in paths {
+                                add_relative_path(derived, &path, &entry, &mut direct);
+                            }
+                        }
+                    }
+                    "shapes" => {
+                        derived
+                            .entry(path)
+                            .or_default()
+                            .insert("shapes.parquet".to_string());
+                    }
+                    "points" => {
+                        derived
+                            .entry(path)
+                            .or_default()
+                            .insert("points.parquet".to_string());
+                    }
+                    "tables" => {
+                        for slot in [
+                            "X", "obs", "var", "layers", "obsm", "obsp", "varm", "varp", "uns",
+                            "raw",
+                        ] {
+                            if self
+                                .metadata_attributes(&format!("{path}/{slot}"))?
+                                .is_some()
+                            {
+                                derived
+                                    .entry(path.clone())
+                                    .or_default()
+                                    .insert(slot.to_string());
+                            }
+                        }
+                        if self
+                            .metadata_attributes(&format!("{path}/uns/spatialdata_attrs"))?
+                            .is_some()
+                        {
+                            derived
+                                .entry(format!("{path}/uns"))
+                                .or_default()
+                                .insert("spatialdata_attrs".to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn derive_parts(
+        &self,
+        group: &str,
+    ) -> Result<Option<BTreeMap<String, BTreeSet<String>>>, String> {
+        if !group.ends_with("points.parquet") {
+            return Ok(None);
+        }
+        let mut names = BTreeSet::new();
+        for index in 0..100_000u64 {
+            let path = format!("{group}/part.{index}.parquet");
+            match self.probe(&path).map_err(|error| error.to_string())? {
+                Presence::Missing => break,
+                Presence::Object { .. } => {
+                    names.insert(format!("part.{index}.parquet"));
+                }
+            }
+        }
+        let mut derived = BTreeMap::new();
+        derived.insert(group.to_string(), names);
         Ok(Some(derived))
     }
 

@@ -1,10 +1,10 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use grana_archive::{Channel, Filler};
 use grana_sync::Cancel;
-use grana_volume::{Calibration, Level, VoxelFormat};
+use grana_volume::{Calibration, Level, Orientation, VoxelFormat};
 use serde_json::{Map, Value, json};
 use zarrs::array::codec::ZstdCodec;
 use zarrs::array::{
@@ -107,6 +107,7 @@ pub struct SpatialImageSpec<'a> {
     pub placement: [f32; 3],
     pub sample: VoxelFormat,
     pub calibration: Calibration,
+    pub orientations: [Option<Orientation>; 3],
     pub fill: &'a Filler<'a>,
     pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
@@ -123,6 +124,7 @@ pub struct SpatialLabelSpec<'a> {
     pub properties: &'a [(u32, String)],
     pub levels: &'a [Level],
     pub placement: [f32; 3],
+    pub orientations: [Option<Orientation>; 3],
     pub fill: &'a LabelFill<'a>,
     pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
@@ -136,6 +138,7 @@ pub struct SpatialStore {
     archive: bool,
     labels: Vec<String>,
     names: HashSet<String>,
+    children: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Drop for SpatialStore {
@@ -156,6 +159,8 @@ impl SpatialStore {
                 crate::zarr::ozx::staging_path(path).map_err(|detail| fault(path, detail))?;
             write_group(&staging, Path::new("images"), json!({}))
                 .map_err(|detail| fault(path, detail))?;
+            let mut children = BTreeMap::new();
+            children.insert(String::new(), BTreeSet::from(["images".to_string()]));
             return Ok(Self {
                 root: path.to_path_buf(),
                 staging: staging.clone(),
@@ -164,6 +169,7 @@ impl SpatialStore {
                 archive: true,
                 labels: Vec::new(),
                 names: HashSet::new(),
+                children,
             });
         }
         if path.is_file() {
@@ -174,6 +180,8 @@ impl SpatialStore {
         let staging = atomic.staging().to_path_buf();
         write_group(&staging, Path::new("images"), json!({}))
             .map_err(|detail| fault(path, detail))?;
+        let mut children = BTreeMap::new();
+        children.insert(String::new(), BTreeSet::from(["images".to_string()]));
         Ok(Self {
             root: path.to_path_buf(),
             staging,
@@ -182,7 +190,15 @@ impl SpatialStore {
             archive: false,
             labels: Vec::new(),
             names: HashSet::new(),
+            children,
         })
+    }
+
+    fn link(&mut self, parent: &str, child: &str) {
+        self.children
+            .entry(parent.to_string())
+            .or_default()
+            .insert(child.to_string());
     }
 
     fn staging(&self) -> &Path {
@@ -207,18 +223,24 @@ impl SpatialStore {
 
     pub fn image(&mut self, spec: &mut SpatialImageSpec<'_>) -> Result<(), Error> {
         self.claim(spec.name)?;
-        image(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
+        image(self.staging(), spec).map_err(|detail| fault(&self.root, detail))?;
+        self.link("images", spec.name);
+        Ok(())
     }
 
     pub fn label(&mut self, spec: &mut SpatialLabelSpec<'_>) -> Result<(), Error> {
         self.claim(spec.name)?;
         label(self.staging(), spec).map_err(|detail| fault(&self.root, detail))?;
         self.labels.push(spec.name.to_string());
+        self.link("", "labels");
+        self.link("labels", spec.name);
         Ok(())
     }
 
     pub fn shapes(&mut self, spec: &ShapesSpec) -> Result<(), Error> {
         self.claim(&spec.name)?;
+        self.link("", "shapes");
+        self.link("shapes", &spec.name);
         write_group(self.staging(), Path::new("shapes"), json!({}))
             .map_err(|detail| fault(&self.root, detail))?;
         let (axes, transform) = element_transform(&["x", "y"]);
@@ -238,6 +260,11 @@ impl SpatialStore {
 
     pub fn points(&mut self, spec: &PointsSpec) -> Result<(), Error> {
         self.claim(&spec.name)?;
+        self.link("", "points");
+        self.link("points", &spec.name);
+        let element = format!("points/{}", spec.name);
+        self.link(&element, "points.parquet");
+        self.link(&format!("{element}/points.parquet"), "part.0.parquet");
         write_group(self.staging(), Path::new("points"), json!({}))
             .map_err(|detail| fault(&self.root, detail))?;
         let (axes, transform) = element_transform(&["x", "y", "z"]);
@@ -257,6 +284,30 @@ impl SpatialStore {
 
     pub fn table(&mut self, spec: &TableSpec) -> Result<(), Error> {
         self.claim(&spec.name)?;
+        self.link("", "tables");
+        self.link("tables", &spec.name);
+        let element = format!("tables/{}", spec.name);
+        self.link(&element, "obs");
+        self.link(&element, "var");
+        self.link(&element, "uns");
+        let obs = format!("{element}/obs");
+        self.link(&obs, "_index");
+        for column in &spec.columns {
+            let name = column.name();
+            self.link(&obs, name);
+            if matches!(column, TableColumn::Categorical { .. }) {
+                let path = format!("{obs}/{name}");
+                self.link(&path, "categories");
+                self.link(&path, "codes");
+            }
+        }
+        self.link(&format!("{element}/var"), "_index");
+        let uns = format!("{element}/uns");
+        self.link(&uns, "spatialdata_attrs");
+        let attributes = format!("{uns}/spatialdata_attrs");
+        self.link(&attributes, "region");
+        self.link(&attributes, "region_key");
+        self.link(&attributes, "instance_key");
         write_group(self.staging(), Path::new("tables"), json!({}))
             .map_err(|detail| fault(&self.root, detail))?;
         table::write(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
@@ -270,6 +321,7 @@ impl SpatialStore {
             cleanup,
             archive,
             labels,
+            children,
             ..
         } = &mut self;
         if !labels.is_empty() {
@@ -284,6 +336,20 @@ impl SpatialStore {
             )
             .map_err(|detail| fault(root, detail))?;
         }
+        let manifest = children
+            .iter()
+            .map(|(parent, names)| {
+                (
+                    parent.clone(),
+                    Value::Array(
+                        names
+                            .iter()
+                            .map(|name| Value::String(name.clone()))
+                            .collect(),
+                    ),
+                )
+            })
+            .collect::<Map<String, Value>>();
         write_group(
             staging,
             Path::new(""),
@@ -292,6 +358,7 @@ impl SpatialStore {
                     "version": "0.2",
                     "spatialdata_software_version": format!("grana {}", env!("CARGO_PKG_VERSION")),
                 },
+                "grana": { "children": manifest },
             }),
         )
         .map_err(|detail| fault(root, detail))?;
@@ -514,10 +581,39 @@ struct RasterTransform {
     datasets: Vec<Value>,
 }
 
+fn spatial_axis(name: &str, unit: bool, orientation: Option<Orientation>) -> Value {
+    let mut axis = Map::new();
+    axis.insert("name".to_string(), Value::String(name.to_string()));
+    axis.insert("type".to_string(), Value::String("space".to_string()));
+    if unit {
+        axis.insert("unit".to_string(), Value::String("micrometer".to_string()));
+    }
+    if let Some(orientation) = orientation {
+        axis.insert(
+            "orientation".to_string(),
+            json!({ "type": "anatomical", "value": orientation.name() }),
+        );
+    }
+    Value::Object(axis)
+}
+
+fn component_orientation(
+    orientations: [Option<Orientation>; 3],
+    name: &str,
+) -> Option<Orientation> {
+    match name {
+        "x" => orientations[0],
+        "y" => orientations[1],
+        "z" => orientations[2],
+        _ => None,
+    }
+}
+
 fn raster_transform(
     levels: &[Level],
     placement: [f32; 3],
     image: bool,
+    orientations: [Option<Orientation>; 3],
 ) -> Result<RasterTransform, String> {
     if levels.is_empty() {
         return Err("a SpatialData raster holds at least one level".to_string());
@@ -531,21 +627,21 @@ fn raster_transform(
     };
     let axis_json = axes
         .iter()
-        .map(|axis| {
-            let kind = if *axis == "c" { "channel" } else { "space" };
-            json!({ "name": axis, "type": kind })
+        .map(|axis| match *axis {
+            "c" => json!({ "name": "c", "type": "channel" }),
+            other => spatial_axis(other, false, component_orientation(orientations, other)),
         })
         .collect::<Vec<_>>();
     let input_axes = axes
         .iter()
         .map(|axis| match *axis {
             "c" => json!({ "name": "c", "type": "channel" }),
-            other => json!({ "name": other, "type": "space", "unit": "micrometer" }),
+            other => spatial_axis(other, true, component_orientation(orientations, other)),
         })
         .collect::<Vec<_>>();
     let output_axes = ["x", "y", "z"]
         .into_iter()
-        .map(|axis| json!({ "name": axis, "type": "space", "unit": "micrometer" }))
+        .map(|axis| spatial_axis(axis, true, component_orientation(orientations, axis)))
         .collect::<Vec<_>>();
     let centre = levels[0].voxel_center([0.0, 0.0, 0.0]);
     let origin =
@@ -634,7 +730,7 @@ fn image(root: &Path, spec: &mut SpatialImageSpec<'_>) -> Result<(), String> {
         }),
         "every SpatialData channel shares the sample format and fill value"
     );
-    let transform = raster_transform(spec.levels, spec.placement, true)?;
+    let transform = raster_transform(spec.levels, spec.placement, true, spec.orientations)?;
     let multiscales = multiscale(spec.name, transform);
     let mut attributes = Map::new();
     attributes.insert(
@@ -836,7 +932,7 @@ fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
         !spec.levels.is_empty(),
         "a SpatialData label image holds at least one level"
     );
-    let transform = raster_transform(spec.levels, spec.placement, false)?;
+    let transform = raster_transform(spec.levels, spec.placement, false, spec.orientations)?;
     let multiscales = multiscale(spec.name, transform);
     let colors = (1..=spec.labels)
         .map(|label| {
@@ -1052,6 +1148,11 @@ mod tests {
         };
         let mut progress = |_: usize, _: usize| {};
         let mut store = SpatialStore::create(&root).unwrap();
+        let orientations = [
+            Some(Orientation::RightToLeft),
+            Some(Orientation::SuperiorToInferior),
+            None,
+        ];
         let mut image = SpatialImageSpec {
             name: "img-t0000",
             channels: std::slice::from_ref(&channel),
@@ -1059,6 +1160,7 @@ mod tests {
             placement,
             sample: VoxelFormat::U16,
             calibration: Calibration::Recorded,
+            orientations,
             fill: &fill,
             cancel: &cancel,
             progress: &mut progress,
@@ -1090,6 +1192,7 @@ mod tests {
             properties: &properties,
             levels: &levels,
             placement,
+            orientations,
             fill: &label_fill,
             cancel: &cancel,
             progress: &mut label_progress,
@@ -1181,6 +1284,7 @@ mod tests {
         );
         let reader = crate::zarr::Image::open_spatial(root_handle, "/images/img-t0000").unwrap();
         let pyramid = reader.pyramid();
+        assert_eq!(pyramid.orientations(), orientations);
         assert_eq!(pyramid.channel_count(), 1);
         assert_eq!(pyramid.frame_count(), 1);
         assert_eq!(pyramid.level(0).extent(), Extent::new(4, 3, 2));
@@ -1241,7 +1345,93 @@ mod tests {
             Some(vec![crate::zarr::Cell::Number(8.0)])
         );
         crate::zarr::validate_spatial(&root).unwrap();
+        let root_json = root.join("zarr.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&root_json).unwrap()).unwrap();
+        document
+            .as_object_mut()
+            .unwrap()
+            .remove("consolidated_metadata");
+        document["attributes"]["grana"]["children"]
+            .as_object_mut()
+            .unwrap()
+            .remove("points/points-spots/points.parquet");
+        std::fs::write(&root_json, serde_json::to_vec(&document).unwrap()).unwrap();
+        let url = serve(root.clone());
+        let remote = crate::zarr::Root::remote(&url).unwrap();
+        assert_eq!(
+            crate::zarr::spatial_images(&remote).unwrap(),
+            vec!["img-t0000".to_string()]
+        );
+        let reader = crate::zarr::Image::open_spatial(remote, "/images/img-t0000").unwrap();
+        assert_eq!(reader.pyramid().orientations(), orientations);
+        let data = reader.read_region(0, 0, 0, 1..3, 0..2, 0..2).unwrap();
+        let VoxelData::U16(values) = data else {
+            panic!("expected uint16 voxels");
+        };
+        assert_eq!(values, vec![1, 2, 11, 12, 101, 102, 111, 112]);
+        let labels = reader.labels().unwrap();
+        assert_eq!(
+            labels.names().map(str::to_string).collect::<Vec<_>>(),
+            vec!["spots-t0000".to_string()]
+        );
+        let elements = reader.elements().unwrap();
+        assert_eq!(elements.shapes().len(), 1);
+        assert_eq!(elements.points().len(), 1);
+        assert_eq!(elements.points()[0].positions(), &[[1.5, 2.5, 3.5]]);
+        let tables = reader.tables().unwrap();
+        assert_eq!(tables.tables().len(), 2);
+        assert_eq!(tables.get("shapes-spots-table").unwrap().row_count(), 1);
+        assert_eq!(
+            tables.get("points-spots-table").unwrap().instance_values(),
+            Some(vec![crate::zarr::Cell::Number(8.0)])
+        );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn serve(root: PathBuf) -> String {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buffer = [0u8; 4096];
+                let Ok(read) = stream.read(&mut buffer) else {
+                    continue;
+                };
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let mut lines = request.lines();
+                let Some(first) = lines.next() else {
+                    continue;
+                };
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("/");
+                let path = path.split('?').next().unwrap_or("/");
+                let file = root.join(path.trim_start_matches('/'));
+                let response = if file.is_file() {
+                    let bytes = std::fs::read(&file).unwrap_or_default();
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"{}\"\r\nConnection: close\r\n\r\n",
+                        bytes.len(),
+                        bytes.len()
+                    );
+                    let mut out = head.into_bytes();
+                    if method != "HEAD" {
+                        out.extend_from_slice(&bytes);
+                    }
+                    out
+                } else {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        format!("http://{address}")
     }
 
     #[test]
@@ -1282,6 +1472,7 @@ mod tests {
             placement: [1.0, 2.0, 3.0],
             sample: VoxelFormat::U16,
             calibration: Calibration::Recorded,
+            orientations: [None; 3],
             fill: &fill,
             cancel: &cancel,
             progress: &mut progress,

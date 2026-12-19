@@ -542,6 +542,7 @@ impl Export {
             let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
             let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
             let camera = camera(&drawn.pose.camera);
+            let directions = slice_directions(drawn.scene, &drawn.pose.camera);
             let figure = Figure {
                 viewport: &self.viewport,
                 camera: &camera,
@@ -553,6 +554,7 @@ impl Export {
                 backdrop: !self.transparent,
                 scale_bar: full,
                 space: drawn.scene.space(),
+                directions,
             };
             let instances = figure::instances(ui, figure, &mut self.scratch);
             let scale = self.viewport.pixels_per_point;
@@ -620,6 +622,7 @@ impl Export {
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
         let camera = camera(&drawn.pose.camera);
+        let directions = slice_directions(drawn.scene, &drawn.pose.camera);
         let figure = Figure {
             viewport: &self.viewport,
             camera: &camera,
@@ -631,6 +634,7 @@ impl Export {
             backdrop: !self.transparent,
             scale_bar: self.overlay_mode == Overlay::Full,
             space: drawn.scene.space(),
+            directions,
         };
         let marks = figure::marks(ui, figure, &mut self.scratch);
         let transparent = self.transparent;
@@ -664,6 +668,18 @@ impl Export {
         self.attempts = 0;
         Ok(path)
     }
+}
+
+fn slice_directions(
+    scene: &grana_scene::Scene,
+    camera: &grana_display::CameraState,
+) -> Option<grana_volume::Directions> {
+    let slice = camera.slice?;
+    let directions = scene
+        .dataset
+        .pyramid()
+        .slice_directions(slice.right().to_array(), slice.up().to_array());
+    (!directions.is_empty()).then_some(directions)
 }
 
 pub(crate) struct Context<'a> {

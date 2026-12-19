@@ -200,6 +200,7 @@ pub struct DatasetSpec {
     pub frames: u32,
     pub interval: f32,
     pub calibration: Calibration,
+    pub orientations: [Option<grana_volume::Orientation>; 3],
     pub drift: Vec<Warps>,
     pub labels: Vec<LabelLayer>,
 }
@@ -255,6 +256,7 @@ pub fn write_dataset(
         frames,
         interval,
         calibration,
+        orientations,
         drift,
         labels,
     } = spec;
@@ -368,6 +370,7 @@ pub fn write_dataset(
         interval: Some(interval),
         sample,
         calibration,
+        orientations,
         fill: Fill::EveryLevel(&fill),
         cancel,
         progress: &mut image_progress,

@@ -202,6 +202,7 @@ pub fn stitch(
             interval: Some(mosaic.interval),
             sample: grana_volume::VoxelFormat::F32,
             calibration: mosaic.calibration,
+            orientations: [None; 3],
             fill: Fill::FinestLevel(&fill),
             cancel,
             progress: &mut report,

@@ -442,6 +442,14 @@ impl GroupImage {
                 Calibration::Uncalibrated
             }
         });
+        let mut orientations = [None; 3];
+        for axis in &metadata.axes {
+            if axis.kind() == crate::zarr::metadata::AxisKind::Space
+                && let Some(component) = axes::component(axis.name())
+            {
+                orientations[component] = axis.orientation();
+            }
+        }
         Ok(Self {
             root: root.clone(),
             group: group.to_string(),
@@ -459,7 +467,8 @@ impl GroupImage {
                 interval,
                 placement,
                 calibration,
-            ),
+            )
+            .with_orientations(orientations),
             axes: metadata.axes,
             datasets: datasets.clone(),
             systems: metadata.systems,

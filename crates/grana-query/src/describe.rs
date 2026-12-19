@@ -95,6 +95,21 @@ fn dataset(input: &str, series: usize) -> Result<String, String> {
         pyramid.level_count(),
         pyramid.stored()
     ));
+    let orientations = pyramid.orientations();
+    if orientations.iter().any(Option::is_some) {
+        let label = |orientation: Option<grana_volume::Orientation>| {
+            orientation.map_or_else(
+                || "unspecified".to_string(),
+                |value| value.name().to_string(),
+            )
+        };
+        output.push_str(&format!(
+            "orientation x={} y={} z={}\n",
+            label(orientations[0]),
+            label(orientations[1]),
+            label(orientations[2])
+        ));
+    }
     output.push_str(&format!("channels {}\n", channels.len()));
     for (index, channel) in channels.iter().enumerate() {
         let labels = channel

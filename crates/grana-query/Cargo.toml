@@ -15,6 +15,7 @@ grana-project = { workspace = true }
 grana-scene = { workspace = true }
 grana-store = { workspace = true }
 grana-sync = { workspace = true }
+grana-volume = { workspace = true }
 
 [lints]
 workspace = true

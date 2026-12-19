@@ -571,6 +571,12 @@ fn build(
     let (x, y, z) = (*x, *y, *z);
     let axes = &frame_data.axes;
     let axes_json = axes.iter().map(Axis::json).collect::<Vec<_>>();
+    let mut orientations = [None; 3];
+    for axis in axes {
+        if let Some(component) = crate::zarr::axes::component(axis.name()) {
+            orientations[component] = axis.orientation();
+        }
+    }
     let schema = crate::zarr::schema::Schema::of(frame_data.minor);
     let datasets = frame_data
         .datasets
@@ -601,6 +607,7 @@ fn build(
                         .collect(),
                     spatial,
                     measured: frame_data.calibration.measured(),
+                    orientations,
                 },
             )
         }

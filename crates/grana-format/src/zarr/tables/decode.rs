@@ -62,8 +62,8 @@ pub(crate) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>,
         })
 }
 
-pub(crate) fn children(root: &Root, group: &str) -> Result<Vec<String>, Error> {
-    root.children(group)
+pub(crate) fn children(root: &Root, group: &str) -> Result<Option<Vec<String>>, Error> {
+    root.children_optional(group)
 }
 
 pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, Error> {
@@ -109,7 +109,7 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
         }
         None => {
             let mut held = Vec::new();
-            for name in children(root, &path)? {
+            for name in children(root, &path)?.unwrap_or_default() {
                 if name != index_name {
                     held.push((name.clone(), column(root, &path, &name)?));
                 }
@@ -265,7 +265,7 @@ pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Ve
     if !present(root, &path)? {
         return Ok(Vec::new());
     }
-    children(root, &path)
+    Ok(children(root, &path)?.unwrap_or_default())
 }
 
 pub(super) fn text_attributes(

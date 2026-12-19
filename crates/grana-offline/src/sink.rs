@@ -245,6 +245,7 @@ impl Sink {
                         interval: Some(scene.dataset.frame_interval()),
                         sample: grana_volume::VoxelFormat::U16,
                         calibration: scene.dataset.pyramid().calibration(),
+                        orientations: [None; 3],
                         fill: Fill::EveryLevel(&fill),
                         cancel: &cancel,
                         progress: &mut progress,

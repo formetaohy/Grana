@@ -14,6 +14,7 @@ pub(crate) struct Figure<'a> {
     pub(crate) backdrop: bool,
     pub(crate) scale_bar: bool,
     pub(crate) space: grana_volume::Space,
+    pub(crate) directions: Option<grana_volume::Directions>,
 }
 
 struct Prepared {
@@ -77,6 +78,7 @@ pub(crate) fn instances(
             labels: &prepared.labels,
             annotations: &prepared.annotations,
             scale_bar: figure.scale_bar,
+            directions: figure.directions,
         },
         figure.backdrop,
     )
@@ -104,6 +106,7 @@ pub(crate) fn marks(
             labels: &prepared.labels,
             annotations: &prepared.annotations,
             scale_bar: figure.scale_bar,
+            directions: figure.directions,
         },
         figure.backdrop,
     )

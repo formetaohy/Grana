@@ -30,6 +30,7 @@ struct Request {
     frames: u32,
     interval: f32,
     calibration: grana_volume::Calibration,
+    orientations: [Option<grana_volume::Orientation>; 3],
     drift: Vec<grana_warp::Warps>,
 }
 
@@ -47,6 +48,7 @@ impl DatasetExport {
             frames,
             interval,
             calibration,
+            orientations,
             drift,
         } = request;
         let subject = path.display().to_string();
@@ -62,6 +64,7 @@ impl DatasetExport {
                     frames,
                     interval,
                     calibration,
+                    orientations,
                     drift,
                     labels,
                 },
@@ -185,6 +188,7 @@ impl super::Session {
         let drift = (0..frames).map(|time| scene.drift_warps(time)).collect();
         let placement = scene.dataset.pyramid().placement();
         let calibration = scene.dataset.pyramid().calibration();
+        let orientations = scene.dataset.pyramid().orientations();
         let name = scene.dataset.name().to_string();
         let suggested = format!("{}.ome.zarr", crate::slug(&name));
         self.ask(
@@ -213,6 +217,7 @@ impl super::Session {
                     frames,
                     interval,
                     calibration,
+                    orientations,
                     drift,
                 });
             },

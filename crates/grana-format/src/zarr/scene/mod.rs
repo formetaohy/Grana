@@ -91,6 +91,10 @@ impl Scene {
         let interval = interval(&tag, &members)?;
         let calibration = calibration(&tag, &members, reference)?;
         let name = root.name_at(group);
+        let orientations = members
+            .first()
+            .map(|member| member.image.pyramid().orientations())
+            .unwrap_or([None; 3]);
         let pyramid = Pyramid::placed(
             grid.levels.clone(),
             stored,
@@ -99,7 +103,8 @@ impl Scene {
             interval,
             grid.placement,
             calibration,
-        );
+        )
+        .with_orientations(orientations);
         Ok(Self {
             root,
             group: group.to_string(),

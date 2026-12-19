@@ -107,7 +107,10 @@ pub(crate) fn validate_namespace(root: &Root, base: &str) -> Result<(), Error> {
             continue;
         }
         let origin = root.tag(&group);
-        for name in root.children(&group)? {
+        let Some(names) = root.children_optional(&group)? else {
+            continue;
+        };
+        for name in names {
             if !naming::valid(&name) {
                 return Err(Error::Metadata {
                     path: origin.clone(),
@@ -1089,12 +1092,6 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
         GeometryMap::legacy(root, group, &attributes, &axes)?
     };
     let payload = hcs::join(group, "points.parquet");
-    if !root.can_list() {
-        return Err(Error::Unsupported {
-            path: origin,
-            detail: format!("a remote points element `{name}` cannot enumerate its parquet parts"),
-        });
-    }
     let mut parts = root.children(&payload)?;
     parts.retain(|entry| part_number(entry).is_some());
     if parts.is_empty() {

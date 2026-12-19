@@ -265,6 +265,7 @@ fn write_stack(
             interval: None,
             sample: grana_volume::VoxelFormat::U8,
             calibration,
+            orientations: [None; 3],
             fill: Fill::EveryLevel(&fill),
             cancel,
             progress: &mut progress,

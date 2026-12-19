@@ -17,6 +17,7 @@ mod lod;
 mod no_data;
 mod noise;
 mod occupancy;
+mod orientation;
 mod pack;
 mod prior;
 mod projection;
@@ -57,6 +58,7 @@ pub use lod::{LEVEL_MARGIN, LodMeter, level_union, lod_shader};
 pub use no_data::NoData;
 pub use noise::Noise;
 pub use occupancy::{OCCUPANCY_COLUMN, occupancy_shader};
+pub use orientation::{Directions, Orientation};
 pub use pack::{
     PACK, PACK_LIMIT, Pack, PackKind, PackLayout, PackSpec, PackedBrick, fill_is_background,
     packed_bytes,

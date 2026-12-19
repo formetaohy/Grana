@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::{Calibration, ChannelInfo, Level, PackLayout, Region, Spacing, Stretch};
+use crate::{Calibration, ChannelInfo, Level, Orientation, PackLayout, Region, Spacing, Stretch};
 
 const CALIBRATION_TOLERANCE: f32 = 1.0e-5;
 
@@ -13,6 +13,7 @@ pub struct Pyramid {
     frame_interval: f32,
     placement: [f32; 3],
     calibration: Calibration,
+    orientations: [Option<Orientation>; 3],
     layout: Arc<PackLayout>,
 }
 
@@ -98,6 +99,7 @@ impl Pyramid {
             frame_interval,
             placement,
             calibration,
+            orientations: [None; 3],
             layout,
         }
     }
@@ -128,6 +130,18 @@ impl Pyramid {
             mix(u64::from(component.to_bits()));
         }
         mix(u64::from(self.calibration.index()));
+        for orientation in self.orientations {
+            match orientation {
+                Some(orientation) => {
+                    mix(1);
+                    mix(Orientation::ALL
+                        .iter()
+                        .position(|held| *held == orientation)
+                        .expect("a known orientation has an index") as u64);
+                }
+                None => mix(0),
+            }
+        }
         value ^ (value >> 31)
     }
 
@@ -153,6 +167,15 @@ impl Pyramid {
 
     pub fn calibration(&self) -> Calibration {
         self.calibration
+    }
+
+    pub fn orientations(&self) -> [Option<Orientation>; 3] {
+        self.orientations
+    }
+
+    pub fn with_orientations(mut self, orientations: [Option<Orientation>; 3]) -> Pyramid {
+        self.orientations = orientations;
+        self
     }
 
     pub(crate) fn voxel_is_unit(&self) -> bool {
@@ -202,6 +225,7 @@ impl Pyramid {
             frame_interval: self.frame_interval,
             placement: self.placement,
             calibration,
+            orientations: self.orientations,
             layout: Arc::clone(&self.layout),
         }
     }
@@ -225,6 +249,7 @@ impl Pyramid {
             frame_interval: self.frame_interval,
             placement: self.placement,
             calibration: self.calibration,
+            orientations: self.orientations,
             layout,
         }
     }

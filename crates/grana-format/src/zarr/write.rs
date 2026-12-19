@@ -585,7 +585,7 @@ fn shape(level: Level, frames: u32, channels: usize) -> Vec<u64> {
 
 fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
     let measured = spec.calibration.measured();
-    let axes = crate::zarr::schema::axes(measured);
+    let axes = crate::zarr::schema::axes(measured, spec.orientations);
     let matrix = crate::zarr::schema::placement(spec.levels[0], 3);
     let inverse = crate::zarr::schema::inverse(matrix);
     let rotated = crate::zarr::schema::rotated(spec.levels[0], 3);
@@ -637,6 +637,7 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
                 dropped: vec![0, 1],
                 spatial: 3,
                 measured,
+                orientations: spec.orientations,
             }),
         ),
         "omero": omero(spec.channels),
@@ -717,4 +718,67 @@ pub(crate) fn annotations(
 
 fn tint(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grana_archive::Channel;
+    use grana_volume::{
+        Calibration, Extent, Intensity, NoData, Orientation, Spacing, VoxelData, VoxelFormat,
+    };
+
+    #[test]
+    fn written_image_keeps_anatomical_orientation() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-orientation-test-{}.ome.zarr",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        let levels = [Level::new(
+            Extent::new(2, 2, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![1; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let orientations = [
+            Some(Orientation::LeftToRight),
+            Some(Orientation::AnteriorToPosterior),
+            Some(Orientation::InferiorToSuperior),
+        ];
+        let mut spec = ImageSpec {
+            name: "oriented",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 1,
+            interval: Some(1.0),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations,
+            fill: Fill::EveryLevel(&fill),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+        };
+        write_image(&path, &mut spec).unwrap();
+        let image = crate::zarr::Image::open(&path).unwrap();
+        assert_eq!(image.pyramid().orientations(), orientations);
+        let _ = std::fs::remove_dir_all(&path);
+    }
 }

@@ -8,7 +8,7 @@ use grana_display::{CATEGORICAL, Camera, Palette};
 use grana_i18n::Language;
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, Scene};
-use grana_volume::{Clip, Region, Space};
+use grana_volume::{Clip, Directions, Region, Space};
 
 use crate::annotation::{self, Item as AnnotationItem};
 use crate::labels::{self, Label, LabelScratch};
@@ -224,6 +224,7 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
         Frame {
             backdrop: true,
             scale: true,
+            directions: None,
         },
     );
     if let Some(fault) = overlay.fault {
@@ -367,6 +368,7 @@ pub fn handles(overlay: &Viewport<'_>) -> Vec<Handle> {
 pub(crate) struct Frame {
     pub(crate) backdrop: bool,
     pub(crate) scale: bool,
+    pub(crate) directions: Option<Directions>,
 }
 
 pub(crate) fn figure(
@@ -383,6 +385,57 @@ pub(crate) fn figure(
     }
     paint_caption(painter, rect, caption, frame.backdrop);
     paint_legends(painter, rect, legends, frame.backdrop);
+    paint_directions(painter, rect, frame.directions, frame.backdrop);
+}
+
+fn paint_directions(
+    painter: &mut Painter,
+    rect: Rect,
+    directions: Option<Directions>,
+    backdrop: bool,
+) {
+    let Some(directions) = directions else {
+        return;
+    };
+    if directions.is_empty() || rect.width() < 180.0 || rect.height() < 140.0 {
+        return;
+    }
+    let style = TextStyle::new(TypeStyle::new(10.5, 600.0, 14.0), BAR);
+    let margin = 14.0;
+    let center = rect.center();
+    let mut labels = Vec::new();
+    if let Some(label) = directions.left {
+        labels.push((label, Vec2::new(rect.min.x + margin, center.y)));
+    }
+    if let Some(label) = directions.right {
+        labels.push((label, Vec2::new(rect.max.x - margin, center.y)));
+    }
+    if let Some(label) = directions.up {
+        labels.push((label, Vec2::new(center.x, rect.min.y + margin)));
+    }
+    if let Some(label) = directions.down {
+        labels.push((label, Vec2::new(center.x, rect.max.y - margin)));
+    }
+    for (index, (text, anchor)) in labels.into_iter().enumerate() {
+        let size = painter.measure(text, style);
+        let origin = match index {
+            0 => anchor,
+            1 => anchor - Vec2::new(size.x, size.y * 0.5),
+            2 => anchor - Vec2::new(size.x * 0.5, 0.0),
+            _ => anchor - Vec2::new(size.x * 0.5, size.y),
+        };
+        if backdrop {
+            painter.rect(
+                Rect::from_min_size(
+                    origin - Vec2::new(4.0, 2.0),
+                    Vec2::new(size.x + 8.0, size.y + 4.0),
+                ),
+                Corners::all(3.0),
+                Color::black_alpha(0.42),
+            );
+        }
+        painter.text_at(origin, text, style);
+    }
 }
 
 pub fn caption(scene: &Scene, time: u32, language: Language) -> Caption {

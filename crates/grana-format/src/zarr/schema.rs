@@ -1,5 +1,5 @@
-use grana_volume::Level;
-use serde_json::{Value, json};
+use grana_volume::{Level, Orientation};
+use serde_json::{Map, Value, json};
 
 const VERSION_DIRECT: &str = "0.5";
 const VERSION_NAMED: &str = "0.6";
@@ -39,28 +39,42 @@ impl Schema {
     }
 }
 
-pub(crate) fn axes(measured: bool) -> Vec<Value> {
+pub(crate) fn axes(measured: bool, orientations: [Option<Orientation>; 3]) -> Vec<Value> {
     vec![
         json!({ "name": "t", "type": "time", "unit": "second", "discrete": false }),
         json!({ "name": "c", "type": "channel", "discrete": true }),
-        space("z", measured),
-        space("y", measured),
-        space("x", measured),
+        space("z", measured, orientations[2]),
+        space("y", measured, orientations[1]),
+        space("x", measured, orientations[0]),
     ]
 }
 
-fn space(name: &str, measured: bool) -> Value {
+fn space(name: &str, measured: bool, orientation: Option<Orientation>) -> Value {
+    let mut axis = Map::new();
+    axis.insert("name".to_string(), Value::String(name.to_string()));
+    axis.insert("type".to_string(), Value::String("space".to_string()));
     if measured {
-        json!({ "name": name, "type": "space", "unit": "micrometer", "discrete": false })
-    } else {
-        json!({ "name": name, "type": "space", "discrete": false })
+        axis.insert("unit".to_string(), Value::String("micrometer".to_string()));
     }
+    axis.insert("discrete".to_string(), Value::Bool(false));
+    if let Some(orientation) = orientation {
+        axis.insert(
+            "orientation".to_string(),
+            json!({ "type": "anatomical", "value": orientation.name() }),
+        );
+    }
+    Value::Object(axis)
 }
 
-fn display_axes(spatial: usize, measured: bool) -> Vec<Value> {
+fn display_axes(
+    spatial: usize,
+    measured: bool,
+    orientations: [Option<Orientation>; 3],
+) -> Vec<Value> {
     ["x", "y", "z"][..spatial]
         .iter()
-        .map(|name| space(name, measured))
+        .enumerate()
+        .map(|(component, name)| space(name, measured, orientations[component]))
         .collect()
 }
 
@@ -138,6 +152,7 @@ pub(crate) struct Display {
     pub(crate) dropped: Vec<usize>,
     pub(crate) spatial: usize,
     pub(crate) measured: bool,
+    pub(crate) orientations: [Option<Orientation>; 3],
 }
 
 pub(crate) fn multiscales(
@@ -166,6 +181,7 @@ pub(crate) fn multiscales(
         dropped,
         spatial,
         measured,
+        orientations,
     } = display;
     let rows = (0..spatial)
         .map(|row| {
@@ -189,7 +205,7 @@ pub(crate) fn multiscales(
         "name": name,
         "coordinateSystems": [
             { "name": INTRINSIC, "axes": axes },
-            { "name": DISPLAY, "axes": display_axes(spatial, measured) },
+            { "name": DISPLAY, "axes": display_axes(spatial, measured, orientations) },
         ],
         "datasets": datasets,
         "coordinateTransformations": [{

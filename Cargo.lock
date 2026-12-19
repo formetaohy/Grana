@@ -4496,6 +4496,7 @@ dependencies = [
  "grana-scene",
  "grana-store",
  "grana-sync",
+ "grana-volume",
 ]
 
 [[package]]

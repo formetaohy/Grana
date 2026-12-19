@@ -485,8 +485,9 @@ fn apply(
         let Some(scene) = session.scene() else {
             return Err("a session step slices an open dataset".to_string());
         };
-        let level = scene.dataset.pyramid().level(0);
-        let frame = level.slice_frame(axis);
+        let pyramid = scene.dataset.pyramid();
+        let level = pyramid.level(0);
+        let frame = pyramid.slice_frame(axis);
         if camera.slice().is_none_or(|slice| slice.axis() != axis) {
             let index = frame.count() / 2;
             camera.set_slice(grana_display::Slice::new(

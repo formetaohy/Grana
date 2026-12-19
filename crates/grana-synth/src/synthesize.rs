@@ -223,6 +223,7 @@ pub fn synthesize_with(
         interval: Some(1.0),
         sample,
         calibration: Calibration::Declared,
+        orientations: [None; 3],
         fill,
         cancel,
         progress,

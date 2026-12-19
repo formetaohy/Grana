@@ -366,6 +366,7 @@ fn extended(pyramid: &Pyramid) -> Pyramid {
         pyramid.placement(),
         pyramid.calibration(),
     )
+    .with_orientations(pyramid.orientations())
 }
 
 fn covered_extent(ranges: &[Range<u32>; 3]) -> Extent {

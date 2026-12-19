@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use grana_sync::Cancel;
 use grana_volume::{
-    Appearance, Calibration, ColorTable, Illumination, Intensity, Level, NoData, VoxelData,
-    VoxelFormat, VoxelSemantics,
+    Appearance, Calibration, ColorTable, Illumination, Intensity, Level, NoData, Orientation,
+    VoxelData, VoxelFormat, VoxelSemantics,
 };
 
 pub struct Channel<'a> {
@@ -76,6 +76,7 @@ pub struct ImageSpec<'a> {
     pub interval: Option<f32>,
     pub sample: VoxelFormat,
     pub calibration: Calibration,
+    pub orientations: [Option<Orientation>; 3],
     pub fill: Fill<'a>,
     pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),

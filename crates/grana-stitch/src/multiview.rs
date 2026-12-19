@@ -359,6 +359,7 @@ pub fn deconvolve_to(
         interval: Some(meta.interval),
         sample: grana_volume::VoxelFormat::F32,
         calibration: meta.calibration,
+        orientations: [None; 3],
         fill: Fill::FinestLevel(&fill),
         cancel,
         progress: &mut write,
