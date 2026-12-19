@@ -1,8 +1,9 @@
 use glam::Vec2;
-use grana_object::{Link, TrackLayout, TrackLink, TrackSet};
-use grana_ui::{
-    Align, Color, Corners, Mark, Painter, Palette, Rect, TextStyle, TypeStyle, Ui, Vec2 as UiVec2,
+use grana_canvas::{
+    Align, Canvas, Color, Corners, Mark, Painter, Palette, Rect, TextStyle, TypeStyle,
+    Vec2 as UiVec2,
 };
+use grana_object::{Link, TrackLayout, TrackLink, TrackSet};
 
 use crate::link::link_stroke;
 
@@ -53,7 +54,7 @@ fn row_height(tracks: usize) -> f32 {
     (available / tracks.max(1) as f32).clamp(MIN_ROW, ROW)
 }
 
-pub fn marks<A: Clone>(ui: &mut Ui<A>, size: [u32; 2], lineage: &Lineage<'_>) -> Vec<Mark> {
+pub fn marks(ui: &mut Canvas, size: [u32; 2], lineage: &Lineage<'_>) -> Vec<Mark> {
     assert_eq!(
         lineage.colors.len(),
         lineage.set.layout().len(),

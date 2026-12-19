@@ -1,7 +1,7 @@
 use glam::Vec3;
+use grana_canvas::{Instance, Mark};
 use grana_display::Camera;
 use grana_figure::{AnnotationItem, Caption, Label, Legend, PlacedAnnotation, PlacedLabel};
-use grana_ui::{Instance, Mark};
 
 pub(crate) struct Figure<'a> {
     pub(crate) viewport: &'a grana_engine::Viewport,
@@ -26,9 +26,9 @@ struct Prepared {
 fn prepare(figure: &Figure<'_>, scratch: &mut grana_figure::LabelScratch) -> Prepared {
     let [_, _, width, height] = figure.viewport.region;
     let size = [width, height];
-    let rect = grana_ui::Rect::from_min_size(
-        grana_ui::Vec2::ZERO,
-        grana_ui::Vec2::new(
+    let rect = grana_canvas::Rect::from_min_size(
+        grana_canvas::Vec2::ZERO,
+        grana_canvas::Vec2::new(
             figure.viewport.points()[2].max(1.0),
             figure.viewport.points()[3].max(1.0),
         ),
@@ -56,7 +56,7 @@ fn prepare(figure: &Figure<'_>, scratch: &mut grana_figure::LabelScratch) -> Pre
 }
 
 pub(crate) fn instances(
-    ui: &mut grana_ui::Ui<()>,
+    ui: &mut grana_canvas::Canvas,
     figure: Figure<'_>,
     scratch: &mut grana_figure::LabelScratch,
 ) -> Vec<Instance> {
@@ -83,7 +83,7 @@ pub(crate) fn instances(
 }
 
 pub(crate) fn marks(
-    ui: &mut grana_ui::Ui<()>,
+    ui: &mut grana_canvas::Canvas,
     figure: Figure<'_>,
     scratch: &mut grana_figure::LabelScratch,
 ) -> Vec<Mark> {

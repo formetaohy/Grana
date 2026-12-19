@@ -1,14 +1,14 @@
 use glam::{Mat4, Vec2, Vec3};
-use grana_ui::Rect;
+use grana_canvas::Rect;
 use grana_volume::Level;
 
 const HIT_RADIUS: f32 = 6.0;
 const W_NEAR: f32 = 1.0e-4;
 
-pub const AXIS_COLORS: [grana_ui::Color; 3] = [
-    grana_ui::Color::rgba(0.94, 0.42, 0.42, 0.62),
-    grana_ui::Color::rgba(0.44, 0.82, 0.46, 0.62),
-    grana_ui::Color::rgba(0.44, 0.66, 0.98, 0.62),
+pub const AXIS_COLORS: [grana_canvas::Color; 3] = [
+    grana_canvas::Color::rgba(0.94, 0.42, 0.42, 0.62),
+    grana_canvas::Color::rgba(0.44, 0.82, 0.46, 0.62),
+    grana_canvas::Color::rgba(0.44, 0.66, 0.98, 0.62),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

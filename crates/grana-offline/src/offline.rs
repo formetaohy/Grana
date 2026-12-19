@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use grana_canvas::Canvas;
 use grana_gpu::{Headless, Pipelines};
 use grana_render::{Demand, FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_sync::Cancel;
-use grana_ui::Ui;
 use grana_volume::{PackedBrick, RequestSet};
 use rayon::prelude::*;
 use wgpu::{Device, Queue, TextureFormat};
@@ -300,8 +300,8 @@ impl Offline {
                 Ok(export) => export,
                 Err(detail) => return Outcome::Failed { detail },
             };
-            let mut ui: Ui<()> = Ui::new(&self.device, &self.queue, self.format, &self.pipelines);
-            ui.resize(export.size());
+            let mut ui: Canvas =
+                Canvas::new(&self.device, &self.queue, self.format, &self.pipelines);
             if let Some(report) = grana_gpu::health() {
                 export.discard();
                 return Outcome::Failed {

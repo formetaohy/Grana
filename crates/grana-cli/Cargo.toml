@@ -1,0 +1,45 @@
+[package]
+name = "grana-cli"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+glam = { workspace = true }
+grana-animation = { workspace = true }
+grana-dir = { workspace = true }
+grana-display = { workspace = true }
+grana-engine = { workspace = true }
+grana-exec = { workspace = true }
+grana-figure = { workspace = true }
+grana-gpu = { workspace = true }
+grana-i18n = { workspace = true }
+grana-image = { workspace = true }
+grana-log = { workspace = true }
+grana-net = { workspace = true }
+grana-offline = { workspace = true }
+grana-optics = { workspace = true }
+grana-pipeline = { workspace = true }
+grana-plugin-host = { workspace = true }
+grana-project = { workspace = true }
+grana-protocol = { workspace = true }
+grana-raster = { workspace = true }
+grana-render = { workspace = true }
+grana-scene = { workspace = true }
+grana-session = { workspace = true }
+grana-stitch = { workspace = true }
+grana-sync = { workspace = true }
+grana-synth = { workspace = true }
+grana-update = { workspace = true }
+grana-volume = { workspace = true }
+grana-warp = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true

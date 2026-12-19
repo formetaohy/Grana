@@ -1,5 +1,5 @@
 use glam::Vec2;
-use grana_ui::{Align, Painter, Rect, TextStyle};
+use grana_canvas::{Align, Painter, Rect, TextStyle};
 
 use crate::axis::Axis;
 use crate::layout::slot;

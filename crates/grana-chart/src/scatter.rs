@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Align, Border, Corners, Fill, Painter, Rect};
 use grana_measure::Scatter;
-use grana_ui::{Align, Border, Corners, Fill, Painter, Rect};
 
 use crate::axis::Axis;
 use crate::decor::{BrushKind, Decor, Highlight};
@@ -245,7 +245,7 @@ fn outline(
     x: Axis,
     y: Axis,
     points: &[[f32; 2]],
-    accent: grana_ui::Color,
+    accent: grana_canvas::Color,
 ) {
     if points.len() < 2 {
         return;
@@ -260,7 +260,7 @@ fn outline(
     }
 }
 
-fn trace(painter: &mut Painter, points: &[Vec2], accent: grana_ui::Color) {
+fn trace(painter: &mut Painter, points: &[Vec2], accent: grana_canvas::Color) {
     if points.len() < 2 {
         return;
     }

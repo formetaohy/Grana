@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Corners, Mark, Painter, Rect, Theme};
 use grana_measure::{ColocCell, ColocSeries};
-use grana_ui::{Corners, Mark, Painter, Rect, Theme};
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH};
@@ -119,7 +119,7 @@ impl Joint {
     }
 
     pub(crate) fn marks(&self) -> Vec<Mark> {
-        let mut recorder = grana_ui::Recorder::new(Theme::dark());
+        let mut recorder = grana_canvas::Recorder::new(Theme::dark());
         let theme = *recorder.theme();
         let size = self.size();
         let points = Vec2::new(size[0] as f32, size[1] as f32);
@@ -182,7 +182,12 @@ impl Joint {
         if self.crossings() == 0
             && let Some(empty) = empty
         {
-            painter.text_in(frame, empty, empty_style(&style), grana_ui::Align::Center);
+            painter.text_in(
+                frame,
+                empty,
+                empty_style(&style),
+                grana_canvas::Align::Center,
+            );
         }
     }
 
@@ -225,7 +230,7 @@ impl Joint {
                         Vec2::new((right - left).max(INSET), (bottom - top).max(INSET)),
                     ),
                     Corners::ZERO,
-                    grana_ui::Color::rgba(tint[0], tint[1], tint[2], 1.0),
+                    grana_canvas::Color::rgba(tint[0], tint[1], tint[2], 1.0),
                 );
             }
         }

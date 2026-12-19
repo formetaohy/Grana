@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle};
 use grana_measure::{Distribution, DistributionSeries};
-use grana_ui::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle};
 
 use crate::axis::Axis;
 use crate::decor::{BrushKind, Decor, Highlight};

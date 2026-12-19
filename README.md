@@ -4,39 +4,41 @@
 
 <h1 align="center">Grana</h1>
 
-<p align="center">A next-generation microscopy platform for 3D and 4D imaging.</p>
-
 <p align="center">
-  <img src="https://img.shields.io/badge/license-MIT-78F3E0?style=flat-square" alt="MIT license">
-  <img src="https://img.shields.io/badge/language-Rust-4C8DF6?style=flat-square" alt="Rust">
-  <img src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fformetaohy%2FGrana%2Fmain%2FCargo.toml&amp;query=%24.workspace.package.version&amp;label=version&amp;color=FFB951&amp;style=flat-square" alt="Version">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT licensed" /></a>
+  <a href="https://github.com/formetaohy/Grana/actions"><img src="https://github.com/formetaohy/Grana/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
 </p>
 
-<p align="center">
-  <a href="assets/snapshots/snapshot.png"><img src="assets/snapshots/snapshot.png" alt="Grana showing a zebrafish neuromast in 3D" width="900"></a>
-</p>
+**Microscopy visualization and analysis for AI agents**: inspect a dataset, render it, and run analysis pipelines from the shell.
 
-## What is Grana
+## Features
 
-Grana is a next-generation 3D and 4D microscopy platform written in Rust, delivering high performance with a low memory footprint. Open major microscopy formats directly to explore large volumes, segment and track structures over time, automate batch analysis, and export results as images, videos, and other formats.
+- Major microscopy formats: OME-TIFF, OME-Zarr, CZI, ND2, LIF, IMS, MRC, DICOM and readout families
+- Headless 3D and 4D rendering to images, figures, movies and frame sequences
+- Batch analysis protocols with segmentation, tracking, measurements, colocalization and exports
+- Concise, token-efficient output with JSON where machine parsing matters
+- Stitching, multi-view deconvolution and synthetic dataset generation
+- Plugin management and self-update from the command line
 
-## Quick Start
+## Install
 
-### Installer
+### Windows
 
-Download the installer from the [Releases](https://github.com/formetaohy/Grana/releases) page.
-
-### From Source
-
-```sh
-git clone https://github.com/formetaohy/Grana.git
-cd Grana
-cargo run --release
+```powershell
+irm https://formetaohy.github.io/Grana/install.ps1 | iex
 ```
 
-## Status
+### macOS / Linux
 
-Grana is in early access, so expect a few rough edges — and plenty of improvements. If you run into a bug or have an idea, feel free to open an [issue](https://github.com/formetaohy/Grana/issues) or email me at [formetaohy@gmail.com](mailto:formetaohy@gmail.com).
+```sh
+curl -fsSL https://formetaohy.github.io/Grana/install.sh | sh
+```
+
+Verify:
+
+```sh
+grana help
+```
 
 ## License
 

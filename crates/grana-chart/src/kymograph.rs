@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Align, Color, Corners, Mark, Painter, Rect, Theme};
 use grana_profile::Kymograph;
-use grana_ui::{Align, Color, Corners, Mark, Painter, Rect, Theme};
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH, heading};
@@ -164,7 +164,7 @@ impl KymographChart {
     }
 
     pub(crate) fn marks(&self) -> Vec<Mark> {
-        let mut recorder = grana_ui::Recorder::new(Theme::dark());
+        let mut recorder = grana_canvas::Recorder::new(Theme::dark());
         let theme = *recorder.theme();
         let size = self.size();
         let points = Vec2::new(size[0] as f32, size[1] as f32);

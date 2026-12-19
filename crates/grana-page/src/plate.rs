@@ -1,4 +1,4 @@
-use grana_ui::{Align, Color, Corners, Level, Painter, Recorder, Rect, TextStyle, Theme, Vec2};
+use grana_canvas::{Align, Color, Corners, Level, Painter, Recorder, Rect, TextStyle, Theme, Vec2};
 use grana_vector::{Image, Picture};
 
 use crate::record::Recorded;

@@ -29,7 +29,7 @@ grana-scene = { workspace = true }
 grana-format = { workspace = true }
 grana-sync = { workspace = true }
 grana-text = { workspace = true }
-grana-ui = { workspace = true }
+grana-canvas = { workspace = true }
 grana-vector = { workspace = true }
 grana-video = { workspace = true }
 grana-volume = { workspace = true }

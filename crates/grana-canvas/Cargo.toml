@@ -1,0 +1,18 @@
+[package]
+name = "grana-canvas"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytemuck = { workspace = true }
+glam = { workspace = true }
+grana-gpu = { workspace = true }
+grana-raster = { workspace = true }
+grana-text = { workspace = true }
+wgpu = { workspace = true }
+
+[lints]
+workspace = true

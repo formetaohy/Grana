@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-sys-locale = { workspace = true }
 
 [lints]
 workspace = true

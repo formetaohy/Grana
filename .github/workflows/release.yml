@@ -7,43 +7,55 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
 
 jobs:
   version:
-    name: Tag & Version
+    name: Validate Version
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        run: rustup show
-
-      - name: Match the tag against the workspace version
+      - name: Check tag matches package version
+        id: version
         run: |
           version="${GITHUB_REF_NAME#v}"
-          versions=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '[.packages[].version] | unique | join(" ")')
-          if [ "$versions" != "$version" ]; then
-            echo "tag $GITHUB_REF_NAME does not match workspace versions: $versions" >&2
-            exit 1
-          fi
+          manifest=$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "grana") | .version')
+          test "$version" = "$manifest"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
   check:
     uses: ./.github/workflows/ci.yml
     needs: version
 
-  windows:
-    name: Windows Installer
-    needs: check
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+  package:
+    name: Package (${{ matrix.platform }})
+    needs: [version, check]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            binary: grana.exe
+          - os: macos-latest
+            platform: macos-arm64
+            binary: grana
+          - os: ubuntu-latest
+            platform: linux-x64
+            binary: grana
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -53,44 +65,43 @@ jobs:
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
 
       - name: Build release binary
-        run: cargo build -p grana --all-features --release --locked
+        run: cargo build --workspace --all-features --release --locked
 
-      - name: Import signing certificate
-        if: env.WINDOWS_CERTIFICATE != ''
+      - name: Package archive
         shell: pwsh
         run: |
-          $path = Join-Path $env:RUNNER_TEMP 'grana.pfx'
-          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          "GRANA_SIGN_CERTIFICATE=$path" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "GRANA_SIGN_PASSWORD=$env:WINDOWS_CERTIFICATE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $version = "${{ needs.version.outputs.version }}"
+          $platform = "${{ matrix.platform }}"
+          $binary = "${{ matrix.binary }}"
+          New-Item -ItemType Directory -Force -Path staging, dist | Out-Null
+          Copy-Item "target/release/$binary" "staging/$binary"
+          tar -czf "dist/grana-$version-$platform.tar.gz" -C staging $binary
+        if: runner.os == 'Windows'
 
-      - name: Build installer
-        shell: pwsh
-        run: ./installer/windows/build.ps1 -Output dist
+      - name: Package archive
+        shell: bash
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          platform="${{ matrix.platform }}"
+          mkdir -p staging dist
+          cp "target/release/grana" staging/grana
+          tar -czf "dist/grana-${version}-${platform}.tar.gz" -C staging grana
+        if: runner.os != 'Windows'
 
-      - name: Build portable distribution
-        run: cargo run -p grana-package --release --locked -- dist --binary target/release/grana.exe
-
-      - name: Generate update manifest
-        run: cargo run -p grana-package --release --locked -- manifest
-
-      - name: Upload installer
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: windows-installer
-          path: |
-            dist/*.msi
-            dist/*.exe
-            dist/*.zip
-            dist/latest.toml
+          name: ${{ matrix.platform }}
+          path: dist/grana-*-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
-          retention-days: 3
 
   release:
     name: Publish GitHub Release
-    needs: [windows]
+    needs: [version, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -101,7 +112,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download installers
+      - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -117,24 +128,24 @@ jobs:
           {
             echo "**Full Changelog**: $compare"
             echo
-            echo "Windows 11 (64-bit)."
-            echo
             echo "### Downloads"
             echo
-            for asset in dist/*-setup.exe dist/*.zip dist/*.msi; do
+            for asset in dist/*.tar.gz; do
               echo "- $(basename "$asset")"
             done
             echo
-            echo "The zip runs without installation; it updates itself in place. Checksums are listed in latest.toml."
+            echo "Verify downloads against SHA256SUMS."
           } > notes.md
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          assets=(dist/*-setup.exe dist/*.zip dist/*.msi dist/latest.toml)
+          cd dist
+          sha256sum * > SHA256SUMS
+          cd ..
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${assets[@]}" --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag "${assets[@]}"
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag dist/*
           fi

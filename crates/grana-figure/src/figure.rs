@@ -1,5 +1,5 @@
 use glam::Vec2;
-use grana_ui::{Instance, Mark, Rect, Ui};
+use grana_canvas::{Canvas, Instance, Mark, Rect};
 use grana_volume::Space;
 
 use crate::annotation::{self, Placed as PlacedAnnotation};
@@ -15,8 +15,8 @@ pub struct Contents<'a> {
     pub scale_bar: bool,
 }
 
-pub fn instances<A: Clone>(
-    ui: &mut Ui<A>,
+pub fn instances(
+    ui: &mut Canvas,
     size: [u32; 2],
     pixels_per_point: f32,
     world_per_point: f32,
@@ -49,8 +49,8 @@ pub fn instances<A: Clone>(
     })
 }
 
-pub fn marks<A: Clone>(
-    ui: &mut Ui<A>,
+pub fn marks(
+    ui: &mut Canvas,
     size: [u32; 2],
     pixels_per_point: f32,
     world_per_point: f32,

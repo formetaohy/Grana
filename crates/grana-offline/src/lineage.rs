@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use grana_canvas::Canvas;
 use grana_i18n::Fault;
 use grana_scene::{ObjectSetId, Scene};
-use grana_ui::Ui;
 
 use crate::surface::Surface;
 
@@ -74,8 +74,7 @@ pub(crate) fn write(
                 .unwrap_or_else(|| object.color())
         })
         .collect::<Vec<_>>();
-    let mut ui: Ui<()> = Ui::new(device, queue, format, pipelines);
-    ui.resize(size);
+    let mut ui: Canvas = Canvas::new(device, queue, format, pipelines);
     let marks = grana_figure::lineage::marks(
         &mut ui,
         size,

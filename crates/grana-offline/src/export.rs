@@ -1,11 +1,11 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+use grana_canvas::Canvas;
 use grana_display::Camera;
 use grana_gpu::{Poll, Readback};
 use grana_render::{Delivery, FrameInfo, Renderer};
 use grana_scene::Scene;
-use grana_ui::Ui;
 use wgpu::{
     CommandEncoderDescriptor, Device, Queue, Texture, TextureFormat, TextureView,
     TextureViewDescriptor,
@@ -252,10 +252,6 @@ impl Export {
         (self.written as u32, self.poses.len() as u32)
     }
 
-    pub(crate) fn size(&self) -> [u32; 2] {
-        self.viewport.size
-    }
-
     pub(crate) fn render(
         &mut self,
         renderer: &mut Renderer,
@@ -407,7 +403,7 @@ impl Export {
     }
     fn store(
         &mut self,
-        ui: &mut Ui<()>,
+        ui: &mut Canvas,
         mut drawn: Drawn<'_>,
         composer: &mut Composer,
     ) -> Result<Step, Fault> {
@@ -472,7 +468,7 @@ impl Export {
             let (figure, atlas, images) = ui.renderer_and_atlas();
             figure.paint_figure(
                 &mut encoder,
-                grana_ui::Figure {
+                grana_canvas::Figure {
                     target: overlay,
                     size,
                     scale,
@@ -517,7 +513,7 @@ impl Export {
 
     fn write_figure(
         &mut self,
-        ui: &mut Ui<()>,
+        ui: &mut Canvas,
         drawn: &mut Drawn<'_>,
         format: Format,
     ) -> Result<PathBuf, Fault> {
@@ -575,7 +571,7 @@ impl Export {
 pub(crate) struct Context<'a> {
     pub(crate) device: &'a Device,
     pub(crate) queue: &'a Queue,
-    pub(crate) ui: &'a mut Ui<()>,
+    pub(crate) ui: &'a mut Canvas,
     pub(crate) composer: &'a mut Composer,
 }
 

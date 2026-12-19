@@ -1,9 +1,9 @@
 use std::fmt::Write as _;
 
+use grana_canvas::{Color, Theme};
 use grana_chart::{Chart, DistributionStyle, Gates, Heading, Page, describe};
 use grana_i18n::{Language, measure, object, report};
 use grana_measure::{Aggregate, Column, Mask, MeasureView, Table, Window};
-use grana_ui::{Color, Theme};
 
 mod batch;
 pub use batch::{BatchRecord, BatchReport, html as batch_html};
@@ -486,7 +486,7 @@ fn hex(color: Color) -> String {
     )
 }
 
-fn style(palette: grana_ui::Palette) -> String {
+fn style(palette: grana_canvas::Palette) -> String {
     format!(
         ":root{{color-scheme:dark;--surface:{surface};--surface-low:{surface_low};--surface-high:{surface_high};--on-surface:{on_surface};--variant:{on_surface_variant};--outline-variant:{outline_variant};--primary:{primary};--primary-container:{primary_container};--on-primary-container:{on_primary_container};--tertiary:{tertiary}}}\n\
 *{{box-sizing:border-box}}\n\

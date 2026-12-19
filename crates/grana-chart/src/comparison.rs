@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Align, Corners, Mark, Painter, Rect, TextStyle, Theme};
 use grana_measure::DistributionSeries;
-use grana_ui::{Align, Corners, Mark, Painter, Rect, TextStyle, Theme};
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH};
@@ -79,7 +79,7 @@ impl Comparison {
     }
 
     pub(crate) fn marks(&self) -> Vec<Mark> {
-        let mut recorder = grana_ui::Recorder::new(Theme::dark());
+        let mut recorder = grana_canvas::Recorder::new(Theme::dark());
         let theme = *recorder.theme();
         let size = self.size();
         let points = Vec2::new(size[0] as f32, size[1] as f32);

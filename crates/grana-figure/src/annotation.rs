@@ -1,7 +1,7 @@
 use glam::{Mat4, Vec2, Vec3};
+use grana_canvas::{Border, Color, Corners, Fill, Painter, Rect, TextStyle, TypeStyle};
 use grana_measure::Unit;
 use grana_scene::{AnnotationId, AnnotationKind, AnnotationTag, Scene};
-use grana_ui::{Border, Color, Corners, Fill, Painter, Rect, TextStyle, TypeStyle};
 use grana_volume::Space;
 
 const POINT_RADIUS: f32 = 3.2;

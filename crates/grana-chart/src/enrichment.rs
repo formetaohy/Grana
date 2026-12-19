@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Align, Corners, Painter, Rect, TextStyle};
 use grana_measure::Enrichment;
-use grana_ui::{Align, Corners, Painter, Rect, TextStyle};
 
 use crate::layout::cell_size;
 use crate::style::Style;

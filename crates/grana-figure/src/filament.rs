@@ -1,8 +1,8 @@
 use glam::{Vec2, Vec3};
+use grana_canvas::{Color, Painter, Rect};
 use grana_display::Camera;
 use grana_object::{ObjectId, SkeletonBranch};
 use grana_scene::{ObjectFrame, ObjectSetId, Scene};
-use grana_ui::{Color, Painter, Rect};
 
 const BASE: Color = Color::rgba(1.0, 1.0, 1.0, 0.34);
 const SELECTED: Color = Color::rgba(1.0, 0.72, 0.24, 0.98);
@@ -222,7 +222,7 @@ pub(crate) fn paint(
         dashed(painter, from, to, 2.0, PREVIEW);
         painter.rect(
             Rect::from_center_size(to, Vec2::splat(6.0)),
-            grana_ui::Corners::capsule(),
+            grana_canvas::Corners::capsule(),
             PREVIEW,
         );
     }
@@ -261,7 +261,7 @@ fn paint_draft(
             chain.push(point);
             painter.rect(
                 Rect::from_center_size(point, Vec2::splat(4.4)),
-                grana_ui::Corners::capsule(),
+                grana_canvas::Corners::capsule(),
                 PREVIEW,
             );
         }
@@ -277,7 +277,7 @@ fn paint_draft(
         }
         painter.rect(
             Rect::from_center_size(point, Vec2::splat(6.0)),
-            grana_ui::Corners::capsule(),
+            grana_canvas::Corners::capsule(),
             PREVIEW,
         );
     }

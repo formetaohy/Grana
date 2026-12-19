@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Vec2, Vec3};
+use grana_canvas::{
+    Align, Color, Corners, Fill, Painter, Rect, Text, TextLayout, TextStyle, TypeStyle,
+};
 use grana_display::{CATEGORICAL, Camera, Palette};
 use grana_i18n::Language;
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, Scene};
-use grana_ui::{
-    Align, Color, Corners, Fill, Painter, Rect, Text, TextLayout, TextStyle, TypeStyle,
-};
 use grana_volume::{Clip, Region, Space};
 
 use crate::annotation::{self, Item as AnnotationItem};
@@ -239,7 +239,7 @@ pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
             card,
             Corners::all(6.0),
             Fill::Solid(Color::black_alpha(0.55)),
-            grana_ui::Border {
+            grana_canvas::Border {
                 width: 0.5,
                 color: Color::white_alpha(0.15),
             },
@@ -426,7 +426,7 @@ fn paint_caption(painter: &mut Painter, rect: Rect, caption: Option<&Placed>, ba
             card,
             Corners::all(6.0),
             Fill::Solid(Color::black_alpha(0.45)),
-            grana_ui::Border {
+            grana_canvas::Border {
                 width: 0.5,
                 color: Color::white_alpha(0.10),
             },
@@ -753,7 +753,7 @@ fn paint_legends(painter: &mut Painter, rect: Rect, legends: &[Legend], backdrop
                 card,
                 Corners::all(10.0),
                 Fill::Solid(Color::black_alpha(0.42)),
-                grana_ui::Border {
+                grana_canvas::Border {
                     width: 1.0,
                     color: Color::white_alpha(0.12),
                 },

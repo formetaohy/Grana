@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
 use glam::{Mat4, Vec2, Vec3};
+use grana_canvas::{Color, Corners, Fill, Painter, Rect};
 use grana_scene::{Item, Scene, Selection};
-use grana_ui::{Color, Corners, Fill, Painter, Rect};
 
 const CHIP_HEIGHT: f32 = 15.0;
 const CHIP_PAD: f32 = 5.0;
@@ -415,7 +415,7 @@ fn draw(painter: &mut Painter, label: &Placed, rect: Rect) {
         rect,
         Corners::all(3.0),
         Fill::Solid(background),
-        grana_ui::Border {
+        grana_canvas::Border {
             width: 0.75,
             color: border,
         },
@@ -437,8 +437,8 @@ fn draw(painter: &mut Painter, label: &Placed, rect: Rect) {
     painter.text_at(
         Vec2::new(rect.min.x + CHIP_PAD + DOT + CHIP_GAP, top),
         &label.text,
-        grana_ui::TextStyle::new(
-            grana_ui::TypeStyle::new(TEXT_POINTS, 600.0, TEXT_POINTS * 1.32),
+        grana_canvas::TextStyle::new(
+            grana_canvas::TypeStyle::new(TEXT_POINTS, 600.0, TEXT_POINTS * 1.32),
             Color::rgba(1.0, 1.0, 1.0, 0.94),
         ),
     );

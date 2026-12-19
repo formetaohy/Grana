@@ -1,5 +1,5 @@
 use glam::Vec2;
-use grana_ui::{Corners, Mark, Painter, Rect, Theme};
+use grana_canvas::{Corners, Mark, Painter, Rect, Theme};
 
 use crate::chart::Page;
 use crate::decor::Decor;
@@ -59,7 +59,7 @@ impl Sheet {
     }
 
     pub(crate) fn marks(&self) -> Vec<Mark> {
-        let mut recorder = grana_ui::Recorder::new(Theme::dark());
+        let mut recorder = grana_canvas::Recorder::new(Theme::dark());
         let theme = *recorder.theme();
         let size = self.size();
         let points = Vec2::new(size[0] as f32, size[1] as f32);

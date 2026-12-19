@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use grana_canvas::{Color, Corners, Mark, Rect, Vec2};
 use grana_chart::Page;
 use grana_i18n::Fault;
 use grana_text::{Contour, Curve};
-use grana_ui::{Color, Corners, Mark, Rect, Vec2};
 
 #[derive(Clone)]
 pub struct Recorded {

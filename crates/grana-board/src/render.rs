@@ -1,8 +1,8 @@
 use glam::Vec2;
-use grana_i18n::Language;
-use grana_ui::{
+use grana_canvas::{
     Align, Border, Color, Corners, Fill, Mark, Painter, Recorder, Rect, TextStyle, Theme, TypeStyle,
 };
+use grana_i18n::Language;
 use grana_volume::Space;
 
 use crate::{Figure, LegendItem, LegendKind, PanelKind};
@@ -48,7 +48,7 @@ pub enum Content<'a> {
 fn place_marks(
     page: &mut grana_vector::Page,
     slot: &Slot,
-    marks: &[grana_ui::Mark],
+    marks: &[grana_canvas::Mark],
     [width, height]: [u32; 2],
 ) -> Result<(), grana_i18n::Fault> {
     let scale = (slot.body.width() / width as f32).min(slot.body.height() / height as f32);

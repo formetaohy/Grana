@@ -11,7 +11,7 @@ grana-chart = { workspace = true }
 grana-i18n = { workspace = true }
 grana-measure = { workspace = true }
 grana-page = { workspace = true }
-grana-ui = { workspace = true }
+grana-canvas = { workspace = true }
 grana-vector = { workspace = true }
 serde = { workspace = true }
 

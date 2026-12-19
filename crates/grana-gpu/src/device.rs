@@ -3,10 +3,9 @@ use std::sync::{Arc, OnceLock};
 use grana_sync::{Mutex, MutexGuard, Poisoned};
 
 use wgpu::{
-    Adapter, Backends, CurrentSurfaceTexture, Device, DeviceDescriptor, ExperimentalFeatures,
-    Instance, InstanceDescriptor, MemoryHints, PowerPreference, PresentMode, Queue,
-    RequestAdapterOptions, Surface, SurfaceColorSpace, SurfaceConfiguration, SurfaceTarget,
-    TextureFormat, TextureUsages, Trace,
+    Adapter, Backends, Device, DeviceDescriptor, ExperimentalFeatures, Instance,
+    InstanceDescriptor, MemoryHints, PowerPreference, Queue, RequestAdapterOptions, TextureFormat,
+    Trace,
 };
 
 use crate::OPTIONAL_FEATURES;
@@ -15,24 +14,17 @@ use crate::REQUIRED_FEATURES;
 
 pub const HEADLESS_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
-const BACKEND_ORDER: &[Backends] = &[Backends::VULKAN];
+#[cfg(target_os = "macos")]
+const BACKEND: Backends = Backends::METAL;
+#[cfg(not(target_os = "macos"))]
+const BACKEND: Backends = Backends::VULKAN;
 
-pub struct Graphics {
-    instance: Instance,
+struct Graphics {
     adapter: Adapter,
     device: Device,
     queue: Queue,
     lost: Lost,
     pipelines: Pipelines,
-}
-
-pub struct Gpu {
-    pub surface: Surface<'static>,
-    pub device: Device,
-    pub queue: Queue,
-    pub config: SurfaceConfiguration,
-    pub adapter: String,
-    graphics: Arc<Graphics>,
 }
 
 pub struct Headless {
@@ -62,7 +54,6 @@ pub struct Lost(Arc<Mutex<LostState>>);
 #[derive(Default)]
 struct LostState {
     report: Option<LostReport>,
-    wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 fn shared() -> Lost {
@@ -77,7 +68,6 @@ fn poisoned(state: &mut LostState) {
             kind: LostKind::Lost,
             detail: detail.clone(),
         }),
-        wake: None,
     };
     grana_log::alert!(
         "the graphics device health lock was poisoned; the device is treated as lost"
@@ -122,24 +112,13 @@ impl Lost {
         lost
     }
 
-    pub fn wake_with(&self, wake: impl Fn() + Send + Sync + 'static) {
-        let mut state = self.0.lock_or_reset(poisoned);
-        state.wake = Some(Arc::new(wake));
-    }
-
     fn record(&self, kind: LostKind, detail: String) {
-        let wake = {
-            let mut state = self.0.lock_or_reset(poisoned);
-            if state.report.is_some() {
-                return;
-            }
-            grana_log::error!(target: "grana::gpu", kind = ?kind, %detail, "the graphics device was lost");
-            state.report = Some(LostReport { kind, detail });
-            state.wake.clone()
-        };
-        if let Some(wake) = wake {
-            wake();
+        let mut state = self.0.lock_or_reset(poisoned);
+        if state.report.is_some() {
+            return;
         }
+        grana_log::error!(target: "grana::gpu", kind = ?kind, %detail, "the graphics device was lost");
+        state.report = Some(LostReport { kind, detail });
     }
 
     pub fn reason(&self) -> Option<LostReport> {
@@ -148,47 +127,15 @@ impl Lost {
 }
 
 impl Graphics {
-    pub fn instance(&self) -> &Instance {
-        &self.instance
-    }
-
-    pub(crate) fn adapter(&self) -> &Adapter {
-        &self.adapter
-    }
-
-    pub fn backend(&self) -> wgpu::Backend {
-        self.adapter.get_info().backend
-    }
-
-    pub fn device(&self) -> &Device {
-        &self.device
-    }
-
-    pub fn queue(&self) -> &Queue {
-        &self.queue
-    }
-
-    pub fn lost(&self) -> Option<LostReport> {
-        self.lost.reason()
-    }
-
-    pub fn lost_handle(&self) -> &Lost {
-        &self.lost
-    }
-
-    pub fn pipelines(&self) -> &Pipelines {
-        &self.pipelines
-    }
-
-    pub fn description(&self) -> String {
+    fn description(&self) -> String {
         let info = self.adapter.get_info();
-        format!("{} · {:?}", info.name, info.backend)
+        format!("{} {}", info.name, info.backend)
     }
 }
 
 impl Headless {
     pub fn shared() -> Result<Self, String> {
-        let graphics = open(None)?;
+        let graphics = open()?;
         Ok(Self {
             device: graphics.device.clone(),
             queue: graphics.queue.clone(),
@@ -196,8 +143,8 @@ impl Headless {
         })
     }
 
-    pub fn graphics(&self) -> &Graphics {
-        &self.graphics
+    pub fn description(&self) -> String {
+        self.graphics.description()
     }
 
     pub fn format(&self) -> TextureFormat {
@@ -205,129 +152,15 @@ impl Headless {
     }
 
     pub fn lost(&self) -> Option<LostReport> {
-        self.graphics.lost()
+        self.graphics.lost.reason()
     }
 
     pub fn lost_handle(&self) -> &Lost {
-        self.graphics.lost_handle()
+        &self.graphics.lost
     }
 
     pub fn pipelines(&self) -> &Pipelines {
-        self.graphics.pipelines()
-    }
-}
-
-impl Gpu {
-    pub fn new<W>(window: W, size: [u32; 2]) -> Result<Self, String>
-    where
-        W: Into<SurfaceTarget<'static>> + Clone,
-    {
-        let surface = instance().create_surface(window).map_err(|error| {
-            format!("no graphics adapter can render grana (the window surface cannot be created: {error})")
-        })?;
-        let graphics = open(Some(&surface))
-            .map_err(|detail| format!("no graphics adapter can render grana ({detail})"))?;
-        Self::configure(graphics, surface, size)
-    }
-
-    fn configure(
-        graphics: Arc<Graphics>,
-        surface: Surface<'static>,
-        size: [u32; 2],
-    ) -> Result<Self, String> {
-        let description = graphics.description();
-        grana_log::out!("grana: using {description}");
-        let capabilities = surface.get_capabilities(graphics.adapter());
-        let Some(format) = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(|format| !format.is_srgb())
-        else {
-            return Err(format!(
-                "the window surface offers no linear colour format for display space bytes ({:?})",
-                capabilities.formats
-            ));
-        };
-        let config = SurfaceConfiguration {
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space: SurfaceColorSpace::Auto,
-            width: size[0].max(1),
-            height: size[1].max(1),
-            present_mode: PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-            alpha_mode: capabilities.alpha_modes[0],
-            view_formats: vec![],
-        };
-        surface.configure(&graphics.device, &config);
-        Ok(Self {
-            surface,
-            device: graphics.device.clone(),
-            queue: graphics.queue.clone(),
-            config,
-            adapter: description,
-            graphics,
-        })
-    }
-
-    pub fn graphics(&self) -> &Graphics {
-        &self.graphics
-    }
-
-    pub fn format(&self) -> TextureFormat {
-        self.config.format
-    }
-
-    pub fn lost(&self) -> Option<LostReport> {
-        self.graphics.lost()
-    }
-
-    pub fn lost_handle(&self) -> &Lost {
-        self.graphics.lost_handle()
-    }
-
-    pub fn pipelines(&self) -> &Pipelines {
-        self.graphics.pipelines()
-    }
-
-    pub fn size(&self) -> [u32; 2] {
-        [self.config.width, self.config.height]
-    }
-
-    pub fn resize(&mut self, size: [u32; 2]) {
-        if size[0] == 0 || size[1] == 0 {
-            return;
-        }
-        self.config.width = size[0];
-        self.config.height = size[1];
-        self.surface.configure(&self.device, &self.config);
-    }
-
-    pub fn pace(&mut self, paced: bool) {
-        let mode = match paced {
-            true => PresentMode::Fifo,
-            false => PresentMode::AutoNoVsync,
-        };
-        if self.config.present_mode == mode {
-            return;
-        }
-        self.config.present_mode = mode;
-        self.surface.configure(&self.device, &self.config);
-    }
-
-    pub fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
-        match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(frame) => Some(frame),
-            CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
-            CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                None
-            }
-            CurrentSurfaceTexture::Timeout
-            | CurrentSurfaceTexture::Occluded
-            | CurrentSurfaceTexture::Validation => None,
-        }
+        &self.graphics.pipelines
     }
 }
 
@@ -345,27 +178,19 @@ pub fn persist() {
         }
     };
     if let Some(graphics) = graphics {
-        graphics.pipelines().persist();
+        graphics.pipelines.persist();
     }
 }
 
-fn open(surface: Option<&Surface<'static>>) -> Result<Arc<Graphics>, String> {
+fn open() -> Result<Arc<Graphics>, String> {
     {
         let held =
             held().map_err(|_| "the shared graphics device lock was poisoned".to_string())?;
         if let Some(graphics) = held.as_ref() {
-            if let Some(surface) = surface
-                && !graphics.adapter.is_surface_supported(surface)
-            {
-                return Err(
-                    "the shared graphics adapter cannot present to this window; the process already holds a device without surface support"
-                        .to_string(),
-                );
-            }
             return Ok(Arc::clone(graphics));
         }
     }
-    let graphics = acquire(surface)?;
+    let graphics = acquire()?;
     let opened = Arc::new(graphics);
     let mut held =
         held().map_err(|_| "the shared graphics device lock was poisoned".to_string())?;
@@ -376,16 +201,15 @@ fn open(surface: Option<&Surface<'static>>) -> Result<Arc<Graphics>, String> {
     Ok(opened)
 }
 
-fn acquire(surface: Option<&Surface<'static>>) -> Result<Graphics, String> {
-    request(instance(), surface)
-        .map_err(|detail| format!("no graphics adapter is available ({detail})"))
+fn acquire() -> Result<Graphics, String> {
+    request(instance()).map_err(|detail| format!("no graphics adapter is available ({detail})"))
 }
 
 fn instance() -> &'static Instance {
     static INSTANCE: OnceLock<Instance> = OnceLock::new();
     INSTANCE.get_or_init(|| {
         Instance::new(InstanceDescriptor {
-            backends: BACKEND_ORDER[0],
+            backends: BACKEND,
             ..InstanceDescriptor::new_without_display_handle()
         })
     })
@@ -395,11 +219,11 @@ pub fn health() -> Option<LostReport> {
     shared().reason()
 }
 
-fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Graphics, String> {
+fn request(instance: &Instance) -> Result<Graphics, String> {
     let options = RequestAdapterOptions {
         power_preference: PowerPreference::HighPerformance,
         force_fallback_adapter: false,
-        compatible_surface: surface,
+        compatible_surface: None,
         apply_limit_buckets: false,
     };
     let requested = std::env::var("GRANA_GPU_ADAPTER")
@@ -408,7 +232,7 @@ fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Gr
         .filter(|value| !value.is_empty());
     let adapter = if let Some(wanted) = requested {
         let needle = wanted.to_ascii_lowercase();
-        let adapters = pollster::block_on(instance.enumerate_adapters(BACKEND_ORDER[0]));
+        let adapters = pollster::block_on(instance.enumerate_adapters(BACKEND));
         adapters
             .into_iter()
             .find(|adapter| {
@@ -416,8 +240,7 @@ fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Gr
                 let name = info.name.to_ascii_lowercase();
                 let short = format!("{:x}:{:x}", info.vendor, info.device);
                 let padded = format!("{:04x}:{:04x}", info.vendor, info.device);
-                (name.contains(&needle) || short == needle || padded == needle)
-                    && surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                name.contains(&needle) || short == needle || padded == needle
             })
             .ok_or_else(|| format!("no graphics adapter matches \"{wanted}\""))?
     } else {
@@ -449,7 +272,6 @@ fn request(instance: &Instance, surface: Option<&Surface<'static>>) -> Result<Gr
     let lost = Lost::watch(&device);
     let pipelines = Pipelines::new(&device);
     Ok(Graphics {
-        instance: instance.clone(),
         adapter,
         device,
         queue,

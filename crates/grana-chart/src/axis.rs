@@ -1,4 +1,4 @@
-use grana_ui::Rect;
+use grana_canvas::Rect;
 
 const TICK_LIMIT: usize = 24;
 const TICK_EPSILON: f32 = 1.0e-5;

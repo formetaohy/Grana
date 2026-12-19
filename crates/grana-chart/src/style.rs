@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Level, Palette, Rect, Theme, TypeStyle};
 use grana_i18n::Language;
-use grana_ui::{Level, Palette, Rect, Theme, TypeStyle};
 
 use crate::layout::Insets;
 

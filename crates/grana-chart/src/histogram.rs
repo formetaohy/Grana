@@ -1,6 +1,6 @@
 use glam::Vec2;
+use grana_canvas::{Corners, Painter, Rect};
 use grana_measure::Histogram;
-use grana_ui::{Corners, Painter, Rect};
 
 use crate::axis::Axis;
 use crate::decor::{Brush, BrushKind, Decor, Highlight};
@@ -122,7 +122,12 @@ pub fn paint(
     if histogram.peak() == 0
         && let Some(empty) = empty
     {
-        painter.text_in(frame, empty, empty_style(style), grana_ui::Align::Center);
+        painter.text_in(
+            frame,
+            empty,
+            empty_style(style),
+            grana_canvas::Align::Center,
+        );
     }
 }
 

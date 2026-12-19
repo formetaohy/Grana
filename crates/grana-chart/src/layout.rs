@@ -1,5 +1,5 @@
 use glam::Vec2;
-use grana_ui::Rect;
+use grana_canvas::Rect;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Insets {

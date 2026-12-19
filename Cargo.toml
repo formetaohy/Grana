@@ -6,18 +6,16 @@ exclude = ["crates/grana-plugin-guest"]
 [workspace.package]
 version = "0.2.3"
 edition = "2024"
-description = "Next-generation microscopy image visualization and analysis platform"
+description = "Microscopy visualization and analysis CLI for AI agents"
 license = "MIT"
 repository = "https://github.com/formetaohy/Grana"
 
 [workspace.dependencies]
-arboard = { version = "3", default-features = false }
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
-embed-resource = "3"
+clap = { version = "4.6", features = ["derive", "wrap_help"] }
 glam = { version = "0.30", features = ["bytemuck"] }
 half = "2"
 wgpu = "30"
-winit = "0.30"
 pollster = "0.4"
 rayon = "1"
 thiserror = "2"
@@ -33,8 +31,6 @@ time = { version = "0.3", features = ["formatting", "local-offset"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "time", "tracing-log"] }
-sys-locale = "0.3"
-rfd = "0.17"
 rustfft = "6.4"
 flate2 = "1"
 foldhash = "0.2"
@@ -43,7 +39,6 @@ fs4 = "1"
 hmac = "0.12"
 percent-encoding = "2"
 quick-xml = "0.41"
-slotmap = "1"
 zarrs = { version = "0.23", default-features = false, features = ["filesystem", "blosc", "zstd", "gzip", "sharding", "crc32c"] }
 blosc-src = "0.3"
 openh264 = "0.9"
@@ -73,10 +68,9 @@ zune-jpeg = "0.5"
 pure_jpegls = "2"
 sha2 = "0.10"
 semver = "1"
-self-replace = "1"
+tar = "0.4"
 ureq = "3"
 windows-sys = "0.61"
-zip = { version = "9", default-features = false, features = ["deflate"] }
 dicom-toolkit-jpeg2000 = "0.5"
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 oxiarc-lzma = { version = "0.4", default-features = false }
@@ -91,7 +85,6 @@ wasmtime-wasi = { version = "51" }
 grana-animation = { version = "0.2.3", path = "crates/grana-animation" }
 grana-archive = { version = "0.2.3", path = "crates/grana-archive" }
 grana-assign = { version = "0.2.3", path = "crates/grana-assign" }
-grana-brand = { version = "0.2.3", path = "crates/grana-brand" }
 grana-calibration = { version = "0.2.3", path = "crates/grana-calibration" }
 grana-chart = { version = "0.2.3", path = "crates/grana-chart" }
 grana-volume = { version = "0.2.3", path = "crates/grana-volume" }
@@ -106,7 +99,7 @@ grana-offline = { version = "0.2.3", path = "crates/grana-offline" }
 grana-ome = { version = "0.2.3", path = "crates/grana-ome" }
 grana-page = { version = "0.2.3", path = "crates/grana-page" }
 grana-report = { version = "0.2.3", path = "crates/grana-report" }
-grana-app = { version = "0.2.3", path = "crates/grana-app" }
+grana-cli = { version = "0.2.3", path = "crates/grana-cli" }
 grana-codec = { version = "0.2.3", path = "crates/grana-codec" }
 grana-geometry = { version = "0.2.3", path = "crates/grana-geometry" }
 grana-display = { version = "0.2.3", path = "crates/grana-display" }
@@ -122,8 +115,7 @@ grana-preview = { version = "0.2.3", path = "crates/grana-preview" }
 grana-raster = { version = "0.2.3", path = "crates/grana-raster" }
 grana-text = { version = "0.2.3", path = "crates/grana-text" }
 grana-vector = { version = "0.2.3", path = "crates/grana-vector" }
-grana-ui = { version = "0.2.3", path = "crates/grana-ui" }
-grana-editor = { version = "0.2.3", path = "crates/grana-editor" }
+grana-canvas = { version = "0.2.3", path = "crates/grana-canvas" }
 grana-exec = { version = "0.2.3", path = "crates/grana-exec" }
 grana-analysis = { version = "0.2.3", path = "crates/grana-analysis" }
 grana-localization = { version = "0.2.3", path = "crates/grana-localization" }
@@ -173,13 +165,8 @@ name = "grana"
 path = "src/main.rs"
 
 [dependencies]
-grana-app = { workspace = true }
-grana-gpu = { workspace = true }
+grana-cli = { workspace = true }
 grana-log = { workspace = true }
-grana-plugin-host = { workspace = true }
-
-[build-dependencies]
-embed-resource = { workspace = true }
 
 [lints]
 workspace = true

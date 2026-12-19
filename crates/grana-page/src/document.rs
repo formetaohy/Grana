@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use grana_canvas::{Color, Corners, Mark, Rect};
 use grana_chart::Page as Chart;
 use grana_i18n::Fault;
 use grana_text::{Contour, Curve};
-use grana_ui::{Color, Corners, Mark, Rect};
 use grana_vector::{Document, Paint, Rgba, Shape};
 
 use crate::Format;
@@ -65,13 +65,13 @@ pub fn placed(marks: &[Mark], offset: [f32; 2], scale: f32) -> Vec<Mark> {
     let point = |value: [f32; 2]| [offset[0] + value[0] * scale, offset[1] + value[1] * scale];
     let rect = |value: Rect| {
         Rect::from_min_max(
-            grana_ui::Vec2::from(point(value.min.to_array())),
-            grana_ui::Vec2::from(point(value.max.to_array())),
+            grana_canvas::Vec2::from(point(value.min.to_array())),
+            grana_canvas::Vec2::from(point(value.max.to_array())),
         )
     };
-    let corners = |value: grana_ui::Corners, bounds: Rect| {
+    let corners = |value: grana_canvas::Corners, bounds: Rect| {
         let resolved = value.resolved(bounds.size());
-        grana_ui::Corners {
+        grana_canvas::Corners {
             top_left: resolved.top_left * scale,
             top_right: resolved.top_right * scale,
             bottom_right: resolved.bottom_right * scale,

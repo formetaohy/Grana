@@ -1,8 +1,8 @@
 use glam::Vec2;
+use grana_canvas::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle, Theme};
 use grana_i18n::Language;
 use grana_measure::{NearestNeighbour, Ripley, Trend};
 use grana_profile::{DistanceProfile, DistanceSide, Profile};
-use grana_ui::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle, Theme};
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH};
@@ -403,8 +403,8 @@ impl SeriesPage {
         );
     }
 
-    pub(crate) fn marks(&self) -> Vec<grana_ui::Mark> {
-        let mut recorder = grana_ui::Recorder::new(Theme::dark());
+    pub(crate) fn marks(&self) -> Vec<grana_canvas::Mark> {
+        let mut recorder = grana_canvas::Recorder::new(Theme::dark());
         let size = self.size();
         let points = Vec2::new(size[0] as f32, size[1] as f32);
         let page = Rect::from_min_size(Vec2::ZERO, points);
