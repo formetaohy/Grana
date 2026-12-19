@@ -529,7 +529,7 @@ fn visible_stamp(set: &ObjectSet, range: [u32; 2], frames: &[Frame]) -> u64 {
 }
 
 struct ColorSample {
-    state: grana_display::ColorState<grana_scene::ObjectColor>,
+    state: grana_display::ColorState<grana_scene::ColumnKey>,
     color: [f32; 3],
     count: usize,
     table: Option<u64>,

@@ -52,11 +52,27 @@ pub(crate) fn write(
     }
     let page_format =
         grana_page::Format::of(path).ok_or_else(|| grana_page::Format::fault(path))?;
+    let palette = scene.track_colors(object)?;
+    let slots = tracks
+        .tracks()
+        .iter()
+        .enumerate()
+        .map(|(index, track)| (track.id(), index))
+        .collect::<std::collections::HashMap<_, _>>();
     let colors = tracks
         .layout()
         .order()
         .iter()
-        .map(|track| object.track_color(*track))
+        .map(|track| {
+            slots
+                .get(track)
+                .and_then(|index| {
+                    palette
+                        .as_ref()
+                        .and_then(|colors| colors.get(*index).copied())
+                })
+                .unwrap_or_else(|| object.color())
+        })
         .collect::<Vec<_>>();
     let mut ui: Ui<()> = Ui::new(device, queue, format, pipelines);
     ui.resize(size);

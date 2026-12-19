@@ -69,7 +69,7 @@ pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault>
         let Some(frame) = set.frame_shared(time)? else {
             continue;
         };
-        let metric = set.label_metric();
+        let column = scene.label_column(set)?;
         let values = scene.label_values(set)?;
         let anchors = frame.anchors();
         for (index, anchor) in anchors.into_iter().enumerate() {
@@ -86,7 +86,7 @@ pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault>
                 low: bounds.min(),
                 high: bounds.max(),
                 text: text(
-                    metric,
+                    column.as_ref(),
                     values
                         .as_ref()
                         .and_then(|values| values.get(index).copied()),
@@ -105,12 +105,12 @@ pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault>
     Ok(labels)
 }
 
-fn text(metric: Option<grana_scene::ObjectColor>, value: Option<f32>, index: usize) -> String {
-    let Some(metric) = metric else {
+fn text(column: Option<&grana_measure::Column>, value: Option<f32>, index: usize) -> String {
+    let Some(column) = column else {
         return (index + 1).to_string();
     };
     match value {
-        Some(value) if value.is_finite() => crate::value(value, metric.unit(), metric.decimals()),
+        Some(value) if value.is_finite() => crate::value(value, column.unit(), column.decimals()),
         _ => "\u{2026}".to_string(),
     }
 }

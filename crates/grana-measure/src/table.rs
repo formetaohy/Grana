@@ -24,11 +24,11 @@ use crate::sample::Sample;
 use crate::spatial;
 use grana_volume::Space;
 
-pub(crate) fn neighbour_key() -> String {
+pub fn neighbour_key() -> String {
     length_key("nearest_distance")
 }
 
-pub(crate) const NEIGHBOUR_LABEL: &str = "nearest neighbour";
+pub const NEIGHBOUR_LABEL: &str = "nearest neighbour";
 
 pub type ColumnValues = Vec<(usize, Arc<Vec<Measured>>)>;
 
@@ -445,7 +445,14 @@ impl ObjectCell {
             Self::Track => tracks
                 .and_then(|set| set.track_at(frame.time(), id))
                 .map_or(0.0, |track| f64::from(track.raw())),
-            Self::Measure(measurement) => measurement.value(frame.objects(), object, step),
+            Self::Measure(measurement) => measurement.measure(
+                frame.objects(),
+                object,
+                step,
+                tracks,
+                frame.time(),
+                frame_interval,
+            ),
             Self::Relation { index, field } => field.value(frame.relations()[*index], id),
             Self::Child { .. } => {
                 panic!("a child cell reads its frame columns outside one object at a time")
@@ -1004,7 +1011,13 @@ impl Table {
                 };
                 let row = row as usize;
                 for (slot, (_, value)) in entries.iter().enumerate() {
-                    collected[slot][row].push(value.of(&frame, object, self.step));
+                    collected[slot][row].push(value.of(
+                        &frame,
+                        object,
+                        self.step,
+                        self.tracks.as_deref(),
+                        self.frame_interval,
+                    ));
                 }
             }
         });
@@ -1030,7 +1043,13 @@ impl Table {
                 let values = &mut collected[slot][row];
                 values.clear();
                 for object in 0..frame.objects().count() {
-                    values.push(value.of(&frame, object, self.step));
+                    values.push(value.of(
+                        &frame,
+                        object,
+                        self.step,
+                        self.tracks.as_deref(),
+                        self.frame_interval,
+                    ));
                 }
             }
         });
@@ -1059,7 +1078,13 @@ impl Table {
                 };
                 let row = row as usize;
                 for (slot, (_, value)) in entries.iter().enumerate() {
-                    collected[slot][row].push(value.of(&frame, object, self.step));
+                    collected[slot][row].push(value.of(
+                        &frame,
+                        object,
+                        self.step,
+                        self.tracks.as_deref(),
+                        self.frame_interval,
+                    ));
                 }
             }
         });
@@ -1279,7 +1304,14 @@ impl Table {
                 let Some(row) = self.row_of_track(track) else {
                     continue;
                 };
-                collected[row as usize].push(measurement.value(frame.objects(), object, self.step));
+                collected[row as usize].push(measurement.measure(
+                    frame.objects(),
+                    object,
+                    self.step,
+                    self.tracks.as_deref(),
+                    frame.time(),
+                    self.frame_interval,
+                ));
             }
         });
         self.aggregate_columns(collected)
@@ -1349,7 +1381,14 @@ impl Table {
         self.source.visit_all(&mut |frame: Frame<'_>| {
             let mut collected = Vec::with_capacity(frame.objects().count());
             for object in 0..frame.objects().count() {
-                collected.push(measurement.value(frame.objects(), object, self.step));
+                collected.push(measurement.measure(
+                    frame.objects(),
+                    object,
+                    self.step,
+                    self.tracks.as_deref(),
+                    frame.time(),
+                    self.frame_interval,
+                ));
             }
             aggregated.insert(frame.time(), self.aggregate.apply(&collected));
         });
@@ -1442,7 +1481,14 @@ impl Table {
                 let Some(row) = self.row_of_molecule(group) else {
                     continue;
                 };
-                collected[row as usize].push(measurement.value(frame.objects(), object, self.step));
+                collected[row as usize].push(measurement.measure(
+                    frame.objects(),
+                    object,
+                    self.step,
+                    self.tracks.as_deref(),
+                    frame.time(),
+                    self.frame_interval,
+                ));
             }
         });
         self.aggregate_columns(collected)
@@ -1898,9 +1944,23 @@ enum Value {
 }
 
 impl Value {
-    fn of(self, frame: &Frame<'_>, object: usize, step: f32) -> f64 {
+    fn of(
+        self,
+        frame: &Frame<'_>,
+        object: usize,
+        step: f32,
+        tracks: Option<&TrackSet>,
+        frame_interval: f32,
+    ) -> f64 {
         match self {
-            Self::Measurement(measurement) => measurement.value(frame.objects(), object, step),
+            Self::Measurement(measurement) => measurement.measure(
+                frame.objects(),
+                object,
+                step,
+                tracks,
+                frame.time(),
+                frame_interval,
+            ),
             Self::Relation { index, field } => {
                 field.value(frame.relations()[index], frame.objects().id(object))
             }
@@ -2287,7 +2347,7 @@ fn aggregate_relation_column(
 ) -> Column {
     let base = field.column(row.key(), row.target(), row.shift());
     Column::new(
-        base.label().to_string(),
+        format!("{} · {}", base.label(), aggregate.name()),
         format!("{}_{}", base.key(), aggregate.key()),
         base.unit().in_space(space),
         base.decimals(),
@@ -2296,7 +2356,7 @@ fn aggregate_relation_column(
 
 fn aggregate_column(base: &Column, aggregate: Aggregate) -> Column {
     Column::new(
-        base.label().to_string(),
+        format!("{} · {}", base.label(), aggregate.name()),
         format!("{}_{}", base.key(), aggregate.key()),
         base.unit(),
         base.decimals(),

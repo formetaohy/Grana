@@ -2,9 +2,8 @@ use glam::Vec2;
 use grana_chart::{DistributionStyle, Heading, SeriesChart, SeriesPage, Style};
 use grana_display::Palette;
 use grana_i18n::Language;
-use grana_measure::{Aggregate, TrackMeasurement};
 use grana_object::{Dynamics, Link, TrackId, TrackLink, TrackSet};
-use grana_scene::{Job, ObjectSet, ObjectSetId, RelationField, TrackColor};
+use grana_scene::{ColumnKey, Job, ObjectSet, ObjectSetId};
 use grana_session::Command;
 use grana_ui::{
     Align, BuildContext, Color, Corners, Cursor, Element, Icon, Key, Length, Rect, Role, State,
@@ -527,6 +526,14 @@ fn lineage<'a>(
     let merge_parents = state.workspace.merge_parents.clone();
     let reparent = state.workspace.reparent;
     let revision = object.revision().raw();
+    let document = object.document().raw();
+    let track_colors = state.scene.track_colors(object).ok().flatten();
+    let track_slots = set
+        .tracks()
+        .iter()
+        .enumerate()
+        .map(|(index, track)| (track.id(), index))
+        .collect::<std::collections::HashMap<_, _>>();
     let background = grana_ui::canvas(Length::Fill, rect.height())
         .view(
             (
@@ -703,6 +710,7 @@ fn lineage<'a>(
         .view(
             (
                 revision,
+                document,
                 lane_count,
                 selected,
                 window.first,
@@ -730,7 +738,15 @@ fn lineage<'a>(
                     let tint = if chosen {
                         accent
                     } else {
-                        Color::from_rgb_f32(object.track_color(track_id))
+                        let color = track_slots
+                            .get(&track_id)
+                            .and_then(|index| {
+                                track_colors
+                                    .as_ref()
+                                    .and_then(|colors| colors.get(*index).copied())
+                            })
+                            .unwrap_or_else(|| object.color());
+                        Color::from_rgb_f32(color)
                     };
                     for link in set.parents(track_id) {
                         let Some(parent_track) = set.track(link.parent()) else {
@@ -1440,51 +1456,21 @@ fn appearance<'a>(
 ) -> Option<Element<'a, Message>> {
     object.tracks()?;
     let language = ctx.language();
-    let mut metrics = object
-        .colorable_track_measurements()
-        .into_iter()
-        .map(|measurement| {
+    let columns = state.scene.track_columns(id).ok()?;
+    let metrics = columns
+        .iter()
+        .map(|column| {
             (
-                TrackColor::Measurement(measurement),
-                measurement_label(language, measurement),
+                ColumnKey::new(column.key()),
+                grana_i18n::measure::column(language, column.label()),
             )
         })
         .collect::<Vec<_>>();
-    for relation in object.relations() {
-        let name = state.scene.objects.get(relation.target()).map_or_else(
-            || grana_i18n::track::target(language).to_string(),
-            |target| target.name().to_string(),
-        );
-        let shift = match relation.shift() {
-            0 => String::new(),
-            shift => format!(" t{shift:+}"),
-        };
-        for field in RelationField::CONTINUOUS {
-            let field_text = relation_field_label(language, field);
-            for aggregate in Aggregate::ALL {
-                metrics.push((
-                    TrackColor::Relation {
-                        target: relation.target(),
-                        field,
-                        aggregate,
-                        shift: relation.shift(),
-                    },
-                    grana_i18n::track::relation_metric(
-                        language,
-                        &name,
-                        &field_text,
-                        &shift,
-                        &aggregate_label(language, aggregate),
-                    ),
-                ));
-            }
-        }
-    }
     if metrics.is_empty() {
         return None;
     }
     let coloring = object.track_coloring().clone();
-    let extent = object.track_extent();
+    let extent = state.scene.track_extent(object).ok().flatten();
     let mut children = vec![view::card_title(
         ctx,
         Icon::Sparkles,
@@ -1515,10 +1501,10 @@ fn appearance<'a>(
                 let metric = index
                     .checked_sub(1)
                     .and_then(|index| metrics_for_select.get(index))
-                    .map(|(metric, _)| *metric);
+                    .map(|(metric, _)| metric.clone());
                 let mut next = coloring_for_select.clone();
                 if next.set_metric(metric) {
-                    if metric.is_some() {
+                    if next.metric().is_some() {
                         next.set_manual(None);
                     }
                     Message::Command(Command::SetTrackColoring {
@@ -1532,7 +1518,11 @@ fn appearance<'a>(
         ),
     ]));
     if let Some(metric) = coloring.metric() {
-        let (unit, decimals) = (metric.unit(), metric.decimals());
+        let column = columns.iter().find(|column| column.key() == metric.key())?;
+        if column.is_categorical() {
+            return Some(view::card(ctx, 6.0, children));
+        }
+        let (unit, decimals) = (column.unit(), column.decimals());
         let palettes = Palette::ALL
             .iter()
             .map(|palette| palette.name().to_string())
@@ -1678,20 +1668,6 @@ fn appearance<'a>(
         }
     }
     Some(view::card(ctx, 6.0, children))
-}
-
-fn measurement_label(language: Language, measurement: TrackMeasurement) -> String {
-    grana_i18n::measure::term(language, measurement.label())
-        .unwrap_or_else(|| measurement.label().to_string())
-}
-
-fn relation_field_label(language: Language, field: RelationField) -> String {
-    grana_i18n::measure::term(language, field.label()).unwrap_or_else(|| field.label().to_string())
-}
-
-fn aggregate_label(language: Language, aggregate: Aggregate) -> String {
-    grana_i18n::measure::term(language, aggregate.name())
-        .unwrap_or_else(|| aggregate.name().to_string())
 }
 
 fn combo<'a>(

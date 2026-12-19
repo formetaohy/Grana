@@ -293,6 +293,13 @@ impl Track {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TrackLineage {
+    generation: u32,
+    root: TrackId,
+    division_frame: Option<u32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct TrackSet {
     frame_interval: f32,
@@ -303,6 +310,7 @@ pub struct TrackSet {
     divisions: usize,
     merges: usize,
     layout: TrackLayout,
+    lineage: Vec<TrackLineage>,
     source: TrackIdSource,
 }
 
@@ -433,9 +441,11 @@ impl TrackSet {
             divisions,
             merges,
             layout: TrackLayout::default(),
+            lineage: Vec::new(),
             source,
         };
         set.layout = TrackLayout::of(&set);
+        set.lineage = lineage_of(&set);
         Ok(set)
     }
 
@@ -644,6 +654,28 @@ impl TrackSet {
     pub fn statistics(&self, id: TrackId) -> Option<TrackStatistics> {
         self.track(id)
             .map(|track| track.statistics(self.frame_interval))
+    }
+
+    pub fn generation(&self, id: TrackId) -> Option<u32> {
+        self.position(id).map(|slot| self.lineage[slot].generation)
+    }
+
+    pub fn root(&self, id: TrackId) -> Option<TrackId> {
+        self.position(id).map(|slot| self.lineage[slot].root)
+    }
+
+    pub fn division_frame(&self, id: TrackId) -> Option<u32> {
+        self.position(id)
+            .and_then(|slot| self.lineage[slot].division_frame)
+    }
+
+    pub fn cell_cycle(&self, id: TrackId) -> Option<f64> {
+        let track = self.track(id)?;
+        let frame = self.division_frame(id)?;
+        Some(
+            f64::from(frame.saturating_sub(1).saturating_sub(track.start()))
+                * f64::from(self.frame_interval),
+        )
     }
 
     pub fn parents(&self, id: TrackId) -> impl Iterator<Item = TrackLink> + '_ {
@@ -941,6 +973,74 @@ fn push(
             grana_geometry::push_tube(vertices, indices, &positions, &radii, object);
         }
     }
+}
+
+fn lineage_of(set: &TrackSet) -> Vec<TrackLineage> {
+    let count = set.tracks.len();
+    let slots = set
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| (track.id(), index))
+        .collect::<HashMap<_, _>>();
+    let mut generation = vec![None; count];
+    let mut root = vec![None; count];
+    for start in 0..count {
+        let mut stack = vec![(start, false)];
+        while let Some((index, expanded)) = stack.pop() {
+            if generation[index].is_some() && root[index].is_some() {
+                continue;
+            }
+            let id = set.tracks[index].id();
+            let parents = set.parents(id).collect::<Vec<_>>();
+            if parents.is_empty() {
+                generation[index] = Some(0);
+                root[index] = Some(id);
+                continue;
+            }
+            if !expanded {
+                stack.push((index, true));
+                for link in &parents {
+                    let parent = slots[&link.parent()];
+                    if generation[parent].is_none() || root[parent].is_none() {
+                        stack.push((parent, false));
+                    }
+                }
+                continue;
+            }
+            let mut deepest = 0u32;
+            let mut origin: Option<TrackId> = None;
+            for link in &parents {
+                let parent = slots[&link.parent()];
+                let parent_generation =
+                    generation[parent].expect("a parent generation is resolved");
+                let step = u32::from(link.kind() == Link::Division);
+                deepest = deepest.max(parent_generation + step);
+                let parent_root = root[parent].expect("a parent root is resolved");
+                origin = Some(origin.map_or(parent_root, |held| held.min(parent_root)));
+            }
+            generation[index] = Some(deepest);
+            root[index] = origin;
+        }
+    }
+    set.tracks
+        .iter()
+        .enumerate()
+        .map(|(index, track)| {
+            let division_frame = set
+                .child_links(track.id())
+                .filter(|link| link.kind() == Link::Division)
+                .filter_map(|link| set.track(link.child()))
+                .map(Track::start)
+                .min()
+                .map(|start| start + 1);
+            TrackLineage {
+                generation: generation[index].expect("every track has a generation"),
+                root: root[index].expect("every track has a root"),
+                division_frame,
+            }
+        })
+        .collect()
 }
 
 fn distance(left: [f32; 3], right: [f32; 3]) -> f64 {

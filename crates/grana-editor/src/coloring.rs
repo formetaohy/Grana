@@ -1,5 +1,6 @@
 use grana_display::{Coloring, Extent, Palette};
-use grana_scene::{ObjectColor, ObjectSetId};
+use grana_measure::Column;
+use grana_scene::{ColumnKey, ObjectSetId};
 use grana_session::Command;
 use grana_ui::{Align, BuildContext, Color, Element, Length, Level, Role, TextStyle};
 
@@ -8,8 +9,9 @@ use crate::message::Message;
 pub(crate) struct Input<'a> {
     pub salt: &'a str,
     pub set: ObjectSetId,
-    pub coloring: &'a Coloring<ObjectColor>,
-    pub measurements: &'a [(ObjectColor, String)],
+    pub coloring: &'a Coloring<ColumnKey>,
+    pub options: &'a [(ColumnKey, String)],
+    pub column: Option<&'a Column>,
     pub color: [f32; 3],
     pub extent: Option<Extent>,
     pub width: f32,
@@ -23,7 +25,8 @@ pub(crate) fn edit<'a>(
         salt,
         set,
         coloring,
-        measurements,
+        options: measurements,
+        column,
         color,
         width,
         ..
@@ -36,24 +39,27 @@ pub(crate) fn edit<'a>(
     options.extend(
         measurements
             .iter()
-            .map(|(metric, label)| (Some(*metric), label.clone())),
+            .map(|(metric, label)| (Some(metric.clone()), label.clone())),
     );
     let current = coloring.metric();
+    let shown = current.clone();
     children.push(crate::inspector::form_combo(
         ctx,
         &format!("{salt}.metric"),
         grana_i18n::inspector::color_by(language),
         &options,
-        Some(current),
+        Some(shown),
         width - crate::panel::FORM_LABEL,
         {
             let base = base.clone();
-            move |chosen: Option<ObjectColor>| {
+            let current = current.clone();
+            move |chosen: Option<ColumnKey>| {
+                let chosen = chosen.clone();
                 if chosen == current {
                     return Message::Noop;
                 }
                 let mut next = base.clone();
-                next.set_metric(chosen);
+                next.set_metric(chosen.clone());
                 if chosen.is_some() {
                     next.set_manual(None);
                 }
@@ -65,7 +71,10 @@ pub(crate) fn edit<'a>(
         children.push(uniform(ctx, salt, set, color));
         return children;
     };
-    if metric.categorical() {
+    let Some(column) = column else {
+        return children;
+    };
+    if column.is_categorical() || metric.is_object() {
         return children;
     }
     let palettes = Palette::ALL
@@ -126,14 +135,14 @@ pub(crate) fn edit<'a>(
         })
         .collect::<Vec<_>>();
     children.push(grana_ui::widget::gradient_bar(&colors, 12.0));
-    children.extend(range(ctx, input, metric));
+    children.extend(range(ctx, input, column));
     children
 }
 
 fn range<'a>(
     ctx: &mut BuildContext<'_, Message>,
     input: Input<'_>,
-    metric: ObjectColor,
+    column: &Column,
 ) -> Vec<Element<'a, Message>> {
     let Input {
         salt,
@@ -147,8 +156,8 @@ fn range<'a>(
     let palette = theme.palette;
     let language = ctx.language();
     let base = coloring.clone();
-    let unit = metric.unit();
-    let decimals = metric.decimals();
+    let unit = column.unit();
+    let decimals = column.decimals();
     let mut children = Vec::new();
     match (coloring.manual(), extent) {
         (Some((minimum, maximum)), _) => {
@@ -235,7 +244,7 @@ fn range<'a>(
     children
 }
 
-fn apply(set: ObjectSetId, coloring: Coloring<ObjectColor>) -> Message {
+fn apply(set: ObjectSetId, coloring: Coloring<ColumnKey>) -> Message {
     Message::Command(Command::SetObjectColoring { set, coloring })
 }
 

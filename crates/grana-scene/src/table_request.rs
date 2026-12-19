@@ -298,6 +298,14 @@ impl TableRequest {
     }
 
     pub fn build(self) -> Result<Table, grana_i18n::Fault> {
+        self.assemble(true)
+    }
+
+    pub(crate) fn build_columns(self) -> Result<Table, grana_i18n::Fault> {
+        self.assemble(false)
+    }
+
+    fn assemble(self, retain_columns: bool) -> Result<Table, grana_i18n::Fault> {
         let Self {
             key,
             source,
@@ -386,6 +394,9 @@ impl TableRequest {
                     }
                 }
             }
+        }
+        if !retain_columns {
+            return Ok(table);
         }
         let plugin_values = match &plugin {
             None => None,

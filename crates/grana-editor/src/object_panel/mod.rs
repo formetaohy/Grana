@@ -1,11 +1,10 @@
 use glam::Vec2;
 use grana_analysis::applied::Limit;
 use grana_i18n::Language;
-use grana_measure::{ChildField, ColocMetric, Dimension, Group};
+use grana_measure::{Dimension, Group};
 use grana_scene::{
-    IntensitySource, Item, Job, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSet,
-    ObjectSetId, ParamAxis, ParamField, ParamScale, Provenance, RelationField, SEGMENT_FIELDS,
-    Scene,
+    ColumnKey, IntensitySource, Item, Job, ObjectFrame, ObjectKind, ObjectParams, ObjectSet,
+    ObjectSetId, ParamAxis, ParamField, ParamScale, Provenance, SEGMENT_FIELDS, Scene,
 };
 use grana_session::Command;
 use grana_ui::{
@@ -37,7 +36,7 @@ use appearance::{appearance, appearance_fields};
 use card::header_row;
 use classifier::classifier;
 use detail::{attached, curated, detect, importing, origin, params, seeds, summary};
-use metrics::{child_metrics, children_section, coloc_metrics, label_metrics, measure};
+use metrics::{children_section, column_options, label_metrics, measure};
 use relations::relations;
 
 const HEADER: f32 = 36.0;

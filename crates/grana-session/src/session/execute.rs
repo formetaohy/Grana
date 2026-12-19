@@ -830,8 +830,8 @@ impl Session {
                 }
             }
             Command::SetTrackColoring { set, coloring } => {
-                if let Some(target) = self.object_mut(set) {
-                    target.set_track_coloring(coloring);
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.set_track_coloring(set, coloring);
                 }
             }
             Command::SelectTrack { set, track } => {

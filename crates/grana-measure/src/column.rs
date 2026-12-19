@@ -45,6 +45,8 @@ impl Dimension {
     }
 }
 
+pub const OBJECT_KEY: &str = "object";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
@@ -319,12 +321,12 @@ impl Column {
         self.categories.is_some()
     }
 
-    pub(crate) fn possibly_absent(mut self) -> Self {
+    pub fn possibly_absent(mut self) -> Self {
         self.completeness = Completeness::Possibly;
         self
     }
 
-    pub(crate) fn with_unit(mut self, space: Space) -> Self {
+    pub fn with_unit(mut self, space: Space) -> Self {
         self.unit = self.unit.in_space(space);
         self
     }

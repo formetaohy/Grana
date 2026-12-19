@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use grana_display::Coloring;
-use grana_measure::{ChildField, ColocPair, Group, TrackMeasurement, channel_keys, relation_keys};
+use grana_measure::{ColocMetric, ColocPair, Group, channel_keys, relation_keys};
 use grana_scene::{
-    Annotation, AnnotationState, Criteria, FilterRange, LassoPath, MaskFilter, ObjectColor,
-    ObjectKind, ObjectSetId, ObjectSetKey, Scene, TrackColor,
+    Annotation, AnnotationState, ColumnKey, Criteria, FilterRange, LassoPath, MaskFilter,
+    ObjectKind, ObjectSetId, ObjectSetKey, Scene,
 };
 use grana_volume::Region;
 use grana_warp::Warp;
@@ -667,27 +667,87 @@ impl Protocol {
         });
         for spec in &self.sets {
             let id = builder.ids[&spec.key];
+            let coloc_keys = match &spec.object_coloc {
+                Some(pair) => {
+                    let set = builder
+                        .scene
+                        .objects
+                        .get(id)
+                        .expect("the staged object set exists");
+                    let channels = &names[..set.measured_channels()];
+                    let keys = channel_keys(channels);
+                    let a = channels
+                        .iter()
+                        .position(|name| name == &pair.a)
+                        .ok_or_else(|| {
+                            ProtocolError::Invalid(format!(
+                                "{} colocalizes the missing channel {}",
+                                spec.name, pair.a
+                            ))
+                        })?;
+                    let b = channels
+                        .iter()
+                        .position(|name| name == &pair.b)
+                        .ok_or_else(|| {
+                            ProtocolError::Invalid(format!(
+                                "{} colocalizes the missing channel {}",
+                                spec.name, pair.b
+                            ))
+                        })?;
+                    let pair = ColocPair::new(a, b);
+                    ColocMetric::ALL
+                        .into_iter()
+                        .map(|metric| metric.column(pair, channels, &keys).key().to_string())
+                        .collect::<Vec<_>>()
+                }
+                None => Vec::new(),
+            };
             if let Some(color) = &spec.color_by {
-                let coloring = object_coloring(color, builder.scene, id, &keys)?;
-                builder.scene.set_object_coloring(id, coloring);
+                let columns = builder
+                    .scene
+                    .object_columns(id)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+                if !columns.iter().any(|column| column.key() == color.key())
+                    && !coloc_keys.contains(&color.key)
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the set {} colors its objects by {}, which its measurement table does not carry",
+                        spec.name, color.key
+                    )));
+                }
+                builder.scene.set_object_coloring(id, coloring(color));
             }
             if let Some(color) = &spec.track_by {
-                let coloring = track_coloring(color, builder.scene)?;
-                builder
+                let columns = builder
                     .scene
-                    .objects
-                    .get_mut(id)
-                    .expect("the staged object set exists")
-                    .set_track_coloring(coloring);
+                    .track_columns(id)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+                if !columns.iter().any(|column| column.key() == color.key())
+                    && !coloc_keys.contains(&color.key)
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the set {} colors its tracks by {}, which its track table does not carry",
+                        spec.name, color.key
+                    )));
+                }
+                builder.scene.set_track_coloring(id, coloring(color));
             }
             if let Some(label) = &spec.label {
-                let set = builder
+                let columns = builder
                     .scene
-                    .objects
-                    .get(id)
-                    .expect("the staged object set exists");
-                let metric = label.metric(set, builder.scene, &keys)?;
-                builder.scene.set_label_metric(id, Some(metric));
+                    .object_columns(id)
+                    .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
+                if !columns.iter().any(|column| column.key() == label)
+                    && !coloc_keys.contains(label)
+                {
+                    return Err(ProtocolError::Invalid(format!(
+                        "the set {} labels its objects by {}, which its measurement table does not carry",
+                        spec.name, label
+                    )));
+                }
+                builder
+                    .scene
+                    .set_label_metric(id, Some(ColumnKey::new(label.as_str())));
             }
         }
         let mask = masks.iter().rev().flatten().next().copied();
@@ -1347,208 +1407,15 @@ fn channel(names: &[String], name: &str) -> Result<usize, ProtocolError> {
     }
 }
 
-fn object_coloring(
-    spec: &ColorSpec,
-    scene: &Scene,
-    id: ObjectSetId,
-    keys: &[String],
-) -> Result<Coloring<ObjectColor>, ProtocolError> {
+fn coloring(spec: &ColorSpec) -> Coloring<ColumnKey> {
     let mut coloring = Coloring::new();
     coloring.set_palette(spec.palette());
     coloring.set_reversed(spec.reversed);
     if let Some([low, high]) = spec.range {
         coloring.set_manual(Some((low, high)));
     }
-    if spec.external {
-        let set = scene
-            .objects
-            .get(id)
-            .ok_or_else(|| ProtocolError::Invalid("the staged object set exists".to_string()))?;
-        let key = spec
-            .key
-            .as_deref()
-            .expect("a checked color names an external column");
-        let index = set
-            .external_columns()
-            .iter()
-            .position(|column| column.key() == key && column.is_categorical())
-            .ok_or_else(|| {
-                ProtocolError::Invalid(format!(
-                    "the set {} carries no categorical external column {key}",
-                    set.name()
-                ))
-            })?;
-        coloring.set_metric(Some(ObjectColor::External(index as u32)));
-        return Ok(coloring);
-    }
-    if let Some(pair) = &spec.pair {
-        let names = scene
-            .dataset
-            .channels()
-            .iter()
-            .map(|channel| channel.name().to_string())
-            .collect::<Vec<_>>();
-        let metric = spec.coloc_metric().ok_or_else(|| {
-            ProtocolError::Invalid("an object colocalization color names a measurement".to_string())
-        })?;
-        coloring.set_metric(Some(ObjectColor::Coloc {
-            pair: ColocPair::new(channel(&names, &pair.a)?, channel(&names, &pair.b)?),
-            metric,
-        }));
-        return Ok(coloring);
-    }
-    let metric = if spec.child {
-        let target = spec
-            .target
-            .as_deref()
-            .expect("a checked color names a child set");
-        let child = scene
-            .objects
-            .iter()
-            .find(|set| set.key().as_str() == target)
-            .ok_or_else(|| {
-                ProtocolError::Invalid(format!(
-                    "the color names the child set {target}, which is not an object set of the scene"
-                ))
-            })?;
-        let key = spec
-            .key
-            .as_deref()
-            .expect("a checked color names a child measurement");
-        let field = ChildField::parse(key, spec.aggregate.as_deref(), keys)
-            .filter(|field| child.child_fields().contains(field))
-            .ok_or_else(|| {
-                ProtocolError::Invalid(format!(
-                    "the set {} has no child measurement {key}",
-                    child.name()
-                ))
-            })?;
-        if child.relation(id, 0).is_none() {
-            return Err(ProtocolError::Invalid(format!(
-                "the child set {} does not relate to the colored set",
-                child.name()
-            )));
-        }
-        ObjectColor::Child {
-            target: child.id(),
-            field,
-        }
-    } else {
-        match (&spec.key, &spec.target) {
-            (Some(key), _) if key == crate::spec::IDENTITY_KEY => ObjectColor::Identity,
-            (Some(key), _)
-                if key == grana_measure::CLASS_KEY || key == grana_measure::PROBABILITY_KEY =>
-            {
-                let set = scene.objects.get(id).expect("the staged object set exists");
-                if set.classifier().is_none() {
-                    return Err(ProtocolError::Invalid(format!(
-                        "the color names a classifier metric of {}, which does not classify",
-                        set.name()
-                    )));
-                }
-                if key == grana_measure::CLASS_KEY {
-                    ObjectColor::ClassifierClass
-                } else {
-                    ObjectColor::ClassifierProbability
-                }
-            }
-            (Some(key), _) => {
-                let set = scene.objects.get(id).expect("the staged object set exists");
-                if let Some(index) = set
-                    .formula_columns()
-                    .iter()
-                    .position(|column| column.key() == key)
-                {
-                    ObjectColor::Formula(index as u32)
-                } else {
-                    let measurement = set
-                        .colorable_measurements()
-                        .into_iter()
-                        .find(|measurement| measurement.key(keys) == *key)
-                        .ok_or_else(|| {
-                            ProtocolError::Invalid(format!(
-                                "the set {} has no colorable measurement {key}",
-                                set.name()
-                            ))
-                        })?;
-                    ObjectColor::Measurement(measurement)
-                }
-            }
-            (_, Some(target)) => {
-                let target = scene
-                    .objects
-                    .iter()
-                    .find(|set| set.key().as_str() == target)
-                    .map(|set| set.id())
-                    .ok_or_else(|| {
-                        ProtocolError::Invalid(format!(
-                            "the color names the relation target {target}, which is not an object set of the scene"
-                        ))
-                    })?;
-                ObjectColor::Relation {
-                    target,
-                    field: spec
-                        .field()
-                        .expect("a checked color names a relation field"),
-                    shift: spec.shift,
-                }
-            }
-            _ => unreachable!("a checked color names one measurement or relation"),
-        }
-    };
-    coloring.set_metric(Some(metric));
-    Ok(coloring)
-}
-
-fn track_coloring(spec: &ColorSpec, scene: &Scene) -> Result<Coloring<TrackColor>, ProtocolError> {
-    if spec.external {
-        return Err(ProtocolError::Invalid(
-            "the tracks are colored by an external column".to_string(),
-        ));
-    }
-    let mut coloring = Coloring::new();
-    coloring.set_palette(spec.palette());
-    coloring.set_reversed(spec.reversed);
-    if let Some([low, high]) = spec.range {
-        coloring.set_manual(Some((low, high)));
-    }
-    let metric = match (&spec.key, &spec.target) {
-        (Some(key), None) => {
-            let measurement = TrackMeasurement::ALL
-                .into_iter()
-                .filter(|measurement| measurement.colorable())
-                .find(|measurement| measurement.column().key() == key.as_str())
-                .ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "the tracks have no colorable measurement {key}"
-                    ))
-                })?;
-            TrackColor::Measurement(measurement)
-        }
-        (None, Some(target)) => {
-            let target = scene
-                .objects
-                .iter()
-                .find(|set| set.key().as_str() == target)
-                .map(|set| set.id())
-                .ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "the color names the relation target {target}, which is not an object set of the scene"
-                    ))
-                })?;
-            TrackColor::Relation {
-                target,
-                field: spec
-                    .field()
-                    .expect("a checked color names a relation field"),
-                aggregate: spec.aggregate().unwrap_or(grana_measure::Aggregate::MEAN),
-                shift: spec.shift,
-            }
-        }
-        _ => unreachable!("a checked color names one measurement or relation"),
-    };
-    coloring.set_metric(Some(metric));
-    Ok(coloring)
+    coloring.set_metric(Some(ColumnKey::new(spec.key.as_str())));
+    coloring
 }
 
 fn ordered_steps(steps: Vec<Step>, scene: &Scene) -> Result<Vec<Step>, ProtocolError> {

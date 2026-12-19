@@ -1,140 +1,35 @@
 use super::*;
 
-pub(super) fn label_metrics(
+pub(super) fn column_options(
     language: Language,
     scene: &Scene,
     set: &ObjectSet,
-) -> Vec<(Option<ObjectColor>, String)> {
-    let channels = scene
-        .dataset
-        .channels()
-        .iter()
-        .map(|channel| channel.name().to_string())
-        .collect::<Vec<_>>();
-    let mut options = vec![(None, grana_i18n::object::number(language).to_string())];
-    options.extend(set.colorable_measurements().into_iter().map(|measurement| {
-        (
-            Some(ObjectColor::Measurement(measurement)),
-            crate::text::column(language, &measurement.label(&channels)),
-        )
-    }));
-    for relation in set.relations() {
-        let Some(target) = scene.objects.get(relation.target()) else {
-            continue;
-        };
-        for field in RelationField::CONTINUOUS {
-            let field_label = grana_i18n::measure::term(language, field.label())
-                .unwrap_or_else(|| field.label().to_string());
-            let mut label = format!("{} {}", target.name(), field_label);
-            if relation.shift() != 0 {
-                label.push_str(&format!(" · t{:+}", relation.shift()));
-            }
-            options.push((
-                Some(ObjectColor::Relation {
-                    target: relation.target(),
-                    field,
-                    shift: relation.shift(),
-                }),
-                label,
-            ));
-        }
-    }
-    options.extend(
-        set.external_columns()
-            .iter()
-            .enumerate()
-            .filter(|(_, column)| column.is_categorical())
-            .map(|(index, column)| {
-                (
-                    Some(ObjectColor::External(index as u32)),
-                    grana_i18n::measure::column(language, column.label()),
-                )
-            }),
-    );
-    options.extend(
-        set.formula_columns()
-            .iter()
-            .enumerate()
-            .map(|(index, formula)| {
-                (
-                    Some(ObjectColor::Formula(index as u32)),
-                    grana_i18n::measure::column(language, formula.label()),
-                )
-            }),
-    );
-    options.extend(
-        child_metrics(language, scene, set, &channels)
-            .into_iter()
-            .map(|(metric, label)| (Some(metric), label)),
-    );
-    if set.classifier().is_some() {
-        options.push((
-            Some(ObjectColor::ClassifierClass),
-            grana_i18n::object::classifier_class(language).to_string(),
-        ));
-        options.push((
-            Some(ObjectColor::ClassifierProbability),
-            grana_i18n::object::classifier_probability(language).to_string(),
-        ));
-    }
-    options
-}
-
-pub(super) fn coloc_metrics(
-    language: Language,
-    set: &ObjectSet,
-    channels: &[String],
-) -> Vec<(ObjectColor, String)> {
-    let Some(coloc) = set.object_coloc() else {
-        return Vec::new();
-    };
-    let pair = coloc.pair();
-    let name = |channel: usize| {
-        channels
-            .get(channel)
-            .map_or_else(|| channel.to_string(), Clone::clone)
-    };
-    let (a, b) = (name(pair.a()), name(pair.b()));
-    ColocMetric::ALL
+) -> Vec<(ColumnKey, String)> {
+    scene
+        .object_columns(set.id())
+        .unwrap_or_default()
         .into_iter()
-        .map(|metric| {
-            let label = match metric {
-                ColocMetric::Pearson | ColocMetric::Spearman | ColocMetric::Icq => metric.label(),
-                ColocMetric::Overlap => grana_i18n::object::overlap(language),
-            };
+        .filter(|column| !matches!(column.key(), "frame" | "time_s" | "x_um" | "y_um" | "z_um"))
+        .map(|column| {
             (
-                ObjectColor::Coloc { pair, metric },
-                format!("{label} {a}/{b}"),
+                ColumnKey::new(column.key()),
+                grana_i18n::measure::column(language, column.label()),
             )
         })
         .collect()
 }
 
-pub(super) fn child_metrics(
+pub(super) fn label_metrics(
     language: Language,
     scene: &Scene,
     set: &ObjectSet,
-    names: &[String],
-) -> Vec<(ObjectColor, String)> {
-    let mut options = Vec::new();
-    for child in scene.child_sets(set.id()) {
-        let Some(child) = scene.objects.get(child) else {
-            continue;
-        };
-        for field in child.child_fields() {
-            let label = match field {
-                ChildField::Count => grana_i18n::object::count(language).to_string(),
-                ChildField::Stat { .. } => crate::text::column(language, &field.label(names)),
-            };
-            options.push((
-                ObjectColor::Child {
-                    target: child.id(),
-                    field,
-                },
-                format!("{} · {label}", child.name()),
-            ));
-        }
-    }
+) -> Vec<(Option<ColumnKey>, String)> {
+    let mut options = vec![(None, grana_i18n::object::number(language).to_string())];
+    options.extend(
+        column_options(language, scene, set)
+            .into_iter()
+            .map(|(metric, label)| (Some(metric), label)),
+    );
     options
 }
 

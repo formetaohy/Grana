@@ -1,5 +1,6 @@
 mod alignment;
 mod annotation;
+mod catalog;
 mod channel;
 mod classifier;
 mod coloc;
@@ -41,7 +42,6 @@ mod source;
 mod state;
 mod table_request;
 mod trace;
-mod track_color;
 mod track_layer;
 mod unmix;
 mod validate;
@@ -54,7 +54,7 @@ pub use annotation::{
 pub use channel::Channel;
 pub use classifier::ClassifierColumn;
 pub use coloc::{Coloc, ColocResult, ColocState, MaskKey};
-pub use color::ObjectColor;
+pub use color::ColumnKey;
 pub use curation::{Curation, TrackAnchor, TrackEdit};
 pub use dataset::{Dataset, Origin};
 pub use derived::{
@@ -119,7 +119,6 @@ pub use state::{
 };
 pub use table_request::{MeasureKey, TableRequest, TableRequestOutcome};
 pub use trace::Trace;
-pub use track_color::TrackColor;
 pub use track_layer::TrackLayer;
 pub use unmix::{Dye, Unmix};
 pub use validate::{SceneFault, SceneShape};

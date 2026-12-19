@@ -10,7 +10,7 @@ use grana_volume::{
 use crate::alignment::Alignment;
 use crate::annotation::AnnotationState;
 use crate::coloc::{ColocState, MaskKey};
-use crate::color::ObjectColor;
+use crate::color::ColumnKey;
 use crate::curation::Curation;
 use crate::derived::{DerivedSpec, Operation};
 use crate::distance::DistanceProfileEntry;
@@ -28,7 +28,6 @@ use crate::registration::Registration;
 use crate::revision::Revision;
 use crate::scene::{Item, Scene, Selection};
 use crate::seed::Seeds;
-use crate::track_color::TrackColor;
 use crate::validate::SceneShape;
 use grana_display::{ColorState, Material};
 
@@ -398,15 +397,15 @@ pub struct SetState {
     color: [f32; 3],
     visible: bool,
     labels: bool,
-    label: Option<ObjectColor>,
+    label: Option<ColumnKey>,
     hidden: Arc<Vec<ObjectIds>>,
     opacity: f32,
     material: Material,
     params: ObjectParams,
     track_style: TrackStyle,
     tracks: Option<Arc<TrackSet>>,
-    object_color: ColorState<ObjectColor>,
-    track_color: ColorState<TrackColor>,
+    object_color: ColorState<ColumnKey>,
+    track_color: ColorState<ColumnKey>,
     classifier: Option<grana_measure::ClassifierState>,
     external: Vec<crate::ExternalColumn>,
     formulas: Vec<crate::FormulaColumn>,
@@ -437,15 +436,15 @@ pub struct SetStateParts {
     pub color: [f32; 3],
     pub visible: bool,
     pub labels: bool,
-    pub label: Option<ObjectColor>,
+    pub label: Option<ColumnKey>,
     pub hidden: Arc<Vec<ObjectIds>>,
     pub opacity: f32,
     pub material: Material,
     pub params: ObjectParams,
     pub track_style: TrackStyle,
     pub tracks: Option<Arc<TrackSet>>,
-    pub object_color: ColorState<ObjectColor>,
-    pub track_color: ColorState<TrackColor>,
+    pub object_color: ColorState<ColumnKey>,
+    pub track_color: ColorState<ColumnKey>,
     pub classifier: Option<grana_measure::ClassifierState>,
     pub external: Vec<crate::ExternalColumn>,
     pub formulas: Vec<crate::FormulaColumn>,
@@ -576,8 +575,8 @@ impl SetState {
         self.labels
     }
 
-    pub fn label(&self) -> Option<ObjectColor> {
-        self.label
+    pub fn label(&self) -> Option<ColumnKey> {
+        self.label.clone()
     }
 
     pub fn hidden(&self) -> &Arc<Vec<ObjectIds>> {
@@ -604,12 +603,12 @@ impl SetState {
         self.tracks.as_deref()
     }
 
-    pub fn object_color(&self) -> ColorState<ObjectColor> {
-        self.object_color
+    pub fn object_color(&self) -> ColorState<ColumnKey> {
+        self.object_color.clone()
     }
 
-    pub fn track_color(&self) -> ColorState<TrackColor> {
-        self.track_color
+    pub fn track_color(&self) -> ColorState<ColumnKey> {
+        self.track_color.clone()
     }
 
     pub fn classifier(&self) -> &Option<grana_measure::ClassifierState> {
@@ -694,15 +693,15 @@ impl SetState {
             color: self.color,
             visible: self.visible,
             labels: self.labels,
-            label: self.label,
+            label: self.label.clone(),
             hidden: self.hidden,
             opacity: self.opacity,
             material: self.material,
             params: self.params,
             track_style: self.track_style,
             tracks: self.tracks,
-            object_color: self.object_color,
-            track_color: self.track_color,
+            object_color: self.object_color.clone(),
+            track_color: self.track_color.clone(),
             classifier: self.classifier,
             external: self.external,
             formulas: self.formulas,
@@ -957,6 +956,8 @@ impl Scene {
         );
         self.validate_selections();
         self.sync_masks();
+        let mut cache = self.table_cache.lock_or_reset(|cache| cache.clear());
+        cache.clear();
         Ok(())
     }
 

@@ -1,9 +1,7 @@
 use grana_animation::{Animations, Keyframe, Look, Timeline};
 use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::Bounds;
-use grana_measure::{
-    ChildField, ChildMetric, ClassifierState, Grouping, Measurement, TrackMeasurement, Unit,
-};
+use grana_measure::{ChildField, ChildMetric, ClassifierState, Grouping, Measurement, Unit};
 use grana_measure::{
     ColocCell, ColocCost, ColocFrame, ColocJoint, ColocMoments, ColocPair, ColocSeries,
     ColocSeriesInfo, ColocSettings, ColocSignificance, ColocThresholds, ObjectColoc,
@@ -17,11 +15,11 @@ use grana_object::{
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
-    ColorState, Criteria, Curation, DerivedSpec, DistanceProfileEntry, Drift, Drifts,
+    ColorState, ColumnKey, Criteria, Curation, DerivedSpec, DistanceProfileEntry, Drift, Drifts,
     ExternalColumn, FilterRange, ItemState, LabelExport, LassoPath, LocalizationSource,
-    MeasureState, MorphProfile, ObjectColor, ObjectFrame, ObjectParams, Presentation, Provenance,
-    Recipe, Registration, RelationState, SceneState, Seeds, SelectionState, SetState, TrackAnchor,
-    TrackColor, TrackEdit, TrackStyle, Visibility,
+    MeasureState, MorphProfile, ObjectFrame, ObjectParams, Presentation, Provenance, Recipe,
+    Registration, RelationState, SceneState, Seeds, SelectionState, SetState, TrackAnchor,
+    TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_warp::Warp;
@@ -1587,7 +1585,7 @@ impl Encode for Palette {
     }
 }
 
-impl<M: Encode + Copy> Encode for ColorState<M> {
+impl<M: Encode> Encode for ColorState<M> {
     fn encode(&self, writer: &mut Encoder<'_>) {
         self.metric.encode(writer);
         self.palette.encode(writer);
@@ -1652,50 +1650,22 @@ impl Encode for Measurement {
             Self::SpineHeadDiameter => writer.u8(31),
             Self::SpineNeckDiameter => writer.u8(32),
             Self::SpineType => writer.u8(33),
+            Self::InstantSpeed => writer.u8(34),
+            Self::InstantAcceleration => writer.u8(35),
+            Self::StartDisplacement => writer.u8(36),
+            Self::TrackAge => writer.u8(37),
+            Self::Generation => writer.u8(38),
+            Self::RootTrack => writer.u8(39),
+            Self::DivisionFrame => writer.u8(40),
+            Self::CellCycle => writer.u8(41),
             Self::Perimeter => writer.u8(27),
         }
     }
 }
 
-impl Encode for ObjectColor {
+impl Encode for ColumnKey {
     fn encode(&self, writer: &mut Encoder<'_>) {
-        match self {
-            Self::Measurement(measurement) => {
-                writer.u8(0);
-                measurement.encode(writer);
-            }
-            Self::Relation {
-                target,
-                field,
-                shift,
-            } => {
-                writer.u8(1);
-                writer.u64(target.raw());
-                writer.u8(field.index());
-                writer.i32(*shift);
-            }
-            Self::Child { target, field } => {
-                writer.u8(2);
-                writer.u64(target.raw());
-                field.encode(writer);
-            }
-            Self::ClassifierClass => writer.u8(3),
-            Self::Coloc { pair, metric } => {
-                writer.u8(4);
-                pair.encode(writer);
-                writer.u8(metric.index());
-            }
-            Self::Identity => writer.u8(5),
-            Self::External(index) => {
-                writer.u8(6);
-                writer.u32(*index);
-            }
-            Self::Formula(index) => {
-                writer.u8(7);
-                writer.u32(*index);
-            }
-            Self::ClassifierProbability => writer.u8(8),
-        }
+        writer.string(self.key());
     }
 }
 
@@ -1772,35 +1742,6 @@ impl Encode for ChildMetric {
                 writer.count(*channel);
             }
             Self::Perimeter => writer.u8(12),
-        }
-    }
-}
-
-impl Encode for TrackMeasurement {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        writer.u8(self.index());
-    }
-}
-
-impl Encode for TrackColor {
-    fn encode(&self, writer: &mut Encoder<'_>) {
-        match self {
-            Self::Measurement(measurement) => {
-                writer.u8(0);
-                measurement.encode(writer);
-            }
-            Self::Relation {
-                target,
-                field,
-                aggregate,
-                shift,
-            } => {
-                writer.u8(1);
-                writer.u64(target.raw());
-                writer.u8(field.index());
-                writer.u8(aggregate.index());
-                writer.i32(*shift);
-            }
         }
     }
 }

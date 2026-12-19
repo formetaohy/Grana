@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use grana_sync::{Mutex, MutexGuard};
-
-use grana_display::{CATEGORICAL as PALETTE, Extent};
-use grana_measure::{Child, ObjectColoc, RelationField};
+use grana_display::CATEGORICAL as PALETTE;
+use grana_measure::{Child, ObjectColoc};
 use grana_object::{
     FilamentEdit, MaskEdit, ObjectId, RelationFrame, SpineEdit, Spot, SpotEdit, SpotSet,
     SurfaceEdit, TrackSet,
@@ -13,7 +11,7 @@ use grana_plugin_api::Pinned;
 use grana_volume::Stretch;
 
 use crate::alignment::Alignment;
-use crate::color::ObjectColor;
+use crate::color::ColumnKey;
 use crate::curation::Curation;
 use crate::dataset::Dataset;
 use crate::drifts::Drifts;
@@ -33,17 +31,6 @@ pub struct Objects {
     next_id: u64,
     ordinals: [u64; ObjectKind::COUNT],
     revisions: Revisions,
-    extents: Mutex<HashMap<ObjectSetId, ExtentEntry>>,
-    values: Mutex<HashMap<(ObjectSetId, ObjectColor), Values>>,
-}
-
-type ExtentEntry = (u64, ObjectColor, Option<Extent>);
-
-#[derive(Clone)]
-struct Values {
-    revision: u64,
-    time: u32,
-    values: Arc<Vec<f32>>,
 }
 
 impl Default for Objects {
@@ -59,8 +46,6 @@ impl Objects {
             next_id: 1,
             ordinals: [0; ObjectKind::COUNT],
             revisions: Revisions::new(),
-            extents: Mutex::new(HashMap::new()),
-            values: Mutex::new(HashMap::new()),
         }
     }
 
@@ -411,8 +396,6 @@ impl Objects {
                 set.rescaled(frames, stretch, dataset);
             }
         }
-        self.lock_extents().clear();
-        self.lock_values().clear();
         Ok(())
     }
 
@@ -421,8 +404,6 @@ impl Objects {
             let stamp = self.revisions.mint();
             set.retimed(frame_interval, stamp);
         }
-        self.lock_extents().clear();
-        self.lock_values().clear();
     }
 
     pub fn remove(&mut self, id: ObjectSetId) {
@@ -439,16 +420,33 @@ impl Objects {
                 }
             }
         }
+        let children = self
+            .sets
+            .iter()
+            .filter(|set| doomed.contains(&set.id()))
+            .flat_map(|set| {
+                let key = set.key().as_str().to_string();
+                set.relations()
+                    .iter()
+                    .filter(|relation| {
+                        relation.shift() == 0 && !doomed.contains(&relation.target())
+                    })
+                    .map(move |relation| (relation.target(), key.clone()))
+            })
+            .collect::<Vec<_>>();
         self.sets.retain(|set| !doomed.contains(&set.id()));
         for set in &mut self.sets {
             set.forget_copies(&doomed);
             set.forget_detection_mask(&doomed);
         }
+        for (parent, key) in children {
+            if let Some(set) = self.get_mut(parent) {
+                set.clear_child_columns(&key);
+            }
+        }
         for dependency in doomed {
             self.clear_relations(dependency);
         }
-        self.forget_caches();
-        self.prune_children();
     }
 
     pub fn reorder(&mut self, id: ObjectSetId, index: usize) -> bool {
@@ -593,7 +591,6 @@ impl Objects {
         let position = left_position.max(right_position) + 1;
         self.next_id += 1;
         self.sets.insert(position, copy);
-        self.prune_children();
         Ok(Some(derived))
     }
 
@@ -876,7 +873,6 @@ impl Objects {
             .expect("the derived object set exists");
         self.next_id += 1;
         self.sets.insert(position + 1, copy);
-        self.prune_children();
         Ok(Some(derived))
     }
 
@@ -977,7 +973,6 @@ impl Objects {
             .expect("the source object set exists");
         self.next_id += 1;
         self.sets.insert(position + 1, copy);
-        self.prune_children();
         Ok(Some(derived))
     }
 
@@ -1120,6 +1115,13 @@ impl Objects {
             }
         }
         let stamp = self.revisions.mint();
+        let source_key = self.sets[source_index].key().as_str().to_string();
+        let parents = self.sets[source_index]
+            .relations()
+            .iter()
+            .filter(|relation| relation.shift() == 0)
+            .map(|relation| relation.target())
+            .collect::<Vec<_>>();
         let mut merged = self.sets[target_index].merged(&self.sets[source_index], stamp)?;
         let mut parts = match merged.provenance() {
             Provenance::Merged { parts } => parts.clone(),
@@ -1158,6 +1160,11 @@ impl Objects {
             set.forget_copies(&[source]);
             set.redirect_seeds(source, target);
             set.redirect_detection_mask(source, target);
+        }
+        for parent in parents {
+            if let Some(set) = self.get_mut(parent) {
+                set.clear_child_columns(&source_key);
+            }
         }
         self.clear_relations(source);
         Ok(())
@@ -1277,13 +1284,8 @@ impl Objects {
 
     pub fn add_relation(&mut self, id: ObjectSetId, target: ObjectSetId, shift: i32) -> bool {
         let stamp = self.revisions.mint();
-        let added = self
-            .get_mut(id)
-            .is_some_and(|set| set.add_relation(target, shift, stamp));
-        if added {
-            self.settle_relation_change();
-        }
-        added
+        self.get_mut(id)
+            .is_some_and(|set| set.add_relation(target, shift, stamp))
     }
 
     pub fn add_relation_with_key(
@@ -1294,13 +1296,8 @@ impl Objects {
         key: String,
     ) -> bool {
         let stamp = self.revisions.mint();
-        let added = self
-            .get_mut(id)
-            .is_some_and(|set| set.add_relation_with_key(target, shift, key, stamp));
-        if added {
-            self.settle_relation_change();
-        }
-        added
+        self.get_mut(id)
+            .is_some_and(|set| set.add_relation_with_key(target, shift, key, stamp))
     }
 
     pub fn move_relation(
@@ -1311,22 +1308,38 @@ impl Objects {
         to: i32,
     ) -> bool {
         let stamp = self.revisions.mint();
+        let source_key = self
+            .get(id)
+            .map(|set| set.key().as_str().to_string())
+            .unwrap_or_default();
         let moved = self
             .get_mut(id)
             .is_some_and(|set| set.move_relation(target, from, to, stamp));
-        if moved {
-            self.settle_relation_change();
+        if moved
+            && from == 0
+            && target != id
+            && let Some(parent) = self.get_mut(target)
+        {
+            parent.clear_child_columns(&source_key);
         }
         moved
     }
 
     pub fn remove_relation(&mut self, id: ObjectSetId, target: ObjectSetId, shift: i32) -> bool {
         let stamp = self.revisions.mint();
+        let source_key = self
+            .get(id)
+            .map(|set| set.key().as_str().to_string())
+            .unwrap_or_default();
         let removed = self
             .get_mut(id)
             .is_some_and(|set| set.remove_relation(target, shift, stamp));
-        if removed {
-            self.settle_relation_change();
+        if removed
+            && shift == 0
+            && target != id
+            && let Some(parent) = self.get_mut(target)
+        {
+            parent.clear_child_columns(&source_key);
         }
         removed
     }
@@ -1349,6 +1362,17 @@ impl Objects {
 
     pub fn clear_relations(&mut self, id: ObjectSetId) {
         let stamp = self.revisions.mint();
+        let children = self
+            .sets
+            .iter()
+            .filter(|set| set.id() != id && set.relation(id, 0).is_some())
+            .map(|set| set.key().as_str().to_string())
+            .collect::<Vec<_>>();
+        if let Some(parent) = self.get_mut(id) {
+            for child_key in &children {
+                parent.clear_child_columns(child_key);
+            }
+        }
         for set in &mut self.sets {
             if set.id() == id {
                 set.clear_relations(stamp);
@@ -1356,7 +1380,6 @@ impl Objects {
                 set.remove_relations_to(id, stamp);
             }
         }
-        self.prune_children();
     }
 
     pub fn install(
@@ -1396,10 +1419,6 @@ impl Objects {
         let report = set.install_optional(time, frame, stamp)?;
         self.invalidate_relations(id, time);
         Ok(Some(report))
-    }
-
-    fn settle_relation_change(&mut self) {
-        self.prune_children();
     }
 
     fn invalidate_relations(&mut self, id: ObjectSetId, time: u32) {
@@ -1732,7 +1751,6 @@ impl Objects {
             return Ok(false);
         };
         let restored = ObjectSet::restore(state, dataset, &mut self.revisions)?;
-        self.forget_caches();
         self.sets[index] = restored;
         Ok(true)
     }
@@ -1744,7 +1762,6 @@ impl Objects {
     ) -> Result<(), grana_i18n::Fault> {
         self.sets.clear();
         self.ordinals = [0; ObjectKind::COUNT];
-        self.forget_caches();
         for state in states {
             assert!(state.id() > 0, "an object set id is positive");
             assert!(
@@ -1808,12 +1825,6 @@ impl Objects {
                     .and_then(ObjectSet::seed_source);
             }
         }
-        let ids = self.sets.iter().map(ObjectSet::id).collect::<Vec<_>>();
-        for id in &ids {
-            let set = self.get(*id).expect("the restored object set exists");
-            self.check_object_metric(*id, set.object_coloring().metric());
-            self.check_object_metric(*id, set.label_metric());
-        }
         Ok(())
     }
 
@@ -1856,139 +1867,6 @@ impl Objects {
             }
         }
         Some(revision)
-    }
-
-    pub(crate) fn metric_values(
-        &self,
-        id: ObjectSetId,
-        metric: ObjectColor,
-        time: u32,
-    ) -> Result<Option<Arc<Vec<f32>>>, grana_i18n::Fault> {
-        let Some(revision) = self.cache_revision(id, metric) else {
-            return Ok(None);
-        };
-        if let Some(entry) = self.cached_values(id, metric)
-            && entry.revision == revision
-            && entry.time == time
-        {
-            return Ok(Some(entry.values));
-        }
-        let Some(computed) = self.compute_values(id, metric, time)? else {
-            return Ok(None);
-        };
-        let values = Arc::new(computed);
-        self.lock_values().insert(
-            (id, metric),
-            Values {
-                revision,
-                time,
-                values: Arc::clone(&values),
-            },
-        );
-        Ok(Some(values))
-    }
-
-    fn compute_values(
-        &self,
-        id: ObjectSetId,
-        metric: ObjectColor,
-        time: u32,
-    ) -> Result<Option<Vec<f32>>, grana_i18n::Fault> {
-        let Some(set) = self.get(id) else {
-            return Ok(None);
-        };
-        let Some(frame) = set.frame_shared(time)? else {
-            return Ok(None);
-        };
-        let step = set.sholl_step();
-        match metric {
-            ObjectColor::Identity => Ok(Some(
-                (0..frame.object_count())
-                    .map(|object| object as f32)
-                    .collect(),
-            )),
-            ObjectColor::Measurement(measurement) => Ok(Some(
-                (0..frame.object_count())
-                    .map(|object| measurement.value(frame.objects(), object, step) as f32)
-                    .collect(),
-            )),
-            ObjectColor::Relation {
-                target,
-                field,
-                shift,
-            } => {
-                let relation = set
-                    .relation(target, shift)
-                    .and_then(|relation| relation.frame(time));
-                let objects = frame.objects();
-                Ok(Some(
-                    (0..frame.object_count())
-                        .map(|object| {
-                            crate::track_color::relation_value(
-                                field,
-                                relation,
-                                Some(objects.id(object)),
-                            ) as f32
-                        })
-                        .collect(),
-                ))
-            }
-            ObjectColor::Child { target, field } => {
-                let Some(child_set) = self.get(target) else {
-                    return Ok(None);
-                };
-                let Some(child_frame) = child_set.frame_shared(time)? else {
-                    return Ok(None);
-                };
-                let Some(child) = self.child(id, target, time, &child_frame) else {
-                    return Ok(None);
-                };
-                Ok(Some(
-                    child
-                        .values(&frame.objects(), field)
-                        .into_iter()
-                        .map(|value| value as f32)
-                        .collect(),
-                ))
-            }
-            ObjectColor::Coloc { pair, metric } => {
-                let Some(coloc) = set.object_coloc().filter(|coloc| coloc.pair() == pair) else {
-                    return Ok(None);
-                };
-                Ok(Some(
-                    (0..frame.object_count())
-                        .map(|object| {
-                            coloc
-                                .metric(time, object, metric)
-                                .map_or(f32::NAN, |value| value as f32)
-                        })
-                        .collect(),
-                ))
-            }
-            ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability => {
-                unreachable!("a classifier color reads the measurement table of its set")
-            }
-            ObjectColor::External(index) => {
-                let Some(column) = set.external_columns().get(index as usize) else {
-                    return Ok(None);
-                };
-                let Some(_) = column.categories() else {
-                    return Ok(None);
-                };
-                Ok(Some(
-                    (0..frame.object_count())
-                        .map(|object| {
-                            column
-                                .code(frame.objects().id(object))
-                                .map_or(f32::NAN, |code| code as f32)
-                        })
-                        .collect(),
-                ))
-            }
-            ObjectColor::Formula(_) => {
-                unreachable!("a formula color reads the measurement table of its set")
-            }
-        }
     }
 
     pub(crate) fn set_classifier(
@@ -2050,250 +1928,15 @@ impl Objects {
     pub fn set_object_coloring(
         &mut self,
         id: ObjectSetId,
-        coloring: grana_display::Coloring<ObjectColor>,
+        coloring: grana_display::Coloring<ColumnKey>,
     ) -> bool {
-        self.check_object_metric(id, coloring.metric());
         self.get_mut(id)
             .is_some_and(|set| set.set_object_coloring(coloring))
     }
 
-    pub fn set_label_metric(&mut self, id: ObjectSetId, metric: Option<ObjectColor>) -> bool {
-        self.check_object_metric(id, metric);
+    pub fn set_label_metric(&mut self, id: ObjectSetId, metric: Option<ColumnKey>) -> bool {
         self.get_mut(id)
             .is_some_and(|set| set.set_label_metric(metric))
-    }
-
-    fn check_object_metric(&self, id: ObjectSetId, metric: Option<ObjectColor>) {
-        let Some(set) = self.get(id) else {
-            return;
-        };
-        match metric {
-            None => {}
-            Some(ObjectColor::Identity) => {}
-            Some(ObjectColor::Measurement(measurement)) => assert!(
-                set.colorable_measurements().contains(&measurement),
-                "the measurement colors the objects of its set"
-            ),
-            Some(ObjectColor::Relation {
-                target,
-                field,
-                shift,
-            }) => {
-                assert!(
-                    self.get(target).is_some(),
-                    "the relation target of a metric is an object set of the scene"
-                );
-                assert!(
-                    set.relation(target, shift).is_some(),
-                    "the relation of a metric is measured by its set"
-                );
-                assert!(
-                    RelationField::CONTINUOUS.contains(&field),
-                    "a relation field colors the objects of its set"
-                );
-            }
-            Some(ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability) => assert!(
-                set.classifier().is_some(),
-                "a classifier metric colors a classified object set"
-            ),
-            Some(ObjectColor::Coloc { pair, .. }) => {
-                assert!(
-                    pair.a() < set.measured_channels() && pair.b() < set.measured_channels(),
-                    "an object colocalization names channels of its set"
-                );
-            }
-            Some(ObjectColor::Child { target, field }) => {
-                assert_ne!(
-                    target, id,
-                    "an object set colors by the children of another set"
-                );
-                let Some(child) = self.get(target) else {
-                    panic!("the child of a metric is an object set of the scene")
-                };
-                assert!(
-                    child.relation(id, 0).is_some(),
-                    "the child of a metric relates to its parent set"
-                );
-                assert!(
-                    child.child_fields().contains(&field),
-                    "a child field colors the objects of its parent set"
-                );
-            }
-            Some(ObjectColor::External(index)) => assert!(
-                set.external_columns()
-                    .get(index as usize)
-                    .is_some_and(|column| column.is_categorical()),
-                "an external color names a categorical external column of its set"
-            ),
-            Some(ObjectColor::Formula(index)) => assert!(
-                set.formula_columns().get(index as usize).is_some(),
-                "a formula color names a formula column of its set"
-            ),
-        }
-    }
-
-    fn child_still_relates(&self, parent: ObjectSetId, child: ObjectSetId) -> bool {
-        self.get(child)
-            .is_some_and(|child| child.relation(parent, 0).is_some())
-    }
-
-    fn prune_children(&mut self) {
-        let ids = self.sets.iter().map(ObjectSet::id).collect::<Vec<_>>();
-        for id in ids {
-            let Some(set) = self.get(id) else {
-                continue;
-            };
-            let clear_coloring = matches!(
-                set.object_coloring().metric(),
-                Some(ObjectColor::Child { target, .. }) if !self.child_still_relates(id, target)
-            );
-            let clear_label = matches!(
-                set.label_metric(),
-                Some(ObjectColor::Child { target, .. }) if !self.child_still_relates(id, target)
-            );
-            if !clear_coloring && !clear_label {
-                continue;
-            }
-            let Some(set) = self.get_mut(id) else {
-                continue;
-            };
-            if clear_coloring {
-                let mut coloring = set.object_coloring().clone();
-                coloring.set_metric(None);
-                set.set_object_coloring(coloring);
-            }
-            if clear_label {
-                set.set_label_metric(None);
-            }
-        }
-    }
-
-    pub fn object_extent(&self, id: ObjectSetId) -> Result<Option<Extent>, grana_i18n::Fault> {
-        let Some(set) = self.get(id) else {
-            return Ok(None);
-        };
-        let Some(metric) = set.object_coloring().metric() else {
-            return Ok(None);
-        };
-        if let Some(manual) = set.object_coloring().manual() {
-            return Ok(Some(manual));
-        }
-        let Some(revision) = self.cache_revision(id, metric) else {
-            return Ok(None);
-        };
-        if let Some((cached_revision, cached_metric, extent)) = self.cached_extent(id)
-            && cached_revision == revision
-            && cached_metric == metric
-        {
-            return Ok(extent);
-        }
-        let extent = self.merged_extent(id, metric)?;
-        self.lock_extents().insert(id, (revision, metric, extent));
-        Ok(extent)
-    }
-
-    fn cache_revision(&self, id: ObjectSetId, metric: ObjectColor) -> Option<u64> {
-        let revision = self.get(id)?.revision().raw();
-        match metric {
-            ObjectColor::Child { target, .. } => Some(crate::state::mix(
-                revision,
-                self.get(target)?.revision().raw(),
-            )),
-            _ => Some(revision),
-        }
-    }
-
-    fn merged_extent(
-        &self,
-        id: ObjectSetId,
-        metric: ObjectColor,
-    ) -> Result<Option<Extent>, grana_i18n::Fault> {
-        let Some(set) = self.get(id) else {
-            return Ok(None);
-        };
-        let mut accumulated = None;
-        for time in 0..set.frame_count() {
-            accumulated = merge(accumulated, self.extent_at(id, time, metric)?);
-        }
-        Ok(accumulated)
-    }
-
-    fn extent_at(
-        &self,
-        id: ObjectSetId,
-        time: u32,
-        metric: ObjectColor,
-    ) -> Result<Option<Extent>, grana_i18n::Fault> {
-        let Some(set) = self.get(id) else {
-            return Ok(None);
-        };
-        match metric {
-            ObjectColor::Child { target, field } => {
-                let Some(parents) = set.frame_shared(time)? else {
-                    return Ok(None);
-                };
-                let Some(child_set) = self.get(target) else {
-                    return Ok(None);
-                };
-                let Some(child_frame) = child_set.frame_shared(time)? else {
-                    return Ok(None);
-                };
-                let Some(child) = self.child(id, target, time, &child_frame) else {
-                    return Ok(None);
-                };
-                Ok(extent_of(&child.values(&parents.objects(), field)))
-            }
-            ObjectColor::Formula(_)
-            | ObjectColor::ClassifierClass
-            | ObjectColor::ClassifierProbability => {
-                unreachable!("a table column color reads the measurement table of its set")
-            }
-            ObjectColor::External(_)
-            | ObjectColor::Identity
-            | ObjectColor::Measurement(grana_measure::Measurement::SpineType) => Ok(None),
-            ObjectColor::Coloc { .. } => {
-                let Some(values) = self.metric_values(id, metric, time)? else {
-                    return Ok(None);
-                };
-                Ok(extent_of(
-                    &values
-                        .iter()
-                        .map(|value| f64::from(*value))
-                        .collect::<Vec<_>>(),
-                ))
-            }
-            _ => {
-                let Some(frame) = set.frame_shared(time)? else {
-                    return Ok(None);
-                };
-                let relation = metric
-                    .relation()
-                    .and_then(|(target, shift)| set.relation(target, shift))
-                    .and_then(|relation| relation.frame(time));
-                Ok(metric.extent(&frame, relation, set.sholl_step()))
-            }
-        }
-    }
-
-    fn cached_extent(&self, id: ObjectSetId) -> Option<ExtentEntry> {
-        self.lock_extents().get(&id).copied()
-    }
-
-    fn lock_extents(&self) -> MutexGuard<'_, HashMap<ObjectSetId, ExtentEntry>> {
-        self.extents.lock_or_reset(|extents| extents.clear())
-    }
-
-    fn cached_values(&self, id: ObjectSetId, metric: ObjectColor) -> Option<Values> {
-        self.lock_values().get(&(id, metric)).cloned()
-    }
-
-    fn lock_values(&self) -> MutexGuard<'_, HashMap<(ObjectSetId, ObjectColor), Values>> {
-        self.values.lock_or_reset(|values| values.clear())
-    }
-
-    fn forget_caches(&mut self) {
-        self.lock_extents().clear();
-        self.lock_values().clear();
     }
 
     pub fn get(&self, id: ObjectSetId) -> Option<&ObjectSet> {
@@ -2329,30 +1972,6 @@ pub(crate) fn members_of(relation: &RelationFrame) -> Vec<Option<ObjectId>> {
                 .and_then(grana_object::RelationReading::partner)
         })
         .collect()
-}
-
-fn extent_of(values: &[f64]) -> Option<Extent> {
-    let bound = values
-        .iter()
-        .copied()
-        .filter(|value| value.is_finite())
-        .fold(None::<(f64, f64)>, |accumulated, value| {
-            Some(match accumulated {
-                None => (value, value),
-                Some((minimum, maximum)) => (minimum.min(value), maximum.max(value)),
-            })
-        });
-    bound.map(|(minimum, maximum)| (minimum as f32, maximum as f32))
-}
-
-fn merge(accumulated: Option<Extent>, bound: Option<Extent>) -> Option<Extent> {
-    match (accumulated, bound) {
-        (None, bound) => bound,
-        (accumulated, None) => accumulated,
-        (Some((low, high)), Some((minimum, maximum))) => {
-            Some((low.min(minimum), high.max(maximum)))
-        }
-    }
 }
 
 fn stem(file: &str) -> String {

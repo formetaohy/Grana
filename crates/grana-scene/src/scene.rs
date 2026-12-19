@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::alignment::Alignment;
 use crate::annotation::Annotations;
 use crate::channel::Channel;
 use crate::coloc::{Coloc, MaskKey};
-use crate::color::ObjectColor;
+use crate::color::{ColumnKey, effective_extent};
 use crate::curation::Curation;
 use crate::dataset::Dataset;
 use crate::derived::{
@@ -33,7 +34,10 @@ use glam::Vec3;
 use grana_animation::{ChannelLook, Look, SetLook};
 use grana_display::{Coloring, Extent, Material, Shading, identity};
 use grana_geometry::ray_hit;
-use grana_measure::{Aggregate, Classifier, Group, Grouping, ObjectColoc, Table};
+use grana_measure::{
+    Aggregate, Classifier, ColocMetric, ColocPair, Column, Group, Grouping, OBJECT_KEY,
+    ObjectColoc, Table, Unit, channel_keys,
+};
 use grana_object::{
     MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, SurfaceFilter, SurfaceParams,
     Threshold, TrackId, TrackParams, TrackSet,
@@ -48,9 +52,10 @@ use grana_volume::{
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
 
-struct TableColumn {
-    values: Vec<f32>,
-    extent: Option<Extent>,
+pub(crate) struct CachedTable {
+    revision: u64,
+    shape: u64,
+    table: Arc<Table>,
 }
 
 pub const POINT_REACH_VOXELS: f32 = 1.0;
@@ -138,6 +143,7 @@ pub struct Scene {
     pub(crate) selections: Vec<Selection>,
     selections_epoch: u64,
     selection_cache: grana_sync::Mutex<Option<(u64, usize, SelectionIndex)>>,
+    pub(crate) table_cache: grana_sync::Mutex<HashMap<(ObjectSetId, u8, u8), CachedTable>>,
 }
 
 impl Scene {
@@ -176,6 +182,7 @@ impl Scene {
             selections: Vec::new(),
             selections_epoch: 0,
             selection_cache: grana_sync::Mutex::new(None),
+            table_cache: grana_sync::Mutex::new(HashMap::new()),
         };
         scene.ensure_traced_objects();
         scene
@@ -2043,8 +2050,35 @@ impl Scene {
         self.objects.get(id).map_or(0, ObjectSet::hidden_count)
     }
 
-    pub fn set_label_metric(&mut self, id: ObjectSetId, metric: Option<ObjectColor>) -> bool {
+    pub fn set_label_metric(&mut self, id: ObjectSetId, metric: Option<ColumnKey>) -> bool {
+        let Some(set) = self.objects.get(id) else {
+            return false;
+        };
+        if let Some(metric) = &metric {
+            let columns = crate::catalog::object_columns(self, set);
+            assert!(
+                columns.iter().any(|column| column.key() == metric.key())
+                    || self.pending_coloc_column(set, metric),
+                "the object label names a column of its measurement table"
+            );
+        }
         self.objects.set_label_metric(id, metric)
+    }
+
+    fn pending_coloc_column(&self, set: &ObjectSet, key: &ColumnKey) -> bool {
+        let channels = self.dataset.channels()[..set.measured_channels()]
+            .iter()
+            .map(|channel| channel.name().to_string())
+            .collect::<Vec<_>>();
+        let keys = channel_keys(&channels);
+        ColocMetric::ALL.into_iter().any(|metric| {
+            (0..channels.len()).any(|a| {
+                (0..channels.len()).any(|b| {
+                    a != b
+                        && metric.column(ColocPair::new(a, b), &channels, &keys).key() == key.key()
+                })
+            })
+        })
     }
 
     pub fn set_object_material(&mut self, id: ObjectSetId, material: Material) -> bool {
@@ -2055,12 +2089,46 @@ impl Scene {
         })
     }
 
-    pub fn set_object_coloring(
-        &mut self,
-        id: ObjectSetId,
-        coloring: Coloring<ObjectColor>,
-    ) -> bool {
+    pub fn set_object_coloring(&mut self, id: ObjectSetId, coloring: Coloring<ColumnKey>) -> bool {
+        let Some(set) = self.objects.get(id) else {
+            return false;
+        };
+        if let Some(metric) = coloring.metric() {
+            let columns = crate::catalog::object_columns(self, set);
+            assert!(
+                columns.iter().any(|column| column.key() == metric.key())
+                    || self.pending_coloc_column(set, &metric),
+                "the object color names a column of its measurement table"
+            );
+        }
         self.objects.set_object_coloring(id, coloring)
+    }
+
+    pub fn set_track_coloring(&mut self, id: ObjectSetId, coloring: Coloring<ColumnKey>) -> bool {
+        let Some(set) = self.objects.get(id) else {
+            return false;
+        };
+        if let Some(metric) = coloring.metric() {
+            let columns = crate::catalog::scene_track_columns(self, set);
+            assert!(
+                columns.iter().any(|column| column.key() == metric.key())
+                    || self.pending_coloc_column(set, &metric),
+                "the track color names a column of its track table"
+            );
+        }
+        self.objects
+            .get_mut(id)
+            .is_some_and(|set| set.set_track_coloring(coloring))
+    }
+
+    pub fn object_columns(&self, id: ObjectSetId) -> Result<Vec<Column>, grana_i18n::Fault> {
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        Ok(crate::catalog::object_columns(self, set))
+    }
+
+    pub fn track_columns(&self, id: ObjectSetId) -> Result<Vec<Column>, grana_i18n::Fault> {
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        Ok(crate::catalog::scene_track_columns(self, set))
     }
 
     pub fn set_label_export(&mut self, id: ObjectSetId, export: Option<LabelExport>) -> bool {
@@ -2077,6 +2145,54 @@ impl Scene {
             set.set_provenance(provenance);
             true
         })
+    }
+
+    fn column_table(
+        &self,
+        id: ObjectSetId,
+        group: Group,
+        aggregate: Aggregate,
+    ) -> Result<Arc<Table>, grana_i18n::Fault> {
+        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let revision = self.table_revision(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let shape = set.shape().raw();
+        let key = (id, group.index(), aggregate.index());
+        {
+            let cache = self.table_cache.lock_or_reset(|cache| cache.clear());
+            if let Some(entry) = cache.get(&key)
+                && entry.revision == revision
+                && entry.shape == shape
+            {
+                return Ok(Arc::clone(&entry.table));
+            }
+        }
+        let request = match TableRequest::of(self, id, group, aggregate)? {
+            crate::table_request::TableRequestOutcome::Ready(request) => *request,
+            crate::table_request::TableRequestOutcome::Missing => {
+                return Err(grana_i18n::Fault::SetLeft);
+            }
+            crate::table_request::TableRequestOutcome::Ungrouped => {
+                let name = self
+                    .objects
+                    .get(id)
+                    .expect("an ungrouped table names its present object set")
+                    .name()
+                    .to_string();
+                return Err(grana_i18n::Fault::TableUngrouped { set: name });
+            }
+        };
+        let table = Arc::new(request.build_columns()?);
+        let mut cache = self.table_cache.lock_or_reset(|cache| cache.clear());
+        cache.retain(|(set_id, _, _), _| self.objects.get(*set_id).is_some());
+        cache.insert(
+            key,
+            CachedTable {
+                revision,
+                shape,
+                table: Arc::clone(&table),
+            },
+        );
+        Ok(table)
     }
 
     pub fn object_colors(
@@ -2106,10 +2222,10 @@ impl Scene {
         let Some(metric) = set.object_coloring().metric() else {
             return Ok(None);
         };
-        if metric == ObjectColor::Identity {
-            let Some(frame) = set.frame_handle(self.time) else {
-                return Ok(None);
-            };
+        let Some(frame) = set.frame_handle(self.time) else {
+            return Ok(None);
+        };
+        if metric.is_object() {
             return Ok(Some(
                 frame
                     .ids()
@@ -2119,121 +2235,62 @@ impl Scene {
                     .collect(),
             ));
         }
-        let categorical = metric.categorical();
-        let table_metric = match metric {
-            ObjectColor::Formula(index) => set
-                .formula_columns()
-                .get(index as usize)
-                .map(|formula| (formula.key().to_string(), None)),
-            ObjectColor::ClassifierClass => set.classifier().map(|classifier| {
-                (
-                    grana_measure::CLASS_KEY.to_string(),
-                    Some(classifier.classes().to_vec()),
-                )
-            }),
-            ObjectColor::ClassifierProbability => set
-                .classifier()
-                .map(|_| (grana_measure::PROBABILITY_KEY.to_string(), None)),
-            _ => None,
-        };
-        if let Some((key, categories)) = table_metric {
-            let Some(column) = self.table_column_values(set, &key, self.time)? else {
-                return Ok(None);
-            };
-            let coloring = set.object_coloring();
-            return Ok(Some(
-                column
-                    .values
-                    .into_iter()
-                    .map(|value| {
-                        if categorical {
-                            if let Some(categories) = categories.as_deref()
-                                && value.is_finite()
-                                && value >= 0.0
-                            {
-                                let code = value.round() as usize;
-                                if code < categories.len() {
-                                    return grana_display::categorical(code);
-                                }
-                            }
-                            set.color()
-                        } else if let (true, Some(extent)) = (value.is_finite(), column.extent) {
-                            coloring.color(extent, value)
-                        } else {
-                            set.color()
-                        }
-                    })
-                    .collect(),
-            ));
-        }
-        let categories: Option<Vec<String>> = match metric {
-            ObjectColor::External(index) => set
-                .external_columns()
-                .get(index as usize)
-                .and_then(|column| column.categories())
-                .map(<[String]>::to_vec),
-            ObjectColor::Measurement(grana_measure::Measurement::SpineType) => Some(
-                grana_object::SpineKind::ALL
-                    .into_iter()
-                    .map(|kind| kind.label().to_string())
-                    .collect(),
-            ),
-            _ => None,
-        };
-        let extent = if categorical {
-            None
-        } else {
-            match self.objects.object_extent(set.id())? {
-                Some(extent) => Some(extent),
-                None => return Ok(None),
-            }
-        };
-        let Some(values) = self.objects.metric_values(set.id(), metric, self.time)? else {
+        let table = self.column_table(set.id(), Group::Object, Aggregate::MEAN)?;
+        let Some(column) = table.column(metric.key()) else {
             return Ok(None);
         };
+        let data = table.materialize(column);
+        let metadata = &table.columns()[column];
         let coloring = set.object_coloring();
-        Ok(Some(
-            values
-                .iter()
-                .map(|value| {
-                    if categorical {
-                        if let Some(categories) = categories.as_deref()
-                            && value.is_finite()
-                            && *value >= 0.0
-                        {
-                            let code = value.round() as usize;
-                            if code < categories.len() {
-                                return grana_display::categorical(code);
-                            }
-                        }
-                        set.color()
-                    } else if value.is_finite() {
-                        coloring.color(
-                            extent.expect("a numeric metric asks for its extent"),
-                            *value,
-                        )
-                    } else {
-                        set.color()
-                    }
-                })
-                .collect(),
-        ))
+        let extent = effective_extent(coloring.manual(), metadata, table.extent(column));
+        let values = (0..frame.objects()).map(|object| {
+            table
+                .row_of_object(self.time, object)
+                .and_then(|row| data[row as usize].present())
+                .unwrap_or(f64::NAN)
+        });
+        Ok(Some(crate::color::classify(
+            coloring,
+            metadata,
+            extent,
+            values,
+            set.color(),
+        )))
     }
 
     pub fn object_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
-        match set.object_coloring().metric() {
-            Some(ObjectColor::ClassifierClass) => Ok(None),
-            Some(ObjectColor::ClassifierProbability) => {
-                self.table_column_extent(set, grana_measure::PROBABILITY_KEY)
-            }
-            Some(ObjectColor::Formula(index)) => {
-                let Some(formula) = set.formula_columns().get(index as usize) else {
-                    return Ok(None);
-                };
-                self.table_column_extent(set, formula.key())
-            }
-            _ => self.objects.object_extent(set.id()),
+        let Some(metric) = set.object_coloring().metric() else {
+            return Ok(None);
+        };
+        if metric.is_object() {
+            return Ok(None);
         }
+        if let Some(manual) = set.object_coloring().manual() {
+            return Ok(Some(manual));
+        }
+        let table = self.column_table(set.id(), Group::Object, Aggregate::MEAN)?;
+        let Some(column) = table.column(metric.key()) else {
+            return Ok(None);
+        };
+        if table.columns()[column].categories().is_some() {
+            return Ok(None);
+        }
+        Ok(table
+            .extent(column)
+            .map(|(low, high)| (low as f32, high as f32)))
+    }
+
+    pub fn label_column(&self, set: &ObjectSet) -> Result<Option<Column>, grana_i18n::Fault> {
+        let Some(metric) = set.label_metric() else {
+            return Ok(None);
+        };
+        if metric.is_object() {
+            return Ok(Some(Column::new("object", OBJECT_KEY, Unit::Count, 0)));
+        }
+        let table = self.column_table(set.id(), Group::Object, Aggregate::MEAN)?;
+        Ok(table
+            .column(metric.key())
+            .map(|column| table.columns()[column].clone()))
     }
 
     pub fn label_values(
@@ -2243,69 +2300,87 @@ impl Scene {
         let Some(metric) = set.label_metric() else {
             return Ok(None);
         };
-        let key = match metric {
-            ObjectColor::Formula(index) => set
-                .formula_columns()
-                .get(index as usize)
-                .map(|formula| formula.key().to_string()),
-            ObjectColor::ClassifierClass => Some(grana_measure::CLASS_KEY.to_string()),
-            ObjectColor::ClassifierProbability => Some(grana_measure::PROBABILITY_KEY.to_string()),
-            _ => None,
-        };
-        if let Some(key) = key {
-            return Ok(self
-                .table_column_values(set, &key, self.time)?
-                .map(|column| Arc::new(column.values)));
-        }
-        self.objects.metric_values(set.id(), metric, self.time)
-    }
-
-    fn table_column_extent(
-        &self,
-        set: &ObjectSet,
-        key: &str,
-    ) -> Result<Option<Extent>, grana_i18n::Fault> {
-        let table = self.table(set.id(), Group::Object, Aggregate::MEAN)?;
-        let Some(column) = table.column(key) else {
+        let Some(frame) = set.frame_handle(self.time) else {
             return Ok(None);
         };
+        if metric.is_object() {
+            return Ok(Some(Arc::new(
+                frame
+                    .ids()
+                    .as_slice()
+                    .iter()
+                    .map(|id| id.raw() as f32)
+                    .collect(),
+            )));
+        }
+        let table = self.column_table(set.id(), Group::Object, Aggregate::MEAN)?;
+        let Some(column) = table.column(metric.key()) else {
+            return Ok(None);
+        };
+        let data = table.materialize(column);
+        let mut values = vec![f32::NAN; frame.objects()];
+        for (object, value) in values.iter_mut().enumerate().take(frame.objects()) {
+            if let Some(row) = table.row_of_object(self.time, object) {
+                *value = data[row as usize]
+                    .present()
+                    .map_or(f32::NAN, |value| value as f32);
+            }
+        }
+        Ok(Some(Arc::new(values)))
+    }
+
+    pub fn track_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
+        let Some(metric) = set.track_coloring().metric() else {
+            return Ok(None);
+        };
+        if let Some(manual) = set.track_coloring().manual() {
+            return Ok(Some(manual));
+        }
+        let aggregate = crate::catalog::scene_track_aggregate(self, set, metric.key());
+        let table = self.column_table(set.id(), Group::Track, aggregate)?;
+        let Some(column) = table.column(metric.key()) else {
+            return Ok(None);
+        };
+        if table.columns()[column].categories().is_some() {
+            return Ok(None);
+        }
         Ok(table
             .extent(column)
             .map(|(low, high)| (low as f32, high as f32)))
     }
 
-    fn table_column_values(
+    pub fn track_colors(
         &self,
         set: &ObjectSet,
-        key: &str,
-        time: u32,
-    ) -> Result<Option<TableColumn>, grana_i18n::Fault> {
-        let table = self.table(set.id(), Group::Object, Aggregate::MEAN)?;
-        let Some(column) = table.column(key) else {
+    ) -> Result<Option<Vec<[f32; 3]>>, grana_i18n::Fault> {
+        let Some(metric) = set.track_coloring().metric() else {
             return Ok(None);
         };
-        let Some(frame) = set.frame_handle(time) else {
+        let Some(layer) = set.tracks() else {
+            return Ok(None);
+        };
+        let aggregate = crate::catalog::scene_track_aggregate(self, set, metric.key());
+        let table = self.column_table(set.id(), Group::Track, aggregate)?;
+        let Some(column) = table.column(metric.key()) else {
             return Ok(None);
         };
         let data = table.materialize(column);
-        let mut values = vec![f32::NAN; frame.objects()];
-        for row in 0..table.rows() {
-            let observation = table.observation(row);
-            if observation.time() != Some(time) {
-                continue;
-            }
-            let Some(id) = observation.object() else {
-                continue;
-            };
-            let Some(object) = frame.index_of(id) else {
-                continue;
-            };
-            values[object] = data[row].present().map_or(f32::NAN, |value| value as f32);
-        }
-        let extent = table
-            .extent(column)
-            .map(|(low, high)| (low as f32, high as f32));
-        Ok(Some(TableColumn { values, extent }))
+        let metadata = &table.columns()[column];
+        let coloring = set.track_coloring();
+        let extent = effective_extent(coloring.manual(), metadata, table.extent(column));
+        let values = layer.set().tracks().iter().map(|track| {
+            table
+                .row_of_track(track.id())
+                .and_then(|row| data[row as usize].present())
+                .unwrap_or(f64::NAN)
+        });
+        Ok(Some(crate::color::classify(
+            coloring,
+            metadata,
+            extent,
+            values,
+            set.color(),
+        )))
     }
 
     pub fn child_sets(&self, id: ObjectSetId) -> Vec<ObjectSetId> {

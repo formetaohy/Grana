@@ -1,12 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use grana_sync::{Mutex, MutexGuard};
-
 use grana_geometry::Reframe;
 use grana_measure::{
-    ChildField, ChildMetric, Classifier, Grouping, Mask, Measurement, ObjectColoc, RelationField,
-    TrackMeasurement,
+    ChildField, ChildMetric, Classifier, Grouping, Mask, Measurement, ObjectColoc,
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::TrackParams;
@@ -19,7 +16,7 @@ use grana_store::SpillStore;
 use grana_volume::{Spacing, Stretch};
 
 use crate::alignment::{Alignment, displaced};
-use crate::color::ObjectColor;
+use crate::color::ColumnKey;
 use crate::curation::{Curation, TrackAnchor, TrackEdit};
 use crate::dataset::Dataset;
 use crate::frame::{Frame, SPOT_PAGE_THRESHOLD, open_store, place};
@@ -33,9 +30,8 @@ use crate::revision::{GeometryId, Revision, Revisions};
 use crate::seed::Seeds;
 use crate::source::ObjectSource;
 use crate::state::{RelationState, SetState, SetStateParts};
-use crate::track_color::TrackColor;
 use crate::track_layer::TrackLayer;
-use grana_display::{ColorState, Coloring, Extent, Material};
+use grana_display::{ColorState, Coloring, Material};
 
 const MIN_THICKNESS: f32 = 0.25;
 const MAX_THICKNESS: f32 = 40.0;
@@ -141,13 +137,6 @@ impl FrameSlot {
     }
 }
 
-#[derive(Clone, Copy)]
-struct TrackBounds {
-    revision: Revision,
-    metric: TrackColor,
-    extent: Option<Extent>,
-}
-
 type Adoption = (Option<Arc<ObjectFrame>>, Readoption, Vec<ObjectId>);
 
 pub struct ObjectSet {
@@ -160,7 +149,7 @@ pub struct ObjectSet {
     color: [f32; 3],
     visible: bool,
     labels: bool,
-    label: Option<ObjectColor>,
+    label: Option<ColumnKey>,
     hidden: Arc<Vec<ObjectIds>>,
     hidden_total: usize,
     opacity: f32,
@@ -171,8 +160,8 @@ pub struct ObjectSet {
     frames: Vec<FrameSlot>,
     store: Option<Arc<SpillStore>>,
     installed_spots: usize,
-    object_coloring: Coloring<ObjectColor>,
-    track_coloring: Coloring<TrackColor>,
+    object_coloring: Coloring<ColumnKey>,
+    track_coloring: Coloring<ColumnKey>,
     classifier: Option<Classifier>,
     external: Vec<crate::ExternalColumn>,
     formulas: Vec<crate::FormulaColumn>,
@@ -183,7 +172,6 @@ pub struct ObjectSet {
     alignment: Alignment,
     detection_mask: Option<ObjectSetId>,
     meshes: Vec<MeshFormat>,
-    track_bounds: Mutex<Option<TrackBounds>>,
     revision: Revision,
     shape: Revision,
     document: Revision,
@@ -247,7 +235,6 @@ impl ObjectSet {
             alignment: Alignment::identity(channel),
             detection_mask: None,
             meshes: Vec::new(),
-            track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -659,53 +646,25 @@ impl ObjectSet {
         if self.object_coloc.as_deref() == coloc.as_ref() {
             return false;
         }
-        let pair = coloc.as_ref().map(ObjectColoc::pair);
+        let dropped = match (&self.object_coloc, &coloc) {
+            (Some(held), Some(next)) => held.pair() != next.pair(),
+            (None, None) => false,
+            _ => true,
+        };
         self.object_coloc = coloc.map(Arc::new);
-        match pair {
-            Some(pair) => {
-                if matches!(
-                    self.object_coloring.metric(),
-                    Some(ObjectColor::Coloc { pair: held, .. }) if held != pair
-                ) {
-                    self.object_coloring.set_metric(None);
-                }
-                if matches!(
-                    self.label,
-                    Some(ObjectColor::Coloc { pair: held, .. }) if held != pair
-                ) {
-                    self.label = None;
-                }
-            }
-            None => {
-                self.clear_coloc_metrics();
-            }
+        if dropped {
+            self.clear_columns(|key| key.coloc_matches());
         }
         self.revision = stamp;
         self.document = Revision::mint();
         true
     }
 
-    fn clear_coloc_metrics(&mut self) -> bool {
-        let mut cleared = false;
-        if matches!(
-            self.object_coloring.metric(),
-            Some(ObjectColor::Coloc { .. })
-        ) {
-            self.object_coloring.set_metric(None);
-            cleared = true;
-        }
-        if matches!(self.label, Some(ObjectColor::Coloc { .. })) {
-            self.label = None;
-            cleared = true;
-        }
-        cleared
-    }
-
     fn discard_object_coloc(&mut self) -> bool {
         if self.object_coloc.take().is_none() {
             return false;
         }
-        self.clear_coloc_metrics();
+        self.clear_columns(|key| key.coloc_matches());
         self.document = Revision::mint();
         true
     }
@@ -720,18 +679,7 @@ impl ObjectSet {
         }
         self.classifier = classifier;
         if self.classifier.is_none() {
-            if matches!(
-                self.object_coloring.metric(),
-                Some(ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability)
-            ) {
-                self.object_coloring.set_metric(None);
-            }
-            if matches!(
-                self.label,
-                Some(ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability)
-            ) {
-                self.label = None;
-            }
+            self.clear_columns(|key| grana_measure::is_classifier_key(key.key()));
         }
         self.revision = stamp;
         self.document = Revision::mint();
@@ -746,33 +694,34 @@ impl ObjectSet {
         if self.external == external {
             return false;
         }
+        let removed = self
+            .external
+            .iter()
+            .filter(|old| !external.iter().any(|column| column.key() == old.key()))
+            .map(|column| column.key().to_string())
+            .collect::<Vec<_>>();
         self.external = external;
-        let categorical = |index: u32| {
-            self.external
-                .get(index as usize)
-                .is_some_and(crate::ExternalColumn::is_categorical)
-        };
-        if let Some(ObjectColor::External(index)) = self.object_coloring.metric()
-            && !categorical(index)
-        {
-            self.object_coloring.set_metric(None);
+        if !removed.is_empty() {
+            self.clear_columns(|key| removed.iter().any(|held| held == key.key()));
         }
-        if let Some(ObjectColor::External(index)) = self.label
-            && !categorical(index)
-        {
-            self.label = None;
-        }
-        if let Grouping::Category { column } = &self.grouping
-            && !self
-                .external
-                .iter()
-                .any(|held| held.key() == column && held.is_categorical())
-        {
+        if !self.grouping_applies(&self.grouping) {
             self.grouping = Grouping::default();
+            self.clear_columns(|key| key.key() == "class");
         }
         self.revision = stamp;
         self.document = Revision::mint();
         true
+    }
+
+    fn grouping_applies(&self, grouping: &Grouping) -> bool {
+        match grouping {
+            Grouping::Threshold(_) => false,
+            Grouping::Quantile(quantile) => self.measurements().contains(&quantile.measurement()),
+            Grouping::Category { column } => self
+                .external
+                .iter()
+                .any(|held| held.key() == column && held.is_categorical()),
+        }
     }
 
     pub(crate) fn set_formulas(
@@ -783,39 +732,16 @@ impl ObjectSet {
         if self.formulas == formulas {
             return false;
         }
-        let remap = |metric: ObjectColor| -> Option<ObjectColor> {
-            let ObjectColor::Formula(index) = metric else {
-                return Some(metric);
-            };
-            let key = self.formulas.get(index as usize)?.key();
-            formulas
-                .iter()
-                .position(|formula| formula.key() == key)
-                .map(|slot| ObjectColor::Formula(slot as u32))
-        };
-        if let Some(metric) = self.object_coloring.metric()
-            && let Some(next) = remap(metric)
-            && next != metric
-        {
-            let mut coloring = self.object_coloring.clone();
-            coloring.set_metric(Some(next));
-            self.object_coloring = coloring;
-        } else if let Some(metric) = self.object_coloring.metric()
-            && remap(metric).is_none()
-        {
-            self.object_coloring.set_metric(None);
-        }
-        if let Some(metric) = self.label
-            && let Some(next) = remap(metric)
-            && next != metric
-        {
-            self.label = Some(next);
-        } else if let Some(metric) = self.label
-            && remap(metric).is_none()
-        {
-            self.label = None;
-        }
+        let removed = self
+            .formulas
+            .iter()
+            .filter(|old| !formulas.iter().any(|formula| formula.key() == old.key()))
+            .map(|formula| formula.key().to_string())
+            .collect::<Vec<_>>();
         self.formulas = formulas;
+        if !removed.is_empty() {
+            self.clear_columns(|key| removed.iter().any(|held| held == key.key()));
+        }
         self.revision = stamp;
         self.document = Revision::mint();
         true
@@ -826,24 +752,20 @@ impl ObjectSet {
             return false;
         }
         self.grouping = grouping;
+        if !self.grouping_applies(&self.grouping) {
+            self.clear_columns(|key| key.key() == "class");
+        }
         self.revision = stamp;
         self.document = Revision::mint();
         true
     }
 
-    pub fn object_coloring(&self) -> &Coloring<ObjectColor> {
+    pub fn object_coloring(&self) -> &Coloring<ColumnKey> {
         &self.object_coloring
     }
 
     pub fn measurements(&self) -> Vec<Measurement> {
         self.kind.measurements(self.channels)
-    }
-
-    pub fn colorable_measurements(&self) -> Vec<Measurement> {
-        self.measurements()
-            .into_iter()
-            .filter(|measurement| measurement.colorable())
-            .collect()
     }
 
     pub fn child_fields(&self) -> Vec<ChildField> {
@@ -856,7 +778,7 @@ impl ObjectSet {
         ChildField::fields(&metrics)
     }
 
-    pub(crate) fn set_object_coloring(&mut self, coloring: Coloring<ObjectColor>) -> bool {
+    pub(crate) fn set_object_coloring(&mut self, coloring: Coloring<ColumnKey>) -> bool {
         if self.object_coloring == coloring {
             return false;
         }
@@ -867,47 +789,16 @@ impl ObjectSet {
 
     pub(crate) fn color_by_label(&mut self) {
         let mut coloring = self.object_coloring.clone();
-        if coloring.set_metric(Some(ObjectColor::Identity)) {
+        if coloring.set_metric(Some(ColumnKey::object())) {
             self.set_object_coloring(coloring);
         }
     }
 
-    pub fn track_coloring(&self) -> &Coloring<TrackColor> {
+    pub fn track_coloring(&self) -> &Coloring<ColumnKey> {
         &self.track_coloring
     }
 
-    pub fn colorable_track_measurements(&self) -> Vec<TrackMeasurement> {
-        TrackMeasurement::ALL
-            .into_iter()
-            .filter(|measurement| measurement.colorable())
-            .collect()
-    }
-
-    pub fn set_track_coloring(&mut self, coloring: Coloring<TrackColor>) -> bool {
-        match coloring.metric() {
-            None => {}
-            Some(TrackColor::Measurement(measurement)) => {
-                assert!(
-                    measurement.colorable(),
-                    "an identity column does not color tracks"
-                );
-            }
-            Some(TrackColor::Relation {
-                target,
-                field,
-                shift,
-                ..
-            }) => {
-                assert!(
-                    self.relation(target, shift).is_some(),
-                    "the relation colors the tracks of this set"
-                );
-                assert!(
-                    RelationField::CONTINUOUS.contains(&field),
-                    "a relation field colors the tracks of this set"
-                );
-            }
-        }
+    pub(crate) fn set_track_coloring(&mut self, coloring: Coloring<ColumnKey>) -> bool {
         if self.track_coloring == coloring {
             return false;
         }
@@ -916,49 +807,48 @@ impl ObjectSet {
         true
     }
 
-    pub fn track_extent(&self) -> Option<Extent> {
-        let metric = self.track_coloring.metric()?;
-        if let Some(manual) = self.track_coloring.manual() {
-            return Some(manual);
-        }
-        if let Some(cached) = self.cached_track_bounds()
-            && cached.revision == self.revision
-            && cached.metric == metric
+    fn clear_columns(&mut self, matches: impl Fn(&ColumnKey) -> bool) {
+        if self
+            .object_coloring
+            .metric()
+            .is_some_and(|key| matches(&key))
         {
-            return cached.extent;
+            self.object_coloring.set_metric(None);
         }
-        let extent = self.track_bounds_of(metric);
-        *self.lock_track_bounds() = Some(TrackBounds {
-            revision: self.revision,
-            metric,
-            extent,
-        });
-        extent
-    }
-
-    pub fn track_color(&self, track: TrackId) -> [f32; 3] {
-        let Some(metric) = self.track_coloring.metric() else {
-            return self.color;
-        };
-        let Some(extent) = self.track_extent() else {
-            return self.color;
-        };
-        let value = self.track_value(track, metric);
-        if value.is_finite() {
-            self.track_coloring.color(extent, value as f32)
-        } else {
-            self.color
+        if self.label.as_ref().is_some_and(&matches) {
+            self.label = None;
+        }
+        if self
+            .track_coloring
+            .metric()
+            .is_some_and(|key| matches(&key))
+        {
+            self.track_coloring.set_metric(None);
         }
     }
 
-    fn track_value(&self, track: TrackId, metric: TrackColor) -> f64 {
-        let Some(layer) = self.tracks.as_ref() else {
-            return f64::NAN;
-        };
-        let relation = metric
-            .relation()
-            .and_then(|(target, shift)| self.relation(target, shift));
-        metric.value(track, layer.set(), relation)
+    fn remap_relation_columns(&mut self, from: &str, to: &str) {
+        if let Some(mut key) = self.object_coloring.metric()
+            && key.replace_relation(from, to)
+        {
+            self.object_coloring.set_metric(Some(key));
+        }
+        if let Some(key) = self.label.as_mut() {
+            key.replace_relation(from, to);
+        }
+        if let Some(mut key) = self.track_coloring.metric()
+            && key.replace_relation(from, to)
+        {
+            self.track_coloring.set_metric(Some(key));
+        }
+    }
+
+    fn clear_relation_columns(&mut self, relation_key: &str) {
+        self.clear_columns(|key| key.relation_matches(relation_key));
+    }
+
+    pub(crate) fn clear_child_columns(&mut self, child_key: &str) {
+        self.clear_columns(|key| key.child_matches(child_key));
     }
 
     pub fn visible(&self) -> bool {
@@ -969,8 +859,8 @@ impl ObjectSet {
         self.labels
     }
 
-    pub fn label_metric(&self) -> Option<ObjectColor> {
-        self.label
+    pub fn label_metric(&self) -> Option<ColumnKey> {
+        self.label.clone()
     }
 
     pub fn set_labels(&mut self, labels: bool) {
@@ -981,7 +871,7 @@ impl ObjectSet {
         self.document = Revision::mint();
     }
 
-    pub(crate) fn set_label_metric(&mut self, metric: Option<ObjectColor>) -> bool {
+    pub(crate) fn set_label_metric(&mut self, metric: Option<ColumnKey>) -> bool {
         if self.label == metric {
             return false;
         }
@@ -1201,6 +1091,14 @@ impl ObjectSet {
         self.frames.get(time as usize).map_or(0, FrameSlot::objects)
     }
 
+    pub(crate) fn has_contours(&self) -> bool {
+        self.frames.iter().any(|slot| {
+            slot.frame
+                .as_ref()
+                .is_some_and(crate::frame::Frame::has_contours)
+        })
+    }
+
     pub fn frame_shared(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
         match self.frames.get(time as usize) {
             Some(slot) => slot.shared(),
@@ -1336,38 +1234,11 @@ impl ObjectSet {
         else {
             return false;
         };
+        let old_key = self.relations[index].key().to_string();
         let moved = self.relations[index].moved(to);
+        let new_key = moved.key().to_string();
         self.relations[index] = moved;
-        if let Some(ObjectColor::Relation {
-            target: current,
-            field,
-            shift,
-        }) = self.object_coloring.metric()
-            && current == target
-            && shift == from
-        {
-            self.object_coloring.set_metric(Some(ObjectColor::Relation {
-                target,
-                field,
-                shift: to,
-            }));
-        }
-        if let Some(TrackColor::Relation {
-            target: current,
-            field,
-            aggregate,
-            shift,
-        }) = self.track_coloring.metric()
-            && current == target
-            && shift == from
-        {
-            self.track_coloring.set_metric(Some(TrackColor::Relation {
-                target,
-                field,
-                aggregate,
-                shift: to,
-            }));
-        }
+        self.remap_relation_columns(&old_key, &new_key);
         self.revision = stamp;
         self.shape = stamp;
         self.document = Revision::mint();
@@ -1387,18 +1258,8 @@ impl ObjectSet {
         else {
             return false;
         };
-        self.relations.remove(index);
-        if self
-            .object_coloring
-            .metric()
-            .and_then(ObjectColor::relation)
-            == Some((target, shift))
-        {
-            self.object_coloring.set_metric(None);
-        }
-        if self.track_coloring.metric().and_then(TrackColor::relation) == Some((target, shift)) {
-            self.track_coloring.set_metric(None);
-        }
+        let removed = self.relations.remove(index);
+        self.clear_relation_columns(removed.key());
         self.revision = stamp;
         self.shape = stamp;
         self.document = Revision::mint();
@@ -1406,17 +1267,19 @@ impl ObjectSet {
     }
 
     pub(crate) fn remove_relations_to(&mut self, target: ObjectSetId, stamp: Revision) -> bool {
-        let count = self.relations.len();
-        self.relations
-            .retain(|relation| relation.target() != target);
-        if self.relations.len() == count {
+        let removed = self
+            .relations
+            .iter()
+            .filter(|relation| relation.target() == target)
+            .map(|relation| relation.key().to_string())
+            .collect::<Vec<_>>();
+        if removed.is_empty() {
             return false;
         }
-        if self.object_coloring.metric().and_then(ObjectColor::target) == Some(target) {
-            self.object_coloring.set_metric(None);
-        }
-        if self.track_coloring.metric().and_then(TrackColor::target) == Some(target) {
-            self.track_coloring.set_metric(None);
+        self.relations
+            .retain(|relation| relation.target() != target);
+        for key in &removed {
+            self.clear_relation_columns(key);
         }
         self.revision = stamp;
         self.shape = stamp;
@@ -1451,22 +1314,14 @@ impl ObjectSet {
         if self.relations.is_empty() {
             return;
         }
+        let keys = self
+            .relations
+            .iter()
+            .map(|relation| relation.key().to_string())
+            .collect::<Vec<_>>();
         self.relations.clear();
-        if self
-            .object_coloring
-            .metric()
-            .and_then(ObjectColor::relation)
-            .is_some()
-        {
-            self.object_coloring.set_metric(None);
-        }
-        if self
-            .track_coloring
-            .metric()
-            .and_then(TrackColor::relation)
-            .is_some()
-        {
-            self.track_coloring.set_metric(None);
+        for key in &keys {
+            self.clear_relation_columns(key);
         }
         self.revision = stamp;
         self.shape = stamp;
@@ -1536,7 +1391,7 @@ impl ObjectSet {
             color: self.color,
             visible: self.visible,
             labels: self.labels,
-            label: self.label,
+            label: self.label.clone(),
             hidden: Arc::clone(&self.hidden),
             opacity: self.opacity,
             material: self.material,
@@ -1676,7 +1531,6 @@ impl ObjectSet {
             alignment,
             detection_mask,
             meshes,
-            track_bounds: Mutex::new(None),
             revision: stamps.mint(),
             shape: stamps.mint(),
             document: Revision::FIRST,
@@ -1799,36 +1653,9 @@ impl ObjectSet {
         Ok(set)
     }
 
-    fn restore_coloring(&mut self, object: ColorState<ObjectColor>, track: ColorState<TrackColor>) {
-        let object = Coloring::restore(object);
-        self.object_coloring = object;
-        let track = Coloring::restore(track);
-        if let Some(metric) = track.metric() {
-            match metric {
-                TrackColor::Measurement(measurement) => {
-                    assert!(
-                        measurement.colorable(),
-                        "a restored measurement colors tracks"
-                    );
-                }
-                TrackColor::Relation {
-                    target,
-                    field,
-                    shift,
-                    ..
-                } => {
-                    assert!(
-                        self.relation(target, shift).is_some(),
-                        "a restored track color names a relation of its set"
-                    );
-                    assert!(
-                        RelationField::CONTINUOUS.contains(&field),
-                        "a restored track color names a relation field"
-                    );
-                }
-            }
-        }
-        self.track_coloring = track;
+    fn restore_coloring(&mut self, object: ColorState<ColumnKey>, track: ColorState<ColumnKey>) {
+        self.object_coloring = Coloring::restore(object);
+        self.track_coloring = Coloring::restore(track);
     }
 
     pub fn set_visibility(&mut self, visibility: Visibility, stamp: Revision) {
@@ -2530,7 +2357,7 @@ impl ObjectSet {
         provenance: Provenance,
     ) -> Self {
         let mut object_coloring = Coloring::new();
-        object_coloring.set_metric(Some(ObjectColor::Measurement(Measurement::SpineType)));
+        object_coloring.set_metric(Some(ColumnKey::new(Measurement::SpineType.key(&[]))));
         Self {
             id,
             key,
@@ -2564,7 +2391,6 @@ impl ObjectSet {
             alignment: Alignment::identity(self.channel),
             detection_mask: None,
             meshes: Vec::new(),
-            track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -2601,12 +2427,25 @@ impl ObjectSet {
             })
             .collect::<Vec<_>>();
         let mut object_coloring = self.object_coloring.clone();
-        if matches!(object_coloring.metric(), Some(ObjectColor::Coloc { .. })) {
-            object_coloring.set_metric(None);
+        let mut track_coloring = self.track_coloring.clone();
+        let mut label = self.label.clone();
+        if self.object_coloc.is_some() {
+            if object_coloring
+                .metric()
+                .is_some_and(|key| key.coloc_matches())
+            {
+                object_coloring.set_metric(None);
+            }
+            if label.as_ref().is_some_and(ColumnKey::coloc_matches) {
+                label = None;
+            }
+            if track_coloring
+                .metric()
+                .is_some_and(|key| key.coloc_matches())
+            {
+                track_coloring.set_metric(None);
+            }
         }
-        let label = self
-            .label
-            .filter(|metric| !matches!(metric, ObjectColor::Coloc { .. }));
         let mut duplicate = Self {
             id,
             key,
@@ -2638,7 +2477,7 @@ impl ObjectSet {
             store: self.store.clone(),
             installed_spots: self.installed_spots,
             object_coloring,
-            track_coloring: self.track_coloring.clone(),
+            track_coloring,
             classifier: self.classifier.clone(),
             external: self.external.clone(),
             formulas: self.formulas.clone(),
@@ -2649,7 +2488,6 @@ impl ObjectSet {
             alignment: self.alignment.clone(),
             detection_mask: None,
             meshes: self.meshes.clone(),
-            track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
             document: Revision::FIRST,
@@ -2766,14 +2604,25 @@ impl ObjectSet {
             }
         };
         let tracks = tracks.map(|set| TrackLayer::new(set, self.track_style.thickness(), stamp));
+        let removed_relations = self
+            .relations
+            .iter()
+            .filter(|relation| relation.target() == other.id)
+            .map(|relation| relation.key().to_string())
+            .collect::<Vec<_>>();
+        let invalid = |key: &ColumnKey| {
+            key.child_matches(other.key().as_str())
+                || removed_relations
+                    .iter()
+                    .any(|relation| key.relation_matches(relation))
+                || (self.object_coloc.is_some() && key.coloc_matches())
+        };
         let mut object_coloring = self.object_coloring.clone();
-        if object_coloring.metric().and_then(ObjectColor::target) == Some(other.id)
-            || matches!(object_coloring.metric(), Some(ObjectColor::Coloc { .. }))
-        {
+        if object_coloring.metric().is_some_and(|key| invalid(&key)) {
             object_coloring.set_metric(None);
         }
         let mut track_coloring = self.track_coloring.clone();
-        if track_coloring.metric().and_then(TrackColor::target) == Some(other.id) {
+        if track_coloring.metric().is_some_and(|key| invalid(&key)) {
             track_coloring.set_metric(None);
         }
         let mut relations = self
@@ -2814,9 +2663,7 @@ impl ObjectSet {
         let seeds = self.seeds.clone();
         let hidden = self.combined_hidden(&absorbed_hidden, &frames);
         let hidden_total = hidden.iter().map(ObjectIds::len).sum();
-        let label = self
-            .label
-            .filter(|metric| !matches!(metric, ObjectColor::Coloc { .. }));
+        let label = self.label.clone().filter(|key| !invalid(key));
         let mut external = self.external.clone();
         for column in &other.external {
             match external
@@ -2860,7 +2707,6 @@ impl ObjectSet {
             alignment: self.alignment.clone(),
             detection_mask: None,
             meshes: Vec::new(),
-            track_bounds: Mutex::new(None),
             revision: stamp,
             shape: stamp,
             document: Revision::mint(),
@@ -3473,7 +3319,6 @@ impl ObjectSet {
             .scaled(stretch)
             .expect("a validated stretch keeps segment parameters in range");
         self.voxel = dataset.spacing();
-        *self.lock_track_bounds() = None;
         self.shape = Revision::mint();
         self.document = Revision::mint();
     }
@@ -3488,7 +3333,6 @@ impl ObjectSet {
                 thickness,
                 stamp,
             ));
-            *self.lock_track_bounds() = None;
         }
         self.revision = stamp;
         self.document = Revision::mint();
@@ -3772,21 +3616,6 @@ impl ObjectSet {
         Ok(frame.anchors().get(object).map(|anchor| anchor.position()))
     }
 
-    fn cached_track_bounds(&self) -> Option<TrackBounds> {
-        *self.lock_track_bounds()
-    }
-
-    fn lock_track_bounds(&self) -> MutexGuard<'_, Option<TrackBounds>> {
-        self.track_bounds.lock_or_reset(|bounds| *bounds = None)
-    }
-
-    fn track_bounds_of(&self, metric: TrackColor) -> Option<Extent> {
-        let set = self.tracks.as_ref()?.set();
-        set.tracks().iter().fold(None, |accumulated, track| {
-            accumulate(accumulated, self.track_value(track.id(), metric))
-        })
-    }
-
     pub fn min_thickness(&self) -> f32 {
         MIN_THICKNESS * self.voxel.min_element()
     }
@@ -3924,15 +3753,4 @@ fn removed_ids(frame: &ObjectFrame, keep: &[bool]) -> Vec<ObjectId> {
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids
-}
-
-fn accumulate(accumulated: Option<Extent>, value: f64) -> Option<Extent> {
-    if !value.is_finite() {
-        return accumulated;
-    }
-    let value = value as f32;
-    Some(match accumulated {
-        None => (value, value),
-        Some((minimum, maximum)) => (minimum.min(value), maximum.max(value)),
-    })
 }

@@ -1,15 +1,16 @@
 use std::collections::HashSet;
 
-use grana_measure::{ChildField, ChildMetric, Grouping, RelationField};
+use grana_measure::Grouping;
 use grana_volume::CHANNEL_LIMIT;
 
 use crate::object_set::ObjectSetId;
 use crate::state::{ItemState, SceneState, SetState};
-use crate::{ObjectColor, ObjectKind, Seeds, SetOperator, TrackColor};
+use crate::{ObjectKind, Seeds, SetOperator};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneShape {
     indexed: Vec<bool>,
+    names: Vec<String>,
     frame_count: u32,
 }
 
@@ -21,6 +22,10 @@ impl SceneShape {
         );
         Self {
             indexed: channels.iter().map(|channel| channel.indexed()).collect(),
+            names: channels
+                .iter()
+                .map(|channel| channel.name().to_string())
+                .collect(),
             frame_count,
         }
     }
@@ -58,6 +63,7 @@ impl SceneState {
 
     pub fn validate(&self, shape: SceneShape) -> Result<(), SceneFault> {
         self.check()?;
+        self.check_color_columns(&shape)?;
         if self.channels().len() != shape.base_channels() + self.derived().len() {
             return Err(fault(
                 "the scene state carries another channel layout than its dataset",
@@ -661,31 +667,40 @@ impl SceneState {
                 "a grouping bins a categorical external column its set does not carry",
             ));
         }
-        if set
-            .object_color()
-            .metric
-            .is_some_and(|metric| !color_applies(self.sets(), set, channels, metric))
-        {
-            return Err(fault(
-                "an object color names a measurement its set does not carry",
-            ));
-        }
-        if set
-            .label()
-            .is_some_and(|metric| !color_applies(self.sets(), set, channels, metric))
-        {
-            return Err(fault(
-                "an object label names a measurement its set does not carry",
-            ));
-        }
-        if set
-            .track_color()
-            .metric
-            .is_some_and(|metric| !track_color_applies(set, metric))
-        {
-            return Err(fault(
-                "a track color names a measurement its set does not carry",
-            ));
+        Ok(())
+    }
+
+    fn check_color_columns(&self, shape: &SceneShape) -> Result<(), SceneFault> {
+        let mut channels = shape.names.clone();
+        channels.extend(self.derived().iter().map(|spec| spec.name().to_string()));
+        for set in self.sets() {
+            let object_columns = crate::catalog::state_object_columns(self, set, &channels);
+            if let Some(key) = set.object_color().metric
+                && !object_columns
+                    .iter()
+                    .any(|column| column.key() == key.key())
+            {
+                return Err(fault(
+                    "an object color names a column its measurement table does not carry",
+                ));
+            }
+            if let Some(key) = set.label()
+                && !object_columns
+                    .iter()
+                    .any(|column| column.key() == key.key())
+            {
+                return Err(fault(
+                    "an object label names a column its measurement table does not carry",
+                ));
+            }
+            if let Some(key) = set.track_color().metric {
+                let track_columns = crate::catalog::state_track_columns_all(self, set, &channels);
+                if !track_columns.iter().any(|column| column.key() == key.key()) {
+                    return Err(fault(
+                        "a track color names a column its track table does not carry",
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -880,70 +895,6 @@ fn provenance_acyclic(sets: &[SetState]) -> bool {
         }
     }
     true
-}
-
-fn color_applies(sets: &[SetState], set: &SetState, channels: usize, metric: ObjectColor) -> bool {
-    match metric {
-        ObjectColor::Identity => true,
-        ObjectColor::Measurement(measurement) => {
-            measurement.colorable() && set.kind().measurements(channels).contains(&measurement)
-        }
-        ObjectColor::Relation {
-            target,
-            field,
-            shift,
-        } => {
-            RelationField::CONTINUOUS.contains(&field)
-                && set
-                    .relations()
-                    .iter()
-                    .any(|relation| relation.target() == target.raw() && relation.shift() == shift)
-        }
-        ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability => {
-            set.classifier().is_some()
-        }
-        ObjectColor::Coloc { pair, .. } => pair.a() < channels && pair.b() < channels,
-        ObjectColor::External(index) => set
-            .external()
-            .get(index as usize)
-            .is_some_and(crate::ExternalColumn::is_categorical),
-        ObjectColor::Formula(index) => set.formulas().get(index as usize).is_some(),
-        ObjectColor::Child { target, field } => {
-            let Some(child) = sets.iter().find(|candidate| candidate.id() == target.raw()) else {
-                return false;
-            };
-            let metrics = child
-                .kind()
-                .measurements(channels)
-                .into_iter()
-                .filter_map(ChildMetric::of)
-                .collect::<Vec<_>>();
-            child.id() != set.id()
-                && child
-                    .relations()
-                    .iter()
-                    .any(|relation| relation.target() == set.id() && relation.shift() == 0)
-                && ChildField::fields(&metrics).contains(&field)
-        }
-    }
-}
-
-fn track_color_applies(set: &SetState, metric: TrackColor) -> bool {
-    match metric {
-        TrackColor::Measurement(measurement) => measurement.colorable(),
-        TrackColor::Relation {
-            target,
-            field,
-            shift,
-            ..
-        } => {
-            RelationField::CONTINUOUS.contains(&field)
-                && set
-                    .relations()
-                    .iter()
-                    .any(|relation| relation.target() == target.raw() && relation.shift() == shift)
-        }
-    }
 }
 
 pub(crate) fn fault(detail: &'static str) -> SceneFault {

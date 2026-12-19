@@ -1005,14 +1005,16 @@ impl Workspace {
         if let Some(classifier) = set.classifier() {
             return classifier.features().to_vec();
         }
-        let channels = scene.dataset.channels()[..set.measured_channels()]
-            .iter()
-            .map(|channel| channel.name().to_string())
-            .collect::<Vec<_>>();
-        let keys = grana_measure::channel_keys(&channels);
-        set.colorable_measurements()
+        scene
+            .object_columns(set.id())
+            .unwrap_or_default()
             .into_iter()
-            .map(|measurement| measurement.key(&keys))
+            .filter(|column| {
+                !matches!(column.key(), "frame" | "time_s" | "object" | "track")
+                    && !column.is_categorical()
+                    && !grana_measure::is_classifier_key(column.key())
+            })
+            .map(|column| column.key().to_string())
             .collect()
     }
 }

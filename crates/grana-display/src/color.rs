@@ -101,18 +101,6 @@ impl<M> Coloring<M> {
         })
     }
 
-    pub fn state(&self) -> ColorState<M>
-    where
-        M: Copy,
-    {
-        ColorState {
-            metric: self.metric,
-            palette: self.palette,
-            reversed: self.reversed,
-            manual: self.manual,
-        }
-    }
-
     pub fn restore(state: ColorState<M>) -> Self {
         Self {
             metric: state.metric,
@@ -123,9 +111,18 @@ impl<M> Coloring<M> {
     }
 }
 
-impl<M: Copy> Coloring<M> {
+impl<M: Clone> Coloring<M> {
     pub fn metric(&self) -> Option<M> {
-        self.metric
+        self.metric.clone()
+    }
+
+    pub fn state(&self) -> ColorState<M> {
+        ColorState {
+            metric: self.metric.clone(),
+            palette: self.palette,
+            reversed: self.reversed,
+            manual: self.manual,
+        }
     }
 }
 
@@ -139,7 +136,7 @@ impl<M: PartialEq> Coloring<M> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColorState<M> {
     pub metric: Option<M>,
     pub palette: Palette,

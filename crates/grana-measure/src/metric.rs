@@ -1,5 +1,6 @@
 use grana_object::{
-    IntensityTable, Polygon, SampleStatistics, SpineKind, SurfaceStatistics, TrackId, TrackSet,
+    IntensityTable, ObjectId, Polygon, SampleStatistics, SpineKind, SurfaceStatistics, TrackId,
+    TrackSet,
 };
 
 use crate::column::{
@@ -140,6 +141,14 @@ pub enum Measurement {
     NucleusSphericity,
     CytoplasmVolume,
     NuclearRatio,
+    InstantSpeed,
+    InstantAcceleration,
+    StartDisplacement,
+    TrackAge,
+    Generation,
+    RootTrack,
+    DivisionFrame,
+    CellCycle,
     Intensity {
         channel: usize,
         statistic: Statistic,
@@ -147,8 +156,24 @@ pub enum Measurement {
 }
 
 impl Measurement {
+    const TRACKED: [Self; 8] = [
+        Self::InstantSpeed,
+        Self::InstantAcceleration,
+        Self::StartDisplacement,
+        Self::TrackAge,
+        Self::Generation,
+        Self::RootTrack,
+        Self::DivisionFrame,
+        Self::CellCycle,
+    ];
+
+    fn tracked(mut list: Vec<Self>) -> Vec<Self> {
+        list.extend(Self::TRACKED);
+        list
+    }
+
     pub fn spots(channels: usize) -> Vec<Self> {
-        Self::tail(
+        Self::tracked(Self::tail(
             channels,
             &[
                 Self::Diameter,
@@ -159,11 +184,11 @@ impl Measurement {
                 Self::Precision(1),
                 Self::Precision(2),
             ],
-        )
+        ))
     }
 
     pub fn surfaces(channels: usize) -> Vec<Self> {
-        Self::tail(
+        Self::tracked(Self::tail(
             channels,
             &[
                 Self::Volume,
@@ -177,11 +202,11 @@ impl Measurement {
                 Self::Voxels,
                 Self::Truncated,
             ],
-        )
+        ))
     }
 
     pub fn filaments(channels: usize) -> Vec<Self> {
-        Self::tail(
+        Self::tracked(Self::tail(
             channels,
             &[
                 Self::Length,
@@ -201,11 +226,11 @@ impl Measurement {
                 Self::SpineHeadDiameter,
                 Self::SpineNeckDiameter,
             ],
-        )
+        ))
     }
 
     pub fn spines(channels: usize) -> Vec<Self> {
-        Self::tail(
+        Self::tracked(Self::tail(
             channels,
             &[
                 Self::Length,
@@ -213,11 +238,11 @@ impl Measurement {
                 Self::SpineNeckDiameter,
                 Self::SpineType,
             ],
-        )
+        ))
     }
 
     pub fn cells(channels: usize) -> Vec<Self> {
-        Self::tail(
+        Self::tracked(Self::tail(
             channels,
             &[
                 Self::Volume,
@@ -236,7 +261,7 @@ impl Measurement {
                 Self::CytoplasmVolume,
                 Self::NuclearRatio,
             ],
-        )
+        ))
     }
 
     pub fn points(channels: usize) -> Vec<Self> {
@@ -278,6 +303,14 @@ impl Measurement {
             Self::NucleusSphericity => "nucleus sphericity".to_string(),
             Self::CytoplasmVolume => "cytoplasm volume".to_string(),
             Self::NuclearRatio => "nuclear ratio".to_string(),
+            Self::InstantSpeed => "instantaneous speed".to_string(),
+            Self::InstantAcceleration => "instantaneous acceleration".to_string(),
+            Self::StartDisplacement => "displacement from start".to_string(),
+            Self::TrackAge => "track age".to_string(),
+            Self::Generation => "generation".to_string(),
+            Self::RootTrack => "root track".to_string(),
+            Self::DivisionFrame => "division frame".to_string(),
+            Self::CellCycle => "cell cycle".to_string(),
             Self::Intensity { channel, statistic } => {
                 format!("{} · {}", channels[channel], statistic.name())
             }
@@ -319,6 +352,14 @@ impl Measurement {
             Self::NucleusSphericity => "nucleus_sphericity".to_string(),
             Self::CytoplasmVolume => volume_key("cytoplasm_volume"),
             Self::NuclearRatio => "nuclear_ratio".to_string(),
+            Self::InstantSpeed => speed_key("instant_speed"),
+            Self::InstantAcceleration => acceleration_key("instant_acceleration"),
+            Self::StartDisplacement => length_key("start_displacement"),
+            Self::TrackAge => "track_age_s".to_string(),
+            Self::Generation => "generation".to_string(),
+            Self::RootTrack => "root_track".to_string(),
+            Self::DivisionFrame => "division_frame".to_string(),
+            Self::CellCycle => "cell_cycle_s".to_string(),
             Self::Intensity { channel, statistic } => {
                 format!("{}_intensity_{}", keys[channel], statistic.key())
             }
@@ -337,7 +378,11 @@ impl Measurement {
             | Self::ShollPeakRadius
             | Self::SpineLength
             | Self::SpineHeadDiameter
-            | Self::SpineNeckDiameter => Unit::Micrometer,
+            | Self::SpineNeckDiameter
+            | Self::StartDisplacement => Unit::Micrometer,
+            Self::InstantSpeed => Unit::MicrometerPerSecond,
+            Self::InstantAcceleration => Unit::MicrometerPerSecondSquared,
+            Self::TrackAge | Self::CellCycle => Unit::Second,
             Self::Volume | Self::HullVolume | Self::NucleusVolume | Self::CytoplasmVolume => {
                 Unit::CubicMicrometer
             }
@@ -358,6 +403,9 @@ impl Measurement {
             | Self::ShollPeakIntersections
             | Self::Spines
             | Self::SpineType
+            | Self::Generation
+            | Self::RootTrack
+            | Self::DivisionFrame
             | Self::Intensity { .. } => Unit::Count,
         }
     }
@@ -387,6 +435,9 @@ impl Measurement {
             | Self::SpineType => 0,
             Self::BranchDepth | Self::Strahler => 0,
             Self::Truncated => 0,
+            Self::InstantSpeed | Self::InstantAcceleration => 4,
+            Self::StartDisplacement | Self::TrackAge | Self::CellCycle => 3,
+            Self::Generation | Self::RootTrack | Self::DivisionFrame => 0,
             Self::Intensity { .. } => 2,
         }
     }
@@ -399,7 +450,98 @@ impl Measurement {
         !matches!(self, Self::Position(_))
     }
 
+    pub fn is_tracked(self) -> bool {
+        matches!(
+            self,
+            Self::InstantSpeed
+                | Self::InstantAcceleration
+                | Self::StartDisplacement
+                | Self::TrackAge
+                | Self::Generation
+                | Self::RootTrack
+                | Self::DivisionFrame
+                | Self::CellCycle
+        )
+    }
+
+    pub fn measure(
+        self,
+        objects: Objects<'_>,
+        object: usize,
+        step: f32,
+        tracks: Option<&TrackSet>,
+        time: u32,
+        frame_interval: f32,
+    ) -> f64 {
+        if self.is_tracked() {
+            self.track_value(tracks, time, frame_interval, objects.id(object))
+                .unwrap_or(f64::NAN)
+        } else {
+            self.value(objects, object, step)
+        }
+    }
+
+    pub fn track_value(
+        self,
+        tracks: Option<&TrackSet>,
+        time: u32,
+        frame_interval: f32,
+        id: ObjectId,
+    ) -> Option<f64> {
+        assert!(
+            self.is_tracked(),
+            "a track measurement reads the track of its object"
+        );
+        assert!(
+            frame_interval.is_finite() && frame_interval > 0.0,
+            "a track measurement reads a positive frame interval"
+        );
+        let tracks = tracks?;
+        let track_id = tracks.track_at(time, id)?;
+        let track = tracks.track(track_id)?;
+        let offset = usize::try_from(time.checked_sub(track.start())?).ok()?;
+        let nodes = track.nodes();
+        let node = nodes.get(offset)?;
+        assert_eq!(
+            node.id(),
+            id,
+            "a tracked object reads its node of the track"
+        );
+        let interval = f64::from(frame_interval);
+        match self {
+            Self::InstantSpeed => {
+                let previous = nodes.get(offset.checked_sub(1)?)?;
+                Some(distance(&previous.centroid(), &node.centroid()) / interval)
+            }
+            Self::InstantAcceleration => {
+                let first = nodes.get(offset.checked_sub(2)?)?;
+                let second = nodes.get(offset.checked_sub(1)?)?;
+                let velocity = |from: [f32; 3], to: [f32; 3]| {
+                    [0, 1, 2].map(|axis| (f64::from(to[axis]) - f64::from(from[axis])) / interval)
+                };
+                let previous = velocity(first.centroid(), second.centroid());
+                let current = velocity(second.centroid(), node.centroid());
+                let change = [0, 1, 2].map(|axis| current[axis] - previous[axis]);
+                Some(norm(change) / interval)
+            }
+            Self::StartDisplacement => {
+                let first = nodes.first()?;
+                Some(distance(&first.centroid(), &node.centroid()))
+            }
+            Self::TrackAge => Some(f64::from(time - track.start()) * interval),
+            Self::Generation => tracks.generation(track_id).map(f64::from),
+            Self::RootTrack => tracks.root(track_id).map(|root| f64::from(root.raw())),
+            Self::DivisionFrame => tracks.division_frame(track_id).map(f64::from),
+            Self::CellCycle => tracks.cell_cycle(track_id),
+            _ => None,
+        }
+    }
+
     pub fn value(self, objects: Objects<'_>, object: usize, step: f32) -> f64 {
+        assert!(
+            !self.is_tracked(),
+            "a track measurement reads the track of its object"
+        );
         assert!(
             step.is_finite() && step > 0.0,
             "a Sholl analysis steps a positive radius"
@@ -554,7 +696,7 @@ impl Measurement {
         panic!("the measurement {self:?} is not measured on {kind}")
     }
 
-    pub(crate) fn column(self, channels: &[String], keys: &[String]) -> Column {
+    pub fn column(self, channels: &[String], keys: &[String]) -> Column {
         if self == Self::SpineType {
             return Column::categorical(
                 self.label(channels),
@@ -574,7 +716,7 @@ impl Measurement {
         .possibly_absent()
     }
 
-    pub(crate) fn aggregate_column(
+    pub fn aggregate_column(
         self,
         channels: &[String],
         keys: &[String],
@@ -586,7 +728,7 @@ impl Measurement {
             self.decimals()
         };
         Column::new(
-            self.label(channels),
+            format!("{} · {}", self.label(channels), aggregate.name()),
             format!("{}_{}", self.key(keys), aggregate.key()),
             self.unit(),
             decimals,
@@ -604,6 +746,14 @@ impl Measurement {
         }
         list
     }
+}
+
+fn distance(first: &[f32; 3], second: &[f32; 3]) -> f64 {
+    norm([0, 1, 2].map(|axis| f64::from(second[axis]) - f64::from(first[axis])))
+}
+
+fn norm(vector: [f64; 3]) -> f64 {
+    vector.iter().map(|value| value * value).sum::<f64>().sqrt()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

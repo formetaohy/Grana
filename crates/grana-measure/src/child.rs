@@ -59,7 +59,15 @@ impl ChildMetric {
             | Measurement::NucleusArea
             | Measurement::NucleusSphericity
             | Measurement::CytoplasmVolume
-            | Measurement::NuclearRatio => None,
+            | Measurement::NuclearRatio
+            | Measurement::InstantSpeed
+            | Measurement::InstantAcceleration
+            | Measurement::StartDisplacement
+            | Measurement::TrackAge
+            | Measurement::Generation
+            | Measurement::RootTrack
+            | Measurement::DivisionFrame
+            | Measurement::CellCycle => None,
         }
     }
 

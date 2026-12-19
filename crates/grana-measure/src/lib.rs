@@ -41,8 +41,8 @@ pub use coloc::{
     ColocStatistics, ColocThresholdRange, ColocThresholds, ObjectColoc, ObjectColocValue,
 };
 pub use column::{
-    Column, Dimension, Unit, acceleration_key, area_key, diffusion_key, dimension_of, header_of,
-    length_key, speed_key, volume_key,
+    Column, Dimension, OBJECT_KEY, Unit, acceleration_key, area_key, diffusion_key, dimension_of,
+    header_of, length_key, speed_key, volume_key,
 };
 pub use filter::{Filter, FilterRule};
 pub use format::{count, number, optional, scientific, significant, with_unit};
@@ -75,4 +75,7 @@ pub use spatial::{
     Census, Enrichment, EnrichmentClass, EnrichmentPair, NearestNeighbour, NearestNeighbourPoint,
     Ripley, RipleyPoint, RipleyTest, Window,
 };
-pub use table::{Aggregate, ColumnValues, Group, Objects, Observation, Table, channel_keys};
+pub use table::{
+    Aggregate, ColumnValues, Group, NEIGHBOUR_LABEL, Objects, Observation, Table, channel_keys,
+    neighbour_key,
+};

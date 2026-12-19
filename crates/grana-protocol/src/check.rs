@@ -114,11 +114,6 @@ impl Protocol {
         }
         let mut names = Vec::new();
         let mut set_keys = Vec::new();
-        let protocol_keys = self
-            .sets
-            .iter()
-            .map(|set| set.key.as_str())
-            .collect::<Vec<_>>();
         let mut aligned = Vec::new();
         for drift in &self.drifts {
             validate(&drift.channel, "a channel name")?;
@@ -294,102 +289,30 @@ impl Protocol {
                 }
             }
             if let Some(color) = &set.color_by {
-                match (&color.pair, &set.object_coloc) {
-                    (Some(pair), Some(measured)) if pair != measured => {
-                        return Err(ProtocolError::Invalid(format!(
-                            "{} is colored by a colocalization it does not measure",
-                            set.name
-                        )));
-                    }
-                    (Some(_), None) => {
-                        return Err(ProtocolError::Invalid(format!(
-                            "{} is colored by an object colocalization it does not measure",
-                            set.name
-                        )));
-                    }
-                    _ => {}
-                }
-            }
-            if let Some(color) = &set.color_by {
                 color.checked(&set.name)?;
-                if color.external
-                    && !color.key.as_deref().is_some_and(|key| {
-                        set.external.iter().any(|held| {
-                            held.key() == key && matches!(held, ExternalColumnSpec::Category { .. })
-                        })
-                    })
-                {
-                    return Err(ProtocolError::Invalid(format!(
-                        "{} is colored by an external column, which the protocol does not carry as categorical",
-                        set.name
-                    )));
-                }
-                if matches!(
-                    color.key.as_deref(),
-                    Some(grana_measure::CLASS_KEY | grana_measure::PROBABILITY_KEY)
-                ) && set.classifier.is_none()
-                {
+                if grana_measure::is_classifier_key(&color.key) && set.classifier.is_none() {
                     return Err(ProtocolError::Invalid(format!(
                         "{} is colored by a classifier metric without a classifier",
                         set.name
                     )));
                 }
-                if let Some(target) = &color.target
-                    && !protocol_keys.contains(&target.as_str())
-                {
-                    return Err(ProtocolError::Invalid(format!(
-                        "{} is colored by {}, which is not an object set of the protocol",
-                        set.name, target
-                    )));
-                }
             }
             if let Some(label) = &set.label {
-                label.checked(&set.name)?;
-                if matches!(
-                    label.key.as_deref(),
-                    Some(grana_measure::CLASS_KEY | grana_measure::PROBABILITY_KEY)
-                ) && set.classifier.is_none()
-                {
+                if label.trim().is_empty() || label != label.trim() {
                     return Err(ProtocolError::Invalid(format!(
-                        "{} labels its objects by a classifier metric without a classifier",
+                        "{} labels its objects by an empty or padded column",
                         set.name
                     )));
                 }
-                if let Some(target) = &label.target
-                    && !protocol_keys.contains(&target.as_str())
-                {
+                if grana_measure::is_classifier_key(label) && set.classifier.is_none() {
                     return Err(ProtocolError::Invalid(format!(
-                        "{} labels its objects by {}, which is not an object set of the protocol",
-                        set.name, target
-                    )));
-                }
-                if label.external
-                    && !label.key.as_deref().is_some_and(|key| {
-                        set.external.iter().any(|held| {
-                            held.key() == key && matches!(held, ExternalColumnSpec::Category { .. })
-                        })
-                    })
-                {
-                    return Err(ProtocolError::Invalid(format!(
-                        "{} labels its objects by an external column, which the protocol does not carry as categorical",
+                        "{} labels its objects by a classifier metric without a classifier",
                         set.name
                     )));
                 }
             }
             if let Some(color) = &set.track_by {
                 color.checked(&format!("the tracks of {}", set.name))?;
-                if color.external {
-                    return Err(ProtocolError::Invalid(format!(
-                        "{} colors its tracks by an external column",
-                        set.name
-                    )));
-                }
-                if color.child {
-                    return Err(ProtocolError::Invalid(format!(
-                        "{} colors its tracks by the children of an object",
-                        set.name
-                    )));
-                }
                 if set.track.is_none() {
                     return Err(ProtocolError::Invalid(format!(
                         "{} carries track colors without tracking",
@@ -546,46 +469,6 @@ impl Protocol {
                 return Err(ProtocolError::Invalid(format!(
                     "the relation target {} cannot be detected inside the mask that its relation limits",
                     filter.target
-                )));
-            }
-        }
-        for set in &self.sets {
-            for color in [set.color_by.as_ref(), set.track_by.as_ref()]
-                .into_iter()
-                .flatten()
-            {
-                let Some(target) = &color.target else {
-                    continue;
-                };
-                let measured = if color.child {
-                    relations.contains(&(target, &set.key, 0))
-                } else {
-                    relations.contains(&(&set.key, target, color.shift))
-                };
-                if !measured {
-                    return Err(ProtocolError::Invalid(format!(
-                        "{} is colored by {} at the offset {} that the protocol does not measure",
-                        set.name, target, color.shift
-                    )));
-                }
-            }
-        }
-        for set in &self.sets {
-            let Some(label) = &set.label else {
-                continue;
-            };
-            let Some(target) = &label.target else {
-                continue;
-            };
-            let measured = if label.child {
-                relations.contains(&(target, &set.key, 0))
-            } else {
-                relations.contains(&(&set.key, target, label.shift))
-            };
-            if !measured {
-                return Err(ProtocolError::Invalid(format!(
-                    "{} labels its objects by {} at the offset {} that the protocol does not measure",
-                    set.name, target, label.shift
                 )));
             }
         }

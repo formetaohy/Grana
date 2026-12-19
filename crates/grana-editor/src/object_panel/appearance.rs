@@ -103,7 +103,7 @@ pub(super) fn appearance_fields<'a>(
             &options,
             Some(label_metric),
             width - crate::panel::FORM_LABEL,
-            move |chosen: Option<ObjectColor>| {
+            move |chosen: Option<ColumnKey>| {
                 Message::Command(Command::SetLabelMetric {
                     set: id,
                     metric: chosen,
@@ -204,78 +204,14 @@ pub(super) fn appearance<'a>(
     let mut children = Vec::new();
     if open {
         let language = ctx.language();
-        let names = state
-            .scene
-            .dataset
-            .channels()
-            .iter()
-            .map(|channel| channel.name().to_string())
-            .collect::<Vec<_>>();
-        let mut metrics = vec![(
-            ObjectColor::Identity,
-            grana_i18n::object::label_color(language).to_string(),
-        )];
-        metrics.extend(set.colorable_measurements().into_iter().map(|measurement| {
-            (
-                ObjectColor::Measurement(measurement),
-                crate::text::column(language, &measurement.label(&names)),
-            )
-        }));
-        metrics.extend(
-            set.external_columns()
-                .iter()
-                .enumerate()
-                .filter(|(_, column)| column.is_categorical())
-                .map(|(index, column)| {
-                    (
-                        ObjectColor::External(index as u32),
-                        grana_i18n::measure::column(language, column.label()),
-                    )
-                }),
-        );
-        metrics.extend(
-            set.formula_columns()
-                .iter()
-                .enumerate()
-                .map(|(index, formula)| {
-                    (
-                        ObjectColor::Formula(index as u32),
-                        grana_i18n::measure::column(language, formula.label()),
-                    )
-                }),
-        );
-        for relation in set.relations() {
-            let target = state.scene.objects.get(relation.target()).map_or_else(
-                || grana_i18n::object::target(language).to_string(),
-                |target| target.name().to_string(),
-            );
-            let shift = match relation.shift() {
-                0 => String::new(),
-                shift => format!(" · t{shift:+}"),
-            };
-            for field in RelationField::CONTINUOUS {
-                let metric = ObjectColor::Relation {
-                    target: relation.target(),
-                    field,
-                    shift: relation.shift(),
-                };
-                let field_label = grana_i18n::measure::term(language, field.label())
-                    .unwrap_or_else(|| field.label().to_string());
-                metrics.push((metric, format!("{target} · {field_label}{shift}")));
-            }
-        }
-        metrics.extend(child_metrics(language, state.scene, set, &names));
-        metrics.extend(coloc_metrics(language, set, &names));
-        if set.classifier().is_some() {
-            metrics.push((
-                ObjectColor::ClassifierClass,
-                grana_i18n::object::classifier_class(language).to_string(),
-            ));
-            metrics.push((
-                ObjectColor::ClassifierProbability,
-                grana_i18n::object::classifier_probability(language).to_string(),
-            ));
-        }
+        let metrics = column_options(language, state.scene, set);
+        let columns = state.scene.object_columns(id).unwrap_or_default();
+        let coloring = set.object_coloring().clone();
+        let column = coloring.metric().and_then(|metric| {
+            columns
+                .into_iter()
+                .find(|column| column.key() == metric.key())
+        });
         let extent = match state.scene.object_extent(set) {
             Ok(extent) => extent,
             Err(fault) => {
@@ -287,14 +223,14 @@ pub(super) fn appearance<'a>(
                 None
             }
         };
-        let coloring = set.object_coloring().clone();
         children.extend(crate::coloring::edit(
             ctx,
             crate::coloring::Input {
                 salt: &salt,
                 set: id,
                 coloring: &coloring,
-                measurements: &metrics,
+                options: &metrics,
+                column: column.as_ref(),
                 color: set.color(),
                 extent,
                 width,

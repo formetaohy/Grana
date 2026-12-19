@@ -24,15 +24,14 @@ pub use spec::{
     EnhanceKind, EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec,
     FormulaSpec, GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec, LassoSpec,
     LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec,
-    MeasuredSpec, MedianSpec, MetricSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec,
-    MorphSampleSpec, MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts,
-    OverrideSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec,
-    PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
-    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
-    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec,
-    WarpSpec, WindowSpec,
+    MeasuredSpec, MedianSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec, MorphSampleSpec,
+    MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec,
+    PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec, PixelStrokeSpec, PluginSpec,
+    PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec,
+    RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec,
+    SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec,
+    SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
+    TimelineSpec, TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -1382,6 +1381,70 @@ mod tests {
         let staged_style = staged.objects.get(staged_spines).unwrap().track_style();
         assert_eq!(staged_style.thickness(), style.thickness());
         assert!(!staged_style.params().division());
+    }
+
+    #[test]
+    fn column_key_coloring_round_trips_through_protocol_and_staging() {
+        let level = Level::new(Extent::new(8, 8, 2), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            1,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        let set = scene.add_object(ObjectKind::Spots, 0);
+        let ids = scene.objects.get(set).unwrap().id_source().commit(2);
+        scene.set_external_columns(
+            set,
+            vec![grana_scene::ExternalColumn::new(
+                "score",
+                "csv_score",
+                grana_measure::Unit::Count,
+                vec![(ids.get(0).unwrap(), 1.0), (ids.get(1).unwrap(), 2.0)],
+            )],
+        );
+        let formula =
+            grana_scene::FormulaColumn::new("double", "double_score", "csv_score * 2").unwrap();
+        scene.set_formula_columns(set, vec![formula]).unwrap();
+        let mut coloring = grana_scene::Coloring::new();
+        coloring.set_metric(Some(grana_scene::ColumnKey::new("csv_score")));
+        assert!(scene.set_object_coloring(set, coloring));
+        assert!(scene.set_label_metric(set, Some(grana_scene::ColumnKey::new("double_score"))));
+        let mut track_coloring = grana_scene::Coloring::new();
+        track_coloring.set_metric(Some(grana_scene::ColumnKey::new("length_um")));
+        assert!(scene.set_track_coloring(set, track_coloring));
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &Animations::default(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let parsed = Protocol::from_toml(&protocol.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(dataset);
+        let sets = parsed.stage(&mut staged).unwrap();
+        let id = sets.set(0);
+        let object = staged.objects.get(id).unwrap();
+        assert_eq!(
+            object.object_coloring().metric().unwrap().key(),
+            "csv_score"
+        );
+        assert_eq!(object.label_metric().unwrap().key(), "double_score");
+        assert_eq!(object.track_coloring().metric().unwrap().key(), "length_um");
     }
 
     fn target_of(scene: &Scene, key: &str) -> grana_scene::ObjectSetId {

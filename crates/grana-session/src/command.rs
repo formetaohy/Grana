@@ -13,8 +13,8 @@ use grana_object::{
 use grana_optics::Psf;
 
 use grana_scene::{
-    AnnotationId, BooleanOperator, MaskFilter, MorphAxis, MorphProfileId, ObjectColor, ObjectKind,
-    ObjectParams, ObjectSetId, Retention, SegmentParams, Selection, Term, TrackColor,
+    AnnotationId, BooleanOperator, ColumnKey, MaskFilter, MorphAxis, MorphProfileId, ObjectKind,
+    ObjectParams, ObjectSetId, Retention, SegmentParams, Selection, Term,
 };
 use grana_volume::{Clip, Intensity, Projection, Region, Spacing, TransferFunction};
 
@@ -400,7 +400,7 @@ pub enum Command {
     },
     SetLabelMetric {
         set: ObjectSetId,
-        metric: Option<ObjectColor>,
+        metric: Option<ColumnKey>,
     },
     AddManualLabel {
         set: ObjectSetId,
@@ -437,7 +437,7 @@ pub enum Command {
     },
     SetObjectColoring {
         set: ObjectSetId,
-        coloring: Coloring<ObjectColor>,
+        coloring: Coloring<ColumnKey>,
     },
     SetObjectMeshes {
         set: ObjectSetId,
@@ -527,7 +527,7 @@ pub enum Command {
     },
     SetTrackColoring {
         set: ObjectSetId,
-        coloring: Coloring<TrackColor>,
+        coloring: Coloring<ColumnKey>,
     },
     SelectTrack {
         set: ObjectSetId,

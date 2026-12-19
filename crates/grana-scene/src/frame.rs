@@ -46,7 +46,7 @@ impl Frame {
             channels: spots.intensities().channels(),
             level: spots.level(),
             sourced: !spots.sources().is_empty(),
-            polygons: !spots.polygons().is_empty(),
+            polygons: spots.polygons().iter().any(Option::is_some),
         })
     }
 
@@ -89,6 +89,19 @@ impl Frame {
         match self {
             Self::Resident(frame) => frame.object_count(),
             Self::Paged { objects, .. } => *objects,
+        }
+    }
+
+    pub fn has_contours(&self) -> bool {
+        match self {
+            Self::Resident(frame) => match frame.as_ref() {
+                ObjectFrame::Spots(spots) => spots.polygons().iter().any(Option::is_some),
+                ObjectFrame::Surfaces(_)
+                | ObjectFrame::Filaments(_)
+                | ObjectFrame::Cells(_)
+                | ObjectFrame::Spines(_) => false,
+            },
+            Self::Paged { polygons, .. } => *polygons,
         }
     }
 

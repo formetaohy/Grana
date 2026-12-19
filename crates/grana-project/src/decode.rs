@@ -7,13 +7,13 @@ use grana_display::{CameraState, Palette, Shading};
 use grana_geometry::{Bounds, MeshGeometry, SurfaceShape};
 use grana_measure::{
     Aggregate, ChildField, ChildMetric, ClassifierState, Group, Grouping, MeasureView, Measurement,
-    Quantile, RelationField, Scope, Statistic, Threshold, TrackMeasurement, Unit,
+    Quantile, RelationField, Scope, Statistic, Threshold, Unit,
 };
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, COLOC_BLOCK_MAX, COLOC_PERMUTATIONS_MAX, ColocCell, ColocCost,
-    ColocFrame, ColocJoint, ColocMetric, ColocMoments, ColocPair, ColocRanks, ColocSeries,
-    ColocSeriesInfo, ColocSeriesParts, ColocSettings, ColocSignificance, ColocThresholds,
-    ObjectColoc, ObjectColocValue,
+    ColocFrame, ColocJoint, ColocMoments, ColocPair, ColocRanks, ColocSeries, ColocSeriesInfo,
+    ColocSeriesParts, ColocSettings, ColocSignificance, ColocThresholds, ObjectColoc,
+    ObjectColocValue,
 };
 use grana_object::{
     CellSet, FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
@@ -31,14 +31,14 @@ use grana_profile::{
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
-    ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
-    DerivedSpec, DistanceProfileEntry, DistanceSpec, Drift, Drifts, ExternalColumn, FilterRange,
-    ItemState, LabelExport, LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState,
-    MorphProfile, ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId,
+    ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, ColumnKey, Criteria,
+    Curation, DerivedSpec, DistanceProfileEntry, DistanceSpec, Drift, Drifts, ExternalColumn,
+    FilterRange, ItemState, LabelExport, LassoPath, LinearSpec, LocalizationSource, MaskFilter,
+    MeasureState, MorphProfile, ObjectAnchor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId,
     ObjectSetKey, Operation, Presentation, Provenance, RatioSpec, Recipe, Registration,
     RelationState, RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState, SetOperator,
-    SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor,
-    TrackEdit, TrackStyle, Visibility,
+    SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackEdit,
+    TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -1324,7 +1324,7 @@ impl Decode for SetState {
         }
         let visible = reader.bool()?;
         let labels = reader.bool()?;
-        let label = Option::<ObjectColor>::decode(reader)?;
+        let label = Option::<ColumnKey>::decode(reader)?;
         let hidden = {
             let frames = reader.count(1)?;
             let mut hidden = Vec::with_capacity(frames.min(4096));
@@ -1338,8 +1338,8 @@ impl Decode for SetState {
         let params = ObjectParams::decode(reader)?;
         let track_style = TrackStyle::decode(reader)?;
         let tracks = Option::<Arc<TrackSet>>::decode(reader)?;
-        let object_color = ColorState::<ObjectColor>::decode(reader)?;
-        let track_color = ColorState::<TrackColor>::decode(reader)?;
+        let object_color = ColorState::<ColumnKey>::decode(reader)?;
+        let track_color = ColorState::<ColumnKey>::decode(reader)?;
         let classifier = Option::<ClassifierState>::decode(reader)?;
         let grouping = Grouping::decode(reader)?;
         let object_coloc = Option::<Arc<ObjectColoc>>::decode(reader)?;
@@ -2598,6 +2598,14 @@ impl Decode for Measurement {
             31 => Self::SpineHeadDiameter,
             32 => Self::SpineNeckDiameter,
             33 => Self::SpineType,
+            34 => Self::InstantSpeed,
+            35 => Self::InstantAcceleration,
+            36 => Self::StartDisplacement,
+            37 => Self::TrackAge,
+            38 => Self::Generation,
+            39 => Self::RootTrack,
+            40 => Self::DivisionFrame,
+            41 => Self::CellCycle,
             _ => return Err(FAULT_SHAPE),
         };
         if let Self::Position(axis) = measurement
@@ -2619,42 +2627,9 @@ impl Decode for Measurement {
     }
 }
 
-impl Decode for ObjectColor {
+impl Decode for ColumnKey {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        match reader.u8()? {
-            0 => Ok(Self::Measurement(Measurement::decode(reader)?)),
-            1 => {
-                let target = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
-                let field = RelationField::from_index(reader.u8()?).ok_or(FAULT_SHAPE)?;
-                if !RelationField::CONTINUOUS.contains(&field) {
-                    return Err(FAULT_VALUE);
-                }
-                let shift = reader.i32()?;
-                Ok(Self::Relation {
-                    target,
-                    field,
-                    shift,
-                })
-            }
-            2 => {
-                let target = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
-                Ok(Self::Child {
-                    target,
-                    field: ChildField::decode(reader)?,
-                })
-            }
-            3 => Ok(Self::ClassifierClass),
-            4 => {
-                let pair = ColocPair::decode(reader)?;
-                let metric = ColocMetric::from_index(reader.u8()?).ok_or(FAULT_SHAPE)?;
-                Ok(Self::Coloc { pair, metric })
-            }
-            5 => Ok(Self::Identity),
-            6 => Ok(Self::External(reader.u32()?)),
-            7 => Ok(Self::Formula(reader.u32()?)),
-            8 => Ok(Self::ClassifierProbability),
-            _ => Err(FAULT_SHAPE),
-        }
+        ColumnKey::restore(reader.string()?).ok_or(FAULT_VALUE)
     }
 }
 
@@ -2784,36 +2759,6 @@ impl Decode for ChildMetric {
             12 => Self::Perimeter,
             _ => return Err(FAULT_SHAPE),
         })
-    }
-}
-
-impl Decode for TrackColor {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        match reader.u8()? {
-            0 => Ok(Self::Measurement(TrackMeasurement::decode(reader)?)),
-            1 => {
-                let target = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
-                let field = RelationField::from_index(reader.u8()?).ok_or(FAULT_SHAPE)?;
-                if !RelationField::CONTINUOUS.contains(&field) {
-                    return Err(FAULT_VALUE);
-                }
-                let aggregate = Aggregate::from_index(reader.u8()?).ok_or(FAULT_SHAPE)?;
-                let shift = reader.i32()?;
-                Ok(Self::Relation {
-                    target,
-                    field,
-                    aggregate,
-                    shift,
-                })
-            }
-            _ => Err(FAULT_SHAPE),
-        }
-    }
-}
-
-impl Decode for TrackMeasurement {
-    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        TrackMeasurement::from_index(reader.u8()?).ok_or(FAULT_SHAPE)
     }
 }
 
@@ -3949,5 +3894,51 @@ mod tests {
         );
         let decoded = DerivedSpec::decode(&mut reader).unwrap();
         assert_eq!(decoded, derived);
+    }
+
+    #[test]
+    fn column_coloring_and_tracked_measurements_round_trip() {
+        let mut coloring = grana_scene::Coloring::new();
+        coloring.set_metric(Some(ColumnKey::new("csv_score")));
+        coloring.set_palette(Palette::Magma);
+        coloring.set_reversed(true);
+        coloring.set_manual(Some((0.0, 4.0)));
+        let state = coloring.state();
+        let mut bytes = Vec::new();
+        state.encode(&mut Encoder::memory(&mut bytes));
+        let cancel = grana_sync::Cancel::new();
+        let mut source: &[u8] = &bytes;
+        let mut progress = |_| {};
+        let mut reader = Reader::new(
+            &mut source,
+            bytes.len(),
+            grana_store::SpillStore::memory(),
+            &cancel,
+            &mut progress,
+        );
+        let decoded = ColorState::<ColumnKey>::decode(&mut reader).unwrap();
+        assert_eq!(decoded, state);
+        for measurement in [
+            Measurement::InstantSpeed,
+            Measurement::InstantAcceleration,
+            Measurement::StartDisplacement,
+            Measurement::TrackAge,
+            Measurement::Generation,
+            Measurement::RootTrack,
+            Measurement::DivisionFrame,
+            Measurement::CellCycle,
+        ] {
+            let mut bytes = Vec::new();
+            measurement.encode(&mut Encoder::memory(&mut bytes));
+            let mut source: &[u8] = &bytes;
+            let mut reader = Reader::new(
+                &mut source,
+                bytes.len(),
+                grana_store::SpillStore::memory(),
+                &cancel,
+                &mut progress,
+            );
+            assert_eq!(Measurement::decode(&mut reader).unwrap(), measurement);
+        }
     }
 }

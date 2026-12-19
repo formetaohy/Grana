@@ -3,8 +3,7 @@ use grana_display::Coloring;
 use grana_measure::{Aggregate, Group, channel_keys};
 use grana_optics::{Psf, PsfParams};
 use grana_scene::{
-    Measure, ObjectColor, ObjectParams, ObjectSet, Provenance, Recipe, Scene, Seeds, SegmentParams,
-    TrackColor,
+    ColumnKey, Measure, ObjectParams, ObjectSet, Provenance, Recipe, Scene, Seeds, SegmentParams,
 };
 use grana_volume::{Fingerprint, Reach};
 
@@ -13,12 +12,12 @@ use crate::{
     ClassifierSpec, ColocPairSpec, ColocSettingsSpec, ColocSpec, ColorSpec, CurationSpec,
     DerivedSpec, DistanceSpec, DriftSpec, EnhanceKind, EnhanceSpec, ExternalColumnSpec, FilterSpec,
     FormulaSpec, GroupSpec, LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec,
-    MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MorphologySpec,
-    NamedViewSpec, OriginSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec,
-    PixelOutputSpec, PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec,
-    SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec,
-    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec, MorphologySpec, NamedViewSpec,
+    OriginSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec, PixelOutputSpec,
+    PixelStrokeSpec, PluginSpec, ProjectionSpec, Protocol, ProtocolError, RatioSpec, RegionSpec,
+    RegistrationSpec, RelationSpec, RenderSpec, RestoreSpec, SetSpec, SmoothSpec, SnapshotSpec,
+    SortSpec, SourceSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TrackSpec, TransferSpec,
+    ViewSpec, WarpSpec, WindowSpec,
 };
 
 impl Protocol {
@@ -366,20 +365,11 @@ impl Protocol {
                     color: set.color(),
                     visible: set.visible(),
                     labels: set.labels(),
-                    label: set
-                        .label_metric()
-                        .and_then(|metric| MetricSpec::of(metric, scene, set, &keys)),
+                    label: set.label_metric().map(|metric| metric.key().to_string()),
                     opacity: set.opacity(),
                     material: MaterialSpec::of(set.material()),
-                    color_by: object_color(
-                        set.object_coloring(),
-                        scene,
-                        &channels,
-                        &keys,
-                        set.external_columns(),
-                        set.formula_columns(),
-                    ),
-                    track_by: track_color(set.track_coloring(), scene),
+                    color_by: color_spec(set.object_coloring()),
+                    track_by: color_spec(set.track_coloring()),
                     classifier: set.classifier().map(ClassifierSpec::of),
                     grouping: GroupSpec::of(set.grouping(), &keys),
                     external: set
@@ -1190,126 +1180,13 @@ fn channel_pair(pair: grana_measure::ColocPair, channels: &[String]) -> Option<P
     })
 }
 
-fn object_color(
-    coloring: &Coloring<ObjectColor>,
-    scene: &Scene,
-    channels: &[String],
-    keys: &[String],
-    external: &[grana_scene::ExternalColumn],
-    formulas: &[grana_scene::FormulaColumn],
-) -> Option<ColorSpec> {
+fn color_spec(coloring: &Coloring<ColumnKey>) -> Option<ColorSpec> {
     let metric = coloring.metric()?;
-    let color = ColorSpec {
+    Some(ColorSpec {
+        key: metric.key().to_string(),
         palette: coloring.palette().name().to_ascii_lowercase(),
         reversed: coloring.reversed(),
         range: coloring.manual().map(|(low, high)| [low, high]),
-        key: None,
-        target: None,
-        field: None,
-        aggregate: None,
-        child: false,
-        shift: 0,
-        pair: None,
-        external: false,
-    };
-    Some(match metric {
-        ObjectColor::Identity => ColorSpec {
-            key: Some(crate::spec::IDENTITY_KEY.to_string()),
-            ..color
-        },
-        ObjectColor::ClassifierClass => ColorSpec {
-            key: Some(grana_measure::CLASS_KEY.to_string()),
-            ..color
-        },
-        ObjectColor::ClassifierProbability => ColorSpec {
-            key: Some(grana_measure::PROBABILITY_KEY.to_string()),
-            ..color
-        },
-        ObjectColor::Coloc { pair, metric } => ColorSpec {
-            key: Some(metric.name().to_string()),
-            pair: channel_pair(pair, channels),
-            ..color
-        },
-        ObjectColor::Measurement(measurement) => ColorSpec {
-            key: Some(measurement.key(keys)),
-            ..color
-        },
-        ObjectColor::Relation {
-            target,
-            field,
-            shift,
-        } => ColorSpec {
-            target: Some(scene.objects.get(target)?.key().as_str().to_string()),
-            field: Some(field.key()),
-            shift,
-            ..color
-        },
-        ObjectColor::Child { target, field } => ColorSpec {
-            key: Some(
-                field
-                    .metric()
-                    .map_or_else(|| "count".to_string(), |metric| metric.key(keys)),
-            ),
-            target: Some(scene.objects.get(target)?.key().as_str().to_string()),
-            aggregate: field
-                .statistic()
-                .map(|statistic| statistic.key().to_string()),
-            child: true,
-            ..color
-        },
-        ObjectColor::External(index) => {
-            let column = external.get(index as usize)?;
-            if !column.is_categorical() {
-                return None;
-            }
-            ColorSpec {
-                key: Some(column.key().to_string()),
-                external: true,
-                ..color
-            }
-        }
-        ObjectColor::Formula(index) => {
-            let column = formulas.get(index as usize)?;
-            ColorSpec {
-                key: Some(column.key().to_string()),
-                ..color
-            }
-        }
-    })
-}
-
-fn track_color(coloring: &Coloring<TrackColor>, scene: &Scene) -> Option<ColorSpec> {
-    let metric = coloring.metric()?;
-    let color = ColorSpec {
-        key: None,
-        target: None,
-        field: None,
-        aggregate: None,
-        child: false,
-        shift: 0,
-        pair: None,
-        palette: coloring.palette().name().to_ascii_lowercase(),
-        reversed: coloring.reversed(),
-        range: coloring.manual().map(|(low, high)| [low, high]),
-        external: false,
-    };
-    Some(match metric {
-        TrackColor::Measurement(measurement) => ColorSpec {
-            key: Some(measurement.column().key().to_string()),
-            ..color
-        },
-        TrackColor::Relation {
-            target,
-            field,
-            aggregate,
-            shift,
-        } => ColorSpec {
-            target: Some(scene.objects.get(target)?.key().as_str().to_string()),
-            field: Some(field.key()),
-            aggregate: Some(aggregate.key().to_string()),
-            shift,
-            ..color
-        },
     })
 }
 

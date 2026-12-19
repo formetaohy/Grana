@@ -912,6 +912,7 @@ pub fn frame(
         {
             let visible = set.track_visible();
             let count = tracks.set().len();
+            let colors = scene.track_colors(set).map_err(|error| error.to_string())?;
             let rows = cache.styles.rows(
                 scene,
                 &selection_index,
@@ -919,11 +920,15 @@ pub fn frame(
                 TRACK_PART,
                 count,
                 |styles, ids| {
-                    for track in tracks.set().tracks() {
+                    for (index, track) in tracks.set().tracks().iter().enumerate() {
                         let shown = visible && set.visible_track(track.id());
+                        let color = colors
+                            .as_ref()
+                            .and_then(|colors| colors.get(index).copied())
+                            .unwrap_or_else(|| set.color());
                         styles.push(
                             Style::new(
-                                set.track_color(track.id()),
+                                color,
                                 shown,
                                 selection_index.contains(&Selection {
                                     set: set.id(),

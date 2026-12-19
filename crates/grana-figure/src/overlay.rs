@@ -4,7 +4,7 @@ use glam::{Mat4, Vec2, Vec3};
 use grana_display::{CATEGORICAL, Camera, Palette};
 use grana_i18n::Language;
 use grana_measure::Unit;
-use grana_scene::{ObjectColor, ObjectKind, Scene, TrackColor};
+use grana_scene::{ObjectKind, Scene};
 use grana_ui::{
     Align, Color, Corners, Fill, Painter, Rect, Text, TextLayout, TextStyle, TypeStyle,
 };
@@ -461,199 +461,106 @@ fn noun(language: Language, kind: ObjectKind) -> &'static str {
     }
 }
 
-fn term(language: Language, english: &str) -> String {
-    grana_i18n::measure::term(language, english).unwrap_or_else(|| english.to_string())
-}
-
 pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i18n::Fault> {
-    let names = scene
-        .dataset
-        .channels()
-        .iter()
-        .map(|channel| channel.name().to_string())
-        .collect::<Vec<_>>();
     let mut legends = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) {
             continue;
         }
         if set.detected() > 0
-            && let Some(metric) = set.object_coloring().metric()
+            && let Some(key) = set.object_coloring().metric()
         {
-            let domain = match metric {
-                ObjectColor::Identity => {
-                    if scene.object_extent(set)?.is_none() {
-                        continue;
-                    }
-                    LegendDomain::Categorical {
-                        colors: scene
-                            .object_colors(set)?
-                            .unwrap_or_default()
-                            .into_iter()
-                            .take(CATEGORICAL.len())
-                            .collect(),
-                    }
+            let Some(column) = scene
+                .object_columns(set.id())?
+                .into_iter()
+                .find(|column| column.key() == key.key())
+            else {
+                continue;
+            };
+            let domain = if key.is_object() {
+                let Some(colors) = scene.object_colors(set)? else {
+                    continue;
+                };
+                LegendDomain::Categorical {
+                    colors: colors.into_iter().take(CATEGORICAL.len()).collect(),
                 }
-                ObjectColor::External(index) => {
-                    let Some(categories) = set
-                        .external_columns()
-                        .get(index as usize)
-                        .and_then(|column| column.categories())
-                    else {
-                        continue;
-                    };
-                    LegendDomain::Categories {
-                        entries: categories
-                            .iter()
-                            .enumerate()
-                            .map(|(slot, label)| CategoryEntry {
-                                label: label.clone(),
-                                color: grana_display::categorical(slot),
-                            })
-                            .collect(),
-                    }
+            } else if let Some(categories) = column.categories() {
+                LegendDomain::Categories {
+                    entries: categories
+                        .iter()
+                        .enumerate()
+                        .map(|(slot, label)| CategoryEntry {
+                            label: label.clone(),
+                            color: grana_display::categorical(slot),
+                        })
+                        .collect(),
                 }
-                ObjectColor::Measurement(grana_measure::Measurement::SpineType) => {
-                    LegendDomain::Categories {
-                        entries: grana_object::SpineKind::ALL
-                            .into_iter()
-                            .enumerate()
-                            .map(|(slot, kind)| CategoryEntry {
-                                label: kind.label().to_string(),
-                                color: grana_display::categorical(slot),
-                            })
-                            .collect(),
-                    }
-                }
-                _ => {
-                    let Some(extent) = scene.object_extent(set)? else {
-                        continue;
-                    };
-                    LegendDomain::Scale {
-                        palette: set.object_coloring().palette(),
-                        reversed: set.object_coloring().reversed(),
-                        extent,
-                        unit: metric.unit().in_space(scene.space()),
-                        decimals: metric.decimals(),
-                    }
+            } else {
+                let Some(extent) = scene.object_extent(set)? else {
+                    continue;
+                };
+                LegendDomain::Scale {
+                    palette: set.object_coloring().palette(),
+                    reversed: set.object_coloring().reversed(),
+                    extent,
+                    unit: column.unit(),
+                    decimals: column.decimals(),
                 }
             };
             legends.push(Legend {
                 title: grana_i18n::figure::title(
                     language,
                     set.name(),
-                    &metric_label(scene, set, metric, &names, language),
+                    &column_label(language, &column),
                 ),
                 domain,
             });
         }
-        if let Some(metric) = set.track_coloring().metric()
+        if let Some(key) = set.track_coloring().metric()
             && set.track_visible()
-            && let Some(extent) = set.track_extent()
+            && let Some(column) = scene
+                .track_columns(set.id())?
+                .into_iter()
+                .find(|column| column.key() == key.key())
         {
+            let domain = if let Some(categories) = column.categories() {
+                LegendDomain::Categories {
+                    entries: categories
+                        .iter()
+                        .enumerate()
+                        .map(|(slot, label)| CategoryEntry {
+                            label: label.clone(),
+                            color: grana_display::categorical(slot),
+                        })
+                        .collect(),
+                }
+            } else {
+                let Some(extent) = scene.track_extent(set)? else {
+                    continue;
+                };
+                LegendDomain::Scale {
+                    palette: set.track_coloring().palette(),
+                    reversed: set.track_coloring().reversed(),
+                    extent,
+                    unit: column.unit(),
+                    decimals: column.decimals(),
+                }
+            };
             legends.push(Legend {
                 title: grana_i18n::figure::track_title(
                     language,
                     set.name(),
-                    &track_label(scene, metric, language),
+                    &column_label(language, &column),
                 ),
-                domain: LegendDomain::Scale {
-                    palette: set.track_coloring().palette(),
-                    reversed: set.track_coloring().reversed(),
-                    extent,
-                    unit: metric.unit().in_space(scene.space()),
-                    decimals: metric.decimals(),
-                },
+                domain,
             });
         }
     }
     Ok(legends)
 }
 
-fn metric_label(
-    scene: &Scene,
-    set: &grana_scene::ObjectSet,
-    metric: ObjectColor,
-    channels: &[String],
-    language: Language,
-) -> String {
-    match metric {
-        ObjectColor::Identity => grana_i18n::figure::object(language).to_string(),
-        ObjectColor::Measurement(measurement) => term(language, &measurement.label(channels)),
-        ObjectColor::External(index) => set.external_columns().get(index as usize).map_or_else(
-            || grana_i18n::figure::object(language).to_string(),
-            |column| column.label().to_string(),
-        ),
-        ObjectColor::Formula(index) => set.formula_columns().get(index as usize).map_or_else(
-            || grana_i18n::figure::object(language).to_string(),
-            |formula| formula.label().to_string(),
-        ),
-        ObjectColor::Relation {
-            target,
-            field,
-            shift,
-        } => {
-            let target = scene.objects.get(target).map_or_else(
-                || grana_i18n::figure::target(language).to_string(),
-                |set| set.name().to_string(),
-            );
-            let offset = if shift == 0 {
-                String::new()
-            } else {
-                format!(" · t{shift:+}")
-            };
-            format!("{target}{offset} · {}", term(language, field.label()))
-        }
-        ObjectColor::Child { target, field } => {
-            let target = scene.objects.get(target).map_or_else(
-                || grana_i18n::figure::children(language).to_string(),
-                |set| set.name().to_string(),
-            );
-            format!("{target} · {}", term(language, &field.label(channels)))
-        }
-        ObjectColor::ClassifierClass => term(language, grana_measure::CLASS_LABEL),
-        ObjectColor::ClassifierProbability => term(language, grana_measure::PROBABILITY_LABEL),
-        ObjectColor::Coloc { pair, metric } => {
-            let name = |channel: usize| {
-                channels
-                    .get(channel)
-                    .map_or_else(|| channel.to_string(), Clone::clone)
-            };
-            format!(
-                "{} {}/{}",
-                term(language, metric.label()),
-                name(pair.a()),
-                name(pair.b())
-            )
-        }
-    }
-}
-
-fn track_label(scene: &Scene, metric: TrackColor, language: Language) -> String {
-    match metric {
-        TrackColor::Measurement(measurement) => term(language, measurement.label()),
-        TrackColor::Relation {
-            target,
-            field,
-            aggregate,
-            shift,
-        } => {
-            let target = scene.objects.get(target).map_or_else(
-                || grana_i18n::figure::target(language).to_string(),
-                |set| set.name().to_string(),
-            );
-            let offset = if shift == 0 {
-                String::new()
-            } else {
-                format!(" · t{shift:+}")
-            };
-            format!(
-                "{target}{offset} {} · {}",
-                term(language, field.label()),
-                term(language, aggregate.name())
-            )
-        }
-    }
+fn column_label(language: Language, column: &grana_measure::Column) -> String {
+    grana_i18n::measure::column(language, column.label())
 }
 
 fn region_box(painter: &mut Painter, view_projection: Mat4, region: Region, rect: Rect) {

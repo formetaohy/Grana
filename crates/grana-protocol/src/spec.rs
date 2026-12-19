@@ -2,8 +2,8 @@ use glam::Vec3;
 use grana_animation::{ChannelLook, Keyframe, Look, SetLook, Timeline};
 use grana_display::{CameraState, Material, OutputSize, Palette, Shading};
 use grana_measure::{
-    Aggregate, CLASS_MAXIMUM, CLASS_MINIMUM, ChildField, ColocMetric, Filter, Group, Grouping,
-    Lasso, MeasureView, Quantile, RelationField, Scope, Statistic, Table, Threshold,
+    Aggregate, CLASS_MAXIMUM, CLASS_MINIMUM, Filter, Group, Grouping, Lasso, MeasureView, Quantile,
+    Scope, Table, Threshold,
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::{
@@ -13,8 +13,8 @@ use grana_object::{
 use grana_optics::PsfParams;
 use grana_project::{Export, ViewState};
 use grana_scene::{
-    Annotation, ChannelState, ChannelStateParts, ObjectColor, ObjectKind, ObjectParams, ObjectSet,
-    Presentation, Scene, SegmentParams,
+    Annotation, ChannelState, ChannelStateParts, ObjectKind, ObjectParams, ObjectSet, Presentation,
+    Scene, SegmentParams,
 };
 use grana_volume::{Clip, Intensity, Projection, Reach, Stop, TransferFunction};
 use grana_warp::{Grid, Interpolation, Warp};
@@ -152,32 +152,15 @@ pub struct PairSpec {
     pub(crate) b: String,
 }
 
-pub(crate) const IDENTITY_KEY: &str = "identity";
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ColorSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) field: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) aggregate: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) child: bool,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub(crate) shift: i32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) pair: Option<PairSpec>,
+    pub(crate) key: String,
     pub(crate) palette: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) reversed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) range: Option<[f32; 2]>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) external: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2714,25 +2697,6 @@ impl BleachSpec {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MetricSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) key: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) field: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) statistic: Option<String>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) child: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) external: bool,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub(crate) shift: i32,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SetSpec {
     pub(crate) key: String,
     pub(crate) name: String,
@@ -2742,7 +2706,7 @@ pub struct SetSpec {
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) labels: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) label: Option<MetricSpec>,
+    pub(crate) label: Option<String>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub(crate) opacity: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4097,27 +4061,12 @@ impl ColocSpec {
 }
 
 impl ColorSpec {
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
     pub fn palette(&self) -> Palette {
         palette(&self.palette).expect("a checked color names a palette")
-    }
-
-    pub fn field(&self) -> Option<RelationField> {
-        let field = self.field.as_deref()?;
-        RelationField::ALL
-            .into_iter()
-            .find(|candidate| candidate.key() == field)
-    }
-
-    pub fn aggregate(&self) -> Option<Aggregate> {
-        let aggregate = self.aggregate.as_deref()?;
-        Aggregate::parse(aggregate)
-    }
-
-    pub(crate) fn coloc_metric(&self) -> Option<ColocMetric> {
-        let key = self.key.as_deref()?;
-        ColocMetric::ALL
-            .into_iter()
-            .find(|metric| metric.name() == key)
     }
 
     pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
@@ -4126,108 +4075,17 @@ impl ColorSpec {
                 "the color of {what} {detail}"
             )))
         };
+        if self.key.trim().is_empty() {
+            return invalid("names no column".to_string());
+        }
+        if self.key != self.key.trim() {
+            return invalid("names a padded column".to_string());
+        }
         if !Palette::ALL
             .iter()
             .any(|palette| palette.name().eq_ignore_ascii_case(&self.palette))
         {
             return invalid(format!("names an unknown palette {}", self.palette));
-        }
-        if self.external {
-            if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
-                return invalid("names no external column".to_string());
-            }
-            if self.target.is_some()
-                || self.field.is_some()
-                || self.aggregate.is_some()
-                || self.child
-                || self.shift != 0
-                || self.pair.is_some()
-            {
-                return invalid("combines an external column with another metric".to_string());
-            }
-            return Ok(());
-        }
-        if self.child {
-            let Some(target) = &self.target else {
-                return invalid("names no child set".to_string());
-            };
-            if target.trim().is_empty() {
-                return invalid("names an empty child set".to_string());
-            }
-            let Some(key) = &self.key else {
-                return invalid("names no child measurement".to_string());
-            };
-            if key.trim().is_empty() {
-                return invalid("names an empty child measurement".to_string());
-            }
-            if self.field.is_some() {
-                return invalid("names a relation field of a child".to_string());
-            }
-            if self.shift != 0 {
-                return invalid("shifts the children of an object".to_string());
-            }
-            if key == "count" {
-                if self.aggregate.is_some() {
-                    return invalid("reduces a child count".to_string());
-                }
-            } else if let Some(statistic) = &self.aggregate
-                && !Statistic::ALL
-                    .into_iter()
-                    .any(|candidate| candidate.key() == statistic)
-            {
-                return invalid("names an unknown child reduction".to_string());
-            } else if self.aggregate.is_none() {
-                return invalid("names a child measurement without a reduction".to_string());
-            }
-        } else if let Some(pair) = &self.pair {
-            if self.target.is_some() || self.field.is_some() || self.aggregate.is_some() {
-                return invalid(
-                    "combines an object colocalization with another metric".to_string(),
-                );
-            }
-            if self.shift != 0 {
-                return invalid("shifts an object colocalization".to_string());
-            }
-            if pair.a.trim().is_empty() || pair.b.trim().is_empty() {
-                return invalid("names an empty object colocalization channel".to_string());
-            }
-            if pair.a == pair.b {
-                return invalid("colocalizes one channel with itself".to_string());
-            }
-            if self.coloc_metric().is_none() {
-                return invalid("names no object colocalization metric".to_string());
-            }
-        } else {
-            match (&self.key, &self.target) {
-                (Some(key), None) => {
-                    if key.trim().is_empty() {
-                        return invalid("names an empty measurement".to_string());
-                    }
-                    if self.field.is_some() {
-                        return invalid("names a relation field without a target".to_string());
-                    }
-                    if self.aggregate.is_some() {
-                        return invalid("names a reduction without a relation".to_string());
-                    }
-                    if self.shift != 0 {
-                        return invalid("shifts a measurement that names no relation".to_string());
-                    }
-                }
-                (None, Some(target)) => {
-                    if target.trim().is_empty() {
-                        return invalid("names an empty relation target".to_string());
-                    }
-                    if self.field().is_none() {
-                        return invalid("names an unknown relation field".to_string());
-                    }
-                    if let Some(aggregate) = &self.aggregate
-                        && Aggregate::parse(aggregate).is_none()
-                    {
-                        return invalid("names an unknown reduction".to_string());
-                    }
-                }
-                _ => return invalid("names exactly one measurement or relation".to_string()),
-            }
         }
         if let Some([low, high]) = self.range {
             if !(low.is_finite() && high.is_finite()) {
@@ -4449,316 +4307,6 @@ impl GroupSpec {
                     return invalid("groups by an unnamed column".to_string());
                 }
             }
-        }
-        Ok(())
-    }
-}
-
-impl MetricSpec {
-    pub fn of(
-        metric: ObjectColor,
-        scene: &Scene,
-        set: &grana_scene::ObjectSet,
-        keys: &[String],
-    ) -> Option<Self> {
-        Some(match metric {
-            ObjectColor::Identity | ObjectColor::Coloc { .. } => return None,
-            ObjectColor::External(index) => {
-                let column = set.external_columns().get(index as usize)?;
-                if !column.is_categorical() {
-                    return None;
-                }
-                Self {
-                    key: Some(column.key().to_string()),
-                    target: None,
-                    field: None,
-                    statistic: None,
-                    child: false,
-                    external: true,
-                    shift: 0,
-                }
-            }
-            ObjectColor::ClassifierClass => Self {
-                key: Some(grana_measure::CLASS_KEY.to_string()),
-                target: None,
-                field: None,
-                statistic: None,
-                child: false,
-                external: false,
-                shift: 0,
-            },
-            ObjectColor::ClassifierProbability => Self {
-                key: Some(grana_measure::PROBABILITY_KEY.to_string()),
-                target: None,
-                field: None,
-                statistic: None,
-                child: false,
-                external: false,
-                shift: 0,
-            },
-            ObjectColor::Formula(index) => Self {
-                key: Some(set.formula_columns().get(index as usize)?.key().to_string()),
-                target: None,
-                field: None,
-                statistic: None,
-                child: false,
-                external: false,
-                shift: 0,
-            },
-            ObjectColor::Measurement(measurement) => Self {
-                key: Some(measurement.key(keys)),
-                target: None,
-                field: None,
-                statistic: None,
-                child: false,
-                external: false,
-                shift: 0,
-            },
-            ObjectColor::Relation {
-                target,
-                field,
-                shift,
-            } => Self {
-                key: None,
-                target: Some(scene.objects.get(target)?.key().as_str().to_string()),
-                field: Some(field.key()),
-                statistic: None,
-                child: false,
-                external: false,
-                shift,
-            },
-            ObjectColor::Child { target, field } => Self {
-                key: Some(
-                    field
-                        .metric()
-                        .map_or_else(|| "count".to_string(), |metric| metric.key(keys)),
-                ),
-                target: Some(scene.objects.get(target)?.key().as_str().to_string()),
-                field: None,
-                statistic: field
-                    .statistic()
-                    .map(|statistic| statistic.key().to_string()),
-                child: true,
-                external: false,
-                shift: 0,
-            },
-        })
-    }
-
-    pub fn metric(
-        &self,
-        set: &ObjectSet,
-        scene: &Scene,
-        keys: &[String],
-    ) -> Result<ObjectColor, ProtocolError> {
-        if self.external {
-            let key = self
-                .key
-                .as_deref()
-                .expect("a checked external label names a column");
-            let index = set
-                .external_columns()
-                .iter()
-                .position(|column| column.key() == key && column.is_categorical())
-                .ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "the set {} labels its objects by the external column {key}, which the set does not carry as categorical",
-                        set.name()
-                    ))
-                })?;
-            return Ok(ObjectColor::External(index as u32));
-        }
-        if self.child {
-            let target = self
-                .target
-                .as_deref()
-                .expect("a checked label names a child set");
-            let key = self
-                .key
-                .as_deref()
-                .expect("a checked label names a child measurement");
-            let child = scene
-                .objects
-                .iter()
-                .find(|candidate| candidate.key().as_str() == target)
-                .ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "the label names the child set {target}, which is not an object set of the scene"
-                    ))
-                })?;
-            let field = ChildField::parse(key, self.statistic.as_deref(), keys)
-                .filter(|field| child.child_fields().contains(field))
-                .ok_or_else(|| {
-                    ProtocolError::Invalid(format!(
-                        "the child set {} of {} measures no {key}",
-                        child.name(),
-                        set.name()
-                    ))
-                })?;
-            if child.relation(set.id(), 0).is_none() {
-                return Err(ProtocolError::Invalid(format!(
-                    "the child set {} does not relate to {}",
-                    child.name(),
-                    set.name()
-                )));
-            }
-            return Ok(ObjectColor::Child {
-                target: child.id(),
-                field,
-            });
-        }
-        match (&self.key, &self.target) {
-            (Some(key), None) if key == grana_measure::CLASS_KEY => {
-                if set.classifier().is_none() {
-                    return Err(ProtocolError::Invalid(format!(
-                        "the set {} names a classifier class before it classifies",
-                        set.name()
-                    )));
-                }
-                Ok(ObjectColor::ClassifierClass)
-            }
-            (Some(key), None) if key == grana_measure::PROBABILITY_KEY => {
-                if set.classifier().is_none() {
-                    return Err(ProtocolError::Invalid(format!(
-                        "the set {} names a classifier probability before it classifies",
-                        set.name()
-                    )));
-                }
-                Ok(ObjectColor::ClassifierProbability)
-            }
-            (Some(key), None) if key == IDENTITY_KEY => Ok(ObjectColor::Identity),
-            (Some(key), None)
-                if set
-                    .formula_columns()
-                    .iter()
-                    .position(|column| column.key() == key)
-                    .is_some() =>
-            {
-                let index = set
-                    .formula_columns()
-                    .iter()
-                    .position(|column| column.key() == key)
-                    .expect("the formula column exists");
-                Ok(ObjectColor::Formula(index as u32))
-            }
-            (Some(key), None) => {
-                let measurement = set
-                    .colorable_measurements()
-                    .into_iter()
-                    .find(|measurement| measurement.key(keys) == *key)
-                    .ok_or_else(|| {
-                        ProtocolError::Invalid(format!(
-                            "the set {} labels an object without a colorable measurement {key}",
-                            set.name()
-                        ))
-                    })?;
-                Ok(ObjectColor::Measurement(measurement))
-            }
-            (None, Some(target)) => {
-                let target = scene
-                    .objects
-                    .iter()
-                    .find(|set| set.key().as_str() == target)
-                    .map(ObjectSet::id)
-                    .ok_or_else(|| {
-                        ProtocolError::Invalid(format!(
-                            "the label names the relation target {target}, which is not an object set of the scene"
-                        ))
-                    })?;
-                Ok(ObjectColor::Relation {
-                    target,
-                    field: self
-                        .field()
-                        .expect("a checked label names a relation field"),
-                    shift: self.shift,
-                })
-            }
-            _ => unreachable!("a checked label names one measurement or relation"),
-        }
-    }
-
-    pub fn field(&self) -> Option<RelationField> {
-        let field = self.field.as_deref()?;
-        RelationField::ALL
-            .into_iter()
-            .find(|candidate| candidate.key() == field)
-    }
-
-    pub(super) fn checked(&self, what: &str) -> Result<(), ProtocolError> {
-        let invalid = |detail: String| {
-            Err(ProtocolError::Invalid(format!(
-                "the label of {what} {detail}"
-            )))
-        };
-        if self.external {
-            if self.key.as_deref().is_none_or(|key| key.trim().is_empty()) {
-                return invalid("names no external column".to_string());
-            }
-            if self.child
-                || self.target.is_some()
-                || self.field.is_some()
-                || self.statistic.is_some()
-                || self.shift != 0
-            {
-                return invalid("combines an external column with another metric".to_string());
-            }
-            return Ok(());
-        }
-        if self.child {
-            let Some(target) = &self.target else {
-                return invalid("names no child set".to_string());
-            };
-            if target.trim().is_empty() {
-                return invalid("names an empty child set".to_string());
-            }
-            let Some(key) = &self.key else {
-                return invalid("names no child measurement".to_string());
-            };
-            if key.trim().is_empty() {
-                return invalid("names an empty child measurement".to_string());
-            }
-            if self.field.is_some() || self.shift != 0 {
-                return invalid("names a relation of a child".to_string());
-            }
-            if key == "count" {
-                if self.statistic.is_some() {
-                    return invalid("reduces a child count".to_string());
-                }
-            } else if let Some(statistic) = &self.statistic
-                && !Statistic::ALL
-                    .into_iter()
-                    .any(|candidate| candidate.key() == statistic)
-            {
-                return invalid("names an unknown child reduction".to_string());
-            } else if self.statistic.is_none() {
-                return invalid("names a child measurement without a reduction".to_string());
-            }
-            return Ok(());
-        }
-        match (&self.key, &self.target) {
-            (Some(key), None) => {
-                if key.trim().is_empty() {
-                    return invalid("names an empty measurement".to_string());
-                }
-                if self.field.is_some() || self.shift != 0 {
-                    return invalid("shifts a measurement that names no relation".to_string());
-                }
-                if self.statistic.is_some() {
-                    return invalid("reduces a measurement without a child".to_string());
-                }
-            }
-            (None, Some(target)) => {
-                if target.trim().is_empty() {
-                    return invalid("names an empty relation target".to_string());
-                }
-                if self.field().is_none() {
-                    return invalid("names an unknown relation field".to_string());
-                }
-                if self.statistic.is_some() {
-                    return invalid("reduces a relation without a child".to_string());
-                }
-            }
-            _ => return invalid("names exactly one measurement or relation".to_string()),
         }
         Ok(())
     }
