@@ -252,6 +252,11 @@ fn view_elements<'a>(
     }
     elements.extend(stage::toast(ctx, layout, state));
     elements.extend(crate::panel::remote(ctx, full, state.workspace.remote_open));
+    elements.extend(stage::remote_batch(
+        ctx,
+        full,
+        state.workspace.batch_remote_open,
+    ));
     elements.extend(stage::calibration(ctx, full, state));
     elements.extend(stage::unmix(ctx, full, state));
     elements.extend(crate::formula::view(ctx, full, state));

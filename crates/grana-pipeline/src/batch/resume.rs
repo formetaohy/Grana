@@ -166,6 +166,27 @@ pub(super) fn digested(
     excluded: &[String],
     cancel: &Cancel,
 ) -> Result<Option<Evidence>, Fault> {
+    if let Some(location) = dataset.to_str()
+        && grana_image::is_remote(location)
+    {
+        if cancel.cancelled() {
+            return Ok(None);
+        }
+        let (content, bytes) = grana_image::remote_digest(location)
+            .map_err(|error| Fault::Read {
+                path: location.to_string(),
+                detail: error.to_string(),
+            })?
+            .ok_or_else(|| Fault::Read {
+                path: location.to_string(),
+                detail: "the remote dataset has no listed content".to_string(),
+            })?;
+        return Ok(Some(Evidence {
+            content,
+            bytes,
+            modified: None,
+        }));
+    }
     let skip = |name: &str| {
         excluded.iter().any(|prefix| {
             name == prefix

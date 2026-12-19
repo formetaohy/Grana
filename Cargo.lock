@@ -3872,6 +3872,7 @@ dependencies = [
  "grana-i18n",
  "grana-image",
  "grana-log",
+ "grana-net",
  "grana-object",
  "grana-offline",
  "grana-optics",
@@ -4173,6 +4174,7 @@ dependencies = [
  "grana-file",
  "grana-format",
  "grana-log",
+ "grana-net",
  "grana-store",
  "grana-sync",
  "grana-volume",
@@ -4258,8 +4260,17 @@ dependencies = [
 name = "grana-net"
 version = "0.2.3"
 dependencies = [
+ "grana-dir",
+ "grana-file",
  "grana-sync",
+ "hmac",
+ "percent-encoding",
+ "quick-xml 0.41.0",
+ "serde",
+ "sha2",
  "thiserror 2.0.21",
+ "time",
+ "toml",
  "ureq 3.5.1",
 ]
 
@@ -4386,6 +4397,7 @@ dependencies = [
  "grana-log",
  "grana-measure",
  "grana-mesh",
+ "grana-net",
  "grana-object",
  "grana-optics",
  "grana-page",

@@ -1226,7 +1226,16 @@ impl Session {
             Command::ApplyProtocol => self.apply_protocol(),
             Command::LoadProtocol => self.load_protocol(),
             Command::SaveProtocol => self.save_protocol(),
+            Command::SetWorkflowStep { step, enabled } => {
+                self.set_workflow_step(&step, enabled);
+            }
+            Command::SetWorkflowParameter {
+                step,
+                parameter,
+                value,
+            } => self.set_workflow_parameter(&step, &parameter, value),
             Command::AddBatchDatasets => self.add_batch_datasets(),
+            Command::AddBatchRemote(url) => self.add_batch_remote(url),
             Command::ClearBatchDatasets => {
                 self.batch_datasets.clear();
                 self.batch_rows.clear();

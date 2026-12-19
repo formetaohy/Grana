@@ -130,6 +130,7 @@ pub struct BatchView<'a> {
     pub message: Option<Notice>,
     pub sweep_sets: Vec<SweepSetView>,
     pub sweep: Vec<Option<String>>,
+    pub workflow: Vec<grana_protocol::WorkflowStep>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

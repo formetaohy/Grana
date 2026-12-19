@@ -3,6 +3,14 @@ use crate::labels;
 labels! {
     title => "Settings" / "设置";
     general => "General" / "通用";
+    remote => "Remote" / "远程";
+    remote_account => "S3-compatible storage" / "S3 兼容存储";
+    remote_hint => "Used for s3://bucket/prefix OME-Zarr datasets" / "用于 s3://bucket/prefix 形式的 OME-Zarr 数据集";
+    endpoint => "Endpoint" / "服务地址";
+    region => "Region" / "区域";
+    access_key => "Access key" / "访问密钥";
+    secret_key => "Secret key" / "私钥";
+    session_token => "Session token" / "会话令牌";
     plugins => "Plugins" / "插件";
     updates => "Updates" / "更新";
     about => "About" / "关于";

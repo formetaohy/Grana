@@ -752,6 +752,9 @@ impl Protocol {
                 )));
             }
         }
+        if !self.disabled.is_empty() {
+            self.effective()?;
+        }
         Ok(self)
     }
 

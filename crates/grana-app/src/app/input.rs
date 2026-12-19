@@ -85,6 +85,13 @@ impl App {
             self.request_redraw();
             return;
         }
+        if self.workspace.batch_remote_open {
+            if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
+                self.dispatch(grana_editor::Message::CancelBatchRemote);
+            }
+            self.request_redraw();
+            return;
+        }
         if self.workspace.export_panel.open {
             if matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
                 if self.popup_open() {

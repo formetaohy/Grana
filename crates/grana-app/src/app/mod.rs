@@ -184,10 +184,18 @@ impl App {
         let preference = Preference::load();
         let language = Language::from_environment().unwrap_or(preference.language);
         session.set_language(language);
+        grana_net::s3::install(preference.s3.clone());
         let mut workspace = Workspace::default();
         workspace.language = language;
         workspace.settings.autosave = preference.autosave;
         workspace.settings.set_budget(preference.budget);
+        workspace.settings.remote = grana_editor::RemoteSettings {
+            endpoint: preference.s3.endpoint.clone(),
+            region: preference.s3.region.clone(),
+            access_key: preference.s3.access_key.clone(),
+            secret_key: preference.s3.secret_key.clone(),
+            session_token: preference.s3.session_token.clone().unwrap_or_default(),
+        };
         let storage = Storage::new(wake.clone());
         workspace.storage.data = storage.data().map(|path| path.display().to_string());
         workspace.storage.cache = storage.cache();

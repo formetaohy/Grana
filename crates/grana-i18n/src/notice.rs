@@ -52,6 +52,7 @@ pub enum Notice {
     BatchReviewedLeft,
     BatchChooseOutput,
     BatchFinishBeforeCorrection,
+    BatchPauseBeforeCorrection,
     BatchReviewBeforeCorrection,
     BatchFinishBeforeClearing,
     BatchReviewBeforeClearing,
@@ -425,6 +426,10 @@ impl Notice {
             Self::BatchFinishBeforeCorrection => match english {
                 true => "finish the batch before recording its correction".to_string(),
                 false => "请先结束批处理再记录修正".to_string(),
+            },
+            Self::BatchPauseBeforeCorrection => match english {
+                true => "pause the batch before changing its corrections".to_string(),
+                false => "请先暂停批处理再修改修正".to_string(),
             },
             Self::BatchReviewBeforeCorrection => match english {
                 true => "review a dataset before recording its correction".to_string(),
@@ -1739,8 +1744,8 @@ impl Notice {
                 false => format!("最近数据集列表无法保存：{error}"),
             },
             Self::NotHttpUrl(url) => match english {
-                true => format!("`{url}` is not an http or https url"),
-                false => format!("`{url}` 不是 http 或 https 地址"),
+                true => format!("`{url}` is not an http, https or s3 url"),
+                false => format!("`{url}` 不是 http、https 或 s3 地址"),
             },
             Self::RecoverFailed(path, error) => match english {
                 true => format!("failed to recover {path}: {error}"),

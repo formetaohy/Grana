@@ -87,6 +87,9 @@ pub fn apply(
             Message::SetLanguage(language) => workspace.language = language,
             Message::SetAutosave(autosave) => workspace.settings.autosave = autosave,
             Message::SetBudget(budget) => workspace.settings.budget = budget,
+            Message::SetRemoteField { field, value } => {
+                field.set(&mut workspace.settings.remote, value);
+            }
             Message::SettingsAction(request) => workspace.settings.request = Some(request),
             Message::Update(action) => match action {
                 UpdateAction::Check => workspace.update.request = Some(UpdateRequest::Check),
@@ -249,6 +252,12 @@ pub fn apply(
                 if view.io.loading.is_none() {
                     commands.push(Command::OpenRemote(url));
                 }
+            }
+            Message::BeginBatchRemote => workspace.batch_remote_open = true,
+            Message::CancelBatchRemote => workspace.batch_remote_open = false,
+            Message::AddBatchRemote(url) => {
+                workspace.batch_remote_open = false;
+                commands.push(Command::AddBatchRemote(url));
             }
             Message::SetPlaying(playing) => {
                 workspace.playback.playing = playing;
@@ -1195,6 +1204,8 @@ pub fn apply(
                     if let Some(sheet) = workspace.formula.as_mut() {
                         sheet.open = false;
                     }
+                } else if workspace.batch_remote_open {
+                    workspace.batch_remote_open = false;
                 } else if workspace.remote_open {
                     workspace.remote_open = false;
                 } else if workspace.prompt.is_some() {

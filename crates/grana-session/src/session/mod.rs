@@ -665,6 +665,11 @@ impl Session {
             message: self.batch_message.clone(),
             sweep_sets,
             sweep,
+            workflow: self
+                .protocol
+                .as_ref()
+                .map(Protocol::workflow)
+                .unwrap_or_default(),
         })
     }
     pub fn series(&self) -> SeriesView<'_> {

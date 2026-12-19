@@ -30,7 +30,7 @@ impl From<StoredLanguage> for Language {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Stored {
     #[serde(default)]
     language: Option<StoredLanguage>,
@@ -40,6 +40,8 @@ struct Stored {
     budget: Option<u64>,
     #[serde(default)]
     update: Option<StoredUpdate>,
+    #[serde(default)]
+    s3: Option<grana_net::s3::Config>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -50,7 +52,7 @@ struct StoredUpdate {
     last: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Preference {
     pub language: Language,
     pub autosave: bool,
@@ -58,6 +60,7 @@ pub(crate) struct Preference {
     pub check: bool,
     pub last: Option<u64>,
     pub unreadable: bool,
+    pub s3: grana_net::s3::Config,
 }
 
 impl Default for Preference {
@@ -69,6 +72,7 @@ impl Default for Preference {
             check: true,
             last: None,
             unreadable: false,
+            s3: grana_net::s3::Config::default(),
         }
     }
 }
@@ -118,10 +122,11 @@ impl Preference {
             check: update.check.unwrap_or(true),
             last: update.last,
             unreadable: false,
+            s3: stored.s3.unwrap_or_default(),
         }
     }
 
-    pub(crate) fn save(self) -> Result<(), String> {
+    pub(crate) fn save(&self) -> Result<(), String> {
         if self.unreadable {
             return Err(
                 "the preferences file could not be read; refusing to overwrite it".to_string(),
@@ -134,6 +139,16 @@ impl Preference {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
         }
+        let s3 = (!self.s3.endpoint.trim().is_empty()
+            || !self.s3.region.trim().is_empty()
+            || !self.s3.access_key.trim().is_empty()
+            || !self.s3.secret_key.trim().is_empty()
+            || self
+                .s3
+                .session_token
+                .as_deref()
+                .is_some_and(|token| !token.trim().is_empty()))
+        .then(|| self.s3.clone());
         let stored = Stored {
             language: Some(self.language.into()),
             autosave: Some(self.autosave),
@@ -142,6 +157,7 @@ impl Preference {
                 check: Some(self.check),
                 last: self.last,
             }),
+            s3,
         };
         let text = toml::to_string_pretty(&stored)
             .map_err(|error| format!("failed to encode the preferences: {error}"))?;

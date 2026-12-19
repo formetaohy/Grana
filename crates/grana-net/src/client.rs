@@ -6,9 +6,12 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use grana_sync::Cancel;
+use quick_xml::Reader;
+use quick_xml::events::Event as XmlEvent;
 use ureq::Agent;
 
 use crate::Error;
+use crate::s3;
 
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
@@ -70,6 +73,26 @@ pub struct Fetch {
     pub resumed: u64,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub key: String,
+    pub size: u64,
+    pub etag: Option<String>,
+}
+
+#[derive(Default)]
+struct ListedPage {
+    objects: Vec<Listed>,
+    prefixes: Vec<String>,
+    truncated: bool,
+    token: Option<String>,
+}
+
+struct Prepared {
+    url: String,
+    headers: Vec<(String, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -228,6 +251,163 @@ impl Client {
         attempt((), |()| self.head(url))
     }
 
+    fn prepare(
+        method: &str,
+        location: &str,
+        query: &[(&str, String)],
+        extra: &[(&str, String)],
+    ) -> Result<Prepared, Error> {
+        if location.starts_with("s3://") {
+            let (bucket, key) = s3::parse_location(location)?;
+            let config = s3::configured();
+            if !config.ready() {
+                return Err(Error::S3 {
+                    detail: "the s3 storage needs an endpoint, region and credentials in settings"
+                        .to_string(),
+                });
+            }
+            let signed = s3::signed(&config, method, &bucket, &key, query, extra)?;
+            return Ok(Prepared {
+                url: signed.url,
+                headers: signed.headers,
+            });
+        }
+        Ok(Prepared {
+            url: location.to_string(),
+            headers: Vec::new(),
+        })
+    }
+
+    pub fn list_children(&self, location: &str) -> Result<Vec<String>, Error> {
+        let (bucket, key) = s3::parse_location(location)?;
+        let prefix = if key.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", key.trim_end_matches('/'))
+        };
+        let mut names = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..10_000 {
+            let page = self.list_page(location, &bucket, &prefix, Some("/"), token.as_deref())?;
+            for object in page.objects {
+                if let Some(name) = object.key.strip_prefix(&prefix)
+                    && !name.is_empty()
+                {
+                    names.push(name.to_string());
+                }
+            }
+            for common in page.prefixes {
+                if let Some(name) = common.strip_prefix(&prefix)
+                    && !name.is_empty()
+                {
+                    names.push(name.trim_end_matches('/').to_string());
+                }
+            }
+            if !page.truncated {
+                break;
+            }
+            token = page.token;
+            if token.is_none() {
+                break;
+            }
+        }
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+
+    pub fn list_objects(&self, location: &str) -> Result<Vec<Listed>, Error> {
+        let (bucket, key) = s3::parse_location(location)?;
+        let prefix = if key.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", key.trim_end_matches('/'))
+        };
+        let mut objects = Vec::new();
+        let mut token: Option<String> = None;
+        for _ in 0..100_000 {
+            let page = self.list_page(location, &bucket, &prefix, None, token.as_deref())?;
+            objects.extend(page.objects);
+            if !page.truncated {
+                break;
+            }
+            token = page.token;
+            if token.is_none() {
+                break;
+            }
+        }
+        Ok(objects)
+    }
+
+    fn list_page(
+        &self,
+        location: &str,
+        bucket: &str,
+        prefix: &str,
+        delimiter: Option<&str>,
+        token: Option<&str>,
+    ) -> Result<ListedPage, Error> {
+        let config = s3::configured();
+        if !config.ready() {
+            return Err(Error::S3 {
+                detail: "the s3 storage needs an endpoint, region and credentials in settings"
+                    .to_string(),
+            });
+        }
+        let mut query = vec![
+            ("list-type", "2".to_string()),
+            ("prefix", prefix.to_string()),
+        ];
+        if let Some(delimiter) = delimiter {
+            query.push(("delimiter", delimiter.to_string()));
+        }
+        if let Some(token) = token {
+            query.push(("continuation-token", token.to_string()));
+        }
+        let mut last = None;
+        for round in 0..ATTEMPTS {
+            let signed = s3::signed(&config, "GET", bucket, "", &query, &[])?;
+            let mut request = self
+                .agent
+                .get(&signed.url)
+                .header("Accept-Encoding", "identity");
+            for (name, value) in &signed.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            match request.call() {
+                Ok(mut response) => {
+                    let status = response.status().as_u16();
+                    if retryable(status) {
+                        last = Some(Error::Status {
+                            url: location.to_string(),
+                            status,
+                        });
+                    } else if !(200..300).contains(&status) {
+                        return Err(Error::Status {
+                            url: location.to_string(),
+                            status,
+                        });
+                    } else {
+                        let bytes = read_all(&mut response, &format!("s3://{bucket}/{prefix}"))?;
+                        return parse_listing(&format!("s3://{bucket}/{prefix}"), &bytes);
+                    }
+                }
+                Err(error) => {
+                    last = Some(Error::Transport {
+                        url: location.to_string(),
+                        detail: error.to_string(),
+                    });
+                }
+            }
+            if round + 1 < ATTEMPTS {
+                sleep(BACKOFF * (1u32 << round));
+            }
+        }
+        Err(last.unwrap_or_else(|| Error::S3 {
+            detail: "the listing ended without a response".to_string(),
+        }))
+    }
+
     pub fn download(
         &self,
         url: &str,
@@ -286,14 +466,25 @@ impl Client {
             None if resume => Some(Span::From(base)),
             None => None,
         };
-        let mut request = match span {
-            Some(span) => self
-                .agent
-                .get(url)
-                .header("Range", span.header())
-                .header("Accept-Encoding", "identity"),
-            None => self.agent.get(url),
+        let extra = span
+            .map(|span| vec![("range", span.header())])
+            .unwrap_or_default();
+        let prepared = match Self::prepare("GET", url, &[], &extra) {
+            Ok(prepared) => prepared,
+            Err(error) => return Outcome::Refuse(error),
         };
+        let mut request = self.agent.get(&prepared.url);
+        for (name, value) in &prepared.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if !url.starts_with("s3://")
+            && let Some(span) = span
+        {
+            request = request.header("Range", span.header());
+        }
+        if span.is_some() || url.starts_with("s3://") {
+            request = request.header("Accept-Encoding", "identity");
+        }
         if base > 0
             && let Some(if_range) = validators.header()
         {
@@ -358,7 +549,15 @@ impl Client {
     }
 
     fn head(&self, url: &str) -> Outcome<(), Presence> {
-        let response = match self.agent.head(url).call() {
+        let prepared = match Self::prepare("HEAD", url, &[], &[]) {
+            Ok(prepared) => prepared,
+            Err(error) => return Outcome::Refuse(error),
+        };
+        let mut request = self.agent.head(&prepared.url);
+        for (name, value) in &prepared.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, ()),
         };
@@ -380,13 +579,23 @@ impl Client {
     }
 
     fn head_ranged(&self, url: &str) -> Outcome<(), Presence> {
-        let response = match self
+        let range = Span::Between(0, 0).header();
+        let extra = [("range", range.clone())];
+        let prepared = match Self::prepare("GET", url, &[], &extra) {
+            Ok(prepared) => prepared,
+            Err(error) => return Outcome::Refuse(error),
+        };
+        let mut request = self
             .agent
-            .get(url)
-            .header("Range", Span::Between(0, 0).header())
-            .header("Accept-Encoding", "identity")
-            .call()
-        {
+            .get(&prepared.url)
+            .header("Accept-Encoding", "identity");
+        for (name, value) in &prepared.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if !url.starts_with("s3://") {
+            request = request.header("Range", &range);
+        }
+        let response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, ()),
         };
@@ -627,4 +836,131 @@ fn header(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<Str
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string)
+}
+
+fn read_all(response: &mut ureq::http::Response<ureq::Body>, url: &str) -> Result<Vec<u8>, Error> {
+    const LIST_LIMIT: u64 = 64 << 20;
+    let mut reader = response
+        .body_mut()
+        .with_config()
+        .limit(LIST_LIMIT + 1)
+        .reader();
+    let mut buffer = [0u8; CHUNK];
+    let mut bytes = Vec::new();
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                bytes.extend_from_slice(&buffer[..count]);
+                if bytes.len() as u64 > LIST_LIMIT {
+                    return Err(Error::Size {
+                        url: url.to_string(),
+                    });
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                return Err(Error::Transport {
+                    url: url.to_string(),
+                    detail: error.to_string(),
+                });
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+fn parse_listing(url: &str, bytes: &[u8]) -> Result<ListedPage, Error> {
+    let mut reader = Reader::from_reader(bytes);
+    let mut buffer = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut value = String::new();
+    let mut page = ListedPage::default();
+    let mut current: Option<Listed> = None;
+    let mut common = String::new();
+    loop {
+        let event = reader
+            .read_event_into(&mut buffer)
+            .map_err(|error| Error::Listing {
+                url: url.to_string(),
+                detail: error.to_string(),
+            })?;
+        match event {
+            XmlEvent::Start(start) => {
+                value.clear();
+                stack.push(local_name(start.name().as_ref()));
+            }
+            XmlEvent::Text(text) => {
+                value.push_str(&xml_text(&String::from_utf8_lossy(text.as_ref())));
+            }
+            XmlEvent::CData(text) => {
+                value.push_str(&String::from_utf8_lossy(text.as_ref()));
+            }
+            XmlEvent::End(_) => {
+                let name = stack.pop().unwrap_or_default();
+                let trimmed = value.trim().to_string();
+                match name.as_str() {
+                    "Contents" => {
+                        if let Some(object) = current.take() {
+                            page.objects.push(object);
+                        }
+                    }
+                    "CommonPrefixes" => {
+                        if !common.is_empty() {
+                            page.prefixes.push(std::mem::take(&mut common));
+                        }
+                    }
+                    "Key" if stack.iter().any(|held| held == "Contents") => {
+                        current
+                            .get_or_insert_with(|| Listed {
+                                key: String::new(),
+                                size: 0,
+                                etag: None,
+                            })
+                            .key = trimmed;
+                    }
+                    "Size" if stack.iter().any(|held| held == "Contents") => {
+                        let size = trimmed.parse::<u64>().map_err(|_| Error::Listing {
+                            url: url.to_string(),
+                            detail: format!("the object size `{trimmed}` is not a number"),
+                        })?;
+                        if let Some(object) = current.as_mut() {
+                            object.size = size;
+                        }
+                    }
+                    "ETag" if stack.iter().any(|held| held == "Contents") => {
+                        if let Some(object) = current.as_mut() {
+                            object.etag = Some(trimmed);
+                        }
+                    }
+                    "Prefix" if stack.iter().any(|held| held == "CommonPrefixes") => {
+                        common = trimmed;
+                    }
+                    "IsTruncated" => page.truncated = trimmed.eq_ignore_ascii_case("true"),
+                    "NextContinuationToken" => {
+                        page.token = (!trimmed.is_empty()).then_some(trimmed);
+                    }
+                    _ => {}
+                }
+                value.clear();
+            }
+            XmlEvent::Eof => break,
+            _ => {}
+        }
+        buffer.clear();
+    }
+    Ok(page)
+}
+
+fn local_name(bytes: &[u8]) -> String {
+    let name = String::from_utf8_lossy(bytes);
+    name.rsplit(':').next().unwrap_or(&name).to_string()
+}
+
+fn xml_text(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }

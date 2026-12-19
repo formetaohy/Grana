@@ -337,17 +337,25 @@ pub(crate) use grana_report::Axis as ComparisonAxis;
 pub enum SettingsTab {
     #[default]
     General,
+    Remote,
     Plugins,
     Update,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 4] = [Self::General, Self::Plugins, Self::Update, Self::About];
+    pub const ALL: [Self; 5] = [
+        Self::General,
+        Self::Remote,
+        Self::Plugins,
+        Self::Update,
+        Self::About,
+    ];
 
     pub fn name(self, language: grana_i18n::Language) -> &'static str {
         match self {
             Self::General => grana_i18n::settings::general(language),
+            Self::Remote => grana_i18n::settings::remote(language),
             Self::Plugins => grana_i18n::settings::plugins(language),
             Self::Update => grana_i18n::settings::updates(language),
             Self::About => grana_i18n::settings::about(language),
@@ -357,9 +365,78 @@ impl SettingsTab {
     pub fn symbol(self) -> grana_ui::Icon {
         match self {
             Self::General => grana_ui::Icon::Sliders,
+            Self::Remote => grana_ui::Icon::Globe,
             Self::Plugins => grana_ui::Icon::Cube,
             Self::Update => grana_ui::Icon::Sparkles,
             Self::About => grana_ui::Icon::Info,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RemoteSettings {
+    pub endpoint: String,
+    pub region: String,
+    pub access_key: String,
+    pub secret_key: String,
+    pub session_token: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteField {
+    Endpoint,
+    Region,
+    AccessKey,
+    SecretKey,
+    SessionToken,
+}
+
+impl RemoteField {
+    pub const ALL: [Self; 5] = [
+        Self::Endpoint,
+        Self::Region,
+        Self::AccessKey,
+        Self::SecretKey,
+        Self::SessionToken,
+    ];
+
+    pub fn value(self, settings: &RemoteSettings) -> &str {
+        match self {
+            Self::Endpoint => &settings.endpoint,
+            Self::Region => &settings.region,
+            Self::AccessKey => &settings.access_key,
+            Self::SecretKey => &settings.secret_key,
+            Self::SessionToken => &settings.session_token,
+        }
+    }
+
+    pub fn set(self, settings: &mut RemoteSettings, value: String) {
+        match self {
+            Self::Endpoint => settings.endpoint = value,
+            Self::Region => settings.region = value,
+            Self::AccessKey => settings.access_key = value,
+            Self::SecretKey => settings.secret_key = value,
+            Self::SessionToken => settings.session_token = value,
+        }
+    }
+
+    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+        match self {
+            Self::Endpoint => grana_i18n::settings::endpoint(language),
+            Self::Region => grana_i18n::settings::region(language),
+            Self::AccessKey => grana_i18n::settings::access_key(language),
+            Self::SecretKey => grana_i18n::settings::secret_key(language),
+            Self::SessionToken => grana_i18n::settings::session_token(language),
+        }
+    }
+
+    pub fn symbol(self) -> grana_ui::Icon {
+        match self {
+            Self::Endpoint => grana_ui::Icon::Globe,
+            Self::Region => grana_ui::Icon::Layers,
+            Self::AccessKey => grana_ui::Icon::Lock,
+            Self::SecretKey => grana_ui::Icon::Lock,
+            Self::SessionToken => grana_ui::Icon::Lock,
         }
     }
 }
@@ -417,6 +494,7 @@ pub struct Settings {
     pub budget: u64,
     pub budget_limit: u64,
     pub request: Option<SettingsRequest>,
+    pub remote: RemoteSettings,
 }
 
 impl Default for Settings {
@@ -428,6 +506,7 @@ impl Default for Settings {
             budget: 0,
             budget_limit: 0,
             request: None,
+            remote: RemoteSettings::default(),
         }
     }
 }
@@ -696,6 +775,7 @@ pub struct Workspace {
     pub annotation_drag: Option<(AnnotationId, grana_figure::AnnotationPart)>,
     pub renaming: Option<ObjectSetId>,
     pub remote_open: bool,
+    pub batch_remote_open: bool,
     pub expanded: HashSet<ObjectSetId>,
     pub disclosures: Disclosures,
     pub psf_threshold: f32,
@@ -767,6 +847,7 @@ impl Default for Workspace {
             annotation_drag: None,
             renaming: None,
             remote_open: false,
+            batch_remote_open: false,
             expanded: HashSet::new(),
             disclosures: Disclosures::default(),
             psf_threshold: 8.0,
@@ -899,6 +980,7 @@ impl Workspace {
         self.annotation_draft.clear();
         self.annotation_drag = None;
         self.remote_open = false;
+        self.batch_remote_open = false;
         self.renaming = None;
         self.prompt = None;
         self.expanded.clear();
@@ -1030,5 +1112,9 @@ impl<'a> View<'a> {
 
     pub fn batch_sweep(&self) -> &[Option<String>] {
         self.batch.map_or(&[], |batch| &batch.sweep)
+    }
+
+    pub fn batch_workflow(&self) -> &[grana_session::WorkflowStep] {
+        self.batch.map_or(&[], |batch| &batch.workflow)
     }
 }

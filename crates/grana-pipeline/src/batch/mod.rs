@@ -22,6 +22,7 @@ use grana_exec::{Cancel, Pipe, Poll, Sender};
 use grana_i18n::Fault;
 use grana_i18n::stage::Stage;
 use grana_protocol::{Protocol, ProtocolDigest};
+use grana_sync::Mutex;
 
 use crate::capture::Capture;
 use discover::dataset_workers;
@@ -186,16 +187,30 @@ pub enum BatchPoll {
     Closed,
 }
 
+struct Live {
+    adopted: Option<Protocol>,
+    corrections: Vec<Option<Protocol>>,
+    resolved: Vec<Option<ProtocolDigest>>,
+}
+
+fn reset_live(live: &mut Live) {
+    live.adopted = None;
+    live.corrections.fill(None);
+    live.resolved.fill(None);
+}
+
 pub struct Batch {
     events: Pipe<Event>,
     cancel: Cancel,
     gate: Arc<Gate>,
+    live: Arc<Mutex<Live>>,
 }
 
 #[derive(Clone)]
 pub struct Control {
     cancel: Cancel,
     gate: Arc<Gate>,
+    live: Arc<Mutex<Live>>,
 }
 
 impl Control {
@@ -215,6 +230,25 @@ impl Control {
         self.cancel.trigger();
         self.gate.resume();
     }
+
+    pub fn adopt(&self, protocol: Protocol) {
+        self.live.lock_or_reset(reset_live).adopted = Some(protocol);
+    }
+
+    pub fn record_correction(&self, index: usize, protocol: Protocol) {
+        let mut live = self.live.lock_or_reset(reset_live);
+        if let Some(slot) = live.corrections.get_mut(index) {
+            *slot = Some(protocol);
+        }
+    }
+
+    pub fn clear_correction(&self, index: usize) {
+        let mut live = self.live.lock_or_reset(reset_live);
+        if let Some(slot) = live.corrections.get_mut(index) {
+            *slot = None;
+        }
+        live.adopted = None;
+    }
 }
 
 impl Batch {
@@ -233,10 +267,17 @@ impl Batch {
         let gate = Gate::new();
         let token = cancel.clone();
         let pause = Arc::clone(&gate);
+        let live = Arc::new(Mutex::new(Live {
+            adopted: None,
+            corrections: vec![None; plan.datasets.len()],
+            resolved: vec![None; plan.datasets.len()],
+        }));
+        let held = Arc::clone(&live);
         std::thread::Builder::new()
             .name("grana-batch".to_string())
             .spawn(move || {
-                let outcome = grana_exec::contain(|| execute(plan, events.clone(), token, pause));
+                let outcome =
+                    grana_exec::contain(|| execute(plan, events.clone(), token, pause, held));
                 if let Err(fault) = outcome {
                     let detail = fault.describe("the batch coordinator").to_string();
                     grana_log::alert!("{detail}");
@@ -249,6 +290,7 @@ impl Batch {
             events: pipe,
             cancel,
             gate,
+            live,
         }
     }
 
@@ -256,6 +298,7 @@ impl Batch {
         Control {
             cancel: self.cancel.clone(),
             gate: Arc::clone(&self.gate),
+            live: Arc::clone(&self.live),
         }
     }
 
@@ -352,7 +395,13 @@ struct Task<'a> {
     gate: &'a Gate,
 }
 
-fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
+fn execute(
+    plan: Plan,
+    events: Sender<Event>,
+    cancel: Cancel,
+    gate: Arc<Gate>,
+    live: Arc<Mutex<Live>>,
+) {
     let mut plan = plan;
     let mut faults: Vec<Option<Fault>> = plan
         .datasets
@@ -380,7 +429,8 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             }
         }
     }
-    let digests = Digests::of(&plan, &corrections, &overrides);
+    let mut digests = Digests::of(&plan, &corrections, &overrides);
+    let plan_digest = digests.plan;
     if let Err(detail) = prepare(&plan, &corrections, &overrides) {
         let _ = events.send(Event::Failed(detail));
         let _ = events.send(Event::Done { cancelled: false });
@@ -455,7 +505,7 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
             let evidence = &evidence;
             let corrections = &corrections;
             let overrides = &overrides;
-            let digests = &digests;
+            let live = &live;
             handles.push(scope.spawn(move || {
                 let mut done: Vec<(usize, Row)> = Vec::new();
                 while gate.hold(&cancel) {
@@ -500,19 +550,59 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
                     if filled[index] {
                         continue;
                     }
-                    let protocol = corrections[index]
-                        .as_ref()
-                        .or(overrides[index].as_deref())
-                        .unwrap_or(&plan.protocol);
+                    let (protocol, digest, corrected) = {
+                        let held = live.lock_or_reset(reset_live);
+                        if let Some(correction) = &held.corrections[index] {
+                            (correction.clone(), correction.digest(), true)
+                        } else if let Some(correction) = &corrections[index] {
+                            (correction.clone(), correction.digest(), true)
+                        } else if let Some(over) = &overrides[index] {
+                            (over.as_ref().clone(), over.digest(), false)
+                        } else if let Some(adopted) = &held.adopted {
+                            (adopted.clone(), adopted.digest(), false)
+                        } else {
+                            (plan.protocol.clone(), plan_digest, false)
+                        }
+                    };
+                    {
+                        let mut held = live.lock_or_reset(reset_live);
+                        if let Some(slot) = held.resolved.get_mut(index) {
+                            *slot = Some(digest);
+                        }
+                    }
+                    let protocol = match protocol.effective() {
+                        Ok(protocol) => protocol,
+                        Err(error) => {
+                            let fault = Fault::external(error.to_string());
+                            let _ = events.send(Event::Dataset {
+                                index,
+                                outcome: Outcome::Failed {
+                                    detail: fault.clone(),
+                                },
+                            });
+                            done.push((
+                                index,
+                                Row {
+                                    status: Status::Failed,
+                                    objects: 0,
+                                    detail: fault.to_string(),
+                                    quality: Vec::new(),
+                                    voxel: None,
+                                    calibration: None,
+                                },
+                            ));
+                            continue;
+                        }
+                    };
                     let task = Task {
-                        protocol,
+                        protocol: &protocol,
                         workers,
-                        digest: digests.effective[index],
+                        digest,
                         evidence: evidence[index],
                         index,
                         project: plan.project,
                         channels: plan.channels,
-                        corrected: corrections[index].is_some(),
+                        corrected,
                         capture: plan.capture.as_deref(),
                         events: &events,
                         cancel: &cancel,
@@ -554,6 +644,20 @@ fn execute(plan: Plan, events: Sender<Event>, cancel: Cancel, gate: Arc<Gate>) {
     });
     for (index, row) in parts {
         rows[index] = Some(row);
+    }
+    {
+        let held = live.lock_or_reset(reset_live);
+        for index in 0..plan.datasets.len() {
+            let correction = held.corrections[index]
+                .as_ref()
+                .or(corrections[index].as_ref());
+            digests.correction[index] = correction.map(Protocol::digest);
+            if let Some(digest) = digests.correction[index] {
+                digests.effective[index] = digest;
+            } else if let Some(digest) = held.resolved[index] {
+                digests.effective[index] = digest;
+            }
+        }
     }
     if cancel.cancelled() {
         for row in rows.iter_mut() {

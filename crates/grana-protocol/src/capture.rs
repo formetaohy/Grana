@@ -551,7 +551,7 @@ impl Protocol {
             .map(|entry| crate::AnimationSpec::of(entry.name(), entry.timeline()))
             .collect::<Vec<_>>();
         let selected_animation = Some(animations.current_name().to_string());
-        Protocol {
+        let mut protocol = Protocol {
             origin: Some(OriginSpec::of(scene, fingerprint)),
             stitch: carried.and_then(|protocol| protocol.stitch.clone()),
             region: RegionSpec::of(scene.region, scene.dataset.world_size()),
@@ -576,8 +576,22 @@ impl Protocol {
             snapshot,
             figure: None,
             overrides: carried.map_or_else(Vec::new, |protocol| protocol.overrides.clone()),
+            disabled: Vec::new(),
+        };
+        if let Some(carried) = carried {
+            let steps = protocol
+                .workflow()
+                .into_iter()
+                .map(|step| step.id)
+                .collect::<Vec<_>>();
+            protocol.disabled = carried
+                .disabled
+                .iter()
+                .filter(|step| steps.contains(step))
+                .cloned()
+                .collect();
         }
-        .checked()
+        protocol.checked()
     }
 }
 

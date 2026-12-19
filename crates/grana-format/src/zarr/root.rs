@@ -350,6 +350,23 @@ fn fingerprint(presence: &Presence) -> String {
 
 impl RemoteStore {
     fn children(&self, group: &str) -> Result<Vec<String>, String> {
+        if self.target.s3_parts().is_some() {
+            const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"];
+            let trimmed = group.trim_matches('/');
+            let location = if trimmed.is_empty() {
+                self.target.display().to_string()
+            } else {
+                self.target.join(trimmed)
+            };
+            let listed = self
+                .client
+                .list_children(&location)
+                .map_err(|error| error.to_string())?;
+            return Ok(listed
+                .into_iter()
+                .filter(|name| !MARKERS.contains(&name.as_str()))
+                .collect());
+        }
         let hierarchy = {
             let mut held = self.hierarchy.lock_or_reset(|held| *held = None);
             if held.is_none() {

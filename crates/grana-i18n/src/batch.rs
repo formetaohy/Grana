@@ -110,6 +110,16 @@ labels! {
     sweep => "Parameter Sweep" / "参数扫掠";
     sweep_hint => "Review a dataset to assign its variant" / "复核一个数据集以为其指派变体";
     clear_sweep => "Clear Sweep" / "清除扫掠";
+    add_remote => "Add Remote…" / "添加远程…";
+    workflow => "Workflow" / "工作流";
+    workflow_register => "Registration" / "配准";
+    workflow_drift => "Drift" / "漂移校正";
+    workflow_channel => "Channel" / "派生通道";
+    workflow_set => "Object Set" / "对象集";
+    workflow_relation => "Relation" / "关系";
+    workflow_coloc => "Colocalization" / "共定位";
+    workflow_label => "Label Image" / "标签图像";
+    workflow_composition => "Composition" / "合成";
 }
 
 messages! {

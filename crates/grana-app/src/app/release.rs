@@ -347,6 +347,7 @@ impl App {
         }
         self.workspace.settings.open = false;
         self.workspace.remote_open = false;
+        self.workspace.batch_remote_open = false;
         self.workspace.prompt = Some(prompt);
         self.request_redraw();
     }

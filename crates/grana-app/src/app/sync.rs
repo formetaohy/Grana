@@ -7,6 +7,7 @@ use super::{AUTOSAVE_IDLE, AUTOSAVE_INTERVAL, App};
 use crate::preference::Preference;
 impl App {
     pub(super) fn sync_preference(&mut self) {
+        let remote = &self.workspace.settings.remote;
         let preference = Preference {
             language: self.workspace.language,
             autosave: self.workspace.settings.autosave,
@@ -14,12 +15,21 @@ impl App {
             check: self.update.automatic(),
             last: self.update.last(),
             unreadable: self.preference.unreadable,
+            s3: grana_net::s3::Config {
+                endpoint: remote.endpoint.trim().to_string(),
+                region: remote.region.trim().to_string(),
+                access_key: remote.access_key.trim().to_string(),
+                secret_key: remote.secret_key.trim().to_string(),
+                session_token: (!remote.session_token.trim().is_empty())
+                    .then(|| remote.session_token.trim().to_string()),
+            },
         };
         if preference == self.preference {
             return;
         }
         self.preference = preference;
-        if let Err(detail) = preference.save() {
+        grana_net::s3::install(self.preference.s3.clone());
+        if let Err(detail) = self.preference.save() {
             self.output = Some(detail);
         }
         self.request_redraw();

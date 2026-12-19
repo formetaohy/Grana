@@ -39,6 +39,43 @@ impl Session {
         self.replay.is_some()
     }
 
+    pub(super) fn edit_protocol(
+        &mut self,
+        edit: impl FnOnce(Protocol) -> Result<Protocol, grana_protocol::ProtocolError>,
+    ) {
+        if self.batch_running {
+            return;
+        }
+        let Some(protocol) = self.protocol.clone() else {
+            return;
+        };
+        match edit(protocol) {
+            Ok(protocol) => {
+                self.protocol_text = Some(protocol.summary());
+                self.captured = Some(CapturedProtocol {
+                    revision: self.revision,
+                    protocol: protocol.clone(),
+                });
+                self.protocol = Some(protocol);
+                self.batch_message = None;
+            }
+            Err(error) => {
+                self.batch_message = Some(Notice::fault(Fault::external(error.to_string())));
+            }
+        }
+    }
+
+    pub(super) fn set_workflow_step(&mut self, step: &str, enabled: bool) {
+        let step = step.to_string();
+        self.edit_protocol(|protocol| protocol.with_step_enabled(&step, enabled));
+    }
+
+    pub(super) fn set_workflow_parameter(&mut self, step: &str, parameter: &str, value: f64) {
+        let step = step.to_string();
+        let parameter = parameter.to_string();
+        self.edit_protocol(|protocol| protocol.with_parameter(&step, &parameter, value));
+    }
+
     pub(super) fn capture_protocol(&mut self) {
         match self.protocol_of() {
             Ok(protocol) => self.set_protocol(protocol),
@@ -390,6 +427,17 @@ impl Session {
         let Some(protocol) = self.protocol.clone() else {
             return;
         };
+        let protocol = match protocol.effective() {
+            Ok(protocol) => protocol,
+            Err(error) => {
+                self.notices
+                    .say(Message::error(Notice::fault(Fault::external(
+                        error.to_string(),
+                    ))));
+                return;
+            }
+        };
+        let protocol = &protocol;
         let frames = self
             .document
             .scene

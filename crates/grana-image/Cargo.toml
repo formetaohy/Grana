@@ -12,6 +12,7 @@ grana-log = { workspace = true }
 grana-warp = { workspace = true }
 glam = { workspace = true }
 grana-format = { workspace = true }
+grana-net = { workspace = true }
 grana-dir = { workspace = true }
 grana-store = { workspace = true }
 grana-sync = { workspace = true }

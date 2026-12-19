@@ -23,3 +23,7 @@ pub use deconvolve::command as deconvolve_command;
 pub use stitch::command as stitch_command;
 pub use surfaces::Traced;
 pub use synthesize::command as synthesize_command;
+
+pub fn install_remote() {
+    grana_net::s3::install(preference::Preference::load().s3);
+}

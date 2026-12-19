@@ -186,6 +186,9 @@ fn protocol<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         ),
         row,
     ];
+    if !state.batch_workflow().is_empty() {
+        children.push(workflow(ctx, state));
+    }
     if let Some(text) = state.batch_protocol() {
         let surface = ctx.theme().surface(Role::Field, State::Rest);
         let style = TextStyle::new(
@@ -203,6 +206,155 @@ fn protocol<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
         );
     }
     view::card(ctx, 6.0, children)
+}
+
+fn workflow<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
+    let language = ctx.language();
+    let running = state.batch_running();
+    let theme = *ctx.theme();
+    let palette = theme.palette;
+    let label_font = theme.font(Level::Label);
+    let caption_font = theme.font(Level::Caption);
+    let mut rows = Vec::new();
+    for step in state.batch_workflow() {
+        let kind = match step.kind {
+            grana_session::WorkflowKind::Register => grana_i18n::batch::workflow_register(language),
+            grana_session::WorkflowKind::Drift => grana_i18n::batch::workflow_drift(language),
+            grana_session::WorkflowKind::Channel => grana_i18n::batch::workflow_channel(language),
+            grana_session::WorkflowKind::Set => grana_i18n::batch::workflow_set(language),
+            grana_session::WorkflowKind::Relation => grana_i18n::batch::workflow_relation(language),
+            grana_session::WorkflowKind::Coloc => grana_i18n::batch::workflow_coloc(language),
+            grana_session::WorkflowKind::Label => grana_i18n::batch::workflow_label(language),
+            grana_session::WorkflowKind::Composition => {
+                grana_i18n::batch::workflow_composition(language)
+            }
+        };
+        let id = step.id.clone();
+        let enabled = step.enabled;
+        let toggle = ctx
+            .toggle(enabled)
+            .enabled(!running)
+            .on_toggle(move |next| {
+                if running {
+                    Message::Noop
+                } else {
+                    Message::Command(Command::SetWorkflowStep {
+                        step: id.clone(),
+                        enabled: next,
+                    })
+                }
+            });
+        let heading = grana_ui::row().gap(6.0).align(Align::Center).children([
+            grana_ui::text(
+                kind.to_string(),
+                TextStyle::new(caption_font, palette.on_surface_variant()),
+            ),
+            grana_ui::text(
+                step.name.clone(),
+                TextStyle::new(label_font, palette.on_surface()).truncating(),
+            )
+            .width(Length::Fill),
+        ]);
+        let detail = grana_ui::text(
+            step.detail.clone(),
+            TextStyle::new(caption_font, palette.outline()).truncating(),
+        );
+        let mut block = vec![
+            grana_ui::row()
+                .gap(8.0)
+                .align(Align::Center)
+                .width(Length::Fill)
+                .children([
+                    toggle,
+                    grana_ui::column()
+                        .gap(1.0)
+                        .width(Length::Fill)
+                        .children([heading, detail]),
+                ]),
+        ];
+        if !step.parameters.is_empty() {
+            let mut fields = Vec::new();
+            for parameter in &step.parameters {
+                let value = parameter.value;
+                let decimals = if parameter.whole || value.fract() == 0.0 {
+                    0
+                } else {
+                    3
+                };
+                let speed = if parameter.whole {
+                    0.2
+                } else {
+                    ((value.abs() as f32) * 0.05).max(0.01)
+                };
+                let step_id = step.id.clone();
+                let parameter_name = parameter.name.clone();
+                let whole = parameter.whole;
+                let field = grana_ui::widget::drag_value(&theme, value as f32, decimals)
+                    .named(&format!("batch.workflow.{}.{}", step.id, parameter.name))
+                    .on_drag_value(speed, move |next| {
+                        if running {
+                            Message::Noop
+                        } else {
+                            Message::Command(Command::SetWorkflowParameter {
+                                step: step_id.clone(),
+                                parameter: parameter_name.clone(),
+                                value: if whole {
+                                    f64::from(next.round())
+                                } else {
+                                    f64::from(next)
+                                },
+                            })
+                        }
+                    });
+                fields.push(grana_ui::row().gap(6.0).align(Align::Center).children([
+                    grana_ui::text(
+                        parameter.name.clone(),
+                        TextStyle::new(caption_font, palette.outline()).truncating(),
+                    ),
+                    field,
+                ]));
+            }
+            block.push(
+                grana_ui::row()
+                    .gap(10.0)
+                    .wrap()
+                    .padding(Edges {
+                        left: 44.0,
+                        right: 0.0,
+                        top: 0.0,
+                        bottom: 2.0,
+                    })
+                    .children(fields),
+            );
+        }
+        rows.push(grana_ui::column().gap(3.0).children(block));
+    }
+    children_section(
+        ctx,
+        grana_i18n::batch::workflow(language),
+        grana_ui::widget::scroll_list(
+            Key::new("batch.workflow"),
+            Length::Fixed(168.0),
+            None,
+            4.0,
+            rows,
+        ),
+    )
+}
+
+fn children_section<'a>(
+    ctx: &BuildContext<'_, Message>,
+    title: &str,
+    body: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let theme = *ctx.theme();
+    grana_ui::column().width(Length::Fill).gap(4.0).children([
+        grana_ui::text(
+            title,
+            TextStyle::new(theme.font(Level::Caption), theme.palette.outline()),
+        ),
+        body,
+    ])
 }
 
 fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Element<'a, Message> {
@@ -297,6 +449,16 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             .named("batch.add")
             .press(Message::Command(Command::AddBatchDatasets)),
         );
+        actions.push(
+            grana_ui::widget::action_button(
+                &theme,
+                Icon::Globe,
+                grana_i18n::batch::add_remote(language),
+                Role::SurfaceHigh,
+            )
+            .named("batch.add.remote")
+            .press(Message::BeginBatchRemote),
+        );
         if !state.batch_datasets().is_empty() {
             actions.push(
                 view::button(ctx, grana_i18n::common::clear(language), Role::Standard)
@@ -314,7 +476,8 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             ctx,
             &grana_i18n::batch::reviewing(language, &name),
         ));
-        let ready = state.batch_review_ready() && !running;
+        let paused = state.batch_paused();
+        let ready = state.batch_review_ready() && (!running || paused);
         let corrected = state
             .batch_datasets()
             .get(index)
@@ -334,7 +497,7 @@ fn datasets<'a>(ctx: &mut BuildContext<'_, Message>, state: &'a View<'a>) -> Ele
             record
         };
         let mut buttons = vec![record];
-        if corrected && !running {
+        if corrected && (!running || paused) {
             buttons.push(
                 view::button(
                     ctx,

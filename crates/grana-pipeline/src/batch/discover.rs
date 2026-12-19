@@ -344,12 +344,10 @@ pub fn discover(
     root: &Path,
     stitch: Option<&StitchSpec>,
 ) -> Result<Vec<DatasetEntry>, grana_i18n::Fault> {
-    if root.to_str().is_some_and(grana_image::is_remote) {
-        return Err(grana_i18n::Fault::Read {
-            path: root.display().to_string(),
-            detail: "a batch analyses local dataset files; a remote dataset cannot be discovered as a batch input"
-                .to_string(),
-        });
+    if let Some(location) = root.to_str()
+        && grana_image::is_remote(location)
+    {
+        return discover_remote(location, stitch);
     }
     if let Some(plate) = grana_image::plate_at(root).map_err(|error| grana_i18n::Fault::Read {
         path: root.display().to_string(),
@@ -443,6 +441,128 @@ fn entries_of(path: &Path, group: &str) -> Vec<DatasetEntry> {
         .map(|scene| {
             DatasetEntry::scene_of(
                 path.to_path_buf(),
+                group.to_string(),
+                scene,
+                scenes,
+                names.get(scene).cloned().flatten(),
+            )
+        })
+        .collect()
+}
+
+fn discover_remote(
+    root: &str,
+    stitch: Option<&StitchSpec>,
+) -> Result<Vec<DatasetEntry>, grana_i18n::Fault> {
+    if stitch.is_some() {
+        return Err(grana_i18n::Fault::Read {
+            path: root.to_string(),
+            detail: "a batch cannot stitch a remote dataset".to_string(),
+        });
+    }
+    let root = root.trim_end_matches('/').to_string();
+    let target = grana_net::Target::parse(&root).map_err(|error| grana_i18n::Fault::Read {
+        path: root.clone(),
+        detail: error.to_string(),
+    })?;
+    let Some((_, _)) = target.s3_parts() else {
+        return Ok(entries_of_remote(root, ""));
+    };
+    let listed = grana_net::Client::shared()
+        .list_objects(&root)
+        .map_err(|error| grana_i18n::Fault::Read {
+            path: root.clone(),
+            detail: error.to_string(),
+        })?;
+    let (_, root_key) = target.s3_parts().expect("the target names an s3 bucket");
+    let prefix = if root_key.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", root_key.trim_end_matches('/'))
+    };
+    let mut has_root = false;
+    let mut groups: Vec<String> = Vec::new();
+    for object in &listed {
+        let Some(relative) = object.key.strip_prefix(&prefix) else {
+            continue;
+        };
+        if relative == "zarr.json" || relative == ".zgroup" {
+            has_root = true;
+            continue;
+        }
+        for marker in ["/zarr.json", "/.zgroup"] {
+            if let Some(group) = relative.strip_suffix(marker) {
+                groups.push(group.to_string());
+            }
+        }
+    }
+    if has_root {
+        return Ok(entries_of_remote(root, ""));
+    }
+    groups.sort_by(|left, right| {
+        left.matches('/')
+            .count()
+            .cmp(&right.matches('/').count())
+            .then_with(|| left.cmp(right))
+    });
+    let mut roots: Vec<String> = Vec::new();
+    for group in groups {
+        if roots.iter().any(|held| {
+            group == *held
+                || group
+                    .strip_prefix(held.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            continue;
+        }
+        roots.push(group);
+    }
+    roots.sort();
+    let mut datasets = Vec::new();
+    for group in roots {
+        let url = format!("{root}/{group}");
+        let label = group
+            .rsplit_once('/')
+            .map_or_else(String::new, |(parent, _)| parent.to_string());
+        datasets.extend(entries_of_remote(url, &label));
+    }
+    datasets.sort_by(|left, right| {
+        left.group
+            .cmp(&right.group)
+            .then_with(|| left.well.cmp(&right.well))
+            .then_with(|| left.path.cmp(&right.path))
+            .then_with(|| left.scene.cmp(&right.scene))
+    });
+    Ok(datasets)
+}
+
+fn entries_of_remote(url: String, group: &str) -> Vec<DatasetEntry> {
+    let path = PathBuf::from(&url);
+    let unreadable = |error: grana_image::Error| {
+        vec![DatasetEntry::broken(
+            path.clone(),
+            group.to_string(),
+            grana_i18n::Fault::Read {
+                path: url.clone(),
+                detail: error.to_string(),
+            },
+        )]
+    };
+    let scenes = match grana_image::remote_series_count(&url) {
+        Ok(scenes) => scenes,
+        Err(error) => return unreadable(error),
+    };
+    if scenes < 2 {
+        return vec![DatasetEntry::new(path, group.to_string())];
+    }
+    let names = match grana_image::remote_series_names(&url) {
+        Ok(names) => names,
+        Err(error) => return unreadable(error),
+    };
+    (0..scenes)
+        .map(|scene| {
+            DatasetEntry::scene_of(
+                path.clone(),
                 group.to_string(),
                 scene,
                 scenes,

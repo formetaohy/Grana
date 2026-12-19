@@ -124,6 +124,10 @@ pub struct Replay {
 
 impl Replay {
     pub fn stage(protocol: &Protocol, scene: &mut Scene) -> Result<Self, Fault> {
+        let protocol = protocol
+            .effective()
+            .map_err(|error| Fault::external(error.to_string()))?;
+        let protocol = &protocol;
         let base = scene.base_channels();
         let infos = protocol
             .derived_infos(&scene.dataset.channels()[..base])

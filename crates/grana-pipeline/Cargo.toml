@@ -25,6 +25,7 @@ grana-gpu = { workspace = true }
 grana-store = { workspace = true }
 grana-i18n = { workspace = true }
 grana-image = { workspace = true }
+grana-net = { workspace = true }
 grana-interop = { workspace = true }
 grana-log = { workspace = true }
 grana-lod = { workspace = true }

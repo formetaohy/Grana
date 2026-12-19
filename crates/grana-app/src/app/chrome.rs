@@ -119,5 +119,8 @@ impl App {
         if self.workspace.remote_open {
             self.dispatch(grana_editor::Message::CancelRemote);
         }
+        if self.workspace.batch_remote_open {
+            self.dispatch(grana_editor::Message::CancelBatchRemote);
+        }
     }
 }

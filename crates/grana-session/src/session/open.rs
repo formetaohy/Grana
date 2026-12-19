@@ -46,7 +46,7 @@ impl Session {
             return Transfer::Refused;
         }
         if !grana_image::is_remote(&url) {
-            grana_log::error!(target: "grana::session", %url, "the remote source is not an http or https url");
+            grana_log::error!(target: "grana::session", %url, "the remote source is not an http, https or s3 url");
             self.notices
                 .say(Message::error(Notice::NotHttpUrl(url.clone())));
             return Transfer::Refused;
@@ -345,7 +345,7 @@ impl Session {
             ProjectSource::Remote { url, series, .. } => {
                 let url = url.clone();
                 if !grana_image::is_remote(&url) {
-                    grana_log::error!(target: "grana::session", %url, "the project remote source is not an http or https url");
+                    grana_log::error!(target: "grana::session", %url, "the project remote source is not an http, https or s3 url");
                     self.notices
                         .say(Message::error(Notice::NotHttpUrl(url.clone())));
                     return;

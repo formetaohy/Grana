@@ -6,6 +6,7 @@ mod present;
 mod spec;
 mod stage;
 mod step;
+mod workflow;
 
 use std::path::Path;
 
@@ -33,6 +34,7 @@ pub use spec::{
 };
 pub use stage::Staged;
 pub use step::Step;
+pub use workflow::{WorkflowKind, WorkflowParameter, WorkflowStep};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +86,8 @@ pub struct Protocol {
     figure: Option<grana_board::Figure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     overrides: Vec<OverrideSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    disabled: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -452,12 +456,18 @@ impl Protocol {
     }
 
     pub fn digest(&self) -> ProtocolDigest {
-        let mut canonical = self.clone();
+        let mut canonical = self
+            .effective()
+            .expect("a checked protocol has a valid effective form");
         for set in &mut canonical.sets {
             set.name = set.key.clone();
         }
         let text = toml::to_string(&canonical).expect("a protocol always serializes");
         ProtocolDigest(sha2::Sha256::digest(text.as_bytes()).into())
+    }
+
+    pub fn disabled(&self) -> &[String] {
+        &self.disabled
     }
 
     pub fn summary(&self) -> String {

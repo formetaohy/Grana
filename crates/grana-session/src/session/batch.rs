@@ -35,6 +35,15 @@ impl Session {
         );
     }
 
+    pub(super) fn add_batch_remote(&mut self, url: String) {
+        let url = url.trim().to_string();
+        if !grana_image::is_remote(&url) {
+            self.batch_message = Some(Notice::NotHttpUrl(url));
+            return;
+        }
+        self.scan_batch_folder(PathBuf::from(url));
+    }
+
     fn scan_batch_folder(&mut self, root: PathBuf) {
         let stitch = self
             .protocol
@@ -178,7 +187,13 @@ impl Session {
         let scene = dataset.scene();
         self.batch_review = None;
         self.batch_message = None;
-        match self.begin_load(path.clone()) {
+        let remote = path.to_str().is_some_and(grana_image::is_remote);
+        let transfer = if remote {
+            self.begin_remote_series(path.to_string_lossy().into_owned(), 0)
+        } else {
+            self.begin_load(path.clone())
+        };
+        match transfer {
             Transfer::Started => {
                 self.batch_review_pending = Some((index, path, scene));
             }
@@ -191,8 +206,8 @@ impl Session {
     }
 
     pub(super) fn record_batch_correction(&mut self) {
-        if self.batch_running {
-            self.batch_message = Some(Notice::BatchFinishBeforeCorrection);
+        if self.batch_running && !self.batch_paused {
+            self.batch_message = Some(Notice::BatchPauseBeforeCorrection);
             return;
         }
         let Some((index, path, scene, fingerprint)) = self.batch_review.clone() else {
@@ -220,6 +235,13 @@ impl Session {
                     row.state = RowState::Corrected;
                     row.detail = RowDetail::Recorded(Box::new(row.detail.clone()));
                 }
+                if self.batch_running
+                    && let Some(batch) = &self.batch
+                {
+                    let control = batch.control();
+                    control.record_correction(index, protocol.clone());
+                    control.adopt(protocol);
+                }
                 self.batch_message = None;
             }
             Err(fault) => self.batch_message = Some(Notice::fault(fault)),
@@ -227,8 +249,8 @@ impl Session {
     }
 
     pub(super) fn clear_batch_correction(&mut self) {
-        if self.batch_running {
-            self.batch_message = Some(Notice::BatchFinishBeforeClearing);
+        if self.batch_running && !self.batch_paused {
+            self.batch_message = Some(Notice::BatchPauseBeforeCorrection);
             return;
         }
         let Some((index, path, scene, _)) = self.batch_review.clone() else {
@@ -244,6 +266,11 @@ impl Session {
                 if let Some(row) = self.batch_rows.get_mut(index) {
                     row.state = RowState::Queued;
                     row.detail = RowDetail::Cleared;
+                }
+                if self.batch_running
+                    && let Some(batch) = &self.batch
+                {
+                    batch.control().clear_correction(index);
                 }
                 self.batch_message = None;
             }

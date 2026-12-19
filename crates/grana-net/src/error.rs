@@ -16,6 +16,10 @@ pub enum Error {
     Range { url: String, detail: String },
     #[error("the transfer of `{url}` was stopped")]
     Stopped { url: String },
+    #[error("the s3 storage cannot answer: {detail}")]
+    S3 { detail: String },
+    #[error("the s3 listing of `{url}` is malformed: {detail}")]
+    Listing { url: String, detail: String },
 }
 
 impl From<Error> for String {

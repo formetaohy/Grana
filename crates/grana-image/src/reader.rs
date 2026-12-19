@@ -949,8 +949,72 @@ pub fn series_group(path: &Path, series: usize) -> Result<Option<String>, Error>
     series_group_at(&grana_format::zarr::Root::local(path)?, series)
 }
 
-pub(crate) fn remote_series_group(url: &str, series: usize) -> Result<Option<String>, Error> {
+pub fn remote_series_group(url: &str, series: usize) -> Result<Option<String>, Error> {
     series_group_at(&grana_format::zarr::Root::remote(url)?, series)
+}
+
+pub fn remote_series_count(url: &str) -> Result<usize, Error> {
+    series_count_at(&grana_format::zarr::Root::remote(url)?)
+}
+
+pub fn remote_series_names(url: &str) -> Result<Vec<Option<String>>, Error> {
+    series_names_at(&grana_format::zarr::Root::remote(url)?)
+}
+
+pub fn remote_digest(url: &str) -> Result<Option<(grana_volume::Fingerprint, u64)>, Error> {
+    use sha2::{Digest, Sha256};
+    let target = grana_net::Target::parse(url).map_err(|error| Error::Unsupported {
+        path: PathBuf::from(url),
+        detail: error.to_string(),
+    })?;
+    let Some((_, root)) = target.s3_parts() else {
+        return Err(Error::Unsupported {
+            path: PathBuf::from(url),
+            detail: "the remote dataset keeps no listed s3 objects".to_string(),
+        });
+    };
+    let listed = grana_net::Client::shared()
+        .list_objects(url)
+        .map_err(|error| Error::Unsupported {
+            path: PathBuf::from(url),
+            detail: error.to_string(),
+        })?;
+    let prefix = if root.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", root.trim_end_matches('/'))
+    };
+    let mut entries = listed
+        .into_iter()
+        .filter_map(|object| {
+            object
+                .key
+                .strip_prefix(&prefix)
+                .map(|key| (key.to_string(), object.size, object.etag))
+        })
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut hasher = Sha256::new();
+    hasher.update((entries.len() as u64).to_le_bytes());
+    let mut bytes = 0u64;
+    for (key, size, etag) in &entries {
+        hasher.update((key.len() as u64).to_le_bytes());
+        hasher.update(key.as_bytes());
+        hasher.update(size.to_le_bytes());
+        match etag {
+            Some(etag) => {
+                hasher.update([1u8]);
+                hasher.update((etag.len() as u64).to_le_bytes());
+                hasher.update(etag.as_bytes());
+            }
+            None => hasher.update([0u8]),
+        }
+        bytes = bytes.saturating_add(*size);
+    }
+    Ok(Some((
+        grana_volume::Fingerprint::new(hasher.finalize().into()),
+        bytes,
+    )))
 }
 
 fn series_group_at(

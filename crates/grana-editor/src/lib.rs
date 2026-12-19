@@ -48,8 +48,8 @@ pub use stage::{CrossDrag, GrabDrag, Intent, Interaction, PaintDrag, Stage, Tool
 pub use state::{
     AnnotationTool, CalibrationSheet, Disclosures, ExportTab, FilamentEditor, FilamentHover,
     FilamentTool, MaskBrush, MaskBrushTool, PixelBrush, PixelBrushClass, Playback, RelationMetric,
-    Settings, SettingsRequest, SettingsTab, SpineEditor, SpotEditor, SpotTool, StorageView, Update,
-    UpdateFailure, UpdatePhase, UpdateRequest, View, Workspace,
+    RemoteField, RemoteSettings, Settings, SettingsRequest, SettingsTab, SpineEditor, SpotEditor,
+    SpotTool, StorageView, Update, UpdateFailure, UpdatePhase, UpdateRequest, View, Workspace,
 };
 
 pub(crate) const RECENT_LIMIT: usize = 5;

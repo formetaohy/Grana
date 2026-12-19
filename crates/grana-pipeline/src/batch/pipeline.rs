@@ -69,12 +69,25 @@ pub(super) fn analyse(
 fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Result<Report, Fault> {
     let path = dataset.image_path();
     let scene = dataset.image_scene();
-    let source = match grana_image::series_group(path, scene).map_err(|error| Fault::Read {
-        path: path.display().to_string(),
-        detail: error.to_string(),
-    })? {
-        Some(group) => Source::file_group(path.to_path_buf(), scene, group),
-        None => Source::file_series(path.to_path_buf(), scene),
+    let source = match path.to_str() {
+        Some(location) if grana_image::is_remote(location) => {
+            let group =
+                grana_image::remote_series_group(location, scene).map_err(|error| Fault::Read {
+                    path: location.to_string(),
+                    detail: error.to_string(),
+                })?;
+            match group {
+                Some(group) => Source::remote_group(location.to_string(), scene, group),
+                None => Source::remote_series(location.to_string(), scene),
+            }
+        }
+        _ => match grana_image::series_group(path, scene).map_err(|error| Fault::Read {
+            path: path.display().to_string(),
+            detail: error.to_string(),
+        })? {
+            Some(group) => Source::file_group(path.to_path_buf(), scene, group),
+            None => Source::file_series(path.to_path_buf(), scene),
+        },
     };
     let reader = Arc::new(Image::open(&source).map_err(|error| Fault::Read {
         path: path.display().to_string(),
@@ -584,14 +597,22 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Some(library) => library.clamped(scene.frame_count()),
             None => Animations::new(main_view.timeline.clone().clamped(scene.frame_count())),
         };
-        let project = Project::capture(
-            &scene,
-            &measure,
-            ProjectSource::File {
+        let source = match dataset.image_path().to_str() {
+            Some(location) if grana_image::is_remote(location) => ProjectSource::Remote {
+                name: project_name.clone(),
+                url: location.to_string(),
+                series: dataset.image_scene(),
+            },
+            _ => ProjectSource::File {
                 name: project_name.clone(),
                 path: dataset.image_path().to_path_buf(),
                 series: dataset.image_scene(),
             },
+        };
+        let project = Project::capture(
+            &scene,
+            &measure,
+            source,
             main_view,
             views,
             Vec::new(),

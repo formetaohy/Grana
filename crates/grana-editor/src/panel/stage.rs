@@ -622,15 +622,54 @@ pub(crate) fn remote<'a>(
     stage: Rect,
     open: bool,
 ) -> Vec<Element<'a, Message>> {
+    let title = grana_i18n::annotation::open_remote(ctx.language()).to_string();
+    url_dialog(
+        ctx,
+        stage,
+        open,
+        "remote",
+        &title,
+        Message::CancelRemote,
+        |text| Message::OpenRemote(text.to_string()),
+    )
+}
+
+pub(crate) fn remote_batch<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    stage: Rect,
+    open: bool,
+) -> Vec<Element<'a, Message>> {
+    let title = grana_i18n::batch::add_remote(ctx.language()).to_string();
+    url_dialog(
+        ctx,
+        stage,
+        open,
+        "batch.remote",
+        &title,
+        Message::CancelBatchRemote,
+        |text| Message::AddBatchRemote(text.to_string()),
+    )
+}
+
+fn url_dialog<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    stage: Rect,
+    open: bool,
+    key: &str,
+    title: &str,
+    cancel: Message,
+    submit: fn(&str) -> Message,
+) -> Vec<Element<'a, Message>> {
     let theme = *ctx.theme();
     let palette = theme.palette;
     let language = ctx.language();
     let width = (stage.width() - 32.0).clamp(260.0, 400.0);
     let height = 96.0;
+    let dialog_key = format!("{key}.dialog");
     let Some(sheet) = grana_ui::dialog::sheet(
         ctx,
         stage,
-        Key::new("remote.dialog"),
+        Key::new(&dialog_key),
         open,
         Vec2::new(width, height),
     ) else {
@@ -639,33 +678,36 @@ pub(crate) fn remote<'a>(
     let backdrop = grana_ui::dialog::scrim(
         ctx,
         stage,
-        "remote.scrim",
+        &format!("{key}.scrim"),
         open,
         Layer::Popup,
-        Some(Message::CancelRemote),
+        Some(cancel.clone()),
     );
     let head = grana_ui::dialog::header(
         ctx.theme(),
         Icon::Globe,
-        grana_i18n::annotation::open_remote(language),
+        title,
         None,
-        "remote.close",
+        &format!("{key}.close"),
         grana_i18n::common::cancel(language),
-        Some(Message::CancelRemote),
+        Some(cancel.clone()),
     );
+    let field_name = format!("{key}.url");
+    let cancelled = cancel.clone();
     let field = grana_ui::widget::text_field(
         "",
         TextStyle::new(theme.font(Level::Body), palette.on_surface()),
         (sheet.rect.width() - 32.0).max(160.0),
         false,
     )
-    .named("remote.url")
+    .named(&field_name)
     .editing(open)
-    .on_submit(|text: &str| Message::OpenRemote(text.to_string()))
-    .on_cancel(|| Message::CancelRemote);
+    .on_submit(submit)
+    .on_cancel(move || cancelled.clone());
+    let sheet_name = format!("{key}.sheet");
     let sheet_element = grana_ui::dialog::panel(
         sheet.rect,
-        "remote.sheet",
+        &sheet_name,
         sheet.surface,
         Edges::all(16.0),
         10.0,
