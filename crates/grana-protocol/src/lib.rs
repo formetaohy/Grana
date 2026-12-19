@@ -19,19 +19,19 @@ pub use origin::{AlgorithmSpec, ExpectedSpec, OriginSpec};
 pub use spec::{
     AnchorSpec, AnimationSpec, AnnotationSpec, BackgroundSpec, BleachSpec, BooleanOperator,
     BooleanSpec, CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec,
-    ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DistanceSpec, DriftSpec,
-    EditSpec, EnhanceKind, EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec,
-    FilterSpec, FormulaSpec, GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec,
-    LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
-    MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MoleculesSpec, MorphAxisSpec,
-    MorphProfileSpec, MorphSampleSpec, MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec,
-    OverrideParts, OverrideSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec,
-    PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
-    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
-    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
-    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
-    SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec,
-    WarpSpec, WindowSpec,
+    ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DistanceBinSpec,
+    DistanceProfileSpec, DistanceSpec, DistanceStatSpec, DriftSpec, EditSpec, EnhanceKind,
+    EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec, FilterSpec, FormulaSpec,
+    GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec, LassoSpec, LatticeSpec,
+    LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec,
+    MedianSpec, MetricSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec, MorphSampleSpec,
+    MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec,
+    PartSpec, PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec,
+    ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec,
+    RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetOperator, SetSpec,
+    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec,
+    SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec,
+    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -64,6 +64,8 @@ pub struct Protocol {
     annotations: Vec<AnnotationSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     profiles: Vec<MorphProfileSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    distance_profiles: Vec<DistanceProfileSpec>,
     sets: Vec<SetSpec>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     relations: Vec<RelationSpec>,
@@ -209,6 +211,10 @@ impl Protocol {
 
     pub fn profiles(&self) -> &[MorphProfileSpec] {
         &self.profiles
+    }
+
+    pub fn distance_profiles(&self) -> &[DistanceProfileSpec] {
+        &self.distance_profiles
     }
 
     pub fn sets(&self) -> &[SetSpec] {
@@ -1135,6 +1141,62 @@ mod tests {
             staged.annotations.iter().next().unwrap().kymograph(),
             Some(&kymograph)
         );
+    }
+
+    #[test]
+    fn distance_profile_round_trips_through_protocol_and_staging() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            1,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        let set = scene.add_object(ObjectKind::Spots, 0);
+        let profile = grana_profile::DistanceProfile::new(
+            0.5,
+            vec!["Channel 1".to_string()],
+            vec![
+                grana_profile::DistanceBin::new(vec![grana_profile::DistanceStat::new(
+                    4, 0.75, 0.25,
+                )]),
+                grana_profile::DistanceBin::new(vec![grana_profile::DistanceStat::new(
+                    2, 0.5, 0.1,
+                )]),
+            ],
+            vec![grana_profile::DistanceBin::new(vec![
+                grana_profile::DistanceStat::new(3, 0.2, 0.05),
+            ])],
+        );
+        assert!(scene.install_distance_profile(set, profile.clone()));
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &Animations::default(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let text = protocol.to_toml().unwrap();
+        let parsed = Protocol::from_toml(&text).unwrap();
+        assert_eq!(parsed, protocol);
+        assert_eq!(parsed.distance_profiles().len(), 1);
+        let mut staged = Scene::new(dataset);
+        parsed.stage(&mut staged).unwrap();
+        let staged_set = staged.objects.iter().next().unwrap().id();
+        assert_eq!(staged.distance_profile(staged_set), Some(&profile));
     }
 
     fn target_of(scene: &Scene, key: &str) -> grana_scene::ObjectSetId {

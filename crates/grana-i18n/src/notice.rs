@@ -209,6 +209,9 @@ pub enum Notice {
     MeshExportStoppedFilesWritten,
     NucleusObjectSetHoldsDetected,
     ObjectColocalizationFinishedAfterObjects,
+    DistanceProfileFinishedAfterObjects,
+    NoDistanceProfile(String),
+    NoObjectsToProfile(String),
     ObjectSetBeCopied,
     ObjectSetBeDerived,
     ObjectSetCarriesLocalizationTable,
@@ -1226,6 +1229,18 @@ impl Notice {
             Self::ObjectColocalizationFinishedAfterObjects => match english {
                 true => "the object colocalization finished after the objects or channels it measured changed, so its result was discarded".to_string(),
                 false => "对象共定位完成时，它测量的对象或通道已变化，结果被丢弃".to_string(),
+            },
+            Self::DistanceProfileFinishedAfterObjects => match english {
+                true => "the distance profile finished after the objects or channels it measured changed, so its result was discarded".to_string(),
+                false => "距离剖面完成时，它测量的对象或通道已变化，结果被丢弃".to_string(),
+            },
+            Self::NoDistanceProfile(name) => match english {
+                true => format!("{name} holds no distance profile to export"),
+                false => format!("{name} 没有可导出的距离剖面"),
+            },
+            Self::NoObjectsToProfile(name) => match english {
+                true => format!("{name} holds no objects to profile"),
+                false => format!("{name} 没有可计算剖面的对象"),
             },
             Self::ObjectSetBeCopied => match english {
                 true => "the object set cannot be copied".to_string(),

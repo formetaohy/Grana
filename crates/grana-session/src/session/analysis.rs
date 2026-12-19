@@ -17,7 +17,9 @@ impl Session {
             Job::Detect(set) | Job::Recut(set) => (What::Detecting, self.object_name(set)),
             Job::Import(set) => (What::Importing, self.object_name(set)),
             Job::Track(set) => (What::Tracing, self.object_name(set)),
-            Job::ObjectColoc(set) => (What::Measuring, self.object_name(set)),
+            Job::ObjectColoc(set) | Job::DistanceProfile(set) => {
+                (What::Measuring, self.object_name(set))
+            }
             Job::Localizations(set) | Job::Clusters(set) => {
                 (What::Detecting, self.object_name(set))
             }
@@ -242,6 +244,15 @@ impl Session {
                     self.notices.say(Message::info(
                         Notice::ObjectColocalizationFinishedAfterObjects,
                     ));
+                    EventFate::Discard
+                } else {
+                    EventFate::Current
+                }
+            }
+            (Job::DistanceProfile(set), Event::DistanceProfile { .. }) => {
+                if self.distance_profile_input(set).as_ref() != input.as_ref() {
+                    self.notices
+                        .say(Message::info(Notice::DistanceProfileFinishedAfterObjects));
                     EventFate::Discard
                 } else {
                     EventFate::Current
@@ -1685,6 +1696,51 @@ impl Session {
         self.analysis
             .push(Analysis::from_work(Arc::new(work)).keyed(input));
     }
+    pub(super) fn start_distance_profile(&mut self, set: ObjectSetId) {
+        if !self.analysable() {
+            return;
+        }
+        if self.loading.is_some()
+            || self
+                .analysis
+                .iter()
+                .any(|analysis| analysis.job() == Job::DistanceProfile(set))
+        {
+            return;
+        }
+        let Some(channels) = self.analysis_channels() else {
+            self.notices.say(Message::error(Notice::DatasetOpening));
+            return;
+        };
+        let store = self.store();
+        let env = ReplayEnv {
+            channels: &channels,
+            store: &store,
+            workers: 0,
+            path: None,
+            group: None,
+        };
+        let planned = {
+            let Some(scene) = self.document.scene.as_ref() else {
+                return;
+            };
+            grana_pipeline::replay::plan::distance_profile(scene, &env, set)
+        };
+        let work = match planned {
+            Ok(work) => work,
+            Err(error) => {
+                self.say_plan_error(Job::DistanceProfile(set), error);
+                return;
+            }
+        };
+        let Some(input) = self.distance_profile_input(set) else {
+            return;
+        };
+        self.record_progress(Job::DistanceProfile(set), 0, 0, 0);
+        self.analysis
+            .push(Analysis::from_work(Arc::new(work)).keyed(input));
+    }
+
     pub(super) fn start_drift(&mut self) {
         if !self.analysable() {
             return;

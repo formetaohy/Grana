@@ -212,6 +212,30 @@ impl Protocol {
                 )));
             }
         }
+        let mut profiled = std::collections::HashSet::with_capacity(self.distance_profiles.len());
+        for profile in &self.distance_profiles {
+            profile.checked()?;
+            if !self.sets.iter().any(|set| set.key == profile.set) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the distance profile names the object set {}, which the protocol does not hold",
+                    profile.set
+                )));
+            }
+            if !profiled.insert(profile.set.as_str()) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the distance profiles name the object set {} twice",
+                    profile.set
+                )));
+            }
+            let channels = scene.dataset.channels().len();
+            if profile.channels.len() != channels {
+                return Err(ProtocolError::Invalid(format!(
+                    "the distance profile of {} measures {} channels while the dataset holds {channels}",
+                    profile.set,
+                    profile.channels.len(),
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -598,6 +622,16 @@ impl Protocol {
                 })
                 .collect::<Result<Vec<_>, ProtocolError>>()?;
             builder.scene.profiles.restore(profiles);
+        }
+        if !self.distance_profiles.is_empty() {
+            let profiles = self
+                .distance_profiles
+                .iter()
+                .map(|spec| {
+                    grana_scene::DistanceProfileEntry::new(builder.ids[&spec.set], spec.profile())
+                })
+                .collect();
+            builder.scene.distance_profiles.restore(profiles);
         }
         for relation in &self.relations {
             let source = builder.ids[&relation.source];

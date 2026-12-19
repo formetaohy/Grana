@@ -755,6 +755,30 @@ impl Protocol {
                 )));
             }
         }
+        let mut profiled = std::collections::HashSet::with_capacity(self.distance_profiles.len());
+        for profile in &self.distance_profiles {
+            profile.checked()?;
+            if !self.sets.iter().any(|set| set.key == profile.set) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the distance profile names the object set {}, which the protocol does not hold",
+                    profile.set
+                )));
+            }
+            if !profiled.insert(profile.set.as_str()) {
+                return Err(ProtocolError::Invalid(format!(
+                    "the distance profiles name the object set {} twice",
+                    profile.set
+                )));
+            }
+            if !self.channels.is_empty() && profile.channels.len() != self.channels.len() {
+                return Err(ProtocolError::Invalid(format!(
+                    "the distance profile of {} measures {} channels while the protocol presents {}",
+                    profile.set,
+                    profile.channels.len(),
+                    self.channels.len()
+                )));
+            }
+        }
         if !self.disabled.is_empty() {
             self.effective()?;
         }

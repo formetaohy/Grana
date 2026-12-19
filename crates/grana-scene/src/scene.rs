@@ -11,6 +11,7 @@ use crate::derived::{
     Derived, DerivedSpec, DistanceSpec, Operation, RestoreSpec, distance_halo, distance_limit,
     mask_info, mask_intensity,
 };
+use crate::distance::DistanceProfiles;
 use crate::drift::Drift;
 use crate::drifts::Drifts;
 use crate::key::ObjectSetKey;
@@ -124,6 +125,7 @@ pub struct Scene {
     pub mask_filter: Option<MaskFilter>,
     pub annotations: Annotations,
     pub profiles: MorphProfiles,
+    pub distance_profiles: DistanceProfiles,
     drifts: Drifts,
     registration: Registration,
     pub objects: Objects,
@@ -161,6 +163,7 @@ impl Scene {
             mask_filter: None,
             annotations: Annotations::new(),
             profiles: MorphProfiles::new(),
+            distance_profiles: DistanceProfiles::new(),
             drifts: Drifts::new(),
             registration: Registration::default(),
             objects: Objects::new(),
@@ -379,6 +382,7 @@ impl Scene {
             })
             .collect();
         self.derived.clear();
+        self.distance_profiles.clear();
         self.coloc.rebuild_channels(self.channels.len());
         self.clear_object_coloc_from(self.channels.len());
         if self.selected >= self.channels.len() {
@@ -599,6 +603,7 @@ impl Scene {
         channels.push(info.clone());
         self.dataset = self.dataset.with_channels(channels);
         self.channels.push(channel_of(&info));
+        self.distance_profiles.clear();
         self.coloc.grow_channel(self.channels.len());
         self.derived.push(entry);
         Ok(self.channels.len() - 1)
@@ -638,6 +643,7 @@ impl Scene {
             .map(|(_, info)| info.clone())
             .collect::<Vec<_>>();
         self.dataset = self.dataset.with_channels(infos);
+        self.distance_profiles.clear();
         self.coloc.remove_channel(channel);
         self.clear_object_coloc_from(channel);
         if self.selected >= channel {
@@ -1505,6 +1511,7 @@ impl Scene {
         self.sync_coloc_mask();
         self.retain_masks(id);
         self.prune_morph_profiles();
+        self.prune_distance_profiles();
     }
 
     pub fn rename_object(&mut self, id: ObjectSetId, name: &str) -> bool {
@@ -1528,6 +1535,7 @@ impl Scene {
     fn derive_objects(&mut self) {
         self.objects = Objects::new();
         self.profiles.clear();
+        self.distance_profiles.clear();
         self.ensure_traced_objects();
         self.mask = None;
         self.mask_filter = None;
@@ -1583,6 +1591,7 @@ impl Scene {
         }
         self.settle_install(id);
         self.prune_morph_profiles();
+        self.distance_profiles.remove(id);
         self.sync_coloc_mask();
         self.sync_masks();
         Ok(true)
@@ -1621,6 +1630,7 @@ impl Scene {
         let changed = self.objects.refresh_boolean(id)?;
         if changed {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
         }
         Ok(changed)
     }
@@ -1654,6 +1664,7 @@ impl Scene {
         let applied = self.objects.apply_transform(set, moved)?;
         if applied {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(set);
             self.sync_masks();
         }
         Ok(applied)
@@ -1713,6 +1724,7 @@ impl Scene {
         let changed = self.objects.replan_masked(id, strokes);
         if changed {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
         }
         changed
     }
@@ -1739,6 +1751,7 @@ impl Scene {
                 set.set_params(params);
             }
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
             return Ok(true);
         }
         let tracks = filtered.tracks().map(|layer| layer.set());
@@ -1778,6 +1791,7 @@ impl Scene {
         }
         self.apply_curation(id)?;
         self.prune_morph_profiles();
+        self.distance_profiles.remove(id);
         Ok(true)
     }
 
@@ -1803,6 +1817,8 @@ impl Scene {
         self.sync_coloc_mask();
         self.sync_masks();
         self.prune_morph_profiles();
+        self.distance_profiles.remove(source);
+        self.distance_profiles.remove(target);
         Ok(())
     }
 
@@ -1826,6 +1842,7 @@ impl Scene {
         let changed = self.objects.replan(id, edits);
         if changed {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
         }
         changed
     }
@@ -1854,6 +1871,7 @@ impl Scene {
         let changed = self.objects.replan_filament(id, edits);
         if changed {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
         }
         changed
     }
@@ -1882,6 +1900,7 @@ impl Scene {
         let changed = self.objects.replan_spines(id, edits);
         if changed {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
         }
         changed
     }
@@ -1910,6 +1929,7 @@ impl Scene {
         let changed = self.objects.replan_spot_edited(id, edits);
         if changed {
             self.prune_morph_profiles();
+            self.distance_profiles.remove(id);
         }
         changed
     }
@@ -2330,6 +2350,7 @@ impl Scene {
         self.region = region;
         self.coloc.clear();
         self.clear_object_coloc_all();
+        self.distance_profiles.clear();
     }
 
     pub fn region_scope(&self) -> Option<Region> {
@@ -2450,6 +2471,14 @@ impl Scene {
         self.mask_filter = self.mask_filter.map(|filter| filter.scaled(stretch));
         self.objects.scaled(stretch, &self.dataset)?;
         self.refresh_morph_profiles()?;
+        match stretch.scalar() {
+            Some(factor) => {
+                self.distance_profiles.scaled(factor);
+            }
+            None => {
+                self.distance_profiles.clear();
+            }
+        }
         self.sync_masks();
         Ok(())
     }
@@ -2518,6 +2547,7 @@ impl Scene {
     fn discard_results(&mut self) {
         self.annotations.clear();
         self.profiles.clear();
+        self.distance_profiles.clear();
         self.drifts = Drifts::new();
         self.registration = Registration::default();
         self.overlays.clear();
@@ -2540,6 +2570,12 @@ impl Scene {
         }
         if !self.profiles.is_empty() {
             work.push(format!("{} morphology profiles", self.profiles.len()));
+        }
+        if !self.distance_profiles.is_empty() {
+            work.push(format!(
+                "{} distance profiles",
+                self.distance_profiles.len()
+            ));
         }
         if !self.drifts.is_empty() {
             work.push("a drift correction".to_string());
@@ -2612,6 +2648,7 @@ impl Scene {
         self.objects.realign_all(&self.drifts, &self.registration)?;
         self.coloc.clear();
         self.clear_object_coloc_all();
+        self.distance_profiles.clear();
         Ok(())
     }
 
@@ -3155,6 +3192,7 @@ impl Scene {
         self.prune_mask_filter();
         self.sync_coloc_mask();
         self.prune_morph_profiles();
+        self.distance_profiles.remove(id);
     }
 
     pub fn install_tracks(

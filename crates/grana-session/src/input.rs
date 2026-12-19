@@ -8,6 +8,7 @@ use grana_volume::Region;
 pub enum Input {
     Coloc(ColocInput),
     ObjectColoc(ObjectColocInput),
+    DistanceProfile(DistanceProfileInput),
     Detect(DetectInput),
     Import(ImportInput),
     Recut(RecutInput),
@@ -49,6 +50,20 @@ impl Input {
             drifts,
             pair,
             region,
+            set,
+            frames,
+        })
+    }
+
+    pub fn distance_profile(
+        layout: Layout,
+        drifts: u64,
+        set: ObjectSetId,
+        frames: Vec<Option<Revision>>,
+    ) -> Self {
+        Self::DistanceProfile(DistanceProfileInput {
+            layout,
+            drifts,
             set,
             frames,
         })
@@ -171,6 +186,14 @@ pub struct ObjectColocInput {
     pub drifts: u64,
     pub pair: ColocPair,
     pub region: Region,
+    pub set: ObjectSetId,
+    pub frames: Vec<Option<Revision>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DistanceProfileInput {
+    pub layout: Layout,
+    pub drifts: u64,
     pub set: ObjectSetId,
     pub frames: Vec<Option<Revision>>,
 }

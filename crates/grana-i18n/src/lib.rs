@@ -9,6 +9,7 @@ pub mod coloc;
 pub mod common;
 pub mod console;
 pub mod dialog;
+pub mod distance;
 pub mod export;
 pub mod fault;
 pub mod figure;

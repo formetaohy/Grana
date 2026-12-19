@@ -1,7 +1,7 @@
 use glam::Vec2;
 use grana_i18n::Language;
 use grana_measure::{NearestNeighbour, Ripley, Trend};
-use grana_profile::Profile;
+use grana_profile::{DistanceProfile, DistanceSide, Profile};
 use grana_ui::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle, Theme};
 
 use crate::axis::Axis;
@@ -271,6 +271,80 @@ impl SeriesChart {
         }
     }
 
+    pub fn of_distance(profile: &DistanceProfile, tints: &[[f32; 3]]) -> Self {
+        let width = profile.bin_width();
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        let curves = (0..profile.names().len())
+            .map(|channel| {
+                if let Some((bottom, top)) = profile.channel_range(channel) {
+                    low = low.min(bottom);
+                    high = high.max(top);
+                }
+                let mut points = Vec::new();
+                for bin in (0..profile.inside().len()).rev() {
+                    let Some(stat) = profile.inside()[bin].stat(channel) else {
+                        continue;
+                    };
+                    if stat.is_empty() {
+                        continue;
+                    }
+                    let mean = stat.mean() as f32;
+                    let deviation = stat.deviation() as f32;
+                    points.push(CurvePoint {
+                        x: -(bin as f32 + 0.5) * width,
+                        value: mean,
+                        lower: mean - deviation,
+                        upper: mean + deviation,
+                    });
+                }
+                for bin in 0..profile.outside().len() {
+                    let Some(stat) = profile.outside()[bin].stat(channel) else {
+                        continue;
+                    };
+                    if stat.is_empty() {
+                        continue;
+                    }
+                    let mean = stat.mean() as f32;
+                    let deviation = stat.deviation() as f32;
+                    points.push(CurvePoint {
+                        x: (bin as f32 + 0.5) * width,
+                        value: mean,
+                        lower: mean - deviation,
+                        upper: mean + deviation,
+                    });
+                }
+                let curve = Curve::new(profile.names()[channel].clone(), points);
+                match tints.get(channel).copied() {
+                    Some(tint) => curve.with_tint(tint),
+                    None => curve,
+                }
+            })
+            .collect();
+        if !(low.is_finite() && high.is_finite()) {
+            low = 0.0;
+            high = 1.0;
+        } else if high <= low {
+            let padding = (0.5 * low.abs()).max(0.5);
+            low -= padding;
+            high += padding;
+        }
+        let inside = profile.reach(DistanceSide::Inside);
+        let outside = profile.reach(DistanceSide::Outside);
+        let (left, right) = match inside + outside > 0.0 {
+            true => (-inside, outside),
+            false => (-width, width),
+        };
+        Self {
+            x: Axis::new(left, right, 6),
+            y: Axis::new(low, high, 4),
+            curves,
+            bands: Vec::new(),
+            notes: Vec::new(),
+            outside: Vec::new(),
+        }
+    }
+
     pub fn empty(&self) -> bool {
         self.curves.iter().all(|curve| curve.points.is_empty())
     }
@@ -292,6 +366,19 @@ impl SeriesPage {
         Self {
             heading,
             chart: SeriesChart::of_profile(profile, tints),
+            style,
+        }
+    }
+
+    pub fn of_distance(
+        profile: &DistanceProfile,
+        tints: &[[f32; 3]],
+        heading: Heading,
+        style: DistributionStyle,
+    ) -> Self {
+        Self {
+            heading,
+            chart: SeriesChart::of_distance(profile, tints),
             style,
         }
     }

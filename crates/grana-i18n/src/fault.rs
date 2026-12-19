@@ -109,6 +109,13 @@ pub enum Fault {
         second: usize,
     },
     ColocIntensity,
+    DistanceProfileEmpty,
+    DistanceProfileMemory {
+        voxels: u64,
+    },
+    DistanceProfileKind {
+        name: String,
+    },
     NoOverlap,
     MaskNoVoxel,
     MaskFrames {
@@ -1263,6 +1270,18 @@ impl Fault {
             Self::ColocIntensity => match english {
                 true => "the selected channels have no intensity range to colocalize".to_string(),
                 false => "所选通道没有可共定位的强度范围".to_string(),
+            },
+            Self::DistanceProfileEmpty => match english {
+                true => "the object set holds no voxel to profile".to_string(),
+                false => "对象集没有可剖面的体素".to_string(),
+            },
+            Self::DistanceProfileMemory { voxels } => match english {
+                true => format!("the distance profile needs {voxels} voxels in one grid, beyond its limit"),
+                false => format!("距离剖面需要 {voxels} 个体素的网格，超出上限"),
+            },
+            Self::DistanceProfileKind { name } => match english {
+                true => format!("{name} holds no surfaces, spots, filaments or cells to profile"),
+                false => format!("{name} 不含可计算距离剖面的表面、斑点、丝状体或细胞"),
             },
             Self::NoOverlap => match english {
                 true => "the region does not overlap the dataset".to_string(),

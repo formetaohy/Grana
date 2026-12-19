@@ -490,6 +490,7 @@ impl Replay {
             | Work::Relation(_)
             | Work::Coloc(_)
             | Work::ObjectColoc(_)
+            | Work::DistanceProfile(_)
             | Work::Label(_)
             | Work::Drift(_)
             | Work::Register(_)

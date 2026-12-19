@@ -2,6 +2,7 @@ use grana_analysis::localization::{Clusters, LocalizationReport};
 use grana_measure::{ColocSeries, ObjectColoc};
 use grana_object::{RelationFrame, TrackSet};
 use grana_optics::MeasuredPsf;
+use grana_profile::DistanceProfile;
 use grana_scene::{Alignment, Drift, ObjectFrame, ObjectSetId, Registration, Revision};
 use grana_volume::Region;
 
@@ -47,6 +48,9 @@ pub enum Event {
     },
     ObjectColoc {
         coloc: Box<ObjectColoc>,
+    },
+    DistanceProfile {
+        profile: Box<DistanceProfile>,
     },
     Drift(Drift),
     DriftSummary {

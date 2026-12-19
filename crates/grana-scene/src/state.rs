@@ -13,6 +13,7 @@ use crate::coloc::{ColocState, MaskKey};
 use crate::color::ObjectColor;
 use crate::curation::Curation;
 use crate::derived::{DerivedSpec, Operation};
+use crate::distance::DistanceProfileEntry;
 use crate::drifts::Drifts;
 use crate::frame::Frame;
 use crate::key::ObjectSetKey;
@@ -50,6 +51,7 @@ pub struct SceneState {
     mask_radius: f32,
     annotations: AnnotationState,
     profiles: Vec<MorphProfile>,
+    distance_profiles: Vec<DistanceProfileEntry>,
     time: u32,
     selections: Vec<SelectionState>,
     sets: Vec<SetState>,
@@ -73,6 +75,7 @@ pub struct SceneStateParts {
     pub mask_radius: f32,
     pub annotations: AnnotationState,
     pub profiles: Vec<MorphProfile>,
+    pub distance_profiles: Vec<DistanceProfileEntry>,
     pub time: u32,
     pub selections: Vec<SelectionState>,
     pub sets: Vec<SetState>,
@@ -97,6 +100,7 @@ impl SceneState {
             mask_radius,
             annotations,
             profiles,
+            distance_profiles,
             time,
             selections,
             sets,
@@ -118,6 +122,7 @@ impl SceneState {
             mask_radius,
             annotations,
             profiles,
+            distance_profiles,
             time,
             selections,
             sets,
@@ -182,6 +187,10 @@ impl SceneState {
         &self.profiles
     }
 
+    pub fn distance_profiles(&self) -> &[DistanceProfileEntry] {
+        &self.distance_profiles
+    }
+
     pub fn time(&self) -> u32 {
         self.time
     }
@@ -218,6 +227,7 @@ impl SceneState {
             mask_radius: self.mask_radius,
             annotations: self.annotations,
             profiles: self.profiles,
+            distance_profiles: self.distance_profiles,
             time: self.time,
             selections: self.selections,
             sets: self.sets,
@@ -751,6 +761,7 @@ impl Scene {
             mask_radius: self.mask_radius,
             annotations: self.annotations.state(),
             profiles: self.profiles.state(),
+            distance_profiles: self.distance_profiles.state(),
             time: self.time(),
             selections: self
                 .selections()
@@ -919,6 +930,7 @@ impl Scene {
         self.calibration_origin = state.calibration;
         self.annotations.restore(state.annotations);
         self.profiles.restore(state.profiles);
+        self.distance_profiles.restore(state.distance_profiles);
         let mask = self.mask.and_then(|set| self.objects.get(set)).map(|set| {
             MaskKey::new(
                 set.id(),
@@ -1158,6 +1170,7 @@ impl Scene {
         hash = mix(hash, u64::from(self.mask_radius.to_bits()));
         hash = mix(hash, self.annotations.document());
         hash = mix(hash, self.profiles.document());
+        hash = mix(hash, self.distance_profiles.document());
         if let Some(filter) = self.mask_filter {
             hash = mix(hash, 1);
             hash = mix(hash, filter.target().raw());

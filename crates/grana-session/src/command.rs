@@ -639,6 +639,11 @@ pub enum Command {
     ComputeObjectColoc(ObjectSetId),
     CancelObjectColoc(ObjectSetId),
     ClearObjectColoc(ObjectSetId),
+    ComputeDistanceProfile(ObjectSetId),
+    CancelDistanceProfile(ObjectSetId),
+    ClearDistanceProfile(ObjectSetId),
+    ExportDistanceProfileCsv(ObjectSetId),
+    ExportDistanceProfileSvg(ObjectSetId),
     AnalyzeLocalizations(ObjectSetId),
     SetLocalizationSpec {
         set: ObjectSetId,
@@ -860,6 +865,7 @@ pub enum Action {
     ColocResult,
     ComputeColoc,
     ObjectColoc,
+    DistanceProfile,
     Drift,
     Registration,
     Keyframe,
@@ -908,7 +914,12 @@ impl Action {
     fn asynchronous(self) -> bool {
         matches!(
             self,
-            Self::Detect | Self::Track | Self::ComputeColoc | Self::ObjectColoc | Self::Cluster
+            Self::Detect
+                | Self::Track
+                | Self::ComputeColoc
+                | Self::ObjectColoc
+                | Self::DistanceProfile
+                | Self::Cluster
         )
     }
 }
@@ -1198,6 +1209,15 @@ impl Command {
             Self::ClearObjectColoc(set) => {
                 Nature::Edit(Edit::targeted(Action::ObjectColoc, set.raw()))
             }
+            Self::ComputeDistanceProfile(set) => {
+                Nature::Edit(Edit::targeted(Action::DistanceProfile, set.raw()))
+            }
+            Self::ClearDistanceProfile(set) => {
+                Nature::Edit(Edit::targeted(Action::DistanceProfile, set.raw()))
+            }
+            Self::CancelDistanceProfile(..)
+            | Self::ExportDistanceProfileCsv(..)
+            | Self::ExportDistanceProfileSvg(..) => Nature::View(None),
             Self::ClusterLocalizations(set) => {
                 Nature::Edit(Edit::targeted(Action::Cluster, set.raw()))
             }

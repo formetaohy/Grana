@@ -367,6 +367,7 @@ pub(crate) fn progress_caption(
         | grana_scene::Job::Relation { .. }
         | grana_scene::Job::Coloc
         | grana_scene::Job::ObjectColoc(_)
+        | grana_scene::Job::DistanceProfile(_)
         | grana_scene::Job::Drift
         | grana_scene::Job::Register => grana_i18n::common::frames(language),
         grana_scene::Job::Calibrate => grana_i18n::common::beads(language),
@@ -384,6 +385,7 @@ pub(crate) fn progress_caption(
         | grana_scene::Job::Relation { .. }
         | grana_scene::Job::Coloc
         | grana_scene::Job::ObjectColoc(_)
+        | grana_scene::Job::DistanceProfile(_)
         | grana_scene::Job::Localizations(_)
         | grana_scene::Job::Clusters(_)
         | grana_scene::Job::Drift

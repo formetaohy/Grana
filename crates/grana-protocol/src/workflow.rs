@@ -322,6 +322,8 @@ impl Protocol {
         }
         self.profiles
             .retain(|profile| keys.contains(&profile.set.as_str()));
+        self.distance_profiles
+            .retain(|profile| keys.contains(&profile.set.as_str()));
         if let Some(filter) = &self.mask_filter
             && (!keys.contains(&filter.source.as_str()) || !keys.contains(&filter.target.as_str()))
         {

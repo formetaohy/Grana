@@ -19,6 +19,14 @@ pub fn page(
     plot_page(view, distribution, language).map(|chart| Page::Plot(Box::new(chart)))
 }
 
+pub fn distance_profile_page(
+    view: &SessionView<'_>,
+    set: grana_scene::ObjectSetId,
+    language: Language,
+) -> Option<Page> {
+    crate::distance::page(view.scene?, set, language)
+}
+
 pub fn comparison_page(view: &SessionView<'_>, workspace: &Workspace) -> Option<Page> {
     let metrics = view.batch.as_ref().map_or(&[][..], |batch| batch.metrics);
     let rows = view

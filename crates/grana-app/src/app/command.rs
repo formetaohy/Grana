@@ -105,6 +105,9 @@ impl App {
         if effects.chart {
             self.begin_chart();
         }
+        if let Some(set) = effects.distance_profile {
+            self.begin_distance_profile(set);
+        }
         if effects.comparison {
             self.begin_comparison();
         }

@@ -829,6 +829,112 @@ impl MorphProfileSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistanceStatSpec {
+    pub(crate) voxels: u64,
+    pub(crate) mean: f64,
+    pub(crate) deviation: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistanceBinSpec {
+    pub(crate) stats: Vec<DistanceStatSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DistanceProfileSpec {
+    pub(crate) set: String,
+    pub(crate) bin_width: f32,
+    pub(crate) channels: Vec<String>,
+    pub(crate) inside: Vec<DistanceBinSpec>,
+    pub(crate) outside: Vec<DistanceBinSpec>,
+}
+
+impl DistanceProfileSpec {
+    pub fn of(profile: &grana_profile::DistanceProfile, set: &str) -> Self {
+        let bins = |bins: &[grana_profile::DistanceBin]| {
+            bins.iter()
+                .map(|bin| DistanceBinSpec {
+                    stats: bin
+                        .stats()
+                        .iter()
+                        .map(|stat| DistanceStatSpec {
+                            voxels: stat.voxels(),
+                            mean: stat.mean(),
+                            deviation: stat.deviation(),
+                        })
+                        .collect(),
+                })
+                .collect()
+        };
+        Self {
+            set: set.to_string(),
+            bin_width: profile.bin_width(),
+            channels: profile.names().to_vec(),
+            inside: bins(profile.inside()),
+            outside: bins(profile.outside()),
+        }
+    }
+
+    fn build(&self) -> Option<grana_profile::DistanceProfile> {
+        let bins = |specs: &[DistanceBinSpec]| -> Option<Vec<grana_profile::DistanceBin>> {
+            specs
+                .iter()
+                .map(|bin| {
+                    if bin.stats.len() != self.channels.len() {
+                        return None;
+                    }
+                    let mut stats = Vec::with_capacity(bin.stats.len());
+                    for stat in &bin.stats {
+                        if !stat.mean.is_finite()
+                            || !stat.deviation.is_finite()
+                            || stat.deviation < 0.0
+                            || (stat.voxels == 0 && (stat.mean != 0.0 || stat.deviation != 0.0))
+                        {
+                            return None;
+                        }
+                        stats.push(grana_profile::DistanceStat::new(
+                            stat.voxels,
+                            stat.mean,
+                            stat.deviation,
+                        ));
+                    }
+                    Some(grana_profile::DistanceBin::new(stats))
+                })
+                .collect()
+        };
+        grana_profile::DistanceProfile::try_new(
+            self.bin_width,
+            self.channels.clone(),
+            bins(&self.inside)?,
+            bins(&self.outside)?,
+        )
+    }
+
+    pub fn profile(&self) -> grana_profile::DistanceProfile {
+        self.build()
+            .expect("a checked distance profile carries finite bins")
+    }
+
+    pub(super) fn checked(&self) -> Result<(), ProtocolError> {
+        let invalid = |detail: String| {
+            Err(ProtocolError::Invalid(format!(
+                "the distance profile {detail}"
+            )))
+        };
+        if self.set.trim().is_empty() {
+            return invalid("names an object set".to_string());
+        }
+        if self.build().is_none() {
+            return invalid("carries ordered bins with finite channel statistics".to_string());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSpec {

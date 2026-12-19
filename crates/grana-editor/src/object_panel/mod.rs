@@ -23,6 +23,7 @@ mod boolean;
 mod card;
 mod classifier;
 mod detail;
+mod distance;
 mod filament;
 mod labeling;
 mod localization;
@@ -449,6 +450,7 @@ fn object<'a>(
         }
         children.extend(measure(ctx, state, id, time));
         children.extend(morph::controls(ctx, state, id, time));
+        children.extend(distance::controls(ctx, state, id));
         children.extend(filament::branches(ctx, state, id, time));
         if detected > 0 && state.access.author() {
             children.push(

@@ -17,11 +17,11 @@ use grana_object::{
 };
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, ChannelState, ColocResult, ColocState,
-    ColorState, Criteria, Curation, DerivedSpec, Drift, Drifts, ExternalColumn, FilterRange,
-    ItemState, LabelExport, LassoPath, LocalizationSource, MeasureState, MorphProfile, ObjectColor,
-    ObjectFrame, ObjectParams, Presentation, Provenance, Recipe, Registration, RelationState,
-    SceneState, Seeds, SelectionState, SetState, TrackAnchor, TrackColor, TrackEdit, TrackStyle,
-    Visibility,
+    ColorState, Criteria, Curation, DerivedSpec, DistanceProfileEntry, Drift, Drifts,
+    ExternalColumn, FilterRange, ItemState, LabelExport, LassoPath, LocalizationSource,
+    MeasureState, MorphProfile, ObjectColor, ObjectFrame, ObjectParams, Presentation, Provenance,
+    Recipe, Registration, RelationState, SceneState, Seeds, SelectionState, SetState, TrackAnchor,
+    TrackColor, TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{Clip, Fingerprint, Intensity, Region, Stop, TransferFunction};
 use grana_warp::Warp;
@@ -478,7 +478,30 @@ impl Encode for SceneState {
         self.registration().encode(writer);
         self.annotations().encode(writer);
         self.profiles().encode(writer);
+        self.distance_profiles().encode(writer);
         writer.u8(self.calibration().index());
+    }
+}
+
+impl Encode for DistanceProfileEntry {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u64(self.set().raw());
+        let profile = self.profile();
+        writer.f32(profile.bin_width());
+        writer.count(profile.names().len());
+        for name in profile.names() {
+            writer.string(name);
+        }
+        for bins in [profile.inside(), profile.outside()] {
+            writer.count(bins.len());
+            for bin in bins {
+                for stat in bin.stats() {
+                    writer.u64(stat.voxels());
+                    writer.f64(stat.mean());
+                    writer.f64(stat.deviation());
+                }
+            }
+        }
     }
 }
 

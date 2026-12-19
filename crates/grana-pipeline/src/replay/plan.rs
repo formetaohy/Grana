@@ -9,9 +9,9 @@ use grana_scene::{Alignment, ObjectKind, ObjectParams, ObjectSetId, Provenance, 
 
 use super::work::{
     CalibrateWork, ClustersWork, ColocFields, ColocWork, DetectJob, DetectLocalizationsWork,
-    DetectWork, DriftWork, EditTarget, EditWork, ImportInteropWork, ImportLabelsWork,
-    ImportLocalizationsWork, LocalizeWork, ObjectColocWork, RecutWork, RegisterWork, RelationSpec,
-    RelationWork, TrackWork,
+    DetectWork, DistanceProfileWork, DriftWork, EditTarget, EditWork, ImportInteropWork,
+    ImportLabelsWork, ImportLocalizationsWork, LocalizeWork, ObjectColocWork, RecutWork,
+    RegisterWork, RelationSpec, RelationWork, TrackWork,
 };
 use super::{Env, ReplayError, Work};
 use crate::run;
@@ -401,6 +401,39 @@ pub fn object_coloc(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Wo
     let source = object.source();
     let request = run::ObjectColocRequest::new(pair, region, source, drifts, env.workers);
     Ok(Work::ObjectColoc(ObjectColocWork::new(
+        set,
+        name,
+        std::sync::Arc::clone(env.channels),
+        request,
+    )))
+}
+
+pub fn distance_profile(
+    scene: &Scene,
+    env: &Env<'_>,
+    set: ObjectSetId,
+) -> Result<Work, ReplayError> {
+    let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+    let name = object.name().to_string();
+    if object.kind() == ObjectKind::Spines {
+        return Err(Fault::DistanceProfileKind { name }.into());
+    }
+    if object.detected() == 0 {
+        return Err(ReplayError::Notice(Notice::NoObjectsToProfile(name)));
+    }
+    let names = scene
+        .dataset
+        .channels()
+        .iter()
+        .map(|channel| channel.name().to_string())
+        .collect();
+    let request = crate::distance_profile::DistanceProfileRequest::new(
+        object.source(),
+        object.level(),
+        names,
+        scene.drifts().clone(),
+    );
+    Ok(Work::DistanceProfile(DistanceProfileWork::new(
         set,
         name,
         std::sync::Arc::clone(env.channels),

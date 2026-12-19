@@ -25,17 +25,20 @@ use grana_object::{
     TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
-use grana_profile::{Kymograph, Line, Profile, Sample, SampleContext};
+use grana_profile::{
+    DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceStat, Kymograph, Line, Profile,
+    Sample, SampleContext,
+};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
-    DerivedSpec, DistanceSpec, Drift, Drifts, ExternalColumn, FilterRange, ItemState, LabelExport,
-    LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState, MorphProfile,
-    ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId, ObjectSetKey,
-    Operation, Presentation, Provenance, RatioSpec, Recipe, Registration, RelationState,
-    RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState, SetOperator, SetState,
-    SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor, TrackEdit,
-    TrackStyle, Visibility,
+    DerivedSpec, DistanceProfileEntry, DistanceSpec, Drift, Drifts, ExternalColumn, FilterRange,
+    ItemState, LabelExport, LassoPath, LinearSpec, LocalizationSource, MaskFilter, MeasureState,
+    MorphProfile, ObjectAnchor, ObjectColor, ObjectFrame, ObjectKind, ObjectParams, ObjectSetId,
+    ObjectSetKey, Operation, Presentation, Provenance, RatioSpec, Recipe, Registration,
+    RelationState, RestoreSpec, SceneState, SceneStateParts, Seeds, SelectionState, SetOperator,
+    SetState, SetStateParts, SmoothSpec, SurfaceEdit, SurfaceEditKind, TrackAnchor, TrackColor,
+    TrackEdit, TrackStyle, Visibility,
 };
 use grana_volume::{
     CHANNEL_LIMIT, Calibration, CalibrationOrigin, Clip, Fingerprint, Intensity, Projection,
@@ -744,6 +747,7 @@ impl Decode for SceneState {
         let registration = Registration::decode(reader)?;
         let annotations = AnnotationState::decode(reader)?;
         let profiles = Vec::<MorphProfile>::decode(reader)?;
+        let distance_profiles = Vec::<DistanceProfileEntry>::decode(reader)?;
         let calibration = CalibrationOrigin::from_index(reader.u8()?).ok_or(FAULT_VALUE)?;
         let state = Self::new(SceneStateParts {
             channels,
@@ -760,6 +764,7 @@ impl Decode for SceneState {
             mask_radius,
             annotations,
             profiles,
+            distance_profiles,
             time,
             selections,
             sets,
@@ -769,6 +774,55 @@ impl Decode for SceneState {
         state.check().map_err(|_| FAULT_SHAPE)?;
         Ok(state)
     }
+}
+
+impl Decode for DistanceProfileEntry {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let set = ObjectSetId::from_raw(reader.u64()?).ok_or(FAULT_VALUE)?;
+        let bin_width = positive(reader.f32()?)?;
+        let name_count = reader.count(1)?;
+        if name_count == 0 {
+            return Err(FAULT_VALUE);
+        }
+        let mut names = Vec::with_capacity(reserve(name_count));
+        for _ in 0..name_count {
+            let name = reader.string()?;
+            if name.trim().is_empty() {
+                return Err(FAULT_VALUE);
+            }
+            names.push(name);
+        }
+        let inside = decode_distance_bins(reader, names.len())?;
+        let outside = decode_distance_bins(reader, names.len())?;
+        let profile =
+            DistanceProfile::try_new(bin_width, names, inside, outside).ok_or(FAULT_VALUE)?;
+        Ok(Self::new(set, profile))
+    }
+}
+
+fn decode_distance_bins(
+    reader: &mut Reader<'_>,
+    channels: usize,
+) -> Result<Vec<DistanceBin>, &'static str> {
+    let count = reader.count(1)?;
+    if count == 0 || count > DISTANCE_BIN_LIMIT {
+        return Err(FAULT_VALUE);
+    }
+    let mut bins = Vec::with_capacity(reserve(count));
+    for _ in 0..count {
+        let mut stats = Vec::with_capacity(reserve(channels));
+        for _ in 0..channels {
+            let voxels = reader.u64()?;
+            let mean = stable(reader.f64()?)?;
+            let deviation = stable(reader.f64()?)?;
+            if deviation < 0.0 || (voxels == 0 && (mean != 0.0 || deviation != 0.0)) {
+                return Err(FAULT_VALUE);
+            }
+            stats.push(DistanceStat::new(voxels, mean, deviation));
+        }
+        bins.push(DistanceBin::new(stats));
+    }
+    Ok(bins)
 }
 
 impl Decode for AnnotationState {
@@ -3773,4 +3827,37 @@ fn decode_ids(reader: &mut Reader<'_>) -> Result<ObjectIds, &'static str> {
         ids.push(decode_id(reader)?);
     }
     ObjectIds::checked(ids).ok_or(FAULT_VALUE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{Encode, Reader};
+    use grana_codec::Encoder;
+
+    #[test]
+    fn distance_profile_entry_round_trips_through_the_project_codec() {
+        let profile = grana_profile::DistanceProfile::new(
+            0.25,
+            vec!["First".to_string(), "Second".to_string()],
+            vec![grana_profile::DistanceBin::new(vec![
+                grana_profile::DistanceStat::new(3, 0.4, 0.1),
+                grana_profile::DistanceStat::new(3, 0.8, 0.2),
+            ])],
+            vec![grana_profile::DistanceBin::new(vec![
+                grana_profile::DistanceStat::new(2, 0.05, 0.01),
+                grana_profile::DistanceStat::EMPTY,
+            ])],
+        );
+        let entry = DistanceProfileEntry::new(ObjectSetId::from_raw(7).unwrap(), profile);
+        let mut bytes = Vec::new();
+        entry.encode(&mut Encoder::memory(&mut bytes));
+        let store = grana_store::SpillStore::memory();
+        let cancel = grana_sync::Cancel::new();
+        let mut source: &[u8] = &bytes;
+        let mut progress = |_| {};
+        let mut reader = Reader::new(&mut source, bytes.len(), store, &cancel, &mut progress);
+        let decoded = DistanceProfileEntry::decode(&mut reader).unwrap();
+        assert_eq!(decoded, entry);
+    }
 }

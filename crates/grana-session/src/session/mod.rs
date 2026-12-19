@@ -127,6 +127,7 @@ pub struct Effects {
     pub lineage: bool,
     pub chart: bool,
     pub comparison: bool,
+    pub distance_profile: Option<ObjectSetId>,
     pub movie: Option<bool>,
     pub sequence: bool,
     pub cancel_export: bool,

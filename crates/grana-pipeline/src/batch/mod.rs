@@ -1,6 +1,7 @@
 mod artifact;
 mod channel;
 mod discover;
+mod distance;
 mod figure;
 mod gate;
 mod html;

@@ -16,6 +16,7 @@ pub enum Stage {
     MeasuringPoints(String),
     Profiles(String),
     Sholl(String),
+    DistanceProfile(String),
     Meshes(String),
     Captures(String),
     View { name: String, dataset: String },
@@ -82,6 +83,10 @@ impl Stage {
             Self::Sholl(name) => match english {
                 true => format!("Analysing the Sholl shells of {name}"),
                 false => format!("正在分析 {name} 的 Sholl 壳层"),
+            },
+            Self::DistanceProfile(name) => match english {
+                true => format!("Profiling the intensities around {name}"),
+                false => format!("正在计算 {name} 的距离强度剖面"),
             },
             Self::Meshes(name) => match english {
                 true => format!("Exporting the meshes of {name}"),

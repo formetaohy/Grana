@@ -1160,6 +1160,17 @@ impl Session {
                     scene.clear_object_coloc(set);
                 }
             }
+            Command::ComputeDistanceProfile(set) => self.start_distance_profile(set),
+            Command::CancelDistanceProfile(set) => {
+                self.cancel(Job::DistanceProfile(set));
+            }
+            Command::ClearDistanceProfile(set) => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.clear_distance_profile(set);
+                }
+            }
+            Command::ExportDistanceProfileCsv(set) => self.export_distance_profile_csv(set),
+            Command::ExportDistanceProfileSvg(set) => effects.distance_profile = Some(set),
             Command::AnalyzeLocalizations(set) => self.start_localizations(set),
             Command::SetLocalizationSpec { set, spec } => {
                 if let Some(scene) = self.document.scene.as_mut() {
@@ -1474,6 +1485,9 @@ impl Session {
                 }
                 Action::ObjectColoc => {
                     self.cancel(Job::ObjectColoc(set));
+                }
+                Action::DistanceProfile => {
+                    self.cancel(Job::DistanceProfile(set));
                 }
                 Action::Relation => {
                     self.analysis.retain(|analysis| {

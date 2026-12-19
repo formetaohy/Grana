@@ -7,6 +7,7 @@ mod color;
 mod curation;
 mod dataset;
 mod derived;
+mod distance;
 mod drift;
 mod drifts;
 mod external;
@@ -66,6 +67,7 @@ pub use derived::{
     enhancement_halo, enhancement_limit, linear_is_identity, mask_info, mask_intensity,
     median_halo, morphology_halo, morphology_limit, pixel_classifier_info, presence_info,
 };
+pub use distance::{DistanceProfileEntry, DistanceProfiles};
 pub use drift::Drift;
 pub use drifts::Drifts;
 pub use external::ExternalColumn;
@@ -77,7 +79,7 @@ pub use grana_object::{
     FilamentEdit, FilamentEditKind, MorphAxis, MorphSample, ObjectAnchor, SpineEdit, SpineEditKind,
     SpineKind, SpotEdit, SpotEditKind, SurfaceEdit, SurfaceEditKind,
 };
-pub use grana_profile::SampleContext;
+pub use grana_profile::{DistanceBin, DistanceProfile, DistanceSide, DistanceStat, SampleContext};
 pub use job::{Job, Progress};
 pub use key::ObjectSetKey;
 pub use label_export::LabelExport;

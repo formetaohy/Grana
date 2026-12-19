@@ -348,6 +348,27 @@ impl App {
         );
     }
 
+    pub(super) fn begin_distance_profile(&mut self, set: grana_scene::ObjectSetId) {
+        let language = self.workspace.language;
+        let stem = self
+            .session
+            .scene()
+            .and_then(|scene| scene.objects.get(set))
+            .map(|object| {
+                format!(
+                    "{}-distance-profile",
+                    grana_session::slug(object.key().as_str())
+                )
+            })
+            .unwrap_or_else(|| "distance-profile".to_string());
+        self.begin_page(
+            grana_i18n::dialog::export_distance_profile_svg(language),
+            &stem,
+            grana_i18n::distance::empty(language),
+            move |view, _workspace| grana_editor::distance_profile_page(view, set, language),
+        );
+    }
+
     pub(super) fn begin_comparison(&mut self) {
         let language = self.workspace.language;
         self.begin_page(

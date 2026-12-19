@@ -34,6 +34,7 @@ pub enum Work {
     Relation(RelationWork),
     Coloc(ColocWork),
     ObjectColoc(ObjectColocWork),
+    DistanceProfile(DistanceProfileWork),
     Label(LabelWork),
     Drift(DriftWork),
     Register(RegisterWork),
@@ -60,6 +61,7 @@ impl Work {
             },
             Self::Coloc(_) => Job::Coloc,
             Self::ObjectColoc(work) => Job::ObjectColoc(work.set),
+            Self::DistanceProfile(work) => Job::DistanceProfile(work.set),
             Self::Label(work) => Job::Label(work.set),
             Self::Drift(_) => Job::Drift,
             Self::Register(_) => Job::Register,
@@ -82,6 +84,7 @@ impl Work {
             Self::Relation(work) => work.stage.clone(),
             Self::Coloc(work) => work.stage.clone(),
             Self::ObjectColoc(work) => work.stage.clone(),
+            Self::DistanceProfile(work) => work.stage.clone(),
             Self::Label(work) => work.stage.clone(),
             Self::Drift(work) => work.stage.clone(),
             Self::Register(work) => work.stage.clone(),
@@ -104,6 +107,7 @@ impl Work {
             Self::Relation(work) => Some(work.source_set),
             Self::Coloc(_) => None,
             Self::ObjectColoc(work) => Some(work.set),
+            Self::DistanceProfile(work) => Some(work.set),
             Self::Label(work) => Some(work.set),
             Self::Drift(_) | Self::Register(_) | Self::Calibrate(_) => None,
             Self::Recut(work) => Some(work.set),
@@ -124,6 +128,7 @@ impl Work {
             Self::Relation(work) => work.run(cancel, sink),
             Self::Coloc(work) => work.run(cancel, sink),
             Self::ObjectColoc(work) => work.run(cancel, sink),
+            Self::DistanceProfile(work) => work.run(cancel, sink),
             Self::Label(work) => work.run(cancel, sink),
             Self::Drift(work) => work.run(cancel, sink),
             Self::Register(work) => work.run(cancel, sink),
@@ -153,6 +158,7 @@ impl Work {
             Self::Relation(work) => work.apply(scene, event),
             Self::Coloc(work) => work.apply(scene, event),
             Self::ObjectColoc(work) => work.apply(scene, event),
+            Self::DistanceProfile(work) => work.apply(scene, event),
             Self::Label(_) => Ok(Applied::None),
             Self::Drift(work) => work.apply(scene, event),
             Self::Register(work) => work.apply(scene, event),
@@ -175,6 +181,7 @@ impl Work {
             Self::Relation(_) => Ok(Applied::None),
             Self::Coloc(work) => work.settle(scene),
             Self::ObjectColoc(work) => work.settle(scene),
+            Self::DistanceProfile(work) => work.settle(scene),
             Self::Label(work) => work.settle(scene),
             Self::Drift(_) | Self::Register(_) | Self::Calibrate(_) | Self::Recut(_) => {
                 Ok(Applied::None)
@@ -1088,6 +1095,64 @@ impl ObjectColocWork {
             return Err(Fault::ObjectColocNoResult {
                 name: self.name.clone(),
             });
+        }
+        Ok(Applied::None)
+    }
+}
+
+pub struct DistanceProfileWork {
+    set: ObjectSetId,
+    stage: Stage,
+    channels: Arc<Channels>,
+    request: Mutex<Option<crate::distance_profile::DistanceProfileRequest>>,
+}
+
+impl DistanceProfileWork {
+    pub(super) fn new(
+        set: ObjectSetId,
+        name: String,
+        channels: Arc<Channels>,
+        request: crate::distance_profile::DistanceProfileRequest,
+    ) -> Self {
+        Self {
+            set,
+            stage: Stage::DistanceProfile(name),
+            channels,
+            request: Mutex::new(Some(request)),
+        }
+    }
+
+    fn run(&self, cancel: &Cancel, sink: &mut dyn FnMut(Event)) -> Result<(), Fault> {
+        let request = self
+            .request
+            .lock_or_reset(|slot| *slot = None)
+            .take()
+            .expect("a distance profile work runs once");
+        let profile = crate::distance_profile::compute(
+            &self.channels,
+            request,
+            cancel,
+            &mut |time, done, total| {
+                sink(Event::Progress { time, done, total });
+            },
+        )?;
+        sink(Event::DistanceProfile {
+            profile: Box::new(profile),
+        });
+        sink(Event::Done);
+        Ok(())
+    }
+
+    fn apply(&self, scene: &mut Scene, event: Event) -> Result<Applied, Fault> {
+        if let Event::DistanceProfile { profile } = event {
+            scene.install_distance_profile(self.set, *profile);
+        }
+        Ok(Applied::None)
+    }
+
+    fn settle(&self, scene: &mut Scene) -> Result<Applied, Fault> {
+        if scene.distance_profile(self.set).is_none() {
+            return Err(Fault::DistanceProfileEmpty);
         }
         Ok(Applied::None)
     }

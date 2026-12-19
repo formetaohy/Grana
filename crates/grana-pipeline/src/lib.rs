@@ -1,6 +1,7 @@
 mod batch;
 pub mod capture;
 pub mod channels;
+pub mod distance_profile;
 pub mod event;
 pub mod export;
 pub mod label;

@@ -525,6 +525,21 @@ impl Protocol {
                 Ok(crate::MorphProfileSpec::of(profile, set.key().as_str()))
             })
             .collect::<Result<Vec<_>, ProtocolError>>()?;
+        let distance_profiles = scene
+            .distance_profiles
+            .iter()
+            .map(|(set, profile)| {
+                let object = scene.objects.get(set).ok_or_else(|| {
+                    ProtocolError::Invalid(
+                        "a distance profile names an object set that left the scene".to_string(),
+                    )
+                })?;
+                Ok(crate::DistanceProfileSpec::of(
+                    profile,
+                    object.key().as_str(),
+                ))
+            })
+            .collect::<Result<Vec<_>, ProtocolError>>()?;
         let label_images = scene
             .objects
             .iter()
@@ -550,6 +565,7 @@ impl Protocol {
             mask_filter,
             annotations,
             profiles,
+            distance_profiles,
             sets,
             relations,
             coloc,

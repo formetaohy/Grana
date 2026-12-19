@@ -466,6 +466,59 @@ impl Session {
         self.start_file_export(label, path, text);
     }
 
+    pub(super) fn export_distance_profile_csv(&mut self, set: ObjectSetId) {
+        if self.writing() {
+            self.notices.say(Message::error(Notice::ExportRunning));
+            return;
+        }
+        let Some(scene) = self.document.scene.as_ref() else {
+            self.notices
+                .say(Message::error(Notice::OpenDatasetAnalysing));
+            return;
+        };
+        let Some(object) = scene.objects.get(set) else {
+            return;
+        };
+        if scene.distance_profile(set).is_none() {
+            let name = object.name().to_string();
+            self.notices
+                .say(Message::error(Notice::NoDistanceProfile(name)));
+            return;
+        }
+        let file_name = format!(
+            "{}-{}-distance-profile.csv",
+            crate::slug(scene.dataset.name()),
+            crate::slug(object.key().as_str())
+        );
+        let title = grana_i18n::dialog::export_distance_profile_csv(self.language);
+        self.ask(
+            Inquiry::save(title, file_name)
+                .filter(grana_i18n::dialog::filter_csv(self.language), &["csv"]),
+            move |session, path| {
+                if let Some(path) = path {
+                    session.write_distance_profile_csv(set, path);
+                }
+            },
+        );
+    }
+
+    fn write_distance_profile_csv(&mut self, set: ObjectSetId, path: PathBuf) {
+        let Some(scene) = self.document.scene.as_ref() else {
+            return;
+        };
+        let Some(object) = scene.objects.get(set) else {
+            return;
+        };
+        let name = object.name().to_string();
+        let Some(profile) = scene.distance_profile(set) else {
+            self.notices
+                .say(Message::error(Notice::NoDistanceProfile(name)));
+            return;
+        };
+        let text = grana_pipeline::distance_profile::csv_text(profile);
+        self.start_file_export(Label::DistanceProfile(name), path, text);
+    }
+
     fn export_spatial(&mut self) {
         let Some(scene) = self.document.scene.as_ref() else {
             return;

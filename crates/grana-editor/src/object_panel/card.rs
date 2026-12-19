@@ -342,6 +342,15 @@ pub(super) fn object_menu<'a>(
             Message::Command(Command::ClearObjectColoc(id)),
         ));
     }
+    if authoring && state.scene.distance_profile(id).is_some() {
+        rows.push(action_row(
+            ctx,
+            &format!("object.{}.menu.clear.distance", id.raw()),
+            Icon::Reset,
+            grana_i18n::distance::clear(language),
+            Message::Command(Command::ClearDistanceProfile(id)),
+        ));
+    }
     if authoring && kind == ObjectKind::Filaments {
         let label = if set.detected() == 0 {
             grana_i18n::object::draw_filaments(language)

@@ -602,6 +602,7 @@ fn job_set(job: Job) -> Option<ObjectSetId> {
         | Job::Edit(set)
         | Job::Label(set)
         | Job::ObjectColoc(set)
+        | Job::DistanceProfile(set)
         | Job::Localizations(set)
         | Job::Clusters(set) => Some(set),
         Job::Relation { source, .. } => Some(source),

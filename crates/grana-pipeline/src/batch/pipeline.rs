@@ -26,6 +26,7 @@ use crate::run;
 use grana_protocol::{Protocol, SnapshotSpec, ViewSpec};
 
 use super::channel;
+use super::distance;
 use super::profile;
 use super::resume::{LabelArtifact, Record, artifact_of, build, label_of};
 use super::sholl;
@@ -365,6 +366,24 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             label: Stage::Sholl(reader.name().to_string()),
         });
         pages.extend(sholl::write(&scene, folder, language())?);
+    }
+    if scene.objects.iter().any(|set| {
+        matches!(
+            set.kind(),
+            ObjectKind::Surfaces | ObjectKind::Spots | ObjectKind::Filaments | ObjectKind::Cells
+        ) && set.detected() > 0
+    }) {
+        let _ = task.events.send(Event::Step {
+            index: task.index,
+            label: Stage::DistanceProfile(reader.name().to_string()),
+        });
+        pages.extend(distance::write(
+            &mut scene,
+            &channels,
+            folder,
+            language(),
+            task.cancel,
+        )?);
     }
     if task.protocol.coloc().is_some() {
         let channels = scene

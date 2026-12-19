@@ -48,6 +48,7 @@ impl SceneState {
         self.check_channels()?;
         self.check_annotations()?;
         self.check_profiles()?;
+        self.check_distance_profiles()?;
         self.check_sets()?;
         self.check_coloc()?;
         self.check_mask_filter()?;
@@ -299,6 +300,26 @@ impl SceneState {
             if held.index_of(profile.object()).is_none() {
                 return Err(fault(
                     "a morphology profile names an object the frame does not hold",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_distance_profiles(&self) -> Result<(), SceneFault> {
+        let mut sets = HashSet::with_capacity(self.distance_profiles().len());
+        for entry in self.distance_profiles() {
+            if !sets.insert(entry.set()) {
+                return Err(fault("a distance profile names an object set twice"));
+            }
+            if !self.sets().iter().any(|set| set.id() == entry.set().raw()) {
+                return Err(fault(
+                    "a distance profile names an object set the scene does not hold",
+                ));
+            }
+            if entry.profile().names().len() != self.channels().len() {
+                return Err(fault(
+                    "a distance profile measures another channel layout than its scene",
                 ));
             }
         }

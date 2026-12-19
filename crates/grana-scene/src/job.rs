@@ -13,6 +13,7 @@ pub enum Job {
     },
     Coloc,
     ObjectColoc(ObjectSetId),
+    DistanceProfile(ObjectSetId),
     Localizations(ObjectSetId),
     Clusters(ObjectSetId),
     Edit(ObjectSetId),
@@ -30,7 +31,8 @@ impl Job {
             | Self::Recut(id)
             | Self::Track(id)
             | Self::Edit(id)
-            | Self::ObjectColoc(id) => id == set,
+            | Self::ObjectColoc(id)
+            | Self::DistanceProfile(id) => id == set,
             Self::Relation { source, .. } => source == set,
             Self::Coloc
             | Self::Localizations(_)
@@ -52,6 +54,7 @@ impl Job {
             Self::Relation { .. }
             | Self::Coloc
             | Self::ObjectColoc(_)
+            | Self::DistanceProfile(_)
             | Self::Localizations(_)
             | Self::Clusters(_)
             | Self::Label(_)
@@ -70,6 +73,7 @@ impl Job {
             | Self::Edit(id)
             | Self::Label(id)
             | Self::ObjectColoc(id)
+            | Self::DistanceProfile(id)
             | Self::Localizations(id)
             | Self::Clusters(id) => id == set,
             Self::Relation { source, target, .. } => source == set || target == set,
@@ -86,6 +90,7 @@ impl Job {
             | Self::Edit(id)
             | Self::Label(id)
             | Self::ObjectColoc(id)
+            | Self::DistanceProfile(id)
             | Self::Localizations(id)
             | Self::Clusters(id) => exists(id),
             Self::Relation { source, target, .. } => exists(source) && exists(target),

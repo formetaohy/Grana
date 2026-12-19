@@ -32,6 +32,20 @@ impl Session {
         ))
     }
 
+    pub(super) fn distance_profile_input(&self, set: ObjectSetId) -> Option<Input> {
+        let scene = self.document.scene.as_ref()?;
+        let layout = self.channels.as_ref()?.layout();
+        let object = scene.objects.get(set)?;
+        Some(Input::distance_profile(
+            layout,
+            scene.drifts().digest(),
+            set,
+            (0..object.frame_count())
+                .map(|time| object.frame_stamp(time))
+                .collect(),
+        ))
+    }
+
     pub(super) fn detect_input(&self, set: ObjectSetId) -> Option<Input> {
         let scene = self.document.scene.as_ref()?;
         let layout = self.channels.as_ref()?.layout();
