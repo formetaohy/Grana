@@ -46,6 +46,7 @@ impl Drop for TempDir {
 
 pub(crate) struct Resolved {
     pub(crate) path: PathBuf,
+    pub(crate) remote: bool,
     _temp: Option<TempDir>,
 }
 
@@ -77,11 +78,16 @@ pub(crate) fn resolve(source: &str) -> Result<Resolved, PluginError> {
             })?;
             return Ok(Resolved {
                 path: manifest,
+                remote: false,
                 _temp: Some(temp),
             });
         }
     }
-    Ok(Resolved { path, _temp: None })
+    Ok(Resolved {
+        path,
+        remote: false,
+        _temp: None,
+    })
 }
 
 fn download(url: &str) -> Result<Vec<u8>, PluginError> {
@@ -97,6 +103,15 @@ fn download(url: &str) -> Result<Vec<u8>, PluginError> {
             detail: "was not found".to_string(),
         })?;
     Ok(fetched.bytes)
+}
+
+fn maybe_download(url: &str) -> Result<Option<Vec<u8>>, PluginError> {
+    let client = grana_net::Client::shared();
+    let fetched = client.get(url, None).map_err(|error| PluginError::Source {
+        origin: url.to_string(),
+        detail: error.to_string(),
+    })?;
+    Ok(fetched.map(|fetched| fetched.bytes))
 }
 
 fn fetch_url(url: &str) -> Result<Resolved, PluginError> {
@@ -125,8 +140,18 @@ fn fetch_url(url: &str) -> Result<Resolved, PluginError> {
             origin: url.to_string(),
             detail: error.to_string(),
         })?;
+        let signature_url = format!("{base}{}", crate::trust::SIGNATURE_FILE);
+        if let Some(signature) = maybe_download(&signature_url)? {
+            fs::write(temp.path().join(crate::trust::SIGNATURE_FILE), signature).map_err(
+                |error| PluginError::Source {
+                    origin: url.to_string(),
+                    detail: error.to_string(),
+                },
+            )?;
+        }
         return Ok(Resolved {
             path: manifest_path,
+            remote: true,
             _temp: Some(temp),
         });
     }
@@ -147,6 +172,7 @@ fn fetch_url(url: &str) -> Result<Resolved, PluginError> {
     })?;
     Ok(Resolved {
         path: manifest,
+        remote: true,
         _temp: Some(temp),
     })
 }
@@ -176,6 +202,7 @@ fn clone_git(url: &str) -> Result<Resolved, PluginError> {
     })?;
     Ok(Resolved {
         path: manifest,
+        remote: true,
         _temp: Some(temp),
     })
 }

@@ -10,6 +10,7 @@ repository.workspace = true
 clap = { workspace = true }
 glam = { workspace = true }
 grana-animation = { workspace = true }
+grana-artifact = { workspace = true }
 grana-bench = { workspace = true }
 grana-dir = { workspace = true }
 grana-display = { workspace = true }

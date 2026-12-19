@@ -7,7 +7,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     name = "grana",
     version,
     about = "Microscopy visualization and analysis for AI agents",
-    arg_required_else_help = true
+    arg_required_else_help = true,
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, progress, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -16,57 +17,115 @@ pub(crate) struct Arguments {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    #[command(about = "Inspect the metadata and channels of a dataset")]
+    #[command(
+        about = "Inspect the metadata and channels of a dataset",
+        after_help = "Examples:\n  grana inspect dataset.ome.tif\n  grana inspect results/ --tables\n  grana inspect results/ --table summary --where objects>10 --columns dataset,objects --sort objects:desc --limit 5"
+    )]
     Inspect(InspectArgs),
-    #[command(about = "Render a dataset or project to an image, figure, movie or frame sequence")]
+    #[command(
+        about = "Render a dataset or project to an image, figure, movie or frame sequence",
+        after_help = "Examples:\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana render dataset.ome.zarr movie.mp4 --width 512 --params render.toml\n  grana render project.grana frames/ --resume --events\n  grana verify out.png"
+    )]
     Render(RenderArgs),
-    #[command(about = "Run a rendering session script and write its report")]
+    #[command(
+        about = "Run a rendering session script and write its report",
+        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --events --control"
+    )]
     Session(SessionArgs),
-    #[command(about = "Build a grana project from a dataset and a recipe script")]
+    #[command(
+        about = "Build a grana project from a dataset and a recipe script",
+        after_help = "Examples:\n  grana project build dataset.ome.zarr recipe.toml project.grana\n  grana project build dataset.ome.zarr recipe.toml project.grana --events"
+    )]
     Project {
         #[command(subcommand)]
         command: ProjectCommand,
     },
-    #[command(about = "Run an analysis protocol across datasets")]
+    #[command(
+        about = "Run an analysis protocol across datasets",
+        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana verify results/"
+    )]
     Analyze(AnalyzeArgs),
-    #[command(about = "Validate a protocol file")]
+    #[command(
+        about = "Validate a protocol file",
+        after_help = "Examples:\n  grana validate protocol.toml\n  grana validate candidate.toml --base old.toml"
+    )]
     Validate(ValidateArgs),
-    #[command(about = "Create, capture, inspect and compare analysis protocols")]
+    #[command(
+        about = "Create, capture, inspect and compare analysis protocols",
+        after_help = "Examples:\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana protocol schema --type Protocol"
+    )]
     Protocol {
         #[command(subcommand)]
         command: ProtocolCommand,
     },
-    #[command(about = "Stitch tiled images into an ome-zarr dataset")]
+    #[command(
+        about = "Stitch tiled images into an ome-zarr dataset",
+        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --events --control\n  grana verify stitched.ome.zarr"
+    )]
     Stitch(StitchArgs),
-    #[command(about = "Deconvolve a multi-view bdv dataset")]
+    #[command(
+        about = "Deconvolve a multi-view bdv dataset",
+        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events"
+    )]
     Deconvolve(DeconvolveArgs),
-    #[command(about = "Write a synthetic ome-zarr dataset from a toml spec")]
+    #[command(
+        about = "Write a synthetic ome-zarr dataset from a toml spec",
+        after_help = "Examples:\n  grana synthesize spec.toml out.ome.zarr\n  grana synthesize spec.toml out.ome.zarr --events --control"
+    )]
     Synthesize(SynthesizeArgs),
-    #[command(about = "Clear derived caches")]
+    #[command(
+        about = "Verify output files against their artifact manifest",
+        after_help = "Examples:\n  grana verify out.png\n  grana verify frames/\n  grana verify results/"
+    )]
+    Verify(VerifyArgs),
+    #[command(
+        about = "Clear derived caches",
+        after_help = "Examples:\n  grana cache clear"
+    )]
     Cache {
         #[command(subcommand)]
         command: CacheCommand,
     },
-    #[command(about = "Inspect configuration and manage s3 credentials")]
+    #[command(
+        about = "Inspect configuration and manage s3 credentials",
+        after_help = "Examples:\n  grana config show\n  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY --secret-key SECRET"
+    )]
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
     },
-    #[command(about = "Install, list and remove analysis plugins")]
+    #[command(
+        about = "Install, list and manage analysis plugins",
+        after_help = "Examples:\n  grana plugin init my-plugin\n  grana plugin dev my-plugin\n  grana plugin install ./my-plugin\n  grana plugin trust list"
+    )]
     Plugin {
         #[command(subcommand)]
         command: PluginCommand,
     },
-    #[command(about = "Run reproducible benchmarks and compare reports")]
+    #[command(
+        about = "Run reproducible benchmarks and compare reports",
+        after_help = "Examples:\n  grana bench render dataset.ome.zarr --width 128 --height 128 --output render.toml\n  grana bench check render.toml --thresholds thresholds.toml\n  grana bench compare render.toml --tolerance 0.1"
+    )]
     Bench {
         #[command(subcommand)]
         command: BenchCommand,
     },
-    #[command(about = "Update grana to the latest release")]
+    #[command(
+        about = "Update grana to the latest release",
+        after_help = "Examples:\n  grana update --check\n  grana update"
+    )]
     Update {
         #[arg(long, help = "Only report whether a newer release exists")]
         check: bool,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct VerifyArgs {
+    #[arg(
+        help = "Output file or folder written by render, stitch, analyze or another grana command; reads .grana-artifact.toml in a folder or <file>.artifact.toml beside a file"
+    )]
+    pub path: String,
 }
 
 #[derive(Args)]
@@ -140,7 +199,7 @@ pub(crate) struct RenderArgs {
         help = "Save the effective view as a named view in the project input"
     )]
     pub save_view: Option<String>,
-    #[arg(long, help = "Texture budget in MiB")]
+    #[arg(long, help = "Texture budget in MiB (positive whole number)")]
     pub budget: Option<u64>,
     #[arg(long, help = "Resume a frame sequence folder from its verified frames")]
     pub resume: bool,
@@ -166,7 +225,10 @@ pub(crate) struct SessionArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum ProjectCommand {
-    #[command(about = "Open a dataset, apply a recipe script and save a grana project")]
+    #[command(
+        about = "Open a dataset, apply a recipe script and save a grana project",
+        after_help = "Examples:\n  grana project build dataset.ome.zarr recipe.toml project.grana\n  grana project build dataset.ome.zarr recipe.toml project.grana --resume --events"
+    )]
     Build(ProjectBuildArgs),
 }
 
@@ -180,6 +242,11 @@ pub(crate) struct ProjectBuildArgs {
     pub output: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(
+        long,
+        help = "Resume from the project checkpoint written after each recipe step"
+    )]
+    pub resume: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -194,7 +261,7 @@ pub(crate) struct AnalyzeArgs {
     pub datasets: PathBuf,
     #[arg(help = "Output folder")]
     pub output: PathBuf,
-    #[arg(long, help = "Number of concurrent dataset workers")]
+    #[arg(long, help = "Number of concurrent dataset workers (1 to 16)")]
     pub jobs: Option<usize>,
     #[arg(long, help = "Also write a grana project per dataset")]
     pub project: bool,
@@ -219,15 +286,30 @@ pub(crate) struct ValidateArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum ProtocolCommand {
-    #[command(about = "Write a starter protocol from a dataset and a preset")]
+    #[command(
+        about = "Write a starter protocol from a dataset and a preset",
+        after_help = "Examples:\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana protocol init dataset.ome.zarr --preset colocalization --channel 0 --secondary 1"
+    )]
     Init(ProtocolInitArgs),
-    #[command(about = "Capture a protocol from a project or open document state")]
+    #[command(
+        about = "Capture a protocol from a project or open document state",
+        after_help = "Examples:\n  grana protocol capture project.grana --output protocol.toml\n  grana protocol capture project.grana"
+    )]
     Capture(ProtocolCaptureArgs),
-    #[command(about = "Print the protocol json schema or one named definition")]
+    #[command(
+        about = "Print the protocol json schema or one named definition",
+        after_help = "Examples:\n  grana protocol schema\n  grana protocol schema --type Protocol --output protocol.schema.json"
+    )]
     Schema(ProtocolSchemaArgs),
-    #[command(about = "Preview the differences between two protocols")]
+    #[command(
+        about = "Preview the differences between two protocols",
+        after_help = "Examples:\n  grana protocol diff old.toml new.toml"
+    )]
     Diff(ProtocolDiffArgs),
-    #[command(about = "Write validated protocol variants that sweep one parameter")]
+    #[command(
+        about = "Write validated protocol variants that sweep one parameter",
+        after_help = "Examples:\n  grana protocol sweep protocol.toml --step set:spots --parameter threshold --values 0.1,0.2,0.3 --output variants/"
+    )]
     Sweep(ProtocolSweepArgs),
 }
 
@@ -309,7 +391,11 @@ pub(crate) struct ProtocolSweepArgs {
     pub step: String,
     #[arg(long, help = "Workflow parameter name")]
     pub parameter: String,
-    #[arg(long, value_delimiter = ',', help = "Comma separated values to sweep")]
+    #[arg(
+        long,
+        value_delimiter = ',',
+        help = "Comma separated finite numbers to sweep (at least one)"
+    )]
     pub values: Vec<f64>,
     #[arg(long, help = "Destination folder for variant protocols")]
     pub output: PathBuf,
@@ -321,7 +407,7 @@ pub(crate) struct StitchArgs {
     pub folder: String,
     #[arg(help = "Destination ome-zarr folder")]
     pub output: PathBuf,
-    #[arg(help = "Grid size as rowsxcols")]
+    #[arg(help = "Grid size as rowsxcols, for example 2x3")]
     pub grid: String,
     #[arg(long, default_value_t = 0, help = "Channel index to stitch")]
     pub channel: usize,
@@ -347,9 +433,17 @@ pub(crate) struct DeconvolveArgs {
     pub wavelength: Option<f32>,
     #[arg(long, default_value_t = 0, help = "Zero-based timepoint")]
     pub timepoint: usize,
-    #[arg(long, default_value_t = 10, help = "Richardson-Lucy iterations")]
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Richardson-Lucy iterations (1 to 1000)"
+    )]
     pub iterations: u32,
-    #[arg(long, default_value_t = 0.0, help = "Tikhonov damping")]
+    #[arg(
+        long,
+        default_value_t = 0.0,
+        help = "Tikhonov damping (finite, non-negative)"
+    )]
     pub tikhonov: f32,
     #[arg(long, default_value_t = 1.33, help = "Immersion refractive index")]
     pub immersion: f32,
@@ -395,15 +489,24 @@ impl ProjectionArg {
 
 #[derive(Subcommand)]
 pub(crate) enum CacheCommand {
-    #[command(about = "Delete derived pyramid and surface caches")]
+    #[command(
+        about = "Delete derived pyramid and surface caches",
+        after_help = "Examples:\n  grana cache clear"
+    )]
     Clear,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum ConfigCommand {
-    #[command(about = "Show paths and remote storage configuration with secrets hidden")]
+    #[command(
+        about = "Show paths and remote storage configuration with secrets hidden",
+        after_help = "Examples:\n  grana config show"
+    )]
     Show,
-    #[command(about = "Manage s3 credentials")]
+    #[command(
+        about = "Manage s3 credentials",
+        after_help = "Examples:\n  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY --secret-key SECRET\n  grana config s3 clear"
+    )]
     S3 {
         #[command(subcommand)]
         command: S3Command,
@@ -412,7 +515,10 @@ pub(crate) enum ConfigCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum S3Command {
-    #[command(about = "Store s3 credentials")]
+    #[command(
+        about = "Store s3 credentials",
+        after_help = "Examples:\n  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY --secret-key SECRET"
+    )]
     Set {
         #[arg(long, help = "S3 endpoint url")]
         endpoint: String,
@@ -425,23 +531,44 @@ pub(crate) enum S3Command {
         #[arg(long, help = "Optional S3 session token")]
         session_token: Option<String>,
     },
-    #[command(about = "Remove stored s3 credentials")]
+    #[command(
+        about = "Remove stored s3 credentials",
+        after_help = "Examples:\n  grana config s3 clear"
+    )]
     Clear,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum BenchCommand {
-    #[command(about = "Benchmark a headless render and report decode, GPU and cache metrics")]
+    #[command(
+        about = "Benchmark a headless render and report decode, GPU and cache metrics",
+        after_help = "Examples:\n  grana bench render dataset.ome.zarr --width 128 --height 128 --frame 0 --output render.toml\n  grana bench render dataset.ome.zarr --budget 512 --repeats 3 --output render.toml"
+    )]
     Render(BenchRenderArgs),
-    #[command(about = "Benchmark a batch analysis and report cold and resumed cache metrics")]
+    #[command(
+        about = "Benchmark a batch analysis and report cold and resumed cache metrics",
+        after_help = "Examples:\n  grana bench analyze protocol.toml dataset.ome.zarr --repeats 2 --output analyze.toml\n  grana bench analyze protocol.toml datasets/ --jobs 4 --output analyze.toml"
+    )]
     Analyze(BenchAnalyzeArgs),
-    #[command(about = "Benchmark stitching a tile folder and report decode and cache metrics")]
+    #[command(
+        about = "Benchmark stitching a tile folder and report decode and cache metrics",
+        after_help = "Examples:\n  grana bench stitch tiles/ 2x3 --output stitch.toml\n  grana bench stitch tiles/ 2x3 --channel 0 --repeats 2 --output stitch.toml"
+    )]
     Stitch(BenchStitchArgs),
-    #[command(about = "Compare a benchmark report against a baseline with a tolerance")]
+    #[command(
+        about = "Compare a benchmark report against a baseline with a tolerance",
+        after_help = "Examples:\n  grana bench compare render.toml --tolerance 0.1\n  grana bench compare baseline.toml candidate.toml --tolerance 0.1 --update"
+    )]
     Compare(BenchCompareArgs),
-    #[command(about = "Check a benchmark report against threshold bounds")]
+    #[command(
+        about = "Check a benchmark report against threshold bounds",
+        after_help = "Examples:\n  grana bench check render.toml --thresholds thresholds.toml"
+    )]
     Check(BenchCheckArgs),
-    #[command(about = "Archive and list local baselines for this machine class")]
+    #[command(
+        about = "Archive and list local baselines for this machine class",
+        after_help = "Examples:\n  grana bench baseline save render.toml\n  grana bench baseline list"
+    )]
     Baseline {
         #[command(subcommand)]
         command: BenchBaselineCommand,
@@ -450,12 +577,18 @@ pub(crate) enum BenchCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum BenchBaselineCommand {
-    #[command(about = "Archive a benchmark report as the baseline of its machine class")]
+    #[command(
+        about = "Archive a benchmark report as the baseline of its machine class",
+        after_help = "Examples:\n  grana bench baseline save render.toml"
+    )]
     Save {
         #[arg(help = "Benchmark report to archive")]
         report: PathBuf,
     },
-    #[command(about = "List the baselines stored for this machine class")]
+    #[command(
+        about = "List the baselines stored for this machine class",
+        after_help = "Examples:\n  grana bench baseline list"
+    )]
     List,
 }
 
@@ -477,9 +610,13 @@ pub(crate) struct BenchRenderArgs {
     pub projection: Option<ProjectionArg>,
     #[arg(long, help = "Toml file overriding render parameters")]
     pub params: Option<PathBuf>,
-    #[arg(long, default_value_t = 1, help = "Number of timed repetitions")]
+    #[arg(
+        long,
+        default_value_t = 1,
+        help = "Number of timed repetitions (at least 1)"
+    )]
     pub repeats: usize,
-    #[arg(long, help = "Texture budget in MiB")]
+    #[arg(long, help = "Texture budget in MiB (positive whole number)")]
     pub budget: Option<u64>,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
@@ -498,12 +635,12 @@ pub(crate) struct BenchAnalyzeArgs {
     pub protocol: PathBuf,
     #[arg(help = "Folder of datasets or a single dataset")]
     pub datasets: PathBuf,
-    #[arg(long, help = "Number of concurrent dataset workers")]
+    #[arg(long, help = "Number of concurrent dataset workers (1 to 16)")]
     pub jobs: Option<usize>,
     #[arg(
         long,
         default_value_t = 2,
-        help = "Number of timed repetitions; later ones resume"
+        help = "Number of timed repetitions; later ones resume (at least 1)"
     )]
     pub repeats: usize,
     #[arg(long, help = "Stream progress as line oriented events")]
@@ -521,13 +658,17 @@ pub(crate) struct BenchAnalyzeArgs {
 pub(crate) struct BenchStitchArgs {
     #[arg(help = "Folder or remote url holding the tile files")]
     pub folder: String,
-    #[arg(help = "Grid size as rowsxcols")]
+    #[arg(help = "Grid size as rowsxcols, for example 2x3")]
     pub grid: String,
     #[arg(long, default_value_t = 0, help = "Channel index to stitch")]
     pub channel: usize,
     #[arg(long, default_value_t = 0, help = "Series index to stitch")]
     pub series: usize,
-    #[arg(long, default_value_t = 1, help = "Number of timed repetitions")]
+    #[arg(
+        long,
+        default_value_t = 1,
+        help = "Number of timed repetitions (at least 1)"
+    )]
     pub repeats: usize,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
@@ -549,7 +690,7 @@ pub(crate) struct BenchCompareArgs {
     #[arg(
         long,
         default_value_t = 0.1,
-        help = "Allowed relative regression as a fraction such as 0.1 for 10 percent"
+        help = "Allowed relative regression as a non-negative fraction such as 0.1 for 10 percent"
     )]
     pub tolerance: f64,
     #[arg(long, help = "Update the stored baseline when the comparison passes")]
@@ -566,30 +707,53 @@ pub(crate) struct BenchCheckArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum PluginCommand {
-    #[command(about = "List installed plugins and broken plugin diagnostics")]
+    #[command(
+        about = "List installed plugins and broken plugin diagnostics",
+        after_help = "Examples:\n  grana plugin list"
+    )]
     List,
-    #[command(about = "Create a minimal plugin guest project with manifest and WIT bindings")]
+    #[command(
+        about = "Create a minimal plugin guest project with manifest and WIT bindings",
+        after_help = "Examples:\n  grana plugin init my-plugin\n  grana plugin init ./plugins/my-plugin --name my-plugin"
+    )]
     Init(PluginInitArgs),
-    #[command(about = "Print the plugin manifest json schema or one named definition")]
+    #[command(
+        about = "Print the plugin manifest json schema or one named definition",
+        after_help = "Examples:\n  grana plugin schema\n  grana plugin schema --type Manifest --output plugin.schema.json"
+    )]
     Schema(PluginSchemaArgs),
-    #[command(about = "Validate a plugin manifest and module without installing")]
+    #[command(
+        about = "Validate a plugin manifest and module without installing",
+        after_help = "Examples:\n  grana plugin validate ./my-plugin"
+    )]
     Validate {
         #[arg(help = "Plugin manifest or folder")]
         source: PathBuf,
     },
-    #[command(about = "Build a guest project, link a plugin and refresh linked plugins")]
+    #[command(
+        about = "Build a guest project, link a plugin and refresh linked plugins",
+        after_help = "Examples:\n  grana plugin dev ./my-plugin\n  grana plugin dev"
+    )]
     Dev {
         #[arg(help = "Plugin manifest, folder or guest project; omit to refresh linked plugins")]
         source: Option<PathBuf>,
     },
-    #[command(about = "Install or replace a plugin from a path, url, archive or git repository")]
+    #[command(
+        about = "Install or replace a plugin from a path, url, archive or git repository",
+        after_help = "Examples:\n  grana plugin install ./my-plugin\n  grana plugin install ./my-plugin.tar.gz --digest <sha256>\n  grana plugin install https://example.com/my-plugin.tar.gz --channel stable\nRemote sources need a signature from a trusted key; local paths may be unsigned."
+    )]
     Install {
         #[arg(help = "Plugin manifest, folder, tar.gz package, url or git+repository")]
         source: String,
         #[arg(long, help = "Expected sha256 digest of the plugin module")]
         digest: Option<String>,
+        #[arg(long, help = "Release channel required by the package signature")]
+        channel: Option<String>,
     },
-    #[command(about = "Roll back an installed plugin to an archived version")]
+    #[command(
+        about = "Roll back an installed plugin to an archived version",
+        after_help = "Examples:\n  grana plugin rollback my-plugin\n  grana plugin rollback my-plugin --version 1"
+    )]
     Rollback {
         #[arg(help = "Plugin name")]
         name: String,
@@ -599,11 +763,113 @@ pub(crate) enum PluginCommand {
         )]
         version: Option<u32>,
     },
-    #[command(about = "Remove an installed plugin")]
+    #[command(
+        about = "Remove an installed plugin",
+        after_help = "Examples:\n  grana plugin remove my-plugin"
+    )]
     Remove {
         #[arg(help = "Plugin name")]
         name: String,
     },
+    #[command(
+        about = "Manage trusted ed25519 plugin signing keys",
+        after_help = "Examples:\n  grana plugin trust add alice <public-key> --channels stable,beta\n  grana plugin trust list"
+    )]
+    Trust {
+        #[command(subcommand)]
+        command: PluginTrustCommand,
+    },
+    #[command(
+        about = "Generate an ed25519 plugin signing key pair file",
+        after_help = "Examples:\n  grana plugin keygen signing-key.toml"
+    )]
+    Keygen {
+        #[arg(help = "Destination key file; keep the private key secret")]
+        output: PathBuf,
+    },
+    #[command(
+        about = "Sign a plugin package with an ed25519 key",
+        after_help = "Examples:\n  grana plugin sign ./my-plugin --key signing-key.toml --channel stable"
+    )]
+    Sign {
+        #[arg(help = "Plugin manifest or folder")]
+        source: PathBuf,
+        #[arg(long, help = "Signing key file created by keygen")]
+        key: PathBuf,
+        #[arg(
+            long,
+            default_value = "stable",
+            help = "Release channel recorded in the signature"
+        )]
+        channel: String,
+    },
+    #[command(
+        about = "Export an installed plugin to an offline tar.gz package",
+        after_help = "Examples:\n  grana plugin export my-plugin my-plugin.tar.gz"
+    )]
+    Export {
+        #[arg(help = "Installed plugin name")]
+        name: String,
+        #[arg(help = "Destination tar.gz package")]
+        output: PathBuf,
+    },
+    #[command(
+        about = "Import an offline plugin package after trust verification",
+        after_help = "Examples:\n  grana plugin import my-plugin.tar.gz\n  grana plugin import my-plugin.tar.gz --channel stable --digest <sha256>"
+    )]
+    Import {
+        #[arg(help = "Plugin tar.gz package")]
+        archive: PathBuf,
+        #[arg(long, help = "Expected sha256 digest of the plugin module")]
+        digest: Option<String>,
+        #[arg(long, help = "Release channel required by the package signature")]
+        channel: Option<String>,
+    },
+    #[command(
+        about = "Show recent plugin install, rollback, remove, export and import records",
+        after_help = "Examples:\n  grana plugin audit\n  grana plugin audit --limit 50"
+    )]
+    Audit {
+        #[arg(
+            long,
+            default_value_t = 20,
+            help = "Number of recent records to show (positive whole number)"
+        )]
+        limit: usize,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PluginTrustCommand {
+    #[command(
+        about = "Trust an ed25519 public key and its release channels",
+        after_help = "Examples:\n  grana plugin trust add alice <public-key>\n  grana plugin trust add alice <public-key> --channels stable,beta"
+    )]
+    Add {
+        #[arg(help = "Trusted key name")]
+        name: String,
+        #[arg(help = "Ed25519 public key as 64 hexadecimal digits")]
+        public_key: String,
+        #[arg(
+            long,
+            value_delimiter = ',',
+            help = "Comma separated release channels trusted for this key"
+        )]
+        channels: Vec<String>,
+    },
+    #[command(
+        about = "Remove a trusted ed25519 public key",
+        after_help = "Examples:\n  grana plugin trust remove alice"
+    )]
+    Remove {
+        #[arg(help = "Trusted key name")]
+        name: String,
+    },
+    #[command(
+        about = "List trusted ed25519 public keys",
+        after_help = "Examples:\n  grana plugin trust list"
+    )]
+    List,
 }
 
 #[derive(Args)]

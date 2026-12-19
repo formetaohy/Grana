@@ -52,8 +52,9 @@ fn s3(command: S3Command) -> Result<String, Error> {
                 session_token: session_token.filter(|token| !token.trim().is_empty()),
             };
             if !config.ready() {
-                return Err(Error::invalid(
+                return Err(Error::invalid_hint(
                     "s3 credentials need a non-empty endpoint, region, access key and secret key",
+                    "pass non-empty --endpoint, --region, --access-key and --secret-key",
                 ));
             }
             config.save().map_err(Error::failed)?;

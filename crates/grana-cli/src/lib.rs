@@ -20,6 +20,7 @@ mod surfaces;
 mod synthesize;
 mod update;
 mod validate;
+mod verify;
 
 use clap::Parser;
 
@@ -28,9 +29,16 @@ use crate::command::{Arguments, Command};
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error("{detail}")]
-    Failed { detail: String, output: String },
+    Failed {
+        detail: String,
+        output: String,
+        hint: Option<&'static str>,
+    },
     #[error("{detail}")]
-    Invalid { detail: String },
+    Invalid {
+        detail: String,
+        hint: Option<&'static str>,
+    },
     #[error(transparent)]
     Update(#[from] grana_update::Error),
     #[error(transparent)]
@@ -42,6 +50,7 @@ impl Error {
         Self::Failed {
             detail: detail.into(),
             output: String::new(),
+            hint: None,
         }
     }
 
@@ -49,12 +58,29 @@ impl Error {
         Self::Failed {
             detail: detail.into(),
             output,
+            hint: None,
+        }
+    }
+
+    pub(crate) fn hinted(detail: impl Into<String>, hint: &'static str) -> Self {
+        Self::Failed {
+            detail: detail.into(),
+            output: String::new(),
+            hint: Some(hint),
         }
     }
 
     pub(crate) fn invalid(detail: impl Into<String>) -> Self {
         Self::Invalid {
             detail: detail.into(),
+            hint: None,
+        }
+    }
+
+    pub(crate) fn invalid_hint(detail: impl Into<String>, hint: &'static str) -> Self {
+        Self::Invalid {
+            detail: detail.into(),
+            hint: Some(hint),
         }
     }
 
@@ -62,6 +88,18 @@ impl Error {
         match self {
             Self::Failed { output, .. } => output,
             _ => "",
+        }
+    }
+
+    fn hint(&self) -> Option<&'static str> {
+        match self {
+            Self::Failed { hint, .. } | Self::Invalid { hint, .. } => *hint,
+            Self::Update(_) => Some(
+                "check network access and write permission for the executable directory, then retry `grana update`",
+            ),
+            Self::Protocol(_) => Some(
+                "pass a valid protocol toml; create one with `grana protocol init <dataset> --preset spots --output <file>` and check it with `grana validate <file>`",
+            ),
         }
     }
 }
@@ -89,6 +127,9 @@ pub fn run() -> i32 {
                 print!("{}", error.output());
             }
             eprintln!("error {error}");
+            if let Some(hint) = error.hint() {
+                eprintln!("hint {hint}");
+            }
             1
         }
     }
@@ -126,6 +167,7 @@ fn execute(command: Command) -> Result<String, Error> {
         Command::Stitch(arguments) => stitch::run(arguments),
         Command::Deconvolve(arguments) => deconvolve::run(arguments),
         Command::Synthesize(arguments) => synthesize::run(arguments),
+        Command::Verify(arguments) => verify::run(arguments),
         Command::Cache { command } => cache::run(command),
         Command::Config { command } => config::run(command),
         Command::Plugin { command } => plugin::run(command),

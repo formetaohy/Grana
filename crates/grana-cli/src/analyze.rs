@@ -10,7 +10,10 @@ use crate::command::AnalyzeArgs;
 
 pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     if arguments.jobs == Some(0) {
-        return Err(Error::invalid("--jobs must be a positive whole number"));
+        return Err(Error::invalid_hint(
+            "--jobs must be a positive whole number",
+            "omit --jobs to use the default worker count, or pass 1 to 16",
+        ));
     }
     let protocol = Protocol::read(&arguments.protocol)?;
     let datasets = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
@@ -20,10 +23,10 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         ))
     })?;
     if datasets.is_empty() {
-        return Err(Error::invalid(format!(
-            "{} holds no dataset",
-            arguments.datasets.display()
-        )));
+        return Err(Error::invalid_hint(
+            format!("{} holds no dataset", arguments.datasets.display()),
+            "point the datasets argument at a folder of datasets or a single dataset path",
+        ));
     }
     let dataset_count = datasets.len();
     let running = Batch::start(Plan {
@@ -164,13 +167,22 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             }
         }
     }
+    let recorded = if arguments.output.is_dir() {
+        grana_artifact::record_directory("analyze", &arguments.output)
+    } else {
+        Ok(std::path::PathBuf::new())
+    };
     if failures > 0 {
-        let detail = format!("{failures} batch item(s) failed");
+        let detail = match recorded {
+            Ok(_) => format!("{failures} batch item(s) failed"),
+            Err(error) => format!("{failures} batch item(s) failed and {error}"),
+        };
         return Err(match stream.streaming() {
             true => Error::failed(detail),
             false => Error::failed_with(detail, stream.finish()),
         });
     }
+    recorded.map_err(|error| Error::failed(format!("the batch finished but {error}")))?;
     Ok(stream.finish())
 }
 

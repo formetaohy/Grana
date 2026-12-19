@@ -22,6 +22,10 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
         &mut input,
     ) {
         Ok(path) => {
+            if let Some(folder) = path.parent() {
+                grana_artifact::record_path("session", folder)
+                    .map_err(|error| Error::failed(format!("the session finished but {error}")))?;
+            }
             stream.done(false);
             stream.line(format!("{}\n", path.display()));
             Ok(stream.finish())

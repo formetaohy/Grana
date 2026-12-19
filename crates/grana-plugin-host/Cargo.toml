@@ -7,20 +7,24 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ed25519-dalek = { workspace = true }
 flate2 = { workspace = true }
+getrandom = { workspace = true }
 grana-dir = { workspace = true }
+grana-file = { workspace = true }
 grana-log = { workspace = true }
 grana-net = { workspace = true }
 grana-plugin-api = { workspace = true }
 grana-sync = { workspace = true }
+serde = { workspace = true }
 tar = { workspace = true }
 thiserror = { workspace = true }
+toml = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }
 
 [dev-dependencies]
 grana-plugin-reference = { workspace = true }
-toml = { workspace = true }
 
 [lints]
 workspace = true

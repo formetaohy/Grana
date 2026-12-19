@@ -1,9 +1,12 @@
 use crate::Error;
 use crate::command::InspectArgs;
 
+const INSPECT_HINT: &str = "check the input path; inspect accepts a dataset, project, batch output, result folder or csv table";
+
 pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
     if arguments.tables {
-        let names = grana_query::tables(&arguments.input).map_err(Error::failed)?;
+        let names = grana_query::tables(&arguments.input)
+            .map_err(|detail| Error::hinted(detail, INSPECT_HINT))?;
         let mut output = String::new();
         for name in names {
             output.push_str(&format!("table {name}\n"));
@@ -35,7 +38,9 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
             limit: arguments.limit,
             output: arguments.csv,
         };
-        return grana_query::run_query(&arguments.input, &query).map_err(Error::failed);
+        return grana_query::run_query(&arguments.input, &query)
+            .map_err(|detail| Error::hinted(detail, INSPECT_HINT));
     }
-    grana_query::describe(&arguments.input, arguments.series.unwrap_or(0)).map_err(Error::failed)
+    grana_query::describe(&arguments.input, arguments.series.unwrap_or(0))
+        .map_err(|detail| Error::hinted(detail, INSPECT_HINT))
 }

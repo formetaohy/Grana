@@ -68,7 +68,10 @@ fn emit(report: &BenchReport, output: Option<PathBuf>) -> Result<String, Error> 
 
 fn positive_repeats(repeats: usize) -> Result<(), Error> {
     if repeats == 0 {
-        return Err(Error::invalid("--repeats must be a positive whole number"));
+        return Err(Error::invalid_hint(
+            "--repeats must be a positive whole number",
+            "pass at least --repeats 1",
+        ));
     }
     Ok(())
 }
@@ -113,7 +116,10 @@ pub(crate) fn run(command: BenchCommand) -> Result<String, Error> {
 fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
     positive_repeats(arguments.repeats)?;
     if arguments.width == 0 || arguments.height == 0 {
-        return Err(Error::invalid("--width and --height must be positive"));
+        return Err(Error::invalid_hint(
+            "--width and --height must be positive",
+            "pass positive output dimensions such as --width 128 --height 128",
+        ));
     }
     let budget = crate::render::budget_bytes(arguments.budget)?;
     let scratch = Scratch::new("render")?;
@@ -222,7 +228,10 @@ fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
 fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
     positive_repeats(arguments.repeats)?;
     if arguments.jobs == Some(0) {
-        return Err(Error::invalid("--jobs must be a positive whole number"));
+        return Err(Error::invalid_hint(
+            "--jobs must be a positive whole number",
+            "omit --jobs to use the default worker count, or pass 1 to 16",
+        ));
     }
     let protocol = Protocol::read(&arguments.protocol)?;
     let datasets = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
@@ -232,10 +241,10 @@ fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
         ))
     })?;
     if datasets.is_empty() {
-        return Err(Error::invalid(format!(
-            "{} holds no dataset",
-            arguments.datasets.display()
-        )));
+        return Err(Error::invalid_hint(
+            format!("{} holds no dataset", arguments.datasets.display()),
+            "point the datasets argument at a folder of datasets or a single dataset path",
+        ));
     }
     let dataset_count = datasets.len();
     let scratch = Scratch::new("analyze")?;
@@ -346,8 +355,12 @@ fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
 
 fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
     positive_repeats(arguments.repeats)?;
-    let (rows, columns) = grid_size(&arguments.grid)
-        .ok_or_else(|| Error::invalid("the grid must look like <rows>x<cols>"))?;
+    let (rows, columns) = grid_size(&arguments.grid).ok_or_else(|| {
+        Error::invalid_hint(
+            "the grid must look like <rows>x<cols>",
+            "pass the grid as rowsxcols, for example 2x3",
+        )
+    })?;
     let folder = if grana_image::is_remote(&arguments.folder) {
         grana_stitch::folder_remote(&arguments.folder)
     } else {
@@ -355,25 +368,34 @@ fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
     }
     .map_err(|detail| Error::failed(format!("failed to read the tiles: {detail}")))?;
     if rows * columns != folder.count() {
-        return Err(Error::invalid(format!(
-            "the {columns} x {rows} grid does not cover {} tiles",
-            folder.count()
-        )));
+        return Err(Error::invalid_hint(
+            format!(
+                "the {columns} x {rows} grid does not cover {} tiles",
+                folder.count()
+            ),
+            "match the grid to the number of tiles in the folder",
+        ));
     }
     if arguments.series >= folder.series() {
-        return Err(Error::invalid(format!(
-            "the tiles hold {} series and series {} was requested",
-            folder.series(),
-            arguments.series
-        )));
+        return Err(Error::invalid_hint(
+            format!(
+                "the tiles hold {} series and series {} was requested",
+                folder.series(),
+                arguments.series
+            ),
+            "run `grana inspect` on a tile to list its series and channels",
+        ));
     }
     if arguments.channel >= folder.channels(arguments.series).len() {
-        return Err(Error::invalid(format!(
-            "the tiles name {} channels in series {} and channel {} was requested",
-            folder.channels(arguments.series).len(),
-            arguments.series,
-            arguments.channel
-        )));
+        return Err(Error::invalid_hint(
+            format!(
+                "the tiles name {} channels in series {} and channel {} was requested",
+                folder.channels(arguments.series).len(),
+                arguments.series,
+                arguments.channel
+            ),
+            "run `grana inspect` on a tile to list its series and channels",
+        ));
     }
     let mut stream = Stream::new(arguments.events, arguments.control);
     let mut input = Input::new(arguments.control, Cancel::new());

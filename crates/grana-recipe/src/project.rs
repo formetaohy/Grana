@@ -427,6 +427,43 @@ impl Recipe {
         self.steps.len()
     }
 
+    pub fn step_label(&self, position: usize) -> Option<&'static str> {
+        self.steps.get(position).map(Step::label)
+    }
+
+    pub fn apply_step(
+        &self,
+        session: &mut Session,
+        position: usize,
+        cancel: &Cancel,
+    ) -> Result<(), Error> {
+        if session.scene().is_none() {
+            return Err(Error::detail(
+                "the recipe opens a dataset before it runs".to_string(),
+            ));
+        }
+        let Some(step) = self.steps.get(position) else {
+            return Err(Error::detail(format!(
+                "the recipe holds no step {}",
+                position + 1
+            )));
+        };
+        let index = position + 1;
+        if cancel.cancelled() {
+            return Err(Error::detail("cancelled"));
+        }
+        step.apply(session)
+            .and_then(|()| settle(session, cancel))
+            .map_err(|error| match error {
+                Error::Detail(detail) => Error::step(index, detail),
+                other => other,
+            })?;
+        if cancel.cancelled() {
+            return Err(Error::detail("cancelled"));
+        }
+        Ok(())
+    }
+
     pub fn run(
         &self,
         session: &mut Session,
@@ -439,21 +476,10 @@ impl Recipe {
             ));
         }
         let total = self.steps.len();
-        for (position, step) in self.steps.iter().enumerate() {
+        for position in 0..total {
             let index = position + 1;
-            if cancel.cancelled() {
-                return Err(Error::detail("cancelled"));
-            }
-            progress(index, total, step.label());
-            step.apply(session)
-                .and_then(|()| settle(session, cancel))
-                .map_err(|error| match error {
-                    Error::Detail(detail) => Error::step(index, detail),
-                    other => other,
-                })?;
-            if cancel.cancelled() {
-                return Err(Error::detail("cancelled"));
-            }
+            progress(index, total, self.steps[position].label());
+            self.apply_step(session, position, cancel)?;
         }
         Ok(())
     }

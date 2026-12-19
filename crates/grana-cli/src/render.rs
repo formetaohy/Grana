@@ -73,12 +73,14 @@ enum DestinationKind {
 pub(crate) fn budget_bytes(budget: Option<u64>) -> Result<Option<u64>, Error> {
     match budget {
         None => Ok(None),
-        Some(0) => Err(Error::invalid(
+        Some(0) => Err(Error::invalid_hint(
             "--budget must be a positive whole number of MiB",
+            "pass a positive texture budget in MiB such as --budget 512",
         )),
-        Some(mib) if mib > (u64::MAX >> 20) => {
-            Err(Error::invalid("--budget is too large to express in bytes"))
-        }
+        Some(mib) if mib > (u64::MAX >> 20) => Err(Error::invalid_hint(
+            "--budget is too large to express in bytes",
+            "pass a smaller texture budget in MiB",
+        )),
         Some(mib) => Ok(Some(mib << 20)),
     }
 }
@@ -109,6 +111,11 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     stream.start(format!("render {}", request.input));
     match run_measured_with(&request, &mut stream, &mut input) {
         Ok((path, metrics)) => {
+            if let Err(error) = grana_artifact::record_path("render", &path) {
+                let detail = format!("the render finished but {error}");
+                stream.failed(&detail);
+                return Err(Error::failed(detail));
+            }
             if metrics.resumed_frames > 0 {
                 stream.emit("resumed", metrics.resumed_frames);
             }

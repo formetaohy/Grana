@@ -97,11 +97,15 @@ fn diff(arguments: ProtocolDiffArgs) -> Result<String, Error> {
 
 fn sweep(arguments: ProtocolSweepArgs) -> Result<String, Error> {
     if arguments.values.is_empty() {
-        return Err(Error::invalid("--values lists at least one number"));
+        return Err(Error::invalid_hint(
+            "--values lists at least one number",
+            "pass comma separated numbers such as --values 0.1,0.2,0.3",
+        ));
     }
     if arguments.step.trim().is_empty() || arguments.parameter.trim().is_empty() {
-        return Err(Error::invalid(
+        return Err(Error::invalid_hint(
             "--step and --parameter name a workflow step parameter",
+            "pass a workflow step id and parameter name from the protocol toml",
         ));
     }
     let protocol = Protocol::read(&arguments.protocol)?;
@@ -116,7 +120,10 @@ fn sweep(arguments: ProtocolSweepArgs) -> Result<String, Error> {
     let mut output = String::new();
     for (index, value) in arguments.values.iter().enumerate() {
         if !value.is_finite() {
-            return Err(Error::invalid("--values holds finite numbers"));
+            return Err(Error::invalid_hint(
+                "--values holds finite numbers",
+                "remove nan and infinity from --values",
+            ));
         }
         let variant =
             protocol

@@ -41,8 +41,9 @@ fn execute(
     let psf = match arguments.psf {
         Some(path) => {
             if arguments.na.is_some() || arguments.wavelength.is_some() {
-                return Err(Error::invalid(
+                return Err(Error::invalid_hint(
                     "pass either a point spread function file or optical parameters",
+                    "pass either --psf <file> or both --na and --wavelength, not both forms",
                 ));
             }
             Psf::read_file(&path).map_err(|detail| {
@@ -53,8 +54,9 @@ fn execute(
         }
         None => {
             let (Some(na), Some(wavelength)) = (arguments.na, arguments.wavelength) else {
-                return Err(Error::invalid(
+                return Err(Error::invalid_hint(
                     "pass either --psf or both --na and --wavelength",
+                    "pass --psf <file> or both --na and --wavelength",
                 ));
             };
             let Some(params) = PsfParams::checked(
@@ -64,8 +66,9 @@ fn execute(
                 arguments.sample,
                 arguments.depth,
             ) else {
-                return Err(Error::invalid(
+                return Err(Error::invalid_hint(
                     "the optical parameters lie outside their physical ranges",
+                    "check --na, --wavelength, --immersion, --sample and --depth",
                 ));
             };
             Psf::theoretical(params)
@@ -75,14 +78,20 @@ fn execute(
         || !arguments.tikhonov.is_finite()
         || arguments.tikhonov < 0.0
     {
-        return Err(Error::invalid(
+        return Err(Error::invalid_hint(
             "the deconvolution settings lie outside their ranges (1 to 1000 iterations, finite non-negative damping)",
+            "use 1 to 1000 iterations and a finite non-negative --tikhonov",
         ));
     }
     let settings = grana_stitch::Settings::new(arguments.iterations, arguments.tikhonov);
     let cancel = input.cancel().clone();
     let dataset = grana_stitch::load_bdv(&arguments.xml, arguments.timepoint, &|_| psf.clone())
-        .map_err(|detail| Error::failed(format!("failed to read the BDV dataset: {detail}")))?;
+        .map_err(|detail| {
+            Error::hinted(
+                format!("failed to read the BDV dataset: {detail}"),
+                "check the BDV xml path, its referenced dataset files and --timepoint",
+            )
+        })?;
     let views = dataset.views().len();
     let mut current = None;
     let mut progress = |stage: grana_stitch::Stage, done: usize, total: usize| {
@@ -128,6 +137,8 @@ fn execute(
         views,
         "the deconvolved volume was written"
     );
+    grana_artifact::record_path("deconvolve", &arguments.output)
+        .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
     Ok(format!(
         "deconvolved {}x{}x{} {views} views {} levels {mebibytes:.1} MiB\n{}\n",

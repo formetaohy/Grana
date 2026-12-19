@@ -10,11 +10,14 @@ use grana_plugin_api::{
 use grana_sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use thiserror::Error;
 
+use crate::audit::{self, AuditEntry};
 use crate::compile;
 use crate::diagnostic::Diagnostic;
 use crate::history;
 use crate::host::{HostError, Plugin};
+use crate::package;
 use crate::source;
+use crate::trust::{self, TrustedKey};
 
 const DIRECTORY: &str = "plugins";
 
@@ -138,6 +141,32 @@ pub enum PluginError {
         path: String,
         detail: String,
     },
+    #[error("the plugin {name} needs a trusted ed25519 signature: {detail}")]
+    Unsigned { name: String, detail: String },
+    #[error("the plugin {name} signature is invalid: {detail}")]
+    Signature { name: String, detail: String },
+    #[error("the plugin {name} is signed by the untrusted key {public_key}")]
+    Untrusted { name: String, public_key: String },
+    #[error("the plugin {name} channel {channel} is not trusted by the key {key}")]
+    Channel {
+        name: String,
+        channel: String,
+        key: String,
+    },
+    #[error("the plugin {name} is signed for channel {actual}, not the requested {expected}")]
+    ChannelMismatch {
+        name: String,
+        expected: String,
+        actual: String,
+    },
+    #[error("the plugin key {name} is not valid: {detail}")]
+    Key { name: String, detail: String },
+    #[error("the plugin trust store at {path} is not valid: {detail}")]
+    Trust { path: String, detail: String },
+    #[error("the plugin trust store holds no key named {name}")]
+    UntrustedName { name: String },
+    #[error("the plugin audit log at {path} is not valid: {detail}")]
+    Audit { path: String, detail: String },
 }
 
 impl PluginError {
@@ -153,6 +182,97 @@ impl PluginError {
         Self::Package {
             package: source.display().to_string(),
             detail: detail.into(),
+        }
+    }
+
+    pub fn hint(&self) -> &'static str {
+        match self {
+            Self::Manifest(ManifestError::Toml { .. }) => {
+                "fix the TOML syntax in the plugin manifest"
+            }
+            Self::Manifest(ManifestError::Invalid { .. }) => {
+                "fix the manifest field named in the reason"
+            }
+            Self::Manifest(ManifestError::Read { .. }) => {
+                "check the manifest path and its permissions"
+            }
+            Self::Manifest(ManifestError::Module { .. }) => {
+                "place the module named by `wasm` beside the manifest"
+            }
+            Self::Manifest(ManifestError::Digest { .. }) => {
+                "update the manifest digest or reinstall the matching module"
+            }
+            Self::Manifest(ManifestError::Schema { .. }) => {
+                "regenerate the manifest from the plugin schema"
+            }
+            Self::Host(HostError::Load { .. }) => {
+                "rebuild the module against the plugin WIT world and align its declared capabilities"
+            }
+            Self::Host(HostError::Forbidden { .. }) => {
+                "remove unsupported imports; plugins may import only wasi:cli, wasi:io and wasi:clocks"
+            }
+            Self::Host(HostError::Digest { .. }) => {
+                "reinstall the module that matches the pinned digest"
+            }
+            Self::Host(HostError::Exhausted { .. } | HostError::Deadline { .. }) => {
+                "raise the manifest limits or simplify the plugin workload"
+            }
+            Self::Host(HostError::NotCapable { .. }) => {
+                "declare the capability in the manifest and export its interface"
+            }
+            Self::Host(HostError::Guest { .. }) => {
+                "fix the plugin behavior described in the reason"
+            }
+            Self::Host(HostError::InvalidOutput { .. }) => {
+                "return output with the same shape, finite values and valid identifiers"
+            }
+            Self::Host(HostError::InvalidParameters { .. }) => {
+                "check the plugin parameters against the manifest ranges"
+            }
+            Self::Host(HostError::Engine { .. }) => {
+                "check the plugin runtime installation and available memory"
+            }
+            Self::Host(HostError::Stopped { .. } | HostError::Missing { .. }) => {
+                "reinstall the plugin and retry the operation"
+            }
+            Self::Package { .. } | Self::Source { .. } => {
+                "provide a plugin folder, manifest, tar.gz package or reachable source"
+            }
+            Self::Build { .. } => {
+                "install the wasm32-wasip2 target and fix the reported cargo error"
+            }
+            Self::Digest { .. } => {
+                "pass the digest of the module you intend to install or update the manifest"
+            }
+            Self::Io { .. } => "check the plugin directory permissions and disk space",
+            Self::NoData => "set the grana data directory and reinstall the plugin",
+            Self::Missing { .. } | Self::Rejected { .. } => {
+                "inspect the plugin files and reinstall it"
+            }
+            Self::NoHistory { .. } | Self::NoVersion { .. } => {
+                "install another version first or list the archived snapshots"
+            }
+            Self::Unsigned { .. } => {
+                "sign the package with `grana plugin sign <source> --key <key>` and trust its key with `grana plugin trust add <name> <public-key>`; only local paths may install unsigned when the trust policy allows it"
+            }
+            Self::Signature { .. } => {
+                "re-sign the package with `grana plugin sign <source> --key <key>`; the manifest, module or channel changed after signing"
+            }
+            Self::Untrusted { .. } => {
+                "add the signing key with `grana plugin trust add <name> <public-key>`"
+            }
+            Self::Channel { .. } => {
+                "sign the package for a channel the key trusts or add the channel to the trusted key"
+            }
+            Self::ChannelMismatch { .. } => {
+                "install without --channel or sign the package for the requested channel"
+            }
+            Self::Key { .. } => {
+                "generate a fresh key with `grana plugin keygen <file>` and keep the private key secret"
+            }
+            Self::Trust { .. } => "fix or remove the plugin trust store file",
+            Self::UntrustedName { .. } => "list trusted keys with `grana plugin trust list`",
+            Self::Audit { .. } => "fix or remove the plugin audit log file",
         }
     }
 }
@@ -177,7 +297,7 @@ pub(crate) fn manifest_files(directory: &Path) -> Result<Vec<PathBuf>, PluginErr
     Ok(paths)
 }
 
-fn resolve_source(source: &Path) -> Result<PathBuf, PluginError> {
+pub(crate) fn resolve_source(source: &Path) -> Result<PathBuf, PluginError> {
     if source.is_file() {
         if is_manifest(source) {
             return Ok(source.to_path_buf());
@@ -429,8 +549,19 @@ impl Registry {
         Ok(Entry::from_manifest(&manifest, digest))
     }
 
+    fn root_dir(&self) -> Result<PathBuf, PluginError> {
+        self.read().root.clone().ok_or(PluginError::NoData)
+    }
+
     pub fn install(&self, source: &Path) -> Result<Entry, PluginError> {
-        self.install_inner(source, None, true, None)
+        self.install_prepared(
+            source,
+            None,
+            None,
+            false,
+            "install",
+            &source.display().to_string(),
+        )
     }
 
     pub fn install_source(
@@ -438,8 +569,163 @@ impl Registry {
         source: &str,
         expected: Option<Digest>,
     ) -> Result<Entry, PluginError> {
+        self.install_source_in(source, expected, None, "install")
+    }
+
+    pub fn install_source_with(
+        &self,
+        source: &str,
+        expected: Option<Digest>,
+        channel: Option<&str>,
+    ) -> Result<Entry, PluginError> {
+        self.install_source_in(source, expected, channel, "install")
+    }
+
+    fn install_source_in(
+        &self,
+        source: &str,
+        expected: Option<Digest>,
+        channel: Option<&str>,
+        action: &str,
+    ) -> Result<Entry, PluginError> {
         let resolved = source::resolve(source)?;
-        self.install_inner(&resolved.path, None, true, expected)
+        self.install_prepared(
+            &resolved.path,
+            expected,
+            channel,
+            resolved.remote,
+            action,
+            source,
+        )
+    }
+
+    pub fn import(
+        &self,
+        archive: &Path,
+        expected: Option<Digest>,
+        channel: Option<&str>,
+    ) -> Result<Entry, PluginError> {
+        let source = archive.display().to_string();
+        self.install_source_in(&source, expected, channel, "import")
+    }
+
+    fn install_prepared(
+        &self,
+        source: &Path,
+        expected: Option<Digest>,
+        channel: Option<&str>,
+        remote: bool,
+        action: &str,
+        origin: &str,
+    ) -> Result<Entry, PluginError> {
+        let path = resolve_source(source)?;
+        let manifest = Manifest::read(&path)?;
+        let bytes = manifest.load(&path)?;
+        let digest = Digest::of(&bytes);
+        if let Some(expected) = expected
+            && expected != digest
+        {
+            return Err(PluginError::Digest {
+                name: manifest.name,
+                expected,
+                actual: digest,
+            });
+        }
+        let root = self.root_dir()?;
+        let trust = trust::verify(&root, &path, &manifest, digest, channel, remote)?;
+        let signature = trust.label();
+        Plugin::new(manifest, bytes).validate()?;
+        let entry = self.install_inner(source, None, true, Some(digest))?;
+        audit::append(
+            &root,
+            action,
+            entry.name(),
+            entry.version(),
+            entry.digest(),
+            origin,
+            &signature,
+        )?;
+        Ok(entry)
+    }
+
+    fn location_signature(location: &Location) -> String {
+        match location {
+            Location::Directory(directory) => manifest_files(directory)
+                .ok()
+                .and_then(|paths| paths.into_iter().next())
+                .map(|path| trust::label_of(&path))
+                .unwrap_or_else(|| "unsigned".to_string()),
+            Location::Files { manifest, .. } => trust::label_of(manifest),
+        }
+    }
+
+    pub fn export(&self, name: &str, output: &Path) -> Result<PathBuf, PluginError> {
+        let (root, location, version, digest) = {
+            let state = self.read();
+            let root = state.root.clone().ok_or(PluginError::NoData)?;
+            let held = state
+                .plugins
+                .get(name)
+                .ok_or_else(|| PluginError::Missing {
+                    name: name.to_string(),
+                })?;
+            (
+                root,
+                held.location.clone(),
+                held.plugin.manifest().version,
+                held.plugin.digest(),
+            )
+        };
+        let (manifest_path, manifest) = match &location {
+            Location::Directory(directory) => {
+                let paths = manifest_files(directory)?;
+                let [only] = paths.as_slice() else {
+                    return Err(PluginError::package(
+                        directory,
+                        format!("holds {} plugin manifests instead of one", paths.len()),
+                    ));
+                };
+                (only.clone(), Manifest::read(only)?)
+            }
+            Location::Files { manifest, .. } => (manifest.clone(), Manifest::read(manifest)?),
+        };
+        let signature = trust::label_of(&manifest_path);
+        package::export(&manifest_path, &manifest.wasm, output)?;
+        audit::append(
+            &root,
+            "export",
+            name,
+            version,
+            digest,
+            &output.display().to_string(),
+            &signature,
+        )?;
+        Ok(output.to_path_buf())
+    }
+
+    pub fn trust_add(
+        &self,
+        name: &str,
+        public_key: &str,
+        channels: &[String],
+    ) -> Result<TrustedKey, PluginError> {
+        let root = self.root_dir()?;
+        trust::add(&root, name, public_key, channels)
+    }
+
+    pub fn trust_remove(&self, name: &str) -> Result<(), PluginError> {
+        let root = self.root_dir()?;
+        trust::remove(&root, name)
+    }
+
+    pub fn trust_list(&self) -> Result<Vec<TrustedKey>, PluginError> {
+        let root = self.root_dir()?;
+        trust::list(&root)
+    }
+
+    pub fn audit(&self, limit: usize) -> Result<Vec<AuditEntry>, PluginError> {
+        let root = self.root_dir()?;
+        audit::list(&root, limit)
     }
 
     pub fn dev(&self, source: Option<&Path>) -> Result<Vec<Entry>, PluginError> {
@@ -509,6 +795,12 @@ impl Registry {
             let module_source = manifest.module_path(&path);
             fs::copy(&module_source, &module_copy)
                 .map_err(|error| PluginError::io("copy", &module_source, error))?;
+            let signature = trust::signature_path(&path);
+            if signature.is_file() {
+                let signature_copy = stage.join(trust::SIGNATURE_FILE);
+                fs::copy(&signature, &signature_copy)
+                    .map_err(|error| PluginError::io("copy", &signature, error))?;
+            }
             if let Some(link) = link {
                 let marker = stage.join(DEV_LINK);
                 fs::write(&marker, link.display().to_string())
@@ -610,23 +902,43 @@ impl Registry {
             });
         }
         let target = history::select(&snapshots, name, active, version)?.clone();
+        let signature = manifest_files(&target.path)
+            .ok()
+            .and_then(|paths| paths.into_iter().next())
+            .map(|path| trust::label_of(&path))
+            .unwrap_or_else(|| "unsigned".to_string());
+        let origin = target.path.display().to_string();
         let entry = self.install_inner(&target.path, None, true, Some(target.digest))?;
         remove_path(&target.path)?;
+        audit::append(
+            &root,
+            "rollback",
+            entry.name(),
+            entry.version(),
+            entry.digest(),
+            &origin,
+            &signature,
+        )?;
         Ok(entry)
     }
 
     pub fn remove(&self, name: &str) -> Result<(), PluginError> {
-        let (root, location) = {
+        let (root, location, version, digest, signature) = {
             let state = self.read();
             let root = state.root.clone().ok_or(PluginError::NoData)?;
-            let location = state
+            let held = state
                 .plugins
                 .get(name)
-                .map(|held| held.location.clone())
                 .ok_or_else(|| PluginError::Missing {
                     name: name.to_string(),
                 })?;
-            (root, location)
+            (
+                root,
+                held.location.clone(),
+                held.plugin.manifest().version,
+                held.plugin.digest(),
+                Self::location_signature(&held.location),
+            )
         };
         let mut backups = Vec::new();
         detach(&root, &location, &mut backups)?;
@@ -648,6 +960,7 @@ impl Registry {
             let _ = remove_path(&backup);
         }
         history::clear(&root, name)?;
+        audit::append(&root, "remove", name, version, digest, "", &signature)?;
         Ok(())
     }
 
@@ -874,6 +1187,54 @@ mod tests {
         registry.remove("reference").unwrap();
         assert!(registry.entries().is_empty());
         assert!(registry.channel(&pinned, &[1.0], &[]).is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn signed_plugin_trust_export_and_import() {
+        use crate::trust::{generate_key, sign_package};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "grana-plugin-signed-{}-{nanos}",
+            std::process::id()
+        ));
+        let root = base.join("plugins");
+        let registry = Registry::load_dir(&root).unwrap();
+        let manifest = grana_plugin_reference::reference_manifest();
+        let source = package(&base, &manifest, grana_plugin_reference::reference_wasm());
+        let key = base.join("key.toml");
+        let public = generate_key(&key).unwrap();
+        let signature = sign_package(&source, &key, "stable").unwrap();
+        assert!(signature.is_file());
+        assert!(matches!(
+            registry.install(&source),
+            Err(PluginError::Untrusted { .. })
+        ));
+        registry
+            .trust_add("alice", &public, &["stable".to_string()])
+            .unwrap();
+        assert!(matches!(
+            registry.install_source_with(&source.display().to_string(), None, Some("beta")),
+            Err(PluginError::ChannelMismatch { .. })
+        ));
+        let entry = registry
+            .install_source_with(&source.display().to_string(), None, Some("stable"))
+            .unwrap();
+        let archive = base.join("reference.tar.gz");
+        registry.export("reference", &archive).unwrap();
+        registry.remove("reference").unwrap();
+        let imported = registry.import(&archive, None, Some("stable")).unwrap();
+        assert_eq!(imported.digest(), entry.digest());
+        let audit = registry.audit(10).unwrap();
+        assert!(audit.iter().any(|held| {
+            held.action() == "install" && held.signature() == "verified:alice:stable"
+        }));
+        assert!(audit.iter().any(|held| held.action() == "export"));
+        assert!(audit.iter().any(|held| held.action() == "remove"));
+        assert!(audit.iter().any(|held| held.action() == "import"));
         fs::remove_dir_all(&base).unwrap();
     }
 }

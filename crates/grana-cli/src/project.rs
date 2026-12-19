@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use grana_display::{Camera, OutputSize};
 use grana_event::{Control as Input, Stage, Stream};
 use grana_project::ViewState;
@@ -39,15 +41,110 @@ fn build(arguments: ProjectBuildArgs) -> Result<String, Error> {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+fn key(text: &str) -> String {
+    let digest = grana_file::sha256_bytes(text.as_bytes());
+    hex(&digest[..4])
+}
+
+fn checkpoint_prefix(output: &Path) -> String {
+    let stem = output
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("project");
+    format!(".{stem}.checkpoint-")
+}
+
+fn checkpoint_path(output: &Path, input_key: &str, recipe_key: &str, steps: usize) -> PathBuf {
+    output.with_file_name(format!(
+        "{}{input_key}-{recipe_key}-{steps:04}.grana",
+        checkpoint_prefix(output)
+    ))
+}
+
+fn find_checkpoint(
+    output: &Path,
+    input_key: &str,
+    recipe_key: &str,
+    limit: usize,
+) -> Result<Option<(usize, PathBuf)>, Error> {
+    let folder = output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let prefix = format!("{}{input_key}-{recipe_key}-", checkpoint_prefix(output));
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(Error::failed(format!(
+                "failed to read the checkpoint folder {}: {error}",
+                folder.display()
+            )));
+        }
+    };
+    let mut best: Option<(usize, PathBuf)> = None;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            Error::failed(format!(
+                "failed to read the checkpoint folder {}: {error}",
+                folder.display()
+            ))
+        })?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(steps) = rest.strip_suffix(".grana") else {
+            continue;
+        };
+        let Ok(steps) = steps.parse::<usize>() else {
+            continue;
+        };
+        if steps <= limit && best.as_ref().is_none_or(|(held, _)| steps > *held) {
+            best = Some((steps, entry.path()));
+        }
+    }
+    Ok(best)
+}
+
+fn clear_checkpoints(output: &Path) {
+    let folder = output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let prefix = checkpoint_prefix(output);
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) && name.ends_with(".grana") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn execute(
     arguments: ProjectBuildArgs,
     stream: &mut Stream,
     input: &mut Input,
-) -> Result<std::path::PathBuf, Error> {
+) -> Result<PathBuf, Error> {
     stream.start(format!("project build {}", arguments.input));
     let output = arguments.output;
     if !grana_project::is_project(&output) {
-        return Err(Error::invalid("the project output ends in .grana"));
+        return Err(Error::invalid_hint(
+            "the project output ends in .grana",
+            "choose an output path such as project.grana",
+        ));
     }
     if let Some(parent) = output.parent()
         && !parent.as_os_str().is_empty()
@@ -56,32 +153,89 @@ fn execute(
             Error::failed(format!("failed to create {}: {error}", parent.display()))
         })?;
     }
-    let recipe = grana_recipe::Recipe::read(&arguments.script)
+    let text = std::fs::read_to_string(&arguments.script).map_err(|error| {
+        Error::hinted(
+            format!(
+                "failed to read the recipe {}: {error}",
+                arguments.script.display()
+            ),
+            "pass an existing recipe toml file",
+        )
+    })?;
+    let recipe_key = key(&text);
+    let recipe = grana_recipe::Recipe::parse(&text, &arguments.script.display().to_string())
         .map_err(|error| Error::failed(error.to_string()))?;
     let cancel = input.cancel().clone();
-    stream.stage(Stage::Open);
     let series = arguments.series.unwrap_or(0);
-    let mut session = crate::open::session_cancelled(&arguments.input, series, &cancel)
+    let input_key = key(&format!("{}|{series}", arguments.input));
+    let total = recipe.step_count();
+    let mut previous: Option<PathBuf> = None;
+    let mut start = 0usize;
+    let mut session = if arguments.resume {
+        let Some((steps, path)) = find_checkpoint(&output, &input_key, &recipe_key, total)? else {
+            return Err(Error::hinted(
+                format!(
+                    "no checkpoint for {} matches this input and recipe",
+                    output.display()
+                ),
+                "run `grana project build` without --resume to start from the first step",
+            ));
+        };
+        stream.emit("resumed", steps);
+        stream.stage(Stage::Open);
+        let loaded = crate::open::session_cancelled(&path.to_string_lossy(), 0, &cancel)
+            .map_err(|fault| Error::failed(fault.to_string()))?;
+        input.poll_cancel(stream);
+        if cancel.cancelled() {
+            return Err(Error::failed("cancelled"));
+        }
+        previous = Some(path);
+        start = steps;
+        loaded
+    } else {
+        clear_checkpoints(&output);
+        stream.stage(Stage::Open);
+        let loaded = crate::open::session_cancelled(&arguments.input, series, &cancel)
+            .map_err(|fault| Error::failed(fault.to_string()))?;
+        input.poll_cancel(stream);
+        if cancel.cancelled() {
+            return Err(Error::failed("cancelled"));
+        }
+        loaded
+    };
+    crate::open::await_identity_cancelled(&mut session, &arguments.input, &cancel)
         .map_err(|fault| Error::failed(fault.to_string()))?;
-    input.poll_cancel(stream);
-    if cancel.cancelled() {
-        return Err(Error::failed("cancelled"));
+    for position in start..total {
+        let index = position + 1;
+        let label = recipe.step_label(position).expect("a recipe step exists");
+        input.poll_cancel(stream);
+        if cancel.cancelled() {
+            return Err(Error::failed("cancelled"));
+        }
+        stream.stage_detail(Stage::Recipe, format!("{index} {label}"));
+        stream.progress("recipe", position, total);
+        recipe
+            .apply_step(&mut session, position, &cancel)
+            .map_err(|error| {
+                if cancel.cancelled() {
+                    Error::failed("cancelled")
+                } else {
+                    Error::failed(error.to_string())
+                }
+            })?;
+        input.poll_cancel(stream);
+        if cancel.cancelled() {
+            return Err(Error::failed("cancelled"));
+        }
+        let checkpoint = checkpoint_path(&output, &input_key, &recipe_key, index);
+        let view = default_view(&session);
+        crate::open::save_project_cancelled(&mut session, &checkpoint, view, &cancel)
+            .map_err(|fault| Error::failed(fault.to_string()))?;
+        if let Some(old) = previous.replace(checkpoint) {
+            let _ = std::fs::remove_file(old);
+        }
     }
-    stream.stage(Stage::Recipe);
-    recipe
-        .run(&mut session, &cancel, &mut |index, total, label| {
-            input.poll_cancel(stream);
-            stream.stage_detail(Stage::Recipe, format!("{index} {label}"));
-            stream.progress("recipe", index.saturating_sub(1), total);
-        })
-        .map_err(|error| {
-            if cancel.cancelled() {
-                Error::failed("cancelled")
-            } else {
-                Error::failed(error.to_string())
-            }
-        })?;
-    stream.progress("recipe", recipe.step_count(), recipe.step_count());
+    stream.progress("recipe", total, total);
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
@@ -99,6 +253,12 @@ fn execute(
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
     }
+    if let Some(previous) = previous {
+        let _ = std::fs::remove_file(previous);
+    }
+    clear_checkpoints(&output);
+    grana_artifact::record_path("project", &output)
+        .map_err(|error| Error::failed(format!("the project was saved but {error}")))?;
     Ok(output)
 }
 

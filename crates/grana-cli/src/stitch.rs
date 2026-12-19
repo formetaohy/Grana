@@ -35,8 +35,12 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
 fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Result<String, Error> {
     stream.start(format!("stitch {} {}", arguments.folder, arguments.grid));
     let cancel = input.cancel().clone();
-    let grid = grid_size(&arguments.grid)
-        .ok_or_else(|| Error::invalid("the grid must look like <rows>x<cols>"))?;
+    let grid = grid_size(&arguments.grid).ok_or_else(|| {
+        Error::invalid_hint(
+            "the grid must look like <rows>x<cols>",
+            "pass the grid as rowsxcols, for example 2x3",
+        )
+    })?;
     let (rows, columns) = grid;
     let folder = if grana_image::is_remote(&arguments.folder) {
         grana_stitch::folder_remote(&arguments.folder)
@@ -45,25 +49,34 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
     }
     .map_err(|detail| Error::failed(format!("failed to read the tiles: {detail}")))?;
     if rows * columns != folder.count() {
-        return Err(Error::invalid(format!(
-            "the {columns} x {rows} grid does not cover {} tiles",
-            folder.count()
-        )));
+        return Err(Error::invalid_hint(
+            format!(
+                "the {columns} x {rows} grid does not cover {} tiles",
+                folder.count()
+            ),
+            "match the grid to the number of tiles in the folder",
+        ));
     }
     if arguments.series >= folder.series() {
-        return Err(Error::invalid(format!(
-            "the tiles hold {} series and series {} was requested",
-            folder.series(),
-            arguments.series
-        )));
+        return Err(Error::invalid_hint(
+            format!(
+                "the tiles hold {} series and series {} was requested",
+                folder.series(),
+                arguments.series
+            ),
+            "run `grana inspect` on a tile to list its series and channels",
+        ));
     }
     if arguments.channel >= folder.channels(arguments.series).len() {
-        return Err(Error::invalid(format!(
-            "the tiles name {} channels in series {} and channel {} was requested",
-            folder.channels(arguments.series).len(),
-            arguments.series,
-            arguments.channel
-        )));
+        return Err(Error::invalid_hint(
+            format!(
+                "the tiles name {} channels in series {} and channel {} was requested",
+                folder.channels(arguments.series).len(),
+                arguments.series,
+                arguments.channel
+            ),
+            "run `grana inspect` on a tile to list its series and channels",
+        ));
     }
     let request = grana_stitch::Request {
         tiles: folder.tiles().to_vec(),
@@ -107,6 +120,8 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         tiles = summary.offsets().len(),
         "the stitched volume was written"
     );
+    grana_artifact::record_path("stitch", &arguments.output)
+        .map_err(|error| Error::failed(format!("the stitch finished but {error}")))?;
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
     Ok(format!(
         "stitched {}x{}x{} {} channels {} frames {} levels {mebibytes:.1} MiB\n{}\n",

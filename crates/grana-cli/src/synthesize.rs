@@ -65,6 +65,8 @@ fn execute(
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
     }
+    grana_artifact::record_path("synthesize", &arguments.output)
+        .map_err(|error| Error::failed(format!("the synthetic volume was written but {error}")))?;
     grana_log::info!(target: "grana::synth", output = %arguments.output.display(), "a synthetic volume was written");
     Ok(format!("{}\n", arguments.output.display()))
 }
