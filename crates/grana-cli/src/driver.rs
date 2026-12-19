@@ -370,7 +370,7 @@ fn apply(
     size: [u32; 2],
 ) -> Result<(), String> {
     if let Some(projection) = step.projection.as_deref() {
-        let projection = crate::parse_projection(projection).ok_or_else(|| {
+        let projection = parse_projection(projection).ok_or_else(|| {
             format!("`{projection}` names no projection; use maximum, blend or shading")
         })?;
         set_projection(session, projection);
@@ -506,6 +506,15 @@ fn apply(
         });
     }
     Ok(())
+}
+
+fn parse_projection(value: &str) -> Option<Projection> {
+    match value {
+        "maximum" | "mip" => Some(Projection::Maximum),
+        "blend" => Some(Projection::Blend),
+        "shading" => Some(Projection::Shading),
+        _ => None,
+    }
 }
 
 fn set_projection(session: &mut Session, projection: Projection) {

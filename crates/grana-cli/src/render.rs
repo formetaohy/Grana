@@ -10,8 +10,12 @@ use grana_project::ViewState;
 use grana_scene::Scene;
 use grana_session::{Command, Kind as MessageKind, Session, Transfer};
 use grana_volume::Projection;
+use serde::Serialize;
 
+use crate::Error;
 use crate::bricks::ImageBricks;
+use crate::command::RenderArgs;
+use crate::output::Reply;
 use grana_i18n::Fault;
 
 const OPEN_LIMIT: Duration = Duration::from_secs(600);
@@ -22,7 +26,7 @@ pub(crate) struct Request {
     pub output: PathBuf,
     pub width: Option<u32>,
     pub height: Option<u32>,
-    pub time: Option<u32>,
+    pub frame: Option<u32>,
     pub view: Option<String>,
     pub lineage: Option<String>,
     pub transparent: bool,
@@ -38,9 +42,70 @@ enum DestinationKind {
     Sequence,
 }
 
-pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
+impl DestinationKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Figure => "figure",
+            Self::Lineage => "lineage",
+            Self::Movie => "movie",
+            Self::Sequence => "sequence",
+        }
+    }
+}
+
+pub(crate) struct Rendered {
+    pub path: PathBuf,
+    pub kind: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Serialize)]
+struct RenderResult {
+    output: String,
+    kind: &'static str,
+    width: u32,
+    height: u32,
+}
+
+pub(crate) fn command(arguments: RenderArgs) -> Result<Reply, Error> {
+    let request = Request {
+        input: arguments.input,
+        output: arguments.output,
+        width: arguments.width,
+        height: arguments.height,
+        frame: arguments.frame,
+        view: arguments.view,
+        lineage: arguments.lineage,
+        transparent: arguments.transparent,
+        projection: arguments.projection.map(|value| value.projection()),
+    };
+    match run(&request) {
+        Ok(rendered) => {
+            grana_log::info!(target: "grana::render", output = %rendered.path.display(), "the render finished");
+            let output = rendered.path.display().to_string();
+            let text = format!("{output}\n");
+            Reply::new(
+                text,
+                RenderResult {
+                    output,
+                    kind: rendered.kind,
+                    width: rendered.width,
+                    height: rendered.height,
+                },
+            )
+        }
+        Err(fault) => {
+            grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
+            Err(Error::failed(fault.to_string()))
+        }
+    }
+}
+
+pub(crate) fn run(request: &Request) -> Result<Rendered, Fault> {
     let kind = classify(&request.output, request.lineage.is_some())?;
-    if request.time.is_some()
+    if request.frame.is_some()
         && !matches!(
             kind,
             DestinationKind::Image | DestinationKind::Figure | DestinationKind::Lineage
@@ -77,7 +142,7 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
     let view = named(&mut session, request.view.as_deref(), &request.input)?;
     let scene = session.scene().expect("the opened session holds a scene");
     let image = session.image().expect("the opened session holds an image");
-    let plan = if let Some(name) = &request.lineage {
+    let (plan, size) = if let Some(name) = &request.lineage {
         let set = scene
             .objects
             .iter()
@@ -95,14 +160,15 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
         let width = request
             .width
             .unwrap_or(grana_figure::lineage::DEFAULT_WIDTH);
-        let size = grana_figure::lineage::page_size(tracks.set().len(), width)?;
-        if grana_display::OutputSize::try_of(size[0], size[1]).is_none() {
+        let page = grana_figure::lineage::page_size(tracks.set().len(), width)?;
+        if grana_display::OutputSize::try_of(page[0], page[1]).is_none() {
             return Err(Fault::OutputSize {
-                width: size[0],
-                height: size[1],
+                width: page[0],
+                height: page[1],
             });
         }
-        let time = request.time.unwrap_or_else(|| scene.time());
+        let size = OutputSize::of(page[0], page[1]);
+        let time = request.frame.unwrap_or_else(|| scene.time());
         if time >= scene.frame_count() {
             return Err(Fault::FrameOutside {
                 frames: scene.frame_count(),
@@ -110,16 +176,19 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
             });
         }
         let camera = Camera::new(35.0);
-        Plan::lineage(
-            request.output.clone(),
-            set,
-            OutputSize::of(size[0], size[1]),
-            Pose {
-                time,
-                camera: camera.state(),
-                look: None,
-            },
-            scene.region,
+        (
+            Plan::lineage(
+                request.output.clone(),
+                set,
+                size,
+                Pose {
+                    time,
+                    camera: camera.state(),
+                    look: None,
+                },
+                scene.region,
+            ),
+            size,
         )
     } else {
         let mut camera = Camera::new(35.0);
@@ -151,7 +220,7 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
         if view.is_none() {
             camera.fit(scene.dataset.world_size(), aspect(size.to_array()));
         }
-        Job {
+        let plan = Job {
             kind,
             output: &request.output,
             camera: &camera,
@@ -160,7 +229,8 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
             request,
             size,
         }
-        .plan()?
+        .plan()?;
+        (plan, size)
     };
     let surfaces = match session.surface_cache() {
         Some(cache) => {
@@ -232,7 +302,12 @@ pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
         );
     }
     match outcome {
-        Outcome::Complete { path } => Ok(path),
+        Outcome::Complete { path } => Ok(Rendered {
+            path,
+            kind: kind.name(),
+            width: size.width(),
+            height: size.height(),
+        }),
         Outcome::Picture { .. } => Err(Fault::InternalFault {
             subject: "the offline render".to_string(),
             detail: "a render task returned a bare picture".to_string(),
@@ -259,7 +334,7 @@ impl Job<'_> {
         match self.kind {
             DestinationKind::Image => {
                 let frames = self.scene.frame_count();
-                let time = self.request.time.unwrap_or(self.scene.time());
+                let time = self.request.frame.unwrap_or(self.scene.time());
                 if time >= frames {
                     return Err(Fault::FrameOutside {
                         frames,
@@ -280,7 +355,7 @@ impl Job<'_> {
             }
             DestinationKind::Figure => {
                 let frames = self.scene.frame_count();
-                let time = self.request.time.unwrap_or(self.scene.time());
+                let time = self.request.frame.unwrap_or(self.scene.time());
                 if time >= frames {
                     return Err(Fault::FrameOutside {
                         frames,

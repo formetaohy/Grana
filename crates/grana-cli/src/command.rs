@@ -10,49 +10,40 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     arg_required_else_help = true
 )]
 pub(crate) struct Arguments {
+    #[arg(
+        long,
+        global = true,
+        help = "Emit one machine readable json document on stdout"
+    )]
+    pub json: bool,
     #[command(subcommand)]
     pub command: Command,
 }
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    #[command(about = "Report the metadata and channels of a dataset")]
-    Info {
-        #[arg(help = "Dataset path or remote url")]
-        input: String,
-        #[arg(long, help = "Zero-based series index")]
-        series: Option<usize>,
-        #[arg(long, help = "Emit machine readable json")]
-        json: bool,
-    },
+    #[command(about = "Inspect the metadata and channels of a dataset")]
+    Inspect(InspectArgs),
     #[command(about = "Render a dataset or project to an image, figure, movie or frame sequence")]
     Render(RenderArgs),
     #[command(about = "Run a rendering session script and write its report")]
-    Session {
-        #[arg(help = "Dataset or project to render")]
-        input: PathBuf,
-        #[arg(help = "Session script in toml")]
-        script: PathBuf,
-    },
-    #[command(about = "Run a batch analysis protocol across datasets")]
-    Batch(BatchArgs),
+    Session(SessionArgs),
+    #[command(about = "Run an analysis protocol across datasets")]
+    Analyze(AnalyzeArgs),
+    #[command(about = "Validate a protocol file")]
+    Validate(ValidateArgs),
     #[command(about = "Stitch tiled images into an ome-zarr dataset")]
     Stitch(StitchArgs),
     #[command(about = "Deconvolve a multi-view bdv dataset")]
     Deconvolve(DeconvolveArgs),
     #[command(about = "Write a synthetic ome-zarr dataset from a toml spec")]
-    Synthesize {
-        #[arg(help = "Synthesis spec in toml")]
-        spec: PathBuf,
-        #[arg(help = "Destination ome-zarr folder")]
-        output: PathBuf,
-    },
-    #[command(about = "Inspect or clear derived caches")]
+    Synthesize(SynthesizeArgs),
+    #[command(about = "Clear derived caches")]
     Cache {
         #[command(subcommand)]
         command: CacheCommand,
     },
-    #[command(about = "Inspect paths and configure remote storage")]
+    #[command(about = "Inspect configuration and manage s3 credentials")]
     Config {
         #[command(subcommand)]
         command: ConfigCommand,
@@ -62,16 +53,24 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PluginCommand,
     },
-    #[command(about = "Validate a batch analysis protocol")]
-    Protocol {
-        #[command(subcommand)]
-        command: ProtocolCommand,
-    },
     #[command(about = "Update grana to the latest release")]
     Update {
         #[arg(long, help = "Only report whether a newer release exists")]
         check: bool,
     },
+    #[command(about = "Print the machine readable command schema")]
+    Schema {
+        #[arg(help = "Command to describe; omit for every command")]
+        command: Option<String>,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct InspectArgs {
+    #[arg(help = "Dataset path or remote url")]
+    pub input: String,
+    #[arg(long, help = "Zero-based series index")]
+    pub series: Option<usize>,
 }
 
 #[derive(Args)]
@@ -85,7 +84,7 @@ pub(crate) struct RenderArgs {
     #[arg(long, help = "Output height in pixels")]
     pub height: Option<u32>,
     #[arg(long, help = "Zero-based frame to render")]
-    pub time: Option<u32>,
+    pub frame: Option<u32>,
     #[arg(long, help = "Named view saved in the project")]
     pub view: Option<String>,
     #[arg(long, help = "Render the lineage page of this object set")]
@@ -97,7 +96,15 @@ pub(crate) struct RenderArgs {
 }
 
 #[derive(Args)]
-pub(crate) struct BatchArgs {
+pub(crate) struct SessionArgs {
+    #[arg(help = "Dataset or project to render")]
+    pub input: PathBuf,
+    #[arg(help = "Session script in toml")]
+    pub script: PathBuf,
+}
+
+#[derive(Args)]
+pub(crate) struct AnalyzeArgs {
     #[arg(help = "Protocol file in toml")]
     pub protocol: PathBuf,
     #[arg(help = "Folder of datasets or a single dataset")]
@@ -106,10 +113,16 @@ pub(crate) struct BatchArgs {
     pub output: PathBuf,
     #[arg(long, help = "Number of concurrent dataset workers")]
     pub jobs: Option<usize>,
-    #[arg(long, help = "Also write a Grana project per dataset")]
+    #[arg(long, help = "Also write a grana project per dataset")]
     pub project: bool,
     #[arg(long, help = "Also export derived channels")]
     pub channels: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct ValidateArgs {
+    #[arg(help = "Protocol file in toml")]
+    pub protocol: PathBuf,
 }
 
 #[derive(Args)]
@@ -152,11 +165,30 @@ pub(crate) struct DeconvolveArgs {
     pub depth: f32,
 }
 
+#[derive(Args)]
+pub(crate) struct SynthesizeArgs {
+    #[arg(help = "Synthesis spec in toml")]
+    pub spec: PathBuf,
+    #[arg(help = "Destination ome-zarr folder")]
+    pub output: PathBuf,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum ProjectionArg {
+    #[value(alias = "mip")]
     Maximum,
     Blend,
     Shading,
+}
+
+impl ProjectionArg {
+    pub(crate) fn projection(self) -> grana_volume::Projection {
+        match self {
+            Self::Maximum => grana_volume::Projection::Maximum,
+            Self::Blend => grana_volume::Projection::Blend,
+            Self::Shading => grana_volume::Projection::Shading,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -167,13 +199,8 @@ pub(crate) enum CacheCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum ConfigCommand {
-    #[command(about = "Print the data and cache directories")]
-    Path,
-    #[command(about = "Show configuration with secrets hidden")]
-    Show {
-        #[arg(long, help = "Emit machine readable json")]
-        json: bool,
-    },
+    #[command(about = "Show paths and remote storage configuration with secrets hidden")]
+    Show,
     #[command(about = "Manage s3 credentials")]
     S3 {
         #[command(subcommand)]
@@ -203,10 +230,7 @@ pub(crate) enum S3Command {
 #[derive(Subcommand)]
 pub(crate) enum PluginCommand {
     #[command(about = "List installed plugins")]
-    List {
-        #[arg(long, help = "Emit machine readable json")]
-        json: bool,
-    },
+    List,
     #[command(about = "Install or replace a plugin package")]
     Install {
         #[arg(help = "Plugin manifest, folder or package")]
@@ -216,14 +240,5 @@ pub(crate) enum PluginCommand {
     Remove {
         #[arg(help = "Plugin name")]
         name: String,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ProtocolCommand {
-    #[command(about = "Parse and validate a protocol file")]
-    Check {
-        #[arg(help = "Protocol file in toml")]
-        protocol: PathBuf,
     },
 }
