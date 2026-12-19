@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use glam::Vec2;
 use grana_animation::Timeline;
 use grana_display::Camera;
-use grana_measure::{MeasureView, Measurement};
+use grana_measure::MeasureView;
 use grana_object::{ObjectAnchor, ObjectId};
 use grana_scene::{AnnotationId, Measure, ObjectSet, ObjectSetId, Progress, Scene};
 use grana_session::{BatchView, Export, HistoryView, IoView, PlateView, SeriesView};
@@ -782,7 +782,7 @@ pub struct Workspace {
     pub psf_separation: f32,
     pub plugin_params: HashMap<(String, grana_plugin_api::Capability), Vec<f32>>,
     pub boolean: HashMap<ObjectSetId, ObjectSetId>,
-    pub classifier: HashMap<ObjectSetId, Vec<Measurement>>,
+    pub classifier: HashMap<ObjectSetId, Vec<String>>,
     pub label_name: HashMap<ObjectSetId, String>,
     pub pixel_class_name: HashMap<usize, String>,
     pub relation: Option<(ObjectSetId, ObjectSetId, i32)>,
@@ -998,11 +998,22 @@ impl Workspace {
         self.flight = None;
     }
 
-    pub(crate) fn classifier_features(&self, set: &ObjectSet) -> Vec<Measurement> {
-        self.classifier
-            .get(&set.id())
-            .cloned()
-            .unwrap_or_else(|| set.colorable_measurements())
+    pub(crate) fn classifier_features(&self, scene: &Scene, set: &ObjectSet) -> Vec<String> {
+        if let Some(features) = self.classifier.get(&set.id()) {
+            return features.clone();
+        }
+        if let Some(classifier) = set.classifier() {
+            return classifier.features().to_vec();
+        }
+        let channels = scene.dataset.channels()[..set.measured_channels()]
+            .iter()
+            .map(|channel| channel.name().to_string())
+            .collect::<Vec<_>>();
+        let keys = grana_measure::channel_keys(&channels);
+        set.colorable_measurements()
+            .into_iter()
+            .map(|measurement| measurement.key(&keys))
+            .collect()
     }
 }
 

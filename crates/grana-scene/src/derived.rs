@@ -558,6 +558,8 @@ pub struct RestoreSpec {
 }
 
 impl RestoreSpec {
+    pub const DEFAULT_ITERATIONS: u32 = 10;
+
     pub fn new(psf: Psf, iterations: u32) -> Self {
         assert!(
             (1..=1000).contains(&iterations),

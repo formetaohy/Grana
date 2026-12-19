@@ -17,6 +17,33 @@ pub struct GroupStat {
 }
 
 impl GroupStat {
+    pub fn checked(
+        group: Option<u32>,
+        localizations: u64,
+        precision: f32,
+        photons: f32,
+        tint: [f32; 3],
+    ) -> Option<Self> {
+        if localizations == 0
+            || !precision.is_finite()
+            || precision < 0.0
+            || !photons.is_finite()
+            || photons < 0.0
+            || tint
+                .iter()
+                .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+        {
+            return None;
+        }
+        Some(Self {
+            group,
+            localizations,
+            precision,
+            photons,
+            tint,
+        })
+    }
+
     pub fn group(&self) -> Option<u32> {
         self.group
     }
@@ -46,6 +73,27 @@ pub struct Groups {
 }
 
 impl Groups {
+    pub const MAXIMUM: usize = TRACKED;
+
+    pub fn checked(stats: Vec<GroupStat>, total: usize) -> Option<Self> {
+        if stats.is_empty() {
+            return (total == 0).then_some(Self {
+                stats,
+                chromatic: false,
+                total,
+            });
+        }
+        if total < stats.len() || stats.len() > TRACKED {
+            return None;
+        }
+        let chromatic = (2..=CATEGORICAL.len()).contains(&stats.len());
+        Some(Self {
+            stats,
+            chromatic,
+            total,
+        })
+    }
+
     pub fn stats(&self) -> &[GroupStat] {
         &self.stats
     }

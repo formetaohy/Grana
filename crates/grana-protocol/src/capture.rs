@@ -378,9 +378,7 @@ impl Protocol {
                         set.formula_columns(),
                     ),
                     track_by: track_color(set.track_coloring(), scene),
-                    classifier: set
-                        .classifier()
-                        .map(|classifier| ClassifierSpec::of(classifier, &keys)),
+                    classifier: set.classifier().map(ClassifierSpec::of),
                     grouping: GroupSpec::of(set.grouping(), &keys),
                     external: set
                         .external_columns()

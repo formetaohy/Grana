@@ -62,6 +62,60 @@ impl Localizations {
         self.entries.len()
     }
 
+    pub(crate) fn records(&self) -> Vec<grana_project::LocalizationRecord> {
+        let mut entries = self.entries.iter().collect::<Vec<_>>();
+        entries.sort_by_key(|(set, _)| set.raw());
+        entries
+            .into_iter()
+            .map(|(set, entry)| {
+                grana_project::LocalizationRecord::new(
+                    set.raw(),
+                    u32::try_from(entry.layer).expect("a localization layer fits a record"),
+                    entry.report.as_ref().clone(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn restore(
+        &mut self,
+        scene: &Scene,
+        records: Vec<grana_project::LocalizationRecord>,
+    ) {
+        self.entries.clear();
+        for record in records {
+            let Some(set) = ObjectSetId::from_raw(record.set()) else {
+                continue;
+            };
+            let Some(object) = scene.objects.get(set) else {
+                continue;
+            };
+            let report = record.report();
+            if !report_current(scene, set, object.revision(), report) {
+                continue;
+            }
+            let bitmaps = report
+                .stack()
+                .layers()
+                .iter()
+                .map(|image| grana_raster::Bitmap::new(image.size(), image.shared()))
+                .collect::<Vec<_>>();
+            let layer = record.layer() as usize;
+            if layer >= bitmaps.len() {
+                continue;
+            }
+            self.entries.insert(
+                set,
+                Entry {
+                    revision: object.revision(),
+                    report: Arc::new(report.clone()),
+                    bitmaps,
+                    layer,
+                },
+            );
+        }
+    }
+
     pub(super) fn set_layer(&mut self, set: ObjectSetId, layer: usize) -> Result<bool, Fault> {
         let Some(entry) = self.entries.get_mut(&set) else {
             return Err(Fault::SuperresTableAbsent);

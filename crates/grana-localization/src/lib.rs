@@ -35,7 +35,9 @@ pub use group::{GroupStat, Groups};
 pub use image::LocalizationRenderer;
 pub use layout::LocalizationLayout;
 pub use preview::LocalizationPreview;
-pub use report::{Frc, LocalizationGeometry, LocalizationImage, LocalizationReport, NeNa};
+pub use report::{
+    Frc, LocalizationGeometry, LocalizationImage, LocalizationReport, LocalizationReportParts, NeNa,
+};
 pub use source::LocalizationSource;
 pub use stack::LocalizationStack;
 pub use survey::LocalizationSurvey;

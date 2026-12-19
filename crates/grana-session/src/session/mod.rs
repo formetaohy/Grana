@@ -27,6 +27,7 @@ mod plate;
 mod plugin;
 mod preview;
 mod provenance;
+mod psf;
 mod recover;
 mod replay;
 mod scene_import;

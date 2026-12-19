@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use grana_measure::{ChildField, ChildMetric, Grouping, Measurement, RelationField};
+use grana_measure::{ChildField, ChildMetric, Grouping, RelationField};
 use grana_volume::CHANNEL_LIMIT;
 
 use crate::object_set::ObjectSetId;
@@ -587,19 +587,20 @@ impl SceneState {
                 || !classifier.accuracy.is_finite()
                 || classifier.scale.iter().any(|value| *value <= 0.0)
             {
-                return Err(fault(
-                    "a classifier keeps finite coefficients per measurement",
-                ));
+                return Err(fault("a classifier keeps finite coefficients per feature"));
             }
             if classifier.features.iter().any(|feature| {
-                !set.kind().measurements(channels).contains(feature)
-                    || match feature {
-                        Measurement::Intensity { channel, .. } => *channel >= channels,
-                        _ => false,
-                    }
-            }) {
+                feature.trim().is_empty()
+                    || feature == grana_measure::CLASS_KEY
+                    || feature == grana_measure::PROBABILITY_KEY
+            }) || classifier
+                .features
+                .iter()
+                .enumerate()
+                .any(|(index, feature)| classifier.features[..index].contains(feature))
+            {
                 return Err(fault(
-                    "a classifier names a measurement its set does not carry",
+                    "a classifier names a distinct numeric column its set carries",
                 ));
             }
         }

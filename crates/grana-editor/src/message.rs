@@ -160,7 +160,7 @@ pub enum Message {
     },
     SetClassifierFeatures {
         set: ObjectSetId,
-        features: Vec<grana_measure::Measurement>,
+        features: Vec<String>,
     },
     SetLabelName {
         set: ObjectSetId,

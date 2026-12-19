@@ -760,11 +760,7 @@ impl Session {
         }
         repaint
     }
-    pub(super) fn train_classifier(
-        &mut self,
-        set: ObjectSetId,
-        features: Vec<grana_measure::Measurement>,
-    ) {
+    pub(super) fn train_classifier(&mut self, set: ObjectSetId, features: Vec<String>) {
         if self.loading.is_some() || self.document.scene.is_none() {
             return;
         }
@@ -807,11 +803,7 @@ impl Session {
         self.report_classifier(set, outcome);
     }
 
-    pub(super) fn train_labelled_classifier(
-        &mut self,
-        set: ObjectSetId,
-        features: Vec<grana_measure::Measurement>,
-    ) {
+    pub(super) fn train_labelled_classifier(&mut self, set: ObjectSetId, features: Vec<String>) {
         if self.loading.is_some() || self.document.scene.is_none() {
             return;
         }

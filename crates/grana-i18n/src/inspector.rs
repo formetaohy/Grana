@@ -90,6 +90,9 @@ labels! {
     bead_spacing => "Bead Spacing" / "微球间距";
     deconvolve => "Deconvolve" / "去卷积";
     from_beads => "From Beads" / "从微球";
+    from_psf => "From PSF" / "从 PSF";
+    import_psf => "Import PSF" / "导入 PSF";
+    export_psf => "Export PSF" / "导出 PSF";
 
     cut_volume => "Cut Volume" / "剖切体数据";
     azimuth => "Azimuth" / "方位角";

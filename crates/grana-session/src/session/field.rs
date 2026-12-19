@@ -9,6 +9,7 @@ pub(super) struct Field {
     pub(super) source: Option<ProjectSource>,
     pub(super) fingerprint: Fingerprint,
     pub(super) document: Document,
+    pub(super) localizations: Vec<grana_project::LocalizationRecord>,
     pub(super) unsaved: bool,
 }
 
@@ -131,6 +132,7 @@ impl Session {
             source,
             fingerprint,
             document,
+            localizations: self.localization.records(),
             unsaved,
         };
         match self.fields.keep(field) {
@@ -207,7 +209,8 @@ impl Session {
             field.fingerprint,
         )
         .with_animations(field.document.animations.clone())
-        .with_figure(field.document.figure.clone());
+        .with_figure(field.document.figure.clone())
+        .with_localizations(field.localizations.clone());
         let hash = field.document.hash();
         self.tasks.document = Some(ProjectTransfer::save_field(project, path, hash, series));
         true

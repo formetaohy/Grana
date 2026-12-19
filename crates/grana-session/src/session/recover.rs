@@ -137,7 +137,8 @@ impl Session {
             fingerprint,
         )
         .with_animations(animations)
-        .with_figure(self.document.figure.clone());
+        .with_figure(self.document.figure.clone())
+        .with_localizations(self.localization.records());
         let entry = RecoveryEntry::new(
             &name,
             target,

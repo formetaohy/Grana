@@ -4342,6 +4342,8 @@ name = "grana-optics"
 version = "0.2.3"
 dependencies = [
  "grana-volume",
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -4497,6 +4499,7 @@ dependencies = [
  "grana-display",
  "grana-file",
  "grana-geometry",
+ "grana-localization",
  "grana-measure",
  "grana-mesh",
  "grana-object",

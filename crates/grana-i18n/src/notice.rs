@@ -34,6 +34,8 @@ pub enum Notice {
     },
     PixelClassifierExported(String),
     PixelClassifierImported(String),
+    PsfExported(String),
+    PsfImported(String),
     PluginInstalled {
         name: String,
         version: u32,
@@ -469,11 +471,11 @@ impl Notice {
                 accuracy,
             } => match english {
                 true => format!(
-                    "trained a {classes}-class classifier on {measurements} measurements · {:.0}% held-out balanced accuracy",
+                    "trained a {classes}-class classifier on {measurements} features · {:.0}% held-out balanced accuracy",
                     f64::from(*accuracy) * 100.0
                 ),
                 false => format!(
-                    "已用 {measurements} 个测量项训练 {classes} 类分类器 · 留出平衡准确率 {:.0}%",
+                    "已用 {measurements} 个特征训练 {classes} 类分类器 · 留出平衡准确率 {:.0}%",
                     f64::from(*accuracy) * 100.0
                 ),
             },
@@ -507,6 +509,14 @@ impl Notice {
             Self::PixelClassifierImported(path) => match english {
                 true => format!("imported the pixel classifier preset from {path}"),
                 false => format!("已从 {path} 导入像素分类器预设"),
+            },
+            Self::PsfExported(path) => match english {
+                true => format!("exported the point spread function to {path}"),
+                false => format!("已将点扩散函数导出到 {path}"),
+            },
+            Self::PsfImported(path) => match english {
+                true => format!("imported the point spread function from {path}"),
+                false => format!("已从 {path} 导入点扩散函数"),
             },
             Self::PluginInstalled { name, version } => match english {
                 true => format!("installed the plugin {name} version {version}"),
@@ -946,8 +956,8 @@ impl Notice {
                 false => "导出统计前先选择对象集".to_string(),
             },
             Self::ChooseAtLeastOneMeasurement => match english {
-                true => "choose at least one measurement to train the classifier".to_string(),
-                false => "至少选择一个测量项才能训练分类器".to_string(),
+                true => "choose at least one feature to train the classifier".to_string(),
+                false => "至少选择一个特征才能训练分类器".to_string(),
             },
             Self::DetectObjectSetApplyNew => match english {
                 true => "detect the object set to apply the new detection settings".to_string(),

@@ -3946,14 +3946,10 @@ impl ColorSpec {
 }
 
 impl ClassifierSpec {
-    pub fn of(classifier: &grana_measure::Classifier, keys: &[String]) -> Self {
+    pub fn of(classifier: &grana_measure::Classifier) -> Self {
         let state = classifier.state();
         Self {
-            features: state
-                .features
-                .iter()
-                .map(|feature| feature.key(keys))
-                .collect(),
+            features: state.features,
             classes: state.classes,
             mean: state.mean,
             scale: state.scale,
@@ -3964,28 +3960,9 @@ impl ClassifierSpec {
         }
     }
 
-    pub fn classifier(
-        &self,
-        set: &ObjectSet,
-        keys: &[String],
-    ) -> Result<grana_measure::Classifier, ProtocolError> {
-        let features = self
-            .features
-            .iter()
-            .map(|key| {
-                set.colorable_measurements()
-                    .into_iter()
-                    .find(|measurement| measurement.key(keys) == *key)
-                    .ok_or_else(|| {
-                        ProtocolError::Invalid(format!(
-                            "the classifier of {} trains on {key}, which the set does not measure",
-                            set.name()
-                        ))
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+    pub fn classifier(&self) -> Result<grana_measure::Classifier, ProtocolError> {
         grana_measure::Classifier::restore(grana_measure::ClassifierState {
-            features,
+            features: self.features.clone(),
             classes: self.classes.clone(),
             mean: self.mean.clone(),
             scale: self.scale.clone(),
@@ -4004,7 +3981,7 @@ impl ClassifierSpec {
             )))
         };
         if self.features.is_empty() {
-            return invalid("trains on no measurement".to_string());
+            return invalid("trains on no column".to_string());
         }
         if self.classes.len() < 2
             || self.classes.iter().any(|name| name.trim().is_empty())
@@ -4039,17 +4016,22 @@ impl ClassifierSpec {
             return invalid("carries a non-finite coefficient".to_string());
         }
         if self.scale.iter().any(|value| *value <= 0.0) {
-            return invalid("scales a measurement by a non-positive factor".to_string());
+            return invalid("scales a feature by a non-positive factor".to_string());
         }
         if !self.accuracy.is_finite() {
             return invalid("records a non-finite accuracy".to_string());
         }
-        if self
+        if self.features.iter().any(|feature| {
+            feature.trim().is_empty()
+                || feature == grana_measure::CLASS_KEY
+                || feature == grana_measure::PROBABILITY_KEY
+        }) || self
             .features
             .iter()
-            .any(|feature| feature.trim().is_empty())
+            .enumerate()
+            .any(|(index, feature)| self.features[..index].contains(feature))
         {
-            return invalid("trains on an empty measurement name".to_string());
+            return invalid("trains on a missing or repeated column".to_string());
         }
         Ok(())
     }

@@ -1,6 +1,7 @@
 mod alignment;
 mod annotation;
 mod channel;
+mod classifier;
 mod coloc;
 mod color;
 mod curation;
@@ -50,6 +51,7 @@ pub use annotation::{
     PointSample, VERTEX_LIMIT,
 };
 pub use channel::Channel;
+pub use classifier::ClassifierColumn;
 pub use coloc::{Coloc, ColocResult, ColocState, MaskKey};
 pub use color::ObjectColor;
 pub use curation::{Curation, TrackAnchor, TrackEdit};

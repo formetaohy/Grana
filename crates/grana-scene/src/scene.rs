@@ -32,7 +32,7 @@ use glam::Vec3;
 use grana_animation::{ChannelLook, Look, SetLook};
 use grana_display::{Coloring, Extent, Material, Shading, identity};
 use grana_geometry::ray_hit;
-use grana_measure::{Aggregate, Classifier, Group, Grouping, Measurement, ObjectColoc, Table};
+use grana_measure::{Aggregate, Classifier, Group, Grouping, ObjectColoc, Table};
 use grana_object::{
     MaskEdit, ObjectId, ObjectIds, RelationFrame, SurfaceEdit, SurfaceFilter, SurfaceParams,
     Threshold, TrackId, TrackParams, TrackSet,
@@ -46,6 +46,11 @@ use grana_volume::{
 };
 
 pub type MaskExtent = ([f32; 3], [f32; 3]);
+
+struct TableColumn {
+    values: Vec<f32>,
+    extent: Option<Extent>,
+}
 
 pub const POINT_REACH_VOXELS: f32 = 1.0;
 
@@ -2095,38 +2100,48 @@ impl Scene {
             ));
         }
         let categorical = metric.categorical();
-        if let ObjectColor::Formula(index) = metric {
-            let Some((table, column)) = self.formula_column(set, index)? else {
+        let table_metric = match metric {
+            ObjectColor::Formula(index) => set
+                .formula_columns()
+                .get(index as usize)
+                .map(|formula| (formula.key().to_string(), None)),
+            ObjectColor::ClassifierClass => set.classifier().map(|classifier| {
+                (
+                    grana_measure::CLASS_KEY.to_string(),
+                    Some(classifier.classes().to_vec()),
+                )
+            }),
+            ObjectColor::ClassifierProbability => set
+                .classifier()
+                .map(|_| (grana_measure::PROBABILITY_KEY.to_string(), None)),
+            _ => None,
+        };
+        if let Some((key, categories)) = table_metric {
+            let Some(column) = self.table_column_values(set, &key, self.time)? else {
                 return Ok(None);
             };
-            let Some(frame) = set.frame_handle(self.time) else {
-                return Ok(None);
-            };
-            let data = table.materialize(column);
-            let mut values = vec![f32::NAN; frame.objects()];
-            for row in 0..table.rows() {
-                let observation = table.observation(row);
-                if observation.time() != Some(self.time) {
-                    continue;
-                }
-                let Some(id) = observation.object() else {
-                    continue;
-                };
-                let Some(object) = frame.index_of(id) else {
-                    continue;
-                };
-                values[object] = data[row].present().map_or(f32::NAN, |value| value as f32);
-            }
-            let extent = table
-                .extent(column)
-                .map(|(low, high)| (low as f32, high as f32));
             let coloring = set.object_coloring();
             return Ok(Some(
-                values
+                column
+                    .values
                     .into_iter()
-                    .map(|value| match (value.is_finite(), extent) {
-                        (true, Some(extent)) => coloring.color(extent, value),
-                        _ => set.color(),
+                    .map(|value| {
+                        if categorical {
+                            if let Some(categories) = categories.as_deref()
+                                && value.is_finite()
+                                && value >= 0.0
+                            {
+                                let code = value.round() as usize;
+                                if code < categories.len() {
+                                    return grana_display::categorical(code);
+                                }
+                            }
+                            set.color()
+                        } else if let (true, Some(extent)) = (value.is_finite(), column.extent) {
+                            coloring.color(extent, value)
+                        } else {
+                            set.color()
+                        }
                     })
                     .collect(),
             ));
@@ -2186,15 +2201,19 @@ impl Scene {
     }
 
     pub fn object_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
-        if let Some(ObjectColor::Formula(index)) = set.object_coloring().metric() {
-            let Some((table, column)) = self.formula_column(set, index)? else {
-                return Ok(None);
-            };
-            return Ok(table
-                .extent(column)
-                .map(|(low, high)| (low as f32, high as f32)));
+        match set.object_coloring().metric() {
+            Some(ObjectColor::ClassifierClass) => Ok(None),
+            Some(ObjectColor::ClassifierProbability) => {
+                self.table_column_extent(set, grana_measure::PROBABILITY_KEY)
+            }
+            Some(ObjectColor::Formula(index)) => {
+                let Some(formula) = set.formula_columns().get(index as usize) else {
+                    return Ok(None);
+                };
+                self.table_column_extent(set, formula.key())
+            }
+            _ => self.objects.object_extent(set.id()),
         }
-        self.objects.object_extent(set.id())
     }
 
     pub fn label_values(
@@ -2204,34 +2223,45 @@ impl Scene {
         let Some(metric) = set.label_metric() else {
             return Ok(None);
         };
-        if let ObjectColor::Formula(index) = metric {
-            return Ok(self.formula_values(set, index, self.time)?.map(Arc::new));
+        let key = match metric {
+            ObjectColor::Formula(index) => set
+                .formula_columns()
+                .get(index as usize)
+                .map(|formula| formula.key().to_string()),
+            ObjectColor::ClassifierClass => Some(grana_measure::CLASS_KEY.to_string()),
+            ObjectColor::ClassifierProbability => Some(grana_measure::PROBABILITY_KEY.to_string()),
+            _ => None,
+        };
+        if let Some(key) = key {
+            return Ok(self
+                .table_column_values(set, &key, self.time)?
+                .map(|column| Arc::new(column.values)));
         }
         self.objects.metric_values(set.id(), metric, self.time)
     }
 
-    fn formula_column(
+    fn table_column_extent(
         &self,
         set: &ObjectSet,
-        index: u32,
-    ) -> Result<Option<(Table, usize)>, grana_i18n::Fault> {
-        let Some(formula) = set.formula_columns().get(index as usize) else {
-            return Ok(None);
-        };
+        key: &str,
+    ) -> Result<Option<Extent>, grana_i18n::Fault> {
         let table = self.table(set.id(), Group::Object, Aggregate::MEAN)?;
-        let Some(column) = table.column(formula.key()) else {
+        let Some(column) = table.column(key) else {
             return Ok(None);
         };
-        Ok(Some((table, column)))
+        Ok(table
+            .extent(column)
+            .map(|(low, high)| (low as f32, high as f32)))
     }
 
-    fn formula_values(
+    fn table_column_values(
         &self,
         set: &ObjectSet,
-        index: u32,
+        key: &str,
         time: u32,
-    ) -> Result<Option<Vec<f32>>, grana_i18n::Fault> {
-        let Some((table, column)) = self.formula_column(set, index)? else {
+    ) -> Result<Option<TableColumn>, grana_i18n::Fault> {
+        let table = self.table(set.id(), Group::Object, Aggregate::MEAN)?;
+        let Some(column) = table.column(key) else {
             return Ok(None);
         };
         let Some(frame) = set.frame_handle(time) else {
@@ -2252,7 +2282,10 @@ impl Scene {
             };
             values[object] = data[row].present().map_or(f32::NAN, |value| value as f32);
         }
-        Ok(Some(values))
+        let extent = table
+            .extent(column)
+            .map(|(low, high)| (low as f32, high as f32));
+        Ok(Some(TableColumn { values, extent }))
     }
 
     pub fn child_sets(&self, id: ObjectSetId) -> Vec<ObjectSetId> {
@@ -2863,30 +2896,25 @@ impl Scene {
         }
     }
 
+    pub fn classifier_columns(
+        &self,
+        id: ObjectSetId,
+    ) -> Result<Vec<crate::ClassifierColumn>, grana_i18n::Fault> {
+        crate::classifier::columns(self, id)
+    }
+
     pub fn train_classifier(
         &mut self,
         id: ObjectSetId,
-        features: &[Measurement],
+        features: &[String],
         positives: &[u32],
     ) -> Result<(), grana_i18n::Fault> {
         if features.is_empty() {
             return Err(grana_i18n::Fault::ClassifierFeatures);
         }
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
-        let colorable = set.colorable_measurements();
-        if !features.iter().all(|feature| colorable.contains(feature)) {
-            return Err(grana_i18n::Fault::ClassifierFeatureSet);
-        }
         let table = self.table(id, Group::Object, Aggregate::MEAN)?;
-        let keys = grana_measure::channel_keys(
-            &self
-                .dataset
-                .channels()
-                .iter()
-                .map(|channel| channel.name().to_string())
-                .collect::<Vec<_>>(),
-        );
-        let classifier = Classifier::train(&table, &keys, features, positives)?;
+        validate_classifier_features(&table, features)?;
+        let classifier = Classifier::train(&table, features, positives)?;
         self.objects.set_classifier(id, Some(classifier));
         Ok(())
     }
@@ -2894,16 +2922,12 @@ impl Scene {
     pub fn train_labelled_classifier(
         &mut self,
         id: ObjectSetId,
-        features: &[Measurement],
+        features: &[String],
     ) -> Result<(), grana_i18n::Fault> {
         if features.is_empty() {
             return Err(grana_i18n::Fault::ClassifierFeatures);
         }
         let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
-        let colorable = set.colorable_measurements();
-        if !features.iter().all(|feature| colorable.contains(feature)) {
-            return Err(grana_i18n::Fault::ClassifierFeatureSet);
-        }
         let column = set
             .manual_label_column()
             .cloned()
@@ -2916,6 +2940,7 @@ impl Scene {
             return Err(grana_i18n::Fault::ClassifierLabels);
         }
         let table = self.table(id, Group::Object, Aggregate::MEAN)?;
+        validate_classifier_features(&table, features)?;
         let labels = (0..table.rows())
             .map(|row| {
                 table
@@ -2924,15 +2949,7 @@ impl Scene {
                     .and_then(|object| column.code(object))
             })
             .collect::<Vec<_>>();
-        let keys = grana_measure::channel_keys(
-            &self
-                .dataset
-                .channels()
-                .iter()
-                .map(|channel| channel.name().to_string())
-                .collect::<Vec<_>>(),
-        );
-        let classifier = Classifier::train_labelled(&table, &keys, features, &labels, &categories)?;
+        let classifier = Classifier::train_labelled(&table, features, &labels, &categories)?;
         self.objects.set_classifier(id, Some(classifier));
         Ok(())
     }
@@ -3623,6 +3640,32 @@ pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
             TransferFunction::anchored(info.tint(), background, info.ramp())
         }
     }
+}
+
+fn validate_classifier_features(
+    table: &Table,
+    features: &[String],
+) -> Result<(), grana_i18n::Fault> {
+    if features.iter().any(|key| {
+        key.trim().is_empty()
+            || key == grana_measure::CLASS_KEY
+            || key == grana_measure::PROBABILITY_KEY
+    }) || features
+        .iter()
+        .enumerate()
+        .any(|(index, key)| features[..index].contains(key))
+    {
+        return Err(grana_i18n::Fault::ClassifierFeatureSet);
+    }
+    for key in features {
+        let column = table
+            .column(key)
+            .ok_or_else(|| grana_i18n::Fault::ClassifierMeasurement { key: key.clone() })?;
+        if table.columns()[column].is_categorical() {
+            return Err(grana_i18n::Fault::ClassifierFeatureSet);
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn channel_of(info: &ChannelInfo) -> Channel {

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use grana_display::{Coloring, Material, Shading};
 use grana_measure::{
     Aggregate, ColocPair, ColocSettings, ColocThresholds, Filter, Group, Grouping, Lasso,
-    MeasureView, Measurement, PlotAxis, Scope,
+    MeasureView, PlotAxis, Scope,
 };
 use grana_mesh::Format as MeshFormat;
 use grana_object::{
@@ -288,6 +288,15 @@ pub enum Command {
         psf: Psf,
         iterations: u32,
     },
+    ExportPsf {
+        channel: usize,
+    },
+    ImportRestorePsf {
+        channel: usize,
+    },
+    AddRestoreFromPsf {
+        source: usize,
+    },
     RemoveDerivedChannel {
         channel: usize,
     },
@@ -560,11 +569,11 @@ pub enum Command {
     SetMeasurePlugin(Option<(grana_plugin_api::Pinned, Vec<f32>)>),
     TrainClassifier {
         set: ObjectSetId,
-        features: Vec<Measurement>,
+        features: Vec<String>,
     },
     TrainLabelledClassifier {
         set: ObjectSetId,
-        features: Vec<Measurement>,
+        features: Vec<String>,
     },
     ClearClassifier(ObjectSetId),
     SetGrouping {
@@ -1066,6 +1075,11 @@ impl Command {
             Self::SetRestore { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
+            Self::ExportPsf { .. } => Nature::View(None),
+            Self::ImportRestorePsf { channel } => {
+                Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
+            }
+            Self::AddRestoreFromPsf { .. } => Nature::Edit(Edit::new(Action::Derived)),
             Self::RemoveDerivedChannel { channel } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }

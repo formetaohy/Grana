@@ -2461,20 +2461,20 @@ impl Fault {
                 ),
             },
             Self::ClassifierFeatures => match english {
-                true => "a classifier trains on at least one measurement".to_string(),
-                false => "分类器至少需要一个量测来训练".to_string(),
+                true => "a classifier trains on at least one column".to_string(),
+                false => "分类器至少需要一列来训练".to_string(),
             },
             Self::ClassifierFeatureSet => match english {
-                true => "a classifier trains on measurements of its object set".to_string(),
-                false => "分类器只能训练其对象集的量测".to_string(),
+                true => "a classifier trains on distinct numeric columns of its object set".to_string(),
+                false => "分类器只能训练其对象集的不同数值列".to_string(),
             },
             Self::ClassifierMeasurements => match english {
-                true => "the object set holds no measurements to train on".to_string(),
-                false => "对象集没有可训练的量测".to_string(),
+                true => "the object set holds no rows to train on".to_string(),
+                false => "对象集没有可训练的行".to_string(),
             },
             Self::ClassifierMeasurement { key } => match english {
-                true => format!("the table holds no {key} measurement"),
-                false => format!("量测表没有 {key} 量测"),
+                true => format!("the table holds no {key} column"),
+                false => format!("量测表没有 {key} 列"),
             },
             Self::ClassifierRows => match english {
                 true => "a training row lies outside the measurement table".to_string(),
@@ -2497,24 +2497,24 @@ impl Fault {
                 ),
             },
             Self::ClassifierKeepFeatures => match english {
-                true => "a classifier keeps at least one measurement".to_string(),
-                false => "分类器至少保留一个量测".to_string(),
+                true => "a classifier keeps at least one column".to_string(),
+                false => "分类器至少保留一列".to_string(),
             },
             Self::ClassifierClasses => match english {
                 true => "a classifier names at least two distinct non-empty classes".to_string(),
                 false => "分类器至少需要两个不同且非空的类别".to_string(),
             },
             Self::ClassifierWeights => match english {
-                true => "a classifier keeps one weight per measurement and class".to_string(),
-                false => "分类器为每个量测和类别保留一个权重".to_string(),
+                true => "a classifier keeps one weight per feature and class".to_string(),
+                false => "分类器为每个特征和类别保留一个权重".to_string(),
             },
             Self::ClassifierFinite => match english {
                 true => "a classifier keeps finite coefficients".to_string(),
                 false => "分类器的系数必须有限".to_string(),
             },
             Self::ClassifierPositiveScale => match english {
-                true => "a classifier scales its measurements by positive factors".to_string(),
-                false => "分类器以正因子缩放量测".to_string(),
+                true => "a classifier scales its features by positive factors".to_string(),
+                false => "分类器以正因子缩放特征".to_string(),
             },
             Self::ClassifierAccuracy => match english {
                 true => "a classifier records a finite accuracy".to_string(),

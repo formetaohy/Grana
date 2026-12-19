@@ -1,12 +1,13 @@
 use super::*;
 
-use grana_scene::Scene;
+use grana_scene::{RestoreSpec, Scene};
 
 const DEFAULT_APERTURE: f32 = 1.4;
+const DEFAULT_ITERATIONS: u32 = RestoreSpec::DEFAULT_ITERATIONS;
 const DEFAULT_WAVELENGTH: f32 = 0.52;
 const DEFAULT_IMMERSION: f32 = 1.515;
 const DEFAULT_SAMPLE: f32 = 1.33;
-const DEFAULT_ITERATIONS: u32 = 10;
+
 const PROFILE_COLUMNS: usize = 128;
 
 pub(super) fn restore_fields<'a>(
@@ -170,6 +171,24 @@ pub(super) fn restore_fields<'a>(
             );
         }
     }
+    rows.push(
+        view::button_with(
+            ctx,
+            grana_i18n::inspector::import_psf(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+        )
+        .press(Message::Command(Command::ImportRestorePsf { channel })),
+    );
+    rows.push(
+        view::button_with(
+            ctx,
+            grana_i18n::inspector::export_psf(language),
+            Role::SurfaceHigh,
+            Length::Fill,
+        )
+        .press(Message::Command(Command::ExportPsf { channel })),
+    );
     rows
 }
 
@@ -1012,7 +1031,17 @@ pub(super) fn display<'a>(
                     threshold: state.workspace.psf_threshold,
                     separation: state.workspace.psf_separation,
                 }));
-                ops.push(ctx.button_group([deconvolve, beads]));
+                let psf = view::button_with(
+                    ctx,
+                    grana_i18n::inspector::from_psf(language),
+                    Role::SurfaceHigh,
+                    Length::Fill,
+                )
+                .named("display.restore.psf")
+                .press(Message::Command(Command::AddRestoreFromPsf {
+                    source: index,
+                }));
+                ops.push(ctx.button_group([deconvolve, beads, psf]));
             }
         }
         children.push(disclosure(

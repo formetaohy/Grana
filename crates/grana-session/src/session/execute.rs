@@ -251,6 +251,9 @@ impl Session {
                 psf,
                 iterations,
             } => self.set_restore_channel(channel, psf, iterations),
+            Command::ExportPsf { channel } => self.export_psf(channel),
+            Command::ImportRestorePsf { channel } => self.import_restore_psf(channel),
+            Command::AddRestoreFromPsf { source } => self.add_restore_from_psf(source),
             Command::RemoveDerivedChannel { channel } => self.remove_derived_channel(channel),
             Command::ImportLabels { label } => self.import_labels(&label),
             Command::ImportTable { set } => {

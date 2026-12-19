@@ -332,43 +332,123 @@ impl TableRequest {
             aggregate,
             basis,
         );
+        let columns = MeasureColumns {
+            source: source.as_ref(),
+            tracks: tracks.as_deref(),
+            keys: &keys,
+            coloc: coloc.as_ref(),
+            external: &external,
+            formulas: &formulas,
+            grouping: &grouping,
+        };
+        table = columns.append(table, group, aggregate)?;
         if let Some(classifier) = &classifier {
             match group {
                 Group::Object => {
-                    let classes = classifier.class_codes(&table, &keys);
+                    classifier.validate(&table)?;
+                    let classes = classifier.class_codes(&table);
                     table = table.with_column(classifier.class_column(), classes);
-                    let probabilities = classifier.scores(&table, &keys);
+                    let probabilities = classifier.scores(&table);
                     table = table.with_column(classifier.probability_column(), probabilities);
                 }
                 Group::Track | Group::Timepoint | Group::Molecule => {
-                    let classes = aggregate_classes(
+                    let mut objects = Table::build(
+                        Arc::clone(&source),
+                        tracks.clone(),
+                        frame_interval,
+                        Group::Object,
+                        Aggregate::MEAN,
+                        None,
+                    );
+                    objects = columns.append(objects, Group::Object, Aggregate::MEAN)?;
+                    classifier.validate(&objects)?;
+                    let object_classes = classifier.class_codes(&objects);
+                    let object_scores = classifier.scores(&objects);
+                    let (classes, probabilities) = aggregate_classifier(
                         source.as_ref(),
                         tracks.as_deref(),
                         group,
+                        aggregate,
                         &table,
-                        classifier,
+                        ObjectClassifications {
+                            table: &objects,
+                            classes: &object_classes,
+                            scores: &object_scores,
+                        },
                     );
                     table = table.with_column(classifier.class_column(), classes);
-                    let column = classifier.aggregate_column(aggregate);
-                    let values = aggregate_scores(
-                        source.as_ref(),
-                        tracks.as_deref(),
-                        aggregate,
-                        group,
-                        &table,
-                        classifier,
-                    );
-                    table = table.with_column(column, values);
+                    table =
+                        table.with_column(classifier.aggregate_column(aggregate), probabilities);
                 }
             }
         }
-        if let Some(coloc) = &coloc {
+        let plugin_values = match &plugin {
+            None => None,
+            Some((_, _)) if group != Group::Object => {
+                return Err(grana_i18n::Fault::external(
+                    "a plugin measure needs the object grouping".to_string(),
+                ));
+            }
+            Some((pinned, params)) => Some((
+                pinned.clone(),
+                plugin_values(&table, &keys, pinned, params)?,
+            )),
+        };
+        let resident = if retained.is_empty() {
+            crate::measure::default_retained(&table)
+        } else {
+            retained
+                .iter()
+                .filter_map(|key| table.column(key))
+                .collect()
+        };
+        table.retain(resident.iter().copied());
+        table.materialize_many(&resident);
+        if let Some((pinned, values)) = plugin_values {
+            let label = pinned.name().to_string();
+            let key = format!(
+                "plugin_{}",
+                label
+                    .chars()
+                    .map(|character| {
+                        if character.is_ascii_alphanumeric() {
+                            character
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect::<String>()
+            );
+            table = table.with_column(Column::new(label, key, Unit::Count, 3), values);
+        }
+        Ok(table)
+    }
+}
+
+struct MeasureColumns<'a> {
+    source: &'a dyn FrameSource,
+    tracks: Option<&'a TrackSet>,
+    keys: &'a [String],
+    coloc: Option<&'a Arc<ObjectColoc>>,
+    external: &'a [crate::ExternalColumn],
+    formulas: &'a [crate::FormulaColumn],
+    grouping: &'a Grouping,
+}
+
+impl MeasureColumns<'_> {
+    fn append(
+        &self,
+        mut table: Table,
+        group: Group,
+        aggregate: Aggregate,
+    ) -> Result<Table, grana_i18n::Fault> {
+        if let Some(coloc) = self.coloc {
             for metric in ColocMetric::ALL {
-                let column = metric.column(coloc.pair(), source.channels(), &keys);
+                let column = metric.column(coloc.pair(), self.source.channels(), self.keys);
                 let values = match group {
                     Group::Object => {
                         let mut values = vec![Measured::ABSENT; table.rows()];
-                        source.visit_all(&mut |frame: Frame<'_>| {
+                        self.source.visit_all(&mut |frame: Frame<'_>| {
                             for object in 0..frame.objects().count() {
                                 let Some(row) = table.row_of_object(frame.time(), object) else {
                                     continue;
@@ -381,8 +461,8 @@ impl TableRequest {
                         values
                     }
                     Group::Track | Group::Timepoint | Group::Molecule => aggregate_coloc(
-                        source.as_ref(),
-                        tracks.as_deref(),
+                        self.source,
+                        self.tracks,
                         aggregate,
                         group,
                         &table,
@@ -393,7 +473,7 @@ impl TableRequest {
                 table = table.with_column(column, values);
             }
         }
-        for column in &external {
+        for column in self.external {
             if table.column(column.key()).is_some() {
                 continue;
             }
@@ -401,7 +481,7 @@ impl TableRequest {
                 let values = match group {
                     Group::Object => {
                         let mut values = vec![Measured::ABSENT; table.rows()];
-                        source.visit_all(&mut |frame: Frame<'_>| {
+                        self.source.visit_all(&mut |frame: Frame<'_>| {
                             for object in 0..frame.objects().count() {
                                 let id = frame.objects().id(object);
                                 if let Some(code) = column.code(id)
@@ -413,13 +493,9 @@ impl TableRequest {
                         });
                         values
                     }
-                    Group::Track | Group::Timepoint | Group::Molecule => aggregate_categories(
-                        source.as_ref(),
-                        tracks.as_deref(),
-                        group,
-                        &table,
-                        column,
-                    ),
+                    Group::Track | Group::Timepoint | Group::Molecule => {
+                        aggregate_categories(self.source, self.tracks, group, &table, column)
+                    }
                 };
                 table = table.with_column(
                     Column::categorical(column.label(), column.key(), categories.to_vec()),
@@ -430,7 +506,7 @@ impl TableRequest {
             let values = match group {
                 Group::Object => {
                     let mut values = vec![Measured::ABSENT; table.rows()];
-                    source.visit_all(&mut |frame: Frame<'_>| {
+                    self.source.visit_all(&mut |frame: Frame<'_>| {
                         for object in 0..frame.objects().count() {
                             let id = frame.objects().id(object);
                             if let Some(value) = column.value(id)
@@ -442,14 +518,9 @@ impl TableRequest {
                     });
                     values
                 }
-                Group::Track | Group::Timepoint | Group::Molecule => aggregate_external(
-                    source.as_ref(),
-                    tracks.as_deref(),
-                    aggregate,
-                    group,
-                    &table,
-                    column,
-                ),
+                Group::Track | Group::Timepoint | Group::Molecule => {
+                    aggregate_external(self.source, self.tracks, aggregate, group, &table, column)
+                }
             };
             table = table.with_column(
                 Column::new(column.label(), column.key(), column.unit(), 3),
@@ -457,11 +528,11 @@ impl TableRequest {
             );
         }
         if group == Group::Object
-            && let Some((column, classes)) = grouping.apply(&table, &keys)
+            && let Some((column, classes)) = self.grouping.apply(&table, self.keys)
         {
             table = table.with_column(column, classes);
         }
-        for formula in &formulas {
+        for formula in self.formulas {
             let key = formula.key();
             if table.column(key).is_some() {
                 return Err(grana_i18n::Fault::FormulaDuplicate {
@@ -507,45 +578,6 @@ impl TableRequest {
                 Column::new(formula.label(), key, Unit::Count, 3).prominent(),
                 values,
             );
-        }
-        let plugin_values = match &plugin {
-            None => None,
-            Some((_, _)) if group != Group::Object => {
-                return Err(grana_i18n::Fault::external(
-                    "a plugin measure needs the object grouping".to_string(),
-                ));
-            }
-            Some((pinned, params)) => Some((
-                pinned.clone(),
-                plugin_values(&table, &keys, pinned, params)?,
-            )),
-        };
-        let resident = if retained.is_empty() {
-            crate::measure::default_retained(&table)
-        } else {
-            retained
-                .iter()
-                .filter_map(|key| table.column(key))
-                .collect()
-        };
-        table.retain(resident.iter().copied());
-        table.materialize_many(&resident);
-        if let Some((pinned, values)) = plugin_values {
-            let label = pinned.name().to_string();
-            let key = format!(
-                "plugin_{}",
-                label
-                    .chars()
-                    .map(|character| {
-                        if character.is_ascii_alphanumeric() {
-                            character
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect::<String>()
-            );
-            table = table.with_column(Column::new(label, key, Unit::Count, 3), values);
         }
         Ok(table)
     }
@@ -779,145 +811,66 @@ fn mode_category(codes: &[u32]) -> Measured {
     Measured::new(f64::from(code), support)
 }
 
-fn aggregate_scores(
-    source: &dyn FrameSource,
-    tracks: Option<&TrackSet>,
-    aggregate: Aggregate,
-    group: Group,
-    table: &Table,
-    classifier: &grana_measure::Classifier,
-) -> Vec<Measured> {
-    match group {
-        Group::Object => Vec::new(),
-        Group::Track => {
-            let Some(tracks) = tracks else {
-                return Vec::new();
-            };
-            let mut collected = vec![Vec::<f64>::new(); tracks.len()];
-            source.visit_all(&mut |frame: Frame<'_>| {
-                for object in 0..frame.objects().count() {
-                    let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
-                    else {
-                        continue;
-                    };
-                    let Some(row) = table.row_of_track(track) else {
-                        continue;
-                    };
-                    collected[row as usize].push(classifier.score(
-                        frame.objects(),
-                        object,
-                        table.step(),
-                    ));
-                }
-            });
-            collected
-                .iter()
-                .map(|values| aggregate.apply(values))
-                .collect()
-        }
-        Group::Timepoint => {
-            let rows = (0..table.rows())
-                .filter_map(|row| table.observation(row).time().map(|time| (time, row)))
-                .collect::<HashMap<_, _>>();
-            let mut collected = vec![Vec::<f64>::new(); table.rows()];
-            source.visit_all(&mut |frame: Frame<'_>| {
-                let Some(row) = rows.get(&frame.time()).copied() else {
-                    return;
-                };
-                let values = &mut collected[row];
-                for object in 0..frame.objects().count() {
-                    values.push(classifier.score(frame.objects(), object, table.step()));
-                }
-            });
-            collected
-                .iter()
-                .map(|values| aggregate.apply(values))
-                .collect()
-        }
-        Group::Molecule => aggregate_members(source, aggregate, table, |_, objects, index| {
-            Some(classifier.score(objects, index, table.step()))
-        }),
-    }
+struct ObjectClassifications<'a> {
+    table: &'a Table,
+    classes: &'a [Measured],
+    scores: &'a [Measured],
 }
 
-fn aggregate_classes(
+fn aggregate_classifier(
     source: &dyn FrameSource,
     tracks: Option<&TrackSet>,
     group: Group,
+    aggregate: Aggregate,
     table: &Table,
-    classifier: &grana_measure::Classifier,
-) -> Vec<Measured> {
-    let collected = match group {
-        Group::Object => Vec::new(),
-        Group::Track => {
-            let Some(tracks) = tracks else {
-                return vec![Measured::ABSENT; table.rows()];
+    objects: ObjectClassifications<'_>,
+) -> (Vec<Measured>, Vec<Measured>) {
+    let ObjectClassifications {
+        table: objects,
+        classes: object_classes,
+        scores: object_scores,
+    } = objects;
+    let rows = table.rows();
+    let mut classes = vec![Vec::<u32>::new(); rows];
+    let mut scores = vec![Vec::<f64>::new(); rows];
+    source.visit_all(&mut |frame: Frame<'_>| {
+        let time = frame.time();
+        let held = frame.objects();
+        for object in 0..held.count() {
+            let Some(row) = objects.row_of_object(time, object) else {
+                continue;
             };
-            let mut collected = vec![Vec::<u32>::new(); tracks.len()];
-            source.visit_all(&mut |frame: Frame<'_>| {
-                for object in 0..frame.objects().count() {
-                    let Some(track) = tracks.track_at(frame.time(), frame.objects().id(object))
-                    else {
-                        continue;
-                    };
-                    let Some(row) = table.row_of_track(track) else {
-                        continue;
-                    };
-                    if let Some(code) = classifier.class_code(frame.objects(), object, table.step())
-                    {
-                        collected[row as usize].push(code);
-                    }
-                }
-            });
-            collected
-        }
-        Group::Timepoint => {
-            let rows = (0..table.rows())
-                .filter_map(|row| table.observation(row).time().map(|time| (time, row)))
-                .collect::<HashMap<_, _>>();
-            let mut collected = vec![Vec::<u32>::new(); table.rows()];
-            source.visit_all(&mut |frame: Frame<'_>| {
-                let Some(row) = rows.get(&frame.time()).copied() else {
-                    return;
-                };
-                for object in 0..frame.objects().count() {
-                    if let Some(code) = classifier.class_code(frame.objects(), object, table.step())
-                    {
-                        collected[row].push(code);
-                    }
-                }
-            });
-            collected
-        }
-        Group::Molecule => {
-            let mut rows = HashMap::with_capacity(table.rows());
-            for row in 0..table.rows() {
-                if let Some(molecule) = table.observation(row).molecule() {
-                    rows.insert(molecule, row);
-                }
+            let target = match group {
+                Group::Track => tracks
+                    .and_then(|tracks| tracks.track_at(time, held.id(object)))
+                    .and_then(|track| table.row_of_track(track)),
+                Group::Timepoint => table.row(Some(time), None, None, None),
+                Group::Molecule => held
+                    .molecule(object)
+                    .and_then(|molecule| table.row(None, None, None, Some(molecule))),
+                Group::Object => unreachable!("an object table carries its own grouping"),
+            };
+            let Some(target) = target else {
+                continue;
+            };
+            let target = target as usize;
+            if let Some(code) = object_classes[row as usize].present() {
+                classes[target].push(code.round() as u32);
             }
-            let mut collected = vec![Vec::<u32>::new(); table.rows()];
-            source.visit_all(&mut |frame: Frame<'_>| {
-                let objects = frame.objects();
-                for index in 0..objects.count() {
-                    let Some(molecule) = objects.molecule(index) else {
-                        continue;
-                    };
-                    let Some(row) = rows.get(&molecule).copied() else {
-                        continue;
-                    };
-                    if let Some(code) = classifier.class_code(objects, index, table.step()) {
-                        collected[row].push(code);
-                    }
-                }
-            });
-            collected
+            if let Some(score) = object_scores[row as usize].present() {
+                scores[target].push(score);
+            }
         }
-    };
-    collected
+    });
+    let class_values = classes
         .into_iter()
         .map(|codes| mode_category(&codes))
-        .collect()
+        .collect();
+    let score_values = scores
+        .iter()
+        .map(|values| aggregate.apply(values))
+        .collect();
+    (class_values, score_values)
 }
 
 fn aggregate_coloc(

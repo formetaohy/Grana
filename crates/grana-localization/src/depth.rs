@@ -8,6 +8,27 @@ pub struct LocalizationDepth {
 }
 
 impl LocalizationDepth {
+    pub fn checked(origin: f32, step: f32, layers: u32) -> Option<Self> {
+        if !origin.is_finite()
+            || layers == 0
+            || layers > MAXIMUM_LAYERS
+            || !step.is_finite()
+            || step < 0.0
+            || layers > 1 && step <= 0.0
+        {
+            return None;
+        }
+        let upper = origin + step * layers as f32;
+        if !upper.is_finite() {
+            return None;
+        }
+        Some(Self {
+            origin,
+            step,
+            layers,
+        })
+    }
+
     pub fn projection(origin: f32) -> Self {
         assert!(
             origin.is_finite(),

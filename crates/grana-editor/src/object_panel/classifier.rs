@@ -9,8 +9,8 @@ pub(super) fn classifier<'a>(
     let Some(set) = state.scene.objects.get(id) else {
         return Vec::new();
     };
-    let available = set.colorable_measurements();
-    if available.is_empty() {
+    let columns = state.scene.classifier_columns(id).unwrap_or_default();
+    if columns.is_empty() {
         return Vec::new();
     }
     let language = ctx.language();
@@ -18,7 +18,12 @@ pub(super) fn classifier<'a>(
     let features_key = format!("{salt}.features");
     let key = Key::new(&salt);
     let open = state.workspace.disclosures.is_open(key);
-    let features = state.workspace.classifier_features(set);
+    let features = state
+        .workspace
+        .classifier_features(state.scene, set)
+        .into_iter()
+        .filter(|key| columns.iter().any(|column| column.key() == key))
+        .collect::<Vec<_>>();
     let current = set.classifier();
     let gated = state.measure.set() == Some(id)
         && state.measure.group() == Group::Object
@@ -47,9 +52,7 @@ pub(super) fn classifier<'a>(
             .named(&features_key)
             .press(Message::Noop),
         );
-        children.push(classifier_menu(
-            ctx, state, id, &available, &features, width,
-        ));
+        children.push(classifier_menu(ctx, id, &columns, &features, width));
         if gated {
             children.push(view::weak(
                 ctx,
@@ -113,37 +116,29 @@ pub(super) fn classifier<'a>(
 
 pub(super) fn classifier_menu<'a>(
     ctx: &mut BuildContext<'_, Message>,
-    state: &'a View<'a>,
     id: ObjectSetId,
-    available: &[Measurement],
-    selected: &[Measurement],
+    columns: &[grana_scene::ClassifierColumn],
+    selected: &[String],
     width: f32,
 ) -> Element<'a, Message> {
     let theme = *ctx.theme();
-    let names = state
-        .scene
-        .dataset
-        .channels()
-        .iter()
-        .map(|channel| channel.name().to_string())
-        .collect::<Vec<_>>();
     let key = format!("object.{}.classifier.features", id.raw());
-    let mut rows = Vec::with_capacity(available.len());
-    for (index, measurement) in available.iter().enumerate() {
-        let chosen = selected.contains(measurement);
-        let next = available
+    let mut rows = Vec::with_capacity(columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        let chosen = selected.iter().any(|key| key == column.key());
+        let next = columns
             .iter()
             .filter(|candidate| {
-                if *candidate == measurement {
+                if candidate.key() == column.key() {
                     !chosen
                 } else {
-                    selected.contains(*candidate)
+                    selected.iter().any(|key| key == candidate.key())
                 }
             })
-            .cloned()
+            .map(|candidate| candidate.key().to_string())
             .collect::<Vec<_>>();
         rows.push(
-            grana_ui::widget::menu_row(&theme, &measurement.label(&names), chosen)
+            grana_ui::widget::menu_row(&theme, column.label(), chosen)
                 .key(Key::index(&key, index))
                 .press(Message::SetClassifierFeatures {
                     set: id,

@@ -50,6 +50,7 @@ impl Encode for Project {
         self.views.encode(writer);
         self.panes.encode(writer);
         self.figure.encode(writer);
+        self.localizations.encode(writer);
     }
 }
 

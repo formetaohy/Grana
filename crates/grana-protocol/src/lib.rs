@@ -601,7 +601,7 @@ impl Protocol {
                 }
                 if let Some(classifier) = &set.classifier {
                     text = format!(
-                        "{text} · classifier on {} measurements",
+                        "{text} · classifier on {} features",
                         classifier.features.len()
                     );
                 }

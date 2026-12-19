@@ -154,8 +154,8 @@ messages! {
     ready_detect(channel: &str) => "{channel}" / "{channel}";
     hidden_suffix(count: usize) => " · {count} hidden" / " · {count} 隐藏";
     hidden_count(count: usize) => "{count} hidden" / "{count} 隐藏";
-    classifier_fit(measurements: usize, classes: usize, samples: usize, percent: f32) => "{measurements}M · {classes} classes · {samples} samples · {percent:.0}%" / "{measurements} 项 · {classes} 类 · {samples} 样本 · {percent:.0}%";
-    measurements(count: usize) => "{count} Measurements" / "{count} 个测量项";
+    classifier_fit(measurements: usize, classes: usize, samples: usize, percent: f32) => "{measurements} features · {classes} classes · {samples} samples · {percent:.0}%" / "{measurements} 个特征 · {classes} 类 · {samples} 样本 · {percent:.0}%";
+    measurements(count: usize) => "{count} Features" / "{count} 个特征";
     gate_rows(kept: usize, total: usize) => "{kept} / {total} gated" / "已门控 {kept} / {total}";
     imported_from(label: &str) => "{label}" / "{label}";
     attached_from(file: &str) => "{file}" / "{file}";

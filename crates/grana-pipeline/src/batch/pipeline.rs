@@ -6,7 +6,9 @@ use grana_display::Camera;
 use grana_exec::Cancel;
 use grana_image::{Format, Image, Source};
 use grana_mesh::Format as MeshFormat;
-use grana_project::{Export, NamedView, Project, Source as ProjectSource, ViewState};
+use grana_project::{
+    Export, LocalizationRecord, NamedView, Project, Source as ProjectSource, ViewState,
+};
 use grana_scene::{Dataset, Measure, ObjectKind, ObjectSetId, Scene, slug};
 use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
@@ -19,7 +21,7 @@ use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
 use crate::channels::Channels;
 use crate::event::Event as RunEvent;
 use crate::mesh::{self, Export as MeshExport};
-use crate::replay::{Env, Next, Replay, ReplayError};
+use crate::replay::{Applied, Env, Next, Replay, ReplayError};
 use crate::run;
 use grana_protocol::{Protocol, SnapshotSpec, ViewSpec};
 
@@ -101,6 +103,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let mut replay = Replay::stage(task.protocol, &mut scene)?;
     let sets = replay.sets().to_vec();
     let localizations = replay.localizations();
+    let mut localization_records = Vec::new();
     let mut channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
     let mut measure = Measure::new();
     loop {
@@ -156,7 +159,16 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     }
                     RunEvent::Done => {}
                     other => match work.apply(&mut scene, other) {
-                        Ok(_) => {}
+                        Ok(applied) => {
+                            if let Applied::Report { set, report, .. } = applied {
+                                let layer = report.stack().count() as u32 / 2;
+                                localization_records.push(LocalizationRecord::new(
+                                    set.raw(),
+                                    layer,
+                                    *report,
+                                ));
+                            }
+                        }
                         Err(fault) => {
                             if failure.is_none() {
                                 failure = Some(fault);
@@ -619,7 +631,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             fingerprint,
         )
         .with_animations(animations)
-        .with_figure(task.protocol.figure().cloned().unwrap_or_default());
+        .with_figure(task.protocol.figure().cloned().unwrap_or_default())
+        .with_localizations(localization_records);
         let file = format!("{}.grana", slug(&project_name));
         let mut progress = |done: usize, total: usize| {
             let _ = task.events.send(Event::Progress {

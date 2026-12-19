@@ -189,6 +189,7 @@ impl Session {
         self.edits.clear();
         self.labels_queue.clear();
         self.labels_failed.clear();
+        self.localization.clear();
         self.document.measure.reset();
         self.document.history.clear();
         if let Some(scene) = self.document.scene.as_mut() {

@@ -10,6 +10,36 @@ pub struct LocalizationStack {
 }
 
 impl LocalizationStack {
+    pub const MAXIMUM_SIDE: u32 = 2048;
+    pub const BYTE_LIMIT: u64 = 256 << 20;
+
+    pub fn checked(
+        geometry: LocalizationGeometry,
+        depth: LocalizationDepth,
+        layers: Vec<LocalizationImage>,
+    ) -> Option<Self> {
+        if layers.is_empty()
+            || layers.len() != depth.layers() as usize
+            || layers.iter().any(|layer| layer.size() != geometry.size())
+            || geometry.size()[0] > Self::MAXIMUM_SIDE
+            || geometry.size()[1] > Self::MAXIMUM_SIDE
+        {
+            return None;
+        }
+        let bytes = u64::from(geometry.size()[0])
+            .checked_mul(u64::from(geometry.size()[1]))?
+            .checked_mul(4)?
+            .checked_mul(layers.len() as u64)?;
+        if bytes > Self::BYTE_LIMIT {
+            return None;
+        }
+        Some(Self {
+            geometry,
+            depth,
+            layers,
+        })
+    }
+
     pub(super) fn new(
         geometry: LocalizationGeometry,
         depth: LocalizationDepth,

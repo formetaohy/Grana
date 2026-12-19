@@ -14,6 +14,7 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
     let mut immersion = 1.33f32;
     let mut sample = 1.33f32;
     let mut depth = 0.0f32;
+    let mut psf_file: Option<PathBuf> = None;
     let mut index = 0;
     while index < arguments.len() {
         let value = arguments.get(index + 1)?;
@@ -50,6 +51,10 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
                 depth = value.parse().ok()?;
                 index += 2;
             }
+            "--psf" => {
+                psf_file = Some(PathBuf::from(value));
+                index += 2;
+            }
             option if option.starts_with("--") => return None,
             _ => {
                 paths.push(arguments[index].clone());
@@ -60,13 +65,35 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
     let [xml, output] = paths.as_slice() else {
         return None;
     };
-    let (numerical_aperture, wavelength) = (numerical_aperture?, wavelength?);
-    let params = PsfParams::checked(numerical_aperture, wavelength, immersion, sample, depth);
     let language = crate::cli::language();
-    let Some(params) = params else {
-        grana_log::error!(target: "grana::deconvolve", "the optical parameters lie outside their physical ranges");
-        grana_log::alert!("{}", console::deconvolve_optics(language));
-        return Some(ExitCode::FAILURE);
+    let psf = match psf_file {
+        Some(path) => {
+            if numerical_aperture.is_some() || wavelength.is_some() {
+                let detail = "pass either a point spread function file or optical parameters";
+                grana_log::error!(target: "grana::deconvolve", "{detail}");
+                grana_log::alert!("{}", console::deconvolve_failed(language, detail));
+                return Some(ExitCode::FAILURE);
+            }
+            match Psf::read_file(&path) {
+                Ok(psf) => psf,
+                Err(detail) => {
+                    grana_log::error!(target: "grana::deconvolve", path = %path.display(), %detail, "failed to read the point spread function");
+                    grana_log::alert!("{}", console::deconvolve_failed(language, &detail));
+                    return Some(ExitCode::FAILURE);
+                }
+            }
+        }
+        None => {
+            let (numerical_aperture, wavelength) = (numerical_aperture?, wavelength?);
+            let Some(params) =
+                PsfParams::checked(numerical_aperture, wavelength, immersion, sample, depth)
+            else {
+                grana_log::error!(target: "grana::deconvolve", "the optical parameters lie outside their physical ranges");
+                grana_log::alert!("{}", console::deconvolve_optics(language));
+                return Some(ExitCode::FAILURE);
+            };
+            Psf::theoretical(params)
+        }
     };
     if !(1..=1000).contains(&iterations) || !tikhonov.is_finite() || tikhonov < 0.0 {
         grana_log::error!(target: "grana::deconvolve", "the deconvolution settings lie outside their ranges");
@@ -74,7 +101,6 @@ pub fn command(arguments: &[String]) -> Option<ExitCode> {
         return Some(ExitCode::FAILURE);
     }
     let settings = grana_stitch::Settings::new(iterations, tikhonov);
-    let psf = Psf::theoretical(params);
     let dataset = match grana_stitch::load_bdv(std::path::Path::new(xml), timepoint, &|_| {
         psf.clone()
     }) {

@@ -546,12 +546,7 @@ impl Protocol {
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
             }
             if let Some(classifier) = &spec.classifier {
-                let set = builder
-                    .scene
-                    .objects
-                    .get(id)
-                    .expect("the staged object set exists");
-                let classifier = classifier.classifier(set, &keys)?;
+                let classifier = classifier.classifier()?;
                 builder.scene.install_classifier(id, classifier);
             }
             let grouping = {

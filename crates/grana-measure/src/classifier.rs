@@ -1,9 +1,10 @@
+use std::sync::Arc;
+
 use grana_i18n::Fault;
 
 use crate::column::{Column, Unit};
 use crate::measured::Measured;
-use crate::metric::Measurement;
-use crate::table::{Objects, Table};
+use crate::table::Table;
 
 pub const CLASS_KEY: &str = "classifier_class";
 pub const CLASS_LABEL: &str = "classifier class";
@@ -13,7 +14,7 @@ const MINIMUM_SAMPLES: usize = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Classifier {
-    features: Vec<Measurement>,
+    features: Vec<String>,
     classes: Vec<String>,
     mean: Vec<f64>,
     scale: Vec<f64>,
@@ -25,7 +26,7 @@ pub struct Classifier {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClassifierState {
-    pub features: Vec<Measurement>,
+    pub features: Vec<String>,
     pub classes: Vec<String>,
     pub mean: Vec<f64>,
     pub scale: Vec<f64>,
@@ -36,13 +37,8 @@ pub struct ClassifierState {
 }
 
 impl Classifier {
-    pub fn train(
-        table: &Table,
-        keys: &[String],
-        features: &[Measurement],
-        positives: &[u32],
-    ) -> Result<Self, Fault> {
-        let columns = feature_columns(table, keys, features)?;
+    pub fn train(table: &Table, features: &[String], positives: &[u32]) -> Result<Self, Fault> {
+        let columns = feature_columns(table, features)?;
         let rows = table.rows();
         if rows == 0 {
             return Err(Fault::ClassifierMeasurements);
@@ -75,7 +71,7 @@ impl Classifier {
             });
         }
         Self::fit(
-            features,
+            features.to_vec(),
             vec!["Other".to_string(), "Target".to_string()],
             samples,
             labels,
@@ -85,12 +81,11 @@ impl Classifier {
 
     pub fn train_labelled(
         table: &Table,
-        keys: &[String],
-        features: &[Measurement],
+        features: &[String],
         labels: &[Option<u32>],
         names: &[String],
     ) -> Result<Self, Fault> {
-        let columns = feature_columns(table, keys, features)?;
+        let columns = feature_columns(table, features)?;
         if labels.len() != table.rows() {
             return Err(Fault::ClassifierRows);
         }
@@ -143,11 +138,11 @@ impl Classifier {
                 rows: samples.len(),
             });
         }
-        Self::fit(features, classes, samples, compact, counts)
+        Self::fit(features.to_vec(), classes, samples, compact, counts)
     }
 
     fn fit(
-        features: &[Measurement],
+        features: Vec<String>,
         classes: Vec<String>,
         samples: Vec<Vec<f64>>,
         labels: Vec<usize>,
@@ -156,7 +151,7 @@ impl Classifier {
         let model = crate::train_softmax(&samples, &labels, classes.len())
             .expect("a gated classifier holds every class with enough finite samples");
         Self::restore(ClassifierState {
-            features: features.to_vec(),
+            features,
             classes,
             mean: model.mean,
             scale: model.scale,
@@ -167,7 +162,7 @@ impl Classifier {
         })
     }
 
-    pub fn features(&self) -> &[Measurement] {
+    pub fn features(&self) -> &[String] {
         &self.features
     }
 
@@ -240,62 +235,17 @@ impl Classifier {
         Some((best as u32, probability))
     }
 
-    fn values(&self, objects: Objects<'_>, object: usize, step: f32) -> Option<Vec<f64>> {
-        let values = self
-            .features
-            .iter()
-            .map(|feature| feature.value(objects, object, step))
-            .collect::<Vec<_>>();
-        values
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(values)
+    pub fn validate(&self, table: &Table) -> Result<(), Fault> {
+        feature_columns(table, &self.features).map(|_| ())
     }
 
-    pub fn probabilities(
-        &self,
-        objects: Objects<'_>,
-        object: usize,
-        step: f32,
-    ) -> Option<Vec<f64>> {
-        let values = self.values(objects, object, step)?;
-        self.probabilities_from_values(&values)
-    }
-
-    pub fn classify(&self, objects: Objects<'_>, object: usize, step: f32) -> Option<(u32, f64)> {
-        let values = self.values(objects, object, step)?;
-        self.classify_values(&values)
-    }
-
-    pub fn score(&self, objects: Objects<'_>, object: usize, step: f32) -> f64 {
-        self.classify(objects, object, step)
-            .map_or(f64::NAN, |(_, probability)| probability)
-    }
-
-    pub fn class_code(&self, objects: Objects<'_>, object: usize, step: f32) -> Option<u32> {
-        self.classify(objects, object, step).map(|(code, _)| code)
-    }
-
-    pub fn scores(&self, table: &Table, keys: &[String]) -> Vec<Measured> {
-        let Some(columns) = self
-            .features
-            .iter()
-            .map(|feature| table.column(&feature.key(keys)))
-            .collect::<Option<Vec<_>>>()
-        else {
+    pub fn scores(&self, table: &Table) -> Vec<Measured> {
+        let Ok(columns) = feature_columns(table, &self.features) else {
             return vec![Measured::ABSENT; table.rows()];
         };
-        let values = columns
-            .iter()
-            .map(|column| table.materialize(*column))
-            .collect::<Vec<_>>();
         (0..table.rows())
             .map(|row| {
-                let sample = values
-                    .iter()
-                    .map(|column| column[row].present())
-                    .collect::<Option<Vec<_>>>();
-                let Some(sample) = sample else {
+                let Some(sample) = row_sample(&columns, row) else {
                     return Measured::ABSENT;
                 };
                 self.classify_values(&sample)
@@ -306,26 +256,13 @@ impl Classifier {
             .collect()
     }
 
-    pub fn class_codes(&self, table: &Table, keys: &[String]) -> Vec<Measured> {
-        let Some(columns) = self
-            .features
-            .iter()
-            .map(|feature| table.column(&feature.key(keys)))
-            .collect::<Option<Vec<_>>>()
-        else {
+    pub fn class_codes(&self, table: &Table) -> Vec<Measured> {
+        let Ok(columns) = feature_columns(table, &self.features) else {
             return vec![Measured::ABSENT; table.rows()];
         };
-        let values = columns
-            .iter()
-            .map(|column| table.materialize(*column))
-            .collect::<Vec<_>>();
         (0..table.rows())
             .map(|row| {
-                let sample = values
-                    .iter()
-                    .map(|column| column[row].present())
-                    .collect::<Option<Vec<_>>>();
-                let Some(sample) = sample else {
+                let Some(sample) = row_sample(&columns, row) else {
                     return Measured::ABSENT;
                 };
                 self.classify_values(&sample)
@@ -362,6 +299,16 @@ impl Classifier {
         } = state;
         if features.is_empty() {
             return Err(Fault::ClassifierKeepFeatures);
+        }
+        if features
+            .iter()
+            .any(|key| key.trim().is_empty() || key == CLASS_KEY || key == PROBABILITY_KEY)
+            || features
+                .iter()
+                .enumerate()
+                .any(|(index, key)| features[..index].contains(key))
+        {
+            return Err(Fault::ClassifierFeatureSet);
         }
         if classes.len() < 2
             || classes.iter().any(|name| name.trim().is_empty())
@@ -410,27 +357,25 @@ impl Classifier {
     }
 }
 
-fn feature_columns(
-    table: &Table,
-    keys: &[String],
-    features: &[Measurement],
-) -> Result<Vec<std::sync::Arc<Vec<Measured>>>, Fault> {
+fn feature_columns(table: &Table, features: &[String]) -> Result<Vec<Arc<Vec<Measured>>>, Fault> {
     if features.is_empty() {
         return Err(Fault::ClassifierFeatures);
     }
     features
         .iter()
-        .map(|feature| {
-            let key = feature.key(keys);
+        .map(|key| {
             let column = table
-                .column(&key)
-                .ok_or(Fault::ClassifierMeasurement { key })?;
+                .column(key)
+                .ok_or_else(|| Fault::ClassifierMeasurement { key: key.clone() })?;
+            if table.columns()[column].is_categorical() {
+                return Err(Fault::ClassifierFeatureSet);
+            }
             Ok(table.materialize(column))
         })
         .collect()
 }
 
-fn row_sample(columns: &[std::sync::Arc<Vec<Measured>>], row: usize) -> Option<Vec<f64>> {
+fn row_sample(columns: &[Arc<Vec<Measured>>], row: usize) -> Option<Vec<f64>> {
     if row >= columns.first()?.len() {
         return None;
     }

@@ -1051,7 +1051,8 @@ impl Session {
             fingerprint,
         )
         .with_animations(self.document.animations.clone())
-        .with_figure(self.document.figure.clone());
+        .with_figure(self.document.figure.clone())
+        .with_localizations(self.localization.records());
         let root = parent.join(format!(
             "{}.{}",
             crate::slug(scene.dataset.name()),

@@ -6,6 +6,7 @@ use std::time::Duration;
 use grana_animation::{Animations, Timeline};
 use grana_board::Figure;
 use grana_display::CameraState;
+use grana_localization::LocalizationReport;
 use grana_scene::{Dataset, Measure, MeasureState, Presentation, Scene, SceneShape, SceneState};
 use grana_store::SpillStore;
 use grana_sync::Cancel;
@@ -17,7 +18,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 19;
+const VERSION: u32 = 20;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -85,6 +86,32 @@ pub struct Project {
     pub views: Vec<NamedView>,
     pub panes: Vec<Pane>,
     pub figure: Figure,
+    pub localizations: Vec<LocalizationRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LocalizationRecord {
+    set: u64,
+    layer: u32,
+    report: LocalizationReport,
+}
+
+impl LocalizationRecord {
+    pub fn new(set: u64, layer: u32, report: LocalizationReport) -> Self {
+        Self { set, layer, report }
+    }
+
+    pub fn set(&self) -> u64 {
+        self.set
+    }
+
+    pub fn layer(&self) -> u32 {
+        self.layer
+    }
+
+    pub fn report(&self) -> &LocalizationReport {
+        &self.report
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -287,6 +314,7 @@ impl Project {
             views,
             panes,
             figure: Figure::default(),
+            localizations: Vec::new(),
         }
     }
 
@@ -294,6 +322,12 @@ impl Project {
     pub fn with_animations(mut self, animations: Animations) -> Self {
         self.view.timeline = animations.current().clone();
         self.animations = animations;
+        self
+    }
+
+    #[must_use]
+    pub fn with_localizations(mut self, localizations: Vec<LocalizationRecord>) -> Self {
+        self.localizations = localizations;
         self
     }
 

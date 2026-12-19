@@ -46,8 +46,8 @@ use grana_warp::{Grid, Warp};
 use crate::codec::{Decode, Reader, reserve};
 use crate::encode::{TAG_CELLS, TAG_FILAMENTS, TAG_SPINES, TAG_SPOTS, TAG_SURFACES};
 use crate::project::{
-    Export, GEOMETRY_LIMIT, NamedView, Pane, Project, SPOT_LIMIT, Shape, Source, TOPOLOGY_LIMIT,
-    ViewState,
+    Export, GEOMETRY_LIMIT, LocalizationRecord, NamedView, Pane, Project, SPOT_LIMIT, Shape,
+    Source, TOPOLOGY_LIMIT, ViewState,
 };
 
 const FAULT_LENGTH: &str = "the project data declares a length it cannot hold";
@@ -69,6 +69,7 @@ impl Decode for Project {
         let views = Vec::<NamedView>::decode(reader)?;
         let panes = Vec::<Pane>::decode(reader)?;
         let figure = grana_board::Figure::decode(reader)?;
+        let localizations = Vec::<LocalizationRecord>::decode(reader)?;
         if panes.is_empty()
             || view.timeline != *animations.current()
             || !figure.valid()
@@ -77,6 +78,14 @@ impl Decode for Project {
                 .any(|name| !views.iter().any(|view| view.name == name))
         {
             return Err(FAULT_SHAPE);
+        }
+        let mut reported = HashSet::with_capacity(localizations.len());
+        for record in &localizations {
+            if !scene.sets().iter().any(|set| set.id() == record.set())
+                || !reported.insert(record.set())
+            {
+                return Err(FAULT_VALUE);
+            }
         }
         let project = Self {
             shape,
@@ -89,6 +98,7 @@ impl Decode for Project {
             views,
             panes,
             figure,
+            localizations,
         };
         let unique = {
             let mut names = HashSet::with_capacity(project.views.len());
@@ -2554,7 +2564,7 @@ impl Decode for ObjectColoc {
 
 impl Decode for ClassifierState {
     fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
-        let features = Vec::<Measurement>::decode(reader)?;
+        let features = Vec::<String>::decode(reader)?;
         let classes = Vec::<String>::decode(reader)?;
         let mean = Vec::<f64>::decode(reader)?;
         let scale = Vec::<f64>::decode(reader)?;

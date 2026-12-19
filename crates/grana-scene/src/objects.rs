@@ -1965,29 +1965,8 @@ impl Objects {
                         .collect(),
                 ))
             }
-            ObjectColor::ClassifierProbability => {
-                let Some(classifier) = set.classifier() else {
-                    return Ok(None);
-                };
-                Ok(Some(
-                    (0..frame.object_count())
-                        .map(|object| classifier.score(frame.objects(), object, step) as f32)
-                        .collect(),
-                ))
-            }
-            ObjectColor::ClassifierClass => {
-                let Some(classifier) = set.classifier() else {
-                    return Ok(None);
-                };
-                Ok(Some(
-                    (0..frame.object_count())
-                        .map(|object| {
-                            classifier
-                                .class_code(frame.objects(), object, step)
-                                .map_or(f32::NAN, |code| code as f32)
-                        })
-                        .collect(),
-                ))
+            ObjectColor::ClassifierClass | ObjectColor::ClassifierProbability => {
+                unreachable!("a classifier color reads the measurement table of its set")
             }
             ObjectColor::External(index) => {
                 let Some(column) = set.external_columns().get(index as usize) else {
@@ -2264,14 +2243,15 @@ impl Objects {
                 };
                 Ok(extent_of(&child.values(&parents.objects(), field)))
             }
-            ObjectColor::Formula(_) => {
-                unreachable!("a formula color reads the measurement table of its set")
+            ObjectColor::Formula(_)
+            | ObjectColor::ClassifierClass
+            | ObjectColor::ClassifierProbability => {
+                unreachable!("a table column color reads the measurement table of its set")
             }
             ObjectColor::External(_)
             | ObjectColor::Identity
-            | ObjectColor::ClassifierClass
             | ObjectColor::Measurement(grana_measure::Measurement::SpineType) => Ok(None),
-            ObjectColor::Coloc { .. } | ObjectColor::ClassifierProbability => {
+            ObjectColor::Coloc { .. } => {
                 let Some(values) = self.metric_values(id, metric, time)? else {
                     return Ok(None);
                 };

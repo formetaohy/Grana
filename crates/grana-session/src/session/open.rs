@@ -271,7 +271,8 @@ impl Session {
             fingerprint,
         )
         .with_animations(animations)
-        .with_figure(self.document.figure.clone());
+        .with_figure(self.document.figure.clone())
+        .with_localizations(self.localization.records());
         let hash = self.document_hash();
         self.tasks.document = Some(ProjectTransfer::save(project, path, hash));
     }
@@ -526,6 +527,7 @@ impl Session {
         self.document.history.clear();
         let mut imports = true;
         let mut restored = Restored::Fresh;
+        let mut localization_records = Vec::new();
         if let Some(pending) = self.pending.take() {
             let matched = match fingerprint {
                 Some(full) => pending.project.matches(&scene.dataset, full),
@@ -564,6 +566,7 @@ impl Session {
                             self.document.views = pending.project.views;
                             self.document.panes = pending.project.panes;
                             self.document.figure = pending.project.figure;
+                            localization_records = pending.project.localizations;
                             self.document.export = view.export;
                             self.document.view = Some(view);
                             self.document.project = Some(pending.path);
@@ -594,6 +597,7 @@ impl Session {
         if let Some(full) = fingerprint {
             match self.fields.take(self.series_index, full) {
                 Recovered::Field(field) => {
+                    localization_records = field.localizations.clone();
                     self.recover_field(*field);
                     imports = false;
                     if restored == Restored::Fresh {
@@ -610,6 +614,10 @@ impl Session {
             }
         }
         self.fingerprint = fingerprint;
+        self.localization.clear();
+        if let Some(scene) = self.document.scene.as_ref() {
+            self.localization.restore(scene, localization_records);
+        }
         self.replace();
         self.document.mask_stamps.clear();
         self.mask_extents.clear();
