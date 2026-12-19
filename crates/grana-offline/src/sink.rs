@@ -1,11 +1,13 @@
 use std::path::PathBuf;
+use std::time::Instant;
 
 use grana_archive::{Channel, Fill, ImageSpec};
 use grana_render::Pixels;
 use grana_scene::Scene;
 use grana_sync::Cancel;
-use grana_video::{Recorder, Sequence};
+use grana_video::{MovieFrames, Sequence, Timing, encode_rgba_png};
 use grana_volume::{Extent, Level, Spacing, VoxelData};
+use rayon::prelude::*;
 
 use grana_i18n::Fault;
 
@@ -18,21 +20,138 @@ const CHANNELS: [(&str, [f32; 3]); 4] = [
     ("Alpha", [1.0, 1.0, 1.0]),
 ];
 
+const CHUNK_BYTES: u64 = 64 << 20;
+
+const MAX_CHUNK: usize = 8;
+
 pub(crate) enum Output {
     Path(PathBuf),
     Picture { pixels: Vec<u8>, size: [u32; 2] },
 }
 
 pub(crate) enum Sink {
-    Png { path: PathBuf },
-    Tiff { path: PathBuf },
-    Figure { path: PathBuf },
-    Movie { path: PathBuf, recorder: Recorder },
-    Sequence { sequence: Sequence },
-    Picture { pixels: Option<(Vec<u8>, [u32; 2])> },
+    Png {
+        path: PathBuf,
+    },
+    Tiff {
+        path: PathBuf,
+    },
+    Figure {
+        path: PathBuf,
+    },
+    Movie {
+        frames: MovieFrames,
+        pending: Vec<(u32, Vec<u8>)>,
+        size: [u32; 2],
+        transparent: bool,
+        timing: Timing,
+    },
+    Sequence {
+        sequence: Sequence,
+        pending: Vec<(u32, Vec<u16>)>,
+        size: [u32; 2],
+        samples: usize,
+        transparent: bool,
+        timing: Timing,
+    },
+    Picture {
+        pixels: Option<(Vec<u8>, [u32; 2])>,
+    },
+}
+
+fn chunk_limit(size: [u32; 2], bytes_per_pixel: u64) -> usize {
+    let frame = u64::from(size[0]) * u64::from(size[1]) * bytes_per_pixel;
+    (CHUNK_BYTES / frame.max(1)).clamp(1, MAX_CHUNK as u64) as usize
+}
+
+fn quantize16(picture: Pixels<'_>, size: [u32; 2], samples: usize, transparent: bool) -> Vec<u16> {
+    let quantizer = Quantizer::new(size, samples, Depth::Sixteen, transparent, false);
+    let stride = quantizer.stride();
+    let mut data = vec![0u16; stride * size[1] as usize];
+    for (line, row) in data.chunks_mut(stride).enumerate() {
+        quantizer.row16(line as u32, picture.row(line as u32), row);
+    }
+    data
+}
+
+fn flush_sequence(
+    sequence: &mut Sequence,
+    pending: &mut Vec<(u32, Vec<u16>)>,
+    size: [u32; 2],
+    samples: usize,
+    timing: &mut Timing,
+) -> Result<(), Fault> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let stride = size[0] as usize * samples;
+    let started = Instant::now();
+    let encoded = pending
+        .par_iter()
+        .map(|(time, data)| {
+            let png = grana_raster::encode16_stream(size, samples, &mut |line, out| {
+                let start = line as usize * stride;
+                out.copy_from_slice(&data[start..start + stride]);
+                Ok(())
+            })
+            .map_err(|error| Fault::external(error.to_string()))?;
+            Ok((*time, png))
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    timing.encode_ms += started.elapsed().as_secs_f64() * 1.0e3;
+    timing.chunks += 1;
+    let started = Instant::now();
+    for (time, png) in encoded {
+        sequence
+            .push(time, &png)
+            .map_err(|error| Fault::external(error.to_string()))?;
+    }
+    timing.write_ms += started.elapsed().as_secs_f64() * 1.0e3;
+    pending.clear();
+    Ok(())
+}
+
+fn flush_movie(
+    frames: &mut MovieFrames,
+    pending: &mut Vec<(u32, Vec<u8>)>,
+    size: [u32; 2],
+    timing: &mut Timing,
+) -> Result<(), Fault> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    let encoded = pending
+        .par_iter()
+        .map(|(time, rgba)| {
+            encode_rgba_png(size, rgba)
+                .map(|png| (*time, png))
+                .map_err(|error| Fault::external(error.to_string()))
+        })
+        .collect::<Result<Vec<_>, Fault>>()?;
+    timing.encode_ms += started.elapsed().as_secs_f64() * 1.0e3;
+    timing.chunks += 1;
+    let started = Instant::now();
+    for (time, png) in encoded {
+        frames
+            .push_png(time, &png)
+            .map_err(|error| Fault::external(error.to_string()))?;
+    }
+    timing.write_ms += started.elapsed().as_secs_f64() * 1.0e3;
+    pending.clear();
+    Ok(())
 }
 
 impl Sink {
+    pub(crate) fn timing(&self) -> Timing {
+        match self {
+            Self::Movie { timing, .. } | Self::Sequence { timing, .. } => *timing,
+            Self::Png { .. } | Self::Tiff { .. } | Self::Figure { .. } | Self::Picture { .. } => {
+                Timing::default()
+            }
+        }
+    }
+
     pub(crate) fn push(
         &mut self,
         time: u32,
@@ -133,56 +252,74 @@ impl Sink {
                 *pixels = Some((crate::quantize::rgba8(picture, transparent), size));
                 Ok(())
             }
-            Self::Movie { recorder, .. } => {
-                let quantizer = Quantizer::new(size, 4, Depth::Eight, transparent, true);
-                let stride = quantizer.stride();
-                let mut frame = vec![0u8; stride * size[1] as usize];
-                for (line, row) in frame.chunks_mut(stride).enumerate() {
-                    quantizer.row(line as u32, picture.row(line as u32), row);
+            Self::Movie {
+                frames,
+                pending,
+                size,
+                transparent,
+                timing,
+            } => {
+                let rgba = crate::quantize::rgba8(picture, *transparent);
+                pending.push((time, rgba));
+                if pending.len() >= chunk_limit(*size, 4) {
+                    flush_movie(frames, pending, *size, timing)?;
                 }
-                recorder
-                    .push(frame)
-                    .map_err(|error| Fault::external(error.to_string()))
+                Ok(())
             }
-            Self::Sequence { sequence } => {
-                let quantizer = Quantizer::new(
-                    size,
-                    samples(transparent),
-                    Depth::Sixteen,
-                    transparent,
-                    false,
-                );
-                let png =
-                    grana_raster::encode16_stream(size, quantizer.samples(), &mut |line, row| {
-                        quantizer.row16(line, picture.row(line), row);
-                        Ok(())
-                    })
-                    .map_err(|error| Fault::external(error.to_string()))?;
-                sequence
-                    .push(time, &png)
-                    .map_err(|error| Fault::external(error.to_string()))
+            Self::Sequence {
+                sequence,
+                pending,
+                size,
+                samples,
+                transparent,
+                timing,
+            } => {
+                let data = quantize16(picture, *size, *samples, *transparent);
+                pending.push((time, data));
+                if pending.len() >= chunk_limit(*size, (*samples as u64) * 2) {
+                    flush_sequence(sequence, pending, *size, *samples, timing)?;
+                }
+                Ok(())
             }
         }
     }
 
-    pub(crate) fn finish(self) -> Result<Output, Fault> {
+    pub(crate) fn finish(self) -> Result<(Output, Timing), Fault> {
         match self {
-            Self::Png { path } => Ok(Output::Path(path)),
-            Self::Tiff { path } => Ok(Output::Path(path)),
-            Self::Figure { path } => Ok(Output::Path(path)),
-            Self::Movie { path, recorder } => {
-                recorder
+            Self::Png { path } => Ok((Output::Path(path), Timing::default())),
+            Self::Tiff { path } => Ok((Output::Path(path), Timing::default())),
+            Self::Figure { path } => Ok((Output::Path(path), Timing::default())),
+            Self::Movie {
+                mut frames,
+                mut pending,
+                size,
+                timing: mut elapsed,
+                ..
+            } => {
+                flush_movie(&mut frames, &mut pending, size, &mut elapsed)?;
+                let (path, movie) = frames
                     .finish()
                     .map_err(|error| Fault::external(error.to_string()))?;
-                Ok(Output::Path(path))
+                elapsed.add(movie);
+                Ok((Output::Path(path), elapsed))
             }
-            Self::Sequence { sequence } => sequence
-                .finish()
-                .map(Output::Path)
-                .map_err(|error| Fault::external(error.to_string())),
+            Self::Sequence {
+                mut sequence,
+                mut pending,
+                size,
+                samples,
+                timing: mut elapsed,
+                ..
+            } => {
+                flush_sequence(&mut sequence, &mut pending, size, samples, &mut elapsed)?;
+                let path = sequence
+                    .finish()
+                    .map_err(|error| Fault::external(error.to_string()))?;
+                Ok((Output::Path(path), elapsed))
+            }
             Self::Picture { pixels } => {
                 let (pixels, size) = pixels.expect("a picture sink stored its frame");
-                Ok(Output::Picture { pixels, size })
+                Ok((Output::Picture { pixels, size }, Timing::default()))
             }
         }
     }
@@ -192,11 +329,26 @@ impl Sink {
             Self::Png { path } | Self::Tiff { path } | Self::Figure { path } => {
                 remove_partial(&path);
             }
-            Self::Movie { path, recorder } => {
-                recorder.abort();
-                remove_partial(&path);
+            Self::Movie {
+                mut frames,
+                mut pending,
+                size,
+                timing: mut elapsed,
+                ..
+            } => {
+                let _ = flush_movie(&mut frames, &mut pending, size, &mut elapsed);
             }
-            Self::Sequence { sequence } => sequence.discard(),
+            Self::Sequence {
+                mut sequence,
+                mut pending,
+                size,
+                samples,
+                timing: mut elapsed,
+                ..
+            } => {
+                let _ = flush_sequence(&mut sequence, &mut pending, size, samples, &mut elapsed);
+                sequence.discard();
+            }
             Self::Picture { .. } => {}
         }
     }

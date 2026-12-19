@@ -75,6 +75,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                             objects,
                             detail,
                             resumed,
+                            ..
                         } => {
                             let suffix = match resumed {
                                 true => " (resumed)",

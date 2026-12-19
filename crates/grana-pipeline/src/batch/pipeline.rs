@@ -30,7 +30,7 @@ use super::distance;
 use super::profile;
 use super::resume::{DatasetResult, LabelArtifact, artifact_of, build, label_of};
 use super::sholl;
-use super::{DatasetEntry, Event, RESULT, Task};
+use super::{DatasetEntry, DecodeStats, Event, RESULT, Task};
 
 pub(super) struct Report {
     pub(super) objects: usize,
@@ -39,6 +39,7 @@ pub(super) struct Report {
     pub(super) labels: Vec<LabelArtifact>,
     pub(super) voxel: [f32; 3],
     pub(super) calibration: grana_volume::Calibration,
+    pub(super) decode: DecodeStats,
 }
 
 pub(super) fn analyse(
@@ -97,6 +98,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         path: path.display().to_string(),
         detail: error.to_string(),
     })?);
+    let decode_before = reader.decode();
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
     let name = dataset.title();
@@ -537,6 +539,25 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             labels.push(label_of(Path::new(export.path()), task.cancel)?);
         }
     }
+    let decode = match (decode_before, reader.decode()) {
+        (Some(before), Some(after)) => {
+            let decoded = after.decoded_bytes().saturating_sub(before.decoded_bytes());
+            let requested = after
+                .requested_bytes()
+                .saturating_sub(before.requested_bytes());
+            DecodeStats {
+                decoded_bytes: decoded,
+                requested_bytes: requested,
+                blocks: after.blocks().saturating_sub(before.blocks()),
+                amplification: if requested > 0 {
+                    decoded as f32 / requested as f32
+                } else {
+                    0.0
+                },
+            }
+        }
+        _ => DecodeStats::default(),
+    };
     let report = Report {
         objects,
         detail: detail.join("; "),
@@ -544,6 +565,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         labels,
         voxel: scene.dataset.voxel_size().to_array(),
         calibration: scene.dataset.pyramid().calibration(),
+        decode,
     };
     let animation = task.protocol.selected_timeline();
     let figure = task

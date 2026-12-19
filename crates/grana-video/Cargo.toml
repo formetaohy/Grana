@@ -13,6 +13,7 @@ grana-raster = { workspace = true }
 grana-sync = { workspace = true }
 openh264 = { workspace = true }
 png = { workspace = true }
+rayon = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }

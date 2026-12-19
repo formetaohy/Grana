@@ -299,17 +299,25 @@ impl Plan {
     }
 
     pub(crate) fn fingerprint(&self) -> String {
+        let kind = match &self.destination {
+            Destination::Sequence { stem, .. } => format!("sequence|{stem}"),
+            Destination::Movie { .. } => format!("movie|{}", self.fps),
+            Destination::Image { .. } => "image".to_string(),
+            Destination::Figure { .. } => "figure".to_string(),
+            Destination::Lineage { .. } => "lineage".to_string(),
+            Destination::Chart { .. } => "chart".to_string(),
+            Destination::Picture => "picture".to_string(),
+        };
         let mut text = format!(
-            "{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{}|{}|{:?}",
+            kind,
             self.size.width(),
             self.size.height(),
             self.transparent,
+            self.fps,
             self.samples,
             self.region
         );
-        if let Destination::Sequence { stem, .. } = &self.destination {
-            text.push_str(&format!("|{stem}"));
-        }
         if let Some(fingerprint) = &self.fingerprint {
             text.push('|');
             text.push_str(fingerprint);

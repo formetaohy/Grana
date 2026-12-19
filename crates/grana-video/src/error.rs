@@ -22,4 +22,8 @@ pub enum Error {
     Incomplete { index: u32, frames: u32 },
     #[error("the frame sequence at {} cannot be resumed: {detail}", path.display())]
     Resume { path: PathBuf, detail: String },
+    #[error("the movie checkpoint at {} cannot be resumed: {detail}", path.display())]
+    Checkpoint { path: PathBuf, detail: String },
+    #[error("the movie checkpoint at {} failed its integrity check: {detail}; rerun the render with --resume to rebuild damaged frames", path.display())]
+    Integrity { path: PathBuf, detail: String },
 }

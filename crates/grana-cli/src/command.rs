@@ -24,7 +24,7 @@ pub(crate) enum Command {
     Inspect(InspectArgs),
     #[command(
         about = "Render a dataset or project to an image, figure, movie or frame sequence",
-        after_help = "Examples:\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana render dataset.ome.zarr movie.mp4 --width 512 --params render.toml\n  grana render project.grana frames/ --resume --events\n  grana verify out.png"
+        after_help = "Examples:\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana render dataset.ome.zarr movie.mp4 --width 512 --params render.toml\n  grana render dataset.ome.zarr movie.mp4 --resume --events\n  grana render project.grana frames/ --resume --events\n  grana verify out.png"
     )]
     Render(RenderArgs),
     #[command(
@@ -96,7 +96,7 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Install, list and manage analysis plugins",
-        after_help = "Examples:\n  grana plugin init my-plugin\n  grana plugin dev my-plugin\n  grana plugin install ./my-plugin\n  grana plugin trust list"
+        after_help = "Examples:\n  grana plugin init my-plugin\n  grana plugin dev my-plugin\n  grana plugin install ./my-plugin\n  grana plugin channel set stable https://example.com/stable\n  grana plugin update my-plugin\n  grana plugin trust list"
     )]
     Plugin {
         #[command(subcommand)]
@@ -201,7 +201,10 @@ pub(crate) struct RenderArgs {
     pub save_view: Option<String>,
     #[arg(long, help = "Texture budget in MiB (positive whole number)")]
     pub budget: Option<u64>,
-    #[arg(long, help = "Resume a frame sequence folder from its verified frames")]
+    #[arg(
+        long,
+        help = "Resume a frame sequence folder or movie file from its verified frame checkpoints"
+    )]
     pub resume: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
@@ -542,7 +545,7 @@ pub(crate) enum S3Command {
 pub(crate) enum BenchCommand {
     #[command(
         about = "Benchmark a headless render and report decode, GPU and cache metrics",
-        after_help = "Examples:\n  grana bench render dataset.ome.zarr --width 128 --height 128 --frame 0 --output render.toml\n  grana bench render dataset.ome.zarr --budget 512 --repeats 3 --output render.toml"
+        after_help = "Examples:\n  grana bench render dataset.ome.zarr --width 128 --height 128 --frame 0 --output render.toml\n  grana bench render dataset.ome.zarr --budget 512 --repeats 3 --output render.toml\n  grana bench render https://example.com/data.ome.zarr --budgets 64,128,256 --output matrix.toml"
     )]
     Render(BenchRenderArgs),
     #[command(
@@ -616,8 +619,13 @@ pub(crate) struct BenchRenderArgs {
         help = "Number of timed repetitions (at least 1)"
     )]
     pub repeats: usize,
-    #[arg(long, help = "Texture budget in MiB (positive whole number)")]
-    pub budget: Option<u64>,
+    #[arg(
+        long = "budget",
+        alias = "budgets",
+        value_delimiter = ',',
+        help = "Texture budget in MiB (positive whole number); repeat or comma separate for a low memory matrix"
+    )]
+    pub budgets: Vec<u64>,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
@@ -751,6 +759,58 @@ pub(crate) enum PluginCommand {
         channel: Option<String>,
     },
     #[command(
+        about = "Update installed plugins from their configured release channel or an offline package",
+        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin update my-plugin --channel stable\n  grana plugin update my-plugin --archive my-plugin.tar.gz\n  grana plugin update my-plugin --version 2"
+    )]
+    Update {
+        #[arg(help = "Installed plugin to update; omit to update every installed plugin")]
+        name: Option<String>,
+        #[arg(
+            long,
+            help = "Update every installed plugin; cannot be combined with a plugin name"
+        )]
+        all: bool,
+        #[arg(
+            long,
+            help = "Release channel to resolve; defaults to the installed channel or stable"
+        )]
+        channel: Option<String>,
+        #[arg(
+            long,
+            help = "Exact version to install and lock; defaults to the channel source version"
+        )]
+        version: Option<u32>,
+        #[arg(long, help = "Plugin source overriding the configured channel source")]
+        source: Option<String>,
+        #[arg(
+            long,
+            alias = "offline",
+            help = "Offline plugin tar.gz package to refresh the installed plugin from"
+        )]
+        archive: Option<PathBuf>,
+    },
+    #[command(
+        about = "Configure plugin update channel sources",
+        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin channel set beta ./nightly-package\n  grana plugin channel list\n  grana plugin channel remove beta"
+    )]
+    Channel {
+        #[command(subcommand)]
+        command: PluginChannelCommand,
+    },
+    #[command(
+        about = "Lock installed plugins to a version so updates stay on it",
+        after_help = "Examples:\n  grana plugin lock my-plugin --version 2\n  grana plugin lock set my-plugin --version 2\n  grana plugin lock list\n  grana plugin lock remove my-plugin"
+    )]
+    Lock(PluginLockArgs),
+    #[command(
+        about = "Remove a plugin version lock",
+        after_help = "Examples:\n  grana plugin unlock my-plugin"
+    )]
+    Unlock {
+        #[arg(help = "Plugin name")]
+        name: String,
+    },
+    #[command(
         about = "Roll back an installed plugin to an archived version",
         after_help = "Examples:\n  grana plugin rollback my-plugin\n  grana plugin rollback my-plugin --version 1"
     )]
@@ -826,7 +886,7 @@ pub(crate) enum PluginCommand {
         channel: Option<String>,
     },
     #[command(
-        about = "Show recent plugin install, rollback, remove, export and import records",
+        about = "Show recent plugin install, update, rollback, remove, export and import records",
         after_help = "Examples:\n  grana plugin audit\n  grana plugin audit --limit 50"
     )]
     Audit {
@@ -837,6 +897,79 @@ pub(crate) enum PluginCommand {
         )]
         limit: usize,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PluginChannelCommand {
+    #[command(
+        alias = "add",
+        about = "Set the source of a plugin update channel",
+        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin channel set beta ./nightly-package"
+    )]
+    Set {
+        #[arg(help = "Release channel name such as stable or beta")]
+        name: String,
+        #[arg(help = "Plugin folder, manifest, archive, url or git+repository")]
+        source: String,
+    },
+    #[command(
+        about = "Remove a plugin update channel",
+        after_help = "Examples:\n  grana plugin channel remove beta"
+    )]
+    Remove {
+        #[arg(help = "Release channel name")]
+        name: String,
+    },
+    #[command(
+        about = "List configured plugin update channels",
+        after_help = "Examples:\n  grana plugin channel list"
+    )]
+    List,
+}
+
+#[derive(Args)]
+pub(crate) struct PluginLockArgs {
+    #[command(subcommand)]
+    pub command: Option<PluginLockCommand>,
+    #[arg(help = "Plugin name to lock without a subcommand")]
+    pub name: Option<String>,
+    #[arg(
+        long,
+        help = "Version to lock when no subcommand is given; defaults to the installed version"
+    )]
+    pub version: Option<u32>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PluginLockCommand {
+    #[command(
+        alias = "add",
+        about = "Lock a plugin to a version",
+        after_help = "Examples:\n  grana plugin lock set my-plugin --version 2\n  grana plugin lock set my-plugin"
+    )]
+    Set {
+        #[arg(help = "Plugin name")]
+        name: String,
+        #[arg(
+            long,
+            help = "Version to lock; defaults to the currently installed version"
+        )]
+        version: Option<u32>,
+    },
+    #[command(
+        alias = "clear",
+        about = "Remove a plugin version lock",
+        after_help = "Examples:\n  grana plugin lock remove my-plugin"
+    )]
+    Remove {
+        #[arg(help = "Plugin name")]
+        name: String,
+    },
+    #[command(
+        about = "List locked plugins",
+        after_help = "Examples:\n  grana plugin lock list"
+    )]
+    List,
 }
 
 #[derive(Subcommand)]

@@ -11,13 +11,15 @@ use grana_sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use thiserror::Error;
 
 use crate::audit::{self, AuditEntry};
+use crate::channel::{self, Channel};
 use crate::compile;
 use crate::diagnostic::Diagnostic;
 use crate::history;
 use crate::host::{HostError, Plugin};
+use crate::lock::{self, Lock};
 use crate::package;
 use crate::source;
-use crate::trust::{self, TrustedKey};
+use crate::trust::{self, SignatureStatus, TrustedKey};
 
 const DIRECTORY: &str = "plugins";
 
@@ -32,6 +34,7 @@ pub(crate) enum Location {
 #[derive(Clone)]
 struct Installed {
     plugin: Arc<Plugin>,
+    signature: SignatureStatus,
     location: Location,
 }
 
@@ -61,21 +64,31 @@ pub struct Entry {
     digest: Digest,
     capabilities: Capabilities,
     parameters: Parameters,
+    signature: SignatureStatus,
 }
 
 impl Entry {
-    fn of(plugin: &Plugin) -> Self {
-        Self::from_manifest(plugin.manifest(), plugin.digest())
+    fn of(held: &Installed) -> Self {
+        Self::from_manifest(
+            held.plugin.manifest(),
+            held.plugin.digest(),
+            held.signature.clone(),
+        )
     }
 
-    fn from_manifest(manifest: &Manifest, digest: Digest) -> Self {
+    fn from_manifest(manifest: &Manifest, digest: Digest, signature: SignatureStatus) -> Self {
         Self {
             name: manifest.name.clone(),
             version: manifest.version,
             digest,
             capabilities: manifest.capabilities,
             parameters: manifest.parameters.clone(),
+            signature,
         }
+    }
+
+    pub fn signature(&self) -> &SignatureStatus {
+        &self.signature
     }
 
     pub fn name(&self) -> &str {
@@ -104,6 +117,47 @@ impl Entry {
 
     pub fn pinned(&self) -> Pinned {
         Pinned::new(self.name.clone(), self.digest)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct UpdateOutcome {
+    name: String,
+    previous: u32,
+    current: u32,
+    digest: Digest,
+    changed: bool,
+    signature: String,
+    locked: Option<u32>,
+}
+
+impl UpdateOutcome {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn previous(&self) -> u32 {
+        self.previous
+    }
+
+    pub fn current(&self) -> u32 {
+        self.current
+    }
+
+    pub fn digest(&self) -> Digest {
+        self.digest
+    }
+
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+
+    pub fn signature(&self) -> &str {
+        &self.signature
+    }
+
+    pub fn locked(&self) -> Option<u32> {
+        self.locked
     }
 }
 
@@ -167,6 +221,46 @@ pub enum PluginError {
     UntrustedName { name: String },
     #[error("the plugin audit log at {path} is not valid: {detail}")]
     Audit { path: String, detail: String },
+    #[error("the plugin channel file at {path} is not valid: {detail}")]
+    Channels { path: String, detail: String },
+    #[error("the plugin channel name {name} is not a plain name of at most 64 characters")]
+    ChannelName { name: String },
+    #[error("the plugin channel {name} needs a non-empty source without padding")]
+    ChannelSource { name: String },
+    #[error("the plugin channel {name} is not configured")]
+    ChannelMissing { name: String },
+    #[error("the plugin channel {name} is not configured, so it cannot be removed")]
+    NoChannel { name: String },
+    #[error("the plugin lock file at {path} is not valid: {detail}")]
+    Locks { path: String, detail: String },
+    #[error("the plugin {name} version {detail}")]
+    Version { name: String, detail: String },
+    #[error("the plugin {name} source offers version {actual}, not the requested {requested}")]
+    VersionMismatch {
+        name: String,
+        requested: u32,
+        actual: u32,
+    },
+    #[error("the plugin {name} is not locked to a version")]
+    NotLocked { name: String },
+    #[error(
+        "the plugin {name} is locked to version {locked}, but the source offers version {candidate}"
+    )]
+    Locked {
+        name: String,
+        locked: u32,
+        candidate: u32,
+    },
+    #[error("the plugin source holds {actual}, not the requested plugin {expected}")]
+    NameMismatch { expected: String, actual: String },
+    #[error(
+        "the plugin source offers version {candidate}, older than the installed version {installed}"
+    )]
+    Downgrade {
+        name: String,
+        installed: u32,
+        candidate: u32,
+    },
 }
 
 impl PluginError {
@@ -273,6 +367,32 @@ impl PluginError {
             Self::Trust { .. } => "fix or remove the plugin trust store file",
             Self::UntrustedName { .. } => "list trusted keys with `grana plugin trust list`",
             Self::Audit { .. } => "fix or remove the plugin audit log file",
+            Self::Channels { .. } => "fix or remove the plugin channel file",
+            Self::ChannelName { .. } => {
+                "use a channel name of letters, digits, hyphens, underscores or dots"
+            }
+            Self::ChannelSource { .. } => {
+                "pass a non-empty plugin folder, manifest, archive or url as the channel source"
+            }
+            Self::ChannelMissing { .. } => {
+                "configure it with `grana plugin channel set <channel> <source>` or pass --source <source>"
+            }
+            Self::NoChannel { .. } => "list configured channels with `grana plugin channel list`",
+            Self::Locks { .. } => "fix or remove the plugin lock file",
+            Self::Version { .. } => "pass a positive whole plugin version",
+            Self::VersionMismatch { .. } => {
+                "point the channel source at the requested version or omit --version"
+            }
+            Self::NotLocked { .. } => "list locked plugins with `grana plugin lock list`",
+            Self::Locked { .. } => {
+                "run `grana plugin unlock <name>` before updating, or pass the locked version with --version"
+            }
+            Self::NameMismatch { .. } => {
+                "point the channel source at the package of the named plugin"
+            }
+            Self::Downgrade { .. } => {
+                "install an older package with `grana plugin rollback <name>` or pass --version <version> to pin a downgrade"
+            }
         }
     }
 }
@@ -353,6 +473,7 @@ fn restore(backups: &[(PathBuf, PathBuf)]) {
 }
 
 fn load_one(
+    root: Option<&Path>,
     path: &Path,
     directory: Option<PathBuf>,
     plugins: &mut BTreeMap<String, Installed>,
@@ -384,10 +505,12 @@ fn load_one(
             module: manifest.module_path(path),
         },
     };
+    let signature = trust::inspect(root, path, &manifest, plugin.digest());
     plugins.insert(
         name,
         Installed {
             plugin: Arc::new(plugin),
+            signature,
             location,
         },
     );
@@ -433,7 +556,13 @@ fn scan(root: &Path) -> Result<State, ManifestError> {
         if path.is_dir() {
             match manifest_files(&path) {
                 Ok(found) if found.len() == 1 => {
-                    load_one(&found[0], Some(path), &mut plugins, &mut failures);
+                    load_one(
+                        Some(root),
+                        &found[0],
+                        Some(path),
+                        &mut plugins,
+                        &mut failures,
+                    );
                 }
                 Ok(found) => failures.push(Diagnostic::plain(
                     &path,
@@ -450,7 +579,7 @@ fn scan(root: &Path) -> Result<State, ManifestError> {
                 )),
             }
         } else if is_manifest(&path) {
-            load_one(&path, None, &mut plugins, &mut failures);
+            load_one(Some(root), &path, None, &mut plugins, &mut failures);
         }
     }
     Ok(State {
@@ -544,9 +673,19 @@ impl Registry {
         Ok((path, manifest, digest))
     }
 
+    fn trust_root() -> Option<PathBuf> {
+        grana_dir::data().map(|data| data.join(DIRECTORY))
+    }
+
     pub fn check(source: &Path) -> Result<Entry, PluginError> {
-        let (_, manifest, digest) = Self::checked(source, None)?;
-        Ok(Entry::from_manifest(&manifest, digest))
+        let root = Self::trust_root();
+        Self::check_in(root.as_deref(), source)
+    }
+
+    pub fn check_in(root: Option<&Path>, source: &Path) -> Result<Entry, PluginError> {
+        let (path, manifest, digest) = Self::checked(source, None)?;
+        let signature = trust::inspect(root, &path, &manifest, digest);
+        Ok(Entry::from_manifest(&manifest, digest, signature))
     }
 
     fn root_dir(&self) -> Result<PathBuf, PluginError> {
@@ -648,15 +787,15 @@ impl Registry {
         Ok(entry)
     }
 
-    fn location_signature(location: &Location) -> String {
-        match location {
-            Location::Directory(directory) => manifest_files(directory)
-                .ok()
-                .and_then(|paths| paths.into_iter().next())
-                .map(|path| trust::label_of(&path))
-                .unwrap_or_else(|| "unsigned".to_string()),
-            Location::Files { manifest, .. } => trust::label_of(manifest),
-        }
+    fn signature_at(root: Option<&Path>, manifest_path: &Path) -> String {
+        let Ok(manifest) = Manifest::read(manifest_path) else {
+            return "unsigned".to_string();
+        };
+        let Ok(bytes) = manifest.load(manifest_path) else {
+            return "unsigned".to_string();
+        };
+        let digest = Digest::of(&bytes);
+        trust::inspect(root, manifest_path, &manifest, digest).label()
     }
 
     pub fn export(&self, name: &str, output: &Path) -> Result<PathBuf, PluginError> {
@@ -689,7 +828,12 @@ impl Registry {
             }
             Location::Files { manifest, .. } => (manifest.clone(), Manifest::read(manifest)?),
         };
-        let signature = trust::label_of(&manifest_path);
+        let signature = self
+            .read()
+            .plugins
+            .get(name)
+            .map(|held| held.signature.label())
+            .unwrap_or_else(|| "unsigned".to_string());
         package::export(&manifest_path, &manifest.wasm, output)?;
         audit::append(
             &root,
@@ -867,7 +1011,7 @@ impl Registry {
             let entry = next
                 .plugins
                 .get(&manifest.name)
-                .map(|held| Entry::of(&held.plugin))
+                .map(Entry::of)
                 .expect("a scanned installed plugin carries an entry");
             *self.write() = next;
             for (_, backup) in backups {
@@ -905,7 +1049,7 @@ impl Registry {
         let signature = manifest_files(&target.path)
             .ok()
             .and_then(|paths| paths.into_iter().next())
-            .map(|path| trust::label_of(&path))
+            .map(|path| Self::signature_at(Some(&root), &path))
             .unwrap_or_else(|| "unsigned".to_string());
         let origin = target.path.display().to_string();
         let entry = self.install_inner(&target.path, None, true, Some(target.digest))?;
@@ -937,7 +1081,7 @@ impl Registry {
                 held.location.clone(),
                 held.plugin.manifest().version,
                 held.plugin.digest(),
-                Self::location_signature(&held.location),
+                held.signature.label(),
             )
         };
         let mut backups = Vec::new();
@@ -962,6 +1106,187 @@ impl Registry {
         history::clear(&root, name)?;
         audit::append(&root, "remove", name, version, digest, "", &signature)?;
         Ok(())
+    }
+
+    pub fn channel_set(&self, name: &str, source: &str) -> Result<Channel, PluginError> {
+        let root = self.root_dir()?;
+        channel::set(&root, name, source)
+    }
+
+    pub fn channel_remove(&self, name: &str) -> Result<(), PluginError> {
+        let root = self.root_dir()?;
+        channel::remove(&root, name)
+    }
+
+    pub fn channel_list(&self) -> Result<Vec<Channel>, PluginError> {
+        let root = self.root_dir()?;
+        channel::list(&root)
+    }
+
+    pub fn lock_set(&self, name: &str, version: Option<u32>) -> Result<Lock, PluginError> {
+        let root = self.root_dir()?;
+        let version = match version {
+            Some(version) => version,
+            None => self.entry(name)?.version(),
+        };
+        lock::set(&root, name, version)
+    }
+
+    pub fn lock_remove(&self, name: &str) -> Result<(), PluginError> {
+        let root = self.root_dir()?;
+        lock::remove(&root, name)
+    }
+
+    pub fn lock_list(&self) -> Result<Vec<Lock>, PluginError> {
+        let root = self.root_dir()?;
+        lock::list(&root)
+    }
+
+    pub fn update(
+        &self,
+        name: Option<&str>,
+        channel: Option<&str>,
+        version: Option<u32>,
+        source: Option<&str>,
+        archive: Option<&Path>,
+    ) -> Result<Vec<UpdateOutcome>, PluginError> {
+        if archive.is_some() && source.is_some() {
+            return Err(PluginError::ChannelSource {
+                name: "update".to_string(),
+            });
+        }
+        let root = self.root_dir()?;
+        let targets = match name {
+            Some(name) => vec![name.to_string()],
+            None => match archive
+                .map(|path| path.display().to_string())
+                .or_else(|| source.map(str::to_string))
+            {
+                Some(origin) => {
+                    let resolved = source::resolve(&origin)?;
+                    let path = resolve_source(&resolved.path)?;
+                    vec![Manifest::read(&path)?.name]
+                }
+                None => self.read().plugins.keys().cloned().collect(),
+            },
+        };
+        let mut outcomes = Vec::with_capacity(targets.len());
+        for target in targets {
+            outcomes.push(self.update_one(&root, &target, channel, version, source, archive)?);
+        }
+        Ok(outcomes)
+    }
+
+    fn update_one(
+        &self,
+        root: &Path,
+        name: &str,
+        channel: Option<&str>,
+        version: Option<u32>,
+        source_override: Option<&str>,
+        archive: Option<&Path>,
+    ) -> Result<UpdateOutcome, PluginError> {
+        let (installed_version, installed_digest, installed_channel) = {
+            let state = self.read();
+            let held = state
+                .plugins
+                .get(name)
+                .ok_or_else(|| PluginError::Missing {
+                    name: name.to_string(),
+                })?;
+            (
+                held.plugin.manifest().version,
+                held.plugin.digest(),
+                held.signature.channel().map(str::to_string),
+            )
+        };
+        let channel = channel
+            .map(str::to_string)
+            .or(installed_channel)
+            .unwrap_or_else(|| "stable".to_string());
+        let origin = match (archive, source_override) {
+            (Some(path), _) => path.display().to_string(),
+            (None, Some(source)) => source.to_string(),
+            (None, None) => channel::get(root, &channel)?
+                .map(|configured| configured.source().to_string())
+                .ok_or_else(|| PluginError::ChannelMissing {
+                    name: channel.clone(),
+                })?,
+        };
+        let resolved = source::resolve(&origin)?;
+        let path = resolve_source(&resolved.path)?;
+        let manifest = Manifest::read(&path)?;
+        if manifest.name != name {
+            return Err(PluginError::NameMismatch {
+                expected: name.to_string(),
+                actual: manifest.name,
+            });
+        }
+        let bytes = manifest.load(&path)?;
+        let digest = Digest::of(&bytes);
+        let trust = trust::verify(root, &path, &manifest, digest, Some(&channel), true)?;
+        let signature = trust.label();
+        if let Some(requested) = version
+            && manifest.version != requested
+        {
+            return Err(PluginError::VersionMismatch {
+                name: name.to_string(),
+                requested,
+                actual: manifest.version,
+            });
+        }
+        let locked = lock::get(root, name)?;
+        if version.is_none()
+            && let Some(held) = &locked
+            && manifest.version != held.version()
+        {
+            return Err(PluginError::Locked {
+                name: name.to_string(),
+                locked: held.version(),
+                candidate: manifest.version,
+            });
+        }
+        if manifest.version < installed_version && version.is_none() {
+            return Err(PluginError::Downgrade {
+                name: name.to_string(),
+                installed: installed_version,
+                candidate: manifest.version,
+            });
+        }
+        if manifest.version == installed_version && digest == installed_digest {
+            if version.is_some() {
+                lock::set(root, name, manifest.version)?;
+            }
+            return Ok(UpdateOutcome {
+                name: name.to_string(),
+                previous: installed_version,
+                current: manifest.version,
+                digest,
+                changed: false,
+                signature,
+                locked: lock::get(root, name)?.map(|held| held.version()),
+            });
+        }
+        let entry = self.install_prepared(
+            &resolved.path,
+            Some(digest),
+            Some(&channel),
+            true,
+            "update",
+            &origin,
+        )?;
+        if version.is_some() {
+            lock::set(root, name, manifest.version)?;
+        }
+        Ok(UpdateOutcome {
+            name: entry.name().to_string(),
+            previous: installed_version,
+            current: entry.version(),
+            digest: entry.digest(),
+            changed: true,
+            signature,
+            locked: lock::get(root, name)?.map(|held| held.version()),
+        })
     }
 
     pub fn reload(&self) -> Result<(), ManifestError> {
@@ -997,11 +1322,17 @@ impl Registry {
     }
 
     pub fn entries(&self) -> Vec<Entry> {
+        self.read().plugins.values().map(Entry::of).collect()
+    }
+
+    pub fn entry(&self, name: &str) -> Result<Entry, PluginError> {
         self.read()
             .plugins
-            .values()
-            .map(|held| Entry::of(&held.plugin))
-            .collect()
+            .get(name)
+            .map(Entry::of)
+            .ok_or_else(|| PluginError::Missing {
+                name: name.to_string(),
+            })
     }
 
     pub fn digest(&self, name: &str) -> Option<Digest> {
@@ -1187,6 +1518,107 @@ mod tests {
         registry.remove("reference").unwrap();
         assert!(registry.entries().is_empty());
         assert!(registry.channel(&pinned, &[1.0], &[]).is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn plugin_channels_updates_locks_and_offline_refresh() {
+        use crate::trust::{generate_key, sign_package};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "grana-plugin-update-{}-{nanos}",
+            std::process::id()
+        ));
+        let root = base.join("plugins");
+        let registry = Registry::load_dir(&root).unwrap();
+        let key = base.join("key.toml");
+        let public = generate_key(&key).unwrap();
+        registry
+            .trust_add("alice", &public, &["stable".to_string()])
+            .unwrap();
+        let manifest = grana_plugin_reference::reference_manifest();
+        let source_v1 = package(
+            &base.join("v1"),
+            &manifest,
+            grana_plugin_reference::reference_wasm(),
+        );
+        sign_package(&source_v1, &key, "stable").unwrap();
+        let installed = registry
+            .install_source_with(&source_v1.display().to_string(), None, Some("stable"))
+            .unwrap();
+        assert_eq!(installed.version(), 1);
+        assert_eq!(installed.signature().key(), Some("alice"));
+        assert_eq!(installed.signature().channel(), Some("stable"));
+        let checked = Registry::check_in(Some(&root), &source_v1).unwrap();
+        assert_eq!(checked.signature().status(), "verified");
+        let mut v2 = manifest.clone();
+        v2.version = 2;
+        let source_v2 = package(
+            &base.join("v2"),
+            &v2,
+            grana_plugin_reference::reference_wasm(),
+        );
+        sign_package(&source_v2, &key, "stable").unwrap();
+        registry
+            .channel_set("stable", &source_v2.display().to_string())
+            .unwrap();
+        let outcomes = registry
+            .update(None, Some("stable"), None, None, None)
+            .unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].changed());
+        assert_eq!(outcomes[0].current(), 2);
+        assert_eq!(registry.entry("reference").unwrap().version(), 2);
+        let restored = registry.rollback("reference", None).unwrap();
+        assert_eq!(restored.version(), 1);
+        registry.lock_set("reference", Some(1)).unwrap();
+        assert!(matches!(
+            registry.update(None, Some("stable"), None, None, None),
+            Err(PluginError::Locked {
+                locked: 1,
+                candidate: 2,
+                ..
+            })
+        ));
+        registry.lock_remove("reference").unwrap();
+        let updated = registry
+            .update(None, Some("stable"), None, None, None)
+            .unwrap();
+        assert_eq!(updated[0].current(), 2);
+        let mut v3 = manifest.clone();
+        v3.version = 3;
+        let source_v3 = package(
+            &base.join("v3"),
+            &v3,
+            grana_plugin_reference::reference_wasm(),
+        );
+        sign_package(&source_v3, &key, "stable").unwrap();
+        let archive = base.join("reference-3.tar.gz");
+        crate::package::export(&source_v3.join("reference.plugin.toml"), &v3.wasm, &archive)
+            .unwrap();
+        let offline = registry
+            .update(
+                Some("reference"),
+                Some("stable"),
+                None,
+                None,
+                Some(&archive),
+            )
+            .unwrap();
+        assert!(offline[0].changed());
+        assert_eq!(offline[0].current(), 3);
+        let audit = registry.audit(20).unwrap();
+        assert!(audit.iter().any(|held| held.action() == "update"));
+        assert!(
+            audit
+                .iter()
+                .filter(|held| held.action() == "update")
+                .all(|held| held.signature() == "verified:alice:stable")
+        );
+        assert_eq!(registry.channel_list().unwrap().len(), 1);
         fs::remove_dir_all(&base).unwrap();
     }
 

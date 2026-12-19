@@ -1,5 +1,8 @@
 use crate::Error;
-use crate::command::{PluginCommand, PluginInitArgs, PluginSchemaArgs, PluginTrustCommand};
+use crate::command::{
+    PluginChannelCommand, PluginCommand, PluginInitArgs, PluginLockCommand, PluginSchemaArgs,
+    PluginTrustCommand,
+};
 
 fn plugin_error(error: grana_plugin_host::PluginError) -> Error {
     Error::hinted(error.to_string(), error.hint())
@@ -121,6 +124,82 @@ fn trust(
     }
 }
 
+fn signature(entry: &grana_plugin_host::Entry) -> String {
+    let status = entry.signature();
+    let mut output = format!(
+        "signature {} {} channel={} key={}\n",
+        entry.name(),
+        status.status(),
+        status.channel().unwrap_or("none"),
+        status.key().unwrap_or("none")
+    );
+    if let Some(detail) = status.detail() {
+        output.push_str(&format!("reason {} {}\n", entry.name(), detail));
+    }
+    if let Some(hint) = status.hint() {
+        output.push_str(&format!("hint {} {}\n", entry.name(), hint));
+    }
+    output
+}
+
+fn channel(
+    registry: &grana_plugin_host::Registry,
+    command: PluginChannelCommand,
+) -> Result<String, Error> {
+    match command {
+        PluginChannelCommand::Set { name, source } => {
+            let channel = registry.channel_set(&name, &source).map_err(plugin_error)?;
+            Ok(format!("channel {} {}\n", channel.name(), channel.source()))
+        }
+        PluginChannelCommand::Remove { name } => {
+            registry.channel_remove(&name).map_err(plugin_error)?;
+            Ok(format!("removed channel {name}\n"))
+        }
+        PluginChannelCommand::List => {
+            let channels = registry.channel_list().map_err(plugin_error)?;
+            if channels.is_empty() {
+                return Ok("no plugin channels\n".to_string());
+            }
+            let mut output = String::new();
+            for channel in channels {
+                output.push_str(&format!(
+                    "channel {} {}\n",
+                    channel.name(),
+                    channel.source()
+                ));
+            }
+            Ok(output)
+        }
+    }
+}
+
+fn lock(
+    registry: &grana_plugin_host::Registry,
+    command: PluginLockCommand,
+) -> Result<String, Error> {
+    match command {
+        PluginLockCommand::Set { name, version } => {
+            let lock = registry.lock_set(&name, version).map_err(plugin_error)?;
+            Ok(format!("locked {} {}\n", lock.name(), lock.version()))
+        }
+        PluginLockCommand::Remove { name } => {
+            registry.lock_remove(&name).map_err(plugin_error)?;
+            Ok(format!("unlocked {name}\n"))
+        }
+        PluginLockCommand::List => {
+            let locks = registry.lock_list().map_err(plugin_error)?;
+            if locks.is_empty() {
+                return Ok("no locked plugins\n".to_string());
+            }
+            let mut output = String::new();
+            for lock in locks {
+                output.push_str(&format!("lock {} {}\n", lock.name(), lock.version()));
+            }
+            Ok(output)
+        }
+    }
+}
+
 pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
     let registry = grana_plugin_host::Registry::installed();
     match command {
@@ -138,6 +217,10 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     entry.digest(),
                     capabilities(entry).join(",")
                 ));
+                output.push_str(&signature(entry));
+            }
+            for lock in registry.lock_list().map_err(plugin_error)? {
+                output.push_str(&format!("lock {} {}\n", lock.name(), lock.version()));
             }
             for diagnostic in registry.diagnostics() {
                 output.push_str(&format!(
@@ -154,14 +237,105 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         PluginCommand::Schema(arguments) => schema(arguments),
         PluginCommand::Validate { source } => {
             let entry = grana_plugin_host::Registry::check(&source).map_err(plugin_error)?;
-            Ok(format!(
-                "ok {} {} {}\ncapabilities {}\nparameters {}\n",
+            let status = entry.signature();
+            let mut output = format!(
+                "ok {} {} {}\ncapabilities {}\nparameters {}\nsignature {} {}\nchannel {}\nkey {}\n",
                 entry.name(),
                 entry.version(),
                 entry.digest(),
                 capabilities(&entry).join(","),
-                parameter_counts(&entry)
-            ))
+                parameter_counts(&entry),
+                entry.name(),
+                status.status(),
+                status.channel().unwrap_or("none"),
+                status.key().unwrap_or("none")
+            );
+            if let Some(detail) = status.detail() {
+                output.push_str(&format!("reason {} {}\n", entry.name(), detail));
+            }
+            if let Some(hint) = status.hint() {
+                output.push_str(&format!("hint {} {}\n", entry.name(), hint));
+            }
+            Ok(output)
+        }
+        PluginCommand::Update {
+            name,
+            all,
+            channel: release,
+            version,
+            source,
+            archive,
+        } => {
+            if archive.is_some() && source.is_some() {
+                return Err(Error::invalid_hint(
+                    "--archive and --source cannot be combined",
+                    "pass one package source, either --archive <file> or --source <source>",
+                ));
+            }
+            if all && name.is_some() {
+                return Err(Error::invalid_hint(
+                    "--all updates every installed plugin and takes no plugin name",
+                    "omit the plugin name or omit --all to update one plugin",
+                ));
+            }
+            let outcomes = registry
+                .update(
+                    name.as_deref(),
+                    release.as_deref(),
+                    version,
+                    source.as_deref(),
+                    archive.as_deref(),
+                )
+                .map_err(plugin_error)?;
+            if outcomes.is_empty() {
+                return Ok("no plugins installed\n".to_string());
+            }
+            let mut output = String::new();
+            for outcome in outcomes {
+                let lock = outcome
+                    .locked()
+                    .map(|version| format!(" locked={version}"))
+                    .unwrap_or_default();
+                if outcome.changed() {
+                    output.push_str(&format!(
+                        "updated {} {} -> {} {} {}{}\n",
+                        outcome.name(),
+                        outcome.previous(),
+                        outcome.current(),
+                        outcome.digest(),
+                        outcome.signature(),
+                        lock
+                    ));
+                } else {
+                    output.push_str(&format!(
+                        "up to date {} {}{}\n",
+                        outcome.name(),
+                        outcome.current(),
+                        lock
+                    ));
+                }
+            }
+            Ok(output)
+        }
+        PluginCommand::Channel { command } => channel(registry, command),
+        PluginCommand::Lock(arguments) => match arguments.command {
+            Some(command) => lock(registry, command),
+            None => {
+                let Some(name) = arguments.name else {
+                    return Err(Error::invalid_hint(
+                        "lock needs a plugin name or one of set, remove or list",
+                        "run `grana plugin lock my-plugin --version 2` or `grana plugin lock list`",
+                    ));
+                };
+                let lock = registry
+                    .lock_set(&name, arguments.version)
+                    .map_err(plugin_error)?;
+                Ok(format!("locked {} {}\n", lock.name(), lock.version()))
+            }
+        },
+        PluginCommand::Unlock { name } => {
+            registry.lock_remove(&name).map_err(plugin_error)?;
+            Ok(format!("unlocked {name}\n"))
         }
         PluginCommand::Dev { source } => match source {
             Some(source) => {

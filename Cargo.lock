@@ -4757,6 +4757,7 @@ dependencies = [
  "grana-sync",
  "openh264",
  "png 0.18.1",
+ "rayon",
  "serde",
  "thiserror 2.0.21",
  "toml",

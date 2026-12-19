@@ -59,6 +59,9 @@ pub(crate) struct RenderMetrics {
     pub peak_gpu_bytes: u64,
     pub budget_bytes: u64,
     pub resumed_frames: u32,
+    pub encode_ms: f64,
+    pub write_ms: f64,
+    pub chunks: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,9 +150,9 @@ pub(crate) fn run_measured_with(
     input: &mut Input,
 ) -> Result<(PathBuf, RenderMetrics), Fault> {
     let kind = classify(&request.output, request.lineage.is_some())?;
-    if request.resume && kind != DestinationKind::Sequence {
+    if request.resume && !matches!(kind, DestinationKind::Sequence | DestinationKind::Movie) {
         return Err(Fault::external(
-            "--resume applies to a frame sequence folder".to_string(),
+            "--resume applies to a frame sequence folder or a movie file".to_string(),
         ));
     }
     if request.frame.is_some()
@@ -442,6 +445,7 @@ pub(crate) fn run_measured_with(
     }
     let passes = offline.passes();
     let statistics = offline.statistics();
+    let timing = offline.timing();
     let (probe_hits, probe_misses) = offline.probe_cache();
     let decode_after = image.decode();
     let decode = match (decode_before, decode_after) {
@@ -477,12 +481,18 @@ pub(crate) fn run_measured_with(
         peak_gpu_bytes: offline.peak_gpu_bytes(),
         budget_bytes: offline.budget(),
         resumed_frames: offline.resumed(),
+        encode_ms: timing.encode_ms,
+        write_ms: timing.write_ms,
+        chunks: timing.chunks,
     };
     grana_log::info!(
         target: "grana::render",
         open = opened.as_secs_f64() * 1.0e3,
         start = started.as_secs_f64() * 1.0e3,
         render = rendered.as_secs_f64() * 1.0e3,
+        encode = timing.encode_ms,
+        write = timing.write_ms,
+        chunks = timing.chunks,
         "the render reported its milestones"
     );
     if let Some(decode) = image.decode() {
@@ -583,6 +593,13 @@ impl Job<'_> {
                 if poses.is_empty() {
                     return Err(Fault::DatasetNoFrames);
                 }
+                let fingerprint = format!(
+                    "{}|{}|{:?}|{:?}",
+                    self.scene.dataset.name(),
+                    self.scene.dataset.frame_count(),
+                    self.scene.dataset.world_size(),
+                    self.scene.state()
+                );
                 Ok(Plan::movie(
                     self.output.to_path_buf(),
                     self.size,
@@ -590,7 +607,9 @@ impl Job<'_> {
                     poses,
                     self.timeline.fps(),
                     region,
-                ))
+                )
+                .with_resume(self.resume)
+                .with_fingerprint(fingerprint))
             }
             DestinationKind::Sequence => {
                 let frames = self.scene.frame_count();

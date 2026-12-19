@@ -172,11 +172,20 @@ pub enum Event {
     },
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DecodeStats {
+    pub decoded_bytes: u64,
+    pub requested_bytes: u64,
+    pub blocks: u64,
+    pub amplification: f32,
+}
+
 pub enum Outcome {
     Complete {
         objects: usize,
         detail: String,
         resumed: bool,
+        decode: Option<DecodeStats>,
     },
     Failed {
         detail: Fault,
@@ -346,6 +355,7 @@ fn record(event: &Event) {
                 objects,
                 detail,
                 resumed,
+                ..
             } => {
                 grana_log::info!(
                     target: "grana::batch",
@@ -996,6 +1006,7 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
                 objects: record.objects,
                 detail: detail.clone(),
                 resumed: true,
+                decode: None,
             },
         });
         return Row {
@@ -1020,6 +1031,7 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
                     objects: report.objects,
                     detail: detail.clone(),
                     resumed: false,
+                    decode: Some(report.decode),
                 },
             });
             Row {

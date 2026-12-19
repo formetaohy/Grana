@@ -7,6 +7,7 @@ use grana_gpu::{Headless, Pipelines};
 use grana_render::{Demand, FrameBudget, Renderer};
 use grana_scene::Scene;
 use grana_sync::Cancel;
+use grana_video::Timing;
 use grana_volume::{PackedBrick, RequestSet};
 use rayon::prelude::*;
 use wgpu::{Device, Queue, TextureFormat};
@@ -46,6 +47,7 @@ pub struct Offline {
     budget: u64,
     peak_gpu_bytes: u64,
     resumed: u32,
+    timing: Timing,
 }
 
 impl Offline {
@@ -85,6 +87,7 @@ impl Offline {
                 budget,
                 peak_gpu_bytes: 0,
                 resumed: 0,
+                timing: Timing::default(),
             })
         })();
         match grana_gpu::health() {
@@ -120,6 +123,10 @@ impl Offline {
 
     pub fn resumed(&self) -> u32 {
         self.resumed
+    }
+
+    pub fn timing(&self) -> Timing {
+        self.timing
     }
 
     pub fn run(
@@ -160,6 +167,7 @@ impl Offline {
         } = task;
         self.peak_gpu_bytes = 0;
         self.resumed = 0;
+        self.timing = Timing::default();
         scene.region = plan.region();
         if let Err(detail) = plan::validate(&plan) {
             return Outcome::Failed { detail };
@@ -346,6 +354,7 @@ impl Offline {
                 Err(detail) => return Outcome::Failed { detail },
             };
             self.resumed = export.resumed();
+            self.timing = export.timing();
             if let Some(path) = export.finished() {
                 let (frame, total) = export.progress();
                 progress(frame, total);
@@ -501,7 +510,7 @@ impl Offline {
                 }
                 let rendered = frames.rendered().expect("the prepared scene is ready");
                 let transferred = self.renderer.statistics();
-                match export.render(
+                let step = export.render(
                     &mut self.renderer,
                     crate::export::Context {
                         device: &self.device,
@@ -511,7 +520,9 @@ impl Offline {
                     },
                     &scene,
                     rendered,
-                ) {
+                );
+                self.timing = export.timing();
+                match step {
                     Step::Running => {}
                     Step::Complete(path) => {
                         let (frame, total) = export.progress();

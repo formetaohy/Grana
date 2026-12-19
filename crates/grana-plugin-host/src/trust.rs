@@ -86,6 +86,62 @@ impl Trust {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignatureStatus {
+    Verified { key: String, channel: String },
+    Unsigned,
+    Invalid { detail: String, hint: &'static str },
+}
+
+impl SignatureStatus {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Verified { key, channel } => format!("verified:{key}:{channel}"),
+            Self::Unsigned => "unsigned".to_string(),
+            Self::Invalid { .. } => "invalid".to_string(),
+        }
+    }
+
+    pub fn status(&self) -> &'static str {
+        match self {
+            Self::Verified { .. } => "verified",
+            Self::Unsigned => "unsigned",
+            Self::Invalid { .. } => "invalid",
+        }
+    }
+
+    pub fn key(&self) -> Option<&str> {
+        match self {
+            Self::Verified { key, .. } => Some(key),
+            Self::Unsigned | Self::Invalid { .. } => None,
+        }
+    }
+
+    pub fn channel(&self) -> Option<&str> {
+        match self {
+            Self::Verified { channel, .. } => Some(channel),
+            Self::Unsigned | Self::Invalid { .. } => None,
+        }
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Invalid { detail, .. } => Some(detail),
+            Self::Verified { .. } | Self::Unsigned => None,
+        }
+    }
+
+    pub fn hint(&self) -> Option<&'static str> {
+        match self {
+            Self::Verified { .. } => None,
+            Self::Unsigned => Some(
+                "sign the package with `grana plugin sign <source> --key <key>` and trust its key with `grana plugin trust add <name> <public-key>`",
+            ),
+            Self::Invalid { hint, .. } => Some(hint),
+        }
+    }
+}
+
 pub(crate) fn signature_path(manifest: &Path) -> PathBuf {
     manifest
         .parent()
@@ -94,19 +150,23 @@ pub(crate) fn signature_path(manifest: &Path) -> PathBuf {
         .join(SIGNATURE_FILE)
 }
 
-pub(crate) fn label_of(manifest: &Path) -> String {
-    let path = signature_path(manifest);
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(_) => return "unsigned".to_string(),
-    };
-    match toml::from_str::<SignatureFile>(&text) {
-        Ok(file) => format!("signed:{}", file.channel),
-        Err(_) => "invalid-signature".to_string(),
+pub(crate) fn inspect(
+    root: Option<&Path>,
+    manifest_path: &Path,
+    manifest: &Manifest,
+    digest: Digest,
+) -> SignatureStatus {
+    match verify_at(root, manifest_path, manifest, digest, None, false) {
+        Ok(Trust::Verified { key, channel }) => SignatureStatus::Verified { key, channel },
+        Ok(Trust::Unsigned) => SignatureStatus::Unsigned,
+        Err(error) => SignatureStatus::Invalid {
+            detail: error.to_string(),
+            hint: error.hint(),
+        },
     }
 }
 
-fn valid_channel(channel: &str) -> bool {
+pub(crate) fn valid_channel(channel: &str) -> bool {
     !channel.is_empty()
         && channel.len() <= 64
         && channel.chars().all(|character| {
@@ -159,6 +219,17 @@ fn payload(manifest: &Manifest, digest: Digest, channel: &str) -> String {
 }
 
 fn read_trust(root: &Path) -> Result<TrustFile, PluginError> {
+    read_trust_opt(Some(root))
+}
+
+fn read_trust_opt(root: Option<&Path>) -> Result<TrustFile, PluginError> {
+    let Some(root) = root else {
+        return Ok(TrustFile {
+            format: FORMAT,
+            require_signature: false,
+            keys: Vec::new(),
+        });
+    };
     let path = root.join(TRUST_FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
@@ -369,8 +440,19 @@ pub(crate) fn verify(
     channel: Option<&str>,
     remote: bool,
 ) -> Result<Trust, PluginError> {
+    verify_at(Some(root), manifest_path, manifest, digest, channel, remote)
+}
+
+fn verify_at(
+    root: Option<&Path>,
+    manifest_path: &Path,
+    manifest: &Manifest,
+    digest: Digest,
+    channel: Option<&str>,
+    remote: bool,
+) -> Result<Trust, PluginError> {
     let path = signature_path(manifest_path);
-    let file = read_trust(root)?;
+    let file = read_trust_opt(root)?;
     if !path.is_file() {
         if file.require_signature || remote {
             return Err(PluginError::Unsigned {

@@ -6,6 +6,7 @@ use grana_display::Camera;
 use grana_gpu::{Poll, Readback};
 use grana_render::{Delivery, FrameInfo, Renderer};
 use grana_scene::Scene;
+use grana_video::Timing;
 use wgpu::{
     CommandEncoderDescriptor, Device, Queue, Texture, TextureFormat, TextureView,
     TextureViewDescriptor,
@@ -103,6 +104,7 @@ pub(crate) struct Export {
     staged: VecDeque<[u32; 2]>,
     stride: u64,
     scratch: grana_figure::LabelScratch,
+    timing: Timing,
 }
 
 pub(crate) struct Setup<'a> {
@@ -186,6 +188,7 @@ impl Export {
         let mut frame = 0u32;
         let mut resumed = 0u32;
         let mut finished = None;
+        let mut timing = Timing::default();
         let sink = match destination {
             Destination::Image { path } => Some(match kind.expect("the still was classified") {
                 Still::Png => Sink::Png { path: path.clone() },
@@ -195,11 +198,37 @@ impl Export {
             Destination::Lineage { .. } | Destination::Chart { .. } => {
                 unreachable!("a vector page never reaches the renderer")
             }
-            Destination::Movie { path } => Some(Sink::Movie {
-                recorder: grana_video::Recorder::start(path, viewport.size, fps, transparent)
-                    .map_err(|error| Fault::external(error.to_string()))?,
-                path: path.clone(),
-            }),
+            Destination::Movie { path } => {
+                let started = grana_video::MovieFrames::start(
+                    path,
+                    viewport.size,
+                    fps,
+                    transparent,
+                    poses.len() as u32,
+                    &plan.fingerprint(),
+                    plan.resume(),
+                )
+                .map_err(|error| Fault::external(error.to_string()))?;
+                frame = started.start;
+                resumed = started.resumed;
+                if frame == poses.len() as u32 {
+                    let (path, movie) = started
+                        .frames
+                        .finish()
+                        .map_err(|error| Fault::external(error.to_string()))?;
+                    timing = movie;
+                    finished = Some(path);
+                    None
+                } else {
+                    Some(Sink::Movie {
+                        frames: started.frames,
+                        pending: Vec::new(),
+                        size: viewport.size,
+                        transparent,
+                        timing: Timing::default(),
+                    })
+                }
+            }
             Destination::Sequence { directory, stem } => {
                 let started = grana_video::Sequence::start(
                     directory,
@@ -221,6 +250,14 @@ impl Export {
                 } else {
                     Some(Sink::Sequence {
                         sequence: started.sequence,
+                        pending: Vec::new(),
+                        size: viewport.size,
+                        samples: match transparent {
+                            true => 4,
+                            false => 3,
+                        },
+                        transparent,
+                        timing: Timing::default(),
                     })
                 }
             }
@@ -250,11 +287,16 @@ impl Export {
             staged: VecDeque::new(),
             stride,
             scratch: grana_figure::LabelScratch::default(),
+            timing,
         })
     }
 
     pub(crate) fn resumed(&self) -> u32 {
         self.resumed
+    }
+
+    pub(crate) fn timing(&self) -> Timing {
+        self.timing
     }
 
     pub(crate) fn finished(&mut self) -> Option<PathBuf> {
@@ -422,14 +464,22 @@ impl Export {
         }
         self.staged.pop_front();
         if let Err(fault) = written {
+            self.timing = sink.timing();
             sink.discard();
             return Some(Step::Failed(fault));
         }
+        self.timing = sink.timing();
         self.written += 1;
         if self.written == self.poses.len() {
             return Some(match sink.finish() {
-                Ok(Output::Path(path)) => Step::Complete(path),
-                Ok(Output::Picture { pixels, size }) => Step::Picture { pixels, size },
+                Ok((Output::Path(path), timing)) => {
+                    self.timing = timing;
+                    Step::Complete(path)
+                }
+                Ok((Output::Picture { pixels, size }, timing)) => {
+                    self.timing = timing;
+                    Step::Picture { pixels, size }
+                }
                 Err(fault) => Step::Failed(fault),
             });
         }

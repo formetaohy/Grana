@@ -121,57 +121,81 @@ fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
             "pass positive output dimensions such as --width 128 --height 128",
         ));
     }
-    let budget = crate::render::budget_bytes(arguments.budget)?;
+    if arguments.budgets.contains(&0) {
+        return Err(Error::invalid_hint(
+            "--budget lists positive whole numbers of MiB",
+            "pass budgets such as --budget 64 --budget 128 or --budgets 64,128,256",
+        ));
+    }
+    let budgets: Vec<Option<u64>> = if arguments.budgets.is_empty() {
+        vec![None]
+    } else {
+        arguments.budgets.iter().copied().map(Some).collect()
+    };
+    for budget in budgets.iter().flatten() {
+        crate::render::budget_bytes(Some(*budget))?;
+    }
+    let matrix = budgets.len() > 1;
+    let total = budgets.len() * arguments.repeats;
     let scratch = Scratch::new("render")?;
     let mut stream = Stream::new(arguments.events, arguments.control);
     let mut input = Input::new(arguments.control, Cancel::new());
     stream.start(format!("bench render {}", arguments.input));
-    let mut report = BenchReport::new("render", arguments.input.clone(), arguments.repeats);
-    for index in 0..arguments.repeats {
-        input.poll_cancel(&mut stream);
-        if input.cancelled() {
-            return abort(stream, true, "cancelled".to_string());
-        }
-        stream.stage_detail(
-            Stage::Render,
-            format!("{} {}", index + 1, arguments.repeats),
-        );
-        let output = scratch.path().join(format!("render-{}.png", index + 1));
-        let request = crate::render::Request {
-            input: arguments.input.clone(),
-            output,
-            series: arguments.series.unwrap_or(0),
-            width: Some(arguments.width),
-            height: Some(arguments.height),
-            frame: arguments.frame,
-            view: None,
-            lineage: None,
-            transparent: arguments.transparent,
-            projection: arguments.projection.map(|value| value.projection()),
-            params: arguments.params.clone(),
-            write_params: None,
-            save_view: None,
-            budget,
-            resume: false,
-        };
-        let started = Instant::now();
-        let (_, metrics) = match crate::render::run_measured_with(&request, &mut stream, &mut input)
-        {
-            Ok(outcome) => outcome,
-            Err(fault) => {
-                let cancelled = fault == grana_i18n::Fault::Cancelled || input.cancelled();
-                return abort(stream, cancelled, fault.to_string());
+    let mut report = BenchReport::new("render", arguments.input.clone(), total);
+    let mut ordinal = 0usize;
+    for budget in budgets {
+        let budget_bytes = crate::render::budget_bytes(budget)?;
+        for index in 0..arguments.repeats {
+            ordinal += 1;
+            input.poll_cancel(&mut stream);
+            if input.cancelled() {
+                return abort(stream, true, "cancelled".to_string());
             }
-        };
-        let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
-        let mut run = BenchRun::new(format!("run-{}", index + 1));
-        run.lower("wall_ms", wall_ms, "ms");
-        run.lower("open_ms", metrics.open_ms, "ms");
-        run.lower("start_ms", metrics.start_ms, "ms");
-        run.lower("render_ms", metrics.render_ms, "ms");
-        run.lower("budget_bytes", metrics.budget_bytes as f64, "bytes");
-        run.lower("peak_gpu_bytes", metrics.peak_gpu_bytes as f64, "bytes");
-        if let Some(decode) = metrics.decode {
+            stream.stage_detail(Stage::Render, format!("{} {}", ordinal, total));
+            let output = scratch.path().join(format!("render-{}.png", ordinal));
+            let request = crate::render::Request {
+                input: arguments.input.clone(),
+                output,
+                series: arguments.series.unwrap_or(0),
+                width: Some(arguments.width),
+                height: Some(arguments.height),
+                frame: arguments.frame,
+                view: None,
+                lineage: None,
+                transparent: arguments.transparent,
+                projection: arguments.projection.map(|value| value.projection()),
+                params: arguments.params.clone(),
+                write_params: None,
+                save_view: None,
+                budget: budget_bytes,
+                resume: false,
+            };
+            let started = Instant::now();
+            let (_, metrics) =
+                match crate::render::run_measured_with(&request, &mut stream, &mut input) {
+                    Ok(outcome) => outcome,
+                    Err(fault) => {
+                        let cancelled = fault == grana_i18n::Fault::Cancelled || input.cancelled();
+                        return abort(stream, cancelled, fault.to_string());
+                    }
+                };
+            let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
+            let label = match (matrix, budget) {
+                (true, Some(mib)) => format!("run-{}-budget-{mib}", index + 1),
+                (true, None) => format!("run-{}-budget-default", index + 1),
+                (false, _) => format!("run-{}", index + 1),
+            };
+            let mut run = BenchRun::new(label);
+            run.lower("wall_ms", wall_ms, "ms");
+            run.lower("open_ms", metrics.open_ms, "ms");
+            run.lower("start_ms", metrics.start_ms, "ms");
+            run.lower("render_ms", metrics.render_ms, "ms");
+            run.lower("encode_ms", metrics.encode_ms, "ms");
+            run.lower("write_ms", metrics.write_ms, "ms");
+            run.lower("parallel_chunks", metrics.chunks as f64, "chunks");
+            run.lower("budget_bytes", metrics.budget_bytes as f64, "bytes");
+            run.lower("peak_gpu_bytes", metrics.peak_gpu_bytes as f64, "bytes");
+            let decode = metrics.decode.unwrap_or_default();
             run.lower("decode_bytes", decode.decoded_bytes as f64, "bytes");
             run.lower(
                 "decode_requested_bytes",
@@ -186,40 +210,39 @@ fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
             );
             run.lower("decode_spent_ms", decode.spent_ms, "ms");
             run.lower("decode_loading_ms", decode.loading_ms, "ms");
-        }
-        if let Some(profile) = metrics.passes {
-            run.lower("gpu_total_ms", f64::from(profile.total()), "ms");
-            for (phase, millis) in profile.sections() {
-                run.lower(&format!("gpu_{phase}_ms"), f64::from(millis), "ms");
+            if let Some(profile) = metrics.passes {
+                run.lower("gpu_total_ms", f64::from(profile.total()), "ms");
+                for (phase, millis) in profile.sections() {
+                    run.lower(&format!("gpu_{phase}_ms"), f64::from(millis), "ms");
+                }
             }
-        }
-        let statistics = metrics.statistics;
-        let prefetched = statistics.prefetched();
-        if prefetched > 0 {
-            run.higher(
-                "prefetch_hit_rate",
-                statistics.prefetch_hits() as f64 / prefetched as f64,
-                "ratio",
-            );
-            run.higher("prefetch_hits", statistics.prefetch_hits() as f64, "hits");
-        }
-        let probe_total = metrics.probe_hits + metrics.probe_misses;
-        if probe_total > 0 {
-            run.higher(
-                "cache_hit_rate",
-                metrics.probe_hits as f64 / probe_total as f64,
-                "ratio",
-            );
+            let statistics = metrics.statistics;
+            let prefetched = statistics.prefetched();
+            if prefetched > 0 {
+                run.higher(
+                    "prefetch_hit_rate",
+                    statistics.prefetch_hits() as f64 / prefetched as f64,
+                    "ratio",
+                );
+                run.higher("prefetch_hits", statistics.prefetch_hits() as f64, "hits");
+            }
+            let probe_total = metrics.probe_hits + metrics.probe_misses;
+            let cache_hit_rate = if probe_total > 0 {
+                metrics.probe_hits as f64 / probe_total as f64
+            } else {
+                0.0
+            };
+            run.higher("cache_hit_rate", cache_hit_rate, "ratio");
             run.higher("cache_hits", metrics.probe_hits as f64, "hits");
             run.lower("cache_misses", metrics.probe_misses as f64, "hits");
+            run.lower("uploads", statistics.uploads() as f64, "count");
+            run.lower("rewritten", statistics.rewritten() as f64, "count");
+            run.lower("evictions", statistics.evictions() as f64, "count");
+            run.lower("staged_bytes", statistics.staged() as f64, "bytes");
+            run.lower("payload_bytes", statistics.payload() as f64, "bytes");
+            report.push(run);
+            stream.progress("bench", ordinal, total);
         }
-        run.lower("uploads", statistics.uploads() as f64, "count");
-        run.lower("rewritten", statistics.rewritten() as f64, "count");
-        run.lower("evictions", statistics.evictions() as f64, "count");
-        run.lower("staged_bytes", statistics.staged() as f64, "bytes");
-        run.lower("payload_bytes", statistics.payload() as f64, "bytes");
-        report.push(run);
-        stream.progress("bench", index + 1, arguments.repeats);
     }
     stream.done(false);
     finished(stream, &report, arguments.output)
@@ -287,6 +310,9 @@ fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
         let mut resumed = 0usize;
         let mut failed = 0usize;
         let mut completed = 0usize;
+        let mut decoded = 0u64;
+        let mut requested = 0u64;
+        let mut blocks = 0u64;
         let cancelled = loop {
             input.poll_cancel(&mut stream);
             if input.cancelled() {
@@ -298,12 +324,18 @@ fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
                         Outcome::Complete {
                             objects: count,
                             resumed: hit,
+                            decode,
                             ..
                         } => {
                             objects += count;
                             completed += 1;
                             if hit {
                                 resumed += 1;
+                            }
+                            if let Some(decode) = decode {
+                                decoded += decode.decoded_bytes;
+                                requested += decode.requested_bytes;
+                                blocks += decode.blocks;
                             }
                             stream.progress("analyze", completed, dataset_count);
                         }
@@ -338,6 +370,15 @@ fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
             "ratio",
         );
         run.higher("resumed", resumed as f64, "datasets");
+        let amplification = if requested > 0 {
+            decoded as f64 / requested as f64
+        } else {
+            0.0
+        };
+        run.lower("decode_bytes", decoded as f64, "bytes");
+        run.lower("decode_requested_bytes", requested as f64, "bytes");
+        run.lower("decode_blocks", blocks as f64, "blocks");
+        run.lower("decode_amplification", amplification, "ratio");
         run.lower("cancelled", 0.0, "flag");
         report.push(run);
         if failed > 0 {
@@ -466,22 +507,26 @@ fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
         let mut run = BenchRun::new(format!("run-{}", index + 1));
         run.lower("wall_ms", wall_ms, "ms");
         run.lower("output_bytes", summary.bytes() as f64, "bytes");
-        run.lower("decode_bytes", summary.decoded_bytes() as f64, "bytes");
-        run.lower(
-            "decode_requested_bytes",
-            summary.decode_requested_bytes() as f64,
-            "bytes",
-        );
+        let decoded = summary.decoded_bytes();
+        let requested = summary.decode_requested_bytes();
+        let amplification = if requested > 0 {
+            decoded as f64 / requested as f64
+        } else {
+            0.0
+        };
+        run.lower("decode_bytes", decoded as f64, "bytes");
+        run.lower("decode_requested_bytes", requested as f64, "bytes");
+        run.lower("decode_amplification", amplification, "ratio");
         let plane_total = summary.plane_hits() + summary.plane_built();
-        if plane_total > 0 {
-            run.higher(
-                "plane_reuse_rate",
-                summary.plane_hits() as f64 / plane_total as f64,
-                "ratio",
-            );
-            run.higher("plane_hits", summary.plane_hits() as f64, "hits");
-            run.lower("plane_built", summary.plane_built() as f64, "planes");
-        }
+        let reuse = if plane_total > 0 {
+            summary.plane_hits() as f64 / plane_total as f64
+        } else {
+            0.0
+        };
+        run.higher("cache_hit_rate", reuse, "ratio");
+        run.higher("plane_reuse_rate", reuse, "ratio");
+        run.higher("plane_hits", summary.plane_hits() as f64, "hits");
+        run.lower("plane_built", summary.plane_built() as f64, "planes");
         run.higher("tiles", summary.offsets().len() as f64, "tiles");
         report.push(run);
         stream.progress("bench", index + 1, arguments.repeats);
