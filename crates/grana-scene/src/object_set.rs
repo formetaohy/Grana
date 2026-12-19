@@ -8,6 +8,7 @@ use grana_measure::{
     ChildField, ChildMetric, Classifier, Grouping, Mask, Measurement, ObjectColoc, RelationField,
     TrackMeasurement,
 };
+use grana_mesh::Format as MeshFormat;
 use grana_object::TrackParams;
 use grana_object::match_anchor;
 use grana_object::{
@@ -180,6 +181,8 @@ pub struct ObjectSet {
     label_export: Option<LabelExport>,
     localization: Option<LocalizationSource>,
     alignment: Alignment,
+    detection_mask: Option<ObjectSetId>,
+    meshes: Vec<MeshFormat>,
     track_bounds: Mutex<Option<TrackBounds>>,
     revision: Revision,
     shape: Revision,
@@ -242,6 +245,8 @@ impl ObjectSet {
             label_export: None,
             localization: None,
             alignment: Alignment::identity(channel),
+            detection_mask: None,
+            meshes: Vec::new(),
             track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
@@ -509,6 +514,46 @@ impl ObjectSet {
 
     pub fn alignment(&self) -> &Alignment {
         &self.alignment
+    }
+
+    pub fn detection_mask(&self) -> Option<ObjectSetId> {
+        self.detection_mask
+    }
+
+    pub(crate) fn set_detection_mask(&mut self, mask: Option<ObjectSetId>) {
+        self.detection_mask = mask;
+    }
+
+    pub(crate) fn forget_detection_mask(&mut self, removed: &[ObjectSetId]) {
+        if self
+            .detection_mask
+            .is_some_and(|mask| removed.contains(&mask))
+        {
+            self.detection_mask = None;
+        }
+    }
+
+    pub(crate) fn redirect_detection_mask(&mut self, source: ObjectSetId, target: ObjectSetId) {
+        if self.detection_mask == Some(source) {
+            self.detection_mask = Some(target);
+        }
+    }
+
+    pub fn meshes(&self) -> &[MeshFormat] {
+        &self.meshes
+    }
+
+    pub(crate) fn set_meshes(&mut self, meshes: Vec<MeshFormat>) -> bool {
+        let canonical = [MeshFormat::Obj, MeshFormat::Stl, MeshFormat::Glb]
+            .into_iter()
+            .filter(|format| meshes.contains(format))
+            .collect::<Vec<_>>();
+        if self.meshes == canonical {
+            return false;
+        }
+        self.meshes = canonical;
+        self.document = Revision::mint();
+        true
     }
 
     pub(crate) fn align(&mut self, alignment: Alignment) -> bool {
@@ -1516,6 +1561,8 @@ impl ObjectSet {
             label_export: self.label_export.clone(),
             localization: self.localization.clone(),
             alignment: self.alignment.clone(),
+            detection_mask: self.detection_mask.map(|mask| mask.raw()),
+            meshes: self.meshes.clone(),
             seeds: self.seeds.clone(),
             frames: self
                 .frames
@@ -1579,6 +1626,8 @@ impl ObjectSet {
             label_export,
             localization,
             alignment,
+            detection_mask,
+            meshes,
             seeds,
             frames,
             relations,
@@ -1601,6 +1650,11 @@ impl ObjectSet {
         assert!(
             tracks.is_none() || track_style.is_some(),
             "a restored track layer carries track parameters"
+        );
+        let detection_mask = detection_mask.and_then(ObjectSetId::from_raw);
+        assert!(
+            detection_mask != Some(ObjectSetId::new(id)),
+            "an object set is not detected inside itself"
         );
         let frame_count = frames.len();
         let mut set = Self {
@@ -1637,6 +1691,8 @@ impl ObjectSet {
             label_export,
             localization,
             alignment,
+            detection_mask,
+            meshes,
             track_bounds: Mutex::new(None),
             revision: stamps.mint(),
             shape: stamps.mint(),
@@ -2533,6 +2589,8 @@ impl ObjectSet {
             label_export: None,
             localization: None,
             alignment: Alignment::identity(self.channel),
+            detection_mask: None,
+            meshes: Vec::new(),
             track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
@@ -2616,6 +2674,8 @@ impl ObjectSet {
             label_export: None,
             localization: self.localization.clone(),
             alignment: self.alignment.clone(),
+            detection_mask: None,
+            meshes: self.meshes.clone(),
             track_bounds: Mutex::new(None),
             revision: Revision::FIRST,
             shape: Revision::FIRST,
@@ -2828,6 +2888,8 @@ impl ObjectSet {
             label_export: None,
             localization: None,
             alignment: self.alignment.clone(),
+            detection_mask: None,
+            meshes: Vec::new(),
             track_bounds: Mutex::new(None),
             revision: stamp,
             shape: stamp,

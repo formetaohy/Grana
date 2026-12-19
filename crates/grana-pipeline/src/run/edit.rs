@@ -97,10 +97,13 @@ pub fn filament_edit(
 }
 
 pub fn spine_edit(
+    channels: &crate::channels::Channels,
+    drifts: &grana_scene::Drifts,
     source: &ObjectSource,
     edits: &[SpineEdit],
     voxel: Spacing,
     ids: &ObjectIdSource,
+    cancel: &grana_sync::Cancel,
 ) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
     let mut edited = Vec::new();
     for frame in 0..source.frames() {
@@ -115,10 +118,93 @@ pub fn spine_edit(
         for edit in edits.iter().filter(|edit| edit.frame() == frame) {
             next = grana_analysis::apply_spine_edit(&next, edit, voxel)?;
         }
+        let next = sample_spines(channels, drifts, frame, next, cancel)?;
         let committed = Arc::new(ObjectFrame::Spines(next).committed(ids));
         edited.push((frame, Some(committed)));
     }
     Ok(edited)
+}
+
+fn sample_spines(
+    channels: &crate::channels::Channels,
+    drifts: &grana_scene::Drifts,
+    time: u32,
+    set: grana_object::SpineSet,
+    cancel: &grana_sync::Cancel,
+) -> Result<grana_object::SpineSet, grana_i18n::Fault> {
+    use grana_object::{IntensityTable, SampleAccumulator};
+    let count = set.intensities().channels();
+    if set.object_count() == 0 || count == 0 {
+        return Ok(set);
+    }
+    let level = set.level();
+    let info = channels
+        .pyramid()
+        .levels()
+        .get(level)
+        .copied()
+        .ok_or_else(|| {
+            grana_i18n::Fault::external(format!(
+                "the spine intensity sampling names the missing level {level}"
+            ))
+        })?;
+    let extent = info.extent();
+    let dims = [extent.x(), extent.y(), extent.z()];
+    let mesh = set
+        .geometry()
+        .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+    let warps = drifts.warps(time, channels.pyramid().channel_count());
+    let no_data = channels.no_data();
+    let mut accumulators = vec![SampleAccumulator::new(); set.object_count() * count];
+    for object in 0..set.object_count() {
+        if cancel.cancelled() {
+            return Err(grana_i18n::Fault::Cancelled);
+        }
+        let vertices = mesh.groups()[object].vertex_count() as usize;
+        if vertices == 0 {
+            continue;
+        }
+        let mut indices = Vec::with_capacity(vertices);
+        let mut low = [u32::MAX; 3];
+        let mut high = [0u32; 3];
+        for vertex in 0..vertices {
+            let local = info.voxel_of(mesh.position(object, vertex));
+            let index = [0, 1, 2].map(|axis| {
+                (local[axis] - 0.5)
+                    .round()
+                    .clamp(0.0, (dims[axis] - 1) as f32) as u32
+            });
+            for axis in 0..3 {
+                low[axis] = low[axis].min(index[axis]);
+                high[axis] = high[axis].max(index[axis]);
+            }
+            indices.push(index);
+        }
+        let ranges = [0, 1, 2].map(|axis| low[axis]..high[axis] + 1);
+        let extents = [0, 1, 2].map(|axis| (high[axis] - low[axis] + 1) as usize);
+        for channel in 0..count {
+            let data = channels
+                .read_region(time, level, channel, &ranges, &warps, cancel)
+                .map_err(grana_i18n::Fault::from)?;
+            let absent = no_data.get(channel).copied().flatten();
+            for index in &indices {
+                let local = [0, 1, 2].map(|axis| (index[axis] - low[axis]) as usize);
+                let flat = local[0] + extents[0] * (local[1] + extents[1] * local[2]);
+                if absent.is_some_and(|value| value.holds(&data, flat)) {
+                    continue;
+                }
+                let value = data.wide_value(flat);
+                if value.is_finite() {
+                    accumulators[object * count + channel].push(value);
+                }
+            }
+        }
+    }
+    let statistics = accumulators
+        .into_iter()
+        .map(|accumulator| accumulator.statistics())
+        .collect::<Vec<_>>();
+    Ok(set.with_intensities(IntensityTable::new(count, statistics)))
 }
 
 pub fn spot_edit(

@@ -111,6 +111,47 @@ pub(super) fn appearance_fields<'a>(
             },
         ));
     }
+    if state.access.author() {
+        let current = set.meshes().to_vec();
+        let mut buttons = Vec::with_capacity(3);
+        for format in [
+            grana_mesh::Format::Obj,
+            grana_mesh::Format::Stl,
+            grana_mesh::Format::Glb,
+        ] {
+            let active = current.contains(&format);
+            let mut next = current
+                .iter()
+                .copied()
+                .filter(|held| *held != format)
+                .collect::<Vec<_>>();
+            if !active {
+                next.push(format);
+            }
+            buttons.push(
+                view::button_with(
+                    ctx,
+                    &format.extension().to_ascii_uppercase(),
+                    if active {
+                        Role::Tonal
+                    } else {
+                        Role::SurfaceHigh
+                    },
+                    Length::Fill,
+                )
+                .named(&format!("object.{raw}.mesh.{}", format.extension()))
+                .press(Message::Command(Command::SetObjectMeshes {
+                    set: id,
+                    meshes: next,
+                })),
+            );
+        }
+        children.push(view::caption(
+            ctx,
+            grana_i18n::object::export_meshes(language),
+        ));
+        children.push(ctx.button_group(buttons));
+    }
     if hidden > 0 || selected.is_some() {
         let control = theme.metrics.control_height();
         let mut row = Vec::new();

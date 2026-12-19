@@ -3,6 +3,7 @@ pub enum Family {
     Olympus,
     Vsi,
     Zeiss,
+    Tiff,
     Electron,
     Slide,
     Plate,
@@ -10,7 +11,7 @@ pub enum Family {
 
 impl Family {
     pub(crate) fn regional(self) -> bool {
-        matches!(self, Self::Vsi | Self::Slide)
+        matches!(self, Self::Vsi | Self::Slide | Self::Tiff)
     }
 
     pub(crate) fn of(id: &str) -> Option<Self> {
@@ -18,6 +19,7 @@ impl Family {
             openreadout_oir::FORMAT_ID
             | openreadout_oif::OIF_FORMAT_ID
             | openreadout_oif::OIB_FORMAT_ID => Some(Self::Olympus),
+            openreadout_tiff::FORMAT_ID => Some(Self::Tiff),
             openreadout_vsi::FORMAT_ID => Some(Self::Vsi),
             openreadout_zvi::FORMAT_ID => Some(Self::Zeiss),
             openreadout_em::dm::FORMAT_ID

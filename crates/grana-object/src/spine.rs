@@ -445,6 +445,21 @@ impl SpineSet {
         &self.intensities
     }
 
+    pub fn with_intensities(mut self, intensities: IntensityTable) -> Self {
+        assert_eq!(
+            intensities.channels(),
+            self.intensities.channels(),
+            "a spine intensity table covers every measured channel"
+        );
+        assert_eq!(
+            intensities.objects(),
+            self.objects.len(),
+            "a spine intensity table measures every spine"
+        );
+        self.intensities = intensities;
+        self
+    }
+
     pub fn sources(&self) -> &[u32] {
         &self.sources
     }

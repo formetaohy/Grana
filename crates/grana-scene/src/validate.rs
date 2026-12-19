@@ -420,6 +420,21 @@ impl SceneState {
                 "the object colocalization covers another set of frames",
             ));
         }
+        if let Some(mask) = set.detection_mask()
+            && (mask == set.id() || !self.sets().iter().any(|other| other.id() == mask))
+        {
+            return Err(fault(
+                "an object set names an analysis mask outside the scene",
+            ));
+        }
+        if set
+            .meshes()
+            .iter()
+            .enumerate()
+            .any(|(index, format)| set.meshes()[..index].contains(format))
+        {
+            return Err(fault("an object set requests a mesh format twice"));
+        }
         if set.alignment().channel() != set.channel()
             || !set.alignment().drift().is_empty()
                 && (set.alignment().drift().channel() != set.channel()

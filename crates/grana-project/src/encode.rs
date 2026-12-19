@@ -826,6 +826,15 @@ impl Encode for SetState {
         self.label_export().encode(writer);
         self.localization().encode(writer);
         self.alignment().encode(writer);
+        self.detection_mask().encode(writer);
+        writer.count(self.meshes().len());
+        for format in self.meshes() {
+            writer.u8(match format {
+                grana_mesh::Format::Obj => 0,
+                grana_mesh::Format::Stl => 1,
+                grana_mesh::Format::Glb => 2,
+            });
+        }
         self.seeds().encode(writer);
         self.frames().encode(writer);
         self.relations().encode(writer);

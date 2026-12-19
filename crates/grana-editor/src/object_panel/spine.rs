@@ -72,6 +72,19 @@ pub(super) fn controls<'a>(
                 })
             },
         ));
+        children.push(
+            view::button_with(
+                ctx,
+                grana_i18n::object::remove_spine(language),
+                Role::Error,
+                Length::Fill,
+            )
+            .named(&format!("spine.{}.remove", id.raw()))
+            .press(Message::Command(Command::EditSpine {
+                set: id,
+                edit: grana_object::SpineEdit::remove(time, anchor),
+            })),
+        );
     }
     children
 }

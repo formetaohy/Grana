@@ -647,6 +647,11 @@ impl Session {
                     scene.set_object_coloring(set, coloring);
                 }
             }
+            Command::SetObjectMeshes { set, meshes } => {
+                if let Some(scene) = self.document.scene.as_mut() {
+                    scene.set_object_meshes(set, meshes);
+                }
+            }
             Command::SetMask(source) => {
                 if let Some(scene) = self.document.scene.as_mut() {
                     scene.set_mask(source);

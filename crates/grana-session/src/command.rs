@@ -422,6 +422,10 @@ pub enum Command {
         set: ObjectSetId,
         coloring: Coloring<ObjectColor>,
     },
+    SetObjectMeshes {
+        set: ObjectSetId,
+        meshes: Vec<MeshFormat>,
+    },
     SetMask(Option<ObjectSetId>),
     SetMaskRadius(f32),
     SetMaskFilter(Option<MaskFilter>),
@@ -800,6 +804,7 @@ pub enum Action {
     ObjectMaterial,
     ObjectParameters,
     ObjectColoring,
+    ObjectMeshes,
     Mask,
     Annotation,
     Morphology,
@@ -1244,6 +1249,9 @@ impl Command {
             }
             Self::SetObjectColoring { set, .. } => {
                 Nature::View(Some(Edit::targeted(Action::ObjectColoring, set.raw())))
+            }
+            Self::SetObjectMeshes { set, .. } => {
+                Nature::Edit(Edit::targeted(Action::ObjectMeshes, set.raw()))
             }
             Self::SetAnnotationVisible { .. } => Nature::View(Some(Edit::new(Action::Annotation))),
             Self::SetTrackVisible { set, .. } => {

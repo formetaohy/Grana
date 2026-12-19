@@ -1903,6 +1903,21 @@ impl Scene {
         self.copy_object(id)
     }
 
+    pub fn set_detection_mask(&mut self, id: ObjectSetId, mask: Option<ObjectSetId>) {
+        if let Some(mask) = mask {
+            assert!(mask != id, "an object set is not detected inside itself");
+        }
+        if let Some(set) = self.objects.get_mut(id) {
+            set.set_detection_mask(mask);
+        }
+    }
+
+    pub fn set_object_meshes(&mut self, id: ObjectSetId, meshes: Vec<grana_mesh::Format>) -> bool {
+        self.objects
+            .get_mut(id)
+            .is_some_and(|set| set.set_meshes(meshes))
+    }
+
     pub fn set_mask(&mut self, source: Option<ObjectSetId>) {
         if let Some(source) = source {
             assert!(

@@ -277,6 +277,14 @@ fn tracking_controls<'a>(
                 !busy,
                 Some(Message::Command(Command::Track(id))),
             ));
+            buttons.push(enabled_button(
+                ctx,
+                &format!("{prefix}.clear"),
+                grana_i18n::track::clear(language),
+                Role::SurfaceHigh,
+                !busy,
+                Some(Message::Command(Command::ClearTracks(id))),
+            ));
         }
     }
     if !authoring {
@@ -353,6 +361,7 @@ fn header<'a>(
         widths.push(button_width(ctx, join));
         widths.push(button_width(ctx, grana_i18n::track::export(language)));
         widths.push(button_width(ctx, grana_i18n::track::recompute(language)));
+        widths.push(button_width(ctx, grana_i18n::track::clear(language)));
     }
     match tracking {
         Some(_) => {

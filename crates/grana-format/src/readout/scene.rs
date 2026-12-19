@@ -54,16 +54,26 @@ pub fn scene_count(path: &Path) -> Result<usize, Error> {
 }
 
 pub fn is_supported(path: &Path) -> bool {
-    !path.is_dir() && open::registry().detect(path).is_ok()
+    !path.is_dir() && !plain_tiff(path) && open::registry().detect(path).is_ok()
 }
 
 pub fn has_extension(path: &Path) -> bool {
+    !plain_tiff(path)
+        && path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extensions()
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(extension))
+            })
+}
+
+fn plain_tiff(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            extensions()
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(extension))
+            extension.eq_ignore_ascii_case("tif") || extension.eq_ignore_ascii_case("tiff")
         })
 }
 

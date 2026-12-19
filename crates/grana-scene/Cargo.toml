@@ -18,6 +18,7 @@ grana-log = { workspace = true }
 grana-sync = { workspace = true }
 grana-store = { workspace = true }
 grana-measure = { workspace = true }
+grana-mesh = { workspace = true }
 grana-object = { workspace = true }
 grana-optics = { workspace = true }
 grana-profile = { workspace = true }

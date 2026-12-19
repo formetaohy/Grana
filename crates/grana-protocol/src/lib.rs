@@ -879,8 +879,12 @@ fn rewrite_source_files(
 mod tests {
     use super::*;
     use grana_animation::Animations;
+    use grana_mesh::Format as MeshFormat;
     use grana_object::FilamentEdit;
-    use grana_scene::{Dataset, Measure, ObjectKind, Scene};
+    use grana_object::SurfaceSet;
+    use grana_scene::{
+        Dataset, MaskFilter, Measure, ObjectFrame, ObjectKind, RelationField, Scene,
+    };
     use grana_volume::{
         Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
         VoxelFormat,
@@ -971,5 +975,87 @@ mod tests {
         let derived = staged.objects.get(sets.set(1)).unwrap();
         assert_eq!(derived.kind(), ObjectKind::Filaments);
         assert_eq!(derived.provenance().filament_editing().unwrap().1.len(), 1);
+    }
+
+    #[test]
+    fn detection_mask_meshes_and_filter_round_trip() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            1,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        let mask = scene.add_object(ObjectKind::Surfaces, 0);
+        let target = scene.add_object(ObjectKind::Surfaces, 0);
+        let detected = scene.add_object(ObjectKind::Surfaces, 0);
+        for set in [mask, target, detected] {
+            scene
+                .install(set, 0, ObjectFrame::Surfaces(SurfaceSet::empty(0, 1)))
+                .unwrap();
+        }
+        assert!(scene.add_relation(mask, target, 0));
+        scene.set_mask(Some(mask));
+        assert!(scene.set_mask_filter(Some(MaskFilter::new(
+            target,
+            0,
+            RelationField::Inside,
+            0.0,
+            1.0,
+        ))));
+        scene.set_detection_mask(detected, Some(mask));
+        assert!(scene.set_object_meshes(detected, vec![MeshFormat::Obj, MeshFormat::Stl]));
+        let key = |id| scene.objects.get(id).unwrap().key().as_str().to_string();
+        let keys = [key(mask), key(target), key(detected)];
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &Animations::default(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let parsed = Protocol::from_toml(&protocol.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed, protocol);
+        let set = |key: &str| parsed.sets().iter().find(|set| set.key == key).unwrap();
+        assert_eq!(set(&keys[0]).mask, None);
+        assert_eq!(set(&keys[1]).mask, None);
+        assert_eq!(set(&keys[2]).mask.as_deref(), Some(keys[0].as_str()));
+        assert_eq!(set(&keys[2]).meshes, vec![MeshFormat::Obj, MeshFormat::Stl]);
+        let mut staged = Scene::new(dataset);
+        let steps = parsed.stage(&mut staged).unwrap();
+        assert!(steps.steps().iter().any(|step| matches!(
+            step,
+            Step::Detect {
+                mask: Some(_),
+                filter: Some(_),
+                ..
+            }
+        )));
+        let filtered = staged
+            .mask_filter
+            .expect("the staged scene keeps its filter");
+        assert_eq!(filtered.target(), target_of(&staged, &keys[1]));
+    }
+
+    fn target_of(scene: &Scene, key: &str) -> grana_scene::ObjectSetId {
+        scene
+            .objects
+            .iter()
+            .find(|set| set.key().as_str() == key)
+            .map(|set| set.id())
+            .expect("the staged set exists")
     }
 }

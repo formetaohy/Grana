@@ -1203,6 +1203,21 @@ impl Decode for SetState {
         let label_export = Option::<LabelExport>::decode(reader)?;
         let localization = Option::<LocalizationSource>::decode(reader)?;
         let alignment = Alignment::decode(reader)?;
+        let detection_mask = Option::<u64>::decode(reader)?;
+        let mesh_count = reader.count(3)?;
+        let mut meshes = Vec::with_capacity(mesh_count);
+        for _ in 0..mesh_count {
+            let format = match reader.u8()? {
+                0 => grana_mesh::Format::Obj,
+                1 => grana_mesh::Format::Stl,
+                2 => grana_mesh::Format::Glb,
+                _ => return Err(FAULT_SHAPE),
+            };
+            if meshes.contains(&format) {
+                return Err(FAULT_SHAPE);
+            }
+            meshes.push(format);
+        }
         let seeds = decode_seeds(reader)?;
         let frames = decode_frames(reader, kind)?;
         let relations = Vec::<RelationState>::decode(reader)?;
@@ -1258,6 +1273,8 @@ impl Decode for SetState {
             label_export,
             localization,
             alignment,
+            detection_mask,
+            meshes,
             seeds,
             frames,
             relations,

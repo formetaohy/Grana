@@ -610,6 +610,7 @@ pub struct EditWork {
     level: usize,
     measured: usize,
     ids: ObjectIdSource,
+    drifts: Drifts,
     kind: EditKind,
 }
 
@@ -623,6 +624,7 @@ pub(super) struct EditTarget {
     pub(super) level: usize,
     pub(super) measured: usize,
     pub(super) ids: ObjectIdSource,
+    pub(super) drifts: Drifts,
 }
 
 enum EditKind {
@@ -657,6 +659,7 @@ impl EditWork {
             level: target.level,
             measured: target.measured,
             ids: target.ids,
+            drifts: target.drifts,
             kind: EditKind::Edited { edits },
         }
     }
@@ -672,6 +675,7 @@ impl EditWork {
             level: target.level,
             measured: target.measured,
             ids: target.ids,
+            drifts: target.drifts,
             kind: EditKind::FilamentEdited { edits },
         }
     }
@@ -687,6 +691,7 @@ impl EditWork {
             level: target.level,
             measured: target.measured,
             ids: target.ids,
+            drifts: target.drifts,
             kind: EditKind::Spined { edits },
         }
     }
@@ -702,6 +707,7 @@ impl EditWork {
             level: target.level,
             measured: target.measured,
             ids: target.ids,
+            drifts: target.drifts,
             kind: EditKind::SpotEdited { edits },
         }
     }
@@ -722,6 +728,7 @@ impl EditWork {
             level: target.level,
             measured: target.measured,
             ids: target.ids,
+            drifts: target.drifts,
             kind: EditKind::Masked {
                 channel,
                 strokes,
@@ -747,9 +754,15 @@ impl EditWork {
                 self.voxel,
                 &self.ids,
             )?,
-            EditKind::Spined { edits } => {
-                run::spine_edit(&self.objects, edits, self.voxel, &self.ids)?
-            }
+            EditKind::Spined { edits } => run::spine_edit(
+                &self.channels,
+                &self.drifts,
+                &self.objects,
+                edits,
+                self.voxel,
+                &self.ids,
+                cancel,
+            )?,
             EditKind::SpotEdited { edits } => run::spot_edit(
                 &self.objects,
                 edits,

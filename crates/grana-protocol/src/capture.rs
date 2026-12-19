@@ -349,11 +349,11 @@ impl Protocol {
                 tint: Some(channel.tint()),
             })
             .collect::<Vec<_>>();
-        let mask = scene
-            .mask
-            .and_then(|id| scene.objects.get(id))
-            .map(|set| set.id());
-        let mut sets = scene
+        let filter_target = scene
+            .mask_filter
+            .and_then(|filter| scene.objects.get(filter.target()))
+            .map(|set| set.key().as_str().to_string());
+        let sets = scene
             .objects
             .iter()
             .filter(|set| !set.provenance().is_attached() && !set.provenance().is_traced())
@@ -392,7 +392,13 @@ impl Protocol {
                         .object_coloc()
                         .and_then(|coloc| channel_pair(coloc.pair(), &channels)),
                     source: source(scene, &channels, set)?,
-                    mask: None,
+                    mask: if filter_target.as_deref() == Some(set.key().as_str()) {
+                        None
+                    } else {
+                        set.detection_mask()
+                            .and_then(|id| scene.objects.get(id))
+                            .map(|mask| mask.key().as_str().to_string())
+                    },
                     track: set.track_style().map(|style| TrackSpec {
                         max_step: lateral(style.params().max_step()),
                         max_step_y: width(style.params().max_step()),
@@ -413,28 +419,10 @@ impl Protocol {
                     curation: CurationSpec::of(set.curation()),
                     measure: (measure.set() == Some(set.id()))
                         .then(|| MeasureSpec::of(measure, scene)),
-                    meshes: Vec::new(),
+                    meshes: set.meshes().to_vec(),
                 })
             })
             .collect::<Result<Vec<_>, ProtocolError>>()?;
-        if let Some(mask) = mask {
-            let key = scene
-                .objects
-                .get(mask)
-                .expect("the analysis mask names a set of the scene")
-                .key()
-                .as_str()
-                .to_string();
-            let target = scene
-                .mask_filter
-                .and_then(|filter| scene.objects.get(filter.target()))
-                .map(|set| set.key().as_str().to_string());
-            for set in &mut sets {
-                if set.key != key && target.as_deref() != Some(set.key.as_str()) {
-                    set.mask = Some(key.clone());
-                }
-            }
-        }
         let sets = ordered(sets, &derived)?;
         let relations = scene
             .objects

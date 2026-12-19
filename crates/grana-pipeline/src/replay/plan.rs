@@ -159,8 +159,10 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
 }
 
 pub fn begin_detect(scene: &mut Scene, set: ObjectSetId) -> Result<(), Fault> {
+    let mask = scene.mask;
     scene.clear_tracks(set);
     scene.begin_replace(set)?;
+    scene.set_detection_mask(set, mask);
     Ok(())
 }
 
@@ -417,6 +419,7 @@ pub fn edit(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Repl
         level,
         measured,
         ids,
+        drifts: scene.drifts().clone(),
     };
     match provenance {
         Provenance::Edited { edits, .. } => Ok(Work::Edit(EditWork::edited(target, edits))),

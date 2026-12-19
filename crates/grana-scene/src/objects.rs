@@ -416,6 +416,7 @@ impl Objects {
         self.sets.retain(|set| !doomed.contains(&set.id()));
         for set in &mut self.sets {
             set.forget_copies(&doomed);
+            set.forget_detection_mask(&doomed);
         }
         for dependency in doomed {
             self.clear_relations(dependency);
@@ -1129,6 +1130,7 @@ impl Objects {
         for set in &mut self.sets {
             set.forget_copies(&[source]);
             set.redirect_seeds(source, target);
+            set.redirect_detection_mask(source, target);
         }
         self.clear_relations(source);
         Ok(())

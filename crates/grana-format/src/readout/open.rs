@@ -17,6 +17,7 @@ pub(crate) fn registry() -> Registry {
         .with(Box::new(openreadout_oir::OirReader))
         .with(Box::new(openreadout_oif::OifReader))
         .with(Box::new(openreadout_oif::OibReader))
+        .with(Box::new(openreadout_tiff::TiffReader))
         .with(Box::new(openreadout_vsi::VsiReader))
         .with(Box::new(openreadout_zvi::ZviReader))
         .with(Box::new(openreadout_em::DmReader))

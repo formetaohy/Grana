@@ -200,9 +200,9 @@ impl Protocol {
                 )));
             }
             for (index, mesh) in set.meshes.iter().enumerate() {
-                if *mesh == grana_mesh::Format::Obj || set.meshes[..index].contains(mesh) {
+                if set.meshes[..index].contains(mesh) {
                     return Err(ProtocolError::Invalid(format!(
-                        "{} exports {} twice or as OBJ",
+                        "{} exports {} twice",
                         set.name,
                         mesh.label()
                     )));

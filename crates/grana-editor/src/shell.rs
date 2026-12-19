@@ -133,7 +133,9 @@ fn hero_header<'a>(
                 grana_i18n::settings::open(ctx.language()),
             )
             .named("shell.update")
-            .press(Message::SetSettings(Some(crate::state::SettingsTab::About))),
+            .press(Message::SetSettings(Some(
+                crate::state::SettingsTab::Update,
+            ))),
         );
     }
     if close {

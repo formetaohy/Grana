@@ -183,7 +183,8 @@ impl App {
                     grana_i18n::app::supported_files(language),
                     &[
                         "grana", "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff",
-                        "tif", "tiff",
+                        "tif", "tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn",
+                        "stk", "btf", "nd", "eer", "gel",
                     ],
                 )
                 .filter(grana_i18n::app::grana_project(language), &["grana"])
@@ -191,7 +192,8 @@ impl App {
                     grana_i18n::app::microscopy_image(language),
                     &[
                         "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff", "tif",
-                        "tiff",
+                        "tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk",
+                        "btf", "nd", "eer", "gel",
                     ],
                 ),
             |app, path| {
@@ -235,7 +237,8 @@ impl App {
                     grana_i18n::app::microscopy_image(language),
                     &[
                         "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff", "tif",
-                        "tiff",
+                        "tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk",
+                        "btf", "nd", "eer", "gel",
                     ],
                 )
                 .filter("ZEISS CZI", &["czi"])
@@ -243,7 +246,14 @@ impl App {
                 .filter("Leica LIF", &["lif"])
                 .filter("Imaris IMS", &["ims"])
                 .filter("DICOM", &["dcm", "dicom"])
-                .filter("OME-TIFF", &["ome.tif", "ome.tiff", "tif", "tiff"]),
+                .filter("OME-TIFF", &["ome.tif", "ome.tiff", "tif", "tiff"])
+                .filter(
+                    "TIFF family",
+                    &[
+                        "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk", "btf", "nd",
+                        "eer", "gel",
+                    ],
+                ),
             |app, path| {
                 if let Some(path) = path {
                     let transfer = app.session.begin_load(path);

@@ -182,22 +182,6 @@ impl Reader {
                 .collect();
             return Ok((Self::Bdv(image), scenes));
         }
-        if is_tiff(path)? {
-            let image = grana_format::tiff::Image::open(path, series)?;
-            let series = image
-                .series()
-                .iter()
-                .map(|series| {
-                    Series::new(
-                        series.extent(),
-                        series.channels(),
-                        series.frames(),
-                        series.name().map(str::to_string),
-                    )
-                })
-                .collect();
-            return Ok((Self::Tiff(image), series));
-        }
         if grana_format::readout::is_supported(path) {
             let image = grana_format::readout::Image::open(path, series)?;
             let scenes = image
@@ -213,6 +197,22 @@ impl Reader {
                 })
                 .collect();
             return Ok((Self::Readout(image), scenes));
+        }
+        if is_tiff(path)? {
+            let image = grana_format::tiff::Image::open(path, series)?;
+            let series = image
+                .series()
+                .iter()
+                .map(|series| {
+                    Series::new(
+                        series.extent(),
+                        series.channels(),
+                        series.frames(),
+                        series.name().map(str::to_string),
+                    )
+                })
+                .collect();
+            return Ok((Self::Tiff(image), series));
         }
         Err(Error::Unsupported {
             path: path.to_path_buf(),

@@ -10,6 +10,7 @@ labels! {
     cancel_join => "Cancel Join" / "取消连接";
     export => "Export" / "导出";
     recompute => "Recompute" / "重新计算";
+    clear => "Clear" / "清空";
     divide => "Divide" / "分裂";
     merge => "Merge" / "融合";
     cancel_merge => "Cancel Merge" / "取消融合";

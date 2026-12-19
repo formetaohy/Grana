@@ -618,21 +618,6 @@ impl Protocol {
                 MaskFilter::new(target, spec.shift, field, spec.minimum, spec.maximum),
             )
         });
-        if let Some((source, filter)) = mask_filter {
-            for step in &mut builder.steps {
-                match step {
-                    Step::Detect {
-                        mask, filter: slot, ..
-                    }
-                    | Step::Coloc {
-                        mask, filter: slot, ..
-                    } if *mask == Some(source) => {
-                        *slot = Some(filter);
-                    }
-                    _ => {}
-                }
-            }
-        }
         for spec in &self.sets {
             let id = builder.ids[&spec.key];
             if let Some(color) = &spec.color_by {
@@ -699,6 +684,21 @@ impl Protocol {
                 ))
             })?;
             builder.steps.push(Step::Labels { set });
+        }
+        if let Some((source, filter)) = mask_filter {
+            for step in &mut builder.steps {
+                match step {
+                    Step::Detect {
+                        mask, filter: slot, ..
+                    }
+                    | Step::Coloc {
+                        mask, filter: slot, ..
+                    } if *mask == Some(source) => {
+                        *slot = Some(filter);
+                    }
+                    _ => {}
+                }
+            }
         }
         builder.steps.push(Step::Present);
         let steps = ordered_steps(builder.steps, builder.scene)?;

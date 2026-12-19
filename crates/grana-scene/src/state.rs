@@ -405,6 +405,8 @@ pub struct SetState {
     label_export: Option<LabelExport>,
     localization: Option<LocalizationSource>,
     alignment: Alignment,
+    detection_mask: Option<u64>,
+    meshes: Vec<grana_mesh::Format>,
     seeds: Seeds,
     frames: Vec<Option<Frame>>,
     relations: Vec<RelationState>,
@@ -442,6 +444,8 @@ pub struct SetStateParts {
     pub label_export: Option<LabelExport>,
     pub localization: Option<LocalizationSource>,
     pub alignment: Alignment,
+    pub detection_mask: Option<u64>,
+    pub meshes: Vec<grana_mesh::Format>,
     pub seeds: Seeds,
     pub frames: Vec<Option<Frame>>,
     pub relations: Vec<RelationState>,
@@ -480,6 +484,8 @@ impl SetState {
             label_export,
             localization,
             alignment,
+            detection_mask,
+            meshes,
             seeds,
             frames,
             relations,
@@ -515,6 +521,8 @@ impl SetState {
             label_export,
             localization,
             alignment,
+            detection_mask,
+            meshes,
             seeds,
             frames,
             relations,
@@ -626,6 +634,14 @@ impl SetState {
         &self.alignment
     }
 
+    pub fn detection_mask(&self) -> Option<u64> {
+        self.detection_mask
+    }
+
+    pub fn meshes(&self) -> &[grana_mesh::Format] {
+        &self.meshes
+    }
+
     pub fn seeds(&self) -> &Seeds {
         &self.seeds
     }
@@ -685,6 +701,8 @@ impl SetState {
             label_export: self.label_export,
             localization: self.localization,
             alignment: self.alignment,
+            detection_mask: self.detection_mask,
+            meshes: self.meshes,
             seeds: self.seeds,
             frames: self.frames,
             relations: self.relations,
