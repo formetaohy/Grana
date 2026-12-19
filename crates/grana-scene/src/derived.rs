@@ -25,6 +25,7 @@ pub const ENHANCE_HALO_LIMIT: u32 = 32;
 pub enum EnhanceKind {
     Gradient,
     Tubeness,
+    Dog,
 }
 
 impl EnhanceKind {
@@ -32,6 +33,7 @@ impl EnhanceKind {
         match self {
             Self::Gradient => 0,
             Self::Tubeness => 1,
+            Self::Dog => 2,
         }
     }
 
@@ -39,6 +41,7 @@ impl EnhanceKind {
         match code {
             0 => Some(Self::Gradient),
             1 => Some(Self::Tubeness),
+            2 => Some(Self::Dog),
             _ => None,
         }
     }

@@ -1707,6 +1707,7 @@ impl MorphologySpec {
 pub enum EnhanceKind {
     Gradient,
     Tubeness,
+    Dog,
 }
 
 impl EnhanceKind {
@@ -1714,6 +1715,7 @@ impl EnhanceKind {
         match kind {
             grana_scene::EnhanceKind::Gradient => Self::Gradient,
             grana_scene::EnhanceKind::Tubeness => Self::Tubeness,
+            grana_scene::EnhanceKind::Dog => Self::Dog,
         }
     }
 
@@ -1721,6 +1723,7 @@ impl EnhanceKind {
         match self {
             Self::Gradient => grana_scene::EnhanceKind::Gradient,
             Self::Tubeness => grana_scene::EnhanceKind::Tubeness,
+            Self::Dog => grana_scene::EnhanceKind::Dog,
         }
     }
 }

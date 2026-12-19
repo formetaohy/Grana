@@ -191,6 +191,46 @@ impl Histogram {
         (below as f64 + self.counts[bin] as f64 * inner) / total as f64
     }
 
+    pub fn otsu(&self) -> Option<f32> {
+        let mut occupied = self.counts.iter().filter(|count| **count > 0);
+        occupied.next()?;
+        occupied.next()?;
+        let total = self.counts.iter().map(|count| *count as f64).sum::<f64>();
+        let weighted = self
+            .counts
+            .iter()
+            .enumerate()
+            .map(|(bin, count)| (bin as f64 + 0.5) * (*count as f64))
+            .sum::<f64>();
+        let mut weight = 0.0f64;
+        let mut sum = 0.0f64;
+        let mut best = -1.0f64;
+        let mut split = None;
+        for (bin, count) in self.counts.iter().enumerate() {
+            weight += *count as f64;
+            sum += (bin as f64 + 0.5) * (*count as f64);
+            let remaining = total - weight;
+            if weight <= 0.0 || remaining <= 0.0 {
+                continue;
+            }
+            let difference = sum / weight - (weighted - sum) / remaining;
+            let between = weight * remaining * difference * difference;
+            if between > best {
+                best = between;
+                split = Some((bin, bin));
+            } else if between == best
+                && let Some((_, last)) = &mut split
+            {
+                *last = bin;
+            }
+        }
+        let (first, last) = split?;
+        let width = f64::from(self.range.span()) / BINS as f64;
+        let split = 0.5 * (first + last) as f64;
+        let threshold = f64::from(self.range.min()) + (split + 1.0) * width;
+        Some(threshold.clamp(f64::from(self.range.min()), f64::from(self.range.max())) as f32)
+    }
+
     pub fn quantile(&self, fraction: f32) -> f32 {
         assert!(
             (0.0..=1.0).contains(&fraction),
@@ -236,5 +276,33 @@ impl Histogram {
                 profile[column].saturating_add((*count).min(u64::from(u32::MAX)) as u32);
         }
         profile
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn otsu_splits_two_modes() {
+        let mut histogram = Histogram::over(Intensity::new(0.0, 100.0));
+        for _ in 0..100 {
+            histogram.add(20.0);
+        }
+        for _ in 0..20 {
+            histogram.add(80.0);
+        }
+        let threshold = histogram.otsu().expect("two modes have a threshold");
+        assert!((threshold - 50.0).abs() < 0.1, "{threshold}");
+    }
+
+    #[test]
+    fn otsu_needs_two_modes() {
+        let mut histogram = Histogram::over(Intensity::new(0.0, 100.0));
+        for _ in 0..100 {
+            histogram.add(20.0);
+        }
+        assert_eq!(histogram.otsu(), None);
+        assert_eq!(Histogram::over(Intensity::new(0.0, 100.0)).otsu(), None);
     }
 }

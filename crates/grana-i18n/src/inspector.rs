@@ -66,6 +66,7 @@ labels! {
     morph_black_hat => "Black Hat" / "黑帽";
     gradient => "Gradient" / "梯度";
     tubeness => "Tubeness" / "管状增强";
+    dog => "DoG" / "高斯差分";
     threshold => "Threshold" / "阈值";
     distance => "Distance" / "距离";
     max_distance => "Max distance" / "最大距离";

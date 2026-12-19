@@ -453,6 +453,26 @@ pub(super) fn display<'a>(
                         })
                     },
                 ));
+                let automatic = scene.dataset.channels()[source]
+                    .histogram()
+                    .and_then(grana_volume::Histogram::otsu);
+                if let Some(threshold) = automatic {
+                    children.push(
+                        view::button_with(
+                            ctx,
+                            grana_i18n::inspector::auto(language),
+                            Role::SurfaceHigh,
+                            Length::Fill,
+                        )
+                        .named("operator.threshold.auto")
+                        .press(Message::Command(
+                            Command::SetThresholdChannel {
+                                channel: index,
+                                threshold,
+                            },
+                        )),
+                    );
+                }
             }
             grana_scene::Operation::Median(median) => {
                 let voxel = scene.dataset.voxel_size().min_element().max(1.0e-4);
@@ -818,6 +838,12 @@ pub(super) fn display<'a>(
                 grana_i18n::inspector::tubeness(language),
                 grana_scene::EnhanceKind::Tubeness,
             );
+            let dog = enhance(
+                ctx,
+                "dog",
+                grana_i18n::inspector::dog(language),
+                grana_scene::EnhanceKind::Dog,
+            );
             let background = view::button_with(
                 ctx,
                 grana_i18n::inspector::background(language),
@@ -887,8 +913,8 @@ pub(super) fn display<'a>(
                 2,
                 [
                     smooth, median, dilate, erode, open, close, top_hat, black_hat, gradient,
-                    tubeness, threshold, background, ratio, bleach, arithmetic, boolean, distance,
-                    classifier,
+                    tubeness, dog, threshold, background, ratio, bleach, arithmetic, boolean,
+                    distance, classifier,
                 ],
             ));
             let ratio_edit = matches!(

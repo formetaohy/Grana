@@ -282,7 +282,8 @@ pub enum Notice {
     MorphologyChannel(String, String),
     GradientChannel(String, String),
     TubenessChannel(String, String),
-    CalibratingGradient(String),
+    DogChannel(String, String),
+    CalibratingEnhance(String),
     ThresholdChannel(String, String),
     ManualLabel(String),
     BackgroundChannel(String, String),
@@ -775,8 +776,8 @@ impl Notice {
                 false => "缺少待增强的通道".to_string(),
             },
             Self::EnhanceChannelChangedWhileCalibrating => match english {
-                true => "the gradient channel changed while its range was calibrating".to_string(),
-                false => "梯度通道在标定范围期间已发生变化".to_string(),
+                true => "the enhancement channel changed while its range was calibrating".to_string(),
+                false => "增强通道在标定范围期间已发生变化".to_string(),
             },
             Self::OpenDatasetEnhancingChannel => match english {
                 true => "open a dataset before deriving an enhancement channel".to_string(),
@@ -1490,9 +1491,13 @@ impl Notice {
                 true => format!("tubeness channel {name} enhances the tubes of {source}"),
                 false => format!("管状增强通道 {name} 增强 {source} 的管状结构"),
             },
-            Self::CalibratingGradient(name) => match english {
-                true => format!("calibrating gradient channel {name}"),
-                false => format!("正在标定梯度通道 {name}"),
+            Self::DogChannel(name, source) => match english {
+                true => format!("difference of gaussians channel {name} enhances the blobs of {source}"),
+                false => format!("高斯差分通道 {name} 增强 {source} 的斑点结构"),
+            },
+            Self::CalibratingEnhance(name) => match english {
+                true => format!("calibrating enhancement channel {name}"),
+                false => format!("正在标定增强通道 {name}"),
             },
             Self::ThresholdChannel(name, source) => match english {
                 true => format!("threshold channel {name} thresholds {source}"),

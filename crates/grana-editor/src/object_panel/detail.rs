@@ -188,7 +188,7 @@ pub(super) fn params<'a>(
             grana_i18n::object::threshold_absolute(language),
         ];
         let held = threshold;
-        children.push(crate::view::segmented(
+        let mode = crate::view::segmented(
             ctx,
             &format!("object.{}.threshold-mode", id.raw()),
             &[options[0], options[1]],
@@ -210,7 +210,29 @@ pub(super) fn params<'a>(
                     params: next,
                 })
             },
-        ));
+        );
+        let automatic = state.scene.dataset.channels()[set.channel()]
+            .histogram()
+            .and_then(grana_volume::Histogram::otsu);
+        let mut controls = vec![mode];
+        if let Some(value) = automatic {
+            let mut next = params;
+            next.set_threshold(grana_object::Threshold::absolute(value));
+            controls.push(
+                view::button_with(
+                    ctx,
+                    grana_i18n::inspector::auto(language),
+                    Role::SurfaceHigh,
+                    Length::Fill,
+                )
+                .named(&format!("object.{}.threshold-auto", id.raw()))
+                .press(Message::Command(Command::SetObjectParams {
+                    set: id,
+                    params: next,
+                })),
+            );
+        }
+        children.push(grana_ui::column().gap(6.0).children(controls));
     }
     let fields = kind.fields();
     let mut index = 0;

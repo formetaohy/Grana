@@ -15,6 +15,7 @@ use grana_i18n::Fault;
 
 const HALO_LIMIT: u32 = 256;
 const TUBENESS_CUTOFF: f64 = 0.05;
+const DOG_RATIO: f32 = 1.6;
 
 pub(super) trait RegionSource {
     fn read(&self, channel: usize, ranges: &[Range<u32>; 3]) -> Result<VoxelData, ChannelsError>;
@@ -453,26 +454,27 @@ fn enhancement_channel(
             *value = 0.0;
         }
     }
-    let mut mass = present
+    let mass = present
         .iter()
         .map(|present| if *present { 1.0f32 } else { 0.0 })
         .collect::<Vec<f32>>();
     let spacing = info.spacing();
     let steps = [spacing.x(), spacing.y(), spacing.z()];
     let sigma = enhancement.sigma();
-    for axis in 0..3 {
-        if shape[axis] <= 1 {
-            continue;
-        }
-        let kernel = gaussian(sigma / steps[axis]);
-        let (next, weights) = gaussian_axis(&values, &mass, shape, axis, &kernel);
-        values = next;
-        mass = weights;
-    }
     let core = dims(ranges);
     let offset = [0, 1, 2].map(|axis| (ranges[axis].start - expanded[axis].start) as usize);
     let active = [0, 1, 2].map(|axis| limits[axis] > 1 && shape[axis] > 1);
     let stencil = Stencil { steps, active };
+    let (values, inner) = match enhancement.kind() {
+        EnhanceKind::Dog => {
+            let outer = blur_axes(values.clone(), mass.clone(), shape, steps, sigma);
+            let inner = blur_axes(values, mass, shape, steps, sigma / DOG_RATIO);
+            (outer, Some(inner))
+        }
+        EnhanceKind::Gradient | EnhanceKind::Tubeness => {
+            (blur_axes(values, mass, shape, steps, sigma), None)
+        }
+    };
     let tubeness = Tubeness {
         two_dimensional: !active[2],
         sigma_squared: f64::from(sigma) * f64::from(sigma),
@@ -487,17 +489,43 @@ fn enhancement_channel(
             let ez = row / core[1] + offset[2];
             for (x, slot) in line.iter_mut().enumerate() {
                 let ex = x + offset[0];
-                if !present[ex + shape[0] * (ey + shape[1] * ez)] {
+                let index = ex + shape[0] * (ey + shape[1] * ez);
+                if !present[index] {
                     continue;
                 }
                 let at = [ex as isize, ey as isize, ez as isize];
                 *slot = match enhancement.kind() {
                     EnhanceKind::Gradient => gradient_at(&values, shape, at, stencil),
                     EnhanceKind::Tubeness => tubeness_at(&values, shape, at, stencil, tubeness),
+                    EnhanceKind::Dog => {
+                        let inner = inner
+                            .as_ref()
+                            .expect("a difference of gaussians blurs twice");
+                        (inner[index] - values[index]).max(0.0)
+                    }
                 };
             }
         });
     Ok(VoxelData::F32(output))
+}
+
+fn blur_axes(
+    mut values: Vec<f32>,
+    mut mass: Vec<f32>,
+    shape: [usize; 3],
+    steps: [f32; 3],
+    sigma: f32,
+) -> Vec<f32> {
+    for axis in 0..3 {
+        if shape[axis] <= 1 {
+            continue;
+        }
+        let kernel = gaussian(sigma / steps[axis]);
+        let (next, weights) = gaussian_axis(&values, &mass, shape, axis, &kernel);
+        values = next;
+        mass = weights;
+    }
+    values
 }
 
 #[derive(Clone, Copy)]

@@ -488,6 +488,7 @@ impl Session {
             let suffix = match kind {
                 grana_scene::EnhanceKind::Gradient => "gradient",
                 grana_scene::EnhanceKind::Tubeness => "tubeness",
+                grana_scene::EnhanceKind::Dog => "band-pass",
             };
             let name = scene.unique_channel_name(&format!("{} {suffix}", info.name()));
             let tint = info.tint();
@@ -535,7 +536,7 @@ impl Session {
                     ))),
                 }
             }
-            grana_scene::EnhanceKind::Gradient => {
+            grana_scene::EnhanceKind::Gradient | grana_scene::EnhanceKind::Dog => {
                 let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
                     self.notices
                         .say(Message::error(Notice::OpenDatasetEnhancingChannel));
@@ -544,16 +545,17 @@ impl Session {
                 let requested = name.clone();
                 let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
                     channels
-                        .gradient_range(&requested, source, sigma, cancel)
+                        .enhancement_range(kind, &requested, source, sigma, cancel)
                         .map_err(grana_i18n::Fault::from)
                 });
                 self.notices
-                    .say(Message::info(Notice::CalibratingGradient(name.clone())));
-                self.tasks.start_channel(PendingChannel::AddGradient {
+                    .say(Message::info(Notice::CalibratingEnhance(name.clone())));
+                self.tasks.start_channel(PendingChannel::AddEnhance {
                     channels,
                     source,
                     name,
                     tint,
+                    kind,
                     sigma,
                     task,
                 });
@@ -610,7 +612,7 @@ impl Session {
                     None => {}
                 }
             }
-            grana_scene::EnhanceKind::Gradient => {
+            grana_scene::EnhanceKind::Gradient | grana_scene::EnhanceKind::Dog => {
                 let Some(channels) = self.source.as_ref().and_then(Loader::channels) else {
                     self.notices
                         .say(Message::error(Notice::OpenDatasetEnhancingChannel));
@@ -619,13 +621,14 @@ impl Session {
                 let requested = name.clone();
                 let task = calibrate(Arc::clone(&channels), move |channels, cancel| {
                     channels
-                        .gradient_range(&requested, source, sigma, cancel)
+                        .enhancement_range(kind, &requested, source, sigma, cancel)
                         .map_err(grana_i18n::Fault::from)
                 });
-                self.tasks.start_channel(PendingChannel::SetGradient {
+                self.tasks.start_channel(PendingChannel::SetEnhance {
                     channels,
                     channel,
                     source,
+                    kind,
                     sigma,
                     task,
                 });
@@ -1666,10 +1669,11 @@ impl Session {
                     None => {}
                 }
             }
-            PendingChannel::AddGradient {
+            PendingChannel::AddEnhance {
                 source,
                 name,
                 tint,
+                kind,
                 sigma,
                 ..
             } => {
@@ -1682,7 +1686,7 @@ impl Session {
                     .get(source)
                     .map_or_else(String::new, |channel| channel.name().to_string());
                 match scene.add_derived(grana_scene::DerivedSpec::enhanced(
-                    grana_scene::EnhanceKind::Gradient,
+                    kind,
                     source,
                     name.clone(),
                     tint,
@@ -1691,8 +1695,16 @@ impl Session {
                 )) {
                     Ok(_) => {
                         self.relayout_channels();
-                        self.notices
-                            .say(Message::info(Notice::GradientChannel(name, source_name)));
+                        let notice = match kind {
+                            grana_scene::EnhanceKind::Gradient => {
+                                Notice::GradientChannel(name, source_name)
+                            }
+                            grana_scene::EnhanceKind::Dog => Notice::DogChannel(name, source_name),
+                            grana_scene::EnhanceKind::Tubeness => {
+                                unreachable!("tubeness installs without calibration")
+                            }
+                        };
+                        self.notices.say(Message::info(notice));
                     }
                     Err(detail) => self.notices.say(Message::error(Notice::context(
                         What::Applying,
@@ -1701,9 +1713,10 @@ impl Session {
                     ))),
                 }
             }
-            PendingChannel::SetGradient {
+            PendingChannel::SetEnhance {
                 channel,
                 source,
+                kind,
                 sigma,
                 ..
             } => {
@@ -1714,9 +1727,10 @@ impl Session {
                         .is_some_and(|entry| {
                             let spec = entry.spec();
                             spec.source() == source
-                                && spec.operation().enhancement().is_some_and(|enhancement| {
-                                    enhancement.kind() == grana_scene::EnhanceKind::Gradient
-                                })
+                                && spec
+                                    .operation()
+                                    .enhancement()
+                                    .is_some_and(|enhancement| enhancement.kind() == kind)
                         })
                 });
                 if !held {

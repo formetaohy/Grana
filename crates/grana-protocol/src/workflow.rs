@@ -357,7 +357,11 @@ fn derived_detail(spec: &DerivedSpec) -> String {
         DerivedSpec::Threshold(_) => "threshold",
         DerivedSpec::Median(_) => "median",
         DerivedSpec::Morphology(_) => "morphology",
-        DerivedSpec::Enhance(_) => "enhance",
+        DerivedSpec::Enhance(spec) => match spec.operator {
+            crate::EnhanceKind::Gradient => "gradient",
+            crate::EnhanceKind::Tubeness => "tubeness",
+            crate::EnhanceKind::Dog => "difference of gaussians",
+        },
         DerivedSpec::Background(_) => "background",
         DerivedSpec::Ratio(_) => "ratio",
         DerivedSpec::Bleach(_) => "bleach",

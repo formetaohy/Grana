@@ -549,8 +549,9 @@ impl Channels {
         Ok(Intensity::new(0.0, if max > 0.0 { max } else { 1.0 }))
     }
 
-    pub fn gradient_range(
+    pub fn enhancement_range(
         &self,
+        kind: grana_scene::EnhanceKind,
         name: &str,
         source: usize,
         sigma: f32,
@@ -579,10 +580,7 @@ impl Channels {
             name.to_string(),
             [0.5; 3],
             Intensity::new(0.0, 1.0),
-            Operation::Enhance(grana_scene::EnhanceSpec::new(
-                grana_scene::EnhanceKind::Gradient,
-                sigma,
-            )),
+            Operation::Enhance(grana_scene::EnhanceSpec::new(kind, sigma)),
         );
         let warps = Warps::default();
         let reader = ChannelSource {
