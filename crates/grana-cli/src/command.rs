@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     about = "Microscopy visualization and analysis for AI agents",
     arg_required_else_help = true,
-    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, progress, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana verify results/"
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, progress, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -559,6 +559,11 @@ pub(crate) enum BenchCommand {
     )]
     Stitch(BenchStitchArgs),
     #[command(
+        about = "Run a scenario suite manifest, aggregate its reports and optionally check thresholds",
+        after_help = "Examples:\n  grana bench suite scenarios.toml --output suite.toml\n  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml\n  grana bench check suite.toml --thresholds thresholds.toml"
+    )]
+    Suite(BenchSuiteArgs),
+    #[command(
         about = "Compare a benchmark report against a baseline with a tolerance",
         after_help = "Examples:\n  grana bench compare render.toml --tolerance 0.1\n  grana bench compare baseline.toml candidate.toml --tolerance 0.1 --update"
     )]
@@ -690,6 +695,26 @@ pub(crate) struct BenchStitchArgs {
 }
 
 #[derive(Args)]
+pub(crate) struct BenchSuiteArgs {
+    #[arg(help = "Scenario suite manifest in toml")]
+    pub manifest: PathBuf,
+    #[arg(
+        long,
+        help = "Destination aggregated suite report toml; prints to stdout when omitted"
+    )]
+    pub output: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "Threshold file to check every scenario report against; needs --output"
+    )]
+    pub thresholds: Option<PathBuf>,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
+}
+
+#[derive(Args)]
 pub(crate) struct BenchCompareArgs {
     #[arg(help = "Baseline report, or the candidate report when no stored baseline is used")]
     pub baseline: Option<PathBuf>,
@@ -760,7 +785,7 @@ pub(crate) enum PluginCommand {
     },
     #[command(
         about = "Update installed plugins from their configured release channel or an offline package",
-        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin update my-plugin --channel stable\n  grana plugin update my-plugin --archive my-plugin.tar.gz\n  grana plugin update my-plugin --version 2"
+        after_help = "Examples:\n  grana plugin channel set stable https://example.com/stable\n  grana plugin channel set stable ./plugins.index.toml\n  grana plugin update my-plugin --dry-run\n  grana plugin update my-plugin --channel stable\n  grana plugin update my-plugin --archive my-plugin.tar.gz\n  grana plugin update my-plugin --version 2\nA channel source ending in .index.toml is a repository index listing plugins, versions, sources and sha256 digests; batch updates roll back every plugin if one fails."
     )]
     Update {
         #[arg(help = "Installed plugin to update; omit to update every installed plugin")]
@@ -788,6 +813,11 @@ pub(crate) enum PluginCommand {
             help = "Offline plugin tar.gz package to refresh the installed plugin from"
         )]
         archive: Option<PathBuf>,
+        #[arg(
+            long = "dry-run",
+            help = "Print the planned version and digest changes without applying them"
+        )]
+        dry_run: bool,
     },
     #[command(
         about = "Configure plugin update channel sources",

@@ -9,6 +9,7 @@ use crate::encoder::{Encoder, Sample};
 use crate::error::Error;
 use crate::format::Format;
 use crate::movie::{Codec, Movie};
+use crate::recovery::Recovery;
 
 const MANIFEST: &str = "manifest.toml";
 
@@ -71,12 +72,46 @@ fn frame_name(index: u32) -> String {
     format!("frame-{index:04}.png")
 }
 
-fn checkpoint_directory(path: &Path) -> PathBuf {
+pub(crate) fn checkpoint_directory(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "movie".to_string());
     path.with_file_name(format!(".{name}.frames"))
+}
+
+fn fresh(
+    path: &Path,
+    directory: PathBuf,
+    size: [u32; 2],
+    fps: u32,
+    transparent: bool,
+    frames: u32,
+    fingerprint: &str,
+) -> Result<MovieFrames, Error> {
+    if directory.exists() {
+        std::fs::remove_dir_all(&directory).map_err(|error| Error::Write {
+            path: directory.clone(),
+            detail: error.to_string(),
+        })?;
+    }
+    std::fs::create_dir_all(&directory).map_err(|error| Error::Write {
+        path: directory.clone(),
+        detail: error.to_string(),
+    })?;
+    let held = MovieFrames {
+        path: path.to_path_buf(),
+        directory,
+        size,
+        fps,
+        transparent,
+        frames,
+        fingerprint: fingerprint.to_string(),
+        next: 0,
+        records: Vec::new(),
+    };
+    write_manifest(&held.directory, &manifest(&held, false))?;
+    Ok(held)
 }
 
 fn read_manifest(path: &Path) -> Result<Manifest, Error> {
@@ -196,89 +231,57 @@ impl MovieFrames {
         assert!(frames > 0, "a movie holds at least one frame");
         let directory = checkpoint_directory(path);
         if !resume {
-            if directory.exists() {
-                std::fs::remove_dir_all(&directory).map_err(|error| Error::Write {
-                    path: directory.clone(),
-                    detail: error.to_string(),
-                })?;
-            }
-            std::fs::create_dir_all(&directory).map_err(|error| Error::Write {
-                path: directory.clone(),
-                detail: error.to_string(),
-            })?;
-            let held = MovieFrames {
-                path: path.to_path_buf(),
-                directory,
-                size,
-                fps,
-                transparent,
-                frames,
-                fingerprint: fingerprint.to_string(),
-                next: 0,
-                records: Vec::new(),
-            };
-            write_manifest(&held.directory, &manifest(&held, false))?;
+            let held = fresh(path, directory, size, fps, transparent, frames, fingerprint)?;
             return Ok(MovieStart {
                 frames: held,
                 start: 0,
                 resumed: 0,
             });
         }
+        if directory.exists() && !directory.is_dir() {
+            return Err(Error::Checkpoint {
+                path: directory,
+                detail: "the checkpoint target is not a folder".to_string(),
+            });
+        }
+        let manifest_path = directory.join(MANIFEST);
+        if !manifest_path.is_file() {
+            let held = fresh(path, directory, size, fps, transparent, frames, fingerprint)?;
+            return Ok(MovieStart {
+                frames: held,
+                start: 0,
+                resumed: 0,
+            });
+        }
+        let held = match read_manifest(&manifest_path) {
+            Ok(held)
+                if held.version == VERSION
+                    && held.size == size
+                    && held.fps == fps
+                    && held.transparent == transparent
+                    && held.frames == frames
+                    && held.fingerprint == fingerprint
+                    && !(held.complete && held.records.len() != frames as usize) =>
+            {
+                held
+            }
+            _ => {
+                let held = fresh(path, directory, size, fps, transparent, frames, fingerprint)?;
+                return Ok(MovieStart {
+                    frames: held,
+                    start: 0,
+                    resumed: 0,
+                });
+            }
+        };
         let mut records = Vec::new();
         let mut next = 0u32;
-        let manifest_path = directory.join(MANIFEST);
-        if directory.exists() {
-            if !directory.is_dir() {
-                return Err(Error::Checkpoint {
-                    path: directory,
-                    detail: "the checkpoint target is not a folder".to_string(),
-                });
+        for record in &held.records {
+            if !valid_record(&directory, record, next) {
+                break;
             }
-            if manifest_path.is_file() {
-                let held = read_manifest(&manifest_path)?;
-                if held.version != VERSION {
-                    return Err(Error::Checkpoint {
-                        path: directory,
-                        detail: format!("manifest version {} is not supported", held.version),
-                    });
-                }
-                if held.size != size
-                    || held.fps != fps
-                    || held.transparent != transparent
-                    || held.frames != frames
-                    || held.fingerprint != fingerprint
-                {
-                    return Err(Error::Checkpoint {
-                        path: directory,
-                        detail: "the existing frames were rendered with different settings"
-                            .to_string(),
-                    });
-                }
-                for record in &held.records {
-                    if !valid_record(&directory, record, next) {
-                        break;
-                    }
-                    records.push(record.clone());
-                    next += 1;
-                }
-            } else if std::fs::read_dir(&directory)
-                .map_err(|error| Error::Checkpoint {
-                    path: directory.clone(),
-                    detail: error.to_string(),
-                })?
-                .next()
-                .is_some()
-            {
-                return Err(Error::Checkpoint {
-                    path: directory,
-                    detail: format!("the folder holds no {MANIFEST} manifest"),
-                });
-            }
-        } else {
-            std::fs::create_dir_all(&directory).map_err(|error| Error::Write {
-                path: directory.clone(),
-                detail: error.to_string(),
-            })?;
+            records.push(record.clone());
+            next += 1;
         }
         let keep = records
             .iter()
@@ -470,6 +473,57 @@ struct EncodedChunk {
     pps: Vec<u8>,
 }
 
+pub(crate) fn diagnose(path: &Path) -> Option<Recovery> {
+    let directory = checkpoint_directory(path);
+    if !directory.exists() {
+        return None;
+    }
+    let manifest_path = directory.join(MANIFEST);
+    let mut total = 0u32;
+    let mut saved = 0u32;
+    let mut damaged = Vec::new();
+    let mut stale = false;
+    let mut recorded = std::collections::BTreeSet::new();
+    if manifest_path.is_file() {
+        match read_manifest(&manifest_path) {
+            Ok(held) => {
+                total = held.frames;
+                if held.version != VERSION {
+                    stale = true;
+                }
+                for record in &held.records {
+                    recorded.insert(record.file.clone());
+                    if valid_record(&directory, record, record.index) {
+                        saved += 1;
+                    } else {
+                        damaged.push(record.index);
+                    }
+                }
+                if held.complete
+                    && (held.records.len() != held.frames as usize || saved != held.frames)
+                {
+                    stale = true;
+                }
+            }
+            Err(_) => stale = true,
+        }
+    } else {
+        stale = true;
+    }
+    let mut orphans = 0usize;
+    if let Ok(entries) = std::fs::read_dir(&directory) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with('.') && name != MANIFEST && !recorded.contains(&name) {
+                orphans += 1;
+            }
+        }
+    }
+    Some(Recovery::new(
+        "movie", directory, total, saved, damaged, orphans, stale,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -530,11 +584,55 @@ mod tests {
         drop(frames);
         let directory = checkpoint_directory(&path);
         std::fs::write(directory.join("frame-0000.png"), b"broken").unwrap();
+        let report = diagnose(&path).unwrap();
+        assert_eq!(report.saved(), 0);
+        assert_eq!(report.total(), 2);
+        assert_eq!(report.damaged(), &[0]);
+        assert!(!report.stale());
         let resumed = MovieFrames::start(&path, size, 10, false, 2, "fp", true).unwrap();
         assert_eq!(resumed.start, 0);
         assert_eq!(resumed.resumed, 0);
         assert!(!directory.join("frame-0000.png").exists());
         drop(resumed);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn movie_resume_cleans_orphans_and_stale_manifests() {
+        let base =
+            std::env::temp_dir().join(format!("grana-video-recovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let size = [16, 16];
+        let path = base.join("movie.mp4");
+        let started = MovieFrames::start(&path, size, 1, false, 2, "fp", false).unwrap();
+        let mut frames = started.frames;
+        frames
+            .push_png(0, &encode_rgba_png(size, &rgba(size, 20)).unwrap())
+            .unwrap();
+        drop(frames);
+        let directory = checkpoint_directory(&path);
+        std::fs::write(directory.join("orphan.png"), b"orphan").unwrap();
+        let report = diagnose(&path).unwrap();
+        assert_eq!(report.saved(), 1);
+        assert_eq!(report.total(), 2);
+        assert_eq!(report.orphans(), 1);
+        assert!(!report.stale());
+        let resumed = MovieFrames::start(&path, size, 1, false, 2, "fp", true).unwrap();
+        assert_eq!(resumed.start, 1);
+        assert!(!directory.join("orphan.png").exists());
+        drop(resumed);
+        let stale = MovieFrames::start(&path, size, 1, false, 2, "other", true).unwrap();
+        assert_eq!(stale.start, 0);
+        assert_eq!(stale.resumed, 0);
+        drop(stale);
+        assert!(!directory.join("frame-0000.png").exists());
+        std::fs::remove_file(directory.join("manifest.toml")).unwrap();
+        std::fs::write(directory.join("frame-0000.png"), b"orphan").unwrap();
+        let orphan = MovieFrames::start(&path, size, 1, false, 2, "fp", true).unwrap();
+        assert_eq!(orphan.start, 0);
+        assert!(!directory.join("frame-0000.png").exists());
+        drop(orphan);
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

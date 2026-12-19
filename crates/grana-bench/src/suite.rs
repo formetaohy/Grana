@@ -1,0 +1,279 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::report::{BenchReport, Comparison, Thresholds, check};
+
+const FORMAT: u32 = 1;
+
+fn default_one() -> usize {
+    1
+}
+
+fn default_two() -> usize {
+    2
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Projection {
+    Maximum,
+    Blend,
+    Shading,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Suite {
+    pub format: u32,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, rename = "scenario")]
+    pub scenarios: Vec<Scenario>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Scenario {
+    Render(RenderScenario),
+    Analyze(AnalyzeScenario),
+    Stitch(StitchScenario),
+}
+
+impl Scenario {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Render(scenario) => &scenario.name,
+            Self::Analyze(scenario) => &scenario.name,
+            Self::Stitch(scenario) => &scenario.name,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderScenario {
+    pub name: String,
+    pub input: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub series: Option<usize>,
+    #[serde(default)]
+    pub frame: Option<u32>,
+    #[serde(default)]
+    pub transparent: bool,
+    #[serde(default)]
+    pub projection: Option<Projection>,
+    #[serde(default)]
+    pub params: Option<PathBuf>,
+    #[serde(default = "default_one")]
+    pub repeats: usize,
+    #[serde(default)]
+    pub budget: Option<u64>,
+    #[serde(default)]
+    pub budgets: Vec<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyzeScenario {
+    pub name: String,
+    pub protocol: PathBuf,
+    pub datasets: PathBuf,
+    #[serde(default)]
+    pub jobs: Option<usize>,
+    #[serde(default = "default_two")]
+    pub repeats: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StitchScenario {
+    pub name: String,
+    pub folder: String,
+    pub grid: String,
+    #[serde(default)]
+    pub channel: usize,
+    #[serde(default)]
+    pub series: usize,
+    #[serde(default = "default_one")]
+    pub repeats: usize,
+}
+
+impl Suite {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        let suite = toml::from_str::<Self>(&text)
+            .map_err(|error| format!("failed to parse {}: {error}", path.display()))?;
+        suite
+            .validate()
+            .map_err(|error| format!("invalid suite {}: {error}", path.display()))?;
+        Ok(suite)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.format != FORMAT {
+            return Err(format!(
+                "format {} is not supported; expected {FORMAT}",
+                self.format
+            ));
+        }
+        if self.scenarios.is_empty() {
+            return Err("the suite lists no scenario".to_string());
+        }
+        let mut names = BTreeSet::new();
+        for scenario in &self.scenarios {
+            let name = scenario.name();
+            if name.trim().is_empty() || name != name.trim() {
+                return Err("a scenario name is empty or padded".to_string());
+            }
+            if !names.insert(name.to_string()) {
+                return Err(format!("the scenario {name} is listed twice"));
+            }
+            match scenario {
+                Scenario::Render(render) => {
+                    if render.input.trim().is_empty() {
+                        return Err(format!("the scenario {name} has an empty input"));
+                    }
+                    if render.width == Some(0) || render.height == Some(0) {
+                        return Err(format!(
+                            "the scenario {name} needs positive width and height"
+                        ));
+                    }
+                    if render.repeats == 0 {
+                        return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                    if render.budget == Some(0) || render.budgets.contains(&0) {
+                        return Err(format!("the scenario {name} lists a zero texture budget"));
+                    }
+                }
+                Scenario::Analyze(analyze) => {
+                    if analyze.repeats == 0 {
+                        return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                    if analyze.jobs == Some(0) {
+                        return Err(format!("the scenario {name} needs a positive job count"));
+                    }
+                }
+                Scenario::Stitch(stitch) => {
+                    if stitch.folder.trim().is_empty() {
+                        return Err(format!("the scenario {name} has an empty folder"));
+                    }
+                    if stitch.repeats == 0 {
+                        return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ScenarioReport {
+    pub name: String,
+    pub report: BenchReport,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SuiteReport {
+    pub format: u32,
+    pub name: String,
+    pub machine: String,
+    #[serde(default, rename = "scenario")]
+    pub scenarios: Vec<ScenarioReport>,
+}
+
+impl SuiteReport {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            format: FORMAT,
+            name: name.into(),
+            machine: crate::baseline::machine_class(),
+            scenarios: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, name: impl Into<String>, report: BenchReport) {
+        self.scenarios.push(ScenarioReport {
+            name: name.into(),
+            report,
+        });
+    }
+
+    pub fn to_toml(&self) -> Result<String, String> {
+        toml::to_string_pretty(self).map_err(|error| error.to_string())
+    }
+
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let suite = toml::from_str::<Self>(text).map_err(|error| error.to_string())?;
+        if suite.format != FORMAT {
+            return Err(format!(
+                "suite report format {} is not supported; expected {FORMAT}",
+                suite.format
+            ));
+        }
+        Ok(suite)
+    }
+
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+        Self::from_toml(&text)
+            .map_err(|error| format!("failed to parse {}: {error}", path.display()))
+    }
+
+    pub fn write(&self, path: &Path) -> Result<(), String> {
+        let text = self.to_toml()?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+        }
+        std::fs::write(path, text)
+            .map_err(|error| format!("failed to write {}: {error}", path.display()))
+    }
+}
+
+pub fn check_suite(suite: &SuiteReport, thresholds: &Thresholds) -> Result<Comparison, String> {
+    if suite.scenarios.is_empty() {
+        return Err("the suite report holds no scenario".to_string());
+    }
+    let mut lines = Vec::new();
+    let mut regressions = 0usize;
+    let mut compared = 0usize;
+    for scenario in &suite.scenarios {
+        let checked = check(&scenario.report, thresholds)
+            .map_err(|error| format!("scenario {}: {error}", scenario.name))?;
+        lines.push(format!("scenario {}", scenario.name));
+        for line in checked.lines() {
+            lines.push(format!("  {line}"));
+        }
+        regressions += checked.regressions();
+        compared += checked.compared();
+    }
+    lines.push(format!(
+        "checked {} suite scenario(s): {regressions} violations",
+        suite.scenarios.len()
+    ));
+    Ok(Comparison::assembled(lines, regressions, compared))
+}
+
+pub fn check_text(text: &str, thresholds: &Thresholds) -> Result<Comparison, String> {
+    let value = toml::from_str::<toml::Value>(text)
+        .map_err(|error| format!("failed to parse benchmark report: {error}"))?;
+    let suite = value.get("format").is_some() || value.get("scenario").is_some();
+    if suite {
+        let suite = SuiteReport::from_toml(text)?;
+        check_suite(&suite, thresholds)
+    } else {
+        let report = BenchReport::from_toml(text)?;
+        check(&report, thresholds)
+    }
+}

@@ -5,6 +5,7 @@ mod format;
 mod frames;
 mod movie;
 mod record;
+mod recovery;
 mod sequence;
 mod yuv;
 
@@ -12,6 +13,7 @@ pub use error::Error;
 pub use format::Format;
 pub use frames::{MovieFrames, MovieStart, encode_rgba_png};
 pub use record::Recorder;
+pub use recovery::{Recovery, diagnose_movie, diagnose_sequence};
 pub use sequence::{Sequence, Start};
 
 #[derive(Clone, Copy, Debug, Default)]

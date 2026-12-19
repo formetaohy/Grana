@@ -90,7 +90,7 @@ pub(crate) fn resolve(source: &str) -> Result<Resolved, PluginError> {
     })
 }
 
-fn download(url: &str) -> Result<Vec<u8>, PluginError> {
+pub(crate) fn download(url: &str) -> Result<Vec<u8>, PluginError> {
     let client = grana_net::Client::shared();
     let fetched = client
         .get(url, None)

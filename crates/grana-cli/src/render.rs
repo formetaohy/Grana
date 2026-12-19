@@ -135,11 +135,16 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 stream.failed(&fault);
             }
             grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
+            let notes = match fault == Fault::Cancelled {
+                true => Vec::new(),
+                false => recovery_notes(&request),
+            };
             let detail = fault.to_string();
-            Err(match stream.streaming() {
+            let error = match stream.streaming() {
                 true => Error::failed(detail),
                 false => Error::failed_with(detail, stream.finish()),
-            })
+            };
+            Err(error.with_notes(notes))
         }
     }
 }
@@ -699,4 +704,50 @@ fn default_width(view: &Option<ViewState>, kind: DestinationKind) -> u32 {
 
 fn aspect(size: [u32; 2]) -> f32 {
     size[0].max(1) as f32 / size[1].max(1) as f32
+}
+
+fn recovery_notes(request: &Request) -> Vec<String> {
+    let recovery = match classify(&request.output, request.lineage.is_some()) {
+        Ok(DestinationKind::Movie) => grana_video::diagnose_movie(&request.output),
+        Ok(DestinationKind::Sequence) => grana_video::diagnose_sequence(&request.output),
+        _ => None,
+    };
+    let Some(recovery) = recovery else {
+        return Vec::new();
+    };
+    vec![
+        format!(
+            "recovery {} saved {} of {} damaged {} orphan {} stale {} checkpoint {}",
+            recovery.kind(),
+            recovery.saved(),
+            recovery.total(),
+            recovery.damaged_label(),
+            recovery.orphans(),
+            recovery.stale(),
+            recovery.checkpoint().display()
+        ),
+        format!("recovery resume {}", resume_command()),
+    ]
+}
+
+fn resume_command() -> String {
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let mut parts = vec!["grana".to_string()];
+    parts.extend(args.iter().map(|argument| quote_argument(argument)));
+    if !args.iter().any(|argument| argument == "--resume") {
+        parts.push("--resume".to_string());
+    }
+    parts.join(" ")
+}
+
+fn quote_argument(argument: &str) -> String {
+    if argument.is_empty()
+        || argument
+            .chars()
+            .any(|character| character.is_whitespace() || character == '"')
+    {
+        format!("\"{}\"", argument.replace('"', "\\\""))
+    } else {
+        argument.to_string()
+    }
 }

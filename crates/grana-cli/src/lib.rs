@@ -33,6 +33,7 @@ pub(crate) enum Error {
         detail: String,
         output: String,
         hint: Option<&'static str>,
+        notes: Vec<String>,
     },
     #[error("{detail}")]
     Invalid {
@@ -51,6 +52,7 @@ impl Error {
             detail: detail.into(),
             output: String::new(),
             hint: None,
+            notes: Vec::new(),
         }
     }
 
@@ -59,6 +61,7 @@ impl Error {
             detail: detail.into(),
             output,
             hint: None,
+            notes: Vec::new(),
         }
     }
 
@@ -67,6 +70,21 @@ impl Error {
             detail: detail.into(),
             output: String::new(),
             hint: Some(hint),
+            notes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_notes(mut self, notes: Vec<String>) -> Self {
+        if let Self::Failed { notes: held, .. } = &mut self {
+            held.extend(notes);
+        }
+        self
+    }
+
+    fn notes(&self) -> &[String] {
+        match self {
+            Self::Failed { notes, .. } => notes,
+            Self::Invalid { .. } | Self::Update(_) | Self::Protocol(_) => &[],
         }
     }
 
@@ -127,6 +145,9 @@ pub fn run() -> i32 {
                 print!("{}", error.output());
             }
             eprintln!("error {error}");
+            for note in error.notes() {
+                eprintln!("{note}");
+            }
             if let Some(hint) = error.hint() {
                 eprintln!("hint {hint}");
             }

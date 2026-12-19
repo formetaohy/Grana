@@ -41,6 +41,7 @@ grana-stitch = { workspace = true }
 grana-sync = { workspace = true }
 grana-synth = { workspace = true }
 grana-update = { workspace = true }
+grana-video = { workspace = true }
 grana-volume = { workspace = true }
 grana-warp = { workspace = true }
 serde = { workspace = true }

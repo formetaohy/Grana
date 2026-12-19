@@ -119,6 +119,14 @@ pub struct Comparison {
 }
 
 impl Comparison {
+    pub(crate) fn assembled(lines: Vec<String>, regressions: usize, compared: usize) -> Self {
+        Self {
+            lines,
+            regressions,
+            compared,
+        }
+    }
+
     pub fn lines(&self) -> &[String] {
         &self.lines
     }

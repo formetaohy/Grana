@@ -44,6 +44,36 @@ fn digest(text: Option<String>) -> Result<Option<grana_plugin_api::Digest>, Erro
     }
 }
 
+fn preview_line(preview: &grana_plugin_host::UpdatePreview) -> String {
+    let lock = preview
+        .locked()
+        .map(|version| format!(" locked={version}"))
+        .unwrap_or_default();
+    if preview.changed() {
+        format!(
+            "preview {} {} -> {} digest {} -> {} {}{} source {}\n",
+            preview.name(),
+            preview.previous(),
+            preview.current(),
+            preview.previous_digest(),
+            preview.digest(),
+            preview.signature(),
+            lock,
+            preview.source()
+        )
+    } else {
+        format!(
+            "preview {} up-to-date {} digest {} {}{} source {}\n",
+            preview.name(),
+            preview.current(),
+            preview.digest(),
+            preview.signature(),
+            lock,
+            preview.source()
+        )
+    }
+}
+
 fn schema(arguments: PluginSchemaArgs) -> Result<String, Error> {
     let text = grana_plugin_api::Manifest::schema_text(arguments.kind.as_deref())
         .map_err(|error| Error::failed(error.to_string()))?;
@@ -265,6 +295,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
             version,
             source,
             archive,
+            dry_run,
         } => {
             if archive.is_some() && source.is_some() {
                 return Err(Error::invalid_hint(
@@ -278,8 +309,27 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     "omit the plugin name or omit --all to update one plugin",
                 ));
             }
-            let outcomes = registry
-                .update(
+            if dry_run {
+                let previews = registry
+                    .preview_update(
+                        name.as_deref(),
+                        release.as_deref(),
+                        version,
+                        source.as_deref(),
+                        archive.as_deref(),
+                    )
+                    .map_err(plugin_error)?;
+                if previews.is_empty() {
+                    return Ok("no plugins installed\n".to_string());
+                }
+                let mut output = String::new();
+                for preview in &previews {
+                    output.push_str(&preview_line(preview));
+                }
+                return Ok(output);
+            }
+            let batch = registry
+                .update_batch(
                     name.as_deref(),
                     release.as_deref(),
                     version,
@@ -287,11 +337,14 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     archive.as_deref(),
                 )
                 .map_err(plugin_error)?;
-            if outcomes.is_empty() {
+            if batch.outcomes().is_empty() {
                 return Ok("no plugins installed\n".to_string());
             }
             let mut output = String::new();
-            for outcome in outcomes {
+            for preview in batch.previews() {
+                output.push_str(&preview_line(preview));
+            }
+            for outcome in batch.outcomes() {
                 let lock = outcome
                     .locked()
                     .map(|version| format!(" locked={version}"))
