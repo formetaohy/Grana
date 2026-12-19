@@ -591,9 +591,10 @@ pub(crate) fn run_measured_with(
                     stream.emit("retry", format!("chunk={index} attempt={attempt} {detail}"));
                 }
                 grana_offline::Update::Chunk(grana_offline::ChunkEvent::Finished { report }) => {
-                    let status = match report.complete {
-                        true => "done",
-                        false => "failed",
+                    let status = match (report.complete, report.resumed) {
+                        (true, true) => "resumed",
+                        (true, false) => "done",
+                        (false, _) => "failed",
                     };
                     let detail = report
                         .detail

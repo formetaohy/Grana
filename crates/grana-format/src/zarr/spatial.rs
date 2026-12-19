@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use arrow_array::cast::AsArray;
 use arrow_array::types::{
@@ -128,9 +129,103 @@ pub(crate) fn validate_namespace(root: &Root, base: &str) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn validate_spatial(path: &Path) -> Result<(), Error> {
+    let root = Root::local(path)?;
+    validate(&root)
+}
+
+pub(crate) fn validate(root: &Root) -> Result<(), Error> {
+    if Container::of_root(root)? != Some(Container::Storage04) {
+        return Err(Error::Unsupported {
+            path: root.tag("/"),
+            detail: "the store is not a SpatialData storage format 0.2 container".to_string(),
+        });
+    }
+    validate_namespace(root, "/")?;
+    if decode::present(root, "/images")? {
+        let _ = attributes(root, "/images")?;
+        for name in images(root)? {
+            crate::zarr::Image::open_spatial(root.clone(), &hcs::join("/images", &name))?;
+        }
+    }
+    let labels_group = hcs::join("/", "labels");
+    if decode::present(root, &labels_group)? {
+        let attributes = attributes(root, &labels_group)?;
+        let fields = attributes
+            .get("ome")
+            .and_then(Value::as_object)
+            .unwrap_or(&attributes);
+        let names = fields
+            .get("labels")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::Metadata {
+                path: root.tag(&labels_group),
+                detail: "the labels group lists no labels".to_string(),
+            })?;
+        for name in names {
+            let name = name.as_str().ok_or_else(|| Error::Metadata {
+                path: root.tag(&labels_group),
+                detail: "a label name is not a string".to_string(),
+            })?;
+            validate_name(root, &labels_group, name)?;
+            let group = hcs::join(&labels_group, name);
+            let opened = zarrs::group::Group::open(root.listable(), &group).map_err(|error| {
+                Error::Open {
+                    path: root.tag(&group),
+                    detail: error.to_string(),
+                }
+            })?;
+            let metadata = crate::zarr::metadata::parse(root, &group, opened.attributes())
+                .map_err(|error| Error::Metadata {
+                    path: root.tag(&group),
+                    detail: error.to_string(),
+                })?;
+            if !metadata.label_image {
+                return Err(Error::Metadata {
+                    path: root.tag(&group),
+                    detail: "the labels element carries no image-label metadata".to_string(),
+                });
+            }
+            for dataset in &metadata.datasets {
+                let array_path = hcs::join(&group, &dataset.path);
+                zarrs::array::Array::open(root.readable(), &array_path).map_err(|error| {
+                    Error::Open {
+                        path: root.tag(&array_path),
+                        detail: error.to_string(),
+                    }
+                })?;
+            }
+        }
+    }
+    let shapes_group = hcs::join("/", "shapes");
+    if decode::present(root, &shapes_group)? {
+        let _ = attributes(root, &shapes_group)?;
+        for name in root.children(&shapes_group)? {
+            validate_name(root, &shapes_group, &name)?;
+            read_shapes(root, &hcs::join(&shapes_group, &name), &name)?;
+        }
+    }
+    let points_group = hcs::join("/", "points");
+    if decode::present(root, &points_group)? {
+        let _ = attributes(root, &points_group)?;
+        for name in root.children(&points_group)? {
+            validate_name(root, &points_group, &name)?;
+            read_points(root, &hcs::join(&points_group, &name), &name)?;
+        }
+    }
+    let tables_group = hcs::join("/", "tables");
+    if decode::present(root, &tables_group)? {
+        let _ = attributes(root, &tables_group)?;
+        if !root.children(&tables_group)?.is_empty() {
+            crate::zarr::tables::read_at(root, "/")?;
+        }
+    }
+    Ok(())
+}
+
 pub fn images(root: &Root) -> Result<Vec<String>, Error> {
     let names = root.children("/images").map_err(|error| match error {
-        Error::Open { path, detail } if root.path().is_none() => Error::Unsupported {
+        Error::Open { path, detail } if !root.can_list() => Error::Unsupported {
             path,
             detail: format!("a remote SpatialData store cannot enumerate its images: {detail}"),
         },
@@ -994,7 +1089,7 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
         GeometryMap::legacy(root, group, &attributes, &axes)?
     };
     let payload = hcs::join(group, "points.parquet");
-    if root.path().is_none() {
+    if !root.can_list() {
         return Err(Error::Unsupported {
             path: origin,
             detail: format!("a remote points element `{name}` cannot enumerate its parquet parts"),

@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,6 +9,7 @@ use grana_i18n::Fault;
 use grana_sync::Cancel;
 use grana_video::Timing;
 
+use crate::checkpoint::{self, ChunkRecord, Chunks, FrameFile, hex};
 use crate::export::Footprint;
 use crate::offline::{Offline, Outcome};
 use crate::plan::{Destination, Plan, Pose};
@@ -18,8 +18,7 @@ use crate::task::{Bricks, Surfaces, Task};
 const MAX_WORKERS: usize = 8;
 const MAX_ATTEMPTS: u32 = 3;
 
-static SCRATCH: AtomicUsize = AtomicUsize::new(0);
-
+#[derive(Clone)]
 pub struct ChunkReport {
     pub index: usize,
     pub first: usize,
@@ -29,6 +28,7 @@ pub struct ChunkReport {
     pub budget_bytes: u64,
     pub attempts: u32,
     pub complete: bool,
+    pub resumed: bool,
     pub detail: Option<String>,
 }
 
@@ -114,29 +114,6 @@ struct Job {
     poses: Vec<Pose>,
     temp: PathBuf,
     kind: ChunkKind,
-}
-
-struct Scratch {
-    root: PathBuf,
-}
-
-impl Scratch {
-    fn new() -> Result<Self, String> {
-        let root = std::env::temp_dir().join(format!(
-            "grana-chunks-{}-{}",
-            std::process::id(),
-            SCRATCH.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&root)
-            .map_err(|error| format!("failed to create {}: {error}", root.display()))?;
-        Ok(Self { root })
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
 }
 
 enum Message {
@@ -230,6 +207,7 @@ pub fn run(
             };
             let start = started.start as usize;
             if start == total {
+                let _ = std::fs::remove_dir_all(chunk_directory(directory));
                 return match started.sequence.finish() {
                     Ok(path) => ParallelOutcome {
                         outcome: Outcome::Complete { path },
@@ -282,6 +260,7 @@ pub fn run(
             };
             let start = started.start as usize;
             if start == total {
+                let _ = std::fs::remove_dir_all(chunk_directory(path));
                 return match started.frames.finish() {
                     Ok((path, timing)) => ParallelOutcome {
                         outcome: Outcome::Complete { path },
@@ -312,22 +291,6 @@ pub fn run(
     let remaining = total - start;
     let workers = workers.min(remaining).max(1);
     let chunk_budget = budget / workers as u64;
-    let scratch = match Scratch::new() {
-        Ok(scratch) => scratch,
-        Err(detail) => {
-            return ParallelOutcome {
-                outcome: Outcome::Failed {
-                    detail: Fault::external(detail),
-                },
-                chunks: Vec::new(),
-                peak_gpu_bytes: 0,
-                budget_bytes: budget,
-                resumed,
-                timing: Timing::default(),
-                workers,
-            };
-        }
-    };
     let base = Arc::new(Base {
         plan: task.plan,
         scene: task.scene,
@@ -342,16 +305,76 @@ pub fn run(
         },
         _ => unreachable!("the parallel scheduler handles movies and sequences"),
     };
-    let chunk_total = (workers * 2).min(remaining).max(1);
-    let mut jobs = Vec::with_capacity(chunk_total);
-    for index in 0..chunk_total {
-        let from = start + index * remaining / chunk_total;
-        let to = start + (index + 1) * remaining / chunk_total;
-        if from >= to {
+    let times = base
+        .plan
+        .poses()
+        .iter()
+        .map(|pose| pose.time)
+        .collect::<Vec<_>>();
+    let chunk_directory = match base.plan.destination() {
+        Destination::Sequence { directory, .. } => chunk_directory(directory),
+        Destination::Movie { path } => chunk_directory(path),
+        _ => unreachable!("the parallel scheduler handles movies and sequences"),
+    };
+    let mut checkpoint = match Chunks::open(
+        chunk_directory,
+        &fingerprint,
+        total,
+        base.plan.resume(),
+        &times,
+    ) {
+        Ok(checkpoint) => checkpoint,
+        Err(detail) => {
+            return ParallelOutcome {
+                outcome: Outcome::Failed {
+                    detail: Fault::external(detail),
+                },
+                chunks: Vec::new(),
+                peak_gpu_bytes: 0,
+                budget_bytes: budget,
+                resumed,
+                timing: Timing::default(),
+                workers,
+            };
+        }
+    };
+    let layout = checkpoint::layout(total);
+    let mut jobs = Vec::new();
+    let mut reports: Vec<Option<ChunkReport>> = (0..layout.len()).map(|_| None).collect();
+    let mut completed_frames = 0usize;
+    let mut resumed = resumed;
+    for (index, (from, to)) in layout.iter().copied().enumerate() {
+        if to <= start {
+            continue;
+        }
+        if checkpoint.completed(index).is_some() {
+            let reused = to - start.max(from);
+            completed_frames += reused;
+            resumed = resumed.saturating_add(reused as u32);
+            let report = ChunkReport {
+                index,
+                first: from,
+                frames: to - from,
+                elapsed_ms: 0.0,
+                peak_gpu_bytes: 0,
+                budget_bytes: chunk_budget,
+                attempts: 0,
+                complete: true,
+                resumed: true,
+                detail: None,
+            };
+            notify(Update::Chunk(ChunkEvent::Finished {
+                report: report.clone(),
+            }));
+            reports[index] = Some(report);
+            notify(Update::Progress {
+                frame: (start + completed_frames) as u32,
+                total: total as u32,
+            });
             continue;
         }
         let poses = base.plan.poses()[from..to].to_vec();
-        let temp = scratch.root.join(format!("chunk-{index}"));
+        let temp = checkpoint.chunk_dir(index);
         let kind = match &kind {
             ChunkKind::Sequence { stem } => ChunkKind::Sequence { stem: stem.clone() },
             ChunkKind::Frames { stem } => ChunkKind::Frames { stem: stem.clone() },
@@ -366,8 +389,6 @@ pub fn run(
     }
     let queue = Mutex::new(jobs.iter().map(|job| job.index).collect::<VecDeque<_>>());
     let (sender, receiver) = channel::<Message>();
-    let mut reports: Vec<Option<ChunkReport>> = (0..jobs.len()).map(|_| None).collect();
-    let mut completed_frames = 0usize;
     let mut total_timing = Timing::default();
     let mut peak_gpu_bytes = 0u64;
     std::thread::scope(|scope| {
@@ -405,10 +426,23 @@ pub fn run(
                     detail,
                 })),
                 Message::Finished {
-                    report,
+                    mut report,
                     timing,
-                    progress_frames,
+                    mut progress_frames,
                 } => {
+                    if report.complete && !report.resumed {
+                        let recorded = jobs
+                            .iter()
+                            .find(|job| job.index == report.index)
+                            .ok_or_else(|| format!("chunk {} has no job", report.index))
+                            .and_then(collect_record)
+                            .and_then(|record| checkpoint.record(record));
+                        if let Err(detail) = recorded {
+                            report.complete = false;
+                            report.detail = Some(detail);
+                            progress_frames = 0;
+                        }
+                    }
                     completed_frames += progress_frames;
                     total_timing.add(timing);
                     peak_gpu_bytes = peak_gpu_bytes.max(report.peak_gpu_bytes);
@@ -423,6 +457,7 @@ pub fn run(
                             budget_bytes: report.budget_bytes,
                             attempts: report.attempts,
                             complete: report.complete,
+                            resumed: report.resumed,
                             detail: report.detail.clone(),
                         },
                     }));
@@ -448,9 +483,12 @@ pub fn run(
     }
     let mut failure: Option<String> = None;
     let mut written = start;
-    for job in &jobs {
-        let Some(report) = reports[job.index].as_ref() else {
-            failure = Some(format!("chunk {} never reported", job.index));
+    for (index, (_from, to)) in layout.iter().copied().enumerate() {
+        if to <= start {
+            continue;
+        }
+        let Some(report) = reports[index].as_ref() else {
+            failure = Some(format!("chunk {index} never reported"));
             break;
         };
         if !report.complete {
@@ -458,31 +496,27 @@ pub fn run(
                 report
                     .detail
                     .clone()
-                    .unwrap_or_else(|| format!("chunk {} failed", job.index)),
+                    .unwrap_or_else(|| format!("chunk {index} failed")),
             );
             break;
         }
-        let files = match chunk_frames(&job.temp) {
-            Ok(files) => files,
-            Err(detail) => {
-                failure = Some(detail);
-                break;
-            }
-        };
-        if files.len() != job.poses.len() {
-            failure = Some(format!(
-                "chunk {} wrote {} frames instead of {}",
-                job.index,
-                files.len(),
-                job.poses.len()
-            ));
+        let Some(record) = checkpoint.completed(index) else {
+            failure = Some(format!("chunk {index} has no checkpoint record"));
             break;
-        }
-        for (pose, file) in job.poses.iter().zip(files.iter()) {
-            let bytes = match std::fs::read(file) {
+        };
+        let directory = checkpoint.chunk_dir(index);
+        for (offset, file) in record.files.iter().enumerate() {
+            let global = record.first + offset;
+            if global < start {
+                continue;
+            }
+            let pose = &base.plan.poses()[global];
+            assert_eq!(pose.time, file.time, "a chunk frame keeps its time");
+            let path = directory.join(&file.file);
+            let bytes = match std::fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    failure = Some(format!("failed to read {}: {error}", file.display()));
+                    failure = Some(format!("failed to read {}: {error}", path.display()));
                     break;
                 }
             };
@@ -526,6 +560,11 @@ pub fn run(
             },
         },
     };
+    if matches!(outcome, Outcome::Complete { .. })
+        && let Err(detail) = checkpoint.cleanup()
+    {
+        grana_log::alert!("{detail}");
+    }
     ParallelOutcome {
         outcome,
         chunks: reports.into_iter().flatten().collect(),
@@ -585,6 +624,7 @@ fn worker(
                     budget_bytes: chunk_budget,
                     attempts,
                     complete: false,
+                    resumed: false,
                     detail: Some("cancelled".to_string()),
                 };
                 let _ = sender.send(Message::Finished {
@@ -613,6 +653,7 @@ fn worker(
                                 budget_bytes: chunk_budget,
                                 attempts,
                                 complete: true,
+                                resumed: false,
                                 detail: None,
                             };
                             let _ = sender.send(Message::Finished {
@@ -642,6 +683,7 @@ fn worker(
                                 budget_bytes: chunk_budget,
                                 attempts,
                                 complete: false,
+                                resumed: false,
                                 detail: Some(detail),
                             };
                             let _ = sender.send(Message::Finished {
@@ -662,6 +704,7 @@ fn worker(
                                 budget_bytes: chunk_budget,
                                 attempts,
                                 complete: false,
+                                resumed: false,
                                 detail: Some("cancelled".to_string()),
                             };
                             let _ = sender.send(Message::Finished {
@@ -693,6 +736,7 @@ fn worker(
                         budget_bytes: chunk_budget,
                         attempts,
                         complete: false,
+                        resumed: false,
                         detail: Some(detail),
                     };
                     let _ = sender.send(Message::Finished {
@@ -740,6 +784,50 @@ fn run_chunk(
     };
     let outcome = offline.run(task, cancel, &mut |_, _| {});
     Ok((outcome, offline.peak_gpu_bytes(), offline.timing()))
+}
+
+fn chunk_directory(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "output".to_string());
+    path.with_file_name(format!(".{name}.chunks"))
+}
+
+fn collect_record(job: &Job) -> Result<ChunkRecord, String> {
+    let files = chunk_frames(&job.temp)?;
+    if files.len() != job.poses.len() {
+        return Err(format!(
+            "chunk {} wrote {} frames instead of {}",
+            job.index,
+            files.len(),
+            job.poses.len()
+        ));
+    }
+    let mut records = Vec::with_capacity(files.len());
+    for (pose, path) in job.poses.iter().zip(files.iter()) {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| format!("the chunk frame {} has no name", path.display()))?
+            .to_string();
+        let metadata = std::fs::metadata(path)
+            .map_err(|error| format!("failed to inspect {}: {error}", path.display()))?;
+        let digest = grana_file::sha256(path)
+            .map_err(|error| format!("failed to digest {}: {error}", path.display()))?;
+        records.push(FrameFile {
+            time: pose.time,
+            file: name,
+            bytes: metadata.len(),
+            sha256: hex(&digest),
+        });
+    }
+    Ok(ChunkRecord {
+        index: job.index,
+        first: job.first,
+        frames: job.poses.len(),
+        files: records,
+    })
 }
 
 fn chunk_frames(directory: &Path) -> Result<Vec<PathBuf>, String> {

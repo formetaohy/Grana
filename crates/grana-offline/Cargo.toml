@@ -34,6 +34,8 @@ grana-vector = { workspace = true }
 grana-video = { workspace = true }
 grana-volume = { workspace = true }
 rayon = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
 wgpu = { workspace = true }
 
 [lints]

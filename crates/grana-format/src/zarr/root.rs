@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
@@ -88,6 +88,10 @@ impl Root {
             Origin::Local(path) => Some(path),
             Origin::Archive(_) | Origin::Remote { .. } => None,
         }
+    }
+
+    pub(crate) fn can_list(&self) -> bool {
+        matches!(self.store, Store::Local(_) | Store::Zip(_))
     }
 
     pub fn display(&self) -> String {
@@ -234,73 +238,134 @@ impl Root {
     }
 
     fn collect_keys(&self, group: &str, keys: &mut BTreeSet<String>) -> Result<(), Error> {
+        let readable = self.readable();
         for child in self.children(group)? {
             let path = if group.is_empty() {
                 child
             } else {
                 format!("{}/{}", group.trim_matches('/'), child)
             };
-            let metadata_key =
-                StoreKey::new(format!("{path}/zarr.json")).map_err(|error| Error::Open {
-                    path: self.tag(&path),
-                    detail: error.to_string(),
-                })?;
-            let metadata = self
-                .readable()
-                .get(&metadata_key)
-                .map_err(|error| Error::Read {
-                    array: self.tag(&path),
-                    detail: error.to_string(),
-                })?;
-            let Some(metadata) = metadata else {
-                continue;
-            };
-            keys.insert(format!("{path}/zarr.json"));
-            let document: serde_json::Value =
-                serde_json::from_slice(&metadata).map_err(|error| Error::Metadata {
-                    path: self.tag(&path),
-                    detail: format!("the zarr metadata is not valid json: {error}"),
-                })?;
-            match document
-                .get("node_type")
-                .and_then(serde_json::Value::as_str)
-            {
-                Some("array") => {
-                    let array =
-                        Array::open(self.readable(), &format!("/{path}")).map_err(|error| {
-                            Error::Open {
-                                path: self.tag(&path),
-                                detail: error.to_string(),
-                            }
-                        })?;
-                    let shape = array.shape();
-                    if shape.contains(&0) {
-                        continue;
-                    }
-                    let ranges = shape.iter().map(|length| 0..*length).collect::<Vec<_>>();
-                    let subset = ArraySubset::new_with_ranges(&ranges);
-                    let Some(chunks) =
-                        array
-                            .chunks_in_array_subset(&subset)
-                            .map_err(|error| Error::Read {
-                                array: self.tag(&path),
-                                detail: error.to_string(),
-                            })?
-                    else {
-                        continue;
-                    };
-                    for indices in chunks.indices() {
-                        keys.insert(array.chunk_key(&indices).as_str().to_string());
-                    }
-                }
-                Some("group") => self.collect_keys(&path, keys)?,
-                Some(other) => {
-                    return Err(Error::Unsupported {
+            let read =
+                |name: &str, keys: &mut BTreeSet<String>| -> Result<Option<Vec<u8>>, Error> {
+                    let relative = format!("{path}/{name}");
+                    let key = StoreKey::new(relative.clone()).map_err(|error| Error::Open {
                         path: self.tag(&path),
-                        detail: format!("the zarr node type `{other}` is not supported"),
-                    });
+                        detail: error.to_string(),
+                    })?;
+                    let value = readable.get(&key).map_err(|error| Error::Read {
+                        array: self.tag(&path),
+                        detail: error.to_string(),
+                    })?;
+                    if value.is_some() {
+                        keys.insert(relative);
+                    }
+                    Ok(value.map(|bytes| bytes.to_vec()))
+                };
+            if let Some(metadata) = read("zarr.json", keys)? {
+                let document: serde_json::Value =
+                    serde_json::from_slice(&metadata).map_err(|error| Error::Metadata {
+                        path: self.tag(&path),
+                        detail: format!("the zarr metadata is not valid json: {error}"),
+                    })?;
+                match document
+                    .get("node_type")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    Some("array") => {
+                        let array =
+                            Array::open(self.readable(), &format!("/{path}")).map_err(|error| {
+                                Error::Open {
+                                    path: self.tag(&path),
+                                    detail: error.to_string(),
+                                }
+                            })?;
+                        let shape = array.shape();
+                        if shape.contains(&0) {
+                            continue;
+                        }
+                        let ranges = shape.iter().map(|length| 0..*length).collect::<Vec<_>>();
+                        let subset = ArraySubset::new_with_ranges(&ranges);
+                        let Some(chunks) =
+                            array
+                                .chunks_in_array_subset(&subset)
+                                .map_err(|error| Error::Read {
+                                    array: self.tag(&path),
+                                    detail: error.to_string(),
+                                })?
+                        else {
+                            continue;
+                        };
+                        for indices in chunks.indices() {
+                            keys.insert(array.chunk_key(&indices).as_str().to_string());
+                        }
+                    }
+                    Some("group") => {
+                        let _ = read(".zattrs", keys)?;
+                        self.collect_keys(&path, keys)?;
+                    }
+                    Some(other) => {
+                        return Err(Error::Unsupported {
+                            path: self.tag(&path),
+                            detail: format!("the zarr node type `{other}` is not supported"),
+                        });
+                    }
+                    None => {}
                 }
-                None => {}
+                continue;
+            }
+            if let Some(metadata) = read(".zarray", keys)? {
+                let document: serde_json::Value =
+                    serde_json::from_slice(&metadata).map_err(|error| Error::Metadata {
+                        path: self.tag(&path),
+                        detail: format!("the zarr metadata is not valid json: {error}"),
+                    })?;
+                let _ = read(".zattrs", keys)?;
+                let shape = json_u64_array(&document, "shape", &self.tag(&path))?;
+                let chunks = json_u64_array(&document, "chunks", &self.tag(&path))?;
+                if shape.len() != chunks.len() || shape.contains(&0) {
+                    continue;
+                }
+                let separator = document
+                    .get("dimension_separator")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(".");
+                let counts = shape
+                    .iter()
+                    .zip(&chunks)
+                    .map(|(length, chunk)| length.div_ceil((*chunk).max(1)))
+                    .collect::<Vec<_>>();
+                if counts.contains(&0) || chunks.contains(&0) {
+                    continue;
+                }
+                let mut indices = vec![0u64; shape.len()];
+                loop {
+                    let name = indices
+                        .iter()
+                        .map(u64::to_string)
+                        .collect::<Vec<_>>()
+                        .join(separator);
+                    keys.insert(format!("{path}/{name}"));
+                    let mut axis = shape.len();
+                    loop {
+                        if axis == 0 {
+                            break;
+                        }
+                        axis -= 1;
+                        indices[axis] += 1;
+                        if indices[axis] < counts[axis] {
+                            break;
+                        }
+                        indices[axis] = 0;
+                    }
+                    if indices.iter().all(|value| *value == 0) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if read(".zgroup", keys)?.is_some() {
+                let _ = read(".zattrs", keys)?;
+                self.collect_keys(&path, keys)?;
             }
         }
         Ok(())
@@ -424,13 +489,26 @@ enum Block {
     Ranged,
 }
 
+enum Hierarchy {
+    Unloaded,
+    Absent,
+    Loaded(BTreeMap<String, BTreeSet<String>>),
+}
+
+#[derive(Default)]
+struct Derived {
+    entries: BTreeMap<String, BTreeSet<String>>,
+    attempted: HashSet<String>,
+}
+
 pub(crate) struct RemoteStore {
     target: Target,
     client: Arc<Client>,
     probes: Mutex<HashMap<String, (Presence, Instant)>>,
     blocks: Pages<String, Vec<u8>, String>,
     transfer: Arc<Transfer>,
-    hierarchy: Mutex<Option<BTreeMap<String, BTreeSet<String>>>>,
+    hierarchy: Mutex<Hierarchy>,
+    derived: Mutex<Derived>,
 }
 
 impl Drop for RemoteStore {
@@ -467,7 +545,8 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
         probes,
         blocks,
         transfer,
-        hierarchy: Mutex::new(None),
+        hierarchy: Mutex::new(Hierarchy::Unloaded),
+        derived: Mutex::new(Derived::default()),
     });
     LIVE.fetch_add(1, Ordering::Relaxed);
     held.insert(key, Arc::downgrade(&store));
@@ -487,9 +566,58 @@ fn fingerprint(presence: &Presence) -> String {
 
 impl RemoteStore {
     fn children(&self, group: &str) -> Result<Vec<String>, String> {
+        let trimmed = group.trim_matches('/');
+        let consolidated = {
+            let mut held = self
+                .hierarchy
+                .lock_or_reset(|held| *held = Hierarchy::Unloaded);
+            if matches!(*held, Hierarchy::Unloaded) {
+                *held = match self.load_consolidated()? {
+                    Some(hierarchy) => Hierarchy::Loaded(hierarchy),
+                    None => Hierarchy::Absent,
+                };
+            }
+            match &*held {
+                Hierarchy::Loaded(hierarchy) => {
+                    return Ok(hierarchy
+                        .get(trimmed)
+                        .map(|names| names.iter().cloned().collect())
+                        .unwrap_or_default());
+                }
+                Hierarchy::Absent => false,
+                Hierarchy::Unloaded => unreachable!("the hierarchy loaded"),
+            }
+        };
+        let _ = consolidated;
+        {
+            let held = self
+                .derived
+                .lock_or_reset(|held| *held = Derived::default());
+            if held.attempted.contains(trimmed) {
+                return Ok(held
+                    .entries
+                    .get(trimmed)
+                    .map(|names| names.iter().cloned().collect())
+                    .unwrap_or_default());
+            }
+        }
+        let derived = self.derive_group(trimmed)?;
+        if let Some(derived) = derived {
+            let mut held = self
+                .derived
+                .lock_or_reset(|held| *held = Derived::default());
+            held.attempted.insert(trimmed.to_string());
+            for (parent, names) in derived {
+                held.entries.entry(parent).or_default().extend(names);
+            }
+            return Ok(held
+                .entries
+                .get(trimmed)
+                .map(|names| names.iter().cloned().collect())
+                .unwrap_or_default());
+        }
         if self.target.s3_parts().is_some() {
             const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"];
-            let trimmed = group.trim_matches('/');
             let location = if trimmed.is_empty() {
                 self.target.display().to_string()
             } else {
@@ -504,20 +632,118 @@ impl RemoteStore {
                 .filter(|name| !MARKERS.contains(&name.as_str()))
                 .collect());
         }
-        let hierarchy = {
-            let mut held = self.hierarchy.lock_or_reset(|held| *held = None);
-            if held.is_none() {
-                *held = Some(self.load_hierarchy()?);
-            }
-            held.as_ref().expect("the hierarchy loaded").clone()
-        };
-        Ok(hierarchy
-            .get(group)
-            .map(|names| names.iter().cloned().collect())
-            .unwrap_or_default())
+        Err(format!(
+            "the remote group `{trimmed}` cannot be enumerated without consolidated metadata or OME metadata"
+        ))
     }
 
-    fn load_hierarchy(&self) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
+    fn metadata_attributes(
+        &self,
+        group: &str,
+    ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+        let base = if group.is_empty() {
+            String::new()
+        } else {
+            format!("{group}/")
+        };
+        let zarr_json = format!("{base}zarr.json");
+        let key = StoreKey::new(zarr_json.clone()).map_err(|error| error.to_string())?;
+        if let Some(bytes) = self.get(&key).map_err(|error| error.to_string())? {
+            let document: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("the metadata of `{zarr_json}` is not JSON: {error}"))?;
+            let attributes = document
+                .get("attributes")
+                .and_then(serde_json::Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            return Ok(Some(attributes));
+        }
+        let zattrs = format!("{base}.zattrs");
+        let key = StoreKey::new(zattrs.clone()).map_err(|error| error.to_string())?;
+        if let Some(bytes) = self.get(&key).map_err(|error| error.to_string())? {
+            let document: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|error| format!("the metadata of `{zattrs}` is not JSON: {error}"))?;
+            let attributes = document
+                .as_object()
+                .cloned()
+                .ok_or_else(|| format!("the metadata of `{zattrs}` is not an object"))?;
+            return Ok(Some(attributes));
+        }
+        Ok(None)
+    }
+
+    fn derive_group(
+        &self,
+        group: &str,
+    ) -> Result<Option<BTreeMap<String, BTreeSet<String>>>, String> {
+        let mut derived = BTreeMap::<String, BTreeSet<String>>::new();
+        let Some(attributes) = self.metadata_attributes(group)? else {
+            return Ok(None);
+        };
+        let fields = attributes
+            .get("ome")
+            .and_then(serde_json::Value::as_object)
+            .unwrap_or(&attributes);
+        let mut paths = Vec::new();
+        collect_paths(fields, &mut paths);
+        let mut names = BTreeSet::new();
+        for path in paths {
+            add_relative_path(&mut derived, group, &path, &mut names);
+        }
+        let multiscale = fields.contains_key("multiscales");
+        if multiscale {
+            for optional in ["labels", "tables"] {
+                let child = if group.is_empty() {
+                    optional.to_string()
+                } else {
+                    format!("{group}/{optional}")
+                };
+                if self.metadata_attributes(&child)?.is_some() {
+                    names.insert(optional.to_string());
+                }
+            }
+        }
+        if group.is_empty()
+            && fields
+                .get("bioformats2raw.layout")
+                .and_then(serde_json::Value::as_u64)
+                == Some(3)
+            && let Some(ome) = self.metadata_attributes("OME")?
+        {
+            names.insert("OME".to_string());
+            let ome_fields = ome
+                .get("ome")
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or(&ome);
+            let mut series = Vec::new();
+            collect_paths(ome_fields, &mut series);
+            for path in series {
+                add_relative_path(&mut derived, group, &path, &mut names);
+            }
+        }
+        if group.is_empty() && attributes.contains_key("spatialdata_attrs") {
+            for kind in ["images", "labels", "shapes", "points", "tables"] {
+                if self.metadata_attributes(kind)?.is_some() {
+                    names.insert(kind.to_string());
+                }
+            }
+        }
+        if names.is_empty() {
+            let leaf = [
+                "encoding-type",
+                "encoding-version",
+                "multiscales",
+                "image-label",
+            ]
+            .iter()
+            .any(|key| attributes.contains_key(*key));
+            return Ok(leaf.then_some(derived));
+        }
+        derived.entry(group.to_string()).or_default().extend(names);
+        Ok(Some(derived))
+    }
+
+    fn load_consolidated(&self) -> Result<Option<BTreeMap<String, BTreeSet<String>>>, String> {
         let root_key = StoreKey::new("zarr.json").map_err(|error| error.to_string())?;
         let metadata = match self.get(&root_key).map_err(|error| error.to_string())? {
             Some(bytes) => {
@@ -535,13 +761,9 @@ impl RemoteStore {
             Some(keys) => keys,
             None => {
                 let key = StoreKey::new(".zmetadata").map_err(|error| error.to_string())?;
-                let bytes = self
-                    .get(&key)
-                    .map_err(|error| error.to_string())?
-                    .ok_or_else(|| {
-                        "a remote store cannot enumerate its groups without consolidated metadata"
-                            .to_string()
-                    })?;
+                let Some(bytes) = self.get(&key).map_err(|error| error.to_string())? else {
+                    return Ok(None);
+                };
                 let document: serde_json::Value = serde_json::from_slice(&bytes)
                     .map_err(|error| format!("the consolidated metadata is not JSON: {error}"))?;
                 document
@@ -585,7 +807,7 @@ impl RemoteStore {
                 .or_default()
                 .insert(child.to_string());
         }
-        Ok(hierarchy)
+        Ok(Some(hierarchy))
     }
 
     fn url(&self, key: &str) -> String {
@@ -747,6 +969,107 @@ impl ListableStorageTraits for RemoteStore {
     fn size_prefix(&self, _prefix: &StorePrefix) -> Result<u64, StorageError> {
         Err(unsupported())
     }
+}
+
+fn collect_paths(fields: &serde_json::Map<String, serde_json::Value>, out: &mut Vec<String>) {
+    if let Some(multiscales) = fields
+        .get("multiscales")
+        .and_then(serde_json::Value::as_array)
+    {
+        for multiscale in multiscales {
+            if let Some(datasets) = multiscale
+                .get("datasets")
+                .and_then(serde_json::Value::as_array)
+            {
+                for dataset in datasets {
+                    if let Some(path) = dataset.get("path").and_then(serde_json::Value::as_str) {
+                        out.push(path.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for key in ["labels", "tables", "series"] {
+        if let Some(entries) = fields.get(key).and_then(serde_json::Value::as_array) {
+            for entry in entries {
+                if let Some(path) = entry.as_str() {
+                    out.push(path.to_string());
+                }
+            }
+        }
+    }
+    if let Some(wells) = fields
+        .get("plate")
+        .and_then(|plate| plate.get("wells"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for well in wells {
+            if let Some(path) = well.get("path").and_then(serde_json::Value::as_str) {
+                out.push(path.to_string());
+            }
+        }
+    }
+    if let Some(images) = fields
+        .get("well")
+        .and_then(|well| well.get("images"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for image in images {
+            if let Some(path) = image.get("path").and_then(serde_json::Value::as_str) {
+                out.push(path.to_string());
+            }
+        }
+    }
+}
+
+fn add_relative_path(
+    derived: &mut BTreeMap<String, BTreeSet<String>>,
+    group: &str,
+    path: &str,
+    direct: &mut BTreeSet<String>,
+) {
+    let components = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != "." && *part != "..")
+        .collect::<Vec<_>>();
+    if components.is_empty() {
+        return;
+    }
+    let mut parent = group.to_string();
+    for component in components {
+        derived
+            .entry(parent.clone())
+            .or_default()
+            .insert(component.to_string());
+        if parent == group {
+            direct.insert(component.to_string());
+        }
+        parent = if parent.is_empty() {
+            component.to_string()
+        } else {
+            format!("{parent}/{component}")
+        };
+    }
+}
+
+fn json_u64_array(document: &serde_json::Value, name: &str, path: &str) -> Result<Vec<u64>, Error> {
+    let entries = document
+        .get(name)
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| Error::Metadata {
+            path: path.to_string(),
+            detail: format!("the zarr metadata lists no {name}"),
+        })?;
+    entries
+        .iter()
+        .map(|entry| {
+            entry.as_u64().ok_or_else(|| Error::Metadata {
+                path: path.to_string(),
+                detail: format!("the zarr {name} holds a non-integer entry"),
+            })
+        })
+        .collect()
 }
 
 fn span(range: ByteRange, size: Option<u64>) -> Result<Span, StorageError> {

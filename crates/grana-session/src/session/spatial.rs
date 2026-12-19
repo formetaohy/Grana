@@ -116,7 +116,7 @@ impl super::Session {
             )
             .filter(
                 grana_i18n::dialog::filter_spatialdata(self.language),
-                &["zarr"],
+                &["zarr", "ozx"],
             ),
             move |session, path| {
                 let Some(path) = path else {

@@ -1,4 +1,5 @@
 mod capture;
+mod checkpoint;
 mod compose;
 mod export;
 mod figure;

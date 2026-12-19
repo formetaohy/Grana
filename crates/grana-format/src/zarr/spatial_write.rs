@@ -130,30 +130,63 @@ pub struct SpatialLabelSpec<'a> {
 
 pub struct SpatialStore {
     root: PathBuf,
-    atomic: grana_file::Atomic,
+    staging: PathBuf,
+    atomic: Option<grana_file::Atomic>,
+    cleanup: Option<PathBuf>,
+    archive: bool,
     labels: Vec<String>,
     names: HashSet<String>,
 }
 
+impl Drop for SpatialStore {
+    fn drop(&mut self) {
+        if let Some(path) = self.cleanup.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 impl SpatialStore {
     pub fn create(path: &Path) -> Result<Self, Error> {
+        if crate::zarr::ozx::is_archive(path) {
+            if path.is_dir() {
+                return Err(fault(path, "the destination is a folder".to_string()));
+            }
+            let staging =
+                crate::zarr::ozx::staging_path(path).map_err(|detail| fault(path, detail))?;
+            write_group(&staging, Path::new("images"), json!({}))
+                .map_err(|detail| fault(path, detail))?;
+            return Ok(Self {
+                root: path.to_path_buf(),
+                staging: staging.clone(),
+                atomic: None,
+                cleanup: Some(staging),
+                archive: true,
+                labels: Vec::new(),
+                names: HashSet::new(),
+            });
+        }
         if path.is_file() {
             return Err(fault(path, "the destination is a file".to_string()));
         }
         let atomic =
             grana_file::Atomic::directory(path).map_err(|error| fault(path, error.to_string()))?;
-        write_group(atomic.staging(), Path::new("images"), json!({}))
+        let staging = atomic.staging().to_path_buf();
+        write_group(&staging, Path::new("images"), json!({}))
             .map_err(|detail| fault(path, detail))?;
         Ok(Self {
             root: path.to_path_buf(),
-            atomic,
+            staging,
+            atomic: Some(atomic),
+            cleanup: None,
+            archive: false,
             labels: Vec::new(),
             names: HashSet::new(),
         })
     }
 
     fn staging(&self) -> &Path {
-        self.atomic.staging()
+        &self.staging
     }
 
     fn claim(&mut self, name: &str) -> Result<(), Error> {
@@ -229,14 +262,16 @@ impl SpatialStore {
         table::write(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
     }
 
-    pub fn commit(self) -> Result<u64, Error> {
+    pub fn commit(mut self) -> Result<u64, Error> {
         let Self {
             root,
+            staging,
             atomic,
+            cleanup,
+            archive,
             labels,
             ..
-        } = self;
-        let staging = atomic.staging();
+        } = &mut self;
         if !labels.is_empty() {
             write_group(
                 staging,
@@ -247,7 +282,7 @@ impl SpatialStore {
                     }
                 }),
             )
-            .map_err(|detail| fault(&root, detail))?;
+            .map_err(|detail| fault(root, detail))?;
         }
         write_group(
             staging,
@@ -259,13 +294,22 @@ impl SpatialStore {
                 },
             }),
         )
-        .map_err(|detail| fault(&root, detail))?;
-        crate::zarr::consolidate::refresh(staging).map_err(|detail| fault(&root, detail))?;
+        .map_err(|detail| fault(root, detail))?;
+        crate::zarr::consolidate::refresh(staging).map_err(|detail| fault(root, detail))?;
+        if *archive {
+            let bytes =
+                crate::zarr::ozx::pack(staging, root).map_err(|detail| fault(root, detail))?;
+            if let Some(path) = cleanup.take() {
+                let _ = std::fs::remove_dir_all(path);
+            }
+            return Ok(bytes);
+        }
         let bytes = grana_file::bytes(staging)
-            .map_err(|error| fault(&root, format!("failed to measure the store: {error}")))?;
+            .map_err(|error| fault(root, format!("failed to measure the store: {error}")))?;
+        let atomic = atomic.take().expect("the directory store is open");
         atomic.commit().map_err(|error| {
             fault(
-                &root,
+                root,
                 format!("failed to move the store into place: {error}"),
             )
         })?;
@@ -1196,6 +1240,69 @@ mod tests {
             table.instance_values(),
             Some(vec![crate::zarr::Cell::Number(8.0)])
         );
+        crate::zarr::validate_spatial(&root).unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spatial_store_round_trips_through_an_ozx_archive() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-spatial-ozx-test-{}.spatialdata.ozx",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&root);
+        let levels = vec![Level::new(
+            Extent::new(4, 3, 2),
+            Spacing::new(0.5, 0.7, 1.5),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 2000.0),
+            window: Intensity::new(0.0, 2000.0),
+            background: 100.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: grana_volume::VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            let extent = block.extent;
+            let values = vec![1u16; (extent[0] * extent[1] * extent[2]) as usize];
+            Ok(VoxelData::U16(values))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut store = SpatialStore::create(&root).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "img-t0000",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [1.0, 2.0, 3.0],
+            sample: VoxelFormat::U16,
+            calibration: Calibration::Recorded,
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        let bytes = store.commit().unwrap();
+        assert!(bytes > 0);
+        assert!(root.is_file());
+        crate::zarr::validate_spatial(&root).unwrap();
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        assert_eq!(
+            crate::zarr::spatial_images(&handle).unwrap(),
+            vec!["img-t0000".to_string()]
+        );
+        let reader = crate::zarr::Image::open_spatial(handle, "/images/img-t0000").unwrap();
+        assert_eq!(reader.pyramid().level(0).extent(), Extent::new(4, 3, 2));
+        let data = reader.read_region(0, 0, 0, 0..2, 0..2, 0..1).unwrap();
+        let VoxelData::U16(values) = data else {
+            panic!("expected uint16 voxels");
+        };
+        assert_eq!(values, vec![1, 1, 1, 1]);
+        let _ = std::fs::remove_file(&root);
     }
 }

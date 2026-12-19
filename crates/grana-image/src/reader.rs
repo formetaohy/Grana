@@ -982,63 +982,36 @@ pub fn remote_series_names(url: &str) -> Result<Vec<Option<String>>, Error> {
 
 pub fn remote_digest(url: &str) -> Result<Option<(grana_volume::Fingerprint, u64)>, Error> {
     use sha2::{Digest, Sha256};
-    let target = grana_net::Target::parse(url).map_err(|error| Error::Unsupported {
+    let root = grana_format::zarr::Root::remote(url).map_err(|error| Error::Unsupported {
         path: PathBuf::from(url),
         detail: error.to_string(),
     })?;
-    let entries = if let Some((_, root)) = target.s3_parts() {
-        let listed = grana_net::Client::shared()
-            .list_objects(url)
-            .map_err(|error| Error::Unsupported {
-                path: PathBuf::from(url),
-                detail: error.to_string(),
-            })?;
-        let prefix = if root.is_empty() {
-            String::new()
-        } else {
-            format!("{}/", root.trim_end_matches('/'))
-        };
-        listed
-            .into_iter()
-            .filter_map(|object| {
-                object
-                    .key
-                    .strip_prefix(&prefix)
-                    .map(|key| (key.to_string(), object.size, object.etag, None))
+    let keys = root.keys().map_err(|error| Error::Unsupported {
+        path: PathBuf::from(url),
+        detail: error.to_string(),
+    })?;
+    use rayon::prelude::*;
+    let client = grana_net::Client::shared();
+    let mut entries = keys
+        .into_par_iter()
+        .map(|key| {
+            let location = root.tag(&key);
+            let presence = client
+                .probe(&location)
+                .map_err(|error| Error::Unsupported {
+                    path: PathBuf::from(url),
+                    detail: error.to_string(),
+                })?;
+            Ok(match presence {
+                grana_net::Presence::Missing => (key, 0, None, None),
+                grana_net::Presence::Object {
+                    size,
+                    etag,
+                    last_modified,
+                } => (key, size.unwrap_or(0), etag, last_modified),
             })
-            .collect::<Vec<_>>()
-    } else {
-        let root = grana_format::zarr::Root::remote(url).map_err(|error| Error::Unsupported {
-            path: PathBuf::from(url),
-            detail: error.to_string(),
-        })?;
-        let keys = root.keys().map_err(|error| Error::Unsupported {
-            path: PathBuf::from(url),
-            detail: error.to_string(),
-        })?;
-        use rayon::prelude::*;
-        let client = grana_net::Client::shared();
-        keys.into_par_iter()
-            .map(|key| {
-                let location = target.join(&key);
-                let presence = client
-                    .probe(&location)
-                    .map_err(|error| Error::Unsupported {
-                        path: PathBuf::from(url),
-                        detail: error.to_string(),
-                    })?;
-                Ok(match presence {
-                    grana_net::Presence::Missing => (key, 0, None, None),
-                    grana_net::Presence::Object {
-                        size,
-                        etag,
-                        last_modified,
-                    } => (key, size.unwrap_or(0), etag, last_modified),
-                })
-            })
-            .collect::<Result<Vec<_>, Error>>()?
-    };
-    let mut entries = entries;
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     let mut hasher = Sha256::new();
     hasher.update((entries.len() as u64).to_le_bytes());

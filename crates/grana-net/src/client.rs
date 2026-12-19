@@ -17,6 +17,9 @@ use crate::s3;
 
 const CACHE_LIMIT: usize = 4096;
 const CACHE_FILE: &str = "http-cache.toml";
+const BODY_DIR: &str = "http-bodies";
+const BODY_CACHE_LIMIT: u64 = 512 << 20;
+const BODY_ENTRY_LIMIT: u64 = 64 << 20;
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -99,6 +102,15 @@ struct Prepared {
     headers: Vec<(String, String)>,
 }
 
+struct Drain<'a> {
+    url: &'a str,
+    wanted: Option<Span>,
+    validators: &'a mut Validators,
+    limit: Option<u64>,
+    revalidate: Option<&'a Presence>,
+    revalidated: &'a mut bool,
+}
+
 #[derive(Clone, Default)]
 struct Validators {
     etag: Option<String>,
@@ -130,6 +142,18 @@ struct CacheEntry {
     etag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_modified: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    accessed: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -142,6 +166,60 @@ struct CacheFile {
 struct HttpCache {
     entries: HashMap<String, CacheEntry>,
     dirty: bool,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write;
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+fn cache_path() -> Option<PathBuf> {
+    grana_dir::cache().map(|root| root.join(CACHE_FILE))
+}
+
+fn body_directory() -> Option<PathBuf> {
+    cache_path().map(|path| path.with_file_name(BODY_DIR))
+}
+
+fn body_location(name: &str) -> Option<PathBuf> {
+    body_directory().map(|directory| directory.join(name))
+}
+
+impl CacheEntry {
+    fn has_body(&self) -> bool {
+        self.body.is_some()
+            && self.body_bytes.is_some()
+            && self.body_sha256.is_some()
+            && (self.etag.is_some() || self.last_modified.is_some())
+    }
+
+    fn body_present(&self) -> bool {
+        let (Some(name), Some(bytes)) = (&self.body, self.body_bytes) else {
+            return false;
+        };
+        body_location(name).is_some_and(|path| {
+            std::fs::metadata(&path)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == bytes)
+        })
+    }
+
+    fn validators(&self) -> Validators {
+        Validators {
+            etag: self.etag.clone(),
+            last_modified: self.last_modified.clone(),
+        }
+    }
 }
 
 impl HttpCache {
@@ -176,6 +254,93 @@ impl HttpCache {
         })
     }
 
+    fn cached_body(&mut self, url: &str) -> Option<(Presence, Validators)> {
+        let entry = self.entries.get_mut(url)?;
+        if !entry.has_body() || !entry.body_present() {
+            return None;
+        }
+        entry.accessed = now();
+        let presence = Presence::Object {
+            size: entry.size,
+            etag: entry.etag.clone(),
+            last_modified: entry.last_modified.clone(),
+        };
+        let validators = entry.validators();
+        Some((presence, validators))
+    }
+
+    fn load_body(&mut self, url: &str) -> Option<Vec<u8>> {
+        let entry = self.entries.get(url)?;
+        if !entry.has_body() {
+            return None;
+        }
+        let name = entry.body.as_deref()?;
+        let expected_bytes = entry.body_bytes?;
+        let expected_sha = entry.body_sha256.as_deref()?;
+        let path = body_location(name)?;
+        let bytes = std::fs::read(&path).ok()?;
+        if bytes.len() as u64 != expected_bytes
+            || hex(&grana_file::sha256_bytes(&bytes)) != expected_sha
+        {
+            if let Some(entry) = self.entries.get_mut(url) {
+                entry.body = None;
+                entry.body_bytes = None;
+                entry.body_sha256 = None;
+                self.dirty = true;
+            }
+            let _ = std::fs::remove_file(path);
+            return None;
+        }
+        if let Some(entry) = self.entries.get_mut(url) {
+            entry.accessed = now();
+        }
+        Some(bytes)
+    }
+
+    fn store_body(&mut self, url: &str, bytes: &[u8], validators: &Validators) -> bool {
+        if bytes.len() as u64 > BODY_ENTRY_LIMIT {
+            return false;
+        }
+        if validators.etag.is_none() && validators.last_modified.is_none() {
+            return false;
+        }
+        let Some(directory) = body_directory() else {
+            return false;
+        };
+        if std::fs::create_dir_all(&directory).is_err() {
+            return false;
+        }
+        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(url.as_bytes())));
+        let Some(path) = body_location(&name) else {
+            return false;
+        };
+        if grana_file::write(&path, bytes).is_err() {
+            return false;
+        }
+        let digest = hex(&grana_file::sha256_bytes(bytes));
+        let entry = self
+            .entries
+            .entry(url.to_string())
+            .or_insert_with(|| CacheEntry {
+                url: url.to_string(),
+                size: None,
+                etag: None,
+                last_modified: None,
+                body: None,
+                body_bytes: None,
+                body_sha256: None,
+                accessed: 0,
+            });
+        entry.etag = validators.etag.clone();
+        entry.last_modified = validators.last_modified.clone();
+        entry.body = Some(name);
+        entry.body_bytes = Some(bytes.len() as u64);
+        entry.body_sha256 = Some(digest);
+        entry.accessed = now();
+        self.dirty = true;
+        true
+    }
+
     fn remember(&mut self, url: &str, presence: &Presence) {
         match presence {
             Presence::Missing => {
@@ -188,24 +353,35 @@ impl HttpCache {
                 etag,
                 last_modified,
             } if etag.is_some() || last_modified.is_some() => {
+                let stamp = now();
+                let existing = self.entries.get_mut(url);
+                if let Some(existing) = existing
+                    && existing.size == *size
+                    && existing.etag == *etag
+                    && existing.last_modified == *last_modified
+                {
+                    if existing.accessed != stamp {
+                        existing.accessed = stamp;
+                        self.dirty = true;
+                    }
+                    return;
+                }
                 let entry = CacheEntry {
                     url: url.to_string(),
                     size: *size,
                     etag: etag.clone(),
                     last_modified: last_modified.clone(),
+                    body: None,
+                    body_bytes: None,
+                    body_sha256: None,
+                    accessed: stamp,
                 };
-                if self.entries.get(url) != Some(&entry) {
-                    self.entries.insert(url.to_string(), entry);
-                    self.dirty = true;
-                }
+                self.entries.insert(url.to_string(), entry);
+                self.dirty = true;
             }
             Presence::Object { .. } => {}
         }
     }
-}
-
-fn cache_path() -> Option<PathBuf> {
-    grana_dir::cache().map(|root| root.join(CACHE_FILE))
 }
 
 static SHARED: OnceLock<Arc<Client>> = OnceLock::new();
@@ -347,10 +523,32 @@ impl Client {
         let Some(path) = cache_path() else {
             return;
         };
-        entries.sort_by(|left, right| left.url.cmp(&right.url));
+        entries.sort_by(|left, right| {
+            right
+                .accessed
+                .cmp(&left.accessed)
+                .then_with(|| left.url.cmp(&right.url))
+        });
         if entries.len() > CACHE_LIMIT {
             entries.truncate(CACHE_LIMIT);
         }
+        let mut body_total = 0u64;
+        for entry in &mut entries {
+            let Some(bytes) = entry.body_bytes else {
+                continue;
+            };
+            if body_total.saturating_add(bytes) <= BODY_CACHE_LIMIT {
+                body_total += bytes;
+                continue;
+            }
+            entry.body = None;
+            entry.body_bytes = None;
+            entry.body_sha256 = None;
+        }
+        let kept = entries
+            .iter()
+            .filter_map(|entry| entry.body.clone())
+            .collect::<std::collections::HashSet<_>>();
         let file = CacheFile { entries };
         let Ok(text) = toml::to_string_pretty(&file) else {
             return;
@@ -363,6 +561,16 @@ impl Client {
                 .cache
                 .lock_or_reset(|held| *held = HttpCache::default());
             cache.dirty = false;
+            if let Some(directory) = body_directory()
+                && let Ok(files) = std::fs::read_dir(&directory)
+            {
+                for file in files.flatten() {
+                    let name = file.file_name().to_string_lossy().into_owned();
+                    if !kept.contains(&name) {
+                        let _ = std::fs::remove_file(file.path());
+                    }
+                }
+            }
         }
     }
 
@@ -373,6 +581,39 @@ impl Client {
         cache.presence(url)
     }
 
+    fn cached_body(&self, url: &str) -> Option<(Presence, Validators)> {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.cached_body(url)
+    }
+
+    fn load_body(&self, url: &str) -> Option<Vec<u8>> {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.load_body(url)
+    }
+
+    fn store_body(&self, url: &str, bytes: &[u8], validators: &Validators) {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        cache.store_body(url, bytes, validators);
+    }
+
+    fn forget_body(&self, url: &str) {
+        let mut cache = self
+            .cache
+            .lock_or_reset(|held| *held = HttpCache::default());
+        if let Some(entry) = cache.entries.get_mut(url) {
+            entry.body = None;
+            entry.body_bytes = None;
+            entry.body_sha256 = None;
+            cache.dirty = true;
+        }
+    }
+
     fn remember(&self, url: &str, presence: &Presence) {
         let mut cache = self
             .cache
@@ -381,15 +622,75 @@ impl Client {
     }
 
     pub fn get(&self, url: &str, span: Option<Span>) -> Result<Option<Fetch>, Error> {
-        let mut validators = Validators::default();
+        let cached = match span {
+            None => self.cached_body(url),
+            Some(_) => None,
+        };
+        let mut revalidated = false;
+        let mut validators = cached
+            .as_ref()
+            .map(|(_, validators)| validators.clone())
+            .unwrap_or_default();
         let fetched = attempt(Vec::new(), |held| {
-            self.drain(url, span, held, &mut validators, Some(BODY_LIMIT))
+            self.drain(
+                Drain {
+                    url,
+                    wanted: span,
+                    validators: &mut validators,
+                    limit: Some(BODY_LIMIT),
+                    revalidate: cached.as_ref().map(|(presence, _)| presence),
+                    revalidated: &mut revalidated,
+                },
+                held,
+            )
         })?;
-        Ok(fetched.map(|(bytes, resumed)| Fetch {
-            bytes,
-            resumed,
-            etag: validators.etag,
-            last_modified: validators.last_modified,
+        if revalidated {
+            if let Some(bytes) = self.load_body(url) {
+                return Ok(Some(Fetch {
+                    resumed: bytes.len() as u64,
+                    bytes,
+                    etag: validators.etag,
+                    last_modified: validators.last_modified,
+                }));
+            }
+            self.forget_body(url);
+            let mut validators = Validators::default();
+            let mut revalidated = false;
+            let fetched = attempt(Vec::new(), |held| {
+                self.drain(
+                    Drain {
+                        url,
+                        wanted: span,
+                        validators: &mut validators,
+                        limit: Some(BODY_LIMIT),
+                        revalidate: None,
+                        revalidated: &mut revalidated,
+                    },
+                    held,
+                )
+            })?;
+            return Ok(fetched.map(|(bytes, resumed)| {
+                if span.is_none() {
+                    self.store_body(url, &bytes, &validators);
+                }
+                Fetch {
+                    bytes,
+                    resumed,
+                    etag: validators.etag,
+                    last_modified: validators.last_modified,
+                }
+            }));
+        }
+        Ok(fetched.map(|(bytes, resumed)| {
+            if span.is_none() {
+                self.store_body(url, &bytes, &validators);
+            }
+            Fetch {
+                bytes,
+                resumed,
+                etag: validators.etag,
+                last_modified: validators.last_modified,
+            }
         }))
     }
 
@@ -581,8 +882,19 @@ impl Client {
             progress,
         };
         let mut validators = Validators::default();
+        let mut revalidated = false;
         let Some((sink, _)) = attempt(sink, |sink| {
-            self.drain(url, None, sink, &mut validators, None)
+            self.drain(
+                Drain {
+                    url,
+                    wanted: None,
+                    validators: &mut validators,
+                    limit: None,
+                    revalidate: None,
+                    revalidated: &mut revalidated,
+                },
+                sink,
+            )
         })?
         else {
             return Err(Error::Status {
@@ -593,14 +905,15 @@ impl Client {
         Ok(sink.written)
     }
 
-    fn drain<S: Store>(
-        &self,
-        url: &str,
-        wanted: Option<Span>,
-        mut store: S,
-        validators: &mut Validators,
-        limit: Option<u64>,
-    ) -> Outcome<S, Option<(S, u64)>> {
+    fn drain<S: Store>(&self, request: Drain<'_>, mut store: S) -> Outcome<S, Option<(S, u64)>> {
+        let Drain {
+            url,
+            wanted,
+            validators,
+            limit,
+            revalidate,
+            revalidated,
+        } = request;
         let base = store.held();
         if let Some(length) = wanted.and_then(Span::length)
             && base >= length
@@ -637,6 +950,9 @@ impl Client {
         {
             request = request.header("If-Range", if_range);
         }
+        if let Some(presence) = revalidate {
+            request = conditional(request, Some(presence));
+        }
         let mut response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, store),
@@ -644,6 +960,22 @@ impl Client {
         let status = response.status().as_u16();
         if matches!(status, 404 | 410) {
             return Outcome::Ready(None);
+        }
+        if status == 304 {
+            let Some(Presence::Object {
+                etag,
+                last_modified,
+                ..
+            }) = revalidate
+            else {
+                return Outcome::Refuse(status_error(url, status));
+            };
+            *validators = Validators {
+                etag: etag.clone(),
+                last_modified: last_modified.clone(),
+            };
+            *revalidated = true;
+            return Outcome::Ready(Some((store, base)));
         }
         if status == 412 && span.is_some() {
             return changed(url, wanted, store);

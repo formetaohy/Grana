@@ -49,7 +49,9 @@ pub use outline::Outline;
 pub use ozx::is_archive;
 pub use root::Root;
 pub use space::{image_space, label_space};
-pub use spatial::{Elements, Points, PolygonShape, ShapeRef, Shapes, images as spatial_images};
+pub use spatial::{
+    Elements, Points, PolygonShape, ShapeRef, Shapes, images as spatial_images, validate_spatial,
+};
 pub use spatial_write::{
     CircleRow, LabelFill, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec,
     SpatialImageSpec, SpatialLabelSpec, SpatialStore, TableColumn, TableSpec,
