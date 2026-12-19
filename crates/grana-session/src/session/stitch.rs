@@ -232,7 +232,8 @@ impl Session {
                         channel,
                         series,
                     };
-                    grana_stitch::stitch(&request, cancel).map(|_| output)
+                    let mut progress = |_, _, _| {};
+                    grana_stitch::stitch(&request, cancel, &mut progress).map(|_| output)
                 })
                 .map_err(|error| grana_i18n::Fault::external(error.to_string()));
             let _ = sender.send(written);

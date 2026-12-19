@@ -10,14 +10,18 @@ use grana_plugin_api::{
 use grana_sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use thiserror::Error;
 
+use crate::compile;
+use crate::diagnostic::Diagnostic;
+use crate::history;
 use crate::host::{HostError, Plugin};
+use crate::source;
 
 const DIRECTORY: &str = "plugins";
 
-const DEV_LINK: &str = ".dev-source";
+pub(crate) const DEV_LINK: &str = ".dev-source";
 
 #[derive(Clone)]
-enum Location {
+pub(crate) enum Location {
     Directory(PathBuf),
     Files { manifest: PathBuf, module: PathBuf },
 }
@@ -31,7 +35,7 @@ struct Installed {
 #[derive(Default)]
 struct State {
     plugins: BTreeMap<String, Installed>,
-    failures: Vec<String>,
+    failures: Vec<Diagnostic>,
     root: Option<PathBuf>,
 }
 
@@ -108,12 +112,26 @@ pub enum PluginError {
     Host(#[from] HostError),
     #[error("the plugin package at {package} {detail}")]
     Package { package: String, detail: String },
+    #[error("the plugin source {origin} {detail}")]
+    Source { origin: String, detail: String },
+    #[error("the plugin {name} digest {actual} does not match the requested {expected}")]
+    Digest {
+        name: String,
+        expected: Digest,
+        actual: Digest,
+    },
+    #[error("failed to build the plugin at {path}: {detail}")]
+    Build { path: String, detail: String },
     #[error("the plugin {name} is not installed")]
     Missing { name: String },
     #[error("the plugin package needs a data folder")]
     NoData,
     #[error("the plugin {name} could not be reloaded after the change")]
     Rejected { name: String },
+    #[error("the plugin {name} has no earlier version to roll back to")]
+    NoHistory { name: String },
+    #[error("the plugin {name} has no archived version {version}")]
+    NoVersion { name: String, version: u32 },
     #[error("failed to {action} {path}: {detail}")]
     Io {
         action: &'static str,
@@ -123,7 +141,7 @@ pub enum PluginError {
 }
 
 impl PluginError {
-    fn io(action: &'static str, path: &Path, error: std::io::Error) -> Self {
+    pub(crate) fn io(action: &'static str, path: &Path, error: std::io::Error) -> Self {
         Self::Io {
             action,
             path: path.display().to_string(),
@@ -131,7 +149,7 @@ impl PluginError {
         }
     }
 
-    fn package(source: &Path, detail: impl Into<String>) -> Self {
+    pub(crate) fn package(source: &Path, detail: impl Into<String>) -> Self {
         Self::Package {
             package: source.display().to_string(),
             detail: detail.into(),
@@ -144,7 +162,7 @@ fn is_manifest(path: &Path) -> bool {
         .is_some_and(|name| name.to_string_lossy().ends_with(Manifest::EXTENSION))
 }
 
-fn manifest_files(directory: &Path) -> Result<Vec<PathBuf>, PluginError> {
+pub(crate) fn manifest_files(directory: &Path) -> Result<Vec<PathBuf>, PluginError> {
     let entries =
         fs::read_dir(directory).map_err(|error| PluginError::io("read", directory, error))?;
     let mut paths = Vec::new();
@@ -197,7 +215,7 @@ fn hidden(root: &Path, kind: &str, label: &str) -> PathBuf {
     }
 }
 
-fn remove_path(path: &Path) -> Result<(), PluginError> {
+pub(crate) fn remove_path(path: &Path) -> Result<(), PluginError> {
     if !path.exists() {
         return Ok(());
     }
@@ -218,7 +236,7 @@ fn load_one(
     path: &Path,
     directory: Option<PathBuf>,
     plugins: &mut BTreeMap<String, Installed>,
-    failures: &mut Vec<String>,
+    failures: &mut Vec<Diagnostic>,
 ) {
     let loaded = (|| -> Result<(Manifest, Plugin), PluginError> {
         let manifest = Manifest::read(path)?;
@@ -230,16 +248,13 @@ fn load_one(
     let (manifest, plugin) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
-            failures.push(format!("{}: {error}", path.display()));
+            failures.push(Diagnostic::of(path, &error));
             return;
         }
     };
     let name = manifest.name.clone();
     if plugins.contains_key(&name) {
-        failures.push(format!(
-            "{}: the plugin {name} is declared twice",
-            path.display()
-        ));
+        failures.push(Diagnostic::duplicate(path, &name));
         return;
     }
     let location = match directory {
@@ -300,12 +315,19 @@ fn scan(root: &Path) -> Result<State, ManifestError> {
                 Ok(found) if found.len() == 1 => {
                     load_one(&found[0], Some(path), &mut plugins, &mut failures);
                 }
-                Ok(found) => failures.push(format!(
-                    "{}: the folder holds {} plugin manifests instead of one",
-                    path.display(),
-                    found.len()
+                Ok(found) => failures.push(Diagnostic::plain(
+                    &path,
+                    format!(
+                        "the folder holds {} plugin manifests instead of one",
+                        found.len()
+                    ),
+                    "keep one plugin manifest per plugin folder",
                 )),
-                Err(error) => failures.push(format!("{}: {error}", path.display())),
+                Err(error) => failures.push(Diagnostic::plain(
+                    &path,
+                    error.to_string(),
+                    "check the plugin folder permissions and contents",
+                )),
             }
         } else if is_manifest(&path) {
             load_one(&path, None, &mut plugins, &mut failures);
@@ -380,30 +402,54 @@ impl Registry {
         Ok(Manifest::read(&path)?)
     }
 
-    fn checked(source: &Path) -> Result<(PathBuf, Manifest, Digest), PluginError> {
+    fn checked(
+        source: &Path,
+        expected: Option<Digest>,
+    ) -> Result<(PathBuf, Manifest, Digest), PluginError> {
         let path = resolve_source(source)?;
         let manifest = Manifest::read(&path)?;
         let bytes = manifest.load(&path)?;
         let plugin = Plugin::new(manifest.clone(), bytes);
         plugin.validate()?;
-        Ok((path, manifest, plugin.digest()))
+        let digest = plugin.digest();
+        if let Some(expected) = expected
+            && expected != digest
+        {
+            return Err(PluginError::Digest {
+                name: manifest.name,
+                expected,
+                actual: digest,
+            });
+        }
+        Ok((path, manifest, digest))
     }
 
     pub fn check(source: &Path) -> Result<Entry, PluginError> {
-        let (_, manifest, digest) = Self::checked(source)?;
+        let (_, manifest, digest) = Self::checked(source, None)?;
         Ok(Entry::from_manifest(&manifest, digest))
     }
 
     pub fn install(&self, source: &Path) -> Result<Entry, PluginError> {
-        self.install_inner(source, None)
+        self.install_inner(source, None, true, None)
+    }
+
+    pub fn install_source(
+        &self,
+        source: &str,
+        expected: Option<Digest>,
+    ) -> Result<Entry, PluginError> {
+        let resolved = source::resolve(source)?;
+        self.install_inner(&resolved.path, None, true, expected)
     }
 
     pub fn dev(&self, source: Option<&Path>) -> Result<Vec<Entry>, PluginError> {
         match source {
             Some(source) => {
-                let (path, _, _) = Self::checked(source)?;
+                let manifest = resolve_source(source)?;
+                let compiled = compile::build(&manifest)?;
+                let (path, _, _) = Self::checked(&compiled, None)?;
                 let link = fs::canonicalize(&path).unwrap_or(path);
-                Ok(vec![self.install_inner(&link, Some(&link))?])
+                Ok(vec![self.install_inner(&link, Some(&link), false, None)?])
             }
             None => self.refresh_dev(),
         }
@@ -437,13 +483,20 @@ impl Registry {
         let mut refreshed = Vec::with_capacity(linked.len());
         for source in linked {
             let path = PathBuf::from(&source);
-            refreshed.push(self.install_inner(&path, Some(&path))?);
+            let compiled = compile::build(&path)?;
+            refreshed.push(self.install_inner(&compiled, Some(&compiled), false, None)?);
         }
         Ok(refreshed)
     }
 
-    fn install_inner(&self, source: &Path, link: Option<&Path>) -> Result<Entry, PluginError> {
-        let (path, manifest, _) = Self::checked(source)?;
+    fn install_inner(
+        &self,
+        source: &Path,
+        link: Option<&Path>,
+        record_history: bool,
+        expected: Option<Digest>,
+    ) -> Result<Entry, PluginError> {
+        let (path, manifest, _) = Self::checked(source, expected)?;
         let root = self.read().root.clone().ok_or(PluginError::NoData)?;
         fs::create_dir_all(&root).map_err(|error| PluginError::io("create", &root, error))?;
         let stage = hidden(&root, "install", &manifest.name);
@@ -466,13 +519,15 @@ impl Registry {
             Plugin::new(staged_manifest, staged_bytes).validate()?;
             let destination = root.join(&manifest.name);
             let mut backups = Vec::new();
-            let existing = self
-                .read()
-                .plugins
-                .get(&manifest.name)
-                .map(|held| held.location.clone());
-            if let Some(location) = existing
-                && let Err(error) = detach(&root, &location, &mut backups)
+            let previous = self.read().plugins.get(&manifest.name).map(|held| {
+                (
+                    held.plugin.manifest().clone(),
+                    held.plugin.digest(),
+                    held.location.clone(),
+                )
+            });
+            if let Some((_, _, location)) = &previous
+                && let Err(error) = detach(&root, location, &mut backups)
             {
                 return Err(error);
             }
@@ -503,6 +558,20 @@ impl Registry {
                     return Err(PluginError::Manifest(error));
                 }
             };
+            let recorded = if record_history
+                && let Some((old_manifest, old_digest, old_location)) = &previous
+            {
+                match history::record(&root, old_manifest, *old_digest, old_location, &backups) {
+                    Ok(moved) => moved,
+                    Err(error) => {
+                        let _ = fs::remove_dir_all(&destination);
+                        restore(&backups);
+                        return Err(error);
+                    }
+                }
+            } else {
+                Vec::new()
+            };
             let entry = next
                 .plugins
                 .get(&manifest.name)
@@ -510,7 +579,9 @@ impl Registry {
                 .expect("a scanned installed plugin carries an entry");
             *self.write() = next;
             for (_, backup) in backups {
-                let _ = remove_path(&backup);
+                if !recorded.contains(&backup) {
+                    let _ = remove_path(&backup);
+                }
             }
             Ok(entry)
         })();
@@ -518,6 +589,30 @@ impl Registry {
             let _ = remove_path(&stage);
         }
         outcome
+    }
+
+    pub fn rollback(&self, name: &str, version: Option<u32>) -> Result<Entry, PluginError> {
+        let (root, active) = {
+            let state = self.read();
+            let root = state.root.clone().ok_or(PluginError::NoData)?;
+            let held = state
+                .plugins
+                .get(name)
+                .ok_or_else(|| PluginError::Missing {
+                    name: name.to_string(),
+                })?;
+            (root, held.plugin.manifest().version)
+        };
+        let snapshots = history::list(&root, name)?;
+        if snapshots.is_empty() {
+            return Err(PluginError::NoHistory {
+                name: name.to_string(),
+            });
+        }
+        let target = history::select(&snapshots, name, active, version)?.clone();
+        let entry = self.install_inner(&target.path, None, true, Some(target.digest))?;
+        remove_path(&target.path)?;
+        Ok(entry)
     }
 
     pub fn remove(&self, name: &str) -> Result<(), PluginError> {
@@ -552,6 +647,7 @@ impl Registry {
         for (_, backup) in backups {
             let _ = remove_path(&backup);
         }
+        history::clear(&root, name)?;
         Ok(())
     }
 
@@ -602,7 +698,7 @@ impl Registry {
             .map(|held| held.plugin.digest())
     }
 
-    pub fn failures(&self) -> Vec<String> {
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
         self.read().failures.clone()
     }
 
@@ -618,13 +714,23 @@ impl Registry {
                 Some(Ok(state)) => state,
                 Some(Err(error)) => State {
                     plugins: BTreeMap::new(),
-                    failures: vec![error.to_string()],
+                    failures: vec![Diagnostic::plain(
+                        root.as_deref().unwrap_or_else(|| Path::new("plugins")),
+                        error.to_string(),
+                        "check the plugin directory permissions and contents",
+                    )],
                     root,
                 },
                 None => State::default(),
             };
-            for failure in &state.failures {
-                grana_log::warn!(target: "grana::plugin", "{}", failure);
+            for diagnostic in &state.failures {
+                grana_log::warn!(
+                    target: "grana::plugin",
+                    path = %diagnostic.path(),
+                    hint = %diagnostic.hint(),
+                    "{}",
+                    diagnostic.reason()
+                );
             }
             Arc::new(Registry {
                 state: RwLock::new(state),
@@ -739,13 +845,32 @@ mod tests {
         fs::write(broken.join("broken.wasm"), b"not wasm").unwrap();
         registry.reload().unwrap();
         assert_eq!(registry.entries().len(), 1);
-        assert_eq!(registry.failures().len(), 1);
+        assert_eq!(registry.diagnostics().len(), 1);
         let mut update = manifest.clone();
         update.version = 2;
         let failed = package(&base.join("bad"), &update, b"not wasm");
         assert!(registry.install(&failed).is_err());
         assert_eq!(registry.entries()[0].version(), 1);
         assert_eq!(registry.entries()[0].digest(), entry.digest());
+        let upgraded = package(
+            &base.join("good"),
+            &update,
+            grana_plugin_reference::reference_wasm(),
+        );
+        assert_eq!(registry.install(&upgraded).unwrap().version(), 2);
+        assert!(matches!(
+            registry.install_source(&upgraded.display().to_string(), Some(Digest::of(b"other"))),
+            Err(PluginError::Digest { .. })
+        ));
+        let restored = registry.rollback("reference", None).unwrap();
+        assert_eq!(restored.version(), 1);
+        assert_eq!(restored.digest(), entry.digest());
+        assert_eq!(
+            registry
+                .channel(&restored.pinned(), &[1.0, 2.0], &[2.0, 1.0])
+                .unwrap(),
+            vec![3.0, 5.0]
+        );
         registry.remove("reference").unwrap();
         assert!(registry.entries().is_empty());
         assert!(registry.channel(&pinned, &[1.0], &[]).is_err());

@@ -15,6 +15,7 @@ grana-object = { workspace = true }
 grana-project = { workspace = true }
 grana-scene = { workspace = true }
 grana-session = { workspace = true }
+grana-sync = { workspace = true }
 grana-volume = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

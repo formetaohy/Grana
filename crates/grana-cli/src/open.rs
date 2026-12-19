@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use grana_i18n::Fault;
 use grana_project::ViewState;
 use grana_session::{Kind, Session, Transfer};
+use grana_sync::Cancel;
 
 const OPEN_LIMIT: Duration = Duration::from_secs(600);
 const OPEN_POLL: Duration = Duration::from_millis(10);
@@ -21,7 +22,23 @@ fn failure(session: &Session, input: &str) -> Fault {
     }
 }
 
+fn cancelled(cancel: Option<&Cancel>) -> bool {
+    cancel.is_some_and(Cancel::cancelled)
+}
+
 pub(crate) fn session(input: &str, series: usize) -> Result<Session, Fault> {
+    open(input, series, None)
+}
+
+pub(crate) fn session_cancelled(
+    input: &str,
+    series: usize,
+    cancel: &Cancel,
+) -> Result<Session, Fault> {
+    open(input, series, Some(cancel))
+}
+
+fn open(input: &str, series: usize, cancel: Option<&Cancel>) -> Result<Session, Fault> {
     let mut session = Session::new();
     let transfer = if grana_image::is_remote(input) {
         session.begin_remote_series(input.to_string(), series)
@@ -43,6 +60,9 @@ pub(crate) fn session(input: &str, series: usize) -> Result<Session, Fault> {
     }
     let start = Instant::now();
     loop {
+        if cancelled(cancel) {
+            return Err(Fault::Cancelled);
+        }
         session.poll();
         if session.scene().is_some() {
             return Ok(session);
@@ -62,9 +82,16 @@ pub(crate) fn session(input: &str, series: usize) -> Result<Session, Fault> {
     }
 }
 
-pub(crate) fn await_identity(session: &mut Session, input: &str) -> Result<(), Fault> {
+pub(crate) fn await_identity_cancelled(
+    session: &mut Session,
+    input: &str,
+    cancel: &Cancel,
+) -> Result<(), Fault> {
     let start = Instant::now();
     loop {
+        if cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
         session.poll();
         if let Some(message) = session.message()
             && message.kind() == Kind::Error
@@ -88,14 +115,18 @@ pub(crate) fn await_identity(session: &mut Session, input: &str) -> Result<(), F
     }
 }
 
-pub(crate) fn save_project(
+pub(crate) fn save_project_cancelled(
     session: &mut Session,
     path: &Path,
     view: ViewState,
+    cancel: &Cancel,
 ) -> Result<(), Fault> {
     session.save_project(path.to_path_buf(), view);
     let start = Instant::now();
     loop {
+        if cancel.cancelled() {
+            return Err(Fault::Cancelled);
+        }
         session.poll();
         if let Some(message) = session.message()
             && message.kind() == Kind::Error

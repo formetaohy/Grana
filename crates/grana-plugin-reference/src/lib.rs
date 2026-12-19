@@ -42,5 +42,6 @@ pub fn reference_manifest() -> grana_plugin_api::Manifest {
                 parameter("reach", 0.0, -64.0, 64.0),
             ],
         },
+        digest: None,
     }
 }

@@ -76,7 +76,14 @@ pub(super) fn place(
         channel,
         series,
     };
-    match grana_stitch::stitch(&request, cancel) {
+    let mut report = |_: grana_stitch::Stage, done: usize, total: usize| {
+        let _ = progress.events.send(Event::Progress {
+            index: progress.index,
+            done,
+            total,
+        });
+    };
+    match grana_stitch::stitch(&request, cancel, &mut report) {
         Ok(_) => {}
         Err(_) if cancel.cancelled() => return Ok(()),
         Err(error) => return Err(Fault::external(error.to_string())),

@@ -27,6 +27,12 @@ pub struct Request {
     pub series: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    Register,
+    Write,
+}
+
 pub struct Summary {
     width: u32,
     height: u32,
@@ -131,7 +137,11 @@ pub(crate) struct SummaryParts {
     pub(crate) offsets: Vec<[i64; 2]>,
 }
 
-pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
+pub fn stitch(
+    request: &Request,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
+) -> Result<Summary, Error> {
     if cancel.cancelled() {
         return Err(Error::new(CANCELLED));
     }
@@ -146,7 +156,7 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
     let sidecar = manifest
         .as_deref()
         .map(|text| (crate::manifest::FILE, text));
-    let mosaic = Mosaic::new(request, cancel)?;
+    let mosaic = Mosaic::new(request, cancel, progress)?;
     let name = request.output.file_stem().map_or_else(
         || "stitched".to_string(),
         |stem| stem.to_string_lossy().into_owned(),
@@ -169,7 +179,7 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
             )?;
             Ok(VoxelData::F32(values))
         };
-        let mut progress = |_: usize, _: usize| {};
+        let mut report = |done: usize, total: usize| progress(Stage::Write, done, total);
         let mut image = ImageSpec {
             name: &name,
             channels: &channels,
@@ -181,7 +191,7 @@ pub fn stitch(request: &Request, cancel: &Cancel) -> Result<Summary, Error> {
             calibration: mosaic.calibration,
             fill: Fill::FinestLevel(&fill),
             cancel,
-            progress: &mut progress,
+            progress: &mut report,
             sidecar,
         };
         grana_format::zarr::write_image(&request.output, &mut image)
@@ -260,7 +270,11 @@ impl Sampler for Reader<'_> {
 }
 
 impl Mosaic {
-    fn new(request: &Request, cancel: &Cancel) -> Result<Self, Error> {
+    fn new(
+        request: &Request,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(Stage, usize, usize),
+    ) -> Result<Self, Error> {
         if request.rows == 0 || request.columns == 0 {
             return Err(Error::new(
                 "a tile grid holds at least one row and one column",
@@ -367,6 +381,7 @@ impl Mosaic {
         let placement = base.placement();
         let interval = base.frame_interval();
         let mut solved = Vec::with_capacity(frames as usize);
+        progress(Stage::Register, 0, frames as usize);
         for time in 0..frames {
             if cancel.cancelled() {
                 return Err(Error::new(CANCELLED));
@@ -375,6 +390,7 @@ impl Mosaic {
                 frame_positions(&images, request, time, registration, scale)
                     .map_err(|error| Error::new(format!("frame {}: {error}", time + 1)))?,
             );
+            progress(Stage::Register, time as usize + 1, frames as usize);
         }
         let positions = propagate(solved)?;
         let mut min = Offset::new(i64::MAX, i64::MAX);

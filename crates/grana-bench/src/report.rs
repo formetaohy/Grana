@@ -62,6 +62,8 @@ impl BenchRun {
 pub struct BenchReport {
     pub kind: String,
     pub target: String,
+    #[serde(default = "crate::baseline::machine_class")]
+    pub machine: String,
     pub repeats: usize,
     #[serde(default, rename = "run")]
     pub runs: Vec<BenchRun>,
@@ -72,6 +74,7 @@ impl BenchReport {
         Self {
             kind: kind.into(),
             target: target.into(),
+            machine: crate::baseline::machine_class(),
             repeats,
             runs: Vec::new(),
         }

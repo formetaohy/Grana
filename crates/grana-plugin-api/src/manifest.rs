@@ -3,6 +3,8 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::digest::Digest;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -13,6 +15,9 @@ pub struct Manifest {
     pub capabilities: Capabilities,
     #[serde(default, skip_serializing_if = "Parameters::is_empty")]
     pub parameters: Parameters,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub digest: Option<Digest>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -115,7 +120,7 @@ pub struct Capabilities {
     pub measure: bool,
 }
 
-fn plain(name: &str) -> bool {
+pub(crate) fn plain(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(
         (components.next(), components.next()),
@@ -133,6 +138,12 @@ pub enum ManifestError {
     Read { path: String, detail: String },
     #[error("failed to read the plugin module at {path}: {detail}")]
     Module { path: String, detail: String },
+    #[error("the plugin module at {path} has digest {actual}, but the manifest pins {expected}")]
+    Digest {
+        path: String,
+        expected: Digest,
+        actual: Digest,
+    },
     #[error("the plugin manifest schema {detail}")]
     Schema { detail: String },
 }
@@ -321,9 +332,20 @@ impl Manifest {
 
     pub fn load(&self, manifest: &Path) -> Result<Vec<u8>, ManifestError> {
         let path = self.module_path(manifest);
-        std::fs::read(&path).map_err(|error| ManifestError::Module {
+        let bytes = std::fs::read(&path).map_err(|error| ManifestError::Module {
             path: path.display().to_string(),
             detail: error.to_string(),
-        })
+        })?;
+        let actual = Digest::of(&bytes);
+        if let Some(expected) = self.digest
+            && expected != actual
+        {
+            return Err(ManifestError::Digest {
+                path: path.display().to_string(),
+                expected,
+                actual,
+            });
+        }
+        Ok(bytes)
     }
 }

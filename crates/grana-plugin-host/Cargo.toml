@@ -7,10 +7,13 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+flate2 = { workspace = true }
 grana-dir = { workspace = true }
 grana-log = { workspace = true }
+grana-net = { workspace = true }
 grana-plugin-api = { workspace = true }
 grana-sync = { workspace = true }
+tar = { workspace = true }
 thiserror = { workspace = true }
 wasmtime = { workspace = true }
 wasmtime-wasi = { workspace = true }

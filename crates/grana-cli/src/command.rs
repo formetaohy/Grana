@@ -140,6 +140,10 @@ pub(crate) struct RenderArgs {
         help = "Save the effective view as a named view in the project input"
     )]
     pub save_view: Option<String>,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
 }
 
 #[derive(Args)]
@@ -168,6 +172,10 @@ pub(crate) struct ProjectBuildArgs {
     pub output: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
 }
 
 #[derive(Args)]
@@ -311,6 +319,10 @@ pub(crate) struct StitchArgs {
     pub channel: usize,
     #[arg(long, default_value_t = 0, help = "Series index to stitch")]
     pub series: usize,
+    #[arg(long, help = "Stream progress as line oriented events")]
+    pub events: bool,
+    #[arg(long, help = "Read cancel commands from stdin")]
+    pub control: bool,
 }
 
 #[derive(Args)]
@@ -413,6 +425,22 @@ pub(crate) enum BenchCommand {
     Compare(BenchCompareArgs),
     #[command(about = "Check a benchmark report against threshold bounds")]
     Check(BenchCheckArgs),
+    #[command(about = "Archive and list local baselines for this machine class")]
+    Baseline {
+        #[command(subcommand)]
+        command: BenchBaselineCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum BenchBaselineCommand {
+    #[command(about = "Archive a benchmark report as the baseline of its machine class")]
+    Save {
+        #[arg(help = "Benchmark report to archive")]
+        report: PathBuf,
+    },
+    #[command(about = "List the baselines stored for this machine class")]
+    List,
 }
 
 #[derive(Args)]
@@ -484,16 +512,18 @@ pub(crate) struct BenchStitchArgs {
 
 #[derive(Args)]
 pub(crate) struct BenchCompareArgs {
-    #[arg(help = "Baseline benchmark report")]
-    pub baseline: PathBuf,
-    #[arg(help = "Candidate benchmark report")]
-    pub candidate: PathBuf,
+    #[arg(help = "Baseline report, or the candidate report when no stored baseline is used")]
+    pub baseline: Option<PathBuf>,
+    #[arg(help = "Candidate benchmark report when a baseline report is given first")]
+    pub candidate: Option<PathBuf>,
     #[arg(
         long,
         default_value_t = 0.1,
         help = "Allowed relative regression as a fraction such as 0.1 for 10 percent"
     )]
     pub tolerance: f64,
+    #[arg(long, help = "Update the stored baseline when the comparison passes")]
+    pub update: bool,
 }
 
 #[derive(Args)]
@@ -506,8 +536,10 @@ pub(crate) struct BenchCheckArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum PluginCommand {
-    #[command(about = "List installed plugins")]
+    #[command(about = "List installed plugins and broken plugin diagnostics")]
     List,
+    #[command(about = "Create a minimal plugin guest project with manifest and WIT bindings")]
+    Init(PluginInitArgs),
     #[command(about = "Print the plugin manifest json schema or one named definition")]
     Schema(PluginSchemaArgs),
     #[command(about = "Validate a plugin manifest and module without installing")]
@@ -515,21 +547,41 @@ pub(crate) enum PluginCommand {
         #[arg(help = "Plugin manifest or folder")]
         source: PathBuf,
     },
-    #[command(about = "Install a plugin from a local folder and refresh linked plugins")]
+    #[command(about = "Build a guest project, link a plugin and refresh linked plugins")]
     Dev {
-        #[arg(help = "Plugin manifest or folder to link; omit to refresh linked plugins")]
+        #[arg(help = "Plugin manifest, folder or guest project; omit to refresh linked plugins")]
         source: Option<PathBuf>,
     },
-    #[command(about = "Install or replace a plugin package")]
+    #[command(about = "Install or replace a plugin from a path, url, archive or git repository")]
     Install {
-        #[arg(help = "Plugin manifest, folder or package")]
-        source: PathBuf,
+        #[arg(help = "Plugin manifest, folder, tar.gz package, url or git+repository")]
+        source: String,
+        #[arg(long, help = "Expected sha256 digest of the plugin module")]
+        digest: Option<String>,
+    },
+    #[command(about = "Roll back an installed plugin to an archived version")]
+    Rollback {
+        #[arg(help = "Plugin name")]
+        name: String,
+        #[arg(
+            long,
+            help = "Archived version to restore; defaults to the previous version"
+        )]
+        version: Option<u32>,
     },
     #[command(about = "Remove an installed plugin")]
     Remove {
         #[arg(help = "Plugin name")]
         name: String,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct PluginInitArgs {
+    #[arg(help = "Destination folder for the plugin guest project")]
+    pub directory: PathBuf,
+    #[arg(long, help = "Plugin name; defaults to the folder name")]
+    pub name: Option<String>,
 }
 
 #[derive(Args)]

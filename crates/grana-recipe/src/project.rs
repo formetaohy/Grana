@@ -9,6 +9,7 @@ use grana_scene::{
     ObjectSetId, Scene, SegmentParams, Term,
 };
 use grana_session::{Command, Kind, Session};
+use grana_sync::Cancel;
 use grana_volume::Reach;
 use serde::Deserialize;
 
@@ -373,6 +374,38 @@ enum Step {
     },
 }
 
+impl Step {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Time { .. } => "time",
+            Self::Channel { .. } => "channel",
+            Self::Smooth { .. } => "smooth",
+            Self::Threshold { .. } => "threshold",
+            Self::Median { .. } => "median",
+            Self::Morphology { .. } => "morphology",
+            Self::Enhance { .. } => "enhance",
+            Self::Background { .. } => "background",
+            Self::Ratio { .. } => "ratio",
+            Self::Arithmetic { .. } => "arithmetic",
+            Self::Boolean { .. } => "boolean",
+            Self::Distance { .. } => "distance",
+            Self::Bleach { .. } => "bleach",
+            Self::RemoveChannel { .. } => "remove-channel",
+            Self::Object { .. } => "object",
+            Self::Segment { .. } => "segment",
+            Self::Track { .. } => "track",
+            Self::Measure { .. } => "measure",
+            Self::AnnotationPoint { .. } => "annotation-point",
+            Self::AnnotationDistance { .. } => "annotation-distance",
+            Self::AnnotationAngle { .. } => "annotation-angle",
+            Self::AnnotationPolyline { .. } => "annotation-polyline",
+            Self::AnnotationContour { .. } => "annotation-contour",
+            Self::AnnotationText { .. } => "annotation-text",
+            Self::View { .. } => "view",
+        }
+    }
+}
+
 impl Recipe {
     pub fn read(path: &Path) -> Result<Self, Error> {
         let text = std::fs::read_to_string(path).map_err(|error| {
@@ -390,28 +423,48 @@ impl Recipe {
         })
     }
 
-    pub fn run(&self, session: &mut Session) -> Result<(), Error> {
+    pub fn step_count(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn run(
+        &self,
+        session: &mut Session,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(usize, usize, &'static str),
+    ) -> Result<(), Error> {
         if session.scene().is_none() {
             return Err(Error::detail(
                 "the recipe opens a dataset before it runs".to_string(),
             ));
         }
+        let total = self.steps.len();
         for (position, step) in self.steps.iter().enumerate() {
             let index = position + 1;
+            if cancel.cancelled() {
+                return Err(Error::detail("cancelled"));
+            }
+            progress(index, total, step.label());
             step.apply(session)
-                .and_then(|()| settle(session))
+                .and_then(|()| settle(session, cancel))
                 .map_err(|error| match error {
                     Error::Detail(detail) => Error::step(index, detail),
                     other => other,
                 })?;
+            if cancel.cancelled() {
+                return Err(Error::detail("cancelled"));
+            }
         }
         Ok(())
     }
 }
 
-fn settle(session: &mut Session) -> Result<(), Error> {
+fn settle(session: &mut Session, cancel: &Cancel) -> Result<(), Error> {
     let started = Instant::now();
     loop {
+        if cancel.cancelled() {
+            return Err(Error::detail("cancelled"));
+        }
         session.poll();
         if let Some(message) = session.message()
             && message.kind() == Kind::Error

@@ -8,8 +8,8 @@ use grana_protocol::Protocol;
 
 use crate::Error;
 use crate::command::{
-    BenchAnalyzeArgs, BenchCheckArgs, BenchCommand, BenchCompareArgs, BenchRenderArgs,
-    BenchStitchArgs,
+    BenchAnalyzeArgs, BenchBaselineCommand, BenchCheckArgs, BenchCommand, BenchCompareArgs,
+    BenchRenderArgs, BenchStitchArgs,
 };
 
 struct Scratch {
@@ -78,6 +78,7 @@ pub(crate) fn run(command: BenchCommand) -> Result<String, Error> {
         BenchCommand::Stitch(arguments) => stitch(arguments),
         BenchCommand::Compare(arguments) => compare(arguments),
         BenchCommand::Check(arguments) => check(arguments),
+        BenchCommand::Baseline { command } => baseline(command),
     }
 }
 
@@ -315,7 +316,8 @@ fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
             series: arguments.series,
         };
         let started = Instant::now();
-        let summary = grana_stitch::stitch(&request, &grana_exec::Cancel::new())
+        let mut progress = |_, _, _| {};
+        let summary = grana_stitch::stitch(&request, &grana_exec::Cancel::new(), &mut progress)
             .map_err(|error| Error::failed(format!("the stitch failed: {error}")))?;
         let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
         let mut run = BenchRun::new(format!("run-{}", index + 1));
@@ -344,19 +346,76 @@ fn stitch(arguments: BenchStitchArgs) -> Result<String, Error> {
 }
 
 fn compare(arguments: BenchCompareArgs) -> Result<String, Error> {
-    let baseline = BenchReport::read(&arguments.baseline).map_err(Error::failed)?;
-    let candidate = BenchReport::read(&arguments.candidate).map_err(Error::failed)?;
+    let store = grana_bench::BaselineStore::default_store().map_err(Error::failed)?;
+    let (baseline, candidate) = match (arguments.baseline, arguments.candidate) {
+        (Some(first), Some(second)) => (
+            BenchReport::read(&first).map_err(Error::failed)?,
+            BenchReport::read(&second).map_err(Error::failed)?,
+        ),
+        (Some(candidate_path), None) => {
+            let candidate = BenchReport::read(&candidate_path).map_err(Error::failed)?;
+            let baseline = store
+                .load(&candidate.machine, &candidate.kind)
+                .map_err(Error::failed)?
+                .ok_or_else(|| {
+                    Error::failed(format!(
+                        "no stored {} baseline for {}; run `grana bench baseline save {}`",
+                        candidate.kind,
+                        candidate.machine,
+                        candidate_path.display()
+                    ))
+                })?;
+            (baseline, candidate)
+        }
+        (None, _) => {
+            return Err(Error::invalid(
+                "compare needs a candidate report or a baseline and candidate report",
+            ));
+        }
+    };
     let comparison =
         grana_bench::compare(&baseline, &candidate, arguments.tolerance).map_err(Error::failed)?;
     let mut output = comparison.lines().join("\n");
     output.push('\n');
     if comparison.ok() {
+        if arguments.update {
+            let path = store.save(&candidate).map_err(Error::failed)?;
+            output.push_str(&format!("updated {}\n", path.display()));
+        }
         Ok(output)
     } else {
         Err(Error::failed_with(
             format!("{} benchmark metric(s) regressed", comparison.regressions()),
             output,
         ))
+    }
+}
+
+fn baseline(command: BenchBaselineCommand) -> Result<String, Error> {
+    let store = grana_bench::BaselineStore::default_store().map_err(Error::failed)?;
+    match command {
+        BenchBaselineCommand::Save { report } => {
+            let report = BenchReport::read(&report).map_err(Error::failed)?;
+            let path = store.save(&report).map_err(Error::failed)?;
+            Ok(format!("{}\n", path.display()))
+        }
+        BenchBaselineCommand::List => {
+            let machine = grana_bench::machine_class();
+            let entries = store.list(&machine).map_err(Error::failed)?;
+            let mut output = format!("machine {machine}\n");
+            if entries.is_empty() {
+                output.push_str("no baselines\n");
+            }
+            for entry in entries {
+                output.push_str(&format!(
+                    "{} {} {}\n",
+                    entry.kind,
+                    entry.target,
+                    entry.path.display()
+                ));
+            }
+            Ok(output)
+        }
     }
 }
 

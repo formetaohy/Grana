@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
+use grana_event::{Control as Input, Stream};
 use grana_i18n::Fault;
 use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
@@ -65,6 +66,8 @@ enum DestinationKind {
 }
 
 pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
+    let events = arguments.events;
+    let control = arguments.control;
     let request = Request {
         input: arguments.input,
         output: arguments.output,
@@ -80,23 +83,43 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         write_params: arguments.write_params,
         save_view: arguments.save_view,
     };
-    match run(&request) {
-        Ok(path) => {
+    let mut stream = Stream::new(events, control);
+    let mut input = Input::new(control, grana_sync::Cancel::new());
+    match run_measured_with(&request, &mut stream, &mut input) {
+        Ok((path, _)) => {
+            stream.emit("done", "cancelled=false");
             grana_log::info!(target: "grana::render", output = %path.display(), "the render finished");
-            Ok(format!("{}\n", path.display()))
+            stream.line(format!("{}\n", path.display()));
+            Ok(stream.finish())
         }
         Err(fault) => {
+            if fault == Fault::Cancelled {
+                stream.emit("done", "cancelled=true");
+            } else {
+                stream.emit("failed", &fault);
+            }
             grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
-            Err(Error::failed(fault.to_string()))
+            let detail = fault.to_string();
+            Err(match stream.streaming() {
+                true => Error::failed(detail),
+                false => Error::failed_with(detail, stream.finish()),
+            })
         }
     }
 }
 
-pub(crate) fn run(request: &Request) -> Result<PathBuf, Fault> {
-    run_measured(request).map(|(path, _)| path)
+pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics), Fault> {
+    let mut stream = Stream::new(false, false);
+    let mut input = Input::silent();
+    run_measured_with(request, &mut stream, &mut input)
 }
 
-pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics), Fault> {
+fn run_measured_with(
+    request: &Request,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<(PathBuf, RenderMetrics), Fault> {
+    stream.emit("start", format!("render {}", request.input));
     let kind = classify(&request.output, request.lineage.is_some())?;
     if request.frame.is_some()
         && !matches!(
@@ -147,9 +170,16 @@ pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics)
         }
         None => RenderParams::default(),
     };
+    stream.emit("step", "open");
+    let cancel = input.cancel().clone();
     let opening = Instant::now();
-    let mut session = crate::open::session(&request.input, request.series)?;
+    let mut session = crate::open::session_cancelled(&request.input, request.series, &cancel)?;
     let opened = opening.elapsed();
+    input.poll_cancel(stream);
+    if cancel.cancelled() {
+        return Err(Fault::Cancelled);
+    }
+    stream.emit("step", "prepare");
     if let Some(name) = request.view.as_deref() {
         if !session.views().iter().any(|view| view.name == name) {
             return Err(Fault::NoViewNamed {
@@ -314,8 +344,13 @@ pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics)
             session
                 .store_named_view(name, view.clone())
                 .map_err(|fault| Fault::external(fault.to_string()))?;
-            crate::open::await_identity(&mut session, &request.input)?;
-            crate::open::save_project(&mut session, Path::new(&request.input), view)?;
+            crate::open::await_identity_cancelled(&mut session, &request.input, &cancel)?;
+            crate::open::save_project_cancelled(
+                &mut session,
+                Path::new(&request.input),
+                view,
+                &cancel,
+            )?;
         }
         let scene = session.scene().expect("the opened session holds a scene");
         Job {
@@ -342,6 +377,7 @@ pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics)
             });
         }
     };
+    stream.emit("step", "render");
     let channels = Channels::render(Arc::clone(&image), scene);
     let decode_before = image.decode();
     let starting = Instant::now();
@@ -354,9 +390,14 @@ pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics)
         surfaces,
         language: grana_i18n::Language::English,
     };
-    let cancel = grana_sync::Cancel::new();
     let mut shown = u32::MAX;
+    let mut reported = (u32::MAX, 0u32);
     let mut progress = |frame: u32, total: u32| {
+        input.poll_cancel(stream);
+        if (frame, total) != reported {
+            reported = (frame, total);
+            stream.emit("progress", format!("{frame} {total}"));
+        }
         if total > 1 && frame != shown {
             shown = frame;
             grana_log::progress!("\rrendered {frame} of {total}");
@@ -365,6 +406,7 @@ pub(crate) fn run_measured(request: &Request) -> Result<(PathBuf, RenderMetrics)
     let running = Instant::now();
     let outcome = offline.run(task, &cancel, &mut progress);
     let rendered = running.elapsed();
+    input.poll_cancel(stream);
     if shown != u32::MAX {
         grana_log::alert!("");
     }

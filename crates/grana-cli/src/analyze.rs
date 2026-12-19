@@ -1,22 +1,12 @@
-use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
+use grana_event::{Control as Input, Stream};
 use grana_pipeline::{Batch, BatchEvent, Control, Outcome, Plan, discover};
 use grana_protocol::Protocol;
 
 use crate::Error;
 use crate::command::AnalyzeArgs;
-
-fn push(output: &mut String, streaming: bool, line: String) {
-    if streaming {
-        print!("{line}");
-        let _ = std::io::stdout().flush();
-    } else {
-        output.push_str(&line);
-    }
-}
 
 pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     if arguments.jobs == Some(0) {
@@ -47,14 +37,15 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         clock: grana_pipeline::Clock::default(),
     });
     let control = running.control();
-    let controls = start_control_reader(arguments.control);
-    let streaming = arguments.events || arguments.control;
+    let mut input = Input::new(arguments.control, control.cancel_token());
+    let mut stream = Stream::new(arguments.events, arguments.control);
     let language = grana_i18n::Language::English;
     let mut names = Vec::new();
-    let mut output = String::new();
     let mut failures = 0usize;
     loop {
-        drain_controls(&controls, &control, dataset_count, &mut output, streaming);
+        input.poll(&mut stream, &mut |line| {
+            apply_control(line, &control, dataset_count)
+        });
         match running.poll() {
             grana_pipeline::BatchPoll::Event(event) => match event {
                 BatchEvent::Started { index, name } => {
@@ -63,29 +54,17 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     }
                     names[index] = name.clone();
                     if arguments.events {
-                        push(
-                            &mut output,
-                            streaming,
-                            format!("event start {index} {name}\n"),
-                        );
+                        stream.emit("start", format!("{index} {name}"));
                     }
                 }
                 BatchEvent::Step { index, label } => {
                     if arguments.events {
-                        push(
-                            &mut output,
-                            streaming,
-                            format!("event step {index} {}\n", label.text(language).trim()),
-                        );
+                        stream.emit("step", format!("{index} {}", label.text(language).trim()));
                     }
                 }
                 BatchEvent::Progress { index, done, total } => {
                     if arguments.events {
-                        push(
-                            &mut output,
-                            streaming,
-                            format!("event progress {index} {done} {total}\n"),
-                        );
+                        stream.emit("progress", format!("{index} {done} {total}"));
                     }
                 }
                 BatchEvent::Dataset { index, outcome } => {
@@ -110,32 +89,23 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                                     true => "resumed",
                                     false => "ok",
                                 };
-                                push(
-                                    &mut output,
-                                    streaming,
-                                    format!(
-                                        "event dataset {index} {name} {status} {objects} {detail}\n"
-                                    ),
+                                stream.emit(
+                                    "dataset",
+                                    format!("{index} {name} {status} {objects} {detail}"),
                                 );
                             } else {
-                                push(
-                                    &mut output,
-                                    streaming,
-                                    format!("ok {name} {objects} objects {detail}{suffix}\n"),
-                                );
+                                stream.line(format!(
+                                    "ok {name} {objects} objects {detail}{suffix}\n"
+                                ));
                             }
                         }
                         Outcome::Failed { detail } => {
                             failures += 1;
                             let detail = detail.text(language).trim().to_string();
                             if arguments.events {
-                                push(
-                                    &mut output,
-                                    streaming,
-                                    format!("event dataset {index} {name} failed {detail}\n"),
-                                );
+                                stream.emit("dataset", format!("{index} {name} failed {detail}"));
                             } else {
-                                push(&mut output, streaming, format!("failed {name} {detail}\n"));
+                                stream.line(format!("failed {name} {detail}\n"));
                             }
                         }
                     }
@@ -148,35 +118,26 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                             false => format!("{} ", row.group),
                         };
                         if arguments.events {
-                            push(
-                                &mut output,
-                                streaming,
+                            stream.emit(
+                                "comparison",
                                 format!(
-                                    "event comparison {group}{} ({kind}) {} objects {} images\n",
+                                    "{group}{} ({kind}) {} objects {} images",
                                     row.name, row.objects, row.images
                                 ),
                             );
                         } else {
-                            push(
-                                &mut output,
-                                streaming,
-                                format!(
-                                    "comparison {group}{} ({kind}) {} objects {} images\n",
-                                    row.name, row.objects, row.images
-                                ),
-                            );
+                            stream.line(format!(
+                                "comparison {group}{} ({kind}) {} objects {} images\n",
+                                row.name, row.objects, row.images
+                            ));
                         }
                     }
                     for test in report.tests.iter().filter(|test| test.significant()) {
                         let line = grana_session::significance_test(language, &test.group_a, test);
                         if arguments.events {
-                            push(
-                                &mut output,
-                                streaming,
-                                format!("event significance {}\n", line.trim()),
-                            );
+                            stream.emit("significance", line.trim());
                         } else {
-                            push(&mut output, streaming, format!("{line}\n"));
+                            stream.line(format!("{line}\n"));
                         }
                     }
                 }
@@ -184,9 +145,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     failures += 1;
                     let detail = detail.text(language).trim().to_string();
                     if arguments.events {
-                        push(&mut output, streaming, format!("event failed {detail}\n"));
+                        stream.emit("failed", &detail);
                     } else {
-                        push(&mut output, streaming, format!("failed {detail}\n"));
+                        stream.line(format!("failed {detail}\n"));
                     }
                 }
                 BatchEvent::Done { cancelled } => {
@@ -194,11 +155,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         failures += 1;
                     }
                     if arguments.events {
-                        push(
-                            &mut output,
-                            streaming,
-                            format!("event done cancelled={cancelled}\n"),
-                        );
+                        stream.emit("done", format!("cancelled={cancelled}"));
                     }
                     break;
                 }
@@ -208,61 +165,21 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             }
             grana_pipeline::BatchPoll::Closed => {
                 let detail = "the batch stopped before it finished".to_string();
-                return Err(match streaming {
+                return Err(match stream.streaming() {
                     true => Error::failed(detail),
-                    false => Error::failed_with(detail, output),
+                    false => Error::failed_with(detail, stream.finish()),
                 });
             }
         }
     }
     if failures > 0 {
         let detail = format!("{failures} batch item(s) failed");
-        return Err(match streaming {
+        return Err(match stream.streaming() {
             true => Error::failed(detail),
-            false => Error::failed_with(detail, output),
+            false => Error::failed_with(detail, stream.finish()),
         });
     }
-    Ok(output)
-}
-
-fn start_control_reader(enabled: bool) -> Option<Receiver<String>> {
-    if !enabled {
-        return None;
-    }
-    let (sender, receiver) = std::sync::mpsc::channel::<String>();
-    std::thread::Builder::new()
-        .name("grana-control".to_string())
-        .spawn(move || {
-            let stdin = std::io::stdin();
-            for line in stdin.lock().lines() {
-                let Ok(line) = line else {
-                    break;
-                };
-                if sender.send(line).is_err() {
-                    break;
-                }
-            }
-        })
-        .expect("the control reader starts");
-    Some(receiver)
-}
-
-fn drain_controls(
-    receiver: &Option<Receiver<String>>,
-    control: &Control,
-    datasets: usize,
-    output: &mut String,
-    streaming: bool,
-) {
-    let Some(receiver) = receiver else {
-        return;
-    };
-    while let Ok(line) = receiver.try_recv() {
-        let response = apply_control(&line, control, datasets);
-        if !response.is_empty() {
-            push(output, streaming, format!("control {response}\n"));
-        }
-    }
+    Ok(stream.finish())
 }
 
 fn apply_control(line: &str, control: &Control, datasets: usize) -> String {

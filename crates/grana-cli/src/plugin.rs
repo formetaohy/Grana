@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::command::{PluginCommand, PluginSchemaArgs};
+use crate::command::{PluginCommand, PluginInitArgs, PluginSchemaArgs};
 
 fn capabilities(entry: &grana_plugin_host::Entry) -> Vec<&'static str> {
     let capabilities = entry.capabilities();
@@ -42,15 +42,38 @@ fn schema(arguments: PluginSchemaArgs) -> Result<String, Error> {
     }
 }
 
+fn init(arguments: PluginInitArgs) -> Result<String, Error> {
+    let name = match arguments.name {
+        Some(name) => name,
+        None => arguments
+            .directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+            .ok_or_else(|| Error::invalid("--name names the plugin when the folder has no name"))?,
+    };
+    let files = grana_plugin_api::scaffold(&arguments.directory, &name)
+        .map_err(|error| Error::failed(error.to_string()))?;
+    let mut output = String::new();
+    for file in files {
+        output.push_str(&format!("created {}\n", file.display()));
+    }
+    output.push_str(&format!(
+        "next grana plugin dev {}\n",
+        arguments.directory.display()
+    ));
+    Ok(output)
+}
+
 pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
     let registry = grana_plugin_host::Registry::installed();
     match command {
         PluginCommand::List => {
             let entries = registry.entries();
-            if entries.is_empty() {
-                return Ok("no plugins installed\n".to_string());
-            }
             let mut output = String::new();
+            if entries.is_empty() {
+                output.push_str("no plugins installed\n");
+            }
             for entry in &entries {
                 output.push_str(&format!(
                     "{} {} {} {}\n",
@@ -60,8 +83,18 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     capabilities(entry).join(",")
                 ));
             }
+            for diagnostic in registry.diagnostics() {
+                output.push_str(&format!(
+                    "failed {} {}\nhint {} {}\n",
+                    diagnostic.path(),
+                    diagnostic.reason(),
+                    diagnostic.path(),
+                    diagnostic.hint()
+                ));
+            }
             Ok(output)
         }
+        PluginCommand::Init(arguments) => init(arguments),
         PluginCommand::Schema(arguments) => schema(arguments),
         PluginCommand::Validate { source } => {
             let entry = grana_plugin_host::Registry::check(&source)
@@ -107,11 +140,34 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                 Ok(output)
             }
         },
-        PluginCommand::Install { source } => {
+        PluginCommand::Install { source, digest } => {
+            let expected = match digest {
+                Some(text) => Some(
+                    grana_plugin_api::Digest::parse(&text)
+                        .ok_or_else(|| Error::invalid("--digest expects 64 hexadecimal digits"))?,
+                ),
+                None => None,
+            };
             let entry = registry
-                .install(&source)
+                .install_source(&source, expected)
                 .map_err(|error| Error::failed(error.to_string()))?;
-            Ok(format!("installed {} {}\n", entry.name(), entry.version()))
+            Ok(format!(
+                "installed {} {} {}\n",
+                entry.name(),
+                entry.version(),
+                entry.digest()
+            ))
+        }
+        PluginCommand::Rollback { name, version } => {
+            let entry = registry
+                .rollback(&name, version)
+                .map_err(|error| Error::failed(error.to_string()))?;
+            Ok(format!(
+                "rolled back {} {} {}\n",
+                entry.name(),
+                entry.version(),
+                entry.digest()
+            ))
         }
         PluginCommand::Remove { name } => {
             registry

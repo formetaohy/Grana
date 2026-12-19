@@ -14,6 +14,7 @@ grana-bench = { workspace = true }
 grana-dir = { workspace = true }
 grana-display = { workspace = true }
 grana-engine = { workspace = true }
+grana-event = { workspace = true }
 grana-exec = { workspace = true }
 grana-file = { workspace = true }
 grana-figure = { workspace = true }

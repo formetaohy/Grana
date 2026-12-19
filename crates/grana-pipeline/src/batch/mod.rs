@@ -233,6 +233,10 @@ impl Control {
         self.gate.resume();
     }
 
+    pub fn cancel_token(&self) -> Cancel {
+        self.cancel.clone()
+    }
+
     pub fn adopt(&self, protocol: Protocol) {
         self.live.lock_or_reset(reset_live).adopted = Some(protocol);
     }
