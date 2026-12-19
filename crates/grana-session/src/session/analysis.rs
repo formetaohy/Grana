@@ -325,6 +325,64 @@ impl Session {
         }
     }
 
+    pub(super) fn sample_kymograph(&mut self, id: AnnotationId) {
+        let prepared = self.document.scene.as_ref().and_then(|scene| {
+            let annotation = scene.annotations.get(id)?;
+            let end = annotation.kind().end()?;
+            let line = grana_profile::Line::new(annotation.kind().anchor(), end);
+            let names = scene
+                .dataset
+                .channels()
+                .iter()
+                .map(|channel| channel.name().to_string())
+                .collect::<Vec<_>>();
+            let spacing = scene.dataset.voxel_size().min_element().max(1.0e-4);
+            let sources = (0..scene.frame_count())
+                .map(|time| (time, scene.drift_warps(time), scene.sampling_context(time)))
+                .collect::<Vec<_>>();
+            Some((line, names, spacing, sources, annotation.name().to_string()))
+        });
+        let Some((line, names, spacing, sources, annotation_name)) = prepared else {
+            self.notices.say(Message::error(
+                Notice::ChooseDistanceAnnotationSampleKymograph,
+            ));
+            return;
+        };
+        let Some(channels) = self.analysis_channels() else {
+            self.notices
+                .say(Message::error(Notice::OpenDatasetSamplingKymograph));
+            return;
+        };
+        let cancel = grana_sync::Cancel::new();
+        let mut profiles = Vec::with_capacity(sources.len());
+        for (time, warps, context) in sources {
+            let source = grana_pipeline::ProfileSource::new(&channels, time, warps, &cancel);
+            match source.profile(line, spacing, &names, context) {
+                Ok(profile) => profiles.push(profile),
+                Err(detail) => {
+                    self.notices.say(Message::error(Notice::context(
+                        What::Sampling,
+                        annotation_name,
+                        Notice::fault(detail),
+                    )));
+                    return;
+                }
+            }
+        }
+        let kymograph = grana_profile::Kymograph::from_profiles(profiles);
+        let frames = kymograph.frame_count();
+        let samples = kymograph.sample_count();
+        let channels = kymograph.names().len();
+        if let Some(scene) = self.document.scene.as_mut() {
+            scene.annotations.set_kymograph(id, Some(kymograph));
+            self.notices.say(Message::info(Notice::SampledKymograph {
+                frames,
+                samples,
+                channels,
+            }));
+        }
+    }
+
     pub(super) fn point_sample_stale(&self, id: AnnotationId) -> bool {
         let Some(scene) = self.document.scene.as_ref() else {
             return false;

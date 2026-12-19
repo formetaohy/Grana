@@ -347,7 +347,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     if scene
         .annotations
         .iter()
-        .any(|annotation| annotation.profile().is_some())
+        .any(|annotation| annotation.profile().is_some() || annotation.kymograph().is_some())
     {
         let _ = task.events.send(Event::Step {
             index: task.index,

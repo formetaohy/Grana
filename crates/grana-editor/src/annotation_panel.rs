@@ -43,16 +43,26 @@ pub(crate) fn view<'a>(
         .width(Length::Fixed(316.0))
         .gap(8.0)
         .children(left_cards);
-    let right = match profile_card(ctx, state) {
-        Some(profile) => grana_ui::row()
-            .width(Length::Fill)
-            .gap(12.0)
-            .align(Align::Start)
-            .children([
-                list_card(ctx, state).width(Length::Fill),
-                profile.width(Length::Fill),
-            ]),
-        None => list_card(ctx, state).width(Length::Fill),
+    let mut side_cards = Vec::new();
+    if let Some(profile) = profile_card(ctx, state) {
+        side_cards.push(profile);
+    }
+    if let Some(kymograph) = kymograph_card(ctx, state) {
+        side_cards.push(kymograph);
+    }
+    let right = match side_cards.is_empty() {
+        true => list_card(ctx, state).width(Length::Fill),
+        false => {
+            let side = grana_ui::column()
+                .width(Length::Fill)
+                .gap(12.0)
+                .children(side_cards);
+            grana_ui::row()
+                .width(Length::Fill)
+                .gap(12.0)
+                .align(Align::Start)
+                .children([list_card(ctx, state).width(Length::Fill), side])
+        }
     };
     grana_ui::row()
         .gap(12.0)
@@ -583,6 +593,117 @@ fn profile_card<'a>(
         view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
             .named("annotation.profile.sample")
             .press(Message::Command(Command::SampleProfile { id })),
+    );
+    Some(view::card(ctx, 8.0, children))
+}
+
+fn kymograph_card<'a>(
+    ctx: &mut BuildContext<'_, Message>,
+    state: &'a View<'a>,
+) -> Option<Element<'a, Message>> {
+    let id = state.scene.annotations.selected()?;
+    let annotation = state.scene.annotations.get(id)?;
+    if annotation.kind().tag() != AnnotationTag::Distance {
+        return None;
+    }
+    let language = ctx.language();
+    let kymograph = annotation.kymograph();
+    let stale = kymograph.is_some_and(|kymograph| {
+        (0..kymograph.frame_count())
+            .any(|time| kymograph.context(time) != Some(state.scene.sampling_context(time as u32)))
+    });
+    let detail = kymograph.map(|kymograph| {
+        grana_i18n::annotation::kymograph_detail(
+            language,
+            kymograph.frame_count(),
+            kymograph.sample_count(),
+            kymograph.names().len(),
+        )
+    });
+    let title = view::card_title(
+        ctx,
+        Icon::Clock,
+        grana_i18n::annotation::kymograph(language),
+        detail.as_deref(),
+    );
+    let mut children = vec![title];
+    if let Some(kymograph) = kymograph {
+        let base = state.scene.base_channels().max(1);
+        let channel = state.scene.selected.min(base - 1);
+        let info = &state.scene.dataset.channels()[channel];
+        let unit = grana_measure::Unit::length(state.scene.space()).suffix();
+        let mut summary = format!(
+            "{} · {}",
+            state.scene.dataset.name(),
+            grana_i18n::annotation::kymograph_span(
+                language,
+                kymograph.length(),
+                unit,
+                kymograph.frame_count(),
+            )
+        );
+        if let Some((low, high)) = kymograph.range(channel) {
+            summary.push_str(" · ");
+            summary.push_str(&grana_i18n::annotation::kymograph_range(
+                language, low, high,
+            ));
+        }
+        let heading = grana_chart::Heading::new(
+            format!("{} · {}", annotation.name(), info.name()),
+            grana_i18n::annotation::kymograph_axis(language),
+            grana_i18n::annotation::profile_offset(language, unit),
+        )
+        .with_summary(summary)
+        .with_empty(grana_i18n::annotation::empty_kymograph(language))
+        .with_language(language);
+        let page = grana_chart::Page::Kymograph(Box::new(grana_chart::KymographChart::new(
+            heading,
+            kymograph,
+            channel,
+            info.tint(),
+        )));
+        let theme = *ctx.theme();
+        let style = grana_chart::Style::card(&theme, grana_chart::DistributionStyle::Box)
+            .with_language(language);
+        let mut digest = annotation
+            .name()
+            .bytes()
+            .fold(0x9e37_79b9_7f4a_7c15u64 ^ channel as u64, |hash, byte| {
+                hash.rotate_left(5) ^ u64::from(byte)
+            });
+        for time in 0..kymograph.frame_count() {
+            if let Some(context) = kymograph.context(time) {
+                digest = digest.rotate_left(7) ^ u64::from(context.frame()) ^ context.digest();
+            }
+            if let Some(frame) = kymograph.samples(time) {
+                for sample in frame {
+                    digest = digest.rotate_left(3) ^ u64::from(sample.offset().to_bits());
+                    for value in sample.values() {
+                        digest = digest.rotate_left(5) ^ u64::from(value.to_bits());
+                    }
+                }
+            }
+        }
+        let chart = grana_ui::canvas(Length::Fill, 180.0).view(digest, move |_, painter, info| {
+            page.paint(painter, info.rect, &style, &grana_chart::Decor::default());
+        });
+        children.push(chart);
+    }
+    if stale {
+        children.push(view::weak(
+            ctx,
+            grana_i18n::annotation::stale_sample(language),
+        ));
+    }
+    let label = if kymograph.is_some() {
+        grana_i18n::annotation::resample_kymograph(language)
+    } else {
+        grana_i18n::annotation::sample_kymograph(language)
+    };
+    children.push(
+        view::button_with(ctx, label, Role::SurfaceHigh, Length::Fill)
+            .named("annotation.kymograph.sample")
+            .press(Message::Command(Command::SampleKymograph { id })),
     );
     Some(view::card(ctx, 8.0, children))
 }

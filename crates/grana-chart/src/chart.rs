@@ -9,6 +9,7 @@ use crate::decor::{Decor, Gates, Highlight};
 use crate::distribution::paint as distribution_paint;
 use crate::histogram::paint as histogram_paint;
 use crate::joint::Joint;
+use crate::kymograph::KymographChart;
 use crate::scatter::paint as scatter_paint;
 use crate::series::{self, SeriesPage};
 use crate::style::{DistributionStyle, Style};
@@ -179,6 +180,7 @@ pub enum Page {
     Comparison(Box<Comparison>),
     Series(Box<SeriesPage>),
     Joint(Box<Joint>),
+    Kymograph(Box<KymographChart>),
     Sheet(Box<crate::sheet::Sheet>),
 }
 
@@ -189,6 +191,7 @@ impl Page {
             Self::Comparison(comparison) => comparison.size(),
             Self::Series(series) => series.size(),
             Self::Joint(joint) => joint.size(),
+            Self::Kymograph(kymograph) => kymograph.size(),
             Self::Sheet(sheet) => sheet.size(),
         }
     }
@@ -199,6 +202,7 @@ impl Page {
             Self::Comparison(comparison) => comparison.style,
             Self::Series(series) => series.style,
             Self::Joint(_) => DistributionStyle::Box,
+            Self::Kymograph(kymograph) => kymograph.distribution(),
             Self::Sheet(sheet) => sheet.distribution(),
         }
     }
@@ -224,6 +228,7 @@ impl Page {
             Self::Comparison(comparison) => comparison.paint(painter, rect, style, decor),
             Self::Series(series) => series.paint(painter, rect, style, decor),
             Self::Joint(joint) => joint.paint(painter, rect, style, None),
+            Self::Kymograph(kymograph) => kymograph.paint(painter, rect, style, decor),
             Self::Sheet(sheet) => sheet.paint(painter, rect, style, decor),
         }
     }
@@ -234,6 +239,7 @@ impl Page {
             Self::Comparison(comparison) => comparison.marks(),
             Self::Series(series) => series.marks(),
             Self::Joint(joint) => joint.marks(),
+            Self::Kymograph(kymograph) => kymograph.marks(),
             Self::Sheet(sheet) => sheet.marks(),
         }
     }

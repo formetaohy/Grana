@@ -140,6 +140,7 @@ pub enum Notice {
     AnotherChannelNeedsLocalizationTable,
     CaptureOrLoadProtocolFirst,
     ChooseDistanceAnnotationSampleProfile,
+    ChooseDistanceAnnotationSampleKymograph,
     ChooseMeasurementPointSampleIntensities,
     ChooseObjectSetExportingSpatial,
     ChooseObjectSetExportingStatistics,
@@ -164,6 +165,7 @@ pub enum Notice {
     OpenDatasetRestoring,
     OpenDatasetSamplingMeasurementPoint,
     OpenDatasetSamplingProfile,
+    OpenDatasetSamplingKymograph,
     OpenDatasetSaveView,
     PlaceMeasurementPointExportingThem,
     RenderSuperResolutionImageCurrent,
@@ -327,6 +329,11 @@ pub enum Notice {
     ValuesInterrupted,
     ThumbnailFailed(String),
     SampledProfile(usize, usize, f32, String),
+    SampledKymograph {
+        frames: usize,
+        samples: usize,
+        channels: usize,
+    },
     MeasuredPoint(u32, String),
     DriftAligned(usize, usize),
     RegisteredChannels(usize, usize, f32),
@@ -943,6 +950,10 @@ impl Notice {
                 true => "choose a distance annotation to sample a profile".to_string(),
                 false => "选择距离标注才能采样轮廓".to_string(),
             },
+            Self::ChooseDistanceAnnotationSampleKymograph => match english {
+                true => "choose a distance annotation to sample a kymograph".to_string(),
+                false => "选择距离标注才能采样时空图".to_string(),
+            },
             Self::ChooseMeasurementPointSampleIntensities => match english {
                 true => "choose a measurement point to sample its intensities".to_string(),
                 false => "选择测量点才能采样其强度".to_string(),
@@ -1038,6 +1049,10 @@ impl Notice {
             Self::OpenDatasetSamplingProfile => match english {
                 true => "open a dataset before sampling a profile".to_string(),
                 false => "采样轮廓前先打开数据集".to_string(),
+            },
+            Self::OpenDatasetSamplingKymograph => match english {
+                true => "open a dataset before sampling a kymograph".to_string(),
+                false => "采样时空图前先打开数据集".to_string(),
             },
             Self::OpenDatasetSaveView => match english {
                 true => "open a dataset to save its view".to_string(),
@@ -1676,6 +1691,16 @@ impl Notice {
             Self::SampledProfile(samples, channels, length, unit) => match english {
                 true => format!("sampled {samples} points of {channels} channels along {length:.2} {unit}"),
                 false => format!("已沿 {length:.2} {unit} 采样 {channels} 个通道的 {samples} 个点"),
+            },
+            Self::SampledKymograph {
+                frames,
+                samples,
+                channels,
+            } => match english {
+                true => format!(
+                    "sampled {frames} frames of {samples} points across {channels} channels"
+                ),
+                false => format!("已采样 {frames} 帧、{channels} 个通道的 {samples} 个点"),
             },
             Self::MeasuredPoint(frame, means) => match english {
                 true => format!("F{frame} · {means}"),

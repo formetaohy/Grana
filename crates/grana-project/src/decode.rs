@@ -25,7 +25,7 @@ use grana_object::{
     TrackLink, TrackNode, TrackSet, Truncation,
 };
 use grana_optics::{Kernel, MeasuredPsf, Psf, PsfParams};
-use grana_profile::{Line, Profile, Sample, SampleContext};
+use grana_profile::{Kymograph, Line, Profile, Sample, SampleContext};
 use grana_scene::{
     Alignment, Annotation, AnnotationKind, AnnotationState, BackgroundSpec, BooleanSpec,
     ChannelState, ChannelStateParts, ColocResult, ColocState, ColorState, Criteria, Curation,
@@ -889,10 +889,84 @@ impl Decode for Annotation {
             1 => Some(decode_profile(reader, &kind)?),
             _ => return Err(FAULT_TAG),
         };
+        let kymograph = match reader.u8()? {
+            0 => None,
+            1 => Some(decode_kymograph(reader, &kind)?),
+            _ => return Err(FAULT_TAG),
+        };
         let mut annotation = Self::new(name, frame, kind).with_visible(visible);
         annotation.set_profile(profile);
+        annotation.set_kymograph(kymograph);
         Ok(annotation)
     }
+}
+
+fn decode_kymograph(
+    reader: &mut Reader<'_>,
+    kind: &AnnotationKind,
+) -> Result<Kymograph, &'static str> {
+    let end = kind.length().and(kind.end()).ok_or(FAULT_SHAPE)?;
+    let line = Line::new(kind.anchor(), end);
+    let spacing = finite(reader.f32()?)?;
+    if spacing <= 0.0 {
+        return Err(FAULT_VALUE);
+    }
+    let name_count = reader.count(1)?;
+    if name_count == 0 {
+        return Err(FAULT_VALUE);
+    }
+    let mut names = Vec::with_capacity(reserve(name_count));
+    for _ in 0..name_count {
+        let name = reader.string()?;
+        if name.trim().is_empty() {
+            return Err(FAULT_VALUE);
+        }
+        names.push(name);
+    }
+    let frame_count = reader.count(1)?;
+    if frame_count == 0 {
+        return Err(FAULT_VALUE);
+    }
+    let mut contexts = Vec::with_capacity(reserve(frame_count));
+    let mut frames = Vec::with_capacity(reserve(frame_count));
+    let mut expected: Option<Vec<f32>> = None;
+    for index in 0..frame_count {
+        let frame = reader.u32()?;
+        let digest = reader.u64()?;
+        if frame as usize != index {
+            return Err(FAULT_VALUE);
+        }
+        let sample_count = reader.count(1)?;
+        if sample_count == 0 {
+            return Err(FAULT_VALUE);
+        }
+        let mut samples = Vec::with_capacity(reserve(sample_count));
+        let mut offsets = Vec::with_capacity(sample_count);
+        for _ in 0..sample_count {
+            let offset = finite(reader.f32()?)?;
+            if offset < 0.0
+                || samples
+                    .last()
+                    .is_some_and(|sample: &Sample| offset < sample.offset())
+            {
+                return Err(FAULT_VALUE);
+            }
+            offsets.push(offset);
+            let mut values = Vec::with_capacity(reserve(names.len()));
+            for _ in 0..names.len() {
+                values.push(reader.f32()?);
+            }
+            samples.push(Sample::new(offset, values));
+        }
+        match &expected {
+            Some(first) if *first != offsets => return Err(FAULT_VALUE),
+            None => expected = Some(offsets),
+            _ => {}
+        }
+        contexts.push(SampleContext::new(frame, digest));
+        frames.push(samples);
+    }
+    Kymograph::try_new(line, spacing, names, contexts, frames).ok_or(FAULT_VALUE)
 }
 
 fn decode_profile(reader: &mut Reader<'_>, kind: &AnnotationKind) -> Result<Profile, &'static str> {

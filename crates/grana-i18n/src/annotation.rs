@@ -32,6 +32,11 @@ labels! {
     empty_profile => "No profile sampled" / "未采样剖面";
     resample => "Resample" / "重新采样";
     sample_profile => "Sample Profile" / "采样剖面";
+    kymograph => "Kymograph" / "时空图";
+    sample_kymograph => "Sample Kymograph" / "采样时空图";
+    resample_kymograph => "Resample Kymograph" / "重新采样时空图";
+    kymograph_axis => "frame" / "帧";
+    empty_kymograph => "No kymograph sampled" / "未采样时空图";
     measurement_point => "Measurement Point" / "测量点";
     sample_point => "Sample" / "采样";
     not_sampled => "Not sampled" / "未采样";
@@ -65,5 +70,8 @@ messages! {
     frame_scope(frame: u32, total: u32) => "F{frame}/{total}" / "F{frame}/{total}";
     profile_detail(samples: usize, channels: usize) => "{samples} · {channels}C" / "{samples} · {channels}C";
     profile_span(span: f32, unit: &str, spacing: f32) => "0 – {span:.2} {unit} · Δ{spacing:.3} {unit}" / "0 – {span:.2} {unit} · Δ{spacing:.3} {unit}";
+    kymograph_detail(frames: usize, samples: usize, channels: usize) => "{frames}f · {samples} pts · {channels}C" / "{frames} 帧 · {samples} 点 · {channels}C";
+    kymograph_span(span: f32, unit: &str, frames: usize) => "0 – {span:.2} {unit} · {frames} frames" / "0 – {span:.2} {unit} · {frames} 帧";
+    kymograph_range(low: f32, high: f32) => "{low:.2} – {high:.2}" / "{low:.2} – {high:.2}";
     recording(frame: u32, frames: u32) => "REC · {frame}/{frames}" / "REC · {frame}/{frames}";
 }

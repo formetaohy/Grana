@@ -481,6 +481,9 @@ pub enum Command {
     SampleProfile {
         id: AnnotationId,
     },
+    SampleKymograph {
+        id: AnnotationId,
+    },
     SamplePoint {
         id: AnnotationId,
     },
@@ -1137,6 +1140,9 @@ impl Command {
                 Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
             }
             Self::SampleProfile { id } => {
+                Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
+            }
+            Self::SampleKymograph { id } => {
                 Nature::Edit(Edit::targeted(Action::Annotation, id.raw()))
             }
             Self::SamplePoint { .. } => Nature::View(None),

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use grana_object::SampleStatistics;
-use grana_profile::{Profile, SampleContext};
+use grana_profile::{Kymograph, Profile, SampleContext};
 use grana_volume::Stretch;
 
 use crate::state::{HASH_OFFSET, mix};
@@ -481,6 +481,7 @@ pub struct Annotation {
     frame: Option<u32>,
     kind: AnnotationKind,
     profile: Option<Profile>,
+    kymograph: Option<Kymograph>,
     samples: Vec<Option<Arc<PointSample>>>,
 }
 
@@ -497,6 +498,7 @@ impl Annotation {
             frame,
             kind,
             profile: None,
+            kymograph: None,
             samples: Vec::new(),
         }
     }
@@ -546,6 +548,30 @@ impl Annotation {
         true
     }
 
+    pub fn kymograph(&self) -> Option<&Kymograph> {
+        self.kymograph.as_ref()
+    }
+
+    pub fn set_kymograph(&mut self, kymograph: Option<Kymograph>) -> bool {
+        if let Some(kymograph) = &kymograph {
+            assert_eq!(
+                self.kind.tag(),
+                AnnotationTag::Distance,
+                "a kymograph follows a distance annotation"
+            );
+            assert!(
+                self.kind.anchor() == kymograph.line().from()
+                    && self.kind.end() == Some(kymograph.line().to()),
+                "a kymograph follows the line of its annotation"
+            );
+        }
+        if self.kymograph == kymograph {
+            return false;
+        }
+        self.kymograph = kymograph;
+        true
+    }
+
     pub fn shown_at(&self, time: u32) -> bool {
         self.visible && self.frame.is_none_or(|frame| frame == time)
     }
@@ -582,6 +608,10 @@ impl Annotation {
             frame: self.frame,
             kind: self.kind.scaled(stretch),
             profile: self.profile.as_ref().map(|profile| profile.scaled(stretch)),
+            kymograph: self
+                .kymograph
+                .as_ref()
+                .map(|kymograph| kymograph.scaled(stretch)),
             samples: self.samples.clone(),
         }
     }
@@ -788,6 +818,13 @@ impl Annotations {
         entry.set_profile(profile)
     }
 
+    pub fn set_kymograph(&mut self, id: AnnotationId, kymograph: Option<Kymograph>) -> bool {
+        let Some(entry) = self.entry_mut(id) else {
+            return false;
+        };
+        entry.set_kymograph(kymograph)
+    }
+
     pub fn set_sample(&mut self, id: AnnotationId, frame: u32, sample: PointSample) -> bool {
         let Some(entry) = self.entry_mut(id) else {
             return false;
@@ -813,6 +850,7 @@ impl Annotations {
         }
         entry.kind = kind;
         entry.profile = None;
+        entry.kymograph = None;
         entry.samples.clear();
         true
     }
@@ -877,6 +915,30 @@ impl Annotations {
                     hash = mix(hash, u64::from(sample.offset().to_bits()));
                     for value in sample.values() {
                         hash = mix(hash, u64::from(value.to_bits()));
+                    }
+                }
+            }
+            hash = mix(hash, u64::from(entry.kymograph.is_some()));
+            if let Some(kymograph) = &entry.kymograph {
+                hash = mix(hash, u64::from(kymograph.spacing().to_bits()));
+                hash = mix(hash, kymograph.frame_count() as u64);
+                for name in kymograph.names() {
+                    for byte in name.bytes() {
+                        hash = mix(hash, u64::from(byte));
+                    }
+                }
+                for time in 0..kymograph.frame_count() {
+                    if let Some(context) = kymograph.context(time) {
+                        hash = mix(hash, u64::from(context.frame()));
+                        hash = mix(hash, context.digest());
+                    }
+                    if let Some(frame) = kymograph.samples(time) {
+                        for sample in frame {
+                            hash = mix(hash, u64::from(sample.offset().to_bits()));
+                            for value in sample.values() {
+                                hash = mix(hash, u64::from(value.to_bits()));
+                            }
+                        }
                     }
                 }
             }

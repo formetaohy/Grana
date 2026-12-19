@@ -613,6 +613,8 @@ pub enum AnnotationSpec {
         to: [f32; 3],
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<ProfileSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kymograph: Option<KymographSpec>,
     },
     Angle {
         name: String,
@@ -902,6 +904,131 @@ impl ProfileSpec {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KymographSpec {
+    pub(crate) spacing: f32,
+    pub(crate) channels: Vec<String>,
+    pub(crate) frames: Vec<KymographFrameSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KymographFrameSpec {
+    pub(crate) frame: u32,
+    pub(crate) digest: u64,
+    pub(crate) samples: Vec<ProfileSampleSpec>,
+}
+
+impl KymographSpec {
+    pub fn of(kymograph: &grana_profile::Kymograph) -> Self {
+        Self {
+            spacing: kymograph.spacing(),
+            channels: kymograph.names().to_vec(),
+            frames: (0..kymograph.frame_count())
+                .map(|time| {
+                    let context = kymograph
+                        .context(time)
+                        .expect("a kymograph frame names its context");
+                    let samples = kymograph
+                        .samples(time)
+                        .expect("a kymograph frame holds its samples");
+                    KymographFrameSpec {
+                        frame: context.frame(),
+                        digest: context.digest(),
+                        samples: samples
+                            .iter()
+                            .map(|sample| ProfileSampleSpec {
+                                offset: sample.offset(),
+                                values: sample.values().to_vec(),
+                            })
+                            .collect(),
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    pub fn kymograph(&self, line: grana_profile::Line) -> grana_profile::Kymograph {
+        let contexts = self
+            .frames
+            .iter()
+            .map(|frame| grana_profile::SampleContext::new(frame.frame, frame.digest))
+            .collect::<Vec<_>>();
+        let frames = self
+            .frames
+            .iter()
+            .map(|frame| {
+                frame
+                    .samples
+                    .iter()
+                    .map(|sample| grana_profile::Sample::new(sample.offset, sample.values.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        grana_profile::Kymograph::try_new(
+            line,
+            self.spacing,
+            self.channels.clone(),
+            contexts,
+            frames,
+        )
+        .expect("a checked kymograph carries contiguous frames along its line")
+    }
+
+    pub fn checked(&self) -> Result<(), ProtocolError> {
+        let invalid =
+            |detail: String| Err(ProtocolError::Invalid(format!("the kymograph {detail}")));
+        if !self.spacing.is_finite() || self.spacing <= 0.0 {
+            return invalid("samples at a positive spacing".to_string());
+        }
+        if self.channels.is_empty() || self.channels.iter().any(|name| name.trim().is_empty()) {
+            return invalid("names at least one channel".to_string());
+        }
+        if self.frames.is_empty() {
+            return invalid("carries at least one frame".to_string());
+        }
+        let offsets = self
+            .frames
+            .first()
+            .map(|frame| {
+                frame
+                    .samples
+                    .iter()
+                    .map(|sample| sample.offset)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if offsets.is_empty() {
+            return invalid("carries at least one sample".to_string());
+        }
+        let mut previous = 0.0f32;
+        for offset in &offsets {
+            if !offset.is_finite() || *offset < 0.0 || *offset < previous {
+                return invalid("stands its samples in order along the line".to_string());
+            }
+            previous = *offset;
+        }
+        for (index, frame) in self.frames.iter().enumerate() {
+            if frame.frame as usize != index {
+                return invalid("numbers its frames in order from zero".to_string());
+            }
+            if frame.samples.len() != offsets.len() {
+                return invalid("measures every frame at the same samples".to_string());
+            }
+            for (sample, offset) in frame.samples.iter().zip(&offsets) {
+                if sample.offset != *offset {
+                    return invalid("measures every frame at the same samples".to_string());
+                }
+                if sample.values.len() != self.channels.len() {
+                    return invalid("measures every channel at every sample".to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl AnnotationSpec {
     pub fn of(annotation: &Annotation) -> Self {
         let name = annotation.name().to_string();
@@ -924,6 +1051,7 @@ impl AnnotationSpec {
                 from: kind.anchor(),
                 to: kind.end().expect("a distance annotation names its end"),
                 profile: annotation.profile().map(ProfileSpec::of),
+                kymograph: annotation.kymograph().map(KymographSpec::of),
             },
             grana_scene::AnnotationTag::Angle => Self::Angle {
                 name,
@@ -1005,6 +1133,17 @@ impl AnnotationSpec {
             | Self::Contour { .. }
             | Self::Text { .. } => None,
             Self::Distance { profile, .. } => profile.as_ref(),
+        }
+    }
+
+    pub fn kymograph(&self) -> Option<&KymographSpec> {
+        match self {
+            Self::Point { .. }
+            | Self::Angle { .. }
+            | Self::Polyline { .. }
+            | Self::Contour { .. }
+            | Self::Text { .. } => None,
+            Self::Distance { kymograph, .. } => kymograph.as_ref(),
         }
     }
 
@@ -1091,6 +1230,13 @@ impl AnnotationSpec {
         } = self
         {
             profile.checked()?;
+        }
+        if let Self::Distance {
+            kymograph: Some(kymograph),
+            ..
+        } = self
+        {
+            kymograph.checked()?;
         }
         Ok(())
     }

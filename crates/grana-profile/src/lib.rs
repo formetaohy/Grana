@@ -186,6 +186,161 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kymograph {
+    line: Line,
+    spacing: f32,
+    names: Vec<String>,
+    contexts: Vec<SampleContext>,
+    frames: Vec<Vec<Sample>>,
+}
+
+impl Kymograph {
+    pub fn try_new(
+        line: Line,
+        spacing: f32,
+        names: Vec<String>,
+        contexts: Vec<SampleContext>,
+        frames: Vec<Vec<Sample>>,
+    ) -> Option<Self> {
+        if !(spacing.is_finite() && spacing > 0.0)
+            || names.is_empty()
+            || names.iter().any(|name| name.trim().is_empty())
+            || contexts.len() != frames.len()
+            || frames.is_empty()
+        {
+            return None;
+        }
+        let offsets = frames
+            .first()?
+            .iter()
+            .map(Sample::offset)
+            .collect::<Vec<_>>();
+        if offsets.is_empty() || offsets.windows(2).any(|pair| pair[0] > pair[1]) {
+            return None;
+        }
+        for (index, context) in contexts.iter().enumerate() {
+            if context.frame() as usize != index {
+                return None;
+            }
+            let frame = frames.get(index)?;
+            if frame.len() != offsets.len() {
+                return None;
+            }
+            if frame.iter().zip(&offsets).any(|(sample, offset)| {
+                sample.offset() != *offset || sample.values().len() != names.len()
+            }) {
+                return None;
+            }
+        }
+        Some(Self {
+            line,
+            spacing,
+            names,
+            contexts,
+            frames,
+        })
+    }
+
+    pub fn from_profiles(profiles: Vec<Profile>) -> Self {
+        let first = profiles
+            .first()
+            .expect("a kymograph samples at least one frame");
+        let line = first.line();
+        let spacing = first.spacing();
+        let names = first.names().to_vec();
+        let mut contexts = Vec::with_capacity(profiles.len());
+        let mut frames = Vec::with_capacity(profiles.len());
+        for profile in profiles {
+            assert_eq!(profile.line(), line, "kymograph profiles share their line");
+            assert_eq!(
+                profile.spacing(),
+                spacing,
+                "kymograph profiles share their spacing"
+            );
+            assert_eq!(
+                profile.names(),
+                names,
+                "kymograph profiles share their channels"
+            );
+            contexts.push(profile.context());
+            frames.push(profile.samples().to_vec());
+        }
+        Self::try_new(line, spacing, names, contexts, frames)
+            .expect("kymograph profiles cover contiguous frames along one line")
+    }
+
+    pub fn line(&self) -> Line {
+        self.line
+    }
+
+    pub fn spacing(&self) -> f32 {
+        self.spacing
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn sample_count(&self) -> usize {
+        self.frames[0].len()
+    }
+
+    pub fn length(&self) -> f32 {
+        self.frames[0].last().map_or(0.0, |sample| sample.offset())
+    }
+
+    pub fn samples(&self, time: usize) -> Option<&[Sample]> {
+        self.frames.get(time).map(Vec::as_slice)
+    }
+
+    pub fn context(&self, time: usize) -> Option<SampleContext> {
+        self.contexts.get(time).copied()
+    }
+
+    pub fn range(&self, channel: usize) -> Option<(f32, f32)> {
+        self.names.get(channel)?;
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        for frame in &self.frames {
+            for sample in frame {
+                let value = *sample.values().get(channel)?;
+                if value.is_finite() {
+                    low = low.min(value);
+                    high = high.max(value);
+                }
+            }
+        }
+        (low <= high).then_some((low, high))
+    }
+
+    pub fn scaled(&self, stretch: Stretch) -> Self {
+        let ratio = stretch.stretched_length(self.line.direction().to_array());
+        let frames = self
+            .frames
+            .iter()
+            .map(|frame| {
+                frame
+                    .iter()
+                    .map(|sample| Sample::new(sample.offset() * ratio, sample.values().to_vec()))
+                    .collect()
+            })
+            .collect();
+        Self::try_new(
+            self.line.scaled(stretch),
+            self.spacing * ratio,
+            self.names.clone(),
+            self.contexts.clone(),
+            frames,
+        )
+        .expect("a scaled kymograph keeps its shape")
+    }
+}
+
 pub trait Source {
     fn extent(&self) -> Extent;
 

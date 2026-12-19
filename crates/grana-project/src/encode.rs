@@ -573,6 +573,35 @@ impl Encode for Annotation {
             }
             None => writer.u8(0),
         }
+        match self.kymograph() {
+            Some(kymograph) => {
+                writer.u8(1);
+                writer.f32(kymograph.spacing());
+                writer.count(kymograph.names().len());
+                for name in kymograph.names() {
+                    writer.string(name);
+                }
+                writer.count(kymograph.frame_count());
+                for time in 0..kymograph.frame_count() {
+                    let context = kymograph
+                        .context(time)
+                        .expect("a kymograph frame names its context");
+                    writer.u32(context.frame());
+                    writer.u64(context.digest());
+                    let samples = kymograph
+                        .samples(time)
+                        .expect("a kymograph frame holds its samples");
+                    writer.count(samples.len());
+                    for sample in samples {
+                        writer.f32(sample.offset());
+                        for value in sample.values() {
+                            writer.f32(*value);
+                        }
+                    }
+                }
+            }
+            None => writer.u8(0),
+        }
     }
 }
 

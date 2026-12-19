@@ -21,16 +21,17 @@ pub use spec::{
     BooleanSpec, CameraSpec, ChannelSpec, ClassifierSpec, ColocPairSpec, ColocSettingsSpec,
     ColocSpec, ColorSpec, CompositionSpec, CurationSpec, DerivedSpec, DistanceSpec, DriftSpec,
     EditSpec, EnhanceKind, EnhanceSpec, ExportSpec, ExternalColumnSpec, FilamentEditSpec,
-    FilterSpec, FormulaSpec, GroupSpec, HiddenSpec, KeySpec, LassoSpec, LatticeSpec, LinearSpec,
-    MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec, MeasureSpec, MeasuredSpec, MedianSpec,
-    MetricSpec, MoleculesSpec, MorphAxisSpec, MorphProfileSpec, MorphSampleSpec, MorphologyKind,
-    MorphologySpec, NamedViewSpec, NodeSpec, OverrideParts, OverrideSpec, PairSpec, PartSpec,
-    PixelClassifierSpec, PixelModelSpec, PixelStrokeSpec, PluginSpec, PresentationSpec,
-    ProfileSampleSpec, ProfileSpec, ProjectionSpec, RatioSpec, RegionSpec, RegistrationSpec,
-    RelationSpec, RemovalSpec, RenderSpec, ResolvedMeasure, RestoreSpec, SetOperator, SetSpec,
-    ShadingSpec, SliceSpec, SmoothSpec, SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec,
-    SpotEditSpec, StitchSpec, StopSpec, SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec,
-    TrackSpec, TransferSpec, ViewSpec, WarpSpec, WindowSpec,
+    FilterSpec, FormulaSpec, GroupSpec, HiddenSpec, KeySpec, KymographFrameSpec, KymographSpec,
+    LassoSpec, LatticeSpec, LinearSpec, MaskEditSpec, MaskFilterSpec, MaskSpec, MaterialSpec,
+    MeasureSpec, MeasuredSpec, MedianSpec, MetricSpec, MoleculesSpec, MorphAxisSpec,
+    MorphProfileSpec, MorphSampleSpec, MorphologyKind, MorphologySpec, NamedViewSpec, NodeSpec,
+    OverrideParts, OverrideSpec, PairSpec, PartSpec, PixelClassifierSpec, PixelModelSpec,
+    PixelStrokeSpec, PluginSpec, PresentationSpec, ProfileSampleSpec, ProfileSpec, ProjectionSpec,
+    RatioSpec, RegionSpec, RegistrationSpec, RelationSpec, RemovalSpec, RenderSpec,
+    ResolvedMeasure, RestoreSpec, SetOperator, SetSpec, ShadingSpec, SliceSpec, SmoothSpec,
+    SnapshotSpec, SortSpec, SourceSpec, SpineEditSpec, SpotEditSpec, StitchSpec, StopSpec,
+    SurfaceEditSpec, TermSpec, ThresholdSpec, TimelineSpec, TrackSpec, TransferSpec, ViewSpec,
+    WarpSpec, WindowSpec,
 };
 pub use stage::Staged;
 pub use step::Step;
@@ -1066,6 +1067,74 @@ mod tests {
             .mask_filter
             .expect("the staged scene keeps its filter");
         assert_eq!(filtered.target(), target_of(&staged, &keys[1]));
+    }
+
+    #[test]
+    fn kymograph_round_trips_through_protocol_and_staging() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            2,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        scene.add_object(ObjectKind::Spots, 0);
+        let from = [-1.0, 0.0, 0.0];
+        let to = [1.0, 0.0, 0.0];
+        let id = scene.annotations.add_distance(from, to, None);
+        let contexts = (0..2)
+            .map(|time| grana_profile::SampleContext::new(time, 0x1234 + u64::from(time)))
+            .collect::<Vec<_>>();
+        let frames = (0..2)
+            .map(|time| {
+                (0..2)
+                    .map(|index| {
+                        grana_profile::Sample::new(
+                            index as f32,
+                            vec![time as f32 * 2.0 + index as f32 + 1.0],
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let kymograph = grana_profile::Kymograph::try_new(
+            grana_profile::Line::new(from, to),
+            1.0,
+            vec!["Channel 1".to_string()],
+            contexts,
+            frames,
+        )
+        .unwrap();
+        assert!(scene.annotations.set_kymograph(id, Some(kymograph.clone())));
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &Animations::default(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let text = protocol.to_toml().unwrap();
+        let parsed = Protocol::from_toml(&text).unwrap();
+        assert_eq!(parsed, protocol);
+        let mut staged = Scene::new(dataset);
+        parsed.stage(&mut staged).unwrap();
+        assert_eq!(
+            staged.annotations.iter().next().unwrap().kymograph(),
+            Some(&kymograph)
+        );
     }
 
     fn target_of(scene: &Scene, key: &str) -> grana_scene::ObjectSetId {

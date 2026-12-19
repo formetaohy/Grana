@@ -9,6 +9,7 @@ mod enrichment;
 mod grid;
 mod histogram;
 mod joint;
+mod kymograph;
 mod layout;
 mod scatter;
 mod series;
@@ -22,6 +23,7 @@ pub use decor::{Brush, BrushKind, Decor, Gates, Highlight};
 pub use distribution::paint as distribution;
 pub use histogram::paint as histogram;
 pub use joint::Joint;
+pub use kymograph::KymographChart;
 pub use layout::{Insets, group_at, slot};
 pub use scatter::paint as scatter;
 pub use series::{

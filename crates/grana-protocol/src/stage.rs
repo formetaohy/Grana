@@ -441,6 +441,11 @@ impl Protocol {
                     profile.profile(grana_profile::Line::new(kind.anchor(), end)),
                 ));
             }
+            if let (Some(kymograph), Some(end)) = (spec.kymograph(), kind.end()) {
+                annotation.set_kymograph(Some(
+                    kymograph.kymograph(grana_profile::Line::new(kind.anchor(), end)),
+                ));
+            }
             entries.push(annotation);
         }
         scene.annotations.restore(AnnotationState {

@@ -759,6 +759,7 @@ impl Session {
                 }
             }
             Command::SampleProfile { id } => self.sample_profile(id),
+            Command::SampleKymograph { id } => self.sample_kymograph(id),
             Command::SamplePoint { id } => self.sample_point(id),
             Command::RemoveAnnotation(id) => {
                 if let Some(scene) = self.document.scene.as_mut() {
