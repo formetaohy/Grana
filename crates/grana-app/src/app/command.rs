@@ -141,8 +141,9 @@ impl App {
             .map(|field| field.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        self.output = Some(format!(
-            "save or discard the unsaved analysis of {names} before opening another document"
+        self.output = Some(grana_i18n::app::held_unsaved(
+            self.workspace.language,
+            &names,
         ));
         self.request_redraw();
     }
@@ -180,25 +181,16 @@ impl App {
 
     fn ask_any(&mut self) {
         let language = self.workspace.language;
+        let supported = grana_image::supported_extensions();
+        let mut all: Vec<&str> = Vec::with_capacity(supported.len() + 1);
+        all.push(grana_session::PROJECT_EXTENSION);
+        all.extend(supported.iter().map(String::as_str));
+        let images: Vec<&str> = supported.iter().map(String::as_str).collect();
         self.ask(
             Inquiry::choose(grana_i18n::app::open_anything(language))
-                .filter(
-                    grana_i18n::app::supported_files(language),
-                    &[
-                        "grana", "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff",
-                        "tif", "tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn",
-                        "stk", "btf", "nd", "eer", "gel",
-                    ],
-                )
+                .filter(grana_i18n::app::supported_files(language), &all)
                 .filter(grana_i18n::app::grana_project(language), &["grana"])
-                .filter(
-                    grana_i18n::app::microscopy_image(language),
-                    &[
-                        "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff", "tif",
-                        "tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk",
-                        "btf", "nd", "eer", "gel",
-                    ],
-                ),
+                .filter(grana_i18n::app::microscopy_image(language), &images),
             |app, path| {
                 if let Some(path) = path {
                     let transfer = app.session.open_path(path);
@@ -234,36 +226,22 @@ impl App {
 
     fn ask_image(&mut self) {
         let language = self.workspace.language;
-        self.ask(
-            Inquiry::choose(grana_i18n::app::open_microscopy_image(language))
-                .filter(
-                    grana_i18n::app::microscopy_image(language),
-                    &[
-                        "czi", "nd2", "lif", "ims", "dcm", "dicom", "ome.tif", "ome.tiff", "tif",
-                        "tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk",
-                        "btf", "nd", "eer", "gel",
-                    ],
-                )
-                .filter("ZEISS CZI", &["czi"])
-                .filter("Nikon ND2", &["nd2"])
-                .filter("Leica LIF", &["lif"])
-                .filter("Imaris IMS", &["ims"])
-                .filter("DICOM", &["dcm", "dicom"])
-                .filter("OME-TIFF", &["ome.tif", "ome.tiff", "tif", "tiff"])
-                .filter(
-                    "TIFF family",
-                    &[
-                        "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk", "btf", "nd",
-                        "eer", "gel",
-                    ],
-                ),
-            |app, path| {
-                if let Some(path) = path {
-                    let transfer = app.session.begin_load(path);
-                    app.absorb(transfer);
-                }
-            },
-        );
+        let supported = grana_image::supported_extensions();
+        let images: Vec<&str> = supported.iter().map(String::as_str).collect();
+        let inquiry = Inquiry::choose(grana_i18n::app::open_microscopy_image(language))
+            .filter(grana_i18n::app::microscopy_image(language), &images)
+            .filter("ZEISS CZI", &["czi"])
+            .filter("Nikon ND2", &["nd2"])
+            .filter("Leica LIF", &["lif", "lof", "lifext"])
+            .filter("Imaris IMS", &["ims"])
+            .filter("DICOM", &["dcm", "dicom"])
+            .filter("OME-TIFF", &["ome.tif", "ome.tiff", "tif", "tiff"]);
+        self.ask(inquiry, |app, path| {
+            if let Some(path) = path {
+                let transfer = app.session.begin_load(path);
+                app.absorb(transfer);
+            }
+        });
     }
 
     fn ask_project(&mut self) {

@@ -29,20 +29,10 @@ pub(crate) fn view<'a>(
 ) -> Vec<Element<'a, Message>> {
     let language = ctx.language();
     let scene = state.scene;
-    let sets = scene
-        .objects
-        .iter()
-        .filter(|set| set.kind().trackable())
-        .map(ObjectSet::id)
-        .collect::<Vec<_>>();
+    let sets = scene.objects.iter().map(ObjectSet::id).collect::<Vec<_>>();
     if sets.is_empty() {
         return vec![
-            view::empty_state(
-                ctx,
-                Icon::Channel,
-                grana_i18n::track::no_trackable_objects(language),
-            )
-            .at(rect),
+            view::empty_state(ctx, Icon::Channel, grana_i18n::track::no_objects(language)).at(rect),
         ];
     }
     if scene.frame_count() < 2 {
@@ -116,9 +106,6 @@ pub(crate) fn entry<'a>(
     let Some(object) = state.scene.objects.get(set) else {
         return grana_ui::column();
     };
-    if !object.kind().trackable() {
-        return grana_ui::column();
-    }
     let counts = object.tracks().map(|layer| {
         (
             layer.set().len(),
@@ -1163,9 +1150,7 @@ fn parameter_rows<'a>(
     object: &'a ObjectSet,
     prefix: &str,
 ) -> Vec<Element<'a, Message>> {
-    let Some(style) = object.track_style() else {
-        return Vec::new();
-    };
+    let style = object.track_style();
     let params = style.params();
     let language = ctx.language();
     let length = grana_measure::Unit::length(state.scene.space()).suffix();

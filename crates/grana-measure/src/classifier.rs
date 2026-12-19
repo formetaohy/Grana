@@ -15,6 +15,17 @@ const MINIMUM_SAMPLES: usize = 2;
 const CORRECTION_WEIGHT: f64 = 6.0;
 const PSEUDO_CONFIDENCE: f64 = 0.85;
 
+pub fn is_classifier_key(key: &str) -> bool {
+    key == CLASS_KEY || key.starts_with(PROBABILITY_KEY)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Classification {
+    pub classes: Vec<Measured>,
+    pub scores: Vec<Measured>,
+    pub probabilities: Vec<Vec<Measured>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Classifier {
     features: Vec<String>,
@@ -311,6 +322,47 @@ impl Classifier {
         )
     }
 
+    fn class_probability_key(&self, class: usize) -> String {
+        assert!(
+            class < self.classes.len(),
+            "a class probability names a class of its classifier"
+        );
+        format!("{PROBABILITY_KEY}_{class}")
+    }
+
+    pub fn class_probability_columns(&self) -> Vec<Column> {
+        self.classes
+            .iter()
+            .enumerate()
+            .map(|(class, name)| {
+                Column::new(
+                    format!("{PROBABILITY_LABEL} · {name}"),
+                    self.class_probability_key(class),
+                    Unit::Count,
+                    3,
+                )
+            })
+            .collect()
+    }
+
+    pub fn class_probability_aggregate_columns(
+        &self,
+        aggregate: crate::table::Aggregate,
+    ) -> Vec<Column> {
+        self.classes
+            .iter()
+            .enumerate()
+            .map(|(class, name)| {
+                Column::new(
+                    format!("{PROBABILITY_LABEL} {} · {name}", aggregate.name()),
+                    format!("{}_{}", self.class_probability_key(class), aggregate.key()),
+                    Unit::Count,
+                    3,
+                )
+            })
+            .collect()
+    }
+
     fn probabilities_from_values(&self, values: &[f64]) -> Option<Vec<f64>> {
         if values.iter().any(|value| !value.is_finite()) {
             return None;
@@ -351,52 +403,57 @@ impl Classifier {
         feature_columns(table, &self.features).map(|_| ())
     }
 
-    pub fn scores(&self, table: &Table) -> Vec<Measured> {
-        let Ok(columns) = feature_columns(table, &self.features) else {
-            return vec![Measured::ABSENT; table.rows()];
+    pub fn classify(&self, table: &Table) -> Classification {
+        let rows = table.rows();
+        let absent = || Classification {
+            classes: vec![Measured::ABSENT; rows],
+            scores: vec![Measured::ABSENT; rows],
+            probabilities: vec![vec![Measured::ABSENT; rows]; self.classes.len()],
         };
-        (0..table.rows())
-            .map(|row| {
-                if table
-                    .observation(row)
-                    .object()
-                    .is_some_and(|object| self.correction(object).is_some())
-                {
-                    return Measured::new(1.0, 1);
+        let Ok(columns) = feature_columns(table, &self.features) else {
+            return absent();
+        };
+        let mut classification = absent();
+        for row in 0..rows {
+            if let Some(code) = table
+                .observation(row)
+                .object()
+                .and_then(|object| self.correction(object))
+            {
+                classification.classes[row] = Measured::new(f64::from(code), 1);
+                classification.scores[row] = Measured::new(1.0, 1);
+                for (class, values) in classification.probabilities.iter_mut().enumerate() {
+                    values[row] = Measured::new(f64::from(u8::from(class as u32 == code)), 1);
                 }
-                let Some(sample) = row_sample(&columns, row) else {
-                    return Measured::ABSENT;
-                };
-                self.classify_values(&sample)
-                    .map_or(Measured::ABSENT, |(_, probability)| {
-                        Measured::new(probability, 1)
-                    })
-            })
-            .collect()
+                continue;
+            }
+            let Some(sample) = row_sample(&columns, row) else {
+                continue;
+            };
+            let Some(probabilities) = self.probabilities_from_values(&sample) else {
+                continue;
+            };
+            let mut best = 0usize;
+            let mut score = f64::NEG_INFINITY;
+            for (class, probability) in probabilities.iter().enumerate() {
+                if *probability > score {
+                    score = *probability;
+                    best = class;
+                }
+                classification.probabilities[class][row] = Measured::new(*probability, 1);
+            }
+            classification.classes[row] = Measured::new(best as f64, 1);
+            classification.scores[row] = Measured::new(score, 1);
+        }
+        classification
+    }
+
+    pub fn scores(&self, table: &Table) -> Vec<Measured> {
+        self.classify(table).scores
     }
 
     pub fn class_codes(&self, table: &Table) -> Vec<Measured> {
-        let Ok(columns) = feature_columns(table, &self.features) else {
-            return vec![Measured::ABSENT; table.rows()];
-        };
-        (0..table.rows())
-            .map(|row| {
-                if let Some(code) = table
-                    .observation(row)
-                    .object()
-                    .and_then(|object| self.correction(object))
-                {
-                    return Measured::new(f64::from(code), 1);
-                }
-                let Some(sample) = row_sample(&columns, row) else {
-                    return Measured::ABSENT;
-                };
-                self.classify_values(&sample)
-                    .map_or(Measured::ABSENT, |(code, _)| {
-                        Measured::new(f64::from(code), 1)
-                    })
-            })
-            .collect()
+        self.classify(table).classes
     }
 
     pub fn state(&self) -> ClassifierState {
@@ -430,7 +487,7 @@ impl Classifier {
         }
         if features
             .iter()
-            .any(|key| key.trim().is_empty() || key == CLASS_KEY || key == PROBABILITY_KEY)
+            .any(|key| key.trim().is_empty() || is_classifier_key(key))
             || features
                 .iter()
                 .enumerate()

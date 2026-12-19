@@ -271,7 +271,7 @@ impl Session {
         }
     }
 
-    pub(super) fn train_pixel_classifier(&mut self, channel: usize) {
+    pub(super) fn train_pixel_classifier(&mut self, channel: usize, fresh: bool) {
         if self.replay.is_some() {
             self.notices.say(Message::error(Notice::ProtocolChannels));
             return;
@@ -304,7 +304,7 @@ impl Session {
         let training = spec.clone();
         let task: Task<Result<PixelModel, Fault>> =
             calibrate(Arc::clone(&channels), move |channels, cancel| {
-                channels.train_pixel_classifier(&drifts, &training, cancel)
+                channels.train_pixel_classifier(&drifts, &training, cancel, fresh)
             });
         self.tasks
             .start_channel(PendingChannel::TrainPixelClassifier {
@@ -383,41 +383,59 @@ impl Session {
                     return;
                 };
                 let subject = session.channel_name(channel);
-                let outcome = (|| -> Result<(), Fault> {
+                let outcome = (|| -> Result<bool, Fault> {
                     let preset = PixelPreset::read(&path)?;
-                    let scene = session
+                    let spec = {
+                        let scene = session
+                            .document
+                            .scene
+                            .as_ref()
+                            .ok_or(Fault::DatasetNotOpen)?;
+                        let names = scene
+                            .dataset
+                            .channels()
+                            .iter()
+                            .map(|info| info.name().to_string())
+                            .collect::<Vec<_>>();
+                        let spec = preset.spec(&names, channel, scene.frame_count())?;
+                        for feature in spec.channels() {
+                            let info = scene
+                                .dataset
+                                .channels()
+                                .get(*feature)
+                                .ok_or(Fault::DerivedReadsDataset)?;
+                            if info.indexed() || info.intensity().span() <= 0.0 {
+                                return Err(Fault::PixelPreset {
+                                    detail: format!(
+                                        "the channel {} is not a scalar feature channel",
+                                        info.name()
+                                    ),
+                                });
+                            }
+                        }
+                        spec
+                    };
+                    let recording =
+                        session.begin_change(Edit::targeted(Action::Derived, channel as u64));
+                    let changed = session
                         .document
                         .scene
                         .as_mut()
-                        .ok_or(Fault::DatasetNotOpen)?;
-                    let names = scene
-                        .dataset
-                        .channels()
-                        .iter()
-                        .map(|info| info.name().to_string())
-                        .collect::<Vec<_>>();
-                    let spec = preset.spec(&names, channel, scene.frame_count())?;
-                    for feature in spec.channels() {
-                        let info = scene
-                            .dataset
-                            .channels()
-                            .get(*feature)
-                            .ok_or(Fault::DerivedReadsDataset)?;
-                        if info.indexed() || info.intensity().span() <= 0.0 {
-                            return Err(Fault::PixelPreset {
-                                detail: format!(
-                                    "the channel {} is not a scalar feature channel",
-                                    info.name()
-                                ),
-                            });
-                        }
+                        .ok_or(Fault::DatasetNotOpen)?
+                        .set_pixel_classifier(channel, spec)?;
+                    if let Some(recording) = recording {
+                        session.commit_edit(recording);
                     }
-                    scene.set_pixel_classifier(channel, spec)?;
-                    Ok(())
+                    if changed {
+                        session.touch();
+                    }
+                    Ok(changed)
                 })();
                 match outcome {
-                    Ok(()) => {
-                        session.relayout_channels();
+                    Ok(changed) => {
+                        if changed {
+                            session.relayout_channels();
+                        }
                         session
                             .notices
                             .say(Message::info(Notice::PixelClassifierImported(

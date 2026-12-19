@@ -403,7 +403,7 @@ pub struct SetState {
     opacity: f32,
     material: Material,
     params: ObjectParams,
-    track_style: Option<TrackStyle>,
+    track_style: TrackStyle,
     tracks: Option<Arc<TrackSet>>,
     object_color: ColorState<ObjectColor>,
     track_color: ColorState<TrackColor>,
@@ -442,7 +442,7 @@ pub struct SetStateParts {
     pub opacity: f32,
     pub material: Material,
     pub params: ObjectParams,
-    pub track_style: Option<TrackStyle>,
+    pub track_style: TrackStyle,
     pub tracks: Option<Arc<TrackSet>>,
     pub object_color: ColorState<ObjectColor>,
     pub track_color: ColorState<TrackColor>,
@@ -596,7 +596,7 @@ impl SetState {
         self.params
     }
 
-    pub fn track_style(&self) -> Option<TrackStyle> {
+    pub fn track_style(&self) -> TrackStyle {
         self.track_style
     }
 

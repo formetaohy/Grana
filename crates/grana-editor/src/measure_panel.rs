@@ -143,11 +143,6 @@ fn toolbar<'a>(
         .filter(|id| sets.iter().any(|(candidate, _)| candidate == id))
         .unwrap_or(sets[0].0);
     let selected = sets.iter().position(|(id, _)| *id == chosen).unwrap_or(0);
-    let trackable = state
-        .scene
-        .objects
-        .get(chosen)
-        .is_some_and(|object| object.kind().trackable());
     let molecule = state
         .scene
         .objects
@@ -158,10 +153,8 @@ fn toolbar<'a>(
     let language = ctx.language();
     let mut options = vec![grana_i18n::common::objects(language).to_string()];
     let mut groups = vec![Group::Object];
-    if trackable {
-        options.push(grana_i18n::common::tracks(language).to_string());
-        groups.push(Group::Track);
-    }
+    options.push(grana_i18n::common::tracks(language).to_string());
+    groups.push(Group::Track);
     if molecule {
         options.push(grana_i18n::common::molecules(language).to_string());
         groups.push(Group::Molecule);

@@ -1,7 +1,5 @@
 use grana_i18n::Fault;
-use grana_measure::{
-    CLASS_KEY, ColocMetric, Measurement, PROBABILITY_KEY, RelationField, channel_keys,
-};
+use grana_measure::{ColocMetric, Measurement, RelationField, channel_keys, is_classifier_key};
 
 use crate::{ObjectSetId, Scene};
 
@@ -34,8 +32,7 @@ pub(crate) fn columns(scene: &Scene, id: ObjectSetId) -> Result<Vec<ClassifierCo
     let keys = channel_keys(&names);
     let mut columns = Vec::new();
     let mut push = |key: String, label: String| {
-        if key != CLASS_KEY
-            && key != PROBABILITY_KEY
+        if !is_classifier_key(&key)
             && !columns
                 .iter()
                 .any(|column: &ClassifierColumn| column.key == key)
@@ -195,6 +192,16 @@ mod tests {
         assert_eq!(codes[1].present().unwrap() as u32, 1);
         let probability = table.column("classifier_probability").unwrap();
         assert_eq!(table.materialize(probability)[1].present().unwrap(), 1.0);
+        let p0 = table.materialize(table.column("classifier_probability_0").unwrap());
+        let p1 = table.materialize(table.column("classifier_probability_1").unwrap());
+        assert_eq!(p0[1].present(), Some(0.0));
+        assert_eq!(p1[1].present(), Some(1.0));
+        assert!(p0[0].present().unwrap() > p1[0].present().unwrap());
+        assert!(p1[2].present().unwrap() > p0[2].present().unwrap());
+        assert!(
+            (p0[0].present().unwrap() + p1[0].present().unwrap() - 1.0).abs() < 1.0e-9,
+            "class probabilities cover the unit interval"
+        );
         scene.refine_classifier(set).unwrap();
         let table = scene.table(set, Group::Object, Aggregate::MEAN).unwrap();
         let column = table.column("classifier_class").unwrap();

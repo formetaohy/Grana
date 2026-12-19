@@ -197,7 +197,8 @@ pub(super) fn pixel_classifier_fields<'a>(
         .named(&format!("pixel.{channel}.annotate"))
         .press(Message::ArmPixel { channel }),
     );
-    let label = if classifier.model().is_some() {
+    let trained = classifier.model().is_some();
+    let label = if trained {
         grana_i18n::pixel::retrain(language)
     } else {
         grana_i18n::pixel::train(language)
@@ -205,8 +206,26 @@ pub(super) fn pixel_classifier_fields<'a>(
     children.push(
         view::button_with(ctx, label, Role::Filled, Length::Fill)
             .named(&format!("pixel.{channel}.train"))
-            .press(Message::Command(Command::TrainPixelClassifier { channel })),
+            .press(Message::Command(Command::TrainPixelClassifier {
+                channel,
+                fresh: false,
+            })),
     );
+    if trained {
+        children.push(
+            view::button_with(
+                ctx,
+                grana_i18n::pixel::fresh_retrain(language),
+                Role::SurfaceHigh,
+                Length::Fill,
+            )
+            .named(&format!("pixel.{channel}.fresh"))
+            .press(Message::Command(Command::TrainPixelClassifier {
+                channel,
+                fresh: true,
+            })),
+        );
+    }
     let import = view::button_with(
         ctx,
         grana_i18n::pixel::import(language),

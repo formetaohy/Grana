@@ -1293,10 +1293,7 @@ impl Builder<'_> {
         let Some(track) = track else {
             return;
         };
-        let Some(kind) = self.scene.objects.get(id).map(|set| set.kind()) else {
-            return;
-        };
-        if !kind.trackable() {
+        if self.scene.objects.get(id).is_none() {
             return;
         }
         let params = track.params();

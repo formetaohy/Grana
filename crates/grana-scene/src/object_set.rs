@@ -167,7 +167,7 @@ pub struct ObjectSet {
     material: Material,
     voxel: Spacing,
     params: ObjectParams,
-    track_style: Option<TrackStyle>,
+    track_style: TrackStyle,
     frames: Vec<FrameSlot>,
     store: Option<Arc<SpillStore>>,
     installed_spots: usize,
@@ -888,10 +888,6 @@ impl ObjectSet {
             None => {}
             Some(TrackColor::Measurement(measurement)) => {
                 assert!(
-                    self.kind.trackable(),
-                    "only trackable objects carry track colors"
-                );
-                assert!(
                     measurement.colorable(),
                     "an identity column does not color tracks"
                 );
@@ -902,10 +898,6 @@ impl ObjectSet {
                 shift,
                 ..
             }) => {
-                assert!(
-                    self.kind.trackable(),
-                    "only trackable objects carry track colors"
-                );
                 assert!(
                     self.relation(target, shift).is_some(),
                     "the relation colors the tracks of this set"
@@ -1642,15 +1634,6 @@ impl ObjectSet {
             kind,
             "an object set state names parameters of its own kind"
         );
-        assert_eq!(
-            kind.trackable(),
-            track_style.is_some(),
-            "only trackable object sets carry track parameters"
-        );
-        assert!(
-            tracks.is_none() || track_style.is_some(),
-            "a restored track layer carries track parameters"
-        );
         let detection_mask = detection_mask.and_then(ObjectSetId::from_raw);
         assert!(
             detection_mask != Some(ObjectSetId::new(id)),
@@ -1807,10 +1790,7 @@ impl ObjectSet {
                 .push(Relation::new(target, shift, key, frames));
         }
         if let Some(tracks) = tracks {
-            let thickness = set
-                .track_style
-                .expect("a restored track layer carries track parameters")
-                .thickness();
+            let thickness = set.track_style.thickness();
             set.tracks = Some(TrackLayer::shared(tracks, thickness, stamps.mint()));
         }
         set.set_visibility(visibility, stamps.mint());
@@ -1824,10 +1804,6 @@ impl ObjectSet {
         self.object_coloring = object;
         let track = Coloring::restore(track);
         if let Some(metric) = track.metric() {
-            assert!(
-                self.kind.trackable(),
-                "only trackable objects carry track colors"
-            );
             match metric {
                 TrackColor::Measurement(measurement) => {
                     assert!(
@@ -2279,9 +2255,7 @@ impl ObjectSet {
             self.document = Revision::mint();
             return Ok(dropped);
         }
-        let Some(thickness) = self.track_thickness() else {
-            return Ok(0);
-        };
+        let thickness = self.track_style.thickness();
         let edits = self.curation.edits().to_vec();
         let mut applied = 0usize;
         let mut dropped = Vec::new();
@@ -2433,9 +2407,7 @@ impl ObjectSet {
     }
 
     pub(crate) fn edit_track(&mut self, edit: TrackEdit, stamp: Revision) -> bool {
-        let Some(thickness) = self.track_thickness() else {
-            return false;
-        };
+        let thickness = self.track_style.thickness();
         let Some(layer) = self.tracks.as_mut() else {
             return false;
         };
@@ -2514,8 +2486,9 @@ impl ObjectSet {
         slot.appearance = Revision::mint();
         slot.frame = placed;
         self.hide_retained(time, kept);
-        if let Some((thickness, pruned)) = self.track_thickness().zip(pruned_tracks.flatten()) {
-            self.tracks = (!pruned.is_empty()).then(|| TrackLayer::new(pruned, thickness, stamp));
+        if let Some(pruned) = pruned_tracks.flatten() {
+            self.tracks = (!pruned.is_empty())
+                .then(|| TrackLayer::new(pruned, self.track_style.thickness(), stamp));
         }
         let id = self.id;
         for relation in &mut self.relations {
@@ -2575,7 +2548,7 @@ impl ObjectSet {
             material: self.material,
             voxel: self.voxel,
             params: ObjectParams::Spines(SpineParams),
-            track_style: None,
+            track_style: ObjectKind::Spines.track_style(self.voxel),
             frames: (0..self.frames.len()).map(|_| FrameSlot::new()).collect(),
             store: None,
             installed_spots: 0,
@@ -2792,10 +2765,7 @@ impl ObjectSet {
                 })))
             }
         };
-        let tracks = self
-            .track_thickness()
-            .zip(tracks)
-            .map(|(thickness, set)| TrackLayer::new(set, thickness, stamp));
+        let tracks = tracks.map(|set| TrackLayer::new(set, self.track_style.thickness(), stamp));
         let mut object_coloring = self.object_coloring.clone();
         if object_coloring.metric().and_then(ObjectColor::target) == Some(other.id)
             || matches!(object_coloring.metric(), Some(ObjectColor::Coloc { .. }))
@@ -2874,7 +2844,7 @@ impl ObjectSet {
             material: self.material,
             voxel: self.voxel,
             params: self.params,
-            track_style: self.track_style.or(other.track_style),
+            track_style: self.track_style,
             frames,
             store: self.store.clone().or_else(|| other.store.clone()),
             installed_spots: self.installed_spots + other.installed_spots,
@@ -3182,9 +3152,7 @@ impl ObjectSet {
         held: Vec<Option<(ObjectIds, Vec<[f32; 3]>)>>,
         stamps: &mut Revisions,
     ) {
-        let Some(thickness) = self.track_thickness() else {
-            return;
-        };
+        let thickness = self.track_style.thickness();
         let Some(layer) = self.tracks.take() else {
             return;
         };
@@ -3372,9 +3340,9 @@ impl ObjectSet {
             .tracks
             .as_ref()
             .and_then(|layer| layer.set().without_objects(time, gone));
-        if let Some((thickness, pruned)) = self.track_thickness().zip(pruned) {
-            self.tracks =
-                (!pruned.is_empty()).then(|| TrackLayer::new(pruned, thickness, self.revision));
+        if let Some(pruned) = pruned {
+            self.tracks = (!pruned.is_empty())
+                .then(|| TrackLayer::new(pruned, self.track_style.thickness(), self.revision));
         }
         purged
     }
@@ -3479,14 +3447,9 @@ impl ObjectSet {
                 self.install_frame(time as u32, frame, Revision::mint());
             }
         }
-        if let Some(style) = self.track_style {
-            self.track_style = Some(style.scaled(stretch));
-        }
+        self.track_style = self.track_style.scaled(stretch);
         if let Some(layer) = self.tracks.as_ref() {
-            let thickness = self
-                .track_style
-                .expect("a tracked set styles its tracks")
-                .thickness();
+            let thickness = self.track_style.thickness();
             self.tracks = Some(TrackLayer::new(
                 layer.set().scaled(stretch),
                 thickness,
@@ -3519,10 +3482,7 @@ impl ObjectSet {
         if let Some(layer) = self.tracks.as_ref()
             && layer.set().frame_interval() != frame_interval
         {
-            let thickness = self
-                .track_style
-                .expect("a tracked set styles its tracks")
-                .thickness();
+            let thickness = self.track_style.thickness();
             self.tracks = Some(TrackLayer::new(
                 layer.set().with_frame_interval(frame_interval),
                 thickness,
@@ -3577,12 +3537,8 @@ impl ObjectSet {
         self.tracks.as_ref()
     }
 
-    pub fn track_style(&self) -> Option<TrackStyle> {
+    pub fn track_style(&self) -> TrackStyle {
         self.track_style
-    }
-
-    fn track_thickness(&self) -> Option<f32> {
-        self.track_style.map(TrackStyle::thickness)
     }
 
     fn styled(params: TrackParams, thickness: f32, visible: bool) -> TrackStyle {
@@ -3592,10 +3548,9 @@ impl ObjectSet {
     }
 
     pub fn set_track_params(&mut self, params: TrackParams) {
-        if let Some(style) = self.track_style
-            && style.params() != params
-        {
-            self.track_style = Some(Self::styled(params, style.thickness(), style.visible()));
+        let style = self.track_style;
+        if style.params() != params {
+            self.track_style = Self::styled(params, style.thickness(), style.visible());
             self.document = Revision::mint();
         }
     }
@@ -3606,9 +3561,7 @@ impl ObjectSet {
         thickness: f32,
         stamp: Revision,
     ) -> bool {
-        let Some(style) = self.track_style else {
-            return false;
-        };
+        let style = self.track_style;
         let next = Self::styled(
             params,
             thickness.clamp(self.min_thickness(), self.max_thickness()),
@@ -3617,7 +3570,7 @@ impl ObjectSet {
         if style == next {
             return false;
         }
-        self.track_style = Some(next);
+        self.track_style = next;
         if let Some(layer) = self.tracks.as_mut() {
             layer.set_thickness(next.thickness(), stamp);
         }
@@ -3631,9 +3584,7 @@ impl ObjectSet {
         set: TrackSet,
         stamp: Revision,
     ) -> Result<(), grana_i18n::Fault> {
-        let thickness = self
-            .track_thickness()
-            .expect("only trackable objects install tracks");
+        let thickness = self.track_style.thickness();
         let set = match &self.tracks {
             Some(layer) => {
                 let owner = track_owners(layer.set());
@@ -3845,9 +3796,7 @@ impl ObjectSet {
     }
 
     pub(crate) fn set_track_thickness(&mut self, thickness: f32, stamp: Revision) {
-        let Some(style) = self.track_style else {
-            return;
-        };
+        let style = self.track_style;
         let next = Self::styled(
             style.params(),
             thickness.clamp(self.min_thickness(), self.max_thickness()),
@@ -3856,7 +3805,7 @@ impl ObjectSet {
         if style == next {
             return;
         }
-        self.track_style = Some(next);
+        self.track_style = next;
         if let Some(layer) = self.tracks.as_mut() {
             layer.set_thickness(next.thickness(), stamp);
         }
@@ -3865,16 +3814,13 @@ impl ObjectSet {
     }
 
     pub fn track_visible(&self) -> bool {
-        self.track_style.is_none_or(TrackStyle::visible)
+        self.track_style.visible()
     }
 
     pub fn set_track_visible(&mut self, visible: bool) {
-        let Some(style) = self.track_style.as_mut() else {
-            return;
-        };
-        let previous = style.visible();
-        style.set_visible(visible);
-        if style.visible() != previous {
+        let previous = self.track_style.visible();
+        self.track_style.set_visible(visible);
+        if self.track_style.visible() != previous {
             self.document = Revision::mint();
         }
     }

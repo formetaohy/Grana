@@ -175,13 +175,6 @@ impl Measure {
         if self.group == Group::Molecule && !molecule_grouping(scene, set) {
             self.group = Group::Object;
         }
-        if !scene
-            .objects
-            .get(set)
-            .is_some_and(|object| object.kind().trackable())
-        {
-            self.group = Group::Object;
-        }
         self.filters.clear();
         self.lasso = None;
         self.sort = None;
@@ -205,13 +198,6 @@ impl Measure {
 
     pub fn set_group(&mut self, group: Group, scene: &Scene) {
         if self.group == group {
-            return;
-        }
-        let trackable = self
-            .set
-            .and_then(|set| scene.objects.get(set))
-            .is_some_and(|object| object.kind().trackable());
-        if group == Group::Track && !trackable {
             return;
         }
         if group == Group::Molecule && !self.set.is_some_and(|set| molecule_grouping(scene, set)) {

@@ -4353,15 +4353,15 @@ impl ClassifierSpec {
         {
             return invalid("carries a malformed correction".to_string());
         }
-        if self.features.iter().any(|feature| {
-            feature.trim().is_empty()
-                || feature == grana_measure::CLASS_KEY
-                || feature == grana_measure::PROBABILITY_KEY
-        }) || self
+        if self
             .features
             .iter()
-            .enumerate()
-            .any(|(index, feature)| self.features[..index].contains(feature))
+            .any(|feature| feature.trim().is_empty() || grana_measure::is_classifier_key(feature))
+            || self
+                .features
+                .iter()
+                .enumerate()
+                .any(|(index, feature)| self.features[..index].contains(feature))
         {
             return invalid("trains on a missing or repeated column".to_string());
         }

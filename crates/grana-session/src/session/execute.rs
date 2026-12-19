@@ -184,8 +184,8 @@ impl Session {
             Command::AddPixelClass { channel, name } => self.add_pixel_class(channel, name),
             Command::SetPixelTarget { channel, target } => self.set_pixel_target(channel, target),
             Command::SetPixelOutput { channel, output } => self.set_pixel_output(channel, output),
-            Command::TrainPixelClassifier { channel } => {
-                self.train_pixel_classifier(channel);
+            Command::TrainPixelClassifier { channel, fresh } => {
+                self.train_pixel_classifier(channel, fresh);
             }
             Command::ExportPixelClassifier { channel } => {
                 self.export_pixel_classifier(channel);

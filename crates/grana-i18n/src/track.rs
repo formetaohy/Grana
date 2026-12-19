@@ -38,7 +38,7 @@ labels! {
     select_merge_parents => "Select 2 parents" / "选择 2 条父轨迹";
     select_merge_parent => "Select 2nd parent" / "选择第 2 条父轨迹";
     select_parent => "Select parent" / "选择父轨迹";
-    no_trackable_objects => "No Trackable Objects" / "无可追踪对象";
+    no_objects => "No Objects" / "无对象";
     single_time_frame => "Single Time Frame" / "单一时间帧";
     no_trajectories => "No Trajectories" / "暂无轨迹";
     max_step => "Max step" / "最大步长";

@@ -489,12 +489,10 @@ pub fn track(scene: &Scene, set: ObjectSetId) -> Result<Option<Work>, ReplayErro
     let Some(object) = scene.objects.get(set) else {
         return Ok(None);
     };
-    if scene.frame_count() < 2 || !object.kind().trackable() || object.detected() == 0 {
+    if scene.frame_count() < 2 || object.detected() == 0 {
         return Ok(None);
     }
-    let Some(style) = object.track_style() else {
-        return Ok(None);
-    };
+    let style = object.track_style();
     let mut detections = vec![Vec::new(); scene.frame_count() as usize];
     for item in object.frames() {
         let (time, frame) = item?;

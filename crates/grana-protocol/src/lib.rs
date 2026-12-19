@@ -1322,6 +1322,68 @@ mod tests {
         assert!(pixel.strokes()[1].is_correction());
     }
 
+    #[test]
+    fn spine_protocol_keeps_tracking_and_stages() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            2,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let dataset = Dataset::synthetic("synthetic", pyramid);
+        let mut scene = Scene::new(dataset.clone());
+        let filaments = scene.add_object(ObjectKind::Filaments, 0);
+        let spines = scene
+            .spined_object(filaments, "spines", Vec::new())
+            .unwrap()
+            .expect("a spine set derives from filaments");
+        let style = scene.objects.get(spines).unwrap().track_style();
+        assert!(!style.params().division());
+        assert!(!style.params().merge());
+        assert!(style.thickness() > 0.0);
+        let protocol = Protocol::capture(
+            &scene,
+            &Measure::default(),
+            None,
+            &Animations::default(),
+            Vec::new(),
+            None,
+            None,
+        )
+        .unwrap();
+        let parsed = Protocol::from_toml(&protocol.to_toml().unwrap()).unwrap();
+        assert_eq!(parsed, protocol);
+        let spine_key = scene
+            .objects
+            .get(spines)
+            .unwrap()
+            .key()
+            .as_str()
+            .to_string();
+        let (index, set) = parsed
+            .sets()
+            .iter()
+            .enumerate()
+            .find(|(_, set)| set.key() == spine_key)
+            .unwrap();
+        assert_eq!(set.thickness(), Some(style.thickness()));
+        let mut staged = Scene::new(dataset);
+        let sets = parsed.stage(&mut staged).unwrap();
+        let staged_spines = sets.set(index);
+        let staged_style = staged.objects.get(staged_spines).unwrap().track_style();
+        assert_eq!(staged_style.thickness(), style.thickness());
+        assert!(!staged_style.params().division());
+    }
+
     fn target_of(scene: &Scene, key: &str) -> grana_scene::ObjectSetId {
         scene
             .objects

@@ -30,7 +30,8 @@ mod table;
 
 pub use child::{Child, ChildField, ChildMetric};
 pub use classifier::{
-    CLASS_KEY, CLASS_LABEL, Classifier, ClassifierState, PROBABILITY_KEY, PROBABILITY_LABEL,
+    CLASS_KEY, CLASS_LABEL, Classification, Classifier, ClassifierState, PROBABILITY_KEY,
+    PROBABILITY_LABEL, is_classifier_key,
 };
 pub use cluster::{ClusterSample, ClusteredWelch};
 pub use coloc::{

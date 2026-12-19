@@ -3137,6 +3137,7 @@ impl Scene {
                 .iter()
                 .any(|other| other.key() == column.key())
                 || reserved.iter().any(|key| key == column.key())
+                || grana_measure::is_classifier_key(column.key())
             {
                 return Err(grana_i18n::Fault::FormulaDuplicate {
                     key: column.key().to_string(),
@@ -3770,14 +3771,13 @@ fn validate_classifier_features(
     table: &Table,
     features: &[String],
 ) -> Result<(), grana_i18n::Fault> {
-    if features.iter().any(|key| {
-        key.trim().is_empty()
-            || key == grana_measure::CLASS_KEY
-            || key == grana_measure::PROBABILITY_KEY
-    }) || features
+    if features
         .iter()
-        .enumerate()
-        .any(|(index, key)| features[..index].contains(key))
+        .any(|key| key.trim().is_empty() || grana_measure::is_classifier_key(key))
+        || features
+            .iter()
+            .enumerate()
+            .any(|(index, key)| features[..index].contains(key))
     {
         return Err(grana_i18n::Fault::ClassifierFeatureSet);
     }

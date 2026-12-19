@@ -197,13 +197,12 @@ pub enum TableRequestOutcome {
 
 impl TableRequest {
     pub fn available(scene: &Scene, id: ObjectSetId, group: Group) -> bool {
-        let Some(set) = scene.objects.get(id) else {
+        if scene.objects.get(id).is_none() {
             return false;
-        };
+        }
         match group {
-            Group::Track => set.track_style().is_some(),
             Group::Molecule => crate::measure::molecule_grouping(scene, id),
-            Group::Object | Group::Timepoint => true,
+            Group::Track | Group::Object | Group::Timepoint => true,
         }
     }
 
@@ -216,14 +215,8 @@ impl TableRequest {
         let Some(set) = scene.objects.get(id) else {
             return Ok(TableRequestOutcome::Missing);
         };
-        match group {
-            Group::Track if set.track_style().is_none() => {
-                return Ok(TableRequestOutcome::Ungrouped);
-            }
-            Group::Molecule if !crate::measure::molecule_grouping(scene, id) => {
-                return Ok(TableRequestOutcome::Ungrouped);
-            }
-            _ => {}
+        if group == Group::Molecule && !crate::measure::molecule_grouping(scene, id) {
+            return Ok(TableRequestOutcome::Ungrouped);
         }
         let relations = set
             .relations()
@@ -346,10 +339,17 @@ impl TableRequest {
             match group {
                 Group::Object => {
                     classifier.validate(&table)?;
-                    let classes = classifier.class_codes(&table);
-                    table = table.with_column(classifier.class_column(), classes);
-                    let probabilities = classifier.scores(&table);
-                    table = table.with_column(classifier.probability_column(), probabilities);
+                    let classification = classifier.classify(&table);
+                    table = table.with_column(classifier.class_column(), classification.classes);
+                    table =
+                        table.with_column(classifier.probability_column(), classification.scores);
+                    for (column, values) in classifier
+                        .class_probability_columns()
+                        .into_iter()
+                        .zip(classification.probabilities)
+                    {
+                        table = table.with_column(column, values);
+                    }
                 }
                 Group::Track | Group::Timepoint | Group::Molecule => {
                     let mut objects = Table::build(
@@ -362,9 +362,8 @@ impl TableRequest {
                     );
                     objects = columns.append(objects, Group::Object, Aggregate::MEAN)?;
                     classifier.validate(&objects)?;
-                    let object_classes = classifier.class_codes(&objects);
-                    let object_scores = classifier.scores(&objects);
-                    let (classes, probabilities) = aggregate_classifier(
+                    let classification = classifier.classify(&objects);
+                    let (classes, probabilities, per_class) = aggregate_classifier(
                         source.as_ref(),
                         tracks.as_deref(),
                         group,
@@ -372,13 +371,19 @@ impl TableRequest {
                         &table,
                         ObjectClassifications {
                             table: &objects,
-                            classes: &object_classes,
-                            scores: &object_scores,
+                            classification: &classification,
                         },
                     );
                     table = table.with_column(classifier.class_column(), classes);
                     table =
                         table.with_column(classifier.aggregate_column(aggregate), probabilities);
+                    for (column, values) in classifier
+                        .class_probability_aggregate_columns(aggregate)
+                        .into_iter()
+                        .zip(per_class)
+                    {
+                        table = table.with_column(column, values);
+                    }
                 }
             }
         }
@@ -813,8 +818,7 @@ fn mode_category(codes: &[u32]) -> Measured {
 
 struct ObjectClassifications<'a> {
     table: &'a Table,
-    classes: &'a [Measured],
-    scores: &'a [Measured],
+    classification: &'a grana_measure::Classification,
 }
 
 fn aggregate_classifier(
@@ -824,15 +828,16 @@ fn aggregate_classifier(
     aggregate: Aggregate,
     table: &Table,
     objects: ObjectClassifications<'_>,
-) -> (Vec<Measured>, Vec<Measured>) {
+) -> (Vec<Measured>, Vec<Measured>, Vec<Vec<Measured>>) {
     let ObjectClassifications {
         table: objects,
-        classes: object_classes,
-        scores: object_scores,
+        classification,
     } = objects;
     let rows = table.rows();
+    let class_count = classification.probabilities.len();
     let mut classes = vec![Vec::<u32>::new(); rows];
     let mut scores = vec![Vec::<f64>::new(); rows];
+    let mut probabilities = vec![vec![Vec::<f64>::new(); rows]; class_count];
     source.visit_all(&mut |frame: Frame<'_>| {
         let time = frame.time();
         let held = frame.objects();
@@ -854,11 +859,17 @@ fn aggregate_classifier(
                 continue;
             };
             let target = target as usize;
-            if let Some(code) = object_classes[row as usize].present() {
+            let row = row as usize;
+            if let Some(code) = classification.classes[row].present() {
                 classes[target].push(code.round() as u32);
             }
-            if let Some(score) = object_scores[row as usize].present() {
+            if let Some(score) = classification.scores[row].present() {
                 scores[target].push(score);
+            }
+            for (class, values) in probabilities.iter_mut().enumerate() {
+                if let Some(probability) = classification.probabilities[class][row].present() {
+                    values[target].push(probability);
+                }
             }
         }
     });
@@ -870,7 +881,11 @@ fn aggregate_classifier(
         .iter()
         .map(|values| aggregate.apply(values))
         .collect();
-    (class_values, score_values)
+    let probability_values = probabilities
+        .iter()
+        .map(|rows| rows.iter().map(|values| aggregate.apply(values)).collect())
+        .collect();
+    (class_values, score_values, probability_values)
 }
 
 fn aggregate_coloc(

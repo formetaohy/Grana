@@ -392,7 +392,7 @@ impl Measurement {
     }
 
     pub fn aggregates(self) -> bool {
-        !matches!(self, Self::Position(_))
+        !matches!(self, Self::Position(_) | Self::SpineType)
     }
 
     pub fn colorable(self) -> bool {

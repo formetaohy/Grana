@@ -1336,7 +1336,7 @@ impl Decode for SetState {
         let opacity = unit(reader.f32()?)?;
         let material = grana_display::Material::new(unit(reader.f32()?)?, unit(reader.f32()?)?);
         let params = ObjectParams::decode(reader)?;
-        let track_style = Option::<TrackStyle>::decode(reader)?;
+        let track_style = TrackStyle::decode(reader)?;
         let tracks = Option::<Arc<TrackSet>>::decode(reader)?;
         let object_color = ColorState::<ObjectColor>::decode(reader)?;
         let track_color = ColorState::<TrackColor>::decode(reader)?;

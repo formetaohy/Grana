@@ -391,14 +391,6 @@ impl SceneState {
     }
 
     fn set_contents(&self, set: &SetState) -> Result<(), SceneFault> {
-        if set.kind().trackable() != set.track_style().is_some()
-            || (set.tracks().is_some() && set.track_style().is_none())
-            || (!set.kind().trackable() && set.track_color().metric.is_some())
-        {
-            return Err(fault(
-                "an object set carries a track style that its kind does not track",
-            ));
-        }
         if set
             .frames()
             .iter()
@@ -573,6 +565,19 @@ impl SceneState {
 
     fn set_metrics(&self, set: &SetState) -> Result<(), SceneFault> {
         let channels = self.channels().len();
+        if set
+            .external()
+            .iter()
+            .any(|column| grana_measure::is_classifier_key(column.key()))
+            || set
+                .formulas()
+                .iter()
+                .any(|formula| grana_measure::is_classifier_key(formula.key()))
+        {
+            return Err(fault(
+                "an external or formula column names a classifier output",
+            ));
+        }
         for (index, formula) in set.formulas().iter().enumerate() {
             if set
                 .external()
@@ -624,9 +629,7 @@ impl SceneState {
                 return Err(fault("a classifier keeps finite coefficients per feature"));
             }
             if classifier.features.iter().any(|feature| {
-                feature.trim().is_empty()
-                    || feature == grana_measure::CLASS_KEY
-                    || feature == grana_measure::PROBABILITY_KEY
+                feature.trim().is_empty() || grana_measure::is_classifier_key(feature)
             }) || classifier
                 .features
                 .iter()

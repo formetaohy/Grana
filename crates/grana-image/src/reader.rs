@@ -1069,6 +1069,39 @@ pub fn is_remote(location: &str) -> bool {
     grana_format::zarr::Root::remote(location).is_ok()
 }
 
+pub fn supported_extensions() -> &'static [String] {
+    static EXTENSIONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    EXTENSIONS.get_or_init(|| {
+        let mut held = Vec::<String>::new();
+        let mut push = |extension: &str| {
+            if !extension.is_empty()
+                && !held
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(extension))
+            {
+                held.push(extension.to_string());
+            }
+        };
+        for extension in [
+            "czi", "nd2", "lif", "lof", "lifext", "ims", "xml", "tif", "tiff", "tf2", "tf8", "btf",
+            "ome.tif", "ome.tiff", "lsm", "ndpi", "ndpis", "qptiff", "svs", "bif", "scn", "stk",
+            "nd", "eer", "gel",
+        ] {
+            push(extension);
+        }
+        for extension in grana_format::mrc::EXTENSIONS {
+            push(extension);
+        }
+        for extension in grana_format::dicom::EXTENSIONS {
+            push(extension);
+        }
+        for extension in grana_format::readout::extensions() {
+            push(extension);
+        }
+        held
+    })
+}
+
 pub fn resolve_series(source: &Source) -> Result<Source, Error> {
     match source {
         Source::File {

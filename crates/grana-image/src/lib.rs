@@ -22,7 +22,7 @@ pub use metric::Metric;
 pub use reader::{
     Format, dataset_name, is_image, is_remote, plate, plate_at, remote_digest, remote_series_count,
     remote_series_group, remote_series_names, resolve_series, series_count, series_group,
-    series_names,
+    series_names, supported_extensions,
 };
 pub use series::Series;
 pub use slice::PlaneReuse;

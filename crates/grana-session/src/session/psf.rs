@@ -61,28 +61,39 @@ impl Session {
                 let subject = session.channel_name(channel);
                 let outcome = (|| -> Result<bool, Fault> {
                     let psf = read_psf(&path)?;
-                    let scene = session
-                        .document
-                        .scene
-                        .as_ref()
-                        .ok_or(Fault::DatasetNotOpen)?;
-                    let entry = channel
-                        .checked_sub(scene.base_channels())
-                        .and_then(|index| scene.derived().get(index))
-                        .ok_or(Fault::OperatorDerivedOnly)?;
-                    let iterations = entry
-                        .spec()
-                        .restore()
-                        .ok_or_else(|| Fault::OperatorKind {
-                            name: entry.spec().name().to_string(),
-                        })?
-                        .iterations();
-                    let scene = session
+                    let iterations = {
+                        let scene = session
+                            .document
+                            .scene
+                            .as_ref()
+                            .ok_or(Fault::DatasetNotOpen)?;
+                        let entry = channel
+                            .checked_sub(scene.base_channels())
+                            .and_then(|index| scene.derived().get(index))
+                            .ok_or(Fault::OperatorDerivedOnly)?;
+                        entry
+                            .spec()
+                            .restore()
+                            .ok_or_else(|| Fault::OperatorKind {
+                                name: entry.spec().name().to_string(),
+                            })?
+                            .iterations()
+                    };
+                    let recording =
+                        session.begin_change(Edit::targeted(Action::Derived, channel as u64));
+                    let changed = session
                         .document
                         .scene
                         .as_mut()
-                        .ok_or(Fault::DatasetNotOpen)?;
-                    scene.set_restore(channel, psf, iterations)
+                        .ok_or(Fault::DatasetNotOpen)?
+                        .set_restore(channel, psf, iterations)?;
+                    if let Some(recording) = recording {
+                        session.commit_edit(recording);
+                    }
+                    if changed {
+                        session.touch();
+                    }
+                    Ok(changed)
                 })();
                 match outcome {
                     Ok(changed) => {

@@ -163,35 +163,49 @@ impl Session {
                     return;
                 };
                 let subject = session.object_name(set);
-                let outcome = (|| -> Result<(), Fault> {
+                let outcome = (|| -> Result<bool, Fault> {
                     let preset = ClassifierPreset::read(&path)?;
-                    let scene = session
+                    let held =
+                        {
+                            let scene = session
+                                .document
+                                .scene
+                                .as_ref()
+                                .ok_or(Fault::DatasetNotOpen)?;
+                            let columns = scene.classifier_columns(set)?;
+                            let mut state = preset.state()?;
+                            if state.features.iter().any(|feature| {
+                                !columns.iter().any(|column| column.key() == feature)
+                            }) {
+                                return Err(Fault::ClassifierFeatureSet);
+                            }
+                            let held = scene.objects.get(set).ok_or(Fault::SetLeft)?;
+                            state.corrections.retain(|(object, _)| {
+                                (0..held.frame_count()).any(|time| {
+                                    held.frame_handle(time)
+                                        .is_some_and(|frame| frame.index_of(*object).is_some())
+                                })
+                            });
+                            grana_measure::Classifier::restore(state)?
+                        };
+                    let recording =
+                        session.begin_change(Edit::targeted(Action::Classifier, set.raw()));
+                    let changed = session
                         .document
                         .scene
                         .as_mut()
-                        .ok_or(Fault::DatasetNotOpen)?;
-                    let columns = scene.classifier_columns(set)?;
-                    let mut state = preset.state()?;
-                    if state
-                        .features
-                        .iter()
-                        .any(|feature| !columns.iter().any(|column| column.key() == feature))
-                    {
-                        return Err(Fault::ClassifierFeatureSet);
+                        .ok_or(Fault::DatasetNotOpen)?
+                        .install_classifier(set, held);
+                    if let Some(recording) = recording {
+                        session.commit_edit(recording);
                     }
-                    let held = scene.objects.get(set).ok_or(Fault::SetLeft)?;
-                    state.corrections.retain(|(object, _)| {
-                        (0..held.frame_count()).any(|time| {
-                            held.frame_handle(time)
-                                .is_some_and(|frame| frame.index_of(*object).is_some())
-                        })
-                    });
-                    let classifier = grana_measure::Classifier::restore(state)?;
-                    scene.install_classifier(set, classifier);
-                    Ok(())
+                    if changed {
+                        session.touch();
+                    }
+                    Ok(changed)
                 })();
                 match outcome {
-                    Ok(()) => session
+                    Ok(_) => session
                         .notices
                         .say(Message::info(Notice::ClassifierImported(
                             path.display().to_string(),

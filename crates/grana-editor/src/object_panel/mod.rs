@@ -440,14 +440,7 @@ fn object<'a>(
             children.extend(boolean::controls(ctx, state, id, width));
         }
         children.extend(children_section(ctx, state, id));
-        if state
-            .scene
-            .objects
-            .get(id)
-            .is_some_and(|set| set.kind().trackable())
-        {
-            children.push(crate::track_panel::entry(ctx, state, id));
-        }
+        children.push(crate::track_panel::entry(ctx, state, id));
         children.extend(measure(ctx, state, id, time));
         children.extend(morph::controls(ctx, state, id, time));
         children.extend(distance::controls(ctx, state, id));

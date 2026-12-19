@@ -34,6 +34,7 @@ impl Channels {
         drifts: &grana_scene::Drifts,
         classifier: &PixelClassifierSpec,
         cancel: &Cancel,
+        fresh: bool,
     ) -> Result<PixelModel, Fault> {
         let level = self.level(0).map_err(Fault::from)?;
         let frames = self.pyramid.frame_count();
@@ -155,7 +156,7 @@ impl Channels {
             &samples,
             &labels,
             &weights,
-            classifier.model(),
+            if fresh { None } else { classifier.model() },
         )
     }
 }

@@ -217,6 +217,7 @@ pub enum Command {
     },
     TrainPixelClassifier {
         channel: usize,
+        fresh: bool,
     },
     ExportPixelClassifier {
         channel: usize,
@@ -1065,7 +1066,7 @@ impl Command {
             | Self::AddPixelClass { channel, .. }
             | Self::SetPixelTarget { channel, .. }
             | Self::SetPixelOutput { channel, .. }
-            | Self::TrainPixelClassifier { channel } => {
+            | Self::TrainPixelClassifier { channel, .. } => {
                 Nature::Edit(Edit::targeted(Action::Derived, *channel as u64))
             }
             Self::ExportPixelClassifier { .. } => Nature::View(None),

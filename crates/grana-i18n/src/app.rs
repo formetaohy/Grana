@@ -46,6 +46,7 @@ labels! {
 use crate::messages;
 
 messages! {
+    held_unsaved(names: &str) => "Save or discard the unsaved analysis of {names} before opening another document." / "在打开另一个文档前，请保存或放弃 {names} 的未保存分析。";
     recovery_failed(detail: &str) => "The recovery snapshot could not be written ({detail}); the unsaved analysis will be lost." / "恢复快照无法写入（{detail}）；未保存的分析将丢失。";
     saved(path: &str) => "saved {path}" / "已保存 {path}";
     recalibrate_convert(held: &str) => "The scene still holds {held}. Converting keeps the same voxels and rescales their lengths, areas and volumes; discarding drops them. Undo restores either." / "场景中仍有 {held}。换算保留同一批体素，按新标定重算长度、面积与体积；放弃则丢弃它们。两者都可撤销。";

@@ -219,6 +219,13 @@ impl Protocol {
             }
             for (index, column) in set.external.iter().enumerate() {
                 column.checked(&set.name)?;
+                if grana_measure::is_classifier_key(column.key()) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} carries the external column {}, which names a classifier output",
+                        set.name,
+                        column.key()
+                    )));
+                }
                 if set.external[..index]
                     .iter()
                     .any(|other| other.key() == column.key())
@@ -232,6 +239,13 @@ impl Protocol {
             }
             for (index, formula) in set.formulas.iter().enumerate() {
                 formula.checked(&set.name)?;
+                if grana_measure::is_classifier_key(formula.key()) {
+                    return Err(ProtocolError::Invalid(format!(
+                        "{} carries the formula column {}, which names a classifier output",
+                        set.name,
+                        formula.key()
+                    )));
+                }
                 if set
                     .external
                     .iter()
@@ -384,13 +398,7 @@ impl Protocol {
                 }
             }
             match (self.kind_of(&set.key), &set.track) {
-                (Some(kind), Some(track)) => {
-                    if !kind.trackable() {
-                        return Err(ProtocolError::Invalid(format!(
-                            "{} holds untrackable objects and cannot be tracked",
-                            set.name
-                        )));
-                    }
+                (Some(_), Some(track)) => {
                     track.checked(&set.name)?;
                 }
                 (Some(_), None) => {}

@@ -14,6 +14,7 @@ labels! {
     untrained => "not trained" / "未训练";
     train => "Train" / "训练";
     retrain => "Retrain" / "重新训练";
+    fresh_retrain => "From Scratch" / "从零训练";
     clear_strokes => "Clear Strokes" / "清除笔画";
     export => "Export Preset" / "导出预设";
     import => "Import Preset" / "导入预设";

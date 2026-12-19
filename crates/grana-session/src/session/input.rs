@@ -138,7 +138,7 @@ impl Session {
 
     pub(super) fn track_input(&self, set: ObjectSetId) -> Option<Input> {
         let object = self.document.scene.as_ref()?.objects.get(set)?;
-        let params = object.track_style()?.params();
+        let params = object.track_style().params();
         Some(Input::track(
             (0..object.frame_count())
                 .map(|time| object.frame_stamp(time))

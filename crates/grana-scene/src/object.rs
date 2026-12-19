@@ -12,9 +12,11 @@ use grana_volume::{Reach, Spacing, Stretch};
 const SPOT_STEP: f32 = 8.0;
 const SURFACE_STEP: f32 = 12.0;
 const FILAMENT_STEP: f32 = 12.0;
+const SPINE_STEP: f32 = 8.0;
 const SPOT_THICKNESS: f32 = 1.0;
 const SURFACE_THICKNESS: f32 = 2.0;
 const FILAMENT_THICKNESS: f32 = 1.0;
+const SPINE_THICKNESS: f32 = 0.5;
 const MAX_GAP: u32 = 1;
 const DIVISION_SCALE: f32 = 2.0;
 const SPOT_DIAMETER: f32 = 4.0;
@@ -331,10 +333,6 @@ impl ObjectKind {
         }
     }
 
-    pub fn trackable(self) -> bool {
-        !matches!(self, Self::Spines)
-    }
-
     pub fn measurements(self, channels: usize) -> Vec<Measurement> {
         match self {
             Self::Spots => Measurement::spots(channels),
@@ -388,29 +386,29 @@ impl ObjectKind {
         }
     }
 
-    pub fn track_style(self, spacing: Spacing) -> Option<TrackStyle> {
+    pub fn track_style(self, spacing: Spacing) -> TrackStyle {
         let voxel = spacing.min_element();
-        let (voxels, thickness) = match self {
-            Self::Spots => (SPOT_STEP, SPOT_THICKNESS),
-            Self::Surfaces | Self::Cells => (SURFACE_STEP, SURFACE_THICKNESS),
-            Self::Filaments => (FILAMENT_STEP, FILAMENT_THICKNESS),
-            Self::Spines => return None,
+        let (voxels, thickness, division) = match self {
+            Self::Spots => (SPOT_STEP, SPOT_THICKNESS, true),
+            Self::Surfaces | Self::Cells => (SURFACE_STEP, SURFACE_THICKNESS, true),
+            Self::Filaments => (FILAMENT_STEP, FILAMENT_THICKNESS, true),
+            Self::Spines => (SPINE_STEP, SPINE_THICKNESS, false),
         };
         let step = Reach::voxels(spacing, voxels);
-        Some(TrackStyle::new(
+        TrackStyle::new(
             TrackParams::new(
                 step,
                 MAX_GAP,
                 TrackEvents::new(
-                    true,
+                    division,
                     Reach::voxels(spacing, DIVISION_SCALE * voxels),
-                    true,
+                    division,
                     step,
                     0.0,
                 ),
             ),
             thickness * voxel,
-        ))
+        )
     }
 }
 
@@ -976,5 +974,70 @@ impl ObjectFrame {
             ),
             _ => return Err(grana_i18n::Fault::FrameMergeKind),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use grana_measure::{Aggregate, Group};
+    use grana_object::{
+        SpineKind, SpineSet, SpineStatistics, grouped_tracks, spine_bounds, spine_mesh,
+    };
+    use grana_volume::{
+        Calibration, ChannelInfo, Extent, Intensity, Level, Pyramid, Spacing, Statistics,
+        VoxelFormat,
+    };
+
+    use super::*;
+    use crate::{Dataset, Scene};
+
+    #[test]
+    fn spine_frames_track_and_aggregate_spine_measurements() {
+        let level = Level::new(Extent::new(16, 16, 4), Spacing::new(1.0, 1.0, 1.0));
+        let channel = ChannelInfo::new(
+            "Channel 1",
+            [1.0, 0.0, 0.0],
+            Statistics::of(Intensity::new(0.0, 1.0), 2),
+            VoxelFormat::U8,
+        );
+        let pyramid = Pyramid::new(
+            vec![level],
+            1,
+            vec![channel],
+            2,
+            1.0,
+            Calibration::Uncalibrated,
+        );
+        let mut scene = Scene::new(Dataset::synthetic("synthetic", pyramid));
+        let filaments = scene.add_object(ObjectKind::Filaments, 0);
+        let spines = scene
+            .spined_object(filaments, "spines", Vec::new())
+            .unwrap()
+            .unwrap();
+        let source = scene.objects.get(spines).unwrap().id_source();
+        let mut nodes = Vec::new();
+        for time in 0..2u32 {
+            let base = [time as f32, 0.0, 0.0];
+            let tip = [time as f32 + 0.8, 0.0, 0.0];
+            let (vertices, indices) = spine_mesh(base, tip, 0.2, 0.4, 0);
+            let (bounds, centroid) = spine_bounds(&vertices);
+            let statistics =
+                SpineStatistics::new(SpineKind::Mushroom, 0.8, 0.4, 0.2, centroid, bounds);
+            let set = SpineSet::empty(0, 1)
+                .appended(statistics, vertices, indices, None)
+                .unwrap();
+            let frame = ObjectFrame::Spines(set).committed(&source);
+            let id = frame.ids().get(0).unwrap();
+            nodes.push((0u32, time, id, centroid));
+            scene.install(spines, time, frame).unwrap();
+        }
+        let tracks = grouped_tracks(1.0, nodes).unwrap();
+        scene.install_tracks(spines, tracks).unwrap();
+        let table = scene.table(spines, Group::Track, Aggregate::MEAN).unwrap();
+        assert!(table.column("frames").is_some());
+        let length = table.materialize(table.column("length_um_mean").unwrap());
+        assert_eq!(length.len(), 1);
+        assert!((length[0].present().unwrap() - 0.8).abs() < 1.0e-9);
+        assert!(table.column("spine_type_mean").is_none());
     }
 }

@@ -399,23 +399,26 @@ impl Protocol {
                             .and_then(|id| scene.objects.get(id))
                             .map(|mask| mask.key().as_str().to_string())
                     },
-                    track: set.track_style().map(|style| TrackSpec {
-                        max_step: lateral(style.params().max_step()),
-                        max_step_y: width(style.params().max_step()),
-                        max_step_z: depth(style.params().max_step()),
-                        max_gap: style.params().max_gap(),
-                        division: style.params().division(),
-                        division_range: lateral(style.params().division_range()),
-                        division_range_y: width(style.params().division_range()),
-                        division_range_z: depth(style.params().division_range()),
-                        merge: style.params().merge(),
-                        merge_range: lateral(style.params().merge_range()),
-                        merge_range_y: width(style.params().merge_range()),
-                        merge_range_z: depth(style.params().merge_range()),
-                        merge_overlap: style.params().merge_overlap(),
-                        thickness: style.thickness(),
-                        visible: set.track_visible(),
-                    }),
+                    track: {
+                        let style = set.track_style();
+                        Some(TrackSpec {
+                            max_step: lateral(style.params().max_step()),
+                            max_step_y: width(style.params().max_step()),
+                            max_step_z: depth(style.params().max_step()),
+                            max_gap: style.params().max_gap(),
+                            division: style.params().division(),
+                            division_range: lateral(style.params().division_range()),
+                            division_range_y: width(style.params().division_range()),
+                            division_range_z: depth(style.params().division_range()),
+                            merge: style.params().merge(),
+                            merge_range: lateral(style.params().merge_range()),
+                            merge_range_y: width(style.params().merge_range()),
+                            merge_range_z: depth(style.params().merge_range()),
+                            merge_overlap: style.params().merge_overlap(),
+                            thickness: style.thickness(),
+                            visible: set.track_visible(),
+                        })
+                    },
                     curation: CurationSpec::of(set.curation()),
                     measure: (measure.set() == Some(set.id()))
                         .then(|| MeasureSpec::of(measure, scene)),

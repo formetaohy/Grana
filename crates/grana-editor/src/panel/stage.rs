@@ -378,6 +378,7 @@ fn pixel_bar<'a>(
     .press(Message::Command(
         grana_session::Command::TrainPixelClassifier {
             channel: brush.channel,
+            fresh: false,
         },
     ));
     let done = crate::view::button_with(
