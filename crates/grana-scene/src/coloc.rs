@@ -169,6 +169,10 @@ impl Coloc {
 
     pub fn result(&self) -> Option<&ColocResult> {
         let pair = self.pair?;
+        self.result_for(pair)
+    }
+
+    pub fn result_for(&self, pair: ColocPair) -> Option<&ColocResult> {
         self.results.iter().find(|result| result.pair() == pair)
     }
 

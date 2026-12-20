@@ -43,6 +43,7 @@ pub struct JointParams {
     pub tikhonov: f32,
     pub start: u32,
     pub budget: u64,
+    pub memory: Option<u64>,
 }
 
 pub type JointProgress<'a> = dyn FnMut(u32, u32) + 'a;
@@ -424,6 +425,10 @@ impl Restorer {
             params.budget > 0,
             "a joint restoration budgets at least one byte of graphics memory"
         );
+        assert!(
+            params.memory.is_none_or(|memory| memory > 0),
+            "a joint restoration budgets at least one byte of host memory"
+        );
         assert_eq!(
             initial.len() as u64,
             voxels_of(shared.dims),
@@ -463,6 +468,7 @@ impl Restorer {
                     tile: None,
                     start: params.start,
                     budget: params.budget,
+                    memory: params.memory,
                 },
                 &mut sink,
             );

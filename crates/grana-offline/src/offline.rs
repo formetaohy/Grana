@@ -26,6 +26,14 @@ const STREAM_BYTES: u64 = 4 << 30;
 
 const MAX_ATTEMPTS: usize = 8;
 
+fn evict_decode_cache() -> u64 {
+    let freed = grana_format::zarr::clear_decode_cache();
+    if freed > 0 {
+        grana_metric::observe_evicted(freed);
+    }
+    freed
+}
+
 pub enum Outcome {
     Complete { path: PathBuf },
     Picture { pixels: Vec<u8>, size: [u32; 2] },
@@ -164,7 +172,7 @@ impl Offline {
             surfaces,
             language,
             budget: _,
-            memory: _,
+            memory: memory_budget,
             jobs: _,
         } = task;
         self.peak_gpu_bytes = 0;
@@ -275,6 +283,7 @@ impl Offline {
                     scene: &scene,
                     bricks: bricks.as_ref(),
                     limit: room,
+                    memory: memory_budget,
                     cancel,
                     progress,
                 }) {
@@ -314,6 +323,7 @@ impl Offline {
             }
             if let Err(error) = self.reserve(&pyramid, allowance, detail, frame) {
                 self.renderer.release();
+                evict_decode_cache();
                 let next = (room / 2)
                     .min(detail.bricks().saturating_sub(1).max(2))
                     .max(2);
@@ -325,7 +335,10 @@ impl Offline {
                 continue 'attempt;
             }
             if self.renderer.streaming() {
-                bricks_held.grow(STREAM_BYTES);
+                let stream = memory_budget.map_or(STREAM_BYTES, |budget| {
+                    STREAM_BYTES.min((budget / 8).max(pyramid.brick_bytes().max(1)))
+                });
+                bricks_held.grow(stream);
             }
             self.record_peak(footprint.bytes());
             let reserved = layout_started.elapsed();
@@ -468,6 +481,10 @@ impl Offline {
                         surfaces.prefetch(&scene, next);
                     }
                 }
+                if let Err(fault) = self.enforce_memory(memory_budget, &mut bricks_held) {
+                    export.discard();
+                    return Outcome::Failed { detail: fault };
+                }
                 let iteration = std::time::Instant::now();
                 let key = keys.key(&scene);
                 let budget = self.renderer.splat_budget();
@@ -502,6 +519,7 @@ impl Offline {
                     let installed = self.renderer.slots();
                     export.discard();
                     self.renderer.release();
+                    evict_decode_cache();
                     let next = installed
                         .saturating_sub(1)
                         .min(room.saturating_sub(1))
@@ -569,6 +587,29 @@ impl Offline {
                 progress(frame, total);
             }
         }
+    }
+
+    fn enforce_memory(&self, budget: Option<u64>, held: &mut probe::Cache) -> Result<(), Fault> {
+        let Some(budget) = budget else {
+            return Ok(());
+        };
+        let live = grana_log::memory::meter().bytes;
+        if live <= budget {
+            return Ok(());
+        }
+        evict_decode_cache();
+        let next = (held.limit() / 2).max(1);
+        let freed = held.shrink_to(next);
+        if freed > 0 {
+            grana_metric::observe_evicted(freed);
+        }
+        let live = grana_log::memory::meter().bytes;
+        if live > budget {
+            return Err(Fault::external(format!(
+                "the render exceeded the memory budget: live_bytes={live} budget_bytes={budget}; lower --jobs, raise --memory-budget or reduce the export resolution, then rerun with --resume to continue from verified chunks"
+            )));
+        }
+        Ok(())
     }
 
     fn record_peak(&mut self, export_bytes: u64) {

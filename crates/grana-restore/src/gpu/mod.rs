@@ -53,6 +53,7 @@ pub(crate) struct JointRun {
     pub(crate) tile: Option<u32>,
     pub(crate) start: u32,
     pub(crate) budget: u64,
+    pub(crate) memory: Option<u64>,
 }
 
 pub(crate) struct Gpu {
@@ -286,9 +287,11 @@ impl Gpu {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
+            let fixed_host = voxels_of(shared.dims).saturating_mul(12);
+            let host_allowance = run.memory.map(|memory| memory.saturating_sub(fixed_host));
             let plan = match run.tile {
                 Some(edge) => crate::tile::plan(shared, views, edge),
-                None => crate::tile::choose(shared, views, budget)?,
+                None => crate::tile::choose(shared, views, budget, host_allowance)?,
             };
             peak = peak.max(plan.bytes());
             if let Some(planned) = sink.planned.as_deref_mut() {
@@ -340,6 +343,7 @@ impl Gpu {
                         if let Some(retry) = sink.retry.as_deref_mut() {
                             retry(attempts + 1, &detail);
                         }
+                        self.clear_pool();
                         budget = next;
                         continue;
                     }

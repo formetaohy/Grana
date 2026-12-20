@@ -3,11 +3,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use grana_codec::Encoder;
-use grana_measure::RelationField;
-use grana_object::TrackSet;
+use grana_measure::{
+    ColocPair, ColocSeries, ColocSettings, ColocThresholds, ObjectColoc, RelationField,
+};
+use grana_object::{RelationFrame, TrackSet};
 use grana_scene::{
-    ColocState, DistanceProfileEntry, Drifts, LocalizationSource, MaskFilter, MorphProfile,
-    ObjectSetId, Registration, SetState,
+    ColocState, DistanceProfileEntry, Drifts, LabelExport, LocalizationSource, MaskFilter,
+    MorphProfile, ObjectSetId, Registration, SetState,
 };
 use grana_store::SpillStore;
 use grana_sync::Cancel;
@@ -17,7 +19,7 @@ use crate::error::Error;
 use crate::project::LocalizationRecord;
 
 const MAGIC: &[u8; 9] = b"granastep";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const HEADER: usize = MAGIC.len() + VERSION_BYTES + LENGTH;
@@ -57,6 +59,40 @@ pub struct TrackPatch {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct RelationFramePatch {
+    pub time: u32,
+    pub frame: RelationFrame,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct RelationPatch {
+    pub source: u64,
+    pub target: u64,
+    pub shift: i32,
+    pub frames: Vec<RelationFramePatch>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ColocPatch {
+    pub pair: ColocPair,
+    pub settings: ColocSettings,
+    pub thresholds: ColocThresholds,
+    pub series: ColocSeries,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ObjectColocPatch {
+    pub set: u64,
+    pub coloc: ObjectColoc,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct LabelExportPatch {
+    pub set: u64,
+    pub export: LabelExport,
+}
+
+#[derive(Debug, PartialEq)]
 pub struct StepPatch {
     pub from: StepPosition,
     pub to: StepPosition,
@@ -68,6 +104,10 @@ pub struct StepPatch {
     pub drifts: Option<Drifts>,
     pub registration: Option<Registration>,
     pub coloc: Option<ColocState>,
+    pub coloc_steps: Vec<ColocPatch>,
+    pub relations: Vec<RelationPatch>,
+    pub object_colocs: Vec<ObjectColocPatch>,
+    pub label_exports: Vec<LabelExportPatch>,
     pub distance_profiles: Option<Vec<DistanceProfileEntry>>,
     pub profiles: Option<Vec<MorphProfile>>,
     pub mask: Option<u64>,
@@ -88,6 +128,10 @@ impl StepPatch {
             drifts: None,
             registration: None,
             coloc: None,
+            coloc_steps: Vec::new(),
+            relations: Vec::new(),
+            object_colocs: Vec::new(),
+            label_exports: Vec::new(),
             distance_profiles: None,
             profiles: None,
             mask: None,
@@ -133,6 +177,114 @@ impl Decode for TrackPatch {
         Ok(Self {
             set: reader.u64()?,
             tracks: Option::<TrackSet>::decode(reader)?,
+        })
+    }
+}
+
+impl Encode for RelationFramePatch {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u32(self.time);
+        self.frame.encode(writer);
+    }
+}
+
+impl Decode for RelationFramePatch {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        Ok(Self {
+            time: reader.u32()?,
+            frame: RelationFrame::decode(reader)?,
+        })
+    }
+}
+
+impl Encode for RelationPatch {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u64(self.source);
+        writer.u64(self.target);
+        writer.i32(self.shift);
+        self.frames.encode(writer);
+    }
+}
+
+impl Decode for RelationPatch {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let source = reader.u64()?;
+        let target = reader.u64()?;
+        if source == 0 || target == 0 {
+            return Err("a relation patch names a zero object set");
+        }
+        Ok(Self {
+            source,
+            target,
+            shift: reader.i32()?,
+            frames: Vec::<RelationFramePatch>::decode(reader)?,
+        })
+    }
+}
+
+impl Encode for ColocPatch {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        self.pair.encode(writer);
+        self.settings.encode(writer);
+        self.thresholds.encode(writer);
+        self.series.encode(writer);
+    }
+}
+
+impl Decode for ColocPatch {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let pair = ColocPair::decode(reader)?;
+        let settings = ColocSettings::decode(reader)?;
+        let thresholds = ColocThresholds::decode(reader)?;
+        let series = ColocSeries::decode(reader)?;
+        if series.pair() != pair {
+            return Err("a colocalization patch names two different channel pairs");
+        }
+        Ok(Self {
+            pair,
+            settings,
+            thresholds,
+            series,
+        })
+    }
+}
+
+impl Encode for ObjectColocPatch {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u64(self.set);
+        self.coloc.encode(writer);
+    }
+}
+
+impl Decode for ObjectColocPatch {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let set = reader.u64()?;
+        if set == 0 {
+            return Err("an object colocalization patch names a zero object set");
+        }
+        Ok(Self {
+            set,
+            coloc: ObjectColoc::decode(reader)?,
+        })
+    }
+}
+
+impl Encode for LabelExportPatch {
+    fn encode(&self, writer: &mut Encoder<'_>) {
+        writer.u64(self.set);
+        self.export.encode(writer);
+    }
+}
+
+impl Decode for LabelExportPatch {
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, &'static str> {
+        let set = reader.u64()?;
+        if set == 0 {
+            return Err("a label export patch names a zero object set");
+        }
+        Ok(Self {
+            set,
+            export: LabelExport::decode(reader)?,
         })
     }
 }
@@ -183,6 +335,10 @@ impl Encode for StepPatch {
         self.drifts.encode(writer);
         self.registration.encode(writer);
         self.coloc.encode(writer);
+        self.coloc_steps.encode(writer);
+        self.relations.encode(writer);
+        self.object_colocs.encode(writer);
+        self.label_exports.encode(writer);
         self.distance_profiles.encode(writer);
         self.profiles.encode(writer);
         match self.mask {
@@ -215,6 +371,10 @@ impl Decode for StepPatch {
         let drifts = Option::<Drifts>::decode(reader)?;
         let registration = Option::<Registration>::decode(reader)?;
         let coloc = Option::<ColocState>::decode(reader)?;
+        let coloc_steps = Vec::<ColocPatch>::decode(reader)?;
+        let relations = Vec::<RelationPatch>::decode(reader)?;
+        let object_colocs = Vec::<ObjectColocPatch>::decode(reader)?;
+        let label_exports = Vec::<LabelExportPatch>::decode(reader)?;
         let distance_profiles = Option::<Vec<DistanceProfileEntry>>::decode(reader)?;
         let profiles = Option::<Vec<MorphProfile>>::decode(reader)?;
         let mask = match reader.bool()? {
@@ -234,6 +394,10 @@ impl Decode for StepPatch {
             drifts,
             registration,
             coloc,
+            coloc_steps,
+            relations,
+            object_colocs,
+            label_exports,
             distance_profiles,
             profiles,
             mask,
@@ -373,6 +537,22 @@ mod tests {
             1.0,
             2.0,
         ));
+        patch.relations.push(RelationPatch {
+            source: 1,
+            target: 2,
+            shift: 1,
+            frames: vec![RelationFramePatch {
+                time: 0,
+                frame: RelationFrame::empty(
+                    grana_object::ObjectIds::empty(),
+                    grana_object::ObjectIds::empty(),
+                ),
+            }],
+        });
+        patch.label_exports.push(LabelExportPatch {
+            set: 1,
+            export: LabelExport::new("labels/out.ome.zarr", 2, 3),
+        });
         write_patch(&path, &patch).unwrap();
         let store = SpillStore::memory();
         let cancel = Cancel::new();

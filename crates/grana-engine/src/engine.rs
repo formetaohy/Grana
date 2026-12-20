@@ -204,6 +204,14 @@ impl Engine {
         }
     }
 
+    pub fn evict_caches(&mut self) {
+        self.cache.clear();
+        self.keys.clear();
+        for slot in self.slots.values_mut() {
+            slot.scene.clear();
+        }
+    }
+
     pub fn restart_capture(&mut self) {
         self.renderer.restart();
         for slot in self.slots.values_mut() {

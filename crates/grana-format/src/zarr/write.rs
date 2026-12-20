@@ -750,7 +750,7 @@ fn attributes(spec: &ImageSpec<'_>) -> serde_json::Map<String, Value> {
                 dropped: vec![0, 1],
                 spatial: 3,
                 measured,
-                orientations: spec.orientations,
+                orientations: crate::zarr::schema::oriented(spec.orientations, matrix, 3),
             }),
         ),
         "omero": omero(spec.channels),
@@ -893,6 +893,89 @@ mod tests {
         write_image(&path, &mut spec).unwrap();
         let image = crate::zarr::Image::open(&path).unwrap();
         assert_eq!(image.pyramid().orientations(), orientations);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn written_image_round_trips_rotation_translation_and_orientations() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-rotation-test-{}.ome.zarr",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        let basis = grana_volume::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let level = Level::of(Extent::new(4, 3, 2), basis);
+        let levels = [level];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![1; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let orientations = [
+            Some(Orientation::LeftToRight),
+            Some(Orientation::AnteriorToPosterior),
+            Some(Orientation::InferiorToSuperior),
+        ];
+        let mut spec = ImageSpec {
+            name: "rotated",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [10.0, 20.0, 30.0],
+            frames: 1,
+            interval: Some(2.0),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations,
+            fill: Fill::EveryLevel(&fill),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        };
+        write_image(&path, &mut spec).unwrap();
+        let report = crate::zarr::validate_store(&path).unwrap();
+        assert_eq!(report.version(), "0.6");
+        assert_eq!(report.systems(), 2);
+        assert!(report.transforms() >= 2);
+        let image = crate::zarr::Image::open(&path).unwrap();
+        assert_eq!(image.pyramid().orientations(), orientations);
+        let read = image.pyramid().level(0);
+        assert_eq!(read.extent(), level.extent());
+        for axis in 0..3 {
+            for component in 0..3 {
+                let got = read.basis().column(axis)[component];
+                let want = level.basis().column(axis)[component];
+                assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
+            }
+        }
+        for (got, want) in image
+            .pyramid()
+            .placement()
+            .into_iter()
+            .zip([10.0f32, 20.0, 30.0])
+        {
+            assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
+        }
+        let metadata_path = path.join("zarr.json");
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+        document["attributes"]["ome"]["multiscales"][0]["coordinateSystems"][1]["axes"][0]["orientation"]
+            ["value"] = serde_json::json!("left-to-right");
+        std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let error = crate::zarr::validate_store(&path).unwrap_err().to_string();
+        assert!(error.contains("orientation"), "{error}");
         let _ = std::fs::remove_dir_all(&path);
     }
 

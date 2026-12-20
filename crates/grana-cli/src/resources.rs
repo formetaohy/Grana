@@ -48,6 +48,22 @@ pub(crate) fn job_limit(
     }
 }
 
+pub(crate) fn live_memory() -> u64 {
+    grana_log::memory::meter().bytes
+}
+
+pub(crate) fn evict_decode(stream: &mut Stream, reason: &str) -> u64 {
+    let freed = grana_format::zarr::clear_decode_cache();
+    if freed > 0 {
+        grana_metric::observe_evicted(freed);
+        stream.emit(
+            "budget",
+            format!("action=evict cache=decode freed_bytes={freed} reason={reason}"),
+        );
+    }
+    freed
+}
+
 pub(crate) fn report(stream: &mut Stream, limits: Limits, retries: u64) -> bool {
     let metrics = grana_metric::Metrics::capture();
     let peak_memory = metrics.peak_memory_bytes();
@@ -55,15 +71,16 @@ pub(crate) fn report(stream: &mut Stream, limits: Limits, retries: u64) -> bool 
     let over_memory = limits.memory.is_some_and(|budget| peak_memory > budget);
     let over_gpu = limits.gpu.is_some_and(|budget| peak_gpu > budget);
     let mut detail = format!(
-        "peak_memory_bytes={peak_memory} budget_bytes={} over_budget={over_memory} peak_gpu_bytes={peak_gpu} gpu_budget_bytes={} over_gpu={over_gpu} jobs={} retries={}",
+        "peak_memory_bytes={peak_memory} budget_bytes={} over_budget={over_memory} peak_gpu_bytes={peak_gpu} gpu_budget_bytes={} over_gpu={over_gpu} jobs={} retries={} evicted_bytes={}",
         limits.memory.unwrap_or(0),
         limits.gpu.unwrap_or(0),
         limits.jobs.unwrap_or(0),
         metrics.retries().max(retries),
+        metrics.evicted_bytes(),
     );
     if over_memory || over_gpu {
         detail.push_str(
-            " hint=adjust the memory or graphics budget and concurrency, then rerun with --resume",
+            " hint=lower --jobs or raise --budget/--memory-budget, then rerun with --resume to continue from verified checkpoints",
         );
     }
     stream.emit("memory", detail);

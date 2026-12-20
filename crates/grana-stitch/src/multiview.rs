@@ -270,7 +270,10 @@ pub fn deconvolve(
         cancel,
         &notify,
         None,
-        DEFAULT_JOINT_BUDGET,
+        RestoreBudget {
+            gpu: DEFAULT_JOINT_BUDGET,
+            memory: None,
+        },
     )?;
     Ok(Reconstruction {
         extent: dataset.extent,
@@ -288,6 +291,7 @@ pub struct DeconvolveRequest<'a> {
     pub settings: &'a Settings,
     pub resume: Option<grana_format::zarr::Resume<'a>>,
     pub gpu_budget: u64,
+    pub memory_budget: Option<u64>,
 }
 
 pub fn deconvolve_to(
@@ -303,6 +307,7 @@ pub fn deconvolve_to(
         settings,
         resume: checkpoint,
         gpu_budget,
+        memory_budget,
     } = *request;
     let notify = RefCell::new(notify);
     let mut iterations = match checkpoint {
@@ -336,7 +341,10 @@ pub fn deconvolve_to(
         cancel,
         &notify,
         iterations.as_mut(),
-        gpu_budget,
+        RestoreBudget {
+            gpu: gpu_budget,
+            memory: memory_budget,
+        },
     )?;
     let values = restored.values;
     let resumed_iterations = restored.resumed;
@@ -555,6 +563,12 @@ struct Restored {
     retries: u32,
 }
 
+#[derive(Clone, Copy)]
+struct RestoreBudget {
+    gpu: u64,
+    memory: Option<u64>,
+}
+
 fn restore(
     views: &[Prepared],
     dataset: &Dataset,
@@ -562,13 +576,27 @@ fn restore(
     cancel: &Cancel,
     notify: &RefCell<&mut dyn FnMut(DeconvolveUpdate)>,
     mut checkpoint: Option<&mut IterationCheckpoint>,
-    gpu_budget: u64,
+    budget: RestoreBudget,
 ) -> Result<Restored, Error> {
+    let RestoreBudget {
+        gpu: gpu_budget,
+        memory: memory_budget,
+    } = budget;
     let extent = dataset.extent;
     let spacing = dataset.spacing;
     let origin = dataset.origin;
     let shared = dims_of(extent);
     let count = shared[0] * shared[1] * shared[2];
+    if let Some(budget) = memory_budget {
+        let fixed = count as u64 * 12;
+        if budget <= fixed {
+            return Err(Error::new(format!(
+                "the deconvolution needs at least {:.1} MiB of host memory for its full volume buffers, above the {:.1} MiB --memory-budget; raise --memory-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
+                fixed as f64 / (1u64 << 20) as f64,
+                budget as f64 / (1u64 << 20) as f64,
+            )));
+        }
+    }
     let blend_edge = 32u32;
     let planes = extent.z().div_ceil(blend_edge) as usize;
     let total = planes + settings.iterations as usize;
@@ -701,6 +729,7 @@ fn restore(
                     tikhonov: settings.tikhonov,
                     start,
                     budget: gpu_budget,
+                    memory: memory_budget,
                 },
                 sink,
                 cancel,

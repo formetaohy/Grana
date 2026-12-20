@@ -3442,6 +3442,88 @@ impl Scene {
         self.sync_coloc_mask();
     }
 
+    pub fn restore_coloc_step(
+        &mut self,
+        pair: grana_measure::ColocPair,
+        settings: grana_measure::ColocSettings,
+        thresholds: grana_measure::ColocThresholds,
+        series: grana_measure::ColocSeries,
+    ) -> Result<(), grana_i18n::Fault> {
+        let fail = |detail: String| grana_i18n::Fault::external(detail);
+        if pair.a() >= self.channels.len() || pair.b() >= self.channels.len() {
+            return Err(fail(format!(
+                "the colocalization pair ({}, {}) names a channel outside the {} channels",
+                pair.a(),
+                pair.b(),
+                self.channels.len()
+            )));
+        }
+        if series.pair() != pair {
+            return Err(fail(format!(
+                "the colocalization series measures ({}, {}) instead of ({}, {})",
+                series.pair().a(),
+                series.pair().b(),
+                pair.a(),
+                pair.b()
+            )));
+        }
+        let mask = self.mask_key().map(|mask| mask.set().raw());
+        if series.mask() != mask {
+            return Err(fail(
+                "the colocalization series does not match the analysis mask of its scene"
+                    .to_string(),
+            ));
+        }
+        self.coloc.set_settings(settings);
+        self.coloc.set_pair(pair, self.channels.len());
+        self.coloc.install(series);
+        self.coloc.set_thresholds(thresholds);
+        self.sync_coloc_mask();
+        Ok(())
+    }
+
+    pub fn restore_relation(
+        &mut self,
+        source: ObjectSetId,
+        target: ObjectSetId,
+        shift: i32,
+        time: u32,
+        frame: grana_object::RelationFrame,
+    ) -> bool {
+        let Some(set) = self.objects.get(source) else {
+            return false;
+        };
+        if self.objects.get(target).is_none() || set.relation(target, shift).is_none() {
+            return false;
+        }
+        self.objects
+            .install_relation(source, target, shift, time, frame);
+        self.objects
+            .get(source)
+            .and_then(|set| set.relation(target, shift))
+            .is_some_and(|relation| relation.frame(time).is_some())
+    }
+
+    pub fn restore_object_coloc(
+        &mut self,
+        id: ObjectSetId,
+        coloc: grana_measure::ObjectColoc,
+    ) -> bool {
+        if self.objects.get(id).is_none() {
+            return false;
+        }
+        self.objects.set_object_coloc(id, Some(coloc));
+        true
+    }
+
+    pub fn restore_label_export(&mut self, id: ObjectSetId, export: crate::LabelExport) -> bool {
+        if self.objects.get(id).is_none() {
+            return false;
+        }
+        self.set_label_export(id, Some(export));
+        true
+    }
+
     pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
         let applied = self.objects.apply_curation(id)?;
         self.retain_track_selection(id);

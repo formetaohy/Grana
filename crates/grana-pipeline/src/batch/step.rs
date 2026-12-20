@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use grana_i18n::Fault;
-use grana_project::{LocalizationRecord, StepPatch, StepPosition, TrackPatch};
+use grana_project::{
+    ColocPatch, LabelExportPatch, LocalizationRecord, ObjectColocPatch, RelationFramePatch,
+    RelationPatch, StepPatch, StepPosition, TrackPatch,
+};
 use grana_protocol::Step;
 use grana_scene::{ObjectSetId, Scene};
 use grana_store::SpillStore;
@@ -86,6 +89,51 @@ pub(super) fn summary(patch: &StepPatch, localization_total: usize) -> String {
     for (set, _) in &patch.localization_sources {
         text.push_str(&format!("|localization_source:{set}"));
     }
+    for relation in &patch.relations {
+        let rows = relation
+            .frames
+            .iter()
+            .map(|entry| entry.frame.sources().len() + entry.frame.pairs().len())
+            .sum::<usize>();
+        text.push_str(&format!(
+            "|relation:{}:{}:{}:frames={}:rows={rows}",
+            relation.source,
+            relation.target,
+            relation.shift,
+            relation.frames.len()
+        ));
+    }
+    for coloc in &patch.coloc_steps {
+        text.push_str(&format!(
+            "|coloc_step:{}:{}:bins={}:frames={}:thresholds={:08x}:{:08x}",
+            coloc.pair.a(),
+            coloc.pair.b(),
+            coloc.series.bins(),
+            coloc.series.frames().len(),
+            coloc.thresholds.a().to_bits(),
+            coloc.thresholds.b().to_bits(),
+        ));
+    }
+    for object in &patch.object_colocs {
+        let objects = object.coloc.frames().iter().map(Vec::len).sum::<usize>();
+        text.push_str(&format!(
+            "|object_coloc:{}:{}:{}:level={}:frames={}:objects={objects}",
+            object.set,
+            object.coloc.pair().a(),
+            object.coloc.pair().b(),
+            object.coloc.level(),
+            object.coloc.frames().len(),
+        ));
+    }
+    for label in &patch.label_exports {
+        text.push_str(&format!(
+            "|label_export:{}:{}:{}:{}",
+            label.set,
+            label.export.path(),
+            label.export.frames(),
+            label.export.labels(),
+        ));
+    }
     text.push_str(&format!(
         "|localizations:{localization_total}|drifts:{}|registration:{}|coloc:{}|mask:{:?}:{:.4}:{}",
         patch.drifts.is_some(),
@@ -140,11 +188,87 @@ pub(super) fn capture(
         };
         for index in start..end {
             let step = replay.step_at(index);
+            let mut snapshot = true;
             match step {
                 Step::Drift { .. } => patch.drifts = Some(scene.drifts().clone()),
                 Step::Register { .. } => patch.registration = Some(scene.registration().clone()),
-                Step::Detect { .. } | Step::Coloc { .. } => {
+                Step::Detect { .. } => {
                     patch.coloc = Some(scene.coloc.state());
+                }
+                Step::Coloc { pair, .. } => {
+                    let (pair, _) = replay.pair(*pair);
+                    let result = scene
+                        .coloc
+                        .result_for(pair)
+                        .expect("a recorded colocalization step holds its result");
+                    patch.coloc_steps.push(ColocPatch {
+                        pair,
+                        settings: scene.coloc.settings(),
+                        thresholds: result.thresholds(),
+                        series: result.series().clone(),
+                    });
+                    snapshot = false;
+                }
+                Step::Relation {
+                    source,
+                    target,
+                    shift,
+                    ..
+                } => {
+                    let state = scene
+                        .object_state(*source)
+                        .expect("a recorded relation names its source object set");
+                    let relation = state
+                        .relations()
+                        .iter()
+                        .find(|relation| {
+                            relation.target() == target.raw() && relation.shift() == *shift
+                        })
+                        .expect("a recorded relation was declared by its protocol");
+                    patch.relations.push(RelationPatch {
+                        source: source.raw(),
+                        target: target.raw(),
+                        shift: *shift,
+                        frames: relation
+                            .frames()
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(time, frame)| {
+                                frame.as_ref().map(|frame| RelationFramePatch {
+                                    time: time as u32,
+                                    frame: frame.as_ref().clone(),
+                                })
+                            })
+                            .collect(),
+                    });
+                    snapshot = false;
+                }
+                Step::ObjectColoc { set, .. } => {
+                    let state = scene
+                        .object_state(*set)
+                        .expect("a recorded object colocalization names its object set");
+                    let coloc = state
+                        .object_coloc()
+                        .expect("a recorded object colocalization holds its result");
+                    patch.object_colocs.push(ObjectColocPatch {
+                        set: set.raw(),
+                        coloc: coloc.clone(),
+                    });
+                    snapshot = false;
+                }
+                Step::Labels { set } => {
+                    let state = scene
+                        .object_state(*set)
+                        .expect("a recorded label export names its object set");
+                    let export = state
+                        .label_export()
+                        .clone()
+                        .expect("a recorded label export holds its store");
+                    patch.label_exports.push(LabelExportPatch {
+                        set: set.raw(),
+                        export,
+                    });
+                    snapshot = false;
                 }
                 Step::Localize { set, .. } => {
                     if let Some(state) = scene.object_state(*set)
@@ -152,10 +276,11 @@ pub(super) fn capture(
                     {
                         patch.localization_sources.push((set.raw(), source.clone()));
                     }
+                    snapshot = false;
                 }
                 _ => {}
             }
-            if !matches!(step, Step::Localize { .. }) {
+            if snapshot {
                 for set in step.touched_sets() {
                     add_set(set);
                 }
@@ -272,6 +397,10 @@ fn apply(
         drifts,
         registration,
         coloc,
+        coloc_steps,
+        relations,
+        object_colocs,
+        label_exports,
         distance_profiles,
         profiles,
         mask,
@@ -294,6 +423,28 @@ fn apply(
         let id = set_id(*raw)?;
         if scene.object_state(id).is_none() {
             return Err(fail(format!("the object set {raw} is missing")));
+        }
+    }
+    for relation in &relations {
+        let source = set_id(relation.source)?;
+        let target = set_id(relation.target)?;
+        if scene.object_state(source).is_none() || scene.object_state(target).is_none() {
+            return Err(fail(format!(
+                "the relation of {} to {} names a missing object set",
+                relation.source, relation.target
+            )));
+        }
+    }
+    for object in &object_colocs {
+        let id = set_id(object.set)?;
+        if scene.object_state(id).is_none() {
+            return Err(fail(format!("the object set {} is missing", object.set)));
+        }
+    }
+    for label in &label_exports {
+        let id = set_id(label.set)?;
+        if scene.object_state(id).is_none() {
+            return Err(fail(format!("the object set {} is missing", label.set)));
         }
     }
     if let Some(drifts) = drifts {
@@ -358,6 +509,57 @@ fn apply(
     scene.set_mask_filter(mask_filter);
     if let Some(coloc) = coloc {
         scene.restore_coloc(coloc);
+    }
+    for coloc in coloc_steps {
+        scene
+            .restore_coloc_step(coloc.pair, coloc.settings, coloc.thresholds, coloc.series)
+            .map_err(|fault| fail(fault.to_string()))?;
+    }
+    for relation in relations {
+        let source = set_id(relation.source)?;
+        let target = set_id(relation.target)?;
+        for entry in relation.frames {
+            if !scene.restore_relation(source, target, relation.shift, entry.time, entry.frame) {
+                return Err(fail(format!(
+                    "the relation of {} to {} at offset {} does not accept frame {}",
+                    relation.source, relation.target, relation.shift, entry.time
+                )));
+            }
+        }
+    }
+    for object in object_colocs {
+        let id = set_id(object.set)?;
+        if !scene.restore_object_coloc(id, object.coloc.clone()) {
+            return Err(fail(format!("the object set {} is missing", object.set)));
+        }
+        if scene
+            .object_state(id)
+            .and_then(|state| state.object_coloc().cloned())
+            .as_ref()
+            != Some(&object.coloc)
+        {
+            return Err(fail(format!(
+                "the object set {} does not match its object colocalization checkpoint",
+                object.set
+            )));
+        }
+    }
+    for label in label_exports {
+        let id = set_id(label.set)?;
+        if !scene.restore_label_export(id, label.export.clone()) {
+            return Err(fail(format!("the object set {} is missing", label.set)));
+        }
+        if scene
+            .object_state(id)
+            .and_then(|state| state.label_export().clone())
+            .as_ref()
+            != Some(&label.export)
+        {
+            return Err(fail(format!(
+                "the object set {} does not match its label export checkpoint",
+                label.set
+            )));
+        }
     }
     if let Some(profiles) = profiles {
         scene.profiles.restore(profiles);

@@ -99,6 +99,46 @@ pub(crate) fn placement(level: Level, spatial: usize) -> [[f64; 3]; 3] {
     matrix
 }
 
+pub(crate) fn oriented(
+    orientations: [Option<Orientation>; 3],
+    matrix: [[f64; 3]; 3],
+    spatial: usize,
+) -> [Option<Orientation>; 3] {
+    const TOLERANCE: f64 = 1.0e-4;
+    let mut output = [None; 3];
+    for row in 0..spatial {
+        let mut found = None;
+        let mut aligned = true;
+        for (column, &value) in matrix[row].iter().enumerate().take(spatial) {
+            if value.abs() > 1.0 - TOLERANCE {
+                if found.is_some() {
+                    aligned = false;
+                    break;
+                }
+                found = Some((column, value.signum()));
+            } else if value.abs() > TOLERANCE {
+                aligned = false;
+                break;
+            }
+        }
+        if !aligned {
+            continue;
+        }
+        let Some((column, sign)) = found else {
+            continue;
+        };
+        let input = spatial - 1 - column;
+        output[row] = orientations[input].map(|orientation| {
+            if sign > 0.0 {
+                orientation
+            } else {
+                orientation.reversed()
+            }
+        });
+    }
+    output
+}
+
 pub(crate) fn rotated(level: Level, spatial: usize) -> bool {
     let matrix = placement(level, spatial);
     let reference = match spatial {

@@ -531,6 +531,7 @@ fn run_inner(
         convention,
         size,
         budget,
+        memory,
         samples,
         limit,
         output: &script.output,
@@ -819,6 +820,7 @@ struct Driver<'a> {
     convention: Convention,
     size: [u32; 2],
     budget: u64,
+    memory: Option<u64>,
     samples: Driving,
     limit: Duration,
     output: &'a Path,
@@ -877,6 +879,37 @@ impl Driver<'_> {
             }
             if let Some(report) = grana_gpu::health() {
                 return Err(report.detail);
+            }
+            if let Some(budget) = self.memory {
+                let live = crate::resources::live_memory();
+                if live > budget {
+                    crate::resources::evict_decode(self.stream, "session-memory");
+                    self.engine.evict_caches();
+                    let live = crate::resources::live_memory();
+                    if live > budget {
+                        return Err(format!(
+                            "the session exceeded the memory budget: live_bytes={live} budget_bytes={budget}; lower --jobs, raise --memory-budget or reduce the viewport, then rerun with --resume to continue from verified step checkpoints"
+                        ));
+                    }
+                }
+            }
+            let residency = self.engine.statistics().residency();
+            if residency > self.budget {
+                self.engine.evict_caches();
+                let residency = self.engine.statistics().residency();
+                if residency > self.budget {
+                    return Err(format!(
+                        "the session exceeded the graphics budget: residency_bytes={residency} budget_bytes={}; lower --jobs or raise --budget, then rerun with --resume to continue from verified step checkpoints",
+                        self.budget
+                    ));
+                }
+                self.stream.emit(
+                    "budget",
+                    format!(
+                        "action=evict cache=engine residency_bytes={residency} budget_bytes={}",
+                        self.budget
+                    ),
+                );
             }
             if memory_reported.elapsed() >= Duration::from_secs(1) {
                 let reporting = Instant::now();

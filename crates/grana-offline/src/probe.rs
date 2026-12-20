@@ -27,6 +27,7 @@ pub(crate) struct Scan<'a> {
     pub(crate) scene: &'a Scene,
     pub(crate) bricks: &'a dyn Bricks,
     pub(crate) limit: usize,
+    pub(crate) memory: Option<u64>,
     pub(crate) cancel: &'a Cancel,
     pub(crate) progress: &'a mut dyn FnMut(u32, u32),
 }
@@ -38,6 +39,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
         scene,
         bricks,
         limit,
+        memory,
         cancel,
         progress,
     } = scan;
@@ -75,7 +77,12 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
     let mut summaries = HashMap::<(u32, usize), Vec<u64>>::new();
     let mut probed = BTreeSet::<(u32, usize)>::new();
     let cache_bytes = (limit as u64).saturating_mul(pyramid.brick_bytes().max(1));
-    let mut cache = Cache::new(cache_bytes.min(CACHE_LIMIT));
+    let cache_limit = memory.map_or(CACHE_LIMIT, |budget| {
+        (budget / 8)
+            .max(pyramid.brick_bytes().max(1))
+            .min(CACHE_LIMIT)
+    });
+    let mut cache = Cache::new(cache_bytes.min(cache_limit));
     let mut counts = Vec::with_capacity(views.len());
     'views: for (time, levels) in &views {
         let warps = scene.drift_warps(*time);
@@ -234,6 +241,25 @@ impl Cache {
 
     pub(crate) fn grow(&mut self, limit: u64) {
         self.limit = limit;
+    }
+
+    pub(crate) fn limit(&self) -> u64 {
+        self.limit
+    }
+
+    pub(crate) fn shrink_to(&mut self, limit: u64) -> u64 {
+        let target = limit.min(self.limit);
+        self.limit = target;
+        let before = self.bytes;
+        while self.bytes > self.limit {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(dropped) = self.entries.remove(&oldest) {
+                self.bytes -= dropped.bytes();
+            }
+        }
+        before - self.bytes
     }
 
     pub(crate) fn insert(&mut self, request: BrickRequest, packed: PackedBrick) {

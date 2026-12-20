@@ -669,13 +669,13 @@ fn element_transform(axes: &[&str]) -> (Vec<Value>, Value) {
         .iter()
         .map(|axis| match *axis {
             "c" => json!({ "name": "c", "type": "channel" }),
-            other => json!({ "name": other, "type": "space", "unit": "micrometer" }),
+            other => json!({ "name": other, "type": "space", "unit": "unit" }),
         })
         .collect::<Vec<_>>();
     let output_axes = ["x", "y", "z"]
         .into_iter()
         .filter(|axis| axes.contains(axis))
-        .map(|axis| json!({ "name": axis, "type": "space", "unit": "micrometer" }))
+        .map(|axis| json!({ "name": axis, "type": "space", "unit": "unit" }))
         .collect::<Vec<_>>();
     let mut rows = vec![vec![0.0; axes.len() + 1]; output_axes.len()];
     for (row, axis) in output_axes.iter().enumerate() {
@@ -705,12 +705,12 @@ struct RasterTransform {
     datasets: Vec<Value>,
 }
 
-fn spatial_axis(name: &str, unit: bool, orientation: Option<Orientation>) -> Value {
+fn spatial_axis(name: &str, unit: Option<&str>, orientation: Option<Orientation>) -> Value {
     let mut axis = Map::new();
     axis.insert("name".to_string(), Value::String(name.to_string()));
     axis.insert("type".to_string(), Value::String("space".to_string()));
-    if unit {
-        axis.insert("unit".to_string(), Value::String("micrometer".to_string()));
+    if let Some(unit) = unit {
+        axis.insert("unit".to_string(), Value::String(unit.to_string()));
     }
     if let Some(orientation) = orientation {
         axis.insert(
@@ -738,6 +738,7 @@ fn raster_transform(
     placement: [f32; 3],
     image: bool,
     orientations: [Option<Orientation>; 3],
+    unit: &str,
 ) -> Result<RasterTransform, String> {
     if levels.is_empty() {
         return Err("a SpatialData raster holds at least one level".to_string());
@@ -749,23 +750,30 @@ fn raster_transform(
     } else {
         ["z", "y", "x"].as_slice()
     };
+    let matrix = crate::zarr::schema::placement(levels[0], 3);
+    let output_orientations = crate::zarr::schema::oriented(orientations, matrix, 3);
     let axis_json = axes
         .iter()
         .map(|axis| match *axis {
             "c" => json!({ "name": "c", "type": "channel" }),
-            other => spatial_axis(other, false, component_orientation(orientations, other)),
+            other => spatial_axis(other, None, component_orientation(orientations, other)),
         })
         .collect::<Vec<_>>();
     let input_axes = axes
         .iter()
         .map(|axis| match *axis {
             "c" => json!({ "name": "c", "type": "channel" }),
-            other => spatial_axis(other, true, component_orientation(orientations, other)),
+            other => spatial_axis(
+                other,
+                Some(unit),
+                component_orientation(orientations, other),
+            ),
         })
         .collect::<Vec<_>>();
     let output_axes = ["x", "y", "z"]
         .into_iter()
-        .map(|axis| spatial_axis(axis, true, component_orientation(orientations, axis)))
+        .enumerate()
+        .map(|(component, axis)| spatial_axis(axis, Some(unit), output_orientations[component]))
         .collect::<Vec<_>>();
     let centre = levels[0].voxel_center([0.0, 0.0, 0.0]);
     let origin =
@@ -854,7 +862,12 @@ fn image(root: &Path, spec: &mut SpatialImageSpec<'_>) -> Result<(), String> {
         }),
         "every SpatialData channel shares the sample format and fill value"
     );
-    let transform = raster_transform(spec.levels, spec.placement, true, spec.orientations)?;
+    let unit = if spec.calibration.measured() {
+        "micrometer"
+    } else {
+        "unit"
+    };
+    let transform = raster_transform(spec.levels, spec.placement, true, spec.orientations, unit)?;
     let multiscales = multiscale(spec.name, transform);
     let mut attributes = Map::new();
     attributes.insert(
@@ -986,13 +999,16 @@ fn image(root: &Path, spec: &mut SpatialImageSpec<'_>) -> Result<(), String> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LabelKind {
+    U8,
     U16,
     U32,
 }
 
 impl LabelKind {
     fn of(labels: usize) -> Self {
-        if labels <= usize::from(u16::MAX) {
+        if labels <= usize::from(u8::MAX) {
+            Self::U8
+        } else if labels <= usize::from(u16::MAX) {
             Self::U16
         } else {
             Self::U32
@@ -1001,6 +1017,7 @@ impl LabelKind {
 
     fn data_type(self) -> DataType {
         match self {
+            Self::U8 => data_type::uint8(),
             Self::U16 => data_type::uint16(),
             Self::U32 => data_type::uint32(),
         }
@@ -1008,6 +1025,7 @@ impl LabelKind {
 
     fn fill(self) -> FillValue {
         match self {
+            Self::U8 => FillValue::from(0u8),
             Self::U16 => FillValue::from(0u16),
             Self::U32 => FillValue::from(0u32),
         }
@@ -1016,6 +1034,13 @@ impl LabelKind {
 
 trait Sample: Element + Copy + Default {
     fn of(value: u32) -> Result<Self, String>;
+}
+
+impl Sample for u8 {
+    fn of(value: u32) -> Result<Self, String> {
+        u8::try_from(value)
+            .map_err(|_| format!("a uint8 label image cannot hold the label {value}"))
+    }
 }
 
 impl Sample for u16 {
@@ -1056,7 +1081,13 @@ fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
         !spec.levels.is_empty(),
         "a SpatialData label image holds at least one level"
     );
-    let transform = raster_transform(spec.levels, spec.placement, false, spec.orientations)?;
+    let transform = raster_transform(
+        spec.levels,
+        spec.placement,
+        false,
+        spec.orientations,
+        "unit",
+    )?;
     let multiscales = multiscale(spec.name, transform);
     let colors = (1..=spec.labels)
         .map(|label| {
@@ -1162,6 +1193,7 @@ fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
             level: level_index,
         };
         match kind {
+            LabelKind::U8 => write_label_level::<u8>(&context, &mut report)?,
             LabelKind::U16 => write_label_level::<u16>(&context, &mut report)?,
             LabelKind::U32 => write_label_level::<u32>(&context, &mut report)?,
         }
@@ -1818,6 +1850,111 @@ mod tests {
             }
         });
         format!("http://{address}")
+    }
+
+    #[test]
+    fn spatial_store_round_trips_rotated_raster_and_labels() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-spatial-rotation-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let basis = grana_volume::Basis::new([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let level = Level::of(Extent::new(4, 3, 2), basis);
+        let levels = [level];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 2000.0),
+            window: Intensity::new(0.0, 2000.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: grana_volume::VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U16(vec![1; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let orientations = [
+            Some(Orientation::LeftToRight),
+            Some(Orientation::AnteriorToPosterior),
+            Some(Orientation::InferiorToSuperior),
+        ];
+        let mut store = SpatialStore::create(&root).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "img-t0000",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [10.0, 20.0, 30.0],
+            sample: VoxelFormat::U16,
+            calibration: Calibration::Declared,
+            orientations,
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        let label_fill = |_: usize,
+                          _: u32,
+                          _: [u32; 3],
+                          extent: [u32; 3],
+                          data: &mut [u32]|
+         -> Result<(), String> {
+            let count = (extent[0] * extent[1] * extent[2]) as usize;
+            for value in data.iter_mut().take(count) {
+                *value = 1;
+            }
+            Ok(())
+        };
+        let properties = vec![(1, "Object 1".to_string())];
+        let mut label_progress = |_: usize, _: usize| {};
+        let mut label = SpatialLabelSpec {
+            name: "spots-t0000",
+            labels: 1,
+            color: [1.0, 0.0, 0.0],
+            opacity: 1.0,
+            properties: &properties,
+            levels: &levels,
+            placement: [10.0, 20.0, 30.0],
+            orientations,
+            fill: &label_fill,
+            cancel: &cancel,
+            progress: &mut label_progress,
+        };
+        store.label(&mut label).unwrap();
+        store.commit().unwrap();
+        let report = crate::zarr::validate_store(&root).unwrap();
+        assert_eq!(report.kind(), crate::zarr::ValidationKind::SpatialData);
+        assert_eq!(report.version(), "0.4");
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        let reader = crate::zarr::Image::open_spatial(handle, "/images/img-t0000").unwrap();
+        assert_eq!(reader.pyramid().orientations(), orientations);
+        let read = reader.pyramid().level(0);
+        for axis in 0..3 {
+            for component in 0..3 {
+                let got = read.basis().column(axis)[component];
+                let want = level.basis().column(axis)[component];
+                assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
+            }
+        }
+        for (got, want) in reader
+            .pyramid()
+            .placement()
+            .into_iter()
+            .zip([10.0f32, 20.0, 30.0])
+        {
+            assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
+        }
+        let label_meta: Value = serde_json::from_slice(
+            &std::fs::read(root.join("labels/spots-t0000/0/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(label_meta["data_type"], json!("uint8"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

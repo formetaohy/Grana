@@ -42,19 +42,32 @@ impl Container {
             path: root.tag("/"),
             detail: "the spatialdata_attrs metadata is not an object".to_string(),
         })?;
-        let version = attrs
-            .get("version")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::Metadata {
-                path: root.tag("/"),
-                detail: "the spatialdata_attrs metadata names no version".to_string(),
-            })?;
+        let Some(version) = attrs.get("version") else {
+            return Ok(Some(Self::Legacy));
+        };
+        let version = version.as_str().ok_or_else(|| Error::Metadata {
+            path: root.tag("/"),
+            detail: "the spatialdata_attrs version is not a string".to_string(),
+        })?;
         match version {
             "0.1" => Ok(Some(Self::Legacy)),
-            "0.2" => Ok(Some(Self::Storage04)),
+            "0.2" => {
+                let format = root.zarr_format()?;
+                if format != 3 {
+                    return Err(Error::Metadata {
+                        path: root.tag("/"),
+                        detail: format!(
+                            "the SpatialData container format 0.2 requires Zarr v3, but the store is Zarr v{format}"
+                        ),
+                    });
+                }
+                Ok(Some(Self::Storage04))
+            }
             other => Err(Error::Unsupported {
                 path: root.tag("/"),
-                detail: format!("the SpatialData container version `{other}` is not supported"),
+                detail: format!(
+                    "the SpatialData container version `{other}` is not supported; storage format 0.4 uses container 0.2 (Zarr v3)"
+                ),
             }),
         }
     }
@@ -62,6 +75,23 @@ impl Container {
 
 pub(crate) fn storage04(root: &Root) -> Result<bool, Error> {
     Ok(Container::of_root(root)? == Some(Container::Storage04))
+}
+
+pub(crate) fn legacy(root: &Root) -> Result<bool, Error> {
+    if Container::of_root(root)? == Some(Container::Legacy) {
+        return Ok(true);
+    }
+    if root.zarr_format()? != 2 {
+        return Ok(false);
+    }
+    for kind in ["images", "labels", "shapes", "points", "tables"] {
+        if let Some(children) = root.children_optional(kind)?
+            && !children.is_empty()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn require_version(
@@ -141,7 +171,17 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
     if Container::of_root(root)? != Some(Container::Storage04) {
         return Err(Error::Unsupported {
             path: root.tag("/"),
-            detail: "the store is not a SpatialData storage format 0.2 container".to_string(),
+            detail: "the store is not a SpatialData storage format 0.4 (container 0.2) store"
+                .to_string(),
+        });
+    }
+    let format = root.zarr_format()?;
+    if format != 3 {
+        return Err(Error::Metadata {
+            path: root.tag("/"),
+            detail: format!(
+                "the SpatialData container format 0.2 requires Zarr v3, but the store is Zarr v{format}"
+            ),
         });
     }
     validate_namespace(root, "/")?;
@@ -165,12 +205,19 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
                 path: root.tag(&labels_group),
                 detail: "the labels group lists no labels".to_string(),
             })?;
+        let mut listed = HashSet::new();
         for name in names {
             let name = name.as_str().ok_or_else(|| Error::Metadata {
                 path: root.tag(&labels_group),
                 detail: "a label name is not a string".to_string(),
             })?;
             validate_name(root, &labels_group, name)?;
+            if !listed.insert(name.to_string()) {
+                return Err(Error::Metadata {
+                    path: root.tag(&labels_group),
+                    detail: format!("the labels group lists `{name}` twice"),
+                });
+            }
             let group = hcs::join(&labels_group, name);
             let opened = zarrs::group::Group::open(root.listable(), &group).map_err(|error| {
                 Error::Open {
@@ -197,6 +244,18 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
                         detail: error.to_string(),
                     }
                 })?;
+            }
+        }
+        if let Some(children) = root.children_optional(&labels_group)? {
+            for child in children {
+                if !listed.contains(&child) {
+                    return Err(Error::Metadata {
+                        path: root.tag(&labels_group),
+                        detail: format!(
+                            "the label group `{child}` is not listed in the labels metadata"
+                        ),
+                    });
+                }
             }
         }
     }
@@ -1213,19 +1272,21 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
         });
     }
     require_version(root, group, &attributes, "0.2")?;
+    let mut named_columns = Vec::new();
     if storage04(root)?
         && let Some(attrs) = attributes
             .get("spatialdata_attrs")
             .and_then(Value::as_object)
     {
         for key in ["feature_key", "instance_key"] {
-            if let Some(value) = attrs.get(key)
-                && value.as_str().is_none_or(str::is_empty)
-            {
-                return Err(Error::Metadata {
-                    path: origin.clone(),
-                    detail: format!("the points `{key}` is not a column name"),
-                });
+            if let Some(value) = attrs.get(key) {
+                let Some(name) = value.as_str().filter(|name| !name.is_empty()) else {
+                    return Err(Error::Metadata {
+                        path: origin.clone(),
+                        detail: format!("the points `{key}` is not a column name"),
+                    });
+                };
+                named_columns.push((key, name.to_string()));
             }
         }
     }
@@ -1367,11 +1428,20 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
         }
     }
     check_row_ids(&origin, &row_ids, false)?;
+    let columns = columns.unwrap_or_default();
+    for (key, column) in &named_columns {
+        if !columns.iter().any(|(name, _)| name == column) {
+            return Err(Error::Metadata {
+                path: origin.clone(),
+                detail: format!("the points `{key}` names the missing column `{column}`"),
+            });
+        }
+    }
     Ok(Points {
         name: name.to_string(),
         positions,
         row_ids,
-        columns: columns.unwrap_or_default(),
+        columns,
     })
 }
 

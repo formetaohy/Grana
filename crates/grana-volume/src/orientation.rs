@@ -278,6 +278,15 @@ impl Orientation {
         Self::ALL.into_iter().find(|held| held.name() == name)
     }
 
+    pub fn reversed(self) -> Self {
+        let source = self.source();
+        let target = self.target();
+        Self::ALL
+            .into_iter()
+            .find(|held| held.source() == target && held.target() == source)
+            .expect("an anatomical orientation has its reverse")
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::LeftToRight => "left-to-right",

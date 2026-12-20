@@ -208,6 +208,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
             if fault == Fault::Cancelled {
                 stream.done(true);
             } else {
+                crate::resources::evict_decode(&mut stream, "render-failure");
                 crate::resources::report(&mut stream, limits, 0);
                 stream.failed(&fault);
             }
@@ -226,9 +227,11 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 ),
                 _ if fault == Fault::Cancelled => None,
                 _ if resumable => Some(
-                    "adjust --budget, --memory-budget or --jobs to fit the device, then rerun with --resume to continue from verified chunks",
+                    "lower --jobs or raise --budget/--memory-budget to fit the device, then rerun with --resume to continue from verified chunks",
                 ),
-                _ => Some("adjust --budget, --memory-budget or --jobs to fit the device and retry"),
+                _ => Some(
+                    "lower --jobs or raise --budget/--memory-budget to fit the device and retry",
+                ),
             };
             let detail = fault.to_string();
             let error = match stream.streaming() {
@@ -674,8 +677,22 @@ pub(crate) fn run_measured_with(
                     index,
                     attempt,
                     detail,
+                    freed_bytes,
                 }) => {
-                    stream.emit("retry", format!("chunk={index} attempt={attempt} {detail}"));
+                    if freed_bytes > 0 {
+                        stream.emit(
+                            "budget",
+                            format!(
+                                "action=evict cache=decode freed_bytes={freed_bytes} reason=chunk-retry chunk={index}"
+                            ),
+                        );
+                    }
+                    stream.emit(
+                        "retry",
+                        format!(
+                            "chunk={index} attempt={attempt} freed_bytes={freed_bytes} {detail}"
+                        ),
+                    );
                 }
                 grana_offline::Update::Chunk(grana_offline::ChunkEvent::Finished { report }) => {
                     let status = match (report.complete, report.resumed) {

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use grana_volume::Calibration;
 use serde_json::{Map, Value};
 
@@ -137,6 +139,7 @@ pub(crate) struct Metadata {
     pub label_image: bool,
     pub calibration: Option<Calibration>,
     pub field: Option<FieldTransform>,
+    pub transforms: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -318,6 +321,14 @@ pub(crate) fn parse(
         };
         held.appearance = Some(appearance);
     }
+    let transforms = fields
+        .get("multiscales")
+        .and_then(Value::as_array)
+        .and_then(|multiscales| multiscales.first())
+        .and_then(|multiscale| multiscale.get("coordinateTransformations"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+        + datasets.len();
     Ok(Metadata {
         name: multiscales
             .as_ref()
@@ -335,6 +346,7 @@ pub(crate) fn parse(
         label_image,
         calibration: calibration(path, attributes)?,
         field: frame.field.clone(),
+        transforms,
     })
 }
 
@@ -669,7 +681,13 @@ fn global_of(
         return Ok((Affine::identity(dimensions), None));
     };
     let entries: Vec<&Value> = match value {
-        Value::Array(entries) => entries.iter().collect(),
+        Value::Array(entries) if !entries.is_empty() => entries.iter().collect(),
+        Value::Array(_) => {
+            return Err(metadata_error(
+                path,
+                "the coordinate transformation list is empty",
+            ));
+        }
         Value::Object(_) => vec![value],
         _ => {
             return Err(metadata_error(
@@ -791,44 +809,52 @@ fn dataset_form(path: &str, name: &str, dataset: &Value) -> Result<String, Error
             format!("the coordinate transformation of `{name}` is not a json object"),
         )
     })?;
-    if let Some(input) = transform.get("input") {
-        let object = input.as_object().ok_or_else(|| {
+    let input = transform
+        .get("input")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
             metadata_error(
                 path,
                 format!("the input of the transform of `{name}` is not a json object"),
             )
         })?;
-        if let Some(stored) = object.get("path").filter(|held| !held.is_null())
-            && stored.as_str() != Some(name)
-        {
-            return Err(metadata_error(
+    let stored = input
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|held| !held.is_empty())
+        .ok_or_else(|| {
+            metadata_error(
                 path,
-                format!("the transform of `{name}` starts at another dataset"),
-            ));
-        }
+                format!("the transform of `{name}` names no input array path"),
+            )
+        })?;
+    if stored != name {
+        return Err(metadata_error(
+            path,
+            format!("the transform of `{name}` starts at another dataset"),
+        ));
     }
-    if let Some(output) = transform.get("output") {
-        let object = output.as_object().ok_or_else(|| {
+    let output = transform
+        .get("output")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
             metadata_error(
                 path,
                 format!("the output of the transform of `{name}` is not a json object"),
             )
         })?;
-        if let Some(stored) = object.get("path").filter(|held| !held.is_null())
-            && stored.as_str().is_some_and(|held| !held.is_empty())
-        {
-            return Err(metadata_error(
-                path,
-                format!(
-                    "the transform of `{name}` ends in another group, not a named coordinate system"
-                ),
-            ));
-        }
+    if let Some(stored) = output.get("path").filter(|held| !held.is_null())
+        && stored.as_str().is_some_and(|held| !held.is_empty())
+    {
+        return Err(metadata_error(
+            path,
+            format!(
+                "the transform of `{name}` ends in another group, not a named coordinate system"
+            ),
+        ));
     }
-    let intrinsic = transform
-        .get("output")
-        .and_then(Value::as_object)
-        .and_then(|output| output.get("name"))
+    let intrinsic = output
+        .get("name")
         .and_then(Value::as_str)
         .filter(|held| !held.is_empty())
         .ok_or_else(|| {
@@ -865,7 +891,7 @@ fn dataset_form(path: &str, name: &str, dataset: &Value) -> Result<String, Error
         return Err(metadata_error(
             path,
             format!(
-                "the transform of `{name}` is not a scale, an identity, or a scale followed by a translation"
+                "the transform of `{name}` is not a scale, an identity, or a sequence of a scale and a translation; rotation, affine and other transformations belong under multiscales coordinateTransformations"
             ),
         ));
     }
@@ -1195,12 +1221,24 @@ pub(crate) fn standard_axes(measured: bool) -> Result<Vec<Axis>, String> {
 }
 
 pub(crate) fn coordinate_systems(path: &str, value: &Value) -> Result<Vec<System>, Error> {
-    let Some(systems) = value.get("coordinateSystems").and_then(Value::as_array) else {
+    let Some(value) = value.get("coordinateSystems") else {
         return Ok(Vec::new());
     };
+    let systems = value
+        .as_array()
+        .filter(|systems| !systems.is_empty())
+        .ok_or_else(|| {
+            metadata_error(
+                path,
+                "the multiscales coordinateSystems is not a non-empty array",
+            )
+        })?;
     let mut found = Vec::with_capacity(systems.len());
     for system in systems {
-        let name = system
+        let object = system
+            .as_object()
+            .ok_or_else(|| metadata_error(path, "a coordinate system is not a json object"))?;
+        let name = object
             .get("name")
             .and_then(Value::as_str)
             .filter(|name| !name.is_empty())
@@ -1211,7 +1249,7 @@ pub(crate) fn coordinate_systems(path: &str, value: &Value) -> Result<Vec<System
                 format!("the coordinate system `{name}` is declared twice"),
             ));
         }
-        let axes = axes_of(path, system.get("axes"))?;
+        let axes = axes_of(path, object.get("axes"))?;
         found.push(System {
             name: name.to_string(),
             axes,
@@ -1271,15 +1309,7 @@ fn display(
     intrinsic: &str,
     matrices: &dyn Matrices,
 ) -> Result<(Affine, System, bool, Option<FieldTransform>), Error> {
-    let source = systems
-        .iter()
-        .find(|system| system.name == intrinsic)
-        .ok_or_else(|| {
-            metadata_error(
-                path,
-                format!("the intrinsic coordinate system `{intrinsic}` is not declared"),
-            )
-        })?;
+    let source = system(path, systems, intrinsic)?;
     let fallback = || {
         (
             Affine::identity(source.axes.len()),
@@ -1288,57 +1318,101 @@ fn display(
             None,
         )
     };
-    let Some(transforms) = multiscale
-        .get("coordinateTransformations")
-        .and_then(Value::as_array)
-    else {
-        if let Some(system) = systems.iter().find(|system| system.name != intrinsic) {
-            return Err(metadata_error(
-                path,
-                format!(
-                    "the coordinate system `{}` is not connected to the intrinsic coordinate \
-                     system `{intrinsic}`",
-                    system.name
-                ),
-            ));
+    let transforms = match multiscale.get("coordinateTransformations") {
+        None => {
+            if let Some(system) = systems.iter().find(|system| system.name != intrinsic) {
+                return Err(metadata_error(
+                    path,
+                    format!(
+                        "the coordinate system `{}` is not connected to the intrinsic coordinate \
+                         system `{intrinsic}`",
+                        system.name
+                    ),
+                ));
+            }
+            return Ok(fallback());
         }
-        return Ok(fallback());
+        Some(value) => value
+            .as_array()
+            .filter(|transforms| !transforms.is_empty())
+            .ok_or_else(|| {
+                metadata_error(
+                    path,
+                    "the multiscales coordinateTransformations is not a non-empty array",
+                )
+            })?,
     };
     let mut chosen: Option<(Affine, System)> = None;
     let mut field: Option<FieldTransform> = None;
     let mut edges: Vec<(String, String)> = Vec::new();
+    let mut names: HashSet<String> = HashSet::new();
     for transform in transforms {
+        if !transform.is_object() {
+            return Err(metadata_error(
+                path,
+                "a multiscales coordinate transformation is not a json object",
+            ));
+        }
+        if let Some(value) = transform.get("name") {
+            let name = value.as_str().filter(|name| !name.is_empty()).ok_or_else(|| {
+                metadata_error(
+                    path,
+                    "the name of a multiscales coordinate transformation is not a non-empty string",
+                )
+            })?;
+            if !names.insert(name.to_string()) {
+                return Err(metadata_error(
+                    path,
+                    format!("the coordinate transformation `{name}` is named twice"),
+                ));
+            }
+        }
         let input = endpoint_of(path, transform, "input")?;
         let output = endpoint_of(path, transform, "output")?;
         let (input_name, output_name) = match (input, output) {
             (Endpoint::Named(input), Endpoint::Named(output)) => (input, output),
             (Endpoint::Labels, Endpoint::Named(name))
             | (Endpoint::Named(name), Endpoint::Labels) => {
+                if name != intrinsic {
+                    return Err(metadata_error(
+                        path,
+                        format!(
+                            "a coordinate transformation to a labels group must reference the intrinsic coordinate system `{intrinsic}`"
+                        ),
+                    ));
+                }
                 labels_form(path, transform)?;
-                declared(path, systems, &name)?;
+                let dimensions = source.axes.len();
+                transform::parse(path, transform, dimensions, dimensions, matrices)?;
                 continue;
             }
             (Endpoint::Labels, Endpoint::Labels) => {
-                labels_form(path, transform)?;
-                continue;
+                return Err(metadata_error(
+                    path,
+                    "a multiscales coordinate transformation must reference the intrinsic coordinate system",
+                ));
             }
         };
         declared(path, systems, &input_name)?;
         declared(path, systems, &output_name)?;
         edges.push((input_name.clone(), output_name.clone()));
         if input_name != intrinsic && output_name != intrinsic {
-            continue;
+            return Err(metadata_error(
+                path,
+                format!(
+                    "the coordinate transformation from `{input_name}` to `{output_name}` must reference the intrinsic coordinate system `{intrinsic}`"
+                ),
+            ));
         }
-        if chosen.is_some() {
-            if transform::contains_field(transform) {
+        let input_system = system(path, systems, &input_name)?;
+        let output_system = system(path, systems, &output_name)?;
+        if transform::contains_field(transform) {
+            if chosen.is_some() {
                 return Err(Error::Unsupported {
                     path: path.to_string(),
                     detail: "the image declares a second display transform".to_string(),
                 });
             }
-            continue;
-        }
-        if transform::contains_field(transform) {
             let (affine, target, spec) = field_display(
                 path,
                 transform,
@@ -1352,20 +1426,23 @@ fn display(
             field = Some(spec);
             continue;
         }
+        let affine = transform::parse(
+            path,
+            transform,
+            input_system.axes.len(),
+            output_system.axes.len(),
+            matrices,
+        )?;
+        check_orientation_mapping(path, input_system, output_system, &affine)?;
+        if chosen.is_some() {
+            continue;
+        }
         let (name, invert) = match (input_name == intrinsic, output_name == intrinsic) {
             (true, false) => (output_name, false),
             (false, true) => (input_name, true),
             _ => continue,
         };
-        let target = systems
-            .iter()
-            .find(|system| system.name == name)
-            .ok_or_else(|| {
-                metadata_error(
-                    path,
-                    format!("the coordinate system `{name}` is not declared"),
-                )
-            })?;
+        let target = system(path, systems, &name)?;
         let spaces = target
             .axes
             .iter()
@@ -1374,18 +1451,6 @@ fn display(
         if !(2..=3).contains(&spaces) || target.axes.len() != spaces {
             continue;
         }
-        let (input_dimensions, output_dimensions) = if invert {
-            (target.axes.len(), source.axes.len())
-        } else {
-            (source.axes.len(), target.axes.len())
-        };
-        let affine = transform::parse(
-            path,
-            transform,
-            input_dimensions,
-            output_dimensions,
-            matrices,
-        )?;
         let affine = if invert {
             affine.inverse().map_err(|error| Error::Unsupported {
                 path: path.to_string(),
@@ -1403,6 +1468,94 @@ fn display(
     })
 }
 
+fn system<'a>(path: &str, systems: &'a [System], name: &str) -> Result<&'a System, Error> {
+    systems
+        .iter()
+        .find(|system| system.name == name)
+        .ok_or_else(|| {
+            metadata_error(
+                path,
+                format!("the coordinate system `{name}` is not declared"),
+            )
+        })
+}
+
+fn check_orientation_mapping(
+    path: &str,
+    input: &System,
+    output: &System,
+    affine: &Affine,
+) -> Result<(), Error> {
+    const TOLERANCE: f64 = 1.0e-4;
+    let source = space_axes(path, &input.axes)?;
+    let target = space_axes(path, &output.axes)?;
+    let rows = (0..3)
+        .filter(|component| target[*component].is_some())
+        .collect::<Vec<_>>();
+    let columns = (0..3)
+        .filter(|component| source[*component].is_some())
+        .collect::<Vec<_>>();
+    if rows.len() != columns.len() {
+        return Ok(());
+    }
+    let mut mapping = Vec::with_capacity(rows.len());
+    let mut used = HashSet::new();
+    for row in &rows {
+        let row_axis = target[*row].expect("the target row is present");
+        let mut found = None;
+        for column in &columns {
+            let column_axis = source[*column].expect("the source column is present");
+            let value = affine.linear(row_axis, column_axis);
+            if value.abs() > 1.0 - TOLERANCE {
+                if found.is_some() {
+                    return Ok(());
+                }
+                found = Some((*column, value.signum()));
+            } else if value.abs() > TOLERANCE {
+                return Ok(());
+            }
+        }
+        let Some((column, sign)) = found else {
+            return Ok(());
+        };
+        if !used.insert(column) {
+            return Ok(());
+        }
+        mapping.push((*row, column, sign));
+    }
+    if used.len() != columns.len() {
+        return Ok(());
+    }
+    for (row, column, sign) in mapping {
+        let output_axis = target[row].expect("the target row is present");
+        let input_axis = source[column].expect("the source column is present");
+        let Some(input_orientation) = input.axes[input_axis].orientation() else {
+            continue;
+        };
+        let Some(output_orientation) = output.axes[output_axis].orientation() else {
+            continue;
+        };
+        let mapped = if sign > 0.0 {
+            input_orientation
+        } else {
+            input_orientation.reversed()
+        };
+        if mapped != output_orientation {
+            return Err(metadata_error(
+                path,
+                format!(
+                    "the orientation `{}` of the `{}` axis disagrees with the coordinate transformation from `{}` to `{}`",
+                    output_orientation.name(),
+                    output.axes[output_axis].name(),
+                    input.name(),
+                    output.name()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 enum Endpoint {
     Named(String),
     Labels,
@@ -1412,13 +1565,13 @@ fn endpoint_of(path: &str, transform: &Value, key: &str) -> Result<Endpoint, Err
     let value = transform.get(key).ok_or_else(|| {
         metadata_error(
             path,
-            format!("a display transform names no `{key}` coordinate system"),
+            format!("a coordinate transformation names no `{key}` coordinate system"),
         )
     })?;
     let object = value.as_object().ok_or_else(|| {
         metadata_error(
             path,
-            format!("the `{key}` endpoint of a display transform is not a json object"),
+            format!("the `{key}` endpoint of a coordinate transformation is not a json object"),
         )
     })?;
     let name = object
@@ -1428,40 +1581,97 @@ fn endpoint_of(path: &str, transform: &Value, key: &str) -> Result<Endpoint, Err
         .ok_or_else(|| {
             metadata_error(
                 path,
-                format!("the `{key}` endpoint of a display transform names no coordinate system"),
+                format!(
+                    "the `{key}` endpoint of a coordinate transformation names no coordinate system"
+                ),
             )
         })?
         .to_string();
-    match object.get("path").filter(|held| !held.is_null()) {
-        None => Ok(Endpoint::Named(name)),
+    match object.get("path") {
+        None | Some(Value::Null) => Ok(Endpoint::Named(name)),
         Some(Value::String(stored)) if stored.is_empty() => Ok(Endpoint::Named(name)),
-        Some(Value::String(stored)) if stored.trim_matches('/').starts_with("labels/") => {
-            Ok(Endpoint::Labels)
+        Some(Value::String(stored)) => {
+            let trimmed = stored.trim();
+            if trimmed.starts_with('/')
+                || trimmed.contains('\\')
+                || trimmed.split('/').any(|part| part == "..")
+            {
+                return Err(metadata_error(
+                    path,
+                    format!("the `{key}` endpoint path `{stored}` is not a relative group path"),
+                ));
+            }
+            let trimmed = trimmed.trim_end_matches('/');
+            if let Some(rest) = trimmed.strip_prefix("labels/") {
+                if rest.is_empty() || rest.split('/').any(str::is_empty) {
+                    return Err(metadata_error(
+                        path,
+                        format!("the `{key}` endpoint path `{stored}` is not a labels group"),
+                    ));
+                }
+                Ok(Endpoint::Labels)
+            } else {
+                Err(Error::Unsupported {
+                    path: path.to_string(),
+                    detail: format!(
+                        "a coordinate transformation references the group `{stored}`, not a child labels group"
+                    ),
+                })
+            }
         }
-        Some(Value::String(stored)) => Err(Error::Unsupported {
-            path: path.to_string(),
-            detail: format!(
-                "a display transform references the group `{stored}`, not a labels group"
-            ),
-        }),
         Some(_) => Err(metadata_error(
             path,
-            format!("the `{key}` endpoint path of a display transform is not a string"),
+            format!("the `{key}` endpoint path of a coordinate transformation is not a string"),
         )),
     }
 }
 
 fn labels_form(path: &str, transform: &Value) -> Result<(), Error> {
+    let unsupported = |other: &str| Error::Unsupported {
+        path: path.to_string(),
+        detail: format!(
+            "a transform to a labels coordinate system is a `{other}`, not an identity, a scale, a translation or a sequence of a scale and a translation"
+        ),
+    };
     match transform.get("type").and_then(Value::as_str) {
         Some("identity" | "scale" | "translation") => Ok(()),
-        Some(other) => Err(Error::Unsupported {
-            path: path.to_string(),
-            detail: format!(
-                "a transform to a labels coordinate system is a `{other}`, not an identity, \
-                 a scale or a translation"
-            ),
-        }),
-        None => Err(metadata_error(path, "a display transform names no type")),
+        Some("sequence") => {
+            let children = transform
+                .get("transformations")
+                .and_then(Value::as_array)
+                .filter(|children| !children.is_empty())
+                .ok_or_else(|| {
+                    metadata_error(path, "a sequence transform lists no transformations")
+                })?;
+            if children.len() > 2 {
+                return Err(metadata_error(
+                    path,
+                    "a labels transform sequence holds more than a scale and a translation",
+                ));
+            }
+            let mut scales = 0usize;
+            let mut translations = 0usize;
+            for child in children {
+                match child.get("type").and_then(Value::as_str) {
+                    Some("scale") => scales += 1,
+                    Some("translation") => translations += 1,
+                    Some(other) => return Err(unsupported(other)),
+                    None => return Err(metadata_error(path, "a sequence transform names no type")),
+                }
+            }
+            if scales > 1 || translations > 1 || (scales == 0 && translations == 0) {
+                return Err(metadata_error(
+                    path,
+                    "a labels transform sequence is not a scale followed by a translation",
+                ));
+            }
+            Ok(())
+        }
+        Some(other) => Err(unsupported(other)),
+        None => Err(metadata_error(
+            path,
+            "a coordinate transformation names no type",
+        )),
     }
 }
 
@@ -1657,6 +1867,18 @@ fn axes_of(path: &str, value: Option<&Value>) -> Result<Vec<Axis>, Error> {
                 format!("the coordinate system names the axis `{}` twice", axis.name),
             ));
         }
+    }
+    let mut spatial_units = axes
+        .iter()
+        .filter(|axis| axis.kind == AxisKind::Space)
+        .map(|axis| axis.unit.is_some());
+    if let Some(first) = spatial_units.next()
+        && spatial_units.any(|unit| unit != first)
+    {
+        return Err(metadata_error(
+            path,
+            "the coordinate system mixes spatial axes with and without units",
+        ));
     }
     Ok(axes)
 }

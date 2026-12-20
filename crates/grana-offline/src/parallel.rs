@@ -43,6 +43,7 @@ pub enum ChunkEvent {
         index: usize,
         attempt: u32,
         detail: String,
+        freed_bytes: u64,
     },
     Finished {
         report: ChunkReport,
@@ -124,6 +125,7 @@ struct Base {
     bricks: Arc<dyn Bricks>,
     surfaces: Arc<dyn Surfaces>,
     language: grana_i18n::Language,
+    memory: Option<u64>,
 }
 
 enum ChunkKind {
@@ -150,6 +152,7 @@ enum Message {
         index: usize,
         attempt: u32,
         detail: String,
+        freed_bytes: u64,
     },
     Finished {
         report: ChunkReport,
@@ -329,6 +332,7 @@ pub fn run(
         bricks: task.bricks,
         surfaces: task.surfaces,
         language: task.language,
+        memory: task.memory,
     });
     let kind = match base.plan.destination() {
         Destination::Sequence { stem, .. } => ChunkKind::Sequence { stem: stem.clone() },
@@ -452,12 +456,14 @@ pub fn run(
                     index,
                     attempt,
                     detail,
+                    freed_bytes,
                 } => {
                     grana_metric::retry();
                     notify(Update::Chunk(ChunkEvent::Retry {
                         index,
                         attempt,
                         detail,
+                        freed_bytes,
                     }));
                 }
                 Message::Finished {
@@ -672,7 +678,7 @@ fn worker(
             }
             let started = Instant::now();
             let attempt_budget = (chunk_budget >> (attempts.saturating_sub(1)).min(4)).max(1);
-            let result = run_chunk(base, job, attempt_budget, cancel);
+            let result = run_chunk(base, job, attempt_budget, base.memory, cancel);
             let spent = started.elapsed().as_secs_f64() * 1.0e3;
             elapsed_ms += spent;
             match result {
@@ -704,10 +710,12 @@ fn worker(
                             let detail = detail.to_string();
                             let _ = std::fs::remove_dir_all(&job.temp);
                             if attempts < MAX_ATTEMPTS && !cancel.cancelled() {
+                                let freed = evict_decode_cache();
                                 let _ = sender.send(Message::Retry {
                                     index,
                                     attempt: attempts + 1,
                                     detail: detail.clone(),
+                                    freed_bytes: freed,
                                 });
                                 continue;
                             }
@@ -757,10 +765,12 @@ fn worker(
                 Err(detail) => {
                     let _ = std::fs::remove_dir_all(&job.temp);
                     if attempts < MAX_ATTEMPTS && !cancel.cancelled() {
+                        let freed = evict_decode_cache();
                         let _ = sender.send(Message::Retry {
                             index,
                             attempt: attempts + 1,
                             detail: detail.clone(),
+                            freed_bytes: freed,
                         });
                         continue;
                     }
@@ -792,6 +802,7 @@ fn run_chunk(
     base: &Base,
     job: &Job,
     chunk_budget: u64,
+    memory_budget: Option<u64>,
     cancel: &Cancel,
 ) -> Result<(Outcome, u64, Timing), String> {
     let destination = match &job.kind {
@@ -818,11 +829,19 @@ fn run_chunk(
         surfaces: Arc::clone(&base.surfaces),
         language: base.language,
         budget: Some(chunk_budget),
-        memory: None,
+        memory: memory_budget,
         jobs: None,
     };
     let outcome = offline.run(task, cancel, &mut |_, _| {});
     Ok((outcome, offline.peak_gpu_bytes(), offline.timing()))
+}
+
+fn evict_decode_cache() -> u64 {
+    let freed = grana_format::zarr::clear_decode_cache();
+    if freed > 0 {
+        grana_metric::observe_evicted(freed);
+    }
+    freed
 }
 
 fn chunk_directory(path: &Path) -> PathBuf {

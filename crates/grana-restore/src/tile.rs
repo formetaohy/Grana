@@ -74,6 +74,7 @@ pub(crate) struct Plan {
     pub(crate) view_q: Vec<[u32; 3]>,
     pub(crate) view_r: Vec<[u32; 3]>,
     pub(crate) bytes: u64,
+    pub(crate) host_bytes: u64,
 }
 
 impl Plan {
@@ -260,6 +261,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     let core_voxels = voxels(core_dims);
     let estimate_voxels = voxels(estimate_dims);
     let mut total = core_voxels * 4 * 4 + estimate_voxels * 4;
+    let mut host_total = core_voxels * 4 * 2;
     let buffer_dims = |dims: [u32; 3]| if dims == [0; 3] { [1, 1, 1] } else { dims };
     for (index, view) in views.iter().enumerate() {
         let p = voxels(buffer_dims(view_p[index]));
@@ -268,6 +270,14 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
         total += p * 4 + q * 4 * 2 + r * 4;
         total += PARAMS_BYTES;
         total += (view.kernel.len() as u64 * 4).max(16);
+    }
+    for tile in &tiles {
+        host_total += tile.estimate.voxels() * 4;
+        for planned in &tile.views {
+            if let Some(q) = planned.q {
+                host_total += voxels(q.dims) * 4;
+            }
+        }
     }
     Plan {
         edge,
@@ -278,6 +288,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
         view_q,
         view_r,
         bytes: total,
+        host_bytes: host_total,
     }
 }
 
@@ -285,6 +296,7 @@ pub(crate) fn choose(
     shared: &JointGrid,
     views: &[JointView<'_>],
     allowance: u64,
+    host_allowance: Option<u64>,
 ) -> Result<Plan, String> {
     let cap = shared.dims.into_iter().max().unwrap_or(1).max(1);
     let mut tried = 0u32;
@@ -295,13 +307,22 @@ pub(crate) fn choose(
         }
         tried = edge;
         let planned = plan(shared, views, edge);
-        if planned.bytes <= allowance {
+        if planned.bytes <= allowance
+            && host_allowance.is_none_or(|limit| planned.host_bytes <= limit)
+        {
             return Ok(planned);
         }
     }
     let smallest = plan(shared, views, CANDIDATES[CANDIDATES.len() - 1].min(cap));
+    let host = host_allowance.map_or_else(String::new, |limit| {
+        format!(
+            " and {:.1} MiB of host tile buffers, above the {:.1} MiB host allowance",
+            smallest.host_bytes as f64 / (1u64 << 20) as f64,
+            limit as f64 / (1u64 << 20) as f64,
+        )
+    });
     Err(format!(
-        "the tiled multi-view deconvolution needs {:.1} MiB of graphics memory, above the {:.1} MiB the graphics allowance leaves free",
+        "the tiled multi-view deconvolution needs {:.1} MiB of graphics memory, above the {:.1} MiB the graphics allowance leaves free{host}",
         smallest.bytes as f64 / (1u64 << 20) as f64,
         allowance as f64 / (1u64 << 20) as f64,
     ))

@@ -166,6 +166,46 @@ impl Root {
         matches!(self.store, Store::Local(_) | Store::Zip(_))
     }
 
+    pub(crate) fn zarr_format(&self) -> Result<u32, Error> {
+        let readable = self.readable();
+        let read = |name: &str| -> Result<Option<Vec<u8>>, Error> {
+            let key = StoreKey::new(name).map_err(|error| Error::Open {
+                path: self.display(),
+                detail: error.to_string(),
+            })?;
+            readable
+                .get(&key)
+                .map(|value| value.map(|bytes| bytes.to_vec()))
+                .map_err(|error| Error::Read {
+                    array: self.display(),
+                    detail: error.to_string(),
+                })
+        };
+        if let Some(bytes) = read("zarr.json")? {
+            let document: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|error| Error::Metadata {
+                    path: self.tag("/"),
+                    detail: format!("the zarr metadata is not valid json: {error}"),
+                })?;
+            let format = document
+                .get("zarr_format")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|format| u32::try_from(format).ok())
+                .ok_or_else(|| Error::Metadata {
+                    path: self.tag("/"),
+                    detail: "the zarr.json root names no zarr format".to_string(),
+                })?;
+            return Ok(format);
+        }
+        if read(".zgroup")?.is_some() {
+            return Ok(2);
+        }
+        Err(Error::Metadata {
+            path: self.tag("/"),
+            detail: "the store holds neither zarr.json nor .zgroup".to_string(),
+        })
+    }
+
     pub fn display(&self) -> String {
         match &self.origin {
             Origin::Local(path) | Origin::Archive(path) => path.display().to_string(),

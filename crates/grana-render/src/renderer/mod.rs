@@ -607,6 +607,18 @@ impl Renderer {
         self.resources.as_ref().map_or(0, Resources::first_level)
     }
 
+    fn support_budget(&self, budget: u64) -> Result<u64, String> {
+        let support = self.support();
+        if budget <= support {
+            return Err(format!(
+                "a renderer needs {:.1} MiB for its presentation buffers, above the {:.1} MiB texture budget",
+                support as f64 / (1u64 << 20) as f64,
+                budget as f64 / (1u64 << 20) as f64,
+            ));
+        }
+        Ok(budget - support)
+    }
+
     pub fn capacity(
         &self,
         device: &Device,
@@ -619,6 +631,7 @@ impl Renderer {
             frame,
             surface,
         } = placement;
+        let budget = self.support_budget(budget)?;
         let (_, _, residency) = export_budget(budget, frame, surface)?;
         let plan = reserve::Plan::export(
             pyramid,
@@ -643,6 +656,7 @@ impl Renderer {
             frame,
             surface,
         } = placement;
+        let budget = self.support_budget(budget)?;
         let (frames, _, residency) = export_budget(budget, frame, surface)?;
         let requested = detail.bricks() + 1;
         let plan = reserve::Plan::export(
@@ -1079,6 +1093,7 @@ impl Renderer {
         if budget == 0 {
             return Err("a renderer needs a positive texture budget".to_string());
         }
+        let budget = self.support_budget(budget)?;
         let wanted = mask.capacity(pyramid);
         let labels = self.labels_capacity(pyramid);
         let least = reserve::least(pyramid, reserve::slot_bytes(pyramid), labels);

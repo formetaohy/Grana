@@ -98,6 +98,13 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
             .map(|value| value.unwrap_or("-"))
             .join(" ")
     ));
+    if validation.systems() > 0 || validation.transforms() > 0 {
+        output.push_str(&format!(
+            "transforms systems={} transforms={}\n",
+            validation.systems(),
+            validation.transforms()
+        ));
+    }
     if validation.kind() == grana_format::zarr::ValidationKind::SpatialData {
         output.push_str(&format!(
             "elements images={} labels={} shapes={} points={} tables={}\n",
@@ -182,7 +189,9 @@ fn verify_manifest(target: &Path) -> Result<(), Error> {
 }
 
 fn zarr_hint(detail: &str) -> &'static str {
-    if detail.contains("consolidated metadata") {
+    if detail.contains("legacy") || detail.contains("storage format") {
+        "re-export the store with grana analyze as SpatialData storage format 0.4 (container 0.2, Zarr v3)"
+    } else if detail.contains("consolidated metadata") {
         "re-run the command that wrote the dataset (stitch, synthesize, deconvolve or analyze) to refresh consolidated metadata"
     } else if detail.contains("SpatialData")
         || detail.contains("spatial")
@@ -192,11 +201,13 @@ fn zarr_hint(detail: &str) -> &'static str {
     {
         "fix the SpatialData container metadata under images, labels, shapes, points or tables, or re-export it with grana analyze"
     } else if detail.contains("orientation")
+        || detail.contains("unit")
         || detail.contains("spacing")
         || detail.contains("calibration")
         || detail.contains("axis")
         || detail.contains("scale")
         || detail.contains("transform")
+        || detail.contains("coordinate system")
     {
         "fix the axis units, orientation, spacing or coordinateTransformations in zarr.json"
     } else {

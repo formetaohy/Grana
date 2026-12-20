@@ -61,6 +61,7 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
             if cancelled {
                 stream.done(true);
             } else {
+                crate::resources::evict_decode(&mut stream, "session-failure");
                 stream.failed(&detail);
             }
             let notes = match cancelled {
@@ -70,7 +71,7 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
             let hint = match cancelled {
                 true => None,
                 false => Some(
-                    "adjust --budget, --memory-budget or --jobs to fit the device, then rerun with --resume to continue from verified step checkpoints",
+                    "lower --jobs or raise --budget/--memory-budget to fit the device, then rerun with --resume to continue from verified step checkpoints",
                 ),
             };
             let error = match stream.streaming() {

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 static START: OnceLock<Instant> = OnceLock::new();
 static PEAK_GPU_BYTES: AtomicU64 = AtomicU64::new(0);
+static EVICTED_BYTES: AtomicU64 = AtomicU64::new(0);
 static RETRIES: AtomicU64 = AtomicU64::new(0);
 
 pub fn start() {
@@ -20,6 +21,10 @@ pub fn retry() {
     RETRIES.fetch_add(1, Ordering::Relaxed);
 }
 
+pub fn observe_evicted(bytes: u64) {
+    EVICTED_BYTES.fetch_add(bytes, Ordering::Relaxed);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Metrics {
@@ -28,6 +33,8 @@ pub struct Metrics {
     peak_gpu_bytes: u64,
     cache_hits: u64,
     retries: u64,
+    #[serde(default)]
+    evicted_bytes: u64,
 }
 
 impl Metrics {
@@ -42,6 +49,7 @@ impl Metrics {
             retries: network
                 .retries()
                 .saturating_add(RETRIES.load(Ordering::Relaxed)),
+            evicted_bytes: EVICTED_BYTES.load(Ordering::Relaxed),
         }
     }
 
@@ -65,14 +73,19 @@ impl Metrics {
         self.retries
     }
 
+    pub fn evicted_bytes(&self) -> u64 {
+        self.evicted_bytes
+    }
+
     pub fn event(&self) -> String {
         format!(
-            "elapsed_ms={:.1} peak_memory_bytes={} peak_gpu_bytes={} cache_hits={} retries={}",
+            "elapsed_ms={:.1} peak_memory_bytes={} peak_gpu_bytes={} cache_hits={} retries={} evicted_bytes={}",
             self.elapsed_ms,
             self.peak_memory_bytes,
             self.peak_gpu_bytes,
             self.cache_hits,
-            self.retries
+            self.retries,
+            self.evicted_bytes
         )
     }
 }

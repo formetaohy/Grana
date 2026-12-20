@@ -607,7 +607,7 @@ fn build(
                         .collect(),
                     spatial,
                     measured: frame_data.calibration.measured(),
-                    orientations,
+                    orientations: crate::zarr::schema::oriented(orientations, matrix, spatial),
                 },
             )
         }

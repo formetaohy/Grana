@@ -39,6 +39,8 @@ pub struct Validation {
     points: usize,
     tables: usize,
     consolidated: bool,
+    systems: usize,
+    transforms: usize,
 }
 
 impl Validation {
@@ -109,6 +111,14 @@ impl Validation {
     pub fn consolidated(&self) -> bool {
         self.consolidated
     }
+
+    pub fn systems(&self) -> usize {
+        self.systems
+    }
+
+    pub fn transforms(&self) -> usize {
+        self.transforms
+    }
 }
 
 pub fn calibration_name(calibration: grana_volume::Calibration) -> &'static str {
@@ -131,9 +141,12 @@ struct ImageSummary {
     frame_interval: f32,
     channels: usize,
     frames: u32,
+    systems: usize,
+    transforms: usize,
 }
 
 fn summarize(image: &Image, tag: &str) -> Result<ImageSummary, Error> {
+    validate_metadata_consistency(image, tag)?;
     let pyramid = image.pyramid();
     let levels = pyramid.level_count();
     if levels == 0 {
@@ -212,7 +225,42 @@ fn summarize(image: &Image, tag: &str) -> Result<ImageSummary, Error> {
         frame_interval: interval,
         channels: pyramid.channel_count(),
         frames: pyramid.frame_count(),
+        systems: image.systems().len(),
+        transforms: image.transforms(),
     })
+}
+
+fn validate_metadata_consistency(image: &Image, tag: &str) -> Result<(), Error> {
+    if !image.calibration_declared() || image.version() == Some("0.5-dev-spatialdata") {
+        return Ok(());
+    }
+    let measured = image.pyramid().calibration().measured();
+    let units = image
+        .axes()
+        .iter()
+        .filter(|axis| axis.kind() == crate::zarr::metadata::AxisKind::Space)
+        .map(|axis| axis.unit().is_some())
+        .collect::<Vec<_>>();
+    if measured && units.iter().any(|unit| !unit) {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: "the calibration annotation declares measured spacing but a spatial axis carries no unit".to_string(),
+        });
+    }
+    if !measured && units.iter().any(|unit| *unit) {
+        return Err(Error::Metadata {
+            path: tag.to_string(),
+            detail: "the calibration annotation declares uncalibrated spacing but a spatial axis carries a unit".to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn spatial_legacy(root: &Root) -> Error {
+    Error::Unsupported {
+        path: root.tag("/"),
+        detail: "the SpatialData store uses a legacy storage format (container 0.1 or Zarr v2); re-export it with grana analyze as storage format 0.4 (container 0.2, Zarr v3)".to_string(),
+    }
 }
 
 pub fn validate(path: &Path) -> Result<Validation, Error> {
@@ -228,13 +276,11 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
     };
     match spatial::Container::of_root(&root)? {
         Some(spatial::Container::Storage04) => return validate_spatial(&root, consolidated),
-        Some(spatial::Container::Legacy) => {
-            return Err(Error::Unsupported {
-                path: root.tag("/"),
-                detail: "the SpatialData container version 0.1 is legacy; re-export it as storage format 0.2 with grana analyze".to_string(),
-            });
-        }
+        Some(spatial::Container::Legacy) => return Err(spatial_legacy(&root)),
         None => {}
+    }
+    if spatial::legacy(&root)? {
+        return Err(spatial_legacy(&root));
     }
     if hcs::kind(&root)? == hcs::Kind::Plate {
         let plate = hcs::open(&root)?;
@@ -268,6 +314,8 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             points: 0,
             tables: 0,
             consolidated,
+            systems: summary.systems,
+            transforms: summary.transforms,
         });
     }
     if let Some(collection) = collection::collection(&root)? {
@@ -301,6 +349,8 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             points: 0,
             tables: 0,
             consolidated,
+            systems: summary.systems,
+            transforms: summary.transforms,
         });
     }
     let image = Image::open_root(root.clone(), "/")?;
@@ -323,6 +373,8 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         points: 0,
         tables: 0,
         consolidated,
+        systems: summary.systems,
+        transforms: summary.transforms,
     })
 }
 
@@ -355,7 +407,7 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
     })?;
     Ok(Validation {
         kind: Kind::SpatialData,
-        version: "0.2".to_string(),
+        version: "0.4".to_string(),
         series: inventory.images().len() + inventory.labels().len(),
         levels: summary.levels,
         extent: summary.extent,
@@ -371,6 +423,8 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
         points: inventory.points().len(),
         tables: inventory.tables().len(),
         consolidated,
+        systems: summary.systems,
+        transforms: summary.transforms,
     })
 }
 
@@ -465,6 +519,26 @@ mod tests {
         std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
         let error = validate(&path).unwrap_err().to_string();
         assert!(error.contains("consolidated metadata"), "{error}");
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn validation_hints_legacy_spatialdata_migration() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-legacy-spatial-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join(".zgroup"), br#"{"zarr_format":2}"#).unwrap();
+        std::fs::write(
+            path.join(".zattrs"),
+            br#"{"spatialdata_attrs":{"version":"0.1"}}"#,
+        )
+        .unwrap();
+        let error = validate(&path).unwrap_err().to_string();
+        assert!(error.contains("storage format 0.4"), "{error}");
+        assert!(error.contains("legacy"), "{error}");
         let _ = std::fs::remove_dir_all(&path);
     }
 }

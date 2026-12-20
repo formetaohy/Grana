@@ -101,6 +101,8 @@ pub struct GroupImage {
     identity: Option<u64>,
     views: Vec<View>,
     element: Element,
+    calibration_declared: bool,
+    transforms: usize,
 }
 
 impl Image {
@@ -253,6 +255,34 @@ impl Image {
             Kind::Scene(scene) => scene.read_region(time, level, channel, x, y, z),
         }
     }
+
+    pub(crate) fn axes(&self) -> &[metadata::Axis] {
+        match &self.kind {
+            Kind::Group(image) => image.axes(),
+            Kind::Scene(_) => &[],
+        }
+    }
+
+    pub(crate) fn systems(&self) -> &[metadata::System] {
+        match &self.kind {
+            Kind::Group(image) => image.systems(),
+            Kind::Scene(_) => &[],
+        }
+    }
+
+    pub(crate) fn transforms(&self) -> usize {
+        match &self.kind {
+            Kind::Group(image) => image.transforms,
+            Kind::Scene(_) => 0,
+        }
+    }
+
+    pub(crate) fn calibration_declared(&self) -> bool {
+        match &self.kind {
+            Kind::Group(image) => image.calibration_declared,
+            Kind::Scene(_) => false,
+        }
+    }
 }
 
 impl GroupImage {
@@ -290,6 +320,12 @@ impl GroupImage {
         for dataset in datasets {
             let array_path = crate::zarr::hcs::join(group, &dataset.path);
             let array = Arc::new(open_array(readable.clone(), &array_path)?);
+            if metadata.label_image && array.data_type() == &zarrs::array::data_type::bool() {
+                return Err(Error::Unsupported {
+                    path: array_path.clone(),
+                    detail: "label images hold integer voxels, not booleans".to_string(),
+                });
+            }
             let level_element = crate::zarr::element::of(&tag, &array)?;
             match element {
                 None => element = Some(level_element),
@@ -484,6 +520,8 @@ impl GroupImage {
             identity,
             views,
             element,
+            calibration_declared: metadata.calibration.is_some(),
+            transforms: metadata.transforms,
         })
     }
 
