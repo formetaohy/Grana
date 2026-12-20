@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use grana_image::Selection;
 use grana_protocol::StitchSpec;
 use grana_scene::slug;
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,8 @@ pub struct DatasetEntry {
     well: Option<WellKey>,
     plate_label: Option<String>,
     scan: Option<grana_i18n::Fault>,
+    image_group: Option<String>,
+    selection: Selection,
 }
 
 impl DatasetEntry {
@@ -57,6 +60,8 @@ impl DatasetEntry {
             well: None,
             plate_label: None,
             scan: None,
+            image_group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -88,6 +93,8 @@ impl DatasetEntry {
             well: None,
             plate_label: None,
             scan: None,
+            image_group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -102,6 +109,8 @@ impl DatasetEntry {
             well: Some(key),
             plate_label: Some(field),
             scan: None,
+            image_group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -128,7 +137,23 @@ impl DatasetEntry {
             well,
             plate_label,
             scan: None,
+            image_group: None,
+            selection: Selection::new(),
         }
+    }
+
+    pub fn with_selection(mut self, image_group: Option<String>, selection: Selection) -> Self {
+        self.image_group = image_group;
+        self.selection = selection;
+        self
+    }
+
+    pub fn image_group(&self) -> Option<&str> {
+        self.image_group.as_deref()
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.selection
     }
 
     pub fn scan_fault(&self) -> Option<&grana_i18n::Fault> {

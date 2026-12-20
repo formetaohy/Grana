@@ -16,12 +16,17 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         ));
     }
     let protocol = Protocol::read(&arguments.protocol)?;
-    let datasets = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
-        Error::failed(format!(
-            "failed to read the datasets in {}: {error}",
-            arguments.datasets.display()
-        ))
-    })?;
+    let (group, selection) = crate::selection::resolve(arguments.selection)?;
+    let datasets = discover(&arguments.datasets, protocol.stitch())
+        .map_err(|error| {
+            Error::failed(format!(
+                "failed to read the datasets in {}: {error}",
+                arguments.datasets.display()
+            ))
+        })?
+        .into_iter()
+        .map(|dataset| dataset.with_selection(group.clone(), selection.clone()))
+        .collect::<Vec<_>>();
     if datasets.is_empty() {
         return Err(Error::invalid_hint(
             format!("{} holds no dataset", arguments.datasets.display()),

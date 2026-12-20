@@ -26,7 +26,25 @@ const RANGE_CACHE_LIMIT: u64 = 512 << 20;
 const RANGE_ENTRY_LIMIT: u64 = 64 << 20;
 const RANGE_CACHE_COUNT: usize = 65_536;
 const LOCK_FILE: &str = "lock";
-const ORPHAN_AGE: Duration = Duration::from_secs(3600);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheLimits {
+    pub entries: usize,
+    pub body_bytes: u64,
+    pub range_bytes: u64,
+    pub range_count: usize,
+}
+
+impl Default for CacheLimits {
+    fn default() -> Self {
+        Self {
+            entries: CACHE_LIMIT,
+            body_bytes: BODY_CACHE_LIMIT,
+            range_bytes: RANGE_CACHE_LIMIT,
+            range_count: RANGE_CACHE_COUNT,
+        }
+    }
+}
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -179,8 +197,9 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
-#[derive(Default)]
 struct HttpCache {
+    root: Option<PathBuf>,
+    limits: CacheLimits,
     entries: HashMap<String, CacheEntry>,
     body_bytes: u64,
     range_bytes: u64,
@@ -218,36 +237,36 @@ fn cache_directory() -> Option<PathBuf> {
     cache_root().map(|root| root.join(CACHE_DIR))
 }
 
-fn entry_directory() -> Option<PathBuf> {
-    cache_directory().map(|directory| directory.join(ENTRY_DIR))
+fn entry_directory(root: &Path) -> PathBuf {
+    root.join(ENTRY_DIR)
 }
 
 fn entry_name(url: &str) -> String {
     format!("{}.toml", hex(&grana_file::sha256_bytes(url.as_bytes())))
 }
 
-fn entry_location(url: &str) -> Option<PathBuf> {
-    entry_directory().map(|directory| directory.join(entry_name(url)))
+fn entry_location(root: &Path, url: &str) -> PathBuf {
+    entry_directory(root).join(entry_name(url))
 }
 
-fn body_directory() -> Option<PathBuf> {
-    cache_directory().map(|directory| directory.join(BODY_DIR))
+fn body_directory(root: &Path) -> PathBuf {
+    root.join(BODY_DIR)
 }
 
-fn body_location(name: &str) -> Option<PathBuf> {
-    body_directory().map(|directory| directory.join(name))
+fn body_location(root: &Path, name: &str) -> PathBuf {
+    body_directory(root).join(name)
 }
 
-fn range_directory() -> Option<PathBuf> {
-    cache_directory().map(|directory| directory.join(RANGE_DIR))
+fn range_directory(root: &Path) -> PathBuf {
+    root.join(RANGE_DIR)
 }
 
-fn range_location(name: &str) -> Option<PathBuf> {
-    range_directory().map(|directory| directory.join(name))
+fn range_location(root: &Path, name: &str) -> PathBuf {
+    range_directory(root).join(name)
 }
 
-fn read_entry(url: &str) -> Option<CacheEntry> {
-    let path = entry_location(url)?;
+fn read_entry_at(root: &Path, url: &str) -> Option<CacheEntry> {
+    let path = entry_location(root, url);
     let text = std::fs::read_to_string(path).ok()?;
     let entry = toml::from_str::<CacheEntry>(&text).ok()?;
     (entry.url == url).then_some(entry)
@@ -264,19 +283,6 @@ fn write_entry_at(directory: &Path, entry: &CacheEntry) {
     let _ = grana_file::write(&path, text.as_bytes());
 }
 
-fn write_entry(entry: &CacheEntry) {
-    let Some(directory) = entry_directory() else {
-        return;
-    };
-    write_entry_at(&directory, entry);
-}
-
-fn delete_entry(url: &str) {
-    if let Some(path) = entry_location(url) {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
 impl CacheEntry {
     fn has_body(&self) -> bool {
         self.body.is_some()
@@ -285,14 +291,12 @@ impl CacheEntry {
             && (self.etag.is_some() || self.last_modified.is_some())
     }
 
-    fn body_present(&self) -> bool {
+    fn body_present(&self, root: &Path) -> bool {
         let (Some(name), Some(bytes)) = (&self.body, self.body_bytes) else {
             return false;
         };
-        body_location(name).is_some_and(|path| {
-            std::fs::metadata(&path)
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == bytes)
-        })
+        let path = body_location(root, name);
+        std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == bytes)
     }
 
     fn validators(&self) -> Validators {
@@ -311,11 +315,10 @@ impl RangeEntry {
         }
     }
 
-    fn body_present(&self) -> bool {
-        range_location(&self.body).is_some_and(|path| {
-            std::fs::metadata(&path)
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == self.bytes)
-        })
+    fn body_present(&self, root: &Path) -> bool {
+        let path = range_location(root, &self.body);
+        std::fs::metadata(&path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == self.bytes)
     }
 }
 
@@ -334,13 +337,73 @@ fn blank_entry(url: &str) -> CacheEntry {
 }
 
 impl HttpCache {
-    fn load() -> Self {
-        Self::default()
+    fn scan(root: Option<PathBuf>, limits: CacheLimits) -> Self {
+        let mut cache = Self {
+            root,
+            limits,
+            entries: HashMap::new(),
+            body_bytes: 0,
+            range_bytes: 0,
+            range_count: 0,
+        };
+        let Some(directory) = cache.root.as_deref() else {
+            return cache;
+        };
+        let Ok(files) = std::fs::read_dir(entry_directory(directory)) else {
+            return cache;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("toml") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(entry) = toml::from_str::<CacheEntry>(&text) else {
+                let _ = std::fs::remove_file(path);
+                continue;
+            };
+            if entry.body_present(directory) {
+                cache.body_bytes = cache
+                    .body_bytes
+                    .saturating_add(entry.body_bytes.unwrap_or(0));
+            }
+            for range in &entry.ranges {
+                if range.body_present(directory) {
+                    cache.range_bytes = cache.range_bytes.saturating_add(range.bytes);
+                    cache.range_count += 1;
+                }
+            }
+            cache.entries.insert(entry.url.clone(), entry);
+        }
+        cache
+    }
+
+    fn load(root: Option<PathBuf>, limits: CacheLimits) -> Self {
+        let mut cache = Self::scan(root, limits);
+        if cache.over_limits() {
+            prune(cache.root.as_deref(), cache.limits);
+            cache = Self::scan(cache.root.clone(), limits);
+        }
+        cache
+    }
+
+    fn over_limits(&self) -> bool {
+        self.entries.len() > self.limits.entries
+            || self.body_bytes > self.limits.body_bytes
+            || self.range_bytes > self.limits.range_bytes
+            || self.range_count > self.limits.range_count
+    }
+
+    fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
     }
 
     fn entry(&mut self, url: &str) -> Option<&CacheEntry> {
         if !self.entries.contains_key(url)
-            && let Some(entry) = read_entry(url)
+            && let Some(root) = self.root.clone()
+            && let Some(entry) = read_entry_at(&root, url)
         {
             self.entries.insert(url.to_string(), entry);
         }
@@ -348,24 +411,21 @@ impl HttpCache {
     }
 
     fn flush(&self, url: &str) {
+        let Some(root) = self.root() else {
+            return;
+        };
         if let Some(entry) = self.entries.get(url) {
-            write_entry(entry);
+            write_entry_at(&entry_directory(root), entry);
         }
     }
 
     fn prune_if_needed(&mut self) {
-        if self.entries.len() <= CACHE_LIMIT
-            && self.body_bytes <= BODY_CACHE_LIMIT
-            && self.range_bytes <= RANGE_CACHE_LIMIT
-            && self.range_count <= RANGE_CACHE_COUNT
-        {
+        if !self.over_limits() {
             return;
         }
-        prune();
-        self.entries.clear();
-        self.body_bytes = 0;
-        self.range_bytes = 0;
-        self.range_count = 0;
+        prune(self.root(), self.limits);
+        let root = self.root.clone();
+        *self = Self::scan(root, self.limits);
     }
 
     fn presence(&mut self, url: &str) -> Option<Presence> {
@@ -378,8 +438,9 @@ impl HttpCache {
     }
 
     fn cached_body(&mut self, url: &str) -> Option<(Presence, Validators)> {
+        let root = self.root.clone()?;
         let entry = self.entry(url)?;
-        if !entry.has_body() || !entry.body_present() {
+        if !entry.has_body() || !entry.body_present(&root) {
             return None;
         }
         let presence = Presence::Object {
@@ -395,6 +456,7 @@ impl HttpCache {
     }
 
     fn load_body(&mut self, url: &str) -> Option<Vec<u8>> {
+        let root = self.root.clone()?;
         let entry = self.entry(url)?;
         if !entry.has_body() {
             return None;
@@ -402,7 +464,7 @@ impl HttpCache {
         let name = entry.body.as_deref()?;
         let expected_bytes = entry.body_bytes?;
         let expected_sha = entry.body_sha256.as_deref()?;
-        let path = body_location(name)?;
+        let path = body_location(&root, name);
         let bytes = std::fs::read(&path).ok()?;
         if bytes.len() as u64 != expected_bytes
             || hex(&grana_file::sha256_bytes(&bytes)) != expected_sha
@@ -432,9 +494,10 @@ impl HttpCache {
         if validators.etag.is_none() && validators.last_modified.is_none() {
             return false;
         }
-        let Some(directory) = body_directory() else {
+        let Some(root) = self.root.clone() else {
             return false;
         };
+        let directory = body_directory(&root);
         if std::fs::create_dir_all(&directory).is_err() {
             return false;
         }
@@ -452,9 +515,7 @@ impl HttpCache {
         key.push(0);
         key.extend_from_slice(digest.as_bytes());
         let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
-        let Some(path) = body_location(&name) else {
-            return false;
-        };
+        let path = body_location(&root, &name);
         if !path.is_file() && grana_file::write(&path, bytes).is_err() {
             return false;
         }
@@ -497,7 +558,9 @@ impl HttpCache {
                         self.range_count = self.range_count.saturating_sub(1);
                     }
                 }
-                delete_entry(url);
+                if let Some(root) = self.root() {
+                    let _ = std::fs::remove_file(entry_location(root, url));
+                }
             }
             Presence::Object {
                 size,
@@ -563,6 +626,7 @@ impl HttpCache {
     }
 
     fn cached_range(&mut self, url: &str, range: &str) -> Option<Validators> {
+        let root = self.root.clone()?;
         let held = {
             let entry = self.entry(url)?;
             entry
@@ -574,7 +638,7 @@ impl HttpCache {
         if held.etag.is_none() && held.last_modified.is_none() {
             return None;
         }
-        if !held.body_present() {
+        if !held.body_present(&root) {
             self.remove_range(url, range);
             return None;
         }
@@ -587,16 +651,14 @@ impl HttpCache {
     }
 
     fn load_range(&mut self, url: &str, range: &str) -> Option<Vec<u8>> {
+        let root = self.root.clone()?;
         let held = self
             .entry(url)?
             .ranges
             .iter()
             .find(|held| held.range == range)?
             .clone();
-        let Some(path) = range_location(&held.body) else {
-            self.remove_range(url, range);
-            return None;
-        };
+        let path = range_location(&root, &held.body);
         let bytes = std::fs::read(&path).ok();
         let valid = bytes.as_ref().is_some_and(|bytes| {
             bytes.len() as u64 == held.bytes && hex(&grana_file::sha256_bytes(bytes)) == held.sha256
@@ -627,9 +689,10 @@ impl HttpCache {
         let Some(validator) = validators.header() else {
             return false;
         };
-        let Some(directory) = range_directory() else {
+        let Some(root) = self.root.clone() else {
             return false;
         };
+        let directory = range_directory(&root);
         if std::fs::create_dir_all(&directory).is_err() {
             return false;
         }
@@ -640,9 +703,7 @@ impl HttpCache {
         key.push(0);
         key.extend_from_slice(validator.as_bytes());
         let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
-        let Some(path) = range_location(&name) else {
-            return false;
-        };
+        let path = range_location(&root, &name);
         if !path.is_file() && grana_file::write(&path, bytes).is_err() {
             return false;
         }
@@ -725,20 +786,20 @@ pub fn clear_cache() -> std::io::Result<u64> {
     Ok(bytes)
 }
 
-fn prune() {
-    let Some(directory) = cache_directory() else {
+fn prune(root: Option<&Path>, limits: CacheLimits) {
+    let Some(directory) = root else {
         return;
     };
-    if std::fs::create_dir_all(&directory).is_err() {
+    if std::fs::create_dir_all(directory).is_err() {
         return;
     }
     let lock = directory.join(LOCK_FILE);
     let Ok(_lease) = grana_file::Lease::acquire(&lock) else {
         return;
     };
-    let entry_dir = directory.join(ENTRY_DIR);
-    let body_dir = directory.join(BODY_DIR);
-    let range_dir = directory.join(RANGE_DIR);
+    let entry_dir = entry_directory(directory);
+    let body_dir = body_directory(directory);
+    let range_dir = range_directory(directory);
     let mut entries = Vec::new();
     if let Ok(files) = std::fs::read_dir(&entry_dir) {
         for file in files.flatten() {
@@ -763,8 +824,9 @@ fn prune() {
             .cmp(&left.accessed)
             .then_with(|| left.url.cmp(&right.url))
     });
-    if entries.len() > CACHE_LIMIT {
-        for entry in entries.split_off(CACHE_LIMIT) {
+    if entries.len() > limits.entries {
+        let removed = entries.split_off(limits.entries);
+        for entry in removed {
             let _ = std::fs::remove_file(entry_dir.join(entry_name(&entry.url)));
         }
     }
@@ -781,7 +843,7 @@ fn prune() {
             changed.insert(entry.url.clone());
             continue;
         }
-        if body_total.saturating_add(bytes) <= BODY_CACHE_LIMIT {
+        if body_total.saturating_add(bytes) <= limits.body_bytes {
             body_total += bytes;
             continue;
         }
@@ -802,8 +864,8 @@ fn prune() {
     let mut range_count = 0usize;
     for (_, entry_index, range_index) in order {
         let range = &entries[entry_index].ranges[range_index];
-        if range_count >= RANGE_CACHE_COUNT
-            || range_total.saturating_add(range.bytes) > RANGE_CACHE_LIMIT
+        if range_count >= limits.range_count
+            || range_total.saturating_add(range.bytes) > limits.range_bytes
         {
             continue;
         }
@@ -845,14 +907,7 @@ fn prune() {
             if kept.contains(&name) || grana_file::artifact(&file.file_name()) {
                 continue;
             }
-            let old = file
-                .metadata()
-                .ok()
-                .and_then(|metadata| grana_file::age(&metadata))
-                .is_some_and(|age| age >= ORPHAN_AGE);
-            if old {
-                let _ = std::fs::remove_file(file.path());
-            }
+            let _ = std::fs::remove_file(file.path());
         }
     }
 }
@@ -960,6 +1015,10 @@ impl Store for Sink<'_> {
 
 impl Client {
     pub fn new() -> Self {
+        Self::with_cache(cache_directory(), CacheLimits::default())
+    }
+
+    pub fn with_cache(root: Option<PathBuf>, limits: CacheLimits) -> Self {
         let config = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(CONNECT_TIMEOUT))
@@ -969,7 +1028,7 @@ impl Client {
             .build();
         Self {
             agent: Agent::new_with_config(config),
-            cache: Mutex::new(HttpCache::load()),
+            cache: Mutex::new(HttpCache::load(root, limits)),
         }
     }
 
@@ -978,72 +1037,92 @@ impl Client {
     }
 
     fn cached(&self, url: &str) -> Option<Presence> {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.presence(url)
     }
 
     fn cached_body(&self, url: &str) -> Option<(Presence, Validators)> {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.cached_body(url)
     }
 
     fn load_body(&self, url: &str) -> Option<Vec<u8>> {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.load_body(url)
     }
 
     fn cached_range(&self, url: &str, range: &str) -> Option<Validators> {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.cached_range(url, range)
     }
 
     fn load_range(&self, url: &str, range: &str) -> Option<Vec<u8>> {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.load_range(url, range)
     }
 
     fn store_range(&self, url: &str, range: &str, bytes: &[u8], validators: &Validators) {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.store_range(url, range, bytes, validators);
     }
 
     fn forget_range(&self, url: &str, range: &str) {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.remove_range(url, range);
     }
 
     fn store_body(&self, url: &str, bytes: &[u8], validators: &Validators) {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.store_body(url, bytes, validators);
     }
 
     fn forget_body(&self, url: &str) {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.forget_body(url);
     }
 
     fn remember(&self, url: &str, presence: &Presence) {
-        let mut cache = self
-            .cache
-            .lock_or_reset(|held| *held = HttpCache::default());
+        let mut cache = self.cache.lock_or_reset(|held| {
+            let root = held.root.clone();
+            let limits = held.limits;
+            *held = HttpCache::scan(root, limits);
+        });
         cache.remember(url, presence);
     }
 

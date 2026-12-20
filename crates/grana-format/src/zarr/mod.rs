@@ -52,7 +52,8 @@ pub use root::Root;
 pub use selection::Selection;
 pub use space::{image_space, label_space};
 pub use spatial::{
-    Elements, Points, PolygonShape, ShapeRef, Shapes, images as spatial_images, validate_spatial,
+    Elements, Inventory, Points, PolygonShape, ShapeRef, Shapes, TableInventory,
+    images as spatial_images, inventory as spatial_inventory, validate_spatial,
 };
 pub use spatial_write::{
     CircleRow, LabelFill, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec,

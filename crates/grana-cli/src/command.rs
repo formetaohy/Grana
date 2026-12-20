@@ -331,6 +331,8 @@ pub(crate) struct AnalyzeArgs {
         help = "Read pause, resume, cancel, adopt and correct commands from stdin"
     )]
     pub control: bool,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]
@@ -648,7 +650,7 @@ pub(crate) enum BenchCommand {
     Stitch(BenchStitchArgs),
     #[command(
         about = "Run a scenario suite manifest, aggregate its reports and optionally check thresholds",
-        after_help = "Examples:\n  grana bench suite scenarios.toml --output suite.toml\n  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml\n  grana bench check suite.toml --thresholds thresholds.toml\nScenarios are render, analyze, stitch or cache. Render and analyze inputs may be local paths, http(s) urls or s3 urls; a render scenario with transport = \"http\" serves its local input over localhost. Render scenarios accept convention = \"neurological\" or \"radiological\" and report orientation_ok."
+        after_help = "Examples:\n  grana bench suite scenarios.toml --output suite.toml\n  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml\n  grana bench check suite.toml --thresholds thresholds.toml\nScenarios are render, analyze, stitch, cache, httpcache or s3. Render and analyze inputs may be local paths, http(s) urls or s3 urls; a render scenario with transport = \"http\" serves its local input over localhost. An httpcache scenario serves a local dataset and exercises concurrent conditional and range cache hits across client instances and processes. An s3 scenario serves a local dataset over a local s3 endpoint and checks signatures, paginated listings, ranges, missing credentials hints and rendering through s3://. Render scenarios accept convention = \"neurological\" or \"radiological\" and report orientation_ok."
     )]
     Suite(BenchSuiteArgs),
     #[command(
@@ -759,6 +761,8 @@ pub(crate) struct BenchAnalyzeArgs {
         help = "Destination report toml file; prints to stdout when omitted"
     )]
     pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]

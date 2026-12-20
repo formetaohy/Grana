@@ -2,36 +2,99 @@ use serde::{Deserialize, Serialize};
 
 const SOFTWARE: &str = concat!("grana ", env!("CARGO_PKG_VERSION"));
 const XMP_PADDING: usize = 2048;
+const ORIENTATION_KEY: &str = "com.apple.quicktime.comment";
+const TITLE_KEY: &str = "com.apple.quicktime.title";
+const FRAMES_KEY: &str = "org.grana.orientation.frames";
+const XMP_UUID: [u8; 16] = [
+    0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac,
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MovieMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub orientation: Option<String>,
+    orientation: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    frames: Vec<String>,
 }
 
 impl MovieMetadata {
     pub fn new(title: Option<String>, orientation: Option<String>) -> Self {
-        Self { title, orientation }
+        Self {
+            title,
+            orientation,
+            frames: Vec::new(),
+        }
+    }
+
+    pub fn per_frame(title: Option<String>, orientations: Vec<String>) -> Self {
+        let Some(first) = orientations.first() else {
+            return Self::new(title, None);
+        };
+        if orientations.iter().all(|orientation| orientation == first) {
+            return Self::new(title, Some(first.clone()));
+        }
+        Self {
+            title,
+            orientation: None,
+            frames: orientations,
+        }
     }
 
     pub fn software() -> &'static str {
         SOFTWARE
     }
 
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn orientation(&self) -> Option<&str> {
+        self.orientation.as_deref()
+    }
+
+    pub fn frame_orientations(&self) -> &[String] {
+        &self.frames
+    }
+
+    pub fn orientation_for(&self, frame: usize) -> Option<&str> {
+        match self.frames.is_empty() {
+            true => self.orientation.as_deref(),
+            false => self.frames.get(frame).map(String::as_str),
+        }
+    }
+
+    fn frame_mapping(&self) -> Option<String> {
+        (!self.frames.is_empty()).then(|| {
+            self.frames
+                .iter()
+                .enumerate()
+                .map(|(index, orientation)| format!("{index}={orientation}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+
     pub fn items(&self) -> Vec<(&'static str, String)> {
         let mut items = Vec::new();
         if let Some(title) = self.title.as_deref().filter(|title| !title.is_empty()) {
-            items.push(("com.apple.quicktime.title", title.to_string()));
+            items.push((TITLE_KEY, title.to_string()));
         }
         if let Some(orientation) = self
             .orientation
             .as_deref()
             .filter(|orientation| !orientation.is_empty())
         {
-            items.push(("com.apple.quicktime.comment", orientation.to_string()));
+            items.push((ORIENTATION_KEY, orientation.to_string()));
+        }
+        if let Some(mapping) = self.frame_mapping() {
+            items.push((
+                ORIENTATION_KEY,
+                format!("per-frame orientation across {} frames", self.frames.len()),
+            ));
+            items.push((FRAMES_KEY, mapping));
         }
         items.push(("com.apple.quicktime.software", SOFTWARE.to_string()));
         items
@@ -63,6 +126,21 @@ impl MovieMetadata {
             text.push_str(&escape(orientation));
             text.push_str("</grana:orientation>\n");
         }
+        if !self.frames.is_empty() {
+            text.push_str("   <dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">");
+            text.push_str(&format!(
+                "per-frame orientation across {} frames",
+                self.frames.len()
+            ));
+            text.push_str("</rdf:li></rdf:Alt></dc:description>\n");
+            text.push_str("   <grana:orientationFrames><rdf:Seq>\n");
+            for orientation in &self.frames {
+                text.push_str("    <rdf:li>");
+                text.push_str(&escape(orientation));
+                text.push_str("</rdf:li>\n");
+            }
+            text.push_str("   </rdf:Seq></grana:orientationFrames>\n");
+        }
         text.push_str("   <xmp:CreatorTool>");
         text.push_str(SOFTWARE);
         text.push_str("</xmp:CreatorTool>\n");
@@ -88,4 +166,190 @@ fn escape(value: &str) -> String {
         }
     }
     escaped
+}
+
+fn unescape(value: &str) -> String {
+    value
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut found = Vec::new();
+    let mut offset = 0usize;
+    while offset + 8 <= bytes.len() {
+        let size =
+            u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("four bytes")) as u64;
+        let kind: [u8; 4] = bytes[offset + 4..offset + 8]
+            .try_into()
+            .expect("four bytes");
+        let (header, size) = if size == 1 {
+            if offset + 16 > bytes.len() {
+                break;
+            }
+            let large = u64::from_be_bytes(
+                bytes[offset + 8..offset + 16]
+                    .try_into()
+                    .expect("eight bytes"),
+            );
+            (16u64, large)
+        } else if size == 0 {
+            (8u64, (bytes.len() - offset) as u64)
+        } else {
+            (8u64, size)
+        };
+        if size < header || offset + size as usize > bytes.len() {
+            break;
+        }
+        let start = offset + header as usize;
+        let end = offset + size as usize;
+        found.push((kind, &bytes[start..end]));
+        offset = end;
+    }
+    found
+}
+
+fn mapping_lines(text: &str) -> Result<Vec<String>, String> {
+    let mut entries = Vec::new();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let (index, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("the frame orientation `{line}` has no index"))?;
+        let index = index
+            .parse::<usize>()
+            .map_err(|_| format!("the frame orientation index `{index}` is not a number"))?;
+        entries.push((index, value.to_string()));
+    }
+    entries.sort_by_key(|(index, _)| *index);
+    if entries
+        .iter()
+        .enumerate()
+        .any(|(position, (index, _))| position != *index)
+    {
+        return Err("the frame orientation indices are not contiguous".to_string());
+    }
+    Ok(entries.into_iter().map(|(_, value)| value).collect())
+}
+
+fn tag_text(xml: &str, open: &str, close: &str) -> Option<String> {
+    let start = xml.find(open)? + open.len();
+    let end = xml[start..].find(close)? + start;
+    Some(unescape(&xml[start..end]))
+}
+
+fn xmp_metadata(xml: &str) -> MovieMetadata {
+    let title = tag_text(
+        xml,
+        "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">",
+        "</rdf:li>",
+    );
+    let frames = tag_text(xml, "<grana:orientationFrames><rdf:Seq>", "</rdf:Seq>").map(|seq| {
+        let mut values = Vec::new();
+        let mut rest = seq.as_str();
+        while let Some(start) = rest.find("<rdf:li>") {
+            let after = &rest[start + "<rdf:li>".len()..];
+            let Some(end) = after.find("</rdf:li>") else {
+                break;
+            };
+            values.push(unescape(&after[..end]));
+            rest = &after[end + "</rdf:li>".len()..];
+        }
+        values
+    });
+    let orientation = tag_text(xml, "<grana:orientation>", "</grana:orientation>");
+    match frames.filter(|frames| !frames.is_empty()) {
+        Some(frames) => MovieMetadata {
+            title,
+            orientation: None,
+            frames,
+        },
+        None => MovieMetadata::new(title, orientation),
+    }
+}
+
+fn quicktime_metadata(bytes: &[u8]) -> Result<Option<MovieMetadata>, String> {
+    let Some((_, moov)) = boxes(bytes).into_iter().find(|(kind, _)| *kind == *b"moov") else {
+        return Ok(None);
+    };
+    let Some((_, udta)) = boxes(moov).into_iter().find(|(kind, _)| *kind == *b"udta") else {
+        return Ok(None);
+    };
+    let children = boxes(udta);
+    let mut xmp = None;
+    for (kind, payload) in &children {
+        if *kind == *b"XMP_" {
+            xmp = Some(String::from_utf8_lossy(payload).into_owned());
+        }
+    }
+    let Some((_, meta)) = children.iter().find(|(kind, _)| *kind == *b"meta") else {
+        return Ok(xmp.as_deref().map(xmp_metadata));
+    };
+    let meta_children = boxes(&meta[4..]);
+    let keys = meta_children
+        .iter()
+        .find(|(kind, _)| *kind == *b"keys")
+        .map(|(_, payload)| {
+            let mut names = Vec::new();
+            let count = u32::from_be_bytes(payload[4..8].try_into().expect("four bytes")) as usize;
+            let mut offset = 8usize;
+            for _ in 0..count {
+                let size =
+                    u32::from_be_bytes(payload[offset..offset + 4].try_into().expect("four bytes"))
+                        as usize;
+                let key = &payload[offset + 8..offset + size];
+                names.push(String::from_utf8_lossy(key).into_owned());
+                offset += size;
+            }
+            names
+        })
+        .unwrap_or_default();
+    let mut values = std::collections::BTreeMap::<String, String>::new();
+    if let Some((_, ilst)) = meta_children.iter().find(|(kind, _)| *kind == *b"ilst") {
+        for (kind, payload) in boxes(ilst) {
+            let index = u32::from_be_bytes(kind) as usize;
+            let Some(name) = keys.get(index.wrapping_sub(1)) else {
+                continue;
+            };
+            let Some((_, data)) = boxes(payload)
+                .into_iter()
+                .find(|(kind, _)| *kind == *b"data")
+            else {
+                continue;
+            };
+            if data.len() < 8 {
+                continue;
+            }
+            values.insert(
+                name.clone(),
+                String::from_utf8_lossy(&data[8..]).into_owned(),
+            );
+        }
+    }
+    let title = values.get(TITLE_KEY).cloned();
+    if let Some(mapping) = values.get(FRAMES_KEY) {
+        return Ok(Some(MovieMetadata {
+            title,
+            orientation: None,
+            frames: mapping_lines(mapping)?,
+        }));
+    }
+    let orientation = values.get(ORIENTATION_KEY).cloned();
+    if title.is_some() || orientation.is_some() {
+        return Ok(Some(MovieMetadata::new(title, orientation)));
+    }
+    Ok(xmp.as_deref().map(xmp_metadata))
+}
+
+pub fn read(bytes: &[u8]) -> Result<MovieMetadata, String> {
+    if let Some((_, payload)) = boxes(bytes)
+        .into_iter()
+        .find(|(kind, payload)| *kind == *b"uuid" && payload.starts_with(&XMP_UUID))
+        && let Ok(text) = std::str::from_utf8(&payload[XMP_UUID.len()..])
+    {
+        return Ok(xmp_metadata(text));
+    }
+    quicktime_metadata(bytes)?.ok_or_else(|| "the movie carries no grana metadata".to_string())
 }

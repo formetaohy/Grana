@@ -45,6 +45,10 @@ pub struct RunDataset {
     scene_name: Option<String>,
     well: Option<WellKey>,
     plate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    selection: Vec<String>,
     folder: String,
     status: String,
     objects: usize,
@@ -169,6 +173,8 @@ impl RunDataset {
         if self.scenes == 0 || self.scene >= self.scenes || self.title.is_empty() {
             return None;
         }
+        let selection =
+            grana_image::Selection::from_paths(self.selection.iter().map(String::as_str)).ok()?;
         Some(
             DatasetEntry::restored(
                 Path::new(&self.path).to_path_buf(),
@@ -183,7 +189,8 @@ impl RunDataset {
                 self.stitched
                     .as_ref()
                     .map(|path| Path::new(path).to_path_buf()),
-            ),
+            )
+            .with_selection(self.image_group.clone(), selection),
         )
     }
 }
@@ -339,6 +346,8 @@ pub(super) fn write(
                     scene_name: dataset.scene_name(),
                     well: dataset.well_key(),
                     plate: dataset.plate_label().map(str::to_string),
+                    image_group: dataset.image_group().map(str::to_string),
+                    selection: dataset.selection().paths(),
                     folder: dataset.folder().display().to_string(),
                     status: row.map_or("queued", |row| row.status.name()).to_string(),
                     objects: row.map_or(0, |row| row.objects),

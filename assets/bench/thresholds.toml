@@ -160,3 +160,112 @@ max = 0.0
 kind = "cache"
 metric = "bytes_over_budget"
 max = 0.0
+
+[[check]]
+kind = "httpcache"
+metric = "wall_ms"
+max = 120000.0
+
+[[check]]
+kind = "httpcache"
+metric = "operations"
+min = 1.0
+
+[[check]]
+kind = "httpcache"
+metric = "resumed_hits"
+min = 1.0
+
+[[check]]
+kind = "httpcache"
+metric = "conditional_hits"
+min = 1.0
+
+[[check]]
+kind = "httpcache"
+metric = "range_requests"
+min = 1.0
+
+[[check]]
+kind = "httpcache"
+metric = "cross_process_hits"
+min = 1.0
+
+[[check]]
+kind = "httpcache"
+metric = "evictions"
+min = 1.0
+
+[[check]]
+kind = "httpcache"
+metric = "errors"
+max = 0.0
+
+[[check]]
+kind = "httpcache"
+metric = "integrity_failures"
+max = 0.0
+
+[[check]]
+kind = "httpcache"
+metric = "bytes_over_budget"
+max = 0.0
+
+[[check]]
+kind = "s3"
+metric = "wall_ms"
+max = 120000.0
+
+[[check]]
+kind = "s3"
+metric = "signatures"
+min = 1.0
+
+[[check]]
+kind = "s3"
+metric = "signature_failures"
+max = 0.0
+
+[[check]]
+kind = "s3"
+metric = "list_pages"
+min = 2.0
+
+[[check]]
+kind = "s3"
+metric = "list_ok"
+min = 1.0
+max = 1.0
+
+[[check]]
+kind = "s3"
+metric = "range_requests"
+min = 1.0
+
+[[check]]
+kind = "s3"
+metric = "range_ok"
+min = 1.0
+max = 1.0
+
+[[check]]
+kind = "s3"
+metric = "render_ok"
+min = 1.0
+max = 1.0
+
+[[check]]
+kind = "s3"
+metric = "missing_credentials_ok"
+min = 1.0
+max = 1.0
+
+[[check]]
+kind = "s3"
+metric = "errors"
+max = 0.0
+
+[[check]]
+kind = "s3"
+metric = "remote_requests"
+min = 1.0

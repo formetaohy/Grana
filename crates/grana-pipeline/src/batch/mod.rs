@@ -163,6 +163,8 @@ impl Plan {
                 .field("dataset", dataset.label())
                 .field("path", dataset.path().to_string_lossy().as_bytes())
                 .field("group", dataset.group())
+                .field("image_group", dataset.image_group().unwrap_or_default())
+                .field("selection", dataset.selection().paths().join("\n"))
                 .field("scene", dataset.scene().to_string())
                 .field("scenes", dataset.scenes().to_string())
                 .field("content", evidence.content.hex())

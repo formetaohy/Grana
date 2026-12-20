@@ -11,7 +11,11 @@ grana-dir = { workspace = true }
 grana-exec = { workspace = true }
 grana-format = { workspace = true }
 grana-image = { workspace = true }
+grana-net = { workspace = true }
 grana-store = { workspace = true }
+hmac = { workspace = true }
+percent-encoding = { workspace = true }
+sha2 = { workspace = true }
 grana-volume = { workspace = true }
 grana-warp = { workspace = true }
 serde = { workspace = true }

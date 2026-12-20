@@ -14,15 +14,16 @@ mod source;
 pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;
 pub use grana_format::zarr::{
-    Cell, DataFrame, Decode, Elements, Embed, Field, Label, Labels, Matrix, Plate, Points,
-    PolygonShape, Selection, ShapeRef, Shapes, Table, Tables, Transfer, Well,
+    Cell, DataFrame, Decode, Elements, Embed, Field, Inventory as SpatialInventory, Label, Labels,
+    Matrix, Plate, Points, PolygonShape, Selection, ShapeRef, Shapes, Table, TableInventory,
+    Tables, Transfer, Well,
 };
 pub use image::Image;
 pub use metric::Metric;
 pub use reader::{
     Format, dataset_name, is_image, is_remote, plate, plate_at, remote_digest, remote_series_count,
     remote_series_group, remote_series_names, resolve_series, series_count, series_group,
-    series_names, supported_extensions,
+    series_names, spatial_inventory, supported_extensions,
 };
 pub use series::Series;
 pub use slice::PlaneReuse;

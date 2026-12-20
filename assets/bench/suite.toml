@@ -31,3 +31,18 @@ workers = 4
 repeats = 2
 budget_bytes = 262144
 retain_bytes = 131072
+
+[[scenario]]
+kind = "httpcache"
+name = "http-cache-concurrency"
+input = "../data/tcyx.ome.zarr"
+workers = 4
+objects = 6
+repeats = 1
+
+[[scenario]]
+kind = "s3"
+name = "local-s3"
+input = "../data/tcyx.ome.zarr"
+page_size = 2
+repeats = 1

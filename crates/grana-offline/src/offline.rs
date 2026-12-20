@@ -227,6 +227,7 @@ impl Offline {
         };
         let mut limit: Option<usize> = None;
         let mut attempts = 0usize;
+        let metadata = crate::export::movie_metadata(&plan, &scene);
         'attempt: loop {
             attempts += 1;
             if cancel.cancelled() {
@@ -340,16 +341,6 @@ impl Offline {
             self.renderer.set_profiling(true);
             self.passes = None;
             self.profiled = 0;
-            let metadata = plan.poses().first().map(|pose| {
-                grana_video::MovieMetadata::new(
-                    Some(scene.dataset.name().to_string()),
-                    Some(crate::export::display_orientation(
-                        &scene,
-                        &pose.camera,
-                        plan.convention(),
-                    )),
-                )
-            });
             let mut export = match Export::start(
                 &plan,
                 crate::export::Setup {

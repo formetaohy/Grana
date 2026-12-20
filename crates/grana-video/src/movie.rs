@@ -613,6 +613,7 @@ mod tests {
             })
             .unwrap();
         let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(crate::read_movie_metadata(&bytes).unwrap(), metadata);
         let top = boxes(&bytes);
         let uuid = top
             .iter()
@@ -642,10 +643,12 @@ mod tests {
         assert!(keys_text.contains("com.apple.quicktime.software"));
 
         let mov = base.join("movie.mov");
-        let mut movie = Movie::create(&mov, [2, 2], 1, Format::Png, Some(metadata)).unwrap();
+        let mut movie =
+            Movie::create(&mov, [2, 2], 1, Format::Png, Some(metadata.clone())).unwrap();
         movie.sample(b"sample", true).unwrap();
         movie.finish(Codec::Png).unwrap();
         let bytes = std::fs::read(&mov).unwrap();
+        assert_eq!(crate::read_movie_metadata(&bytes).unwrap(), metadata);
         let top = boxes(&bytes);
         assert!(
             !top.iter()
@@ -661,6 +664,60 @@ mod tests {
             .find(|(kind, _)| *kind == *b"XMP_")
             .unwrap();
         assert!(String::from_utf8_lossy(xmp.1).starts_with("<?xpacket begin="));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn movie_preserves_per_frame_orientations() {
+        let base =
+            std::env::temp_dir().join(format!("grana-video-frames-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let frames = vec![
+            "convention=neurological; view=slice; right=L".to_string(),
+            "convention=neurological; view=volume; right=R".to_string(),
+        ];
+        let metadata = MovieMetadata::per_frame(Some("animated".to_string()), frames.clone());
+        assert_eq!(metadata.frame_orientations(), frames.as_slice());
+        assert_eq!(metadata.orientation_for(1), Some(frames[1].as_str()));
+        let mp4 = base.join("animated.mp4");
+        let mut movie =
+            Movie::create(&mp4, [2, 2], 1, Format::H264, Some(metadata.clone())).unwrap();
+        movie.sample(b"first", true).unwrap();
+        movie.sample(b"second", false).unwrap();
+        movie
+            .finish(Codec::H264 {
+                sps: vec![0x67, 0x42, 0x00, 0x1e],
+                pps: vec![0x68, 0xce],
+            })
+            .unwrap();
+        let bytes = std::fs::read(&mp4).unwrap();
+        assert_eq!(crate::read_movie_metadata(&bytes).unwrap(), metadata);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("org.grana.orientation.frames"));
+        assert!(text.contains("<grana:orientationFrames>"));
+        let mov = base.join("animated.mov");
+        let mut movie = Movie::create(&mov, [2, 2], 1, Format::Png, Some(metadata)).unwrap();
+        movie.sample(b"first", true).unwrap();
+        movie.sample(b"second", true).unwrap();
+        movie.finish(Codec::Png).unwrap();
+        let bytes = std::fs::read(&mov).unwrap();
+        let parsed = crate::read_movie_metadata(&bytes).unwrap();
+        assert_eq!(parsed.frame_orientations(), frames.as_slice());
+        let top = boxes(&bytes);
+        let moov = top.iter().find(|(kind, _)| *kind == *b"moov").unwrap();
+        let udta = boxes(moov.1)
+            .into_iter()
+            .find(|(kind, _)| *kind == *b"udta")
+            .unwrap();
+        let xmp = boxes(udta.1)
+            .into_iter()
+            .find(|(kind, _)| *kind == *b"XMP_")
+            .unwrap();
+        let xmp = String::from_utf8_lossy(xmp.1);
+        assert!(xmp.contains("<grana:orientationFrames>"));
+        assert!(xmp.contains(&frames[0]));
+        assert!(xmp.contains(&frames[1]));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use grana_bench::{
     AnalyzeScenario, BenchReport, BenchRun, CacheScenario, Convention as SuiteConvention,
-    Projection as SuiteProjection, RenderScenario, Scenario, StitchScenario, Suite, SuiteReport,
-    Thresholds, Transport,
+    HttpCacheScenario, Projection as SuiteProjection, RenderScenario, S3Scenario, Scenario,
+    StitchScenario, Suite, SuiteReport, Thresholds, Transport,
 };
 use grana_event::{Control as Input, Stage, Stream};
 use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
@@ -330,12 +330,17 @@ fn analyze_report(
         ));
     }
     let protocol = Protocol::read(&arguments.protocol)?;
-    let datasets = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
-        Error::failed(format!(
-            "failed to read the datasets in {}: {error}",
-            arguments.datasets.display()
-        ))
-    })?;
+    let (group, selection) = crate::selection::resolve(arguments.selection.clone())?;
+    let datasets = discover(&arguments.datasets, protocol.stitch())
+        .map_err(|error| {
+            Error::failed(format!(
+                "failed to read the datasets in {}: {error}",
+                arguments.datasets.display()
+            ))
+        })?
+        .into_iter()
+        .map(|dataset| dataset.with_selection(group.clone(), selection.clone()))
+        .collect::<Vec<_>>();
     if datasets.is_empty() {
         return Err(Error::invalid_hint(
             format!("{} holds no dataset", arguments.datasets.display()),
@@ -713,6 +718,10 @@ fn analyze_scenario(
         events: false,
         control: false,
         output: None,
+        selection: crate::command::SelectionArgs {
+            group: scenario.group.clone(),
+            select: scenario.select.clone(),
+        },
     };
     analyze_report(&arguments, stream, input)
 }
@@ -746,6 +755,237 @@ fn cache_scenario(
         return Err(Error::failed("cancelled"));
     }
     grana_bench::run_cache(scenario).map_err(Error::failed)
+}
+
+fn local_input(base: &Path, value: &str, scenario: &str) -> Result<PathBuf, Error> {
+    if grana_image::is_remote(value) {
+        return Err(Error::invalid_hint(
+            format!("the scenario {scenario} needs a local dataset path, not {value}"),
+            "point the scenario input at a local dataset folder; the benchmark serves it over localhost",
+        ));
+    }
+    Ok(resolve_local(base, Path::new(value)))
+}
+
+fn http_cache_scenario(
+    scenario: &HttpCacheScenario,
+    base: &Path,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<BenchReport, Error> {
+    input.poll_cancel(stream);
+    if input.cancelled() {
+        return Err(Error::failed("cancelled"));
+    }
+    let path = local_input(base, &scenario.input, &scenario.name)?;
+    let executable = std::env::current_exe().ok();
+    grana_bench::run_http_cache(scenario, &path, executable.as_deref()).map_err(Error::failed)
+}
+
+struct S3ConfigGuard {
+    previous: grana_net::s3::Config,
+}
+
+impl Drop for S3ConfigGuard {
+    fn drop(&mut self) {
+        grana_net::s3::install(self.previous.clone());
+    }
+}
+
+fn largest_file(root: &Path) -> Result<Option<(String, u64)>, String> {
+    fn walk(base: &Path, folder: &Path, best: &mut Option<(String, u64)>) -> Result<(), String> {
+        let entries = std::fs::read_dir(folder)
+            .map_err(|error| format!("failed to read {}: {error}", folder.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let metadata = entry.metadata().map_err(|error| error.to_string())?;
+            if metadata.is_dir() {
+                walk(base, &path, best)?;
+            } else if metadata.is_file()
+                && metadata.len() >= 4
+                && metadata.len() <= 4 << 20
+                && best.as_ref().is_none_or(|(_, size)| metadata.len() > *size)
+            {
+                let relative = path
+                    .strip_prefix(base)
+                    .map_err(|error| error.to_string())?
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                *best = Some((relative, metadata.len()));
+            }
+        }
+        Ok(())
+    }
+    let mut best = None;
+    walk(root, root, &mut best)?;
+    Ok(best)
+}
+
+fn s3_repeat(
+    scenario: &S3Scenario,
+    root: &Path,
+    bucket: &str,
+    prefix: &str,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<BenchRun, Error> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| Error::failed(error.to_string()))?
+        .as_nanos();
+    let scratch =
+        std::env::temp_dir().join(format!("grana-bench-s3-{}-{nanos}", std::process::id()));
+    let cache_root = scratch.join("grana").join("http-cache");
+    std::fs::create_dir_all(&cache_root)
+        .map_err(|error| Error::failed(format!("failed to prepare the s3 cache: {error}")))?;
+    let config = grana_net::s3::Config {
+        endpoint: "http://127.0.0.1".to_string(),
+        region: "us-east-1".to_string(),
+        access_key: "grana-bench".to_string(),
+        secret_key: "grana-bench-secret".to_string(),
+        session_token: None,
+    };
+    let server = grana_bench::LocalS3::serve(root, bucket, prefix, scenario.page_size, &config)
+        .map_err(Error::failed)?;
+    let config = grana_net::s3::Config {
+        endpoint: server.endpoint(),
+        ..config
+    };
+    let previous = grana_net::s3::configured();
+    let _guard = S3ConfigGuard {
+        previous: previous.clone(),
+    };
+    grana_net::s3::install(grana_net::s3::Config::default());
+    let missing_ok =
+        grana_net::Client::with_cache(Some(cache_root.clone()), grana_net::CacheLimits::default())
+            .probe(&format!("s3://{bucket}/{prefix}/.zattrs"))
+            .err()
+            .is_some_and(|error| error.to_string().contains("grana config s3 set"));
+    grana_net::s3::install(config.clone());
+    let client =
+        grana_net::Client::with_cache(Some(cache_root.clone()), grana_net::CacheLimits::default());
+    let dataset_url = format!("s3://{bucket}/{prefix}");
+    let started = Instant::now();
+    let mut errors = 0u64;
+    let mut list_ok = 0u64;
+    let mut range_ok = 0u64;
+    let children = client
+        .list_children(&dataset_url)
+        .map_err(|error| Error::failed(error.to_string()))?;
+    let mut expected = Vec::new();
+    let entries = std::fs::read_dir(root)
+        .map_err(|error| Error::failed(format!("failed to read {}: {error}", root.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| Error::failed(error.to_string()))?;
+        expected.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    expected.sort();
+    if children == expected {
+        list_ok = 1;
+    } else {
+        errors += 1;
+    }
+    if let Some((relative, size)) = largest_file(root).map_err(Error::failed)? {
+        let url = format!("{dataset_url}/{relative}");
+        let end = size.min(1024) - 1;
+        let fetched = client
+            .get(&url, Some(grana_net::Span::Between(0, end)))
+            .map_err(|error| Error::failed(error.to_string()))?
+            .ok_or_else(|| Error::failed(format!("the s3 object {url} vanished")))?;
+        let expected_bytes = std::fs::read(root.join(&relative))
+            .map_err(|error| Error::failed(error.to_string()))?;
+        let end = end as usize;
+        if fetched.bytes == expected_bytes[..=end] {
+            range_ok = 1;
+        } else {
+            errors += 1;
+        }
+    }
+    let arguments = BenchRenderArgs {
+        input: dataset_url,
+        width: scenario.width.unwrap_or(128),
+        height: scenario.height.unwrap_or(128),
+        series: None,
+        frame: scenario.frame.or(Some(0)),
+        transparent: false,
+        projection: None,
+        convention: None,
+        params: None,
+        repeats: 1,
+        budgets: Vec::new(),
+        events: false,
+        control: false,
+        output: None,
+    };
+    let render_ok = match render_report(&arguments, stream, input) {
+        Ok(_) => 1u64,
+        Err(error) => return Err(error),
+    };
+    let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
+    let _ = std::fs::remove_dir_all(&scratch);
+    let mut run = BenchRun::new("run-1");
+    run.lower("wall_ms", wall_ms, "ms");
+    run.higher("signatures", server.signatures() as f64, "checks");
+    run.lower(
+        "signature_failures",
+        server.signature_failures() as f64,
+        "count",
+    );
+    run.higher("list_pages", server.list_pages() as f64, "pages");
+    run.higher("list_ok", list_ok as f64, "flag");
+    run.higher("range_requests", server.range_requests() as f64, "requests");
+    run.higher("range_ok", range_ok as f64, "flag");
+    run.higher("render_ok", render_ok as f64, "flag");
+    run.higher(
+        "missing_credentials_ok",
+        if missing_ok { 1.0 } else { 0.0 },
+        "flag",
+    );
+    run.lower("errors", errors as f64, "count");
+    run.higher("remote_requests", server.requests() as f64, "requests");
+    Ok(run)
+}
+
+fn s3_scenario(
+    scenario: &S3Scenario,
+    base: &Path,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<BenchReport, Error> {
+    input.poll_cancel(stream);
+    if input.cancelled() {
+        return Err(Error::failed("cancelled"));
+    }
+    let root = local_input(base, &scenario.input, &scenario.name)?;
+    if !root.is_dir() {
+        return Err(Error::invalid_hint(
+            format!(
+                "the s3 scenario {} needs a local dataset folder, not {}",
+                scenario.name,
+                root.display()
+            ),
+            "point the scenario input at a local dataset folder; the benchmark serves it over a local s3 endpoint",
+        ));
+    }
+    let bucket = scenario
+        .bucket
+        .clone()
+        .unwrap_or_else(|| "grana".to_string());
+    let prefix = "dataset";
+    let mut report = BenchReport::new("s3", format!("s3://{bucket}/{prefix}"), scenario.repeats);
+    for repeat in 0..scenario.repeats {
+        input.poll_cancel(stream);
+        if input.cancelled() {
+            return Err(Error::failed("cancelled"));
+        }
+        let mut run = s3_repeat(scenario, &root, &bucket, prefix, stream, input)?;
+        run.label = format!("run-{}", repeat + 1);
+        report.push(run);
+    }
+    Ok(report)
 }
 
 fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
@@ -800,6 +1040,10 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
             Scenario::Analyze(analyze) => analyze_scenario(analyze, &base, &mut stream, &mut input),
             Scenario::Stitch(stitch) => stitch_scenario(stitch, &base, &mut stream, &mut input),
             Scenario::Cache(cache) => cache_scenario(cache, &mut stream, &mut input),
+            Scenario::HttpCache(cache) => {
+                http_cache_scenario(cache, &base, &mut stream, &mut input)
+            }
+            Scenario::S3(s3) => s3_scenario(s3, &base, &mut stream, &mut input),
         };
         let scenario_report = match outcome {
             Ok(report) => report,

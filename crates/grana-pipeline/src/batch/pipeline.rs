@@ -74,25 +74,38 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     task.protocol.check_plugins()?;
     let path = dataset.image_path();
     let scene = dataset.image_scene();
+    let selection = dataset.selection().clone();
     let source = match path.to_str() {
         Some(location) if grana_image::is_remote(location) => {
-            let group =
-                grana_image::remote_series_group(location, scene).map_err(|error| Fault::Read {
-                    path: location.to_string(),
-                    detail: error.to_string(),
-                })?;
+            let group = match dataset.image_group() {
+                Some(group) => Some(group.to_string()),
+                None => grana_image::remote_series_group(location, scene).map_err(|error| {
+                    Fault::Read {
+                        path: location.to_string(),
+                        detail: error.to_string(),
+                    }
+                })?,
+            };
             match group {
                 Some(group) => Source::remote_group(location.to_string(), scene, group),
                 None => Source::remote_series(location.to_string(), scene),
             }
+            .with_selection(selection)
         }
-        _ => match grana_image::series_group(path, scene).map_err(|error| Fault::Read {
-            path: path.display().to_string(),
-            detail: error.to_string(),
-        })? {
-            Some(group) => Source::file_group(path.to_path_buf(), scene, group),
-            None => Source::file_series(path.to_path_buf(), scene),
-        },
+        _ => {
+            let group = match dataset.image_group() {
+                Some(group) => Some(group.to_string()),
+                None => grana_image::series_group(path, scene).map_err(|error| Fault::Read {
+                    path: path.display().to_string(),
+                    detail: error.to_string(),
+                })?,
+            };
+            match group {
+                Some(group) => Source::file_group(path.to_path_buf(), scene, group),
+                None => Source::file_series(path.to_path_buf(), scene),
+            }
+            .with_selection(selection)
+        }
     };
     let reader = Arc::new(Image::open(&source).map_err(|error| Fault::Read {
         path: path.display().to_string(),
@@ -741,15 +754,15 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 name: project_name.clone(),
                 url: location.to_string(),
                 series: dataset.image_scene(),
-                group: None,
-                selection: Vec::new(),
+                group: dataset.image_group().map(str::to_string),
+                selection: dataset.selection().paths(),
             },
             _ => ProjectSource::File {
                 name: project_name.clone(),
                 path: dataset.image_path().to_path_buf(),
                 series: dataset.image_scene(),
-                group: None,
-                selection: Vec::new(),
+                group: dataset.image_group().map(str::to_string),
+                selection: dataset.selection().paths(),
             },
         };
         let project = Project::capture(

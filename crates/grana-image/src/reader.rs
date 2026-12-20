@@ -1067,6 +1067,31 @@ fn series_group_at(
     Ok(Some(entry.path().to_string()))
 }
 
+pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::Inventory>, Error> {
+    let root = match source {
+        Source::File {
+            path, selection, ..
+        } => {
+            let zarr = if path.is_dir() {
+                is_zarr(path)
+            } else {
+                grana_format::zarr::is_archive(path)
+            };
+            if !zarr {
+                return Ok(None);
+            }
+            grana_format::zarr::Root::local(path)?.with_selection(selection.clone())
+        }
+        Source::Remote { url, selection, .. } => {
+            grana_format::zarr::Root::remote(url)?.with_selection(selection.clone())
+        }
+    };
+    if grana_format::zarr::group_kind(&root)? != grana_format::zarr::GroupKind::Spatial {
+        return Ok(None);
+    }
+    Ok(grana_format::zarr::spatial_inventory(&root)?)
+}
+
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
     match source {
         Source::File { path, .. } => {

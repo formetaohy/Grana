@@ -1474,6 +1474,38 @@ mod tests {
             crate::zarr::spatial_images(&root_handle).unwrap(),
             vec!["img-t0000".to_string()]
         );
+        let inventory = crate::zarr::spatial_inventory(&root_handle)
+            .unwrap()
+            .expect("the SpatialData store carries an inventory");
+        assert_eq!(inventory.images(), &["img-t0000".to_string()]);
+        assert_eq!(inventory.labels(), &["spots-t0000".to_string()]);
+        assert_eq!(inventory.shapes(), &["shapes-spots".to_string()]);
+        assert_eq!(inventory.points(), &["points-spots".to_string()]);
+        let names = inventory
+            .tables()
+            .iter()
+            .map(|table| table.name())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec!["combined-table", "points-spots-table", "shapes-spots-table"]
+        );
+        let combined = inventory
+            .tables()
+            .iter()
+            .find(|table| table.name() == "combined-table")
+            .unwrap();
+        assert_eq!(combined.layers(), &["scaled".to_string()]);
+        assert_eq!(
+            combined.obsm(),
+            &["centroid".to_string(), "meta".to_string()]
+        );
+        for key in ["flag", "labels", "method", "scale", "weights"] {
+            assert!(
+                combined.uns().iter().any(|held| held == key),
+                "the inventory lists the uns key {key}"
+            );
+        }
         let reader = crate::zarr::Image::open_spatial(root_handle, "/images/img-t0000").unwrap();
         let pyramid = reader.pyramid();
         assert_eq!(pyramid.orientations(), orientations);

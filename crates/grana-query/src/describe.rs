@@ -53,6 +53,37 @@ fn number(value: f32) -> String {
     value.to_string()
 }
 
+fn names(values: &[String]) -> String {
+    match values.is_empty() {
+        true => "none".to_string(),
+        false => values.join(", "),
+    }
+}
+
+fn spatial_summary(inventory: &grana_image::SpatialInventory) -> String {
+    let mut output = String::new();
+    output.push_str(&format!("spatial images {}\n", names(inventory.images())));
+    output.push_str(&format!("spatial labels {}\n", names(inventory.labels())));
+    output.push_str(&format!("spatial shapes {}\n", names(inventory.shapes())));
+    output.push_str(&format!("spatial points {}\n", names(inventory.points())));
+    let tables = inventory
+        .tables()
+        .iter()
+        .map(|table| table.name().to_string())
+        .collect::<Vec<_>>();
+    output.push_str(&format!("spatial tables {}\n", names(&tables)));
+    for table in inventory.tables() {
+        output.push_str(&format!(
+            "spatial table {} layers={} obsm={} uns={}\n",
+            table.name(),
+            names(table.layers()),
+            names(table.obsm()),
+            names(table.uns())
+        ));
+    }
+    output
+}
+
 fn dataset(
     input: &str,
     series: usize,
@@ -69,12 +100,31 @@ fn dataset(
     }
     .with_group(group.map(str::to_string))
     .with_selection(selection.clone());
-    let image = grana_image::Image::open(&source).map_err(|error| error.to_string())?;
+    let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
+    let mut output = match &inventory {
+        Some(inventory) => spatial_summary(inventory),
+        None => String::new(),
+    };
+    let image = match grana_image::Image::open(&source) {
+        Ok(image) => image,
+        Err(error) => {
+            let image_group =
+                group.is_some_and(|group| group.trim_matches('/').starts_with("images/"));
+            if inventory.is_some()
+                && (inventory
+                    .as_ref()
+                    .is_some_and(|held| held.images().is_empty())
+                    || (group.is_some() && !image_group))
+            {
+                return Ok(output);
+            }
+            return Err(error.to_string());
+        }
+    };
     let pyramid = image.pyramid();
     let extent = pyramid.level(0).extent();
     let spacing = pyramid.level(0).spacing();
     let channels = pyramid.channels();
-    let mut output = String::new();
     output.push_str(&format!("name {}\n", image.resolved_name()));
     output.push_str(&format!(
         "format {}\n",

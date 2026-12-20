@@ -27,6 +27,10 @@ fn default_cache_workers() -> usize {
     4
 }
 
+fn default_objects() -> usize {
+    6
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Projection {
@@ -67,6 +71,8 @@ pub enum Scenario {
     Analyze(AnalyzeScenario),
     Stitch(StitchScenario),
     Cache(CacheScenario),
+    HttpCache(HttpCacheScenario),
+    S3(S3Scenario),
 }
 
 impl Scenario {
@@ -76,6 +82,8 @@ impl Scenario {
             Self::Analyze(scenario) => &scenario.name,
             Self::Stitch(scenario) => &scenario.name,
             Self::Cache(scenario) => &scenario.name,
+            Self::HttpCache(scenario) => &scenario.name,
+            Self::S3(scenario) => &scenario.name,
         }
     }
 }
@@ -121,6 +129,10 @@ pub struct AnalyzeScenario {
     pub jobs: Option<usize>,
     #[serde(default = "default_two")]
     pub repeats: usize,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub select: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +165,48 @@ pub struct CacheScenario {
     pub budget_bytes: Option<u64>,
     #[serde(default)]
     pub retain_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HttpCacheScenario {
+    pub name: String,
+    pub input: String,
+    #[serde(default)]
+    pub object: Option<String>,
+    #[serde(default = "default_cache_workers")]
+    pub workers: usize,
+    #[serde(default = "default_objects")]
+    pub objects: usize,
+    #[serde(default = "default_one")]
+    pub repeats: usize,
+    #[serde(default)]
+    pub body_limit: Option<u64>,
+    #[serde(default)]
+    pub range_limit: Option<u64>,
+    #[serde(default)]
+    pub range_count: Option<usize>,
+    #[serde(default)]
+    pub entry_limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct S3Scenario {
+    pub name: String,
+    pub input: String,
+    #[serde(default)]
+    pub bucket: Option<String>,
+    #[serde(default = "default_two")]
+    pub page_size: usize,
+    #[serde(default = "default_one")]
+    pub repeats: usize,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+    #[serde(default)]
+    pub frame: Option<u32>,
 }
 
 impl Suite {
@@ -210,6 +264,16 @@ impl Suite {
                     if analyze.jobs == Some(0) {
                         return Err(format!("the scenario {name} needs a positive job count"));
                     }
+                    if analyze
+                        .group
+                        .as_deref()
+                        .is_some_and(|group| group.trim().trim_matches('/').is_empty())
+                    {
+                        return Err(format!("the scenario {name} names an empty group"));
+                    }
+                    if analyze.select.iter().any(|path| path.trim().is_empty()) {
+                        return Err(format!("the scenario {name} lists an empty selection path"));
+                    }
                 }
                 Scenario::Stitch(stitch) => {
                     if stitch.folder.trim().is_empty() {
@@ -242,6 +306,49 @@ impl Suite {
                     {
                         return Err(format!(
                             "the scenario {name} retains more cache bytes than its budget"
+                        ));
+                    }
+                }
+                Scenario::HttpCache(cache) => {
+                    if cache.input.trim().is_empty() {
+                        return Err(format!("the scenario {name} has an empty input"));
+                    }
+                    if cache.workers == 0 || cache.workers > 64 {
+                        return Err(format!(
+                            "the scenario {name} needs between 1 and 64 workers"
+                        ));
+                    }
+                    if cache.objects < 3 {
+                        return Err(format!(
+                            "the scenario {name} needs at least three objects for eviction"
+                        ));
+                    }
+                    if cache.repeats == 0 {
+                        return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                    if cache.body_limit == Some(0)
+                        || cache.range_limit == Some(0)
+                        || cache.range_count == Some(0)
+                        || cache.entry_limit == Some(0)
+                    {
+                        return Err(format!("the scenario {name} lists a zero cache bound"));
+                    }
+                }
+                Scenario::S3(s3) => {
+                    if s3.input.trim().is_empty() {
+                        return Err(format!("the scenario {name} has an empty input"));
+                    }
+                    if s3.page_size < 2 {
+                        return Err(format!(
+                            "the scenario {name} needs a page size of at least two"
+                        ));
+                    }
+                    if s3.repeats == 0 {
+                        return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                    if s3.width == Some(0) || s3.height == Some(0) {
+                        return Err(format!(
+                            "the scenario {name} needs positive width and height"
                         ));
                     }
                 }

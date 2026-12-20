@@ -243,6 +243,16 @@ pub fn encode_rgba_png_with_text(
 impl MovieFrames {
     pub fn start(spec: MovieSpec<'_>) -> Result<MovieStart, Error> {
         assert!(spec.frames > 0, "a movie holds at least one frame");
+        if let Some(metadata) = spec.metadata
+            && !metadata.frame_orientations().is_empty()
+            && metadata.frame_orientations().len() != spec.frames as usize
+        {
+            return Err(Error::Encode(format!(
+                "the movie metadata maps {} frame orientations for {} frames",
+                metadata.frame_orientations().len(),
+                spec.frames
+            )));
+        }
         let directory = checkpoint_directory(spec.path);
         if !spec.resume {
             let held = fresh(&spec, directory)?;

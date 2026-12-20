@@ -3821,10 +3821,14 @@ dependencies = [
  "grana-exec",
  "grana-format",
  "grana-image",
+ "grana-net",
  "grana-store",
  "grana-volume",
  "grana-warp",
+ "hmac",
+ "percent-encoding",
  "serde",
+ "sha2",
  "toml",
 ]
 

@@ -8,9 +8,17 @@ use std::time::{Duration, UNIX_EPOCH};
 
 const REQUEST_LIMIT: usize = 64 * 1024;
 
+#[derive(Default)]
+struct Stats {
+    requests: AtomicU64,
+    conditional_hits: AtomicU64,
+    range_requests: AtomicU64,
+    bytes_sent: AtomicU64,
+}
+
 pub struct LocalServer {
     address: SocketAddr,
-    requests: Arc<AtomicU64>,
+    stats: Arc<Stats>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -37,9 +45,9 @@ impl LocalServer {
         let address = listener.local_addr().map_err(|error| {
             format!("failed to read the local benchmark server address: {error}")
         })?;
-        let requests = Arc::new(AtomicU64::new(0));
+        let stats = Arc::new(Stats::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let loop_requests = Arc::clone(&requests);
+        let loop_stats = Arc::clone(&stats);
         let loop_stop = Arc::clone(&stop);
         let handle = std::thread::Builder::new()
             .name("grana.bench.http".to_string())
@@ -48,11 +56,11 @@ impl LocalServer {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             let root = root.clone();
-                            let requests = Arc::clone(&loop_requests);
+                            let stats = Arc::clone(&loop_stats);
                             let _ = std::thread::Builder::new()
                                 .name("grana.bench.http.connection".to_string())
                                 .spawn(move || {
-                                    let _ = handle_connection(stream, &root, &requests);
+                                    let _ = handle_connection(stream, &root, &stats);
                                 });
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -65,7 +73,7 @@ impl LocalServer {
             .map_err(|error| format!("failed to start the local benchmark server: {error}"))?;
         Ok(Self {
             address,
-            requests,
+            stats,
             stop,
             handle: Some(handle),
         })
@@ -76,7 +84,19 @@ impl LocalServer {
     }
 
     pub fn requests(&self) -> u64 {
-        self.requests.load(Ordering::Relaxed)
+        self.stats.requests.load(Ordering::Relaxed)
+    }
+
+    pub fn conditional_hits(&self) -> u64 {
+        self.stats.conditional_hits.load(Ordering::Relaxed)
+    }
+
+    pub fn range_requests(&self) -> u64 {
+        self.stats.range_requests.load(Ordering::Relaxed)
+    }
+
+    pub fn bytes_sent(&self) -> u64 {
+        self.stats.bytes_sent.load(Ordering::Relaxed)
     }
 }
 
@@ -89,11 +109,7 @@ impl Drop for LocalServer {
     }
 }
 
-fn handle_connection(
-    mut stream: TcpStream,
-    root: &Path,
-    requests: &AtomicU64,
-) -> std::io::Result<()> {
+fn handle_connection(mut stream: TcpStream, root: &Path, stats: &Stats) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 2048];
@@ -130,14 +146,18 @@ fn handle_connection(
             _ => {}
         }
     }
-    requests.fetch_add(1, Ordering::Relaxed);
+    stats.requests.fetch_add(1, Ordering::Relaxed);
     let response = respond(
         method,
         target,
         range.as_deref(),
         if_none_match.as_deref(),
         root,
+        stats,
     );
+    stats
+        .bytes_sent
+        .fetch_add(response.len() as u64, Ordering::Relaxed);
     stream.write_all(&response)?;
     stream.flush()
 }
@@ -148,6 +168,7 @@ fn respond(
     range: Option<&str>,
     if_none_match: Option<&str>,
     root: &Path,
+    stats: &Stats,
 ) -> Vec<u8> {
     if method != "GET" && method != "HEAD" {
         return simple(405, "Method Not Allowed");
@@ -178,10 +199,14 @@ fn respond(
         .map_or(0, |duration| duration.as_nanos());
     let etag = format!("\"{size:x}-{modified:x}\"");
     if if_none_match.is_some_and(|value| value == etag || value == "*") {
+        stats.conditional_hits.fetch_add(1, Ordering::Relaxed);
         return format!(
             "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         )
         .into_bytes();
+    }
+    if range.is_some() {
+        stats.range_requests.fetch_add(1, Ordering::Relaxed);
     }
     let span = match range {
         Some(value) => match parse_range(value, size) {
@@ -235,7 +260,7 @@ fn simple(status: u16, reason: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-fn parse_range(value: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
+pub(crate) fn parse_range(value: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     let rest = value.trim().strip_prefix("bytes=")?;
     if rest.contains(',') {
         return Some(Err(()));
@@ -266,7 +291,7 @@ fn parse_range(value: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     Some(Ok((start, end)))
 }
 
-fn decode_path(path: &str) -> Option<String> {
+pub(crate) fn decode_path(path: &str) -> Option<String> {
     let bytes = path.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

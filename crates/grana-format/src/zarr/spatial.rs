@@ -238,6 +238,107 @@ pub fn images(root: &Root) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableInventory {
+    name: String,
+    layers: Vec<String>,
+    obsm: Vec<String>,
+    uns: Vec<String>,
+}
+
+impl TableInventory {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn layers(&self) -> &[String] {
+        &self.layers
+    }
+
+    pub fn obsm(&self) -> &[String] {
+        &self.obsm
+    }
+
+    pub fn uns(&self) -> &[String] {
+        &self.uns
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Inventory {
+    images: Vec<String>,
+    labels: Vec<String>,
+    shapes: Vec<String>,
+    points: Vec<String>,
+    tables: Vec<TableInventory>,
+}
+
+impl Inventory {
+    pub fn images(&self) -> &[String] {
+        &self.images
+    }
+
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    pub fn shapes(&self) -> &[String] {
+        &self.shapes
+    }
+
+    pub fn points(&self) -> &[String] {
+        &self.points
+    }
+
+    pub fn tables(&self) -> &[TableInventory] {
+        &self.tables
+    }
+}
+
+fn kind_names(root: &Root, kind: &str) -> Result<Vec<String>, Error> {
+    let group = format!("/{kind}");
+    if !decode::present(root, &group)? {
+        return Ok(Vec::new());
+    }
+    root.children(&group)
+}
+
+pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
+    if Container::of_root(root)?.is_none() {
+        return Ok(None);
+    }
+    validate_namespace(root, "/")?;
+    let images = kind_names(root, "images")?;
+    let labels = kind_names(root, "labels")?;
+    let shapes = kind_names(root, "shapes")?;
+    let points = kind_names(root, "points")?;
+    let mut tables = Vec::new();
+    for name in kind_names(root, "tables")? {
+        let table = format!("/tables/{name}");
+        let keys = |slot: &str| -> Result<Vec<String>, Error> {
+            let group = hcs::join(&table, slot);
+            if decode::present(root, &group)? {
+                root.children(&group)
+            } else {
+                Ok(Vec::new())
+            }
+        };
+        tables.push(TableInventory {
+            name,
+            layers: keys("layers")?,
+            obsm: keys("obsm")?,
+            uns: keys("uns")?,
+        });
+    }
+    Ok(Some(Inventory {
+        images,
+        labels,
+        shapes,
+        points,
+        tables,
+    }))
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Elements {
     shapes: Vec<Shapes>,

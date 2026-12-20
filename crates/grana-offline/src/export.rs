@@ -700,6 +700,21 @@ fn slice_directions(
     (!directions.is_empty()).then_some(directions)
 }
 
+pub(crate) fn movie_metadata(plan: &Plan, scene: &Scene) -> Option<grana_video::MovieMetadata> {
+    let poses = plan.poses();
+    if poses.is_empty() {
+        return None;
+    }
+    let orientations = poses
+        .iter()
+        .map(|pose| display_orientation(scene, &pose.camera, plan.convention()))
+        .collect();
+    Some(grana_video::MovieMetadata::per_frame(
+        Some(scene.dataset.name().to_string()),
+        orientations,
+    ))
+}
+
 pub(crate) fn display_orientation(
     scene: &Scene,
     state: &CameraState,
