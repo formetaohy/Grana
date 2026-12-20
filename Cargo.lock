@@ -4039,12 +4039,15 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-schema",
+ "base64 0.23.1",
  "blosc-src",
  "bytemuck",
  "bytes",
+ "crc32fast",
  "dicom-toolkit-jpeg2000",
  "fax 0.3.0",
  "flate2",
+ "glob",
  "grana-archive",
  "grana-checkpoint",
  "grana-file",
@@ -4057,29 +4060,30 @@ dependencies = [
  "grana-warp",
  "half",
  "hdf5-pure",
+ "image-webp",
+ "jpeg-decoder",
+ "jxl-oxide",
  "lerc-rs",
  "lz4_flex 0.14.0",
+ "miniz_oxide 0.9.1",
  "num-complex",
- "openreadout-core",
- "openreadout-em",
- "openreadout-hcs",
- "openreadout-jpegxr",
- "openreadout-oif",
- "openreadout-oir",
- "openreadout-tiff",
- "openreadout-vsi",
- "openreadout-wsi",
- "openreadout-zvi",
  "oxiarc-lzma",
  "oxideav-mjpeg",
  "parquet",
  "png 0.18.1",
  "pure_jpegls",
  "quick-xml 0.41.0",
+ "quick-xml 0.42.0",
  "rayon",
+ "roxmltree",
+ "rust-j2k",
+ "ruzstd",
+ "schemars",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "weezl 0.2.1",
+ "xxhash-rust",
  "zarrs",
  "zip 9.4.1",
  "zstd 0.13.6",
@@ -5393,6 +5397,9 @@ name = "jpeg-decoder"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "js-sys"
@@ -5563,6 +5570,8 @@ version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25f15eb830aa77a7f21148d72e153562a26bfe570139bd4922eab1908dd499d3"
 dependencies = [
+ "rayon",
+ "rayon-core",
  "tracing",
 ]
 
@@ -6622,149 +6631,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8b96ed12b3d41623a771af4af8131abf353bc822b7a567c6ef3b35ab967a36d"
 dependencies = [
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "openreadout-codecs"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90b1f3912e2dfcfd593b49226df13c575884ea644df4011dca772a32913638dd"
-dependencies = [
- "dicom-toolkit-jpeg2000",
- "flate2",
- "image-webp",
- "jpeg-decoder",
- "jxl-oxide",
- "lz4_flex 0.14.0",
- "openreadout-jpegxr",
- "pure_jpegls",
- "rust-j2k",
- "ruzstd",
- "thiserror 2.0.21",
- "weezl 0.2.1",
-]
-
-[[package]]
-name = "openreadout-core"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45b3825e8b28dad8ad4a9f42b3414730bb3baa6ae4feca9dca0346a0c3951acc"
-dependencies = [
- "crc32fast",
- "glob",
- "miniz_oxide 0.9.1",
- "rayon",
- "roxmltree",
- "schemars",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "xxhash-rust",
-]
-
-[[package]]
-name = "openreadout-em"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2351c26094ee7c8f269da85f09c83aea15becee822f0e4f21be799001864410d"
-dependencies = [
- "hdf5-pure",
- "openreadout-core",
- "roxmltree",
- "schemars",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-hcs"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e3cb2de5d67f1c0b677f8620b73a3614444151114401361b99034f8d9aa6515"
-dependencies = [
- "openreadout-core",
- "openreadout-tiff",
- "quick-xml 0.42.0",
- "roxmltree",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-jpegxr"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e36e2e787cbaa846b7809c9c6ca250a97c3fe81c116eddb6c4441b988a418f9b"
-
-[[package]]
-name = "openreadout-oif"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f760c390e5268c29565a140e200d582dea5b737b80cdba77fba1d95bbd9f9f6"
-dependencies = [
- "openreadout-core",
- "openreadout-tiff",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-oir"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "586e686fabf00339ceff6613a72f868607e5fac188088b0417f5582ca3ff051c"
-dependencies = [
- "openreadout-core",
- "roxmltree",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-tiff"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e3b6b1c7cfb14da5e7001f2bcfea5f38c6536ac2754ba258f7d485cbdb418a8"
-dependencies = [
- "openreadout-codecs",
- "openreadout-core",
- "rayon",
- "roxmltree",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-vsi"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "705d502a62cf2f28153224f39616dd30577f2eec64b2e07d83c385c1fe5cdb7e"
-dependencies = [
- "openreadout-codecs",
- "openreadout-core",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-wsi"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65a94348efa6b0ceea751d50147d871f666d151cf483566b2b34b8eaf8bf74f1"
-dependencies = [
- "base64 0.23.1",
- "openreadout-codecs",
- "openreadout-core",
- "png 0.18.1",
- "rayon",
- "roxmltree",
- "serde_json",
-]
-
-[[package]]
-name = "openreadout-zvi"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c5ae11975db4424330047093001f7aba2344b3bebe653fed3852d7ca4401e05"
-dependencies = [
- "openreadout-core",
- "serde_json",
 ]
 
 [[package]]

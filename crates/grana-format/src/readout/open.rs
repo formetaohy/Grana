@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use openreadout_core::FileInfo;
-use openreadout_core::reader::{Dataset, Registry};
+use crate::core::FileInfo;
+use crate::core::reader::{Dataset, Registry};
 
 use crate::readout::error::Error;
 use crate::readout::family::Family;
@@ -14,22 +14,22 @@ pub(crate) struct Document {
 
 pub(crate) fn registry() -> Registry {
     Registry::new()
-        .with(Box::new(openreadout_oir::OirReader))
-        .with(Box::new(openreadout_oif::OifReader))
-        .with(Box::new(openreadout_oif::OibReader))
-        .with(Box::new(openreadout_tiff::TiffReader))
-        .with(Box::new(openreadout_vsi::VsiReader))
-        .with(Box::new(openreadout_zvi::ZviReader))
-        .with(Box::new(openreadout_em::DmReader))
-        .with(Box::new(openreadout_em::EmdReader))
-        .with(Box::new(openreadout_em::MrcReader))
-        .with(Box::new(openreadout_em::SerReader))
-        .with(Box::new(openreadout_wsi::MiraxReader))
-        .with(Box::new(openreadout_wsi::IsyntaxReader))
-        .with(Box::new(openreadout_wsi::VmsReader))
-        .with(Box::new(openreadout_hcs::HarmonyReader))
-        .with(Box::new(openreadout_hcs::ImageXpressReader))
-        .with(Box::new(openreadout_hcs::CellVoyagerReader))
+        .with(Box::new(crate::oir::OirReader))
+        .with(Box::new(crate::oif::OifReader))
+        .with(Box::new(crate::oif::OibReader))
+        .with(Box::new(crate::tiff::family::TiffReader))
+        .with(Box::new(crate::vsi::VsiReader))
+        .with(Box::new(crate::zvi::ZviReader))
+        .with(Box::new(crate::em::DmReader))
+        .with(Box::new(crate::em::EmdReader))
+        .with(Box::new(crate::em::MrcReader))
+        .with(Box::new(crate::em::SerReader))
+        .with(Box::new(crate::wsi::MiraxReader))
+        .with(Box::new(crate::wsi::IsyntaxReader))
+        .with(Box::new(crate::wsi::VmsReader))
+        .with(Box::new(crate::hcs::HarmonyReader))
+        .with(Box::new(crate::hcs::ImageXpressReader))
+        .with(Box::new(crate::hcs::CellVoyagerReader))
 }
 
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {

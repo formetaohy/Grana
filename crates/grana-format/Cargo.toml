@@ -30,16 +30,20 @@ flate2 = { workspace = true }
 hdf5-pure = { workspace = true }
 lz4_flex = { workspace = true }
 num-complex = "0.4"
-openreadout-core = { workspace = true }
-openreadout-em = { workspace = true }
-openreadout-hcs = { workspace = true }
-openreadout-jpegxr = { workspace = true }
-openreadout-oif = { workspace = true }
-openreadout-oir = { workspace = true }
-openreadout-tiff = { workspace = true }
-openreadout-vsi = { workspace = true }
-openreadout-wsi = { workspace = true }
-openreadout-zvi = { workspace = true }
+base64 = { workspace = true }
+crc32fast = { workspace = true }
+glob = { workspace = true }
+miniz_oxide = { workspace = true }
+roxmltree = { workspace = true }
+image-webp = { workspace = true }
+jpeg-decoder = { workspace = true }
+jxl-oxide = { workspace = true }
+rust-j2k = { workspace = true }
+ruzstd = { workspace = true }
+quick-xml-042 = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+xxhash-rust = { workspace = true }
 dicom-toolkit-jpeg2000 = { workspace = true }
 lerc-rs = { workspace = true }
 oxiarc-lzma = { workspace = true }
@@ -55,6 +59,30 @@ zip = { workspace = true }
 zune-jpeg = { workspace = true }
 pure_jpegls = { workspace = true }
 zstd = { workspace = true }
+
+[features]
+default = [
+    "zstd",
+    "jpeg",
+    "jpegls",
+    "jpegxr",
+    "jpeg2000",
+    "jpegxl",
+    "webp",
+    "lzw",
+    "deflate",
+    "lz4",
+]
+zstd = []
+jpeg = []
+jpegls = []
+jpegxr = []
+jpeg2000 = []
+jpegxl = []
+webp = []
+lzw = []
+deflate = []
+lz4 = []
 
 [dev-dependencies]
 

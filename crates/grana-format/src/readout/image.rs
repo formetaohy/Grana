@@ -2,12 +2,12 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::core::region::{self, ResolutionLevel};
+use crate::core::{ImageInfo, PixelType, Plane, PlaneIndex};
 use grana_volume::{
     Calibration, ChannelInfo, Extent, Illumination, Level, Measured, NoData, Pyramid, Spacing,
     VoxelData, VoxelFormat, name_of, tint_of,
 };
-use openreadout_core::region::{self, ResolutionLevel};
-use openreadout_core::{ImageInfo, PixelType, Plane, PlaneIndex};
 
 use crate::readout::error::Error;
 use crate::readout::family::Family;
@@ -263,7 +263,7 @@ impl Image {
     }
 
     fn load_region(&self, key: plane::Key, view: View) -> Result<Plane, Error> {
-        let window = openreadout_core::region::Region::new(key.x, key.y, key.width, key.height);
+        let window = crate::core::region::Region::new(key.x, key.y, key.width, key.height);
         let plane = self.readers.with(|dataset| {
             dataset
                 .read_region(

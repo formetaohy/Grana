@@ -3,9 +3,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::core::region::Region;
+use crate::core::{Dataset, ImageInfo, PixelType, Plane, PlaneIndex};
 use grana_volume::{Extent, Measured, VoxelData};
-use openreadout_core::region::Region;
-use openreadout_core::{Dataset, ImageInfo, PixelType, Plane, PlaneIndex};
 
 use crate::readout::error::Error;
 use crate::readout::plane::{self, Key, View};

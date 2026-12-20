@@ -4,6 +4,7 @@ mod codec;
 mod color;
 mod directory;
 mod error;
+pub mod family;
 mod fileset;
 mod image;
 mod imagej;

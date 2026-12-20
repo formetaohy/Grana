@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 
+use crate::core::Dataset;
 use grana_sync::{Condvar, Mutex, MutexGuard};
-use openreadout_core::Dataset;
 
 use crate::readout::error::Error;
 use crate::readout::open;

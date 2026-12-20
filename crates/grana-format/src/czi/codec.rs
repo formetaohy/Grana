@@ -1,5 +1,5 @@
+use crate::jpegxr::SampleType;
 use grana_volume::VoxelFormat;
-use openreadout_jpegxr::SampleType;
 
 use crate::czi::directory::{Compression, PixelType};
 
@@ -323,7 +323,7 @@ fn jpeg_xr(
     size: [u32; 2],
 ) -> Result<Vec<u8>, String> {
     let limit = expected.saturating_mul(DECODE_LIMIT_FACTOR).max(1);
-    let image = openreadout_jpegxr::decode(input, limit).map_err(|error| error.to_string())?;
+    let image = crate::jpegxr::decode(input, limit).map_err(|error| error.to_string())?;
     if image.channels as usize != pixel.components() {
         return Err(format!(
             "the CZI JPEG XR subblock holds {} samples per pixel",

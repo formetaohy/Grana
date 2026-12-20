@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use crate::core::FileInfo;
 use grana_volume::Extent;
-use openreadout_core::FileInfo;
 
 use crate::readout::error::Error;
 use crate::readout::open;

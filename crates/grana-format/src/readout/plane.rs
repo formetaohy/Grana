@@ -1,9 +1,9 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 
+use crate::core::{PixelType, Plane};
 use grana_store::Pages;
 use grana_volume::VoxelFormat;
-use openreadout_core::{PixelType, Plane};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
