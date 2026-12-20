@@ -177,10 +177,17 @@ fn unescape(value: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+type Parsed<'a> = Vec<([u8; 4], &'a [u8])>;
+
+fn boxes(bytes: &[u8]) -> Result<Parsed<'_>, String> {
     let mut found = Vec::new();
     let mut offset = 0usize;
-    while offset + 8 <= bytes.len() {
+    while offset < bytes.len() {
+        if offset + 8 > bytes.len() {
+            return Err(format!(
+                "the movie box header at offset {offset} is truncated"
+            ));
+        }
         let size =
             u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("four bytes")) as u64;
         let kind: [u8; 4] = bytes[offset + 4..offset + 8]
@@ -188,7 +195,9 @@ fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
             .expect("four bytes");
         let (header, size) = if size == 1 {
             if offset + 16 > bytes.len() {
-                break;
+                return Err(format!(
+                    "the large movie box at offset {offset} is truncated"
+                ));
             }
             let large = u64::from_be_bytes(
                 bytes[offset + 8..offset + 16]
@@ -202,14 +211,18 @@ fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
             (8u64, size)
         };
         if size < header || offset + size as usize > bytes.len() {
-            break;
+            return Err(format!(
+                "the movie box `{}` at offset {offset} declares {size} bytes beyond the {} available",
+                String::from_utf8_lossy(&kind),
+                bytes.len().saturating_sub(offset)
+            ));
         }
         let start = offset + header as usize;
         let end = offset + size as usize;
         found.push((kind, &bytes[start..end]));
         offset = end;
     }
-    found
+    Ok(found)
 }
 
 fn mapping_lines(text: &str) -> Result<Vec<String>, String> {
@@ -240,7 +253,15 @@ fn tag_text(xml: &str, open: &str, close: &str) -> Option<String> {
     Some(unescape(&xml[start..end]))
 }
 
-fn xmp_metadata(xml: &str) -> MovieMetadata {
+fn xmp_metadata(xml: &str) -> Result<MovieMetadata, String> {
+    if !xml.trim_start().starts_with("<?xpacket") {
+        return Err(
+            "the movie XMP metadata packet is malformed: it has no xpacket header".to_string(),
+        );
+    }
+    if xml.contains("<grana:orientationFrames>") && !xml.contains("</grana:orientationFrames>") {
+        return Err("the movie XMP frame orientation mapping is truncated".to_string());
+    }
     let title = tag_text(
         xml,
         "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">",
@@ -259,73 +280,95 @@ fn xmp_metadata(xml: &str) -> MovieMetadata {
         }
         values
     });
+    if xml.contains("<grana:orientationFrames>") && frames.as_ref().is_none_or(Vec::is_empty) {
+        return Err("the movie XMP frame orientation mapping holds no frame".to_string());
+    }
     let orientation = tag_text(xml, "<grana:orientation>", "</grana:orientation>");
-    match frames.filter(|frames| !frames.is_empty()) {
+    Ok(match frames.filter(|frames| !frames.is_empty()) {
         Some(frames) => MovieMetadata {
             title,
             orientation: None,
             frames,
         },
         None => MovieMetadata::new(title, orientation),
-    }
+    })
 }
 
-fn quicktime_metadata(bytes: &[u8]) -> Result<Option<MovieMetadata>, String> {
-    let Some((_, moov)) = boxes(bytes).into_iter().find(|(kind, _)| *kind == *b"moov") else {
+fn quicktime_keys(payload: &[u8]) -> Result<Vec<String>, String> {
+    if payload.len() < 8 {
+        return Err("the QuickTime metadata keys box is truncated".to_string());
+    }
+    let count = u32::from_be_bytes(payload[4..8].try_into().expect("four bytes")) as usize;
+    if count > (payload.len() - 8) / 8 {
+        return Err("the QuickTime metadata keys box is truncated".to_string());
+    }
+    let mut names = Vec::with_capacity(count);
+    let mut offset = 8usize;
+    for _ in 0..count {
+        if offset + 8 > payload.len() {
+            return Err("the QuickTime metadata keys box is truncated".to_string());
+        }
+        let size = u32::from_be_bytes(payload[offset..offset + 4].try_into().expect("four bytes"))
+            as usize;
+        if size < 8 || offset + size > payload.len() {
+            return Err("the QuickTime metadata keys box is damaged".to_string());
+        }
+        let key = std::str::from_utf8(&payload[offset + 8..offset + size])
+            .map_err(|_| "a QuickTime metadata key is not UTF-8".to_string())?;
+        names.push(key.to_string());
+        offset += size;
+    }
+    Ok(names)
+}
+
+fn quicktime_metadata(top: &[([u8; 4], &[u8])]) -> Result<Option<MovieMetadata>, String> {
+    let Some((_, moov)) = top.iter().find(|(kind, _)| *kind == *b"moov") else {
         return Ok(None);
     };
-    let Some((_, udta)) = boxes(moov).into_iter().find(|(kind, _)| *kind == *b"udta") else {
+    let Some((_, udta)) = boxes(moov)?.into_iter().find(|(kind, _)| *kind == *b"udta") else {
         return Ok(None);
     };
-    let children = boxes(udta);
+    let children = boxes(udta)?;
     let mut xmp = None;
     for (kind, payload) in &children {
         if *kind == *b"XMP_" {
-            xmp = Some(String::from_utf8_lossy(payload).into_owned());
+            let text = std::str::from_utf8(payload)
+                .map_err(|_| "the movie XMP metadata packet is not UTF-8".to_string())?;
+            xmp = Some(text.to_string());
         }
     }
     let Some((_, meta)) = children.iter().find(|(kind, _)| *kind == *b"meta") else {
-        return Ok(xmp.as_deref().map(xmp_metadata));
+        return xmp.as_deref().map(xmp_metadata).transpose();
     };
-    let meta_children = boxes(&meta[4..]);
+    if meta.len() < 4 {
+        return Err("the QuickTime metadata meta box is truncated".to_string());
+    }
+    let meta_children = boxes(&meta[4..])?;
     let keys = meta_children
         .iter()
         .find(|(kind, _)| *kind == *b"keys")
-        .map(|(_, payload)| {
-            let mut names = Vec::new();
-            let count = u32::from_be_bytes(payload[4..8].try_into().expect("four bytes")) as usize;
-            let mut offset = 8usize;
-            for _ in 0..count {
-                let size =
-                    u32::from_be_bytes(payload[offset..offset + 4].try_into().expect("four bytes"))
-                        as usize;
-                let key = &payload[offset + 8..offset + size];
-                names.push(String::from_utf8_lossy(key).into_owned());
-                offset += size;
-            }
-            names
-        })
+        .map(|(_, payload)| quicktime_keys(payload))
+        .transpose()?
         .unwrap_or_default();
     let mut values = std::collections::BTreeMap::<String, String>::new();
     if let Some((_, ilst)) = meta_children.iter().find(|(kind, _)| *kind == *b"ilst") {
-        for (kind, payload) in boxes(ilst) {
+        for (kind, payload) in boxes(ilst)? {
             let index = u32::from_be_bytes(kind) as usize;
             let Some(name) = keys.get(index.wrapping_sub(1)) else {
                 continue;
             };
-            let Some((_, data)) = boxes(payload)
+            let Some((_, data)) = boxes(payload)?
                 .into_iter()
                 .find(|(kind, _)| *kind == *b"data")
             else {
                 continue;
             };
             if data.len() < 8 {
-                continue;
+                return Err("the QuickTime metadata data box is truncated".to_string());
             }
-            values.insert(
-                name.clone(),
-                String::from_utf8_lossy(&data[8..]).into_owned(),
-            );
+            let value = std::str::from_utf8(&data[8..])
+                .map_err(|_| format!("the QuickTime metadata value for `{name}` is not UTF-8"))?;
+            values.insert(name.clone(), value.to_string());
         }
     }
     let title = values.get(TITLE_KEY).cloned();
@@ -340,16 +383,21 @@ fn quicktime_metadata(bytes: &[u8]) -> Result<Option<MovieMetadata>, String> {
     if title.is_some() || orientation.is_some() {
         return Ok(Some(MovieMetadata::new(title, orientation)));
     }
-    Ok(xmp.as_deref().map(xmp_metadata))
+    xmp.as_deref().map(xmp_metadata).transpose()
 }
 
 pub fn read(bytes: &[u8]) -> Result<MovieMetadata, String> {
-    if let Some((_, payload)) = boxes(bytes)
-        .into_iter()
+    let top = boxes(bytes).map_err(|detail| format!("the movie metadata is damaged: {detail}"))?;
+    if let Some((_, payload)) = top
+        .iter()
         .find(|(kind, payload)| *kind == *b"uuid" && payload.starts_with(&XMP_UUID))
-        && let Ok(text) = std::str::from_utf8(&payload[XMP_UUID.len()..])
     {
-        return Ok(xmp_metadata(text));
+        let text = std::str::from_utf8(&payload[XMP_UUID.len()..])
+            .map_err(|_| "the movie XMP metadata packet is not UTF-8".to_string())?;
+        return xmp_metadata(text);
     }
-    quicktime_metadata(bytes)?.ok_or_else(|| "the movie carries no grana metadata".to_string())
+    quicktime_metadata(&top)?.ok_or_else(|| {
+        "the movie carries no grana metadata; render it with grana to embed title and orientation metadata"
+            .to_string()
+    })
 }

@@ -47,6 +47,31 @@ impl Drop for Scratch {
     }
 }
 
+struct CacheEnv {
+    previous: Option<std::ffi::OsString>,
+}
+
+impl CacheEnv {
+    fn isolate(path: &Path) -> Self {
+        let previous = std::env::var_os("GRANA_PYRAMID_CACHE");
+        unsafe {
+            std::env::set_var("GRANA_PYRAMID_CACHE", path);
+        }
+        Self { previous }
+    }
+}
+
+impl Drop for CacheEnv {
+    fn drop(&mut self) {
+        unsafe {
+            match &self.previous {
+                Some(value) => std::env::set_var("GRANA_PYRAMID_CACHE", value),
+                None => std::env::remove_var("GRANA_PYRAMID_CACHE"),
+            }
+        }
+    }
+}
+
 fn write_text(text: &str, output: Option<PathBuf>) -> Result<String, Error> {
     match output {
         Some(path) => {
@@ -206,6 +231,7 @@ fn render_report(
                 budget: budget_bytes,
                 resume: false,
                 dry_run: false,
+                await_identity: true,
             };
             let started = Instant::now();
             let (rendered, metrics) =
@@ -1035,6 +1061,8 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
             "step",
             format!("scenario {} {} {}", index + 1, total, scenario.name()),
         );
+        let cache = Scratch::new("suite-cache")?;
+        let _cache_env = CacheEnv::isolate(cache.path());
         let outcome = match scenario {
             Scenario::Render(render) => render_scenario(render, &base, &mut stream, &mut input),
             Scenario::Analyze(analyze) => analyze_scenario(analyze, &base, &mut stream, &mut input),

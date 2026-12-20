@@ -117,9 +117,41 @@ jobs:
       - name: Run tests
         run: cargo nextest run --workspace --all-features --locked --status-level fail
 
+  media:
+    name: Media Metadata
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup show
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Install ffmpeg and exiftool
+        shell: pwsh
+        run: |
+          choco install ffmpeg exiftool -y --no-progress
+          ffprobe -version
+          exiftool -ver
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: Run media metadata tests
+        run: cargo nextest run -p grana-video --all-features --locked --status-level fail
+
   check:
     name: Check
-    needs: [quality, build, tests]
+    needs: [quality, build, tests, media]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -129,3 +161,4 @@ jobs:
           test "${{ needs.quality.result }}" = success
           test "${{ needs.build.result }}" = success
           test "${{ needs.tests.result }}" = success
+          test "${{ needs.media.result }}" = success

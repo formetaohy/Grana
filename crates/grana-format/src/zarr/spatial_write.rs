@@ -1833,4 +1833,205 @@ mod tests {
         assert_eq!(values, vec![1, 1, 1, 1]);
         let _ = std::fs::remove_file(&root);
     }
+
+    #[test]
+    fn remote_spatial_tables_derive_mapping_keys_from_metadata() {
+        let root =
+            std::env::temp_dir().join(format!("grana-spatial-mapping-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let levels = vec![Level::new(
+            Extent::new(2, 2, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 100.0),
+            window: Intensity::new(0.0, 100.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: grana_volume::VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            let extent = block.extent;
+            Ok(VoxelData::U16(vec![
+                1u16;
+                (extent[0] * extent[1] * extent[2])
+                    as usize
+            ]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut store = SpatialStore::create(&root).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "img-t0000",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0, 0.0, 0.0],
+            sample: VoxelFormat::U16,
+            calibration: Calibration::Recorded,
+            orientations: [None; 3],
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        store
+            .shapes(&ShapesSpec {
+                name: "spots".to_string(),
+                kind: ShapeKind::Polygons(vec![PolygonRow {
+                    row_id: 7,
+                    parts: vec![vec![vec![
+                        [0.0, 0.0],
+                        [2.0, 0.0],
+                        [2.0, 2.0],
+                        [0.0, 2.0],
+                        [0.0, 0.0],
+                    ]]],
+                }]),
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "combined".to_string(),
+                regions: vec!["spots".to_string()],
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 1,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["spots".to_string()],
+                        codes: vec![0],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![7],
+                    },
+                ],
+                variables: vec!["area".to_string(), "intensity".to_string()],
+                layers: vec![(
+                    "scaled".to_string(),
+                    TableMatrix {
+                        rows: 1,
+                        columns: 2,
+                        values: vec![1.0, 2.0],
+                    },
+                )],
+                obsm: vec![
+                    (
+                        "centroid".to_string(),
+                        TableEmbed::Matrix(TableMatrix {
+                            rows: 1,
+                            columns: 3,
+                            values: vec![0.0, 1.0, 2.0],
+                        }),
+                    ),
+                    (
+                        "meta".to_string(),
+                        TableEmbed::Frame(vec![TableColumn::Numeric {
+                            name: "score".to_string(),
+                            values: vec![0.25],
+                        }]),
+                    ),
+                ],
+                uns: vec![
+                    ("method".to_string(), TableUns::Text("mean".to_string())),
+                    ("scale".to_string(), TableUns::Number(2.0)),
+                ],
+            })
+            .unwrap();
+        store.commit().unwrap();
+        let root_json = root.join("zarr.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&root_json).unwrap()).unwrap();
+        document
+            .as_object_mut()
+            .unwrap()
+            .remove("consolidated_metadata");
+        document["attributes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grana");
+        std::fs::write(&root_json, serde_json::to_vec(&document).unwrap()).unwrap();
+        let url = serve(root.clone());
+        let selection = crate::zarr::Selection::from_paths([
+            "images/img-t0000",
+            "shapes/spots",
+            "tables/combined",
+        ])
+        .unwrap();
+        let remote = crate::zarr::Root::remote(&url)
+            .unwrap()
+            .with_selection(selection);
+        let inventory = crate::zarr::spatial_inventory(&remote)
+            .unwrap()
+            .expect("the remote store carries an inventory");
+        let table = inventory
+            .tables()
+            .first()
+            .expect("the inventory lists the table");
+        assert_eq!(table.name(), "combined");
+        assert_eq!(table.layers(), &["scaled".to_string()]);
+        assert_eq!(table.obsm(), &["centroid".to_string(), "meta".to_string()]);
+        for key in ["method", "scale", "spatialdata_attrs"] {
+            assert!(
+                table.uns().iter().any(|held| held == key),
+                "the inventory lists the uns key {key}"
+            );
+        }
+        let tables = crate::zarr::tables::read_at(&remote, "/").unwrap();
+        let combined = tables
+            .get("combined")
+            .expect("the remote table is readable");
+        assert_eq!(combined.layers.len(), 1);
+        assert_eq!(combined.layers[0].0, "scaled");
+        assert_eq!(combined.obsm.len(), 2);
+        assert_eq!(combined.obsm[0].0, "centroid");
+        assert_eq!(combined.obsm[1].0, "meta");
+        assert_eq!(
+            combined.uns,
+            vec![
+                (
+                    "method".to_string(),
+                    crate::zarr::Uns::Text("mean".to_string())
+                ),
+                ("scale".to_string(), crate::zarr::Uns::Number(2.0)),
+            ]
+        );
+        let layers_json = root.join("tables/combined/layers/zarr.json");
+        let mut layers: Value =
+            serde_json::from_slice(&std::fs::read(&layers_json).unwrap()).unwrap();
+        let attributes = layers["attributes"].as_object_mut().unwrap();
+        attributes.remove("keys");
+        attributes.insert("encoding-version".to_string(), json!("0.2.0"));
+        attributes.insert("dict:keys".to_string(), json!(["scaled"]));
+        std::fs::write(&layers_json, serde_json::to_vec(&layers).unwrap()).unwrap();
+        std::fs::rename(
+            root.join("tables/combined/layers/scaled"),
+            root.join("tables/combined/layers/item_0"),
+        )
+        .unwrap();
+        let url = serve(root.clone());
+        let selection = crate::zarr::Selection::from_paths([
+            "images/img-t0000",
+            "shapes/spots",
+            "tables/combined",
+        ])
+        .unwrap();
+        let remote = crate::zarr::Root::remote(&url)
+            .unwrap()
+            .with_selection(selection);
+        let tables = crate::zarr::tables::read_at(&remote, "/").unwrap();
+        let combined = tables
+            .get("combined")
+            .expect("the indexed mapping table is readable");
+        assert_eq!(combined.layers.len(), 1);
+        assert_eq!(combined.layers[0].0, "scaled");
+        assert_eq!(combined.layers[0].1.value(0, 1), 2.0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

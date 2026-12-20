@@ -61,5 +61,5 @@ pub use spatial_write::{
     TableSpec, TableUns,
 };
 pub use tables::{Cell, DataFrame, Embed, Matrix, Table, Tables, Uns};
-pub use tile::{Decode, drain as drain_decode};
+pub use tile::{Decode, clear as clear_decode_cache, drain as drain_decode};
 pub use write::write_image;

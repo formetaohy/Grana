@@ -158,6 +158,10 @@ fn pages() -> &'static Cache {
     PAGES.get_or_init(|| Pages::new(DECODE_CACHE, |block: &Block| block.data.bytes()))
 }
 
+pub fn clear() -> u64 {
+    pages().drain()
+}
+
 pub fn drain() -> u64 {
     match PAGES.get() {
         Some(cache) => cache.drain(),

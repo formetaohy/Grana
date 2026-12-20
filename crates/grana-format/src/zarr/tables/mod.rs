@@ -427,12 +427,6 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     if storage04 {
         validate_frame_names(&origin, "obs", &obs)?;
         validate_frame_names(&origin, "var", &var)?;
-        let uns = hcs::join(&group, "uns");
-        if decode::present(root, &uns)? {
-            for key in root.children(&uns)? {
-                validate_mapping_key(&origin, "uns", &key)?;
-            }
-        }
         validate_bindings(
             root,
             &group,
@@ -455,69 +449,84 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     };
     let mut layers = Vec::new();
     for entry in decode::mapping_entries(root, &group, "layers")? {
+        let key = entry.key();
+        let child = entry.child();
         if storage04 {
-            validate_mapping_key(&origin, "layers", &entry)?;
+            validate_mapping_key(&origin, "layers", key)?;
         }
-        let matrix = decode::matrix(root, &group, &format!("layers/{entry}"))?;
-        agree(&origin, &format!("layers/{entry}"), matrix.rows(), rows)?;
-        agree(&origin, &format!("layers/{entry}"), matrix.cols(), vars)?;
-        layers.push((entry, matrix));
+        let matrix = decode::matrix(root, &group, &format!("layers/{child}"))?;
+        agree(&origin, &format!("layers/{key}"), matrix.rows(), rows)?;
+        agree(&origin, &format!("layers/{key}"), matrix.cols(), vars)?;
+        layers.push((key.to_string(), matrix));
     }
     let mut obsm = Vec::new();
     for entry in decode::mapping_entries(root, &group, "obsm")? {
+        let key = entry.key();
+        let child = entry.child();
         if storage04 {
-            validate_mapping_key(&origin, "obsm", &entry)?;
+            validate_mapping_key(&origin, "obsm", key)?;
         }
-        let embed = decode::embed(root, &group, &format!("obsm/{entry}"))?;
+        let embed = decode::embed(root, &group, &format!("obsm/{child}"))?;
         if embed.rows() != rows {
             return Err(decode::metadata_error(
                 &origin,
                 format!(
-                    "the obsm entry `{entry}` holds {} rows for {rows} observations",
+                    "the obsm entry `{key}` holds {} rows for {rows} observations",
                     embed.rows()
                 ),
             ));
         }
-        obsm.push((entry, embed));
+        obsm.push((key.to_string(), embed));
     }
     let mut varm = Vec::new();
     for entry in decode::mapping_entries(root, &group, "varm")? {
+        let key = entry.key();
+        let child = entry.child();
         if storage04 {
-            validate_mapping_key(&origin, "varm", &entry)?;
+            validate_mapping_key(&origin, "varm", key)?;
         }
-        let embed = decode::embed(root, &group, &format!("varm/{entry}"))?;
+        let embed = decode::embed(root, &group, &format!("varm/{child}"))?;
         if embed.rows() != vars {
             return Err(decode::metadata_error(
                 &origin,
                 format!(
-                    "the varm entry `{entry}` holds {} rows for {vars} variables",
+                    "the varm entry `{key}` holds {} rows for {vars} variables",
                     embed.rows()
                 ),
             ));
         }
-        varm.push((entry, embed));
+        varm.push((key.to_string(), embed));
     }
     let mut varp = Vec::new();
     for entry in decode::mapping_entries(root, &group, "varp")? {
+        let key = entry.key();
+        let child = entry.child();
         if storage04 {
-            validate_mapping_key(&origin, "varp", &entry)?;
+            validate_mapping_key(&origin, "varp", key)?;
         }
-        let matrix = decode::matrix(root, &group, &format!("varp/{entry}"))?;
-        agree(&origin, &format!("varp/{entry}"), matrix.rows(), vars)?;
-        agree(&origin, &format!("varp/{entry}"), matrix.cols(), vars)?;
-        varp.push((entry, matrix));
+        let matrix = decode::matrix(root, &group, &format!("varp/{child}"))?;
+        agree(&origin, &format!("varp/{key}"), matrix.rows(), vars)?;
+        agree(&origin, &format!("varp/{key}"), matrix.cols(), vars)?;
+        varp.push((key.to_string(), matrix));
     }
     let mut obsp = Vec::new();
     for entry in decode::mapping_entries(root, &group, "obsp")? {
+        let key = entry.key();
+        let child = entry.child();
         if storage04 {
-            validate_mapping_key(&origin, "obsp", &entry)?;
+            validate_mapping_key(&origin, "obsp", key)?;
         }
-        let matrix = decode::matrix(root, &group, &format!("obsp/{entry}"))?;
-        agree(&origin, &format!("obsp/{entry}"), matrix.rows(), rows)?;
-        agree(&origin, &format!("obsp/{entry}"), matrix.cols(), rows)?;
-        obsp.push((entry, matrix));
+        let matrix = decode::matrix(root, &group, &format!("obsp/{child}"))?;
+        agree(&origin, &format!("obsp/{key}"), matrix.rows(), rows)?;
+        agree(&origin, &format!("obsp/{key}"), matrix.cols(), rows)?;
+        obsp.push((key.to_string(), matrix));
     }
     let uns = decode::uns(root, &group)?;
+    if storage04 {
+        for (key, _) in &uns {
+            validate_mapping_key(&origin, "uns", key)?;
+        }
+    }
     Ok(Table {
         name: name.to_string(),
         kind,

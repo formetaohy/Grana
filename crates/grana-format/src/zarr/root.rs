@@ -808,7 +808,14 @@ impl RemoteStore {
                 .and_then(serde_json::Value::as_str)
                 == Some("dict")
             {
-                return Ok(None);
+                let Some(children) = dict_children(&attributes)? else {
+                    return Ok(None);
+                };
+                derived
+                    .entry(group.to_string())
+                    .or_default()
+                    .extend(children);
+                return Ok(Some(derived));
             }
             let leaf = [
                 "encoding-type",
@@ -1242,6 +1249,38 @@ impl ListableStorageTraits for RemoteStore {
     fn size_prefix(&self, _prefix: &StorePrefix) -> Result<u64, StorageError> {
         Err(unsupported())
     }
+}
+
+fn dict_children(
+    attributes: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<BTreeSet<String>>, String> {
+    if let Some(keys) = attributes.get("dict:keys") {
+        let list = keys
+            .as_array()
+            .ok_or_else(|| "the dict:keys attribute is not a list".to_string())?;
+        let mut children = BTreeSet::new();
+        for (index, key) in list.iter().enumerate() {
+            if !key.is_string() {
+                return Err("a dict:keys entry is not a string".to_string());
+            }
+            children.insert(format!("item_{index}"));
+        }
+        return Ok(Some(children));
+    }
+    if let Some(keys) = attributes.get("keys") {
+        let list = keys
+            .as_array()
+            .ok_or_else(|| "the keys attribute is not a list".to_string())?;
+        let mut children = BTreeSet::new();
+        for key in list {
+            let key = key
+                .as_str()
+                .ok_or_else(|| "a keys entry is not a string".to_string())?;
+            children.insert(key.to_string());
+        }
+        return Ok(Some(children));
+    }
+    Ok(None)
 }
 
 fn collect_paths(fields: &serde_json::Map<String, serde_json::Value>, out: &mut Vec<String>) {

@@ -16,7 +16,7 @@ pub use fingerprint::FINGERPRINT_COVERAGE;
 pub use grana_format::zarr::{
     Cell, DataFrame, Decode, Elements, Embed, Field, Inventory as SpatialInventory, Label, Labels,
     Matrix, Plate, Points, PolygonShape, Selection, ShapeRef, Shapes, Table, TableInventory,
-    Tables, Transfer, Well,
+    Tables, Transfer, Well, clear_decode_cache,
 };
 pub use image::Image;
 pub use metric::Metric;

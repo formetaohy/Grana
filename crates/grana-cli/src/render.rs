@@ -39,6 +39,7 @@ pub(crate) struct Request {
     pub budget: Option<u64>,
     pub resume: bool,
     pub dry_run: bool,
+    pub await_identity: bool,
 }
 
 pub(crate) enum RenderRun {
@@ -149,6 +150,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         budget,
         resume: arguments.resume,
         dry_run: arguments.dry_run,
+        await_identity: false,
     };
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
@@ -275,6 +277,10 @@ pub(crate) fn run_measured_with(
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Fault::Cancelled);
+    }
+    if request.await_identity {
+        crate::open::await_identity_cancelled(&mut session, &request.input, &cancel)?;
+        grana_image::clear_decode_cache();
     }
     stream.stage(Stage::Prepare);
     if let Some(name) = request.view.as_deref() {

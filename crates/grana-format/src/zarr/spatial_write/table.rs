@@ -47,12 +47,19 @@ pub(crate) fn write(root: &Path, spec: &TableSpec) -> Result<(), String> {
     write_string_array(root, &var.join("_index"), &spec.variables)?;
     if !spec.layers.is_empty() {
         let layers = base.join("layers");
+        let mut keys = spec
+            .layers
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        keys.sort();
         write_group(
             root,
             &layers,
             json!({
                 "encoding-type": "dict",
                 "encoding-version": "0.1.0",
+                "keys": keys,
             }),
         )?;
         for (name, matrix) in &spec.layers {
@@ -61,12 +68,19 @@ pub(crate) fn write(root: &Path, spec: &TableSpec) -> Result<(), String> {
     }
     if !spec.obsm.is_empty() {
         let obsm = base.join("obsm");
+        let mut keys = spec
+            .obsm
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        keys.sort();
         write_group(
             root,
             &obsm,
             json!({
                 "encoding-type": "dict",
                 "encoding-version": "0.1.0",
+                "keys": keys,
             }),
         )?;
         for (name, embed) in &spec.obsm {
@@ -79,12 +93,20 @@ pub(crate) fn write(root: &Path, spec: &TableSpec) -> Result<(), String> {
         }
     }
     let uns = base.join("uns");
+    let mut keys = spec
+        .uns
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    keys.push("spatialdata_attrs".to_string());
+    keys.sort();
     write_group(
         root,
         &uns,
         json!({
             "encoding-type": "dict",
             "encoding-version": "0.1.0",
+            "keys": keys,
         }),
     )?;
     for (name, value) in &spec.uns {

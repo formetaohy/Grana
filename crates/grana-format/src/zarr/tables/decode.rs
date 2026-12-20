@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -9,6 +10,7 @@ use zarrs::storage::{ReadableStorageTraits, StoreKey};
 use crate::zarr::Error;
 use crate::zarr::element;
 use crate::zarr::hcs;
+use crate::zarr::naming;
 use crate::zarr::root::Root;
 use crate::zarr::tables::{Cell, DataFrame, Embed, Matrix, Uns};
 
@@ -281,19 +283,19 @@ fn uns_mapping(
         return Ok(Vec::new());
     }
     let origin = root.tag(path);
-    let names = children(root, path)?.ok_or_else(|| {
+    let entries = mapping_entries_at(root, path)?.ok_or_else(|| {
         metadata_error(
             &origin,
-            "the remote `uns` mapping cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select",
+            "the remote `uns` mapping cannot be enumerated without consolidated metadata, a grana manifest, a server listing or mapping keys metadata; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select",
         )
     })?;
     let mut held = Vec::new();
-    for name in names {
-        if skip_attributes && name == "spatialdata_attrs" {
+    for entry in entries {
+        if skip_attributes && entry.key == "spatialdata_attrs" {
             continue;
         }
-        let child = hcs::join(path, &name);
-        held.push((name, uns_value(root, &child)?));
+        let child = hcs::join(path, &entry.child);
+        held.push((entry.key, uns_value(root, &child)?));
     }
     Ok(held)
 }
@@ -378,17 +380,136 @@ fn uns_array(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<U
     }
 }
 
-pub(super) fn mapping_entries(root: &Root, group: &str, slot: &str) -> Result<Vec<String>, Error> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MappingEntry {
+    key: String,
+    child: String,
+}
+
+impl MappingEntry {
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub(crate) fn child(&self) -> &str {
+        &self.child
+    }
+}
+
+fn string_list(value: &Value, origin: &str, name: &str) -> Result<Vec<String>, Error> {
+    let list = value
+        .as_array()
+        .ok_or_else(|| metadata_error(origin, format!("the `{name}` attribute is not a list")))?;
+    list.iter()
+        .map(|entry| {
+            entry.as_str().map(str::to_string).ok_or_else(|| {
+                metadata_error(
+                    origin,
+                    format!("the `{name}` attribute holds a non-string entry"),
+                )
+            })
+        })
+        .collect()
+}
+
+fn unique_entries(
+    origin: &str,
+    keys: Vec<String>,
+    prefix: Option<&str>,
+) -> Result<Vec<MappingEntry>, Error> {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::with_capacity(keys.len());
+    for (index, key) in keys.into_iter().enumerate() {
+        if key.is_empty() {
+            return Err(metadata_error(origin, "a mapping key is empty"));
+        }
+        if !seen.insert(naming::fold(&key)) {
+            return Err(metadata_error(
+                origin,
+                format!("the mapping key `{key}` is repeated"),
+            ));
+        }
+        let child = match prefix {
+            Some(prefix) => format!("{prefix}_{index}"),
+            None => key.clone(),
+        };
+        entries.push(MappingEntry { key, child });
+    }
+    entries.sort_by(|left, right| left.key.cmp(&right.key));
+    Ok(entries)
+}
+
+pub(crate) fn mapping_entries_at(
+    root: &Root,
+    path: &str,
+) -> Result<Option<Vec<MappingEntry>>, Error> {
+    let origin = root.tag(path);
+    let attributes = attributes(root, path)?;
+    if attributes.get("encoding-type").and_then(Value::as_str) == Some("dict") {
+        if let Some(keys) = attributes.get("dict:keys") {
+            return unique_entries(
+                &origin,
+                string_list(keys, &origin, "dict:keys")?,
+                Some("item"),
+            )
+            .map(Some);
+        }
+        if let Some(keys) = attributes.get("keys") {
+            return unique_entries(&origin, string_list(keys, &origin, "keys")?, None).map(Some);
+        }
+        if attributes.get("encoding-version").and_then(Value::as_str) == Some("0.2.0") {
+            let keys_path = hcs::join(path, "keys");
+            if open_array(root, &keys_path).is_ok() {
+                let mut keys = Vec::new();
+                for value in column(root, path, "keys")? {
+                    match value {
+                        Cell::Text(text) => keys.push(text),
+                        _ => {
+                            return Err(metadata_error(
+                                &origin,
+                                "the mapping keys array holds a non-string entry",
+                            ));
+                        }
+                    }
+                }
+                return unique_entries(&origin, keys, Some("item")).map(Some);
+            }
+        }
+    }
+    let Some(names) = children(root, path)? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        names
+            .into_iter()
+            .map(|name| MappingEntry {
+                key: name.clone(),
+                child: name,
+            })
+            .collect(),
+    ))
+}
+
+pub(crate) fn mapping_keys(root: &Root, path: &str) -> Result<Option<Vec<String>>, Error> {
+    Ok(mapping_entries_at(root, path)?
+        .map(|entries| entries.into_iter().map(|entry| entry.key).collect()))
+}
+
+pub(super) fn mapping_entries(
+    root: &Root,
+    group: &str,
+    slot: &str,
+) -> Result<Vec<MappingEntry>, Error> {
     let path = hcs::join(group, slot);
     if !present(root, &path)? {
         return Ok(Vec::new());
     }
     let origin = root.tag(&path);
-    children(root, &path)?.ok_or_else(|| {
+    mapping_entries_at(root, &path)?.ok_or_else(|| {
         metadata_error(
             &origin,
             format!(
-                "the remote `{slot}` mapping cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing"
+                "the remote `{slot}` mapping cannot be enumerated without consolidated metadata, a grana manifest, a server listing or mapping keys metadata; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select"
             ),
         )
     })

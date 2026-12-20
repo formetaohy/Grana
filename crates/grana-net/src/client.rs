@@ -26,6 +26,8 @@ const RANGE_CACHE_LIMIT: u64 = 512 << 20;
 const RANGE_ENTRY_LIMIT: u64 = 64 << 20;
 const RANGE_CACHE_COUNT: usize = 65_536;
 const LOCK_FILE: &str = "lock";
+const LEDGER_FILE: &str = "usage.toml";
+const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheLimits {
@@ -47,6 +49,7 @@ impl Default for CacheLimits {
 }
 const ATTEMPTS: u32 = 4;
 const BACKOFF: Duration = Duration::from_millis(100);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_TIMEOUT: Duration = Duration::from_secs(120);
@@ -197,13 +200,26 @@ fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Ledger {
+    entries: usize,
+    body_bytes: u64,
+    range_bytes: u64,
+    range_count: usize,
+    #[serde(default)]
+    dirty: bool,
+}
+
 struct HttpCache {
     root: Option<PathBuf>,
     limits: CacheLimits,
     entries: HashMap<String, CacheEntry>,
-    body_bytes: u64,
-    range_bytes: u64,
-    range_count: usize,
+    ledger: Ledger,
+}
+
+struct Scanned {
+    entries: HashMap<String, CacheEntry>,
+    ledger: Ledger,
 }
 
 fn now() -> u64 {
@@ -336,470 +352,70 @@ fn blank_entry(url: &str) -> CacheEntry {
     }
 }
 
-impl HttpCache {
-    fn scan(root: Option<PathBuf>, limits: CacheLimits) -> Self {
-        let mut cache = Self {
-            root,
-            limits,
-            entries: HashMap::new(),
-            body_bytes: 0,
-            range_bytes: 0,
-            range_count: 0,
-        };
-        let Some(directory) = cache.root.as_deref() else {
-            return cache;
-        };
-        let Ok(files) = std::fs::read_dir(entry_directory(directory)) else {
-            return cache;
-        };
-        for file in files.flatten() {
-            let path = file.path();
-            if path.extension().and_then(|extension| extension.to_str()) != Some("toml") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(entry) = toml::from_str::<CacheEntry>(&text) else {
-                let _ = std::fs::remove_file(path);
-                continue;
-            };
-            if entry.body_present(directory) {
-                cache.body_bytes = cache
-                    .body_bytes
-                    .saturating_add(entry.body_bytes.unwrap_or(0));
-            }
-            for range in &entry.ranges {
-                if range.body_present(directory) {
-                    cache.range_bytes = cache.range_bytes.saturating_add(range.bytes);
-                    cache.range_count += 1;
-                }
-            }
-            cache.entries.insert(entry.url.clone(), entry);
-        }
-        cache
-    }
-
-    fn load(root: Option<PathBuf>, limits: CacheLimits) -> Self {
-        let mut cache = Self::scan(root, limits);
-        if cache.over_limits() {
-            prune(cache.root.as_deref(), cache.limits);
-            cache = Self::scan(cache.root.clone(), limits);
-        }
-        cache
-    }
-
-    fn over_limits(&self) -> bool {
-        self.entries.len() > self.limits.entries
-            || self.body_bytes > self.limits.body_bytes
-            || self.range_bytes > self.limits.range_bytes
-            || self.range_count > self.limits.range_count
-    }
-
-    fn root(&self) -> Option<&Path> {
-        self.root.as_deref()
-    }
-
-    fn entry(&mut self, url: &str) -> Option<&CacheEntry> {
-        if !self.entries.contains_key(url)
-            && let Some(root) = self.root.clone()
-            && let Some(entry) = read_entry_at(&root, url)
-        {
-            self.entries.insert(url.to_string(), entry);
-        }
-        self.entries.get(url)
-    }
-
-    fn flush(&self, url: &str) {
-        let Some(root) = self.root() else {
-            return;
-        };
-        if let Some(entry) = self.entries.get(url) {
-            write_entry_at(&entry_directory(root), entry);
-        }
-    }
-
-    fn prune_if_needed(&mut self) {
-        if !self.over_limits() {
-            return;
-        }
-        prune(self.root(), self.limits);
-        let root = self.root.clone();
-        *self = Self::scan(root, self.limits);
-    }
-
-    fn presence(&mut self, url: &str) -> Option<Presence> {
-        let entry = self.entry(url)?;
-        Some(Presence::Object {
-            size: entry.size,
-            etag: entry.etag.clone(),
-            last_modified: entry.last_modified.clone(),
-        })
-    }
-
-    fn cached_body(&mut self, url: &str) -> Option<(Presence, Validators)> {
-        let root = self.root.clone()?;
-        let entry = self.entry(url)?;
-        if !entry.has_body() || !entry.body_present(&root) {
-            return None;
-        }
-        let presence = Presence::Object {
-            size: entry.size,
-            etag: entry.etag.clone(),
-            last_modified: entry.last_modified.clone(),
-        };
-        let validators = entry.validators();
-        if let Some(entry) = self.entries.get_mut(url) {
-            entry.accessed = now();
-        }
-        Some((presence, validators))
-    }
-
-    fn load_body(&mut self, url: &str) -> Option<Vec<u8>> {
-        let root = self.root.clone()?;
-        let entry = self.entry(url)?;
-        if !entry.has_body() {
-            return None;
-        }
-        let name = entry.body.as_deref()?;
-        let expected_bytes = entry.body_bytes?;
-        let expected_sha = entry.body_sha256.as_deref()?;
-        let path = body_location(&root, name);
-        let bytes = std::fs::read(&path).ok()?;
-        if bytes.len() as u64 != expected_bytes
-            || hex(&grana_file::sha256_bytes(&bytes)) != expected_sha
-        {
-            if let Some(entry) = self.entries.get_mut(url) {
-                if let Some(bytes) = entry.body_bytes {
-                    self.body_bytes = self.body_bytes.saturating_sub(bytes);
-                }
-                entry.body = None;
-                entry.body_bytes = None;
-                entry.body_sha256 = None;
-            }
-            self.flush(url);
-            let _ = std::fs::remove_file(path);
-            return None;
-        }
-        if let Some(entry) = self.entries.get_mut(url) {
-            entry.accessed = now();
-        }
-        Some(bytes)
-    }
-
-    fn store_body(&mut self, url: &str, bytes: &[u8], validators: &Validators) -> bool {
-        if bytes.len() as u64 > BODY_ENTRY_LIMIT {
-            return false;
-        }
-        if validators.etag.is_none() && validators.last_modified.is_none() {
-            return false;
-        }
-        let Some(root) = self.root.clone() else {
-            return false;
-        };
-        let directory = body_directory(&root);
-        if std::fs::create_dir_all(&directory).is_err() {
-            return false;
-        }
-        let digest = hex(&grana_file::sha256_bytes(bytes));
-        let mut key = Vec::new();
-        key.extend_from_slice(url.as_bytes());
-        key.push(0);
-        if let Some(etag) = &validators.etag {
-            key.extend_from_slice(etag.as_bytes());
-        }
-        key.push(0);
-        if let Some(last_modified) = &validators.last_modified {
-            key.extend_from_slice(last_modified.as_bytes());
-        }
-        key.push(0);
-        key.extend_from_slice(digest.as_bytes());
-        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
-        let path = body_location(&root, &name);
-        if !path.is_file() && grana_file::write(&path, bytes).is_err() {
-            return false;
-        }
-        if !self.entries.contains_key(url) {
-            self.entries.insert(url.to_string(), blank_entry(url));
-        }
-        let previous = self
-            .entries
-            .get(url)
-            .and_then(|entry| entry.body_bytes)
-            .unwrap_or(0);
-        let entry = self
-            .entries
-            .get_mut(url)
-            .expect("the entry was inserted above");
-        entry.etag = validators.etag.clone();
-        entry.last_modified = validators.last_modified.clone();
-        entry.body = Some(name);
-        entry.body_bytes = Some(bytes.len() as u64);
-        entry.body_sha256 = Some(digest);
-        entry.accessed = now();
-        self.body_bytes = self
-            .body_bytes
-            .saturating_sub(previous)
-            .saturating_add(bytes.len() as u64);
-        self.flush(url);
-        self.prune_if_needed();
-        true
-    }
-
-    fn remember(&mut self, url: &str, presence: &Presence) {
-        match presence {
-            Presence::Missing => {
-                if let Some(entry) = self.entries.remove(url) {
-                    if let Some(bytes) = entry.body_bytes {
-                        self.body_bytes = self.body_bytes.saturating_sub(bytes);
-                    }
-                    for range in &entry.ranges {
-                        self.range_bytes = self.range_bytes.saturating_sub(range.bytes);
-                        self.range_count = self.range_count.saturating_sub(1);
-                    }
-                }
-                if let Some(root) = self.root() {
-                    let _ = std::fs::remove_file(entry_location(root, url));
-                }
-            }
-            Presence::Object {
-                size,
-                etag,
-                last_modified,
-            } if etag.is_some() || last_modified.is_some() => {
-                let stamp = now();
-                if self.entry(url).is_none() {
-                    let entry = CacheEntry {
-                        url: url.to_string(),
-                        size: *size,
-                        etag: etag.clone(),
-                        last_modified: last_modified.clone(),
-                        body: None,
-                        body_bytes: None,
-                        body_sha256: None,
-                        ranges: Vec::new(),
-                        accessed: stamp,
-                    };
-                    self.entries.insert(url.to_string(), entry);
-                    self.flush(url);
-                    return;
-                }
-                let unchanged = self.entry(url).is_some_and(|existing| {
-                    existing.size == *size
-                        && existing.etag == *etag
-                        && existing.last_modified == *last_modified
-                });
-                if unchanged {
-                    if let Some(existing) = self.entries.get_mut(url)
-                        && existing.accessed != stamp
-                    {
-                        existing.accessed = stamp;
-                        self.flush(url);
-                    }
-                    return;
-                }
-                if let Some(existing) = self.entries.get_mut(url) {
-                    if let Some(bytes) = existing.body_bytes {
-                        self.body_bytes = self.body_bytes.saturating_sub(bytes);
-                    }
-                    for range in &existing.ranges {
-                        self.range_bytes = self.range_bytes.saturating_sub(range.bytes);
-                        self.range_count = self.range_count.saturating_sub(1);
-                    }
-                }
-                let entry = CacheEntry {
-                    url: url.to_string(),
-                    size: *size,
-                    etag: etag.clone(),
-                    last_modified: last_modified.clone(),
-                    body: None,
-                    body_bytes: None,
-                    body_sha256: None,
-                    ranges: Vec::new(),
-                    accessed: stamp,
-                };
-                self.entries.insert(url.to_string(), entry);
-                self.flush(url);
-            }
-            Presence::Object { .. } => {}
-        }
-    }
-
-    fn cached_range(&mut self, url: &str, range: &str) -> Option<Validators> {
-        let root = self.root.clone()?;
-        let held = {
-            let entry = self.entry(url)?;
-            entry
-                .ranges
-                .iter()
-                .find(|held| held.range == range)
-                .cloned()?
-        };
-        if held.etag.is_none() && held.last_modified.is_none() {
-            return None;
-        }
-        if !held.body_present(&root) {
-            self.remove_range(url, range);
-            return None;
-        }
-        if let Some(entry) = self.entries.get_mut(url)
-            && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
-        {
-            found.accessed = now();
-        }
-        Some(held.validators())
-    }
-
-    fn load_range(&mut self, url: &str, range: &str) -> Option<Vec<u8>> {
-        let root = self.root.clone()?;
-        let held = self
-            .entry(url)?
-            .ranges
-            .iter()
-            .find(|held| held.range == range)?
-            .clone();
-        let path = range_location(&root, &held.body);
-        let bytes = std::fs::read(&path).ok();
-        let valid = bytes.as_ref().is_some_and(|bytes| {
-            bytes.len() as u64 == held.bytes && hex(&grana_file::sha256_bytes(bytes)) == held.sha256
-        });
-        if !valid {
-            let _ = std::fs::remove_file(path);
-            self.remove_range(url, range);
-            return None;
-        }
-        if let Some(entry) = self.entries.get_mut(url)
-            && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
-        {
-            found.accessed = now();
-        }
-        bytes
-    }
-
-    fn store_range(
-        &mut self,
-        url: &str,
-        range: &str,
-        bytes: &[u8],
-        validators: &Validators,
-    ) -> bool {
-        if bytes.len() as u64 > RANGE_ENTRY_LIMIT {
-            return false;
-        }
-        let Some(validator) = validators.header() else {
-            return false;
-        };
-        let Some(root) = self.root.clone() else {
-            return false;
-        };
-        let directory = range_directory(&root);
-        if std::fs::create_dir_all(&directory).is_err() {
-            return false;
-        }
-        let mut key = Vec::new();
-        key.extend_from_slice(url.as_bytes());
-        key.push(0);
-        key.extend_from_slice(range.as_bytes());
-        key.push(0);
-        key.extend_from_slice(validator.as_bytes());
-        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
-        let path = range_location(&root, &name);
-        if !path.is_file() && grana_file::write(&path, bytes).is_err() {
-            return false;
-        }
-        let digest = hex(&grana_file::sha256_bytes(bytes));
-        if !self.entries.contains_key(url) {
-            self.entries.insert(url.to_string(), blank_entry(url));
-        }
-        let previous = self
-            .entries
-            .get(url)
-            .and_then(|entry| entry.ranges.iter().find(|held| held.range == range))
-            .map(|held| held.bytes);
-        let entry = self
-            .entries
-            .get_mut(url)
-            .expect("the entry was inserted above");
-        if let Some(position) = entry.ranges.iter().position(|held| held.range == range) {
-            entry.ranges.remove(position);
-        }
-        entry.ranges.push(RangeEntry {
-            range: range.to_string(),
-            etag: validators.etag.clone(),
-            last_modified: validators.last_modified.clone(),
-            body: name,
-            bytes: bytes.len() as u64,
-            sha256: digest,
-            accessed: now(),
-        });
-        match previous {
-            Some(previous) => {
-                self.range_bytes = self
-                    .range_bytes
-                    .saturating_sub(previous)
-                    .saturating_add(bytes.len() as u64);
-            }
-            None => {
-                self.range_bytes = self.range_bytes.saturating_add(bytes.len() as u64);
-                self.range_count += 1;
-            }
-        }
-        self.flush(url);
-        self.prune_if_needed();
-        true
-    }
-
-    fn remove_range(&mut self, url: &str, range: &str) {
-        let removed = self.entries.get_mut(url).and_then(|entry| {
-            let position = entry.ranges.iter().position(|held| held.range == range)?;
-            Some(entry.ranges.remove(position))
-        });
-        if let Some(removed) = removed {
-            self.range_bytes = self.range_bytes.saturating_sub(removed.bytes);
-            self.range_count = self.range_count.saturating_sub(1);
-            self.flush(url);
-        }
-    }
-
-    fn forget_body(&mut self, url: &str) {
-        if let Some(entry) = self.entries.get_mut(url) {
-            if let Some(bytes) = entry.body_bytes {
-                self.body_bytes = self.body_bytes.saturating_sub(bytes);
-            }
-            entry.body = None;
-            entry.body_bytes = None;
-            entry.body_sha256 = None;
-            self.flush(url);
-        }
-    }
+fn ledger_location(root: &Path) -> PathBuf {
+    root.join(LEDGER_FILE)
 }
 
-pub fn clear_cache() -> std::io::Result<u64> {
-    let Some(root) = cache_directory() else {
-        return Ok(0);
-    };
-    if !root.exists() {
-        return Ok(0);
-    }
-    let bytes = grana_file::bytes(&root)?;
-    std::fs::remove_dir_all(root)?;
-    Ok(bytes)
+fn read_ledger(root: &Path) -> Option<Ledger> {
+    let text = std::fs::read_to_string(ledger_location(root)).ok()?;
+    let ledger = toml::from_str::<Ledger>(&text).ok()?;
+    (!ledger.dirty).then_some(ledger)
 }
 
-fn prune(root: Option<&Path>, limits: CacheLimits) {
-    let Some(directory) = root else {
+fn write_ledger(root: &Path, ledger: &Ledger) {
+    let Ok(text) = toml::to_string_pretty(ledger) else {
         return;
     };
-    if std::fs::create_dir_all(directory).is_err() {
-        return;
+    let _ = grana_file::write(&ledger_location(root), text.as_bytes());
+}
+
+fn lock_cache(root: &Path) -> Option<grana_file::Lease> {
+    std::fs::create_dir_all(root).ok()?;
+    grana_file::Lease::acquire_wait(&root.join(LOCK_FILE), LOCK_TIMEOUT).ok()
+}
+
+fn scan_entries(directory: &Path) -> Scanned {
+    let mut scanned = Scanned {
+        entries: HashMap::new(),
+        ledger: Ledger::default(),
+    };
+    let Ok(files) = std::fs::read_dir(entry_directory(directory)) else {
+        return scanned;
+    };
+    for file in files.flatten() {
+        let path = file.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("toml") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(entry) = toml::from_str::<CacheEntry>(&text) else {
+            let _ = std::fs::remove_file(path);
+            continue;
+        };
+        if entry.body_present(directory) {
+            scanned.ledger.body_bytes = scanned
+                .ledger
+                .body_bytes
+                .saturating_add(entry.body_bytes.unwrap_or(0));
+        }
+        for range in &entry.ranges {
+            if range.body_present(directory) {
+                scanned.ledger.range_bytes = scanned.ledger.range_bytes.saturating_add(range.bytes);
+                scanned.ledger.range_count += 1;
+            }
+        }
+        scanned.entries.insert(entry.url.clone(), entry);
     }
-    let lock = directory.join(LOCK_FILE);
-    let Ok(_lease) = grana_file::Lease::acquire(&lock) else {
-        return;
-    };
-    let entry_dir = entry_directory(directory);
-    let body_dir = body_directory(directory);
-    let range_dir = range_directory(directory);
+    scanned.ledger.entries = scanned.entries.len();
+    scanned
+}
+
+fn prune_locked(root: &Path, limits: CacheLimits) -> Scanned {
+    let entry_dir = entry_directory(root);
+    let body_dir = body_directory(root);
+    let range_dir = range_directory(root);
     let mut entries = Vec::new();
     if let Ok(files) = std::fs::read_dir(&entry_dir) {
         for file in files.flatten() {
@@ -836,7 +452,7 @@ fn prune(root: Option<&Path>, limits: CacheLimits) {
         let Some(bytes) = entry.body_bytes else {
             continue;
         };
-        if entry.body.is_none() || entry.body_sha256.is_none() {
+        if !entry.has_body() || !entry.body_present(root) {
             entry.body = None;
             entry.body_bytes = None;
             entry.body_sha256 = None;
@@ -864,7 +480,8 @@ fn prune(root: Option<&Path>, limits: CacheLimits) {
     let mut range_count = 0usize;
     for (_, entry_index, range_index) in order {
         let range = &entries[entry_index].ranges[range_index];
-        if range_count >= limits.range_count
+        if !range.body_present(root)
+            || range_count >= limits.range_count
             || range_total.saturating_add(range.bytes) > limits.range_bytes
         {
             continue;
@@ -910,6 +527,619 @@ fn prune(root: Option<&Path>, limits: CacheLimits) {
             let _ = std::fs::remove_file(file.path());
         }
     }
+    let mut entries_map = HashMap::new();
+    let mut ledger = Ledger::default();
+    for entry in entries {
+        if let Some(bytes) = entry.body_bytes.filter(|_| entry.body.is_some()) {
+            ledger.body_bytes = ledger.body_bytes.saturating_add(bytes);
+        }
+        for range in &entry.ranges {
+            ledger.range_bytes = ledger.range_bytes.saturating_add(range.bytes);
+            ledger.range_count += 1;
+        }
+        entries_map.insert(entry.url.clone(), entry);
+    }
+    ledger.entries = entries_map.len();
+    Scanned {
+        entries: entries_map,
+        ledger,
+    }
+}
+
+impl HttpCache {
+    fn exceeds(ledger: &Ledger, limits: CacheLimits) -> bool {
+        ledger.entries > limits.entries
+            || ledger.body_bytes > limits.body_bytes
+            || ledger.range_bytes > limits.range_bytes
+            || ledger.range_count > limits.range_count
+    }
+
+    fn scan(root: Option<PathBuf>, limits: CacheLimits) -> Self {
+        let Some(directory) = root.as_deref() else {
+            return Self {
+                root,
+                limits,
+                entries: HashMap::new(),
+                ledger: Ledger::default(),
+            };
+        };
+        let scanned = scan_entries(directory);
+        Self {
+            root,
+            limits,
+            entries: scanned.entries,
+            ledger: scanned.ledger,
+        }
+    }
+
+    fn load(root: Option<PathBuf>, limits: CacheLimits) -> Self {
+        let Some(directory) = root.as_deref() else {
+            return Self::scan(root, limits);
+        };
+        let Some(_lease) = lock_cache(directory) else {
+            return Self::scan(root, limits);
+        };
+        let scanned = prune_locked(directory, limits);
+        write_ledger(directory, &scanned.ledger);
+        Self {
+            root,
+            limits,
+            entries: scanned.entries,
+            ledger: scanned.ledger,
+        }
+    }
+
+    fn reconcile(&mut self, root: &Path) -> Ledger {
+        if let Some(ledger) = read_ledger(root) {
+            return ledger;
+        }
+        let scanned = prune_locked(root, self.limits);
+        write_ledger(root, &scanned.ledger);
+        self.entries = scanned.entries;
+        scanned.ledger
+    }
+
+    fn entry(&mut self, url: &str) -> Option<&CacheEntry> {
+        if let Some(root) = self.root.clone() {
+            match read_entry_at(&root, url) {
+                Some(entry) => {
+                    self.entries.insert(url.to_string(), entry);
+                }
+                None => {
+                    self.entries.remove(url);
+                    return None;
+                }
+            }
+        }
+        self.entries.get(url)
+    }
+
+    fn presence(&mut self, url: &str) -> Option<Presence> {
+        let entry = self.entry(url)?;
+        Some(Presence::Object {
+            size: entry.size,
+            etag: entry.etag.clone(),
+            last_modified: entry.last_modified.clone(),
+        })
+    }
+
+    fn cached_body(&mut self, url: &str) -> Option<(Presence, Validators)> {
+        let root = self.root.clone()?;
+        let entry = self.entry(url)?;
+        if !entry.has_body() || !entry.body_present(&root) {
+            return None;
+        }
+        let presence = Presence::Object {
+            size: entry.size,
+            etag: entry.etag.clone(),
+            last_modified: entry.last_modified.clone(),
+        };
+        let validators = entry.validators();
+        if let Some(entry) = self.entries.get_mut(url) {
+            entry.accessed = now();
+        }
+        Some((presence, validators))
+    }
+
+    fn load_body(&mut self, url: &str) -> Option<Vec<u8>> {
+        let root = self.root.clone()?;
+        let (name, expected_bytes, expected_sha) = {
+            let entry = self.entry(url)?;
+            if !entry.has_body() {
+                return None;
+            }
+            (
+                entry.body.clone()?,
+                entry.body_bytes?,
+                entry.body_sha256.clone()?,
+            )
+        };
+        let path = body_location(&root, &name);
+        let bytes = std::fs::read(&path).ok()?;
+        if bytes.len() as u64 != expected_bytes
+            || hex(&grana_file::sha256_bytes(&bytes)) != expected_sha
+        {
+            let _ = std::fs::remove_file(path);
+            self.discard_body(url, &name);
+            return None;
+        }
+        if let Some(entry) = self.entries.get_mut(url) {
+            entry.accessed = now();
+        }
+        Some(bytes)
+    }
+
+    fn discard_body(&mut self, url: &str, body_name: &str) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(_lease) = lock_cache(&root) else {
+            return;
+        };
+        let ledger = self.reconcile(&root);
+        let Some(mut entry) = read_entry_at(&root, url) else {
+            return;
+        };
+        if entry.body.as_deref() != Some(body_name) {
+            return;
+        }
+        let bytes = entry.body_bytes.unwrap_or(0);
+        let mut dirty = ledger;
+        dirty.dirty = true;
+        write_ledger(&root, &dirty);
+        entry.body = None;
+        entry.body_bytes = None;
+        entry.body_sha256 = None;
+        write_entry_at(&entry_directory(&root), &entry);
+        let mut updated = ledger;
+        updated.body_bytes = updated.body_bytes.saturating_sub(bytes);
+        updated.dirty = false;
+        write_ledger(&root, &updated);
+        self.entries.insert(url.to_string(), entry);
+        self.ledger = updated;
+    }
+
+    fn store_body(&mut self, url: &str, bytes: &[u8], validators: &Validators) -> bool {
+        if bytes.len() as u64 > BODY_ENTRY_LIMIT {
+            return false;
+        }
+        if validators.etag.is_none() && validators.last_modified.is_none() {
+            return false;
+        }
+        let Some(root) = self.root.clone() else {
+            return false;
+        };
+        let digest = hex(&grana_file::sha256_bytes(bytes));
+        let mut key = Vec::new();
+        key.extend_from_slice(url.as_bytes());
+        key.push(0);
+        if let Some(etag) = &validators.etag {
+            key.extend_from_slice(etag.as_bytes());
+        }
+        key.push(0);
+        if let Some(last_modified) = &validators.last_modified {
+            key.extend_from_slice(last_modified.as_bytes());
+        }
+        key.push(0);
+        key.extend_from_slice(digest.as_bytes());
+        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
+        let Some(_lease) = lock_cache(&root) else {
+            return false;
+        };
+        let ledger = self.reconcile(&root);
+        let previous_entry = read_entry_at(&root, url);
+        let existed = entry_location(&root, url).is_file();
+        let previous_body = previous_entry
+            .as_ref()
+            .and_then(|entry| entry.body_bytes)
+            .unwrap_or(0);
+        let directory = body_directory(&root);
+        if std::fs::create_dir_all(&directory).is_err() {
+            return false;
+        }
+        let path = body_location(&root, &name);
+        let mut dirty = ledger;
+        dirty.dirty = true;
+        write_ledger(&root, &dirty);
+        if !path.is_file() && grana_file::write(&path, bytes).is_err() {
+            write_ledger(&root, &ledger);
+            return false;
+        }
+        let mut entry = previous_entry.unwrap_or_else(|| blank_entry(url));
+        entry.etag = validators.etag.clone();
+        entry.last_modified = validators.last_modified.clone();
+        entry.body = Some(name);
+        entry.body_bytes = Some(bytes.len() as u64);
+        entry.body_sha256 = Some(digest);
+        entry.accessed = now();
+        write_entry_at(&entry_directory(&root), &entry);
+        let mut updated = ledger;
+        updated.entries = updated.entries.saturating_add(usize::from(!existed));
+        updated.body_bytes = updated
+            .body_bytes
+            .saturating_sub(previous_body)
+            .saturating_add(bytes.len() as u64);
+        updated.dirty = false;
+        if Self::exceeds(&updated, self.limits) {
+            let pruned = prune_locked(&root, self.limits);
+            write_ledger(&root, &pruned.ledger);
+            self.entries = pruned.entries;
+            self.ledger = pruned.ledger;
+        } else {
+            write_ledger(&root, &updated);
+            self.entries.insert(url.to_string(), entry);
+            self.ledger = updated;
+        }
+        true
+    }
+
+    fn remember(&mut self, url: &str, presence: &Presence) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(_lease) = lock_cache(&root) else {
+            return;
+        };
+        let ledger = self.reconcile(&root);
+        match presence {
+            Presence::Missing => {
+                let Some(entry) = read_entry_at(&root, url) else {
+                    self.entries.remove(url);
+                    return;
+                };
+                let mut dirty = ledger;
+                dirty.dirty = true;
+                write_ledger(&root, &dirty);
+                let _ = std::fs::remove_file(entry_location(&root, url));
+                if let Some(name) = &entry.body {
+                    let _ = std::fs::remove_file(body_location(&root, name));
+                }
+                for range in &entry.ranges {
+                    let _ = std::fs::remove_file(range_location(&root, &range.body));
+                }
+                let mut updated = ledger;
+                updated.entries = updated.entries.saturating_sub(1);
+                updated.body_bytes = updated
+                    .body_bytes
+                    .saturating_sub(entry.body_bytes.unwrap_or(0));
+                for range in &entry.ranges {
+                    updated.range_bytes = updated.range_bytes.saturating_sub(range.bytes);
+                    updated.range_count = updated.range_count.saturating_sub(1);
+                }
+                updated.dirty = false;
+                write_ledger(&root, &updated);
+                self.entries.remove(url);
+                self.ledger = updated;
+            }
+            Presence::Object {
+                size,
+                etag,
+                last_modified,
+            } if etag.is_some() || last_modified.is_some() => {
+                let stamp = now();
+                let Some(existing) = read_entry_at(&root, url) else {
+                    let entry = CacheEntry {
+                        url: url.to_string(),
+                        size: *size,
+                        etag: etag.clone(),
+                        last_modified: last_modified.clone(),
+                        body: None,
+                        body_bytes: None,
+                        body_sha256: None,
+                        ranges: Vec::new(),
+                        accessed: stamp,
+                    };
+                    let mut dirty = ledger;
+                    dirty.dirty = true;
+                    write_ledger(&root, &dirty);
+                    write_entry_at(&entry_directory(&root), &entry);
+                    let mut updated = ledger;
+                    updated.entries = updated.entries.saturating_add(1);
+                    updated.dirty = false;
+                    write_ledger(&root, &updated);
+                    self.entries.insert(url.to_string(), entry);
+                    self.ledger = updated;
+                    return;
+                };
+                let unchanged = existing.size == *size
+                    && existing.etag == *etag
+                    && existing.last_modified == *last_modified;
+                if unchanged {
+                    if existing.accessed != stamp {
+                        let mut touched = existing;
+                        touched.accessed = stamp;
+                        write_entry_at(&entry_directory(&root), &touched);
+                        self.entries.insert(url.to_string(), touched);
+                    } else {
+                        self.entries.insert(url.to_string(), existing);
+                    }
+                    self.ledger = ledger;
+                    return;
+                }
+                let mut dirty = ledger;
+                dirty.dirty = true;
+                write_ledger(&root, &dirty);
+                if let Some(name) = &existing.body {
+                    let _ = std::fs::remove_file(body_location(&root, name));
+                }
+                for range in &existing.ranges {
+                    let _ = std::fs::remove_file(range_location(&root, &range.body));
+                }
+                let entry = CacheEntry {
+                    url: url.to_string(),
+                    size: *size,
+                    etag: etag.clone(),
+                    last_modified: last_modified.clone(),
+                    body: None,
+                    body_bytes: None,
+                    body_sha256: None,
+                    ranges: Vec::new(),
+                    accessed: stamp,
+                };
+                write_entry_at(&entry_directory(&root), &entry);
+                let mut updated = ledger;
+                updated.body_bytes = updated
+                    .body_bytes
+                    .saturating_sub(existing.body_bytes.unwrap_or(0));
+                for range in &existing.ranges {
+                    updated.range_bytes = updated.range_bytes.saturating_sub(range.bytes);
+                    updated.range_count = updated.range_count.saturating_sub(1);
+                }
+                updated.dirty = false;
+                write_ledger(&root, &updated);
+                self.entries.insert(url.to_string(), entry);
+                self.ledger = updated;
+            }
+            Presence::Object { .. } => {}
+        }
+    }
+
+    fn cached_range(&mut self, url: &str, range: &str) -> Option<Validators> {
+        let root = self.root.clone()?;
+        let held = {
+            let entry = self.entry(url)?;
+            entry
+                .ranges
+                .iter()
+                .find(|held| held.range == range)
+                .cloned()?
+        };
+        if held.etag.is_none() && held.last_modified.is_none() {
+            return None;
+        }
+        if !held.body_present(&root) {
+            self.remove_range(url, range);
+            return None;
+        }
+        if let Some(entry) = self.entries.get_mut(url)
+            && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
+        {
+            found.accessed = now();
+        }
+        Some(held.validators())
+    }
+
+    fn load_range(&mut self, url: &str, range: &str) -> Option<Vec<u8>> {
+        let root = self.root.clone()?;
+        let held = {
+            let entry = self.entry(url)?;
+            entry
+                .ranges
+                .iter()
+                .find(|held| held.range == range)?
+                .clone()
+        };
+        let path = range_location(&root, &held.body);
+        let bytes = std::fs::read(&path).ok();
+        let valid = bytes.as_ref().is_some_and(|bytes| {
+            bytes.len() as u64 == held.bytes && hex(&grana_file::sha256_bytes(bytes)) == held.sha256
+        });
+        if !valid {
+            let _ = std::fs::remove_file(path);
+            self.discard_range(url, range, &held.body);
+            return None;
+        }
+        if let Some(entry) = self.entries.get_mut(url)
+            && let Some(found) = entry.ranges.iter_mut().find(|held| held.range == range)
+        {
+            found.accessed = now();
+        }
+        bytes
+    }
+
+    fn discard_range(&mut self, url: &str, range: &str, body_name: &str) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(_lease) = lock_cache(&root) else {
+            return;
+        };
+        let ledger = self.reconcile(&root);
+        let Some(mut entry) = read_entry_at(&root, url) else {
+            return;
+        };
+        let Some(position) = entry
+            .ranges
+            .iter()
+            .position(|held| held.range == range && held.body == body_name)
+        else {
+            return;
+        };
+        let removed = entry.ranges.remove(position);
+        let mut dirty = ledger;
+        dirty.dirty = true;
+        write_ledger(&root, &dirty);
+        write_entry_at(&entry_directory(&root), &entry);
+        let mut updated = ledger;
+        updated.range_bytes = updated.range_bytes.saturating_sub(removed.bytes);
+        updated.range_count = updated.range_count.saturating_sub(1);
+        updated.dirty = false;
+        write_ledger(&root, &updated);
+        self.entries.insert(url.to_string(), entry);
+        self.ledger = updated;
+    }
+
+    fn store_range(
+        &mut self,
+        url: &str,
+        range: &str,
+        bytes: &[u8],
+        validators: &Validators,
+    ) -> bool {
+        if bytes.len() as u64 > RANGE_ENTRY_LIMIT {
+            return false;
+        }
+        let Some(validator) = validators.header() else {
+            return false;
+        };
+        let Some(root) = self.root.clone() else {
+            return false;
+        };
+        let mut key = Vec::new();
+        key.extend_from_slice(url.as_bytes());
+        key.push(0);
+        key.extend_from_slice(range.as_bytes());
+        key.push(0);
+        key.extend_from_slice(validator.as_bytes());
+        let name = format!("{}.bin", hex(&grana_file::sha256_bytes(&key)));
+        let digest = hex(&grana_file::sha256_bytes(bytes));
+        let Some(_lease) = lock_cache(&root) else {
+            return false;
+        };
+        let ledger = self.reconcile(&root);
+        let previous_entry = read_entry_at(&root, url);
+        let existed = entry_location(&root, url).is_file();
+        let previous = previous_entry
+            .as_ref()
+            .and_then(|entry| entry.ranges.iter().find(|held| held.range == range))
+            .map(|held| held.bytes);
+        let directory = range_directory(&root);
+        if std::fs::create_dir_all(&directory).is_err() {
+            return false;
+        }
+        let path = range_location(&root, &name);
+        let mut dirty = ledger;
+        dirty.dirty = true;
+        write_ledger(&root, &dirty);
+        if !path.is_file() && grana_file::write(&path, bytes).is_err() {
+            write_ledger(&root, &ledger);
+            return false;
+        }
+        let mut entry = previous_entry.unwrap_or_else(|| blank_entry(url));
+        if let Some(position) = entry.ranges.iter().position(|held| held.range == range) {
+            entry.ranges.remove(position);
+        }
+        entry.ranges.push(RangeEntry {
+            range: range.to_string(),
+            etag: validators.etag.clone(),
+            last_modified: validators.last_modified.clone(),
+            body: name,
+            bytes: bytes.len() as u64,
+            sha256: digest,
+            accessed: now(),
+        });
+        write_entry_at(&entry_directory(&root), &entry);
+        let mut updated = ledger;
+        updated.entries = updated.entries.saturating_add(usize::from(!existed));
+        match previous {
+            Some(previous) => {
+                updated.range_bytes = updated
+                    .range_bytes
+                    .saturating_sub(previous)
+                    .saturating_add(bytes.len() as u64);
+            }
+            None => {
+                updated.range_bytes = updated.range_bytes.saturating_add(bytes.len() as u64);
+                updated.range_count = updated.range_count.saturating_add(1);
+            }
+        }
+        updated.dirty = false;
+        if Self::exceeds(&updated, self.limits) {
+            let pruned = prune_locked(&root, self.limits);
+            write_ledger(&root, &pruned.ledger);
+            self.entries = pruned.entries;
+            self.ledger = pruned.ledger;
+        } else {
+            write_ledger(&root, &updated);
+            self.entries.insert(url.to_string(), entry);
+            self.ledger = updated;
+        }
+        true
+    }
+
+    fn remove_range(&mut self, url: &str, range: &str) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(_lease) = lock_cache(&root) else {
+            return;
+        };
+        let ledger = self.reconcile(&root);
+        let Some(mut entry) = read_entry_at(&root, url) else {
+            return;
+        };
+        let Some(position) = entry.ranges.iter().position(|held| held.range == range) else {
+            return;
+        };
+        let removed = entry.ranges.remove(position);
+        let mut dirty = ledger;
+        dirty.dirty = true;
+        write_ledger(&root, &dirty);
+        write_entry_at(&entry_directory(&root), &entry);
+        let _ = std::fs::remove_file(range_location(&root, &removed.body));
+        let mut updated = ledger;
+        updated.range_bytes = updated.range_bytes.saturating_sub(removed.bytes);
+        updated.range_count = updated.range_count.saturating_sub(1);
+        updated.dirty = false;
+        write_ledger(&root, &updated);
+        self.entries.insert(url.to_string(), entry);
+        self.ledger = updated;
+    }
+
+    fn forget_body(&mut self, url: &str) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(_lease) = lock_cache(&root) else {
+            return;
+        };
+        let ledger = self.reconcile(&root);
+        let Some(mut entry) = read_entry_at(&root, url) else {
+            return;
+        };
+        if entry.body.is_none() && entry.body_bytes.is_none() && entry.body_sha256.is_none() {
+            return;
+        }
+        let bytes = entry.body_bytes.unwrap_or(0);
+        let mut dirty = ledger;
+        dirty.dirty = true;
+        write_ledger(&root, &dirty);
+        if let Some(name) = entry.body.take() {
+            let _ = std::fs::remove_file(body_location(&root, &name));
+        }
+        entry.body_bytes = None;
+        entry.body_sha256 = None;
+        write_entry_at(&entry_directory(&root), &entry);
+        let mut updated = ledger;
+        updated.body_bytes = updated.body_bytes.saturating_sub(bytes);
+        updated.dirty = false;
+        write_ledger(&root, &updated);
+        self.entries.insert(url.to_string(), entry);
+        self.ledger = updated;
+    }
+}
+
+pub fn clear_cache() -> std::io::Result<u64> {
+    let Some(root) = cache_directory() else {
+        return Ok(0);
+    };
+    if !root.exists() {
+        return Ok(0);
+    }
+    let bytes = grana_file::bytes(&root)?;
+    let _lease = grana_file::Lease::acquire_wait(&root.join(LOCK_FILE), LOCK_TIMEOUT)?;
+    std::fs::remove_dir_all(&root)?;
+    Ok(bytes)
 }
 
 static SHARED: OnceLock<Arc<Client>> = OnceLock::new();
@@ -921,7 +1151,7 @@ pub struct Client {
 
 enum Outcome<S, T> {
     Ready(T),
-    Retry(Error, S),
+    Retry(Error, S, Option<Duration>),
     Refuse(Error),
 }
 
@@ -1350,10 +1580,12 @@ impl Client {
             for (name, value) in &signed.headers {
                 request = request.header(name.as_str(), value.as_str());
             }
+            let mut wait = None;
             match request.call() {
                 Ok(mut response) => {
                     let status = response.status().as_u16();
                     if retryable(status) {
+                        wait = retry_after(&response);
                         last = Some(Error::Status {
                             url: location.to_string(),
                             status,
@@ -1376,7 +1608,7 @@ impl Client {
                 }
             }
             if round + 1 < ATTEMPTS {
-                sleep(BACKOFF * (1u32 << round));
+                sleep(wait.unwrap_or(BACKOFF * (1u32 << round)));
             }
         }
         Err(last.unwrap_or_else(|| Error::S3 {
@@ -1509,7 +1741,7 @@ impl Client {
             return changed(url, wanted, store);
         }
         if retryable(status) {
-            return Outcome::Retry(status_error(url, status), store);
+            return Outcome::Retry(status_error(url, status), store, retry_after(&response));
         }
         if !(200..300).contains(&status) {
             return Outcome::Refuse(status_error(url, status));
@@ -1568,7 +1800,7 @@ impl Client {
                 );
                 Outcome::Ready(Some((store, base)))
             }
-            Body::Truncated(error) => Outcome::Retry(error, store),
+            Body::Truncated(error) => Outcome::Retry(error, store, None),
             Body::Refused(error) => Outcome::Refuse(error),
         }
     }
@@ -1599,7 +1831,7 @@ impl Client {
             return Outcome::Ready(Presence::Missing);
         }
         if retryable(status) {
-            return Outcome::Retry(status_error(url, status), ());
+            return Outcome::Retry(status_error(url, status), (), retry_after(&response));
         }
         if matches!(status, 403 | 405 | 501) {
             return self.head_ranged(url, cached);
@@ -1647,7 +1879,7 @@ impl Client {
             return Outcome::Ready(Presence::Missing);
         }
         if retryable(status) {
-            return Outcome::Retry(status_error(url, status), ());
+            return Outcome::Retry(status_error(url, status), (), retry_after(&response));
         }
         if !(200..300).contains(&status) {
             return Outcome::Refuse(status_error(url, status));
@@ -1709,7 +1941,7 @@ fn changed<S: Store>(
     match wanted {
         Some(_) => Outcome::Refuse(error),
         None => match store.reset() {
-            Ok(()) => Outcome::Retry(error, store),
+            Ok(()) => Outcome::Retry(error, store, None),
             Err(reset) => Outcome::Refuse(reset),
         },
     }
@@ -1721,12 +1953,15 @@ fn attempt<S, T>(seed: S, mut call: impl FnMut(S) -> Outcome<S, T>) -> Result<T,
         match call(held) {
             Outcome::Ready(value) => return Ok(value),
             Outcome::Refuse(error) => return Err(error),
-            Outcome::Retry(error, retained) => {
+            Outcome::Retry(error, retained, wait) => {
                 if round + 1 == ATTEMPTS {
                     return Err(error);
                 }
                 held = retained;
-                sleep(BACKOFF * (1u32 << round));
+                sleep(
+                    wait.unwrap_or(BACKOFF * (1u32 << round))
+                        .min(MAX_RETRY_AFTER),
+                );
             }
         }
     }
@@ -1746,7 +1981,30 @@ fn classify<S, T>(url: &str, error: ureq::Error, held: S) -> Outcome<S, T> {
             detail: error.to_string(),
         },
         held,
+        None,
     )
+}
+
+fn retry_after(response: &ureq::http::Response<ureq::Body>) -> Option<Duration> {
+    header(response, "retry-after").and_then(|value| parse_retry_after(&value))
+}
+
+fn parse_retry_after(value: &str) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
+    }
+    let normalized = value
+        .strip_suffix(" GMT")
+        .map_or_else(|| value.to_string(), |head| format!("{head} +0000"));
+    let target =
+        time::PrimitiveDateTime::parse(&normalized, &time::format_description::well_known::Rfc2822)
+            .ok()?
+            .assume_utc();
+    let seconds = (target - time::OffsetDateTime::now_utc())
+        .whole_seconds()
+        .max(0) as u64;
+    Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER))
 }
 
 fn status_error(url: &str, status: u16) -> Error {
@@ -2153,5 +2411,243 @@ mod tests {
         assert_eq!(body.bytes, full.bytes);
         assert!(cache.join(BODY_DIR).is_dir());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const BUDGET_OBJECT: usize = 3000;
+    const BUDGET_LIMIT: u64 = 4096;
+
+    fn serve_budget_objects() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let body = (0..BUDGET_OBJECT)
+                .map(|value| (value % 251) as u8)
+                .collect::<Vec<_>>();
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while let Ok(read) = stream.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&request);
+                let mut lines = text.lines();
+                let first = lines.next().unwrap_or("");
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+                let mut range = None;
+                let mut conditional = false;
+                for line in lines {
+                    let Some((name, value)) = line.split_once(':') else {
+                        continue;
+                    };
+                    let name = name.trim().to_ascii_lowercase();
+                    let value = value.trim();
+                    if name == "range" {
+                        range = Some(value.to_string());
+                    }
+                    if name == "if-none-match" && value == "\"v1\"" {
+                        conditional = true;
+                    }
+                }
+                let response = if !matches!(path, "/a" | "/b" | "/c") {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                } else if conditional && range.is_some() {
+                    b"HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                } else if let Some((start, end)) = parse_range(range.as_deref()) {
+                    if end >= body.len() || start > end {
+                        b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    } else {
+                        let slice = &body[start..=end];
+                        let head = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                            slice.len(),
+                            body.len()
+                        );
+                        let mut out = head.into_bytes();
+                        if method != "HEAD" {
+                            out.extend_from_slice(slice);
+                        }
+                        out
+                    }
+                } else {
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let mut out = head.into_bytes();
+                    if method != "HEAD" {
+                        out.extend_from_slice(&body);
+                    }
+                    out
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        format!("http://{address}")
+    }
+
+    #[test]
+    #[ignore = "spawned by the cross-process budget test"]
+    fn budget_worker() {
+        let Ok(root) = std::env::var("GRANA_TEST_CACHE_ROOT") else {
+            return;
+        };
+        let url = std::env::var("GRANA_TEST_CACHE_URL").unwrap();
+        let kind = std::env::var("GRANA_TEST_CACHE_KIND").unwrap();
+        let limits = CacheLimits {
+            entries: 64,
+            body_bytes: BUDGET_LIMIT,
+            range_bytes: BUDGET_LIMIT,
+            range_count: 64,
+        };
+        let client = Client::with_cache(Some(PathBuf::from(root)), limits);
+        let fetched = match kind.as_str() {
+            "body" => client.get(&url, None),
+            "range" => client.get(&url, Some(Span::Between(0, BUDGET_OBJECT as u64 - 1))),
+            other => panic!("unknown cache kind {other}"),
+        }
+        .unwrap()
+        .unwrap();
+        assert_eq!(fetched.bytes.len(), BUDGET_OBJECT);
+    }
+
+    fn spawn_budget_workers(base: &str, root: &Path, kind: &str) {
+        let executable = std::env::current_exe().unwrap();
+        let mut children = Vec::new();
+        for name in ["a", "b", "c"] {
+            let child = std::process::Command::new(&executable)
+                .args([
+                    "--exact",
+                    "client::tests::budget_worker",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("GRANA_TEST_CACHE_ROOT", root)
+                .env("GRANA_TEST_CACHE_URL", format!("{base}/{name}"))
+                .env("GRANA_TEST_CACHE_KIND", kind)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            children.push(child);
+        }
+        for child in children {
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                output.status.success(),
+                "a budget worker failed: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    fn directory_bytes(directory: &Path) -> u64 {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return 0;
+        };
+        entries
+            .flatten()
+            .filter(|entry| {
+                !entry.file_name().to_string_lossy().starts_with('.')
+                    && entry.metadata().is_ok_and(|metadata| metadata.is_file())
+            })
+            .filter_map(|entry| entry.metadata().ok())
+            .map(|metadata| metadata.len())
+            .sum()
+    }
+
+    fn serve_retry() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut attempts = 0u32;
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while let Ok(read) = stream.read(&mut buffer) {
+                    if read == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..read]);
+                    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                attempts += 1;
+                let response = if attempts == 1 {
+                    b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nETag: \"v1\"\r\nConnection: close\r\n\r\nok".to_vec()
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        format!("http://{address}/retry")
+    }
+
+    #[test]
+    fn retry_after_accepts_seconds_and_http_dates() {
+        assert_eq!(parse_retry_after("2"), Some(Duration::from_secs(2)));
+        assert_eq!(parse_retry_after("999"), Some(MAX_RETRY_AFTER));
+        assert_eq!(
+            parse_retry_after("Wed, 21 Oct 2015 07:28:00 GMT"),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(parse_retry_after("garbage"), None);
+    }
+
+    #[test]
+    fn retry_after_header_controls_backoff() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-net-retry-after-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let client = Client::with_cache(Some(root.clone()), CacheLimits::default());
+        let url = serve_retry();
+        let started = std::time::Instant::now();
+        let fetched = client.get(&url, None).unwrap().unwrap();
+        assert_eq!(fetched.bytes, b"ok");
+        assert!(
+            started.elapsed() >= Duration::from_millis(900),
+            "the client did not wait for Retry-After"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_process_cache_respects_the_shared_budget() {
+        let base = serve_budget_objects();
+        for (kind, directory) in [("body", BODY_DIR), ("range", RANGE_DIR)] {
+            let root = std::env::temp_dir().join(format!(
+                "grana-net-budget-{kind}-{}-{}",
+                std::process::id(),
+                now()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            spawn_budget_workers(&base, &root, kind);
+            let held = directory_bytes(&root.join(directory));
+            assert!(held > 0, "the {kind} cache evicted every entry");
+            assert!(
+                held <= BUDGET_LIMIT,
+                "the {kind} cache holds {held} bytes for a {BUDGET_LIMIT} byte budget"
+            );
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

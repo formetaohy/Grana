@@ -318,7 +318,10 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
         let keys = |slot: &str| -> Result<Vec<String>, Error> {
             let group = hcs::join(&table, slot);
             if decode::present(root, &group)? {
-                root.children(&group)
+                match decode::mapping_keys(root, &group)? {
+                    Some(keys) => Ok(keys),
+                    None => root.children(&group),
+                }
             } else {
                 Ok(Vec::new())
             }

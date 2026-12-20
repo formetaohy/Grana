@@ -30,7 +30,7 @@ arrow-buffer = "60.2"
 arrow-schema = "60.2"
 bytes = "1"
 parquet = { version = "60.2", default-features = false, features = ["arrow", "snap", "flate2-zlib-rs", "lz4", "zstd", "brotli"] }
-time = { version = "0.3", features = ["formatting", "local-offset"] }
+time = { version = "0.3", features = ["formatting", "local-offset", "parsing"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "time", "tracing-log"] }

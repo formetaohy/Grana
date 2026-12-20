@@ -720,4 +720,197 @@ mod tests {
         assert!(xmp.contains(&frames[1]));
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn movie_metadata_reports_missing_and_damaged_packets() {
+        let missing = crate::read_movie_metadata(&[]).unwrap_err();
+        assert!(missing.contains("carries no grana metadata"), "{missing}");
+        let base =
+            std::env::temp_dir().join(format!("grana-video-damaged-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let metadata = MovieMetadata::new(
+            Some("sample".to_string()),
+            Some("convention=neurological; view=slice".to_string()),
+        );
+        let path = base.join("movie.mp4");
+        let mut movie = Movie::create(&path, [2, 2], 1, Format::H264, Some(metadata)).unwrap();
+        movie.sample(b"sample", true).unwrap();
+        movie
+            .finish(Codec::H264 {
+                sps: vec![0x67, 0x42, 0x00, 0x1e],
+                pps: vec![0x68, 0xce],
+            })
+            .unwrap();
+        let valid = std::fs::read(&path).unwrap();
+        let truncated = crate::read_movie_metadata(&valid[..valid.len() / 2]).unwrap_err();
+        assert!(truncated.contains("damaged"), "{truncated}");
+        let mov = base.join("movie.mov");
+        let mut movie = Movie::create(
+            &mov,
+            [2, 2],
+            1,
+            Format::Png,
+            Some(MovieMetadata::new(
+                Some("sample".to_string()),
+                Some("convention=neurological; view=slice".to_string()),
+            )),
+        )
+        .unwrap();
+        movie.sample(b"sample", true).unwrap();
+        movie.finish(Codec::Png).unwrap();
+        let mut broken_keys = std::fs::read(&mov).unwrap();
+        let keys = broken_keys
+            .windows(4)
+            .position(|window| window == b"keys")
+            .expect("the movie carries a keys box");
+        broken_keys[keys + 8..keys + 12].copy_from_slice(&u32::MAX.to_be_bytes());
+        let damaged = crate::read_movie_metadata(&broken_keys).unwrap_err();
+        assert!(
+            damaged.contains("keys box") || damaged.contains("metadata"),
+            "{damaged}"
+        );
+        let mut broken_xmp = valid.clone();
+        let xmp = broken_xmp
+            .windows(XMP_UUID.len())
+            .position(|window| window == XMP_UUID)
+            .expect("the movie carries an XMP uuid box");
+        broken_xmp[xmp + XMP_UUID.len()..xmp + XMP_UUID.len() + 4].copy_from_slice(b"junk");
+        let damaged = crate::read_movie_metadata(&broken_xmp).unwrap_err();
+        assert!(damaged.contains("XMP"), "{damaged}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn tool_available(name: &str, version_flag: &str) -> bool {
+        std::process::Command::new(name)
+            .arg(version_flag)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[test]
+    fn movie_metadata_is_exposed_to_external_tools() {
+        let base =
+            std::env::temp_dir().join(format!("grana-video-tools-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let metadata = MovieMetadata::new(
+            Some("sample <title>".to_string()),
+            Some("convention=neurological; view=slice".to_string()),
+        );
+        let mp4 = base.join("movie.mp4");
+        let mut movie = Movie::create(&mp4, [2, 2], 1, Format::H264, Some(metadata)).unwrap();
+        movie.sample(b"sample", true).unwrap();
+        movie
+            .finish(Codec::H264 {
+                sps: vec![0x67, 0x42, 0x00, 0x1e],
+                pps: vec![0x68, 0xce],
+            })
+            .unwrap();
+        let frames = vec![
+            "convention=neurological; view=slice; right=L".to_string(),
+            "convention=neurological; view=volume; right=R".to_string(),
+        ];
+        let animated = MovieMetadata::per_frame(Some("animated".to_string()), frames.clone());
+        let mov = base.join("animated.mov");
+        let mut movie = Movie::create(&mov, [2, 2], 1, Format::Png, Some(animated)).unwrap();
+        movie.sample(b"first", true).unwrap();
+        movie.sample(b"second", true).unwrap();
+        movie.finish(Codec::Png).unwrap();
+        if tool_available("ffprobe", "-version") {
+            let output = std::process::Command::new("ffprobe")
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format_tags",
+                    "-of",
+                    "default=noprint_wrappers=1",
+                ])
+                .arg(&mp4)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "ffprobe rejected the movie: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                text.contains("sample <title>") || text.contains("sample &lt;title&gt;"),
+                "ffprobe did not expose the QuickTime title: {text}"
+            );
+            assert!(
+                text.contains("convention=neurological"),
+                "ffprobe did not expose the QuickTime comment: {text}"
+            );
+            for file in [&mp4, &mov] {
+                let output = std::process::Command::new("ffprobe")
+                    .args([
+                        "-v",
+                        "error",
+                        "-export_xmp",
+                        "1",
+                        "-show_entries",
+                        "format_tags=xmp",
+                        "-of",
+                        "default=noprint_wrappers=1",
+                    ])
+                    .arg(file)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "ffprobe rejected {}: {}",
+                    file.display(),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let text = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    text.contains("orientationFrames") || text.contains("convention=neurological"),
+                    "ffprobe did not export XMP for {}: {text}",
+                    file.display()
+                );
+            }
+        }
+        if tool_available("exiftool", "-ver") {
+            let output = std::process::Command::new("exiftool")
+                .args(["-j"])
+                .arg(&mp4)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "exiftool rejected the movie: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(text.contains("sample <title>"), "{text}");
+            assert!(text.contains("convention=neurological"), "{text}");
+            for file in [&mp4, &mov] {
+                let output = std::process::Command::new("exiftool")
+                    .args(["-b", "-XMP"])
+                    .arg(file)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "exiftool rejected {}: {}",
+                    file.display(),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let text = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    text.contains("<grana:orientationFrames>"),
+                    "exiftool did not extract the XMP frame mapping for {}: {text}",
+                    file.display()
+                );
+                assert!(text.contains(&frames[0]));
+                assert!(text.contains(&frames[1]));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

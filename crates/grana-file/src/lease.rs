@@ -28,6 +28,25 @@ impl Lease {
         ))
     }
 
+    pub fn acquire_wait(target: &Path, timeout: Duration) -> io::Result<Self> {
+        let started = std::time::Instant::now();
+        let mut delay = Duration::from_millis(5);
+        loop {
+            if let Some(lease) = Self::try_acquire(target)? {
+                return Ok(lease);
+            }
+            let elapsed = started.elapsed();
+            if elapsed >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!("another process is writing {}", target.display()),
+                ));
+            }
+            std::thread::sleep(delay.min(timeout - elapsed));
+            delay = (delay * 2).min(Duration::from_millis(50));
+        }
+    }
+
     pub(crate) fn try_acquire(target: &Path) -> io::Result<Option<Self>> {
         let path = path(target)?;
         if let Some(parent) = path.parent() {
