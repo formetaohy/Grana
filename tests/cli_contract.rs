@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 const HELP_SECTION_BUDGET: usize = 634;
-const HELP_TOTAL_BUDGET: usize = 10657;
-const COMPACT_SECTION_BUDGET: usize = 159;
-const COMPACT_TOTAL_BUDGET: usize = 1318;
+const HELP_TOTAL_BUDGET: usize = 10707;
+const COMPACT_SECTION_BUDGET: usize = 185;
+const COMPACT_TOTAL_BUDGET: usize = 1434;
 const ERROR_SECTION_BUDGET: usize = 88;
 const ERROR_TOTAL_BUDGET: usize = 766;
-const EVENT_SECTION_BUDGET: usize = 115;
-const EVENT_TOTAL_BUDGET: usize = 617;
+const EVENT_SECTION_BUDGET: usize = 122;
+const EVENT_TOTAL_BUDGET: usize = 645;
 
 struct Workspace {
     root: PathBuf,

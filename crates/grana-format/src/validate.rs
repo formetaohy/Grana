@@ -107,6 +107,29 @@ impl Report {
         {
             return Some("wait for acquisition to finish, then rerun grana validate");
         }
+        if self.check.findings.iter().any(|finding| {
+            finding.severity == Severity::Error
+                && (finding.code.contains("sample_type") || finding.code.contains("voxel_type"))
+        }) {
+            return Some(
+                "re-export the image with one storage sample type across every resolution level, timepoint and channel, then rerun grana validate",
+            );
+        }
+        if self.check.findings.iter().any(|finding| {
+            finding.severity == Severity::Error
+                && (finding.code.contains("level")
+                    || finding.code.contains("shape_mismatch")
+                    || finding.code == "missing_dataset"
+                    || finding.code == "missing_timepoint"
+                    || finding.code == "missing_channel"
+                    || finding.code.contains("registration")
+                    || finding.code == "extra_timepoint"
+                    || finding.code == "extra_channel")
+        }) {
+            return Some(
+                "re-export the complete resolution level, timepoint and channel grid from the acquisition software, then rerun grana validate",
+            );
+        }
         if self
             .check
             .findings
@@ -349,7 +372,11 @@ pub fn check_depth(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
     } else if crate::ims::is_ims(path) {
         ("ims", "Imaris IMS image", crate::ims::check(path))
     } else if crate::dicom::is_dicom(path) || crate::dicom::is_directory(path) {
-        ("dicom", "DICOM image or series", crate::dicom::check(path))
+        (
+            "dicom",
+            "DICOM image or series",
+            crate::dicom::check(path, depth),
+        )
     } else if crate::bdv::is_bdv(path) {
         (
             "bdv",

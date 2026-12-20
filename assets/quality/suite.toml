@@ -1,0 +1,89 @@
+format = 1
+name = "quality"
+
+[[scenario]]
+kind = "render"
+name = "render-tcyx"
+input = "../data/tcyx.ome.zarr"
+width = 128
+height = 128
+frame = 0
+convention = "neurological"
+reference = "golden/render-tcyx.png"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "render-zebra"
+input = "../data/zebrafish_neuromast.ome.tif"
+width = 128
+height = 128
+frame = 0
+reference = "golden/render-zebra.png"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "render-er"
+input = "../data/ER_black_labels.tif"
+width = 128
+height = 128
+frame = 0
+reference = "golden/render-er.png"
+repeats = 1
+
+[[scenario]]
+kind = "analyze"
+name = "spots-tcyx"
+protocol = "protocols/spots-tcyx.toml"
+datasets = "../data/tcyx.ome.zarr"
+jobs = 1
+repeats = 1
+golden = "golden/spots-tcyx.toml"
+
+[[scenario]]
+kind = "analyze"
+name = "tracking-tcyx"
+protocol = "protocols/tracking-tcyx.toml"
+datasets = "../data/tcyx.ome.zarr"
+jobs = 1
+repeats = 1
+golden = "golden/tracking-tcyx.toml"
+
+[[scenario]]
+kind = "analyze"
+name = "colocalization-tcyx"
+protocol = "protocols/coloc-tcyx.toml"
+datasets = "../data/tcyx.ome.zarr"
+jobs = 1
+repeats = 1
+golden = "golden/coloc-tcyx.toml"
+
+[[scenario]]
+kind = "analyze"
+name = "surfaces-zebra"
+protocol = "protocols/surfaces-zebra.toml"
+datasets = "../data/zebrafish_neuromast.ome.tif"
+jobs = 1
+repeats = 1
+golden = "golden/surfaces-zebra.toml"
+
+[[scenario]]
+kind = "analyze"
+name = "filaments-zebra"
+protocol = "protocols/filaments-zebra.toml"
+datasets = "../data/zebrafish_neuromast.ome.tif"
+jobs = 1
+repeats = 1
+golden = "golden/filaments-zebra.toml"
+
+[[scenario]]
+kind = "analyze"
+name = "figure-tcyx"
+protocol = "protocols/figure-tcyx.toml"
+datasets = "../data/tcyx.ome.zarr"
+jobs = 1
+repeats = 1
+golden = "golden/spots-tcyx.toml"
+reference = "golden/figure-tcyx.png"
+artifact = "figure.png"

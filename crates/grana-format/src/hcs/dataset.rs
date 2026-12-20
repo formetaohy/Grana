@@ -627,7 +627,84 @@ impl Dataset for HcsDataset {
     }
 
     fn check(&mut self) -> Result<CheckReport> {
-        self.check_headers()
+        let mut report = self.check_headers()?;
+        let p = Arc::clone(&self.plate);
+        let want = p.pixel_type.map(|pt| (p.size_x, p.size_y, pt));
+        let mut decoded = 0u64;
+        let mut bytes = 0u64;
+        let mut failed = 0u64;
+        for field in &p.fields {
+            for slot in &field.planes {
+                let PlaneSlot::File(file) = slot else {
+                    continue;
+                };
+                match read_file_plane(&self.fs, &p.path_of(&file.name), file.page) {
+                    Ok(plane) => {
+                        let geometry_ok = want.is_none_or(|(width, height, pixel_type)| {
+                            plane.width == width
+                                && plane.height == height
+                                && plane.pixel_type == pixel_type
+                        }) && plane.samples_per_pixel == 1;
+                        let expected = (plane.width as usize)
+                            .checked_mul(plane.height as usize)
+                            .and_then(|pixels| pixels.checked_mul(plane.samples_per_pixel as usize))
+                            .and_then(|samples| {
+                                samples.checked_mul(plane.pixel_type.bytes_per_sample())
+                            });
+                        if !geometry_ok || expected != Some(plane.data.len()) {
+                            failed += 1;
+                            if failed <= 50 {
+                                report.push(Finding::error(
+                                    "plane_decode_mismatch",
+                                    format!(
+                                        "{} (well {} field {}): decoded pixels measure {}x{} {} x{} and {} bytes, where the plate geometry expects {}x{} {} x1 and {:?} bytes",
+                                        file.name,
+                                        well_name(field.row, field.column),
+                                        field.field,
+                                        plane.width,
+                                        plane.height,
+                                        plane.pixel_type.ome_name(),
+                                        plane.samples_per_pixel,
+                                        plane.data.len(),
+                                        p.size_x,
+                                        p.size_y,
+                                        p.pixel_type.map_or("(unknown)", |pt| pt.ome_name()),
+                                        expected
+                                    ),
+                                ));
+                            }
+                        } else {
+                            decoded += 1;
+                            bytes += plane.data.len() as u64;
+                        }
+                    }
+                    Err(error) => {
+                        failed += 1;
+                        if failed <= 50 {
+                            report.push(Finding::error(
+                                "plane_decode_failed",
+                                format!(
+                                    "{} (well {} field {}): pixel blocks failed to decode: {error}",
+                                    file.name,
+                                    well_name(field.row, field.column),
+                                    field.field
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if failed > 50 {
+            report.push(Finding::error(
+                "plane_decode_failed",
+                format!("... {} more plane files failed to decode", failed - 50),
+            ));
+        }
+        report.performed(format!(
+            "every present plane file decoded block by block and its pixel buffer verified ({decoded} planes, {bytes} bytes)"
+        ));
+        Ok(report)
     }
 
     fn check_headers(&mut self) -> Result<CheckReport> {
@@ -1043,6 +1120,111 @@ impl Dataset for HcsDataset {
 mod tests {
     use super::*;
     use crate::hcs::model::HcsField;
+
+    fn tiny_tiff(path: &Path) {
+        let data_offset = 8 + 2 + 10 * 12 + 4;
+        let mut bytes = Vec::new();
+        bytes.extend(*b"II");
+        bytes.extend(42u16.to_le_bytes());
+        bytes.extend(8u32.to_le_bytes());
+        bytes.extend(10u16.to_le_bytes());
+        let entry = |bytes: &mut Vec<u8>, tag: u16, kind: u16, value: u32| {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(1u32.to_le_bytes());
+            if kind == 3 {
+                bytes.extend((value as u16).to_le_bytes());
+                bytes.extend(0u16.to_le_bytes());
+            } else {
+                bytes.extend(value.to_le_bytes());
+            }
+        };
+        entry(&mut bytes, 256, 3, 4);
+        entry(&mut bytes, 257, 3, 4);
+        entry(&mut bytes, 258, 3, 16);
+        entry(&mut bytes, 259, 3, 1);
+        entry(&mut bytes, 262, 3, 1);
+        entry(&mut bytes, 273, 4, data_offset as u32);
+        entry(&mut bytes, 277, 3, 1);
+        entry(&mut bytes, 278, 3, 4);
+        entry(&mut bytes, 279, 4, 32);
+        entry(&mut bytes, 339, 3, 1);
+        bytes.extend(0u32.to_le_bytes());
+        for value in 0..16u16 {
+            bytes.extend((value + 1).to_le_bytes());
+        }
+        assert_eq!(bytes.len(), data_offset + 32);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn hcs_full_check_decodes_every_plane_and_headers_only_skips_pixels() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-hcs-check-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let plane = root.join("plane.tif");
+        tiny_tiff(&plane);
+        let plate = HcsPlate {
+            format_id: "test",
+            source: root.join("Index.idx.xml"),
+            root: root.clone(),
+            rows: 1,
+            columns: 1,
+            size_z: 1,
+            size_t: 1,
+            size_x: 4,
+            size_y: 4,
+            pixel_type: Some(PixelType::Uint16),
+            channels: vec![crate::core::ChannelInfo::default()],
+            fields: vec![HcsField {
+                row: 0,
+                column: 0,
+                field: 0,
+                field_index: 0,
+                position_um: [None; 2],
+                acquired_at: None,
+                planes: vec![PlaneSlot::File(crate::hcs::model::PlaneFile {
+                    name: "plane.tif".to_string(),
+                    ..crate::hcs::model::PlaneFile::default()
+                })],
+            }],
+            ..HcsPlate::default()
+        };
+        let descriptor =
+            <crate::hcs::HarmonyReader as crate::core::reader::FormatReader>::descriptor(
+                &crate::hcs::HarmonyReader,
+            );
+        let mut dataset = HcsDataset::new(Arc::new(plate), Fs::local(), descriptor);
+        let headers = dataset.check_headers().unwrap();
+        assert!(headers.ok, "{:?}", headers.findings);
+        assert!(
+            headers
+                .checks_performed
+                .iter()
+                .all(|check| !check.contains("decoded"))
+        );
+        let full = dataset.check().unwrap();
+        assert!(full.ok, "{:?}", full.findings);
+        assert!(
+            full.checks_performed
+                .iter()
+                .any(|check| check.contains("1 planes, 32 bytes")),
+            "{:?}",
+            full.checks_performed
+        );
+        let bytes = std::fs::read(&plane).unwrap();
+        std::fs::write(&plane, &bytes[..bytes.len() - 4]).unwrap();
+        let corrupt = dataset.check().unwrap();
+        assert!(!corrupt.ok);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn board_check_reports_bounds_and_unimaged_declared_wells() {

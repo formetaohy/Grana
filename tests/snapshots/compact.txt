@@ -37,10 +37,11 @@ check every subblock header and its compressed pixel range lie inside its segmen
 === validate raw ims ===
 ims <repo>/assets/data/imaris_convallaria.ims
 scenes=1 size=1024x1024x1 spacing=1.205957x1.2059375x1.205957 channels=3 frames=1 levels=6 names=Red,Green,Blue
-checks=3
+checks=4
 check Imaris HDF5 DataSet levels, time points, channels, sample types and storage ranges parsed
 check every resolution level, timepoint and channel dataset exists with the declared shape and sample type
 check every contiguous or chunked HDF5 plane dataset lies inside the file with aligned chunk offsets and in-range byte addresses
+check resolution level, timepoint and channel grid checked: 3 datasets, sample type U16
 === protocol init ===
 protocol.toml
 === validate protocol ===
@@ -80,6 +81,8 @@ step write ome-zarr stitched.ome.zarr
 plan deconvolve create <hash>
 target restored.ome.zarr
 step open 2 views t=0 ch=0,1
+step optics ch=0 src=theory na=1.4 wl=0.52 imm=1.33 smp=1.33 depth=0 planes=4 layers=1 band=4
+step optics ch=1 src=theory na=1.4 wl=0.64 imm=1.33 smp=1.33 depth=0 planes=4 layers=1 band=4
 step prepare 2 iterations damping=0
 step register map views onto joint grid
 step restore joint Richardson-Lucy

@@ -91,6 +91,9 @@ jobs:
           $suite = Join-Path $dir "suite.toml"
           & $grana bench suite assets/bench/suite.toml --output $suite --thresholds assets/bench/thresholds.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $quality = Join-Path $dir "quality.toml"
+          & $grana bench suite assets/quality/suite.toml --output $quality --thresholds assets/quality/thresholds.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   tests:
     name: Tests

@@ -95,7 +95,7 @@ pub fn dataset_name(path: &Path) -> String {
         .to_string()
 }
 
-fn numbered(names: &[String], prefix: &str) -> Vec<u32> {
+pub(crate) fn numbered(names: &[String], prefix: &str) -> Vec<u32> {
     let mut found: Vec<u32> = names
         .iter()
         .filter_map(|name| name.strip_prefix(prefix)?.trim().parse().ok())
@@ -353,7 +353,7 @@ fn parse_color_table(
     ))
 }
 
-fn data_path(level: u32, time: u32, channel: u32) -> String {
+pub(crate) fn data_path(level: u32, time: u32, channel: u32) -> String {
     format!("DataSet/ResolutionLevel {level}/TimePoint {time}/Channel {channel}/Data")
 }
 

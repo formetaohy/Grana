@@ -200,9 +200,9 @@ fn execute(
             psf: &arguments.psf,
             na: &arguments.na,
             wavelength: &arguments.wavelength,
-            immersion: arguments.immersion,
-            sample: arguments.sample,
-            depth: arguments.depth,
+            immersion: &arguments.immersion,
+            sample: &arguments.sample,
+            depth: &arguments.depth,
         },
         &selected,
     )?;
@@ -218,7 +218,7 @@ fn execute(
         let lookup = |channel: u32| {
             psfs.get(&channel)
                 .expect("every selected channel has a point spread function")
-                .0
+                .psf()
                 .clone()
         };
         grana_stitch::load(
@@ -259,6 +259,14 @@ fn execute(
         .join(",");
     let extent = dataset.extent();
     let spacing = dataset.spacing();
+    let optics_summaries = selected
+        .iter()
+        .map(|channel| {
+            psfs.get(channel)
+                .expect("every selected channel has a point spread function")
+                .summary(*channel, spacing, extent.z())
+        })
+        .collect::<Vec<_>>();
     let fingerprint = grana_plan::Fingerprint::new("deconvolve")
         .field("xml", xml_digest)
         .field("timepoint", arguments.timepoint.to_string())
@@ -308,41 +316,44 @@ fn execute(
         other => other,
     };
     let mut plan =
-        grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state)
-            .step(
-                "open",
-                format!("{views} views t={} ch={channel_list}", arguments.timepoint),
-            )
-            .step(
-                "prepare",
-                format!(
-                    "{} iterations damping={}",
-                    arguments.iterations, arguments.tikhonov
+        grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state).step(
+            "open",
+            format!("{views} views t={} ch={channel_list}", arguments.timepoint),
+        );
+    for summary in &optics_summaries {
+        plan = plan.step("optics", summary.clone());
+    }
+    let mut plan = plan
+        .step(
+            "prepare",
+            format!(
+                "{} iterations damping={}",
+                arguments.iterations, arguments.tikhonov
+            ),
+        )
+        .step("register", "map views onto joint grid")
+        .step("restore", "joint Richardson-Lucy")
+        .step("resources", {
+            let mut resources = format!("gpu_mib={}", gpu_budget >> 20);
+            if let Some(memory) = memory_budget {
+                resources.push_str(&format!(" mem_mib={}", memory >> 20));
+            }
+            if let Some(jobs) = jobs {
+                resources.push_str(&format!(" jobs={jobs}"));
+            }
+            resources
+        })
+        .step(
+            "write",
+            match arguments.scene {
+                true => format!(
+                    "scene views={views} channels={} {}",
+                    selected.len(),
+                    arguments.output.display()
                 ),
-            )
-            .step("register", "map views onto joint grid")
-            .step("restore", "joint Richardson-Lucy")
-            .step("resources", {
-                let mut resources = format!("gpu_mib={}", gpu_budget >> 20);
-                if let Some(memory) = memory_budget {
-                    resources.push_str(&format!(" mem_mib={}", memory >> 20));
-                }
-                if let Some(jobs) = jobs {
-                    resources.push_str(&format!(" jobs={jobs}"));
-                }
-                resources
-            })
-            .step(
-                "write",
-                match arguments.scene {
-                    true => format!(
-                        "scene views={views} channels={} {}",
-                        selected.len(),
-                        arguments.output.display()
-                    ),
-                    false => format!("ome-zarr {}", arguments.output.display()),
-                },
-            );
+                false => format!("ome-zarr {}", arguments.output.display()),
+            },
+        );
     if saved > 0 {
         plan = plan.step(
             "resume",
@@ -350,6 +361,9 @@ fn execute(
         );
     }
     stream.emit("plan", plan.event());
+    for summary in &optics_summaries {
+        stream.emit("optics", summary);
+    }
     if arguments.dry_run {
         return Ok(plan.dry_run());
     }

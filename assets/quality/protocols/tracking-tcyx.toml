@@ -1,0 +1,51 @@
+[[channels]]
+name = "Channel 1"
+enabled = true
+opacity = 1.0
+tint = [
+    0.25,
+    0.55,
+    1.0,
+]
+
+[channels.window]
+low = 5.0
+high = 962.08594
+
+[[channels]]
+name = "Channel 2"
+enabled = true
+opacity = 1.0
+tint = [
+    0.2,
+    0.95,
+    0.35,
+]
+
+[channels.window]
+low = 5.0
+high = 98.985596
+
+[[sets]]
+key = "spots"
+name = "Spots"
+color = [
+    1.0,
+    0.45,
+    0.1,
+]
+
+[sets.source]
+kind = "spots"
+channel = "Channel 1"
+diameter = 2.6
+contrast = 0.2
+
+[sets.track]
+max_step = 5.2
+max_gap = 1
+division = true
+division_range = 10.4
+merge = true
+merge_range = 5.2
+thickness = 0.65

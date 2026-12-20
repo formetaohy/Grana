@@ -116,6 +116,7 @@ grana-lod = { version = "0.2.3", path = "crates/grana-lod" }
 grana-scene = { version = "0.2.3", path = "crates/grana-scene" }
 grana-project = { version = "0.2.3", path = "crates/grana-project" }
 grana-protocol = { version = "0.2.3", path = "crates/grana-protocol" }
+grana-quality = { version = "0.2.3", path = "crates/grana-quality" }
 grana-query = { version = "0.2.3", path = "crates/grana-query" }
 grana-recipe = { version = "0.2.3", path = "crates/grana-recipe" }
 grana-pipeline = { version = "0.2.3", path = "crates/grana-pipeline" }

@@ -1,0 +1,43 @@
+format = 1
+name = "surfaces-zebra"
+
+[[metric]]
+name = "objects.mean"
+value = 681
+relative = 0.01
+
+[[metric]]
+name = "volume_um3.mean"
+value = 148.319
+relative = 0.02
+absolute = 0.1
+
+[[metric]]
+name = "volume_um3.deviation"
+value = 750.164
+relative = 0.03
+absolute = 0.1
+
+[[metric]]
+name = "area_um2.mean"
+value = 111.706
+relative = 0.02
+absolute = 0.1
+
+[[metric]]
+name = "area_um2.deviation"
+value = 372.335
+relative = 0.03
+absolute = 0.1
+
+[[metric]]
+name = "nuclei_intensity_mean.mean"
+value = 129.39
+relative = 0.02
+absolute = 0.01
+
+[[metric]]
+name = "nuclei_intensity_mean.deviation"
+value = 56.42
+relative = 0.03
+absolute = 0.01

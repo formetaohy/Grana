@@ -2,19 +2,58 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use grana_optics::{Psf, PsfParams};
+use grana_volume::Spacing;
 
 use crate::Error;
 
-pub(super) type PsfTable = BTreeMap<u32, (Psf, String)>;
+const DEFAULT_IMMERSION: f32 = 1.33;
+const DEFAULT_SAMPLE: f32 = 1.33;
+const DEFAULT_DEPTH: f32 = 0.0;
 
 pub(super) struct Optics<'a> {
     pub psf: &'a [String],
     pub na: &'a [String],
     pub wavelength: &'a [String],
-    pub immersion: f32,
-    pub sample: f32,
-    pub depth: f32,
+    pub immersion: &'a [String],
+    pub sample: &'a [String],
+    pub depth: &'a [String],
 }
+
+#[derive(Debug)]
+pub(super) struct Channel {
+    psf: Psf,
+    params: Option<PsfParams>,
+    source: String,
+}
+
+impl Channel {
+    pub(super) fn psf(&self) -> &Psf {
+        &self.psf
+    }
+
+    pub(super) fn summary(&self, channel: u32, spacing: Spacing, planes: u32) -> String {
+        let bank = self.psf.bank(spacing, planes);
+        let layers = bank.layers();
+        let band = bank.band();
+        match self.params {
+            Some(params) => format!(
+                "ch={channel} src={} na={} wl={} imm={} smp={} depth={} planes={planes} layers={layers} band={band}",
+                self.source,
+                params.numerical_aperture(),
+                params.wavelength(),
+                params.immersion(),
+                params.sample(),
+                params.depth()
+            ),
+            None => format!(
+                "ch={channel} src={} planes={planes} layers={layers} band={band}",
+                self.source
+            ),
+        }
+    }
+}
+
+pub(super) type Table = BTreeMap<u32, Channel>;
 
 fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
@@ -92,7 +131,13 @@ fn assigned_channels(
     flag: &str,
     entries: &[String],
     selected: &[u32],
+    default: Option<f32>,
 ) -> Result<BTreeMap<u32, f32>, Error> {
+    if entries.is_empty()
+        && let Some(value) = default
+    {
+        return Ok(selected.iter().map(|channel| (*channel, value)).collect());
+    }
     let list = selected
         .iter()
         .map(u32::to_string)
@@ -210,13 +255,26 @@ fn assigned_channels(
     ))
 }
 
-pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(PsfTable, String), Error> {
+fn short_source(tag: &str) -> String {
+    tag.strip_prefix("file:").map_or_else(
+        || tag.to_string(),
+        |hash| format!("file:{}", &hash[..hash.len().min(16)]),
+    )
+}
+
+pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(Table, String), Error> {
     let mut entries = BTreeMap::new();
+    let mut tags = BTreeMap::new();
     if !optics.psf.is_empty() {
-        if !optics.na.is_empty() || !optics.wavelength.is_empty() {
+        if !optics.na.is_empty()
+            || !optics.wavelength.is_empty()
+            || !optics.immersion.is_empty()
+            || !optics.sample.is_empty()
+            || !optics.depth.is_empty()
+        {
             return Err(Error::invalid_hint(
-                "pass either --psf or --na/--wavelength, not both",
-                "pass --psf <file>, or --na and --wavelength",
+                "pass either --psf or --na/--wavelength/--immersion/--sample/--depth, not both",
+                "pass --psf <file>, or the theoretical optics flags",
             ));
         }
         let (bare, mapped) = parse_psf_entries(optics.psf)?;
@@ -248,10 +306,18 @@ pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(PsfTable
             if !files.contains_key(&path) {
                 files.insert(path.clone(), read_psf(&path)?);
             }
-            let held = files
+            let (psf, tag) = files
                 .get(&path)
                 .expect("the point spread function was read into the cache");
-            entries.insert(channel, held.clone());
+            entries.insert(
+                channel,
+                Channel {
+                    psf: psf.clone(),
+                    params: None,
+                    source: short_source(tag),
+                },
+            );
+            tags.insert(channel, tag.clone());
         }
     } else {
         if optics.na.is_empty() || optics.wavelength.is_empty() {
@@ -260,8 +326,16 @@ pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(PsfTable
                 "e.g. --na 1.4 --wavelength 0.52",
             ));
         }
-        let na = assigned_channels("--na", optics.na, selected)?;
-        let wavelength = assigned_channels("--wavelength", optics.wavelength, selected)?;
+        let na = assigned_channels("--na", optics.na, selected, None)?;
+        let wavelength = assigned_channels("--wavelength", optics.wavelength, selected, None)?;
+        let immersion = assigned_channels(
+            "--immersion",
+            optics.immersion,
+            selected,
+            Some(DEFAULT_IMMERSION),
+        )?;
+        let sample = assigned_channels("--sample", optics.sample, selected, Some(DEFAULT_SAMPLE))?;
+        let depth = assigned_channels("--depth", optics.depth, selected, Some(DEFAULT_DEPTH))?;
         for &channel in selected {
             let aperture = na
                 .get(&channel)
@@ -269,36 +343,49 @@ pub(super) fn resolve(optics: &Optics<'_>, selected: &[u32]) -> Result<(PsfTable
             let emission = wavelength
                 .get(&channel)
                 .expect("every selected channel holds a wavelength");
-            let Some(params) = PsfParams::checked(
-                *aperture,
-                *emission,
-                optics.immersion,
-                optics.sample,
-                optics.depth,
-            ) else {
+            let immersion = immersion
+                .get(&channel)
+                .expect("every selected channel holds an immersion index");
+            let sample = sample
+                .get(&channel)
+                .expect("every selected channel holds a sample index");
+            let depth = depth
+                .get(&channel)
+                .expect("every selected channel holds a depth");
+            let Some(params) =
+                PsfParams::checked(*aperture, *emission, *immersion, *sample, *depth)
+            else {
                 return Err(Error::invalid_hint(
                     format!("optical parameters out of range for channel {channel}"),
                     "check --na, --wavelength, --immersion, --sample and --depth",
                 ));
             };
-            let key = format!(
+            let tag = format!(
                 "params:{}:{}:{}:{}:{}",
                 aperture.to_bits(),
                 emission.to_bits(),
-                optics.immersion.to_bits(),
-                optics.sample.to_bits(),
-                optics.depth.to_bits()
+                immersion.to_bits(),
+                sample.to_bits(),
+                depth.to_bits()
             );
-            entries.insert(channel, (Psf::theoretical(params), key));
+            entries.insert(
+                channel,
+                Channel {
+                    psf: Psf::theoretical(params),
+                    params: Some(params),
+                    source: "theory".to_string(),
+                },
+            );
+            tags.insert(channel, tag);
         }
     }
     let key = selected
         .iter()
         .map(|channel| {
-            let held = entries
+            let tag = tags
                 .get(channel)
                 .expect("every selected channel holds a point spread function");
-            format!("{channel}={}", held.1)
+            format!("{channel}={tag}")
         })
         .collect::<Vec<_>>()
         .join("|");
@@ -313,41 +400,71 @@ mod tests {
         values.iter().map(|value| (*value).to_string()).collect()
     }
 
+    fn optics<'a>(
+        na: &'a [String],
+        wavelength: &'a [String],
+        immersion: &'a [String],
+        sample: &'a [String],
+        depth: &'a [String],
+    ) -> Optics<'a> {
+        Optics {
+            psf: &[],
+            na,
+            wavelength,
+            immersion,
+            sample,
+            depth,
+        }
+    }
+
     #[test]
     fn assigns_per_channel_mapped_and_repeated_optics() {
-        let mapped =
-            assigned_channels("--wavelength", &strings(&["0=0.52", "1=0.64"]), &[0, 1]).unwrap();
+        let mapped = assigned_channels(
+            "--wavelength",
+            &strings(&["0=0.52", "1=0.64"]),
+            &[0, 1],
+            None,
+        )
+        .unwrap();
         assert_eq!(mapped.get(&0), Some(&0.52));
         assert_eq!(mapped.get(&1), Some(&0.64));
         let repeated =
-            assigned_channels("--wavelength", &strings(&["0.52", "0.64"]), &[0, 1]).unwrap();
+            assigned_channels("--wavelength", &strings(&["0.52", "0.64"]), &[0, 1], None).unwrap();
         assert_eq!(mapped, repeated);
-        let mixed =
-            assigned_channels("--wavelength", &strings(&["0=0.52", "0.64"]), &[0, 1]).unwrap();
+        let mixed = assigned_channels("--wavelength", &strings(&["0=0.52", "0.64"]), &[0, 1], None)
+            .unwrap();
         assert_eq!(mapped, mixed);
-        let single = assigned_channels("--na", &strings(&["1.4"]), &[0]).unwrap();
+        let single = assigned_channels("--na", &strings(&["1.4"]), &[0], None).unwrap();
         assert_eq!(single.get(&0), Some(&1.4));
+        let defaulted = assigned_channels("--depth", &[], &[0, 1], Some(0.0)).unwrap();
+        assert_eq!(defaulted.get(&0), Some(&0.0));
+        assert_eq!(defaulted.get(&1), Some(&0.0));
     }
 
     #[test]
     fn rejects_ambiguous_or_missing_channel_optics() {
-        let error = assigned_channels("--na", &strings(&["1.4"]), &[0, 1])
+        let error = assigned_channels("--na", &strings(&["1.4"]), &[0, 1], None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("selected channels"), "{error}");
-        let error = assigned_channels("--na", &strings(&["0=1.4"]), &[0, 1])
+        let error = assigned_channels("--na", &strings(&["0=1.4"]), &[0, 1], None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("channel 1"), "{error}");
-        let error = assigned_channels("--na", &strings(&["0=1.4", "1=1.4", "2=1.4"]), &[0, 1])
-            .unwrap_err()
-            .to_string();
+        let error = assigned_channels(
+            "--na",
+            &strings(&["0=1.4", "1=1.4", "2=1.4"]),
+            &[0, 1],
+            None,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("not selected"), "{error}");
-        let error = assigned_channels("--na", &strings(&["0=1.4", "0=1.2"]), &[0])
+        let error = assigned_channels("--na", &strings(&["0=1.4", "0=1.2"]), &[0], None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("twice"), "{error}");
-        let error = assigned_channels("--na", &strings(&["0=1.4", "1=1.2", "1.0"]), &[0, 1])
+        let error = assigned_channels("--na", &strings(&["0=1.4", "1=1.2", "1.0"]), &[0, 1], None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("unmapped"), "{error}");
@@ -357,38 +474,44 @@ mod tests {
     fn maps_theoretical_optics_to_distinct_channel_psfs_and_fingerprints() {
         let na = strings(&["0=1.4", "1=1.4"]);
         let wavelength = strings(&["0=0.52", "1=0.64"]);
-        let optics = Optics {
-            psf: &[],
-            na: &na,
-            wavelength: &wavelength,
-            immersion: 1.33,
-            sample: 1.33,
-            depth: 0.0,
-        };
-        let (entries, key) = resolve(&optics, &[0, 1]).unwrap();
+        let base = optics(&na, &wavelength, &[], &[], &[]);
+        let (entries, key) = resolve(&base, &[0, 1]).unwrap();
         assert_eq!(entries.len(), 2);
-        assert_ne!(entries[&0].0.digest(), entries[&1].0.digest());
-        assert_ne!(entries[&0].1, entries[&1].1);
+        assert_ne!(entries[&0].psf.digest(), entries[&1].psf.digest());
         assert!(key.contains("0=params:"));
         assert!(key.contains("|1=params:"));
         let repeated_wavelength = strings(&["0.52", "0.64"]);
         let repeated_na = strings(&["1.4", "1.4"]);
-        let repeated = Optics {
-            psf: &[],
-            na: &repeated_na,
-            wavelength: &repeated_wavelength,
-            immersion: 1.33,
-            sample: 1.33,
-            depth: 0.0,
-        };
+        let repeated = optics(&repeated_na, &repeated_wavelength, &[], &[], &[]);
         let (other, other_key) = resolve(&repeated, &[0, 1]).unwrap();
-        assert_eq!(entries, other);
+        assert_eq!(entries[&0].psf, other[&0].psf);
+        assert_eq!(entries[&1].psf, other[&1].psf);
         assert_eq!(key, other_key);
+        let per_channel_immersion = strings(&["0=1.33", "1=1.47"]);
+        let per_channel_sample = strings(&["0=1.33", "1=1.38"]);
+        let per_channel_depth = strings(&["0=0", "1=12.5"]);
+        let varied = optics(
+            &na,
+            &wavelength,
+            &per_channel_immersion,
+            &per_channel_sample,
+            &per_channel_depth,
+        );
+        let (varied_entries, varied_key) = resolve(&varied, &[0, 1]).unwrap();
+        assert_eq!(entries[&0].psf, varied_entries[&0].psf);
+        assert_ne!(entries[&1].psf, varied_entries[&1].psf);
+        assert_ne!(key, varied_key);
+        let spacing = Spacing::new(0.1, 0.1, 1.0);
+        let summary0 = varied_entries[&0].summary(0, spacing, 5);
+        let summary1 = varied_entries[&1].summary(1, spacing, 5);
+        assert!(summary0.contains("ch=0"), "{summary0}");
+        assert!(summary0.contains("imm=1.33"), "{summary0}");
+        assert!(summary1.contains("imm=1.47"), "{summary1}");
+        assert!(summary1.contains("smp=1.38"), "{summary1}");
+        assert!(summary1.contains("depth=12.5"), "{summary1}");
+        assert!(summary0.contains("layers=1"), "{summary0}");
         let invalid = strings(&["0=1.4", "1=9.0"]);
-        let bad = Optics {
-            na: &invalid,
-            ..optics
-        };
+        let bad = optics(&invalid, &wavelength, &[], &[], &[]);
         let error = resolve(&bad, &[0, 1]).unwrap_err().to_string();
         assert!(error.contains("channel 1"), "{error}");
     }
@@ -396,15 +519,15 @@ mod tests {
     #[test]
     fn rejects_mixing_psf_files_with_theoretical_optics() {
         let wave = strings(&["0.52"]);
-        let optics = Optics {
+        let mixed = Optics {
             psf: &strings(&["p.toml"]),
             na: &[],
             wavelength: &wave,
-            immersion: 1.33,
-            sample: 1.33,
-            depth: 0.0,
+            immersion: &[],
+            sample: &[],
+            depth: &[],
         };
-        let error = resolve(&optics, &[0]).unwrap_err();
+        let error = resolve(&mixed, &[0]).unwrap_err();
         assert!(matches!(error, Error::Invalid { .. }));
         assert!(error.to_string().contains("not both"));
     }

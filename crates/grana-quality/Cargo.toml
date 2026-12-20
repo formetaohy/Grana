@@ -1,0 +1,16 @@
+[package]
+name = "grana-quality"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grana-measure = { workspace = true }
+grana-raster = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true

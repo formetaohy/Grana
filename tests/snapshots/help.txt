@@ -220,27 +220,44 @@ Arguments:
   <OUTPUT>  Destination ome-zarr folder or .ozx archive
 
 Options:
-      --psf <FILE|CHANNEL=FILE>  Point spread function toml; repeat as CHANNEL=FILE to map channels
-      --na <VALUE>               Numerical aperture; repeat or CHANNEL=VALUE per channel
-      --wavelength <VALUE>       Emission wavelength in micrometres; repeat or CHANNEL=VALUE per
-                                 channel
-      --timepoint <TIMEPOINT>    Zero-based timepoint [default: 0]
-      --channel <CHANNEL>        BDV channel id, comma separated; use all for every channel
-                                 [default: 0]
-      --iterations <ITERATIONS>  Richardson-Lucy iterations (1 to 1000) [default: 10]
-      --tikhonov <TIKHONOV>      Tikhonov damping (finite, non-negative) [default: 0]
-      --immersion <IMMERSION>    Immersion refractive index [default: 1.33]
-      --sample <SAMPLE>          Sample refractive index [default: 1.33]
-      --depth <DEPTH>            Imaging depth in micrometres [default: 0]
-      --gpu-budget <MIB>         Graphics memory budget in MiB (default 1024)
-      --memory-budget <MIB>      Host memory budget in MiB
-      --jobs <N>                 Maximum executor threads per lane (1 to 8)
-      --scene                    Write an OME-Zarr 0.6 scene with views and restored members
-      --resume                   Resume from verified chunk and iteration checkpoints
-      --dry-run                  Print the validated plan and fingerprint without writing
-      --events                   Stream progress as line oriented events
-      --control                  Read cancel commands from stdin
-  -h, --help                     Print help
+      --psf <FILE|CHANNEL=FILE>
+          Point spread function toml; repeat as CHANNEL=FILE to map channels
+      --na <VALUE>
+          Numerical aperture; repeat or CHANNEL=VALUE per channel
+      --wavelength <VALUE>
+          Emission wavelength in micrometres; repeat or CHANNEL=VALUE per channel
+      --timepoint <TIMEPOINT>
+          Zero-based timepoint [default: 0]
+      --channel <CHANNEL>
+          BDV channel id, comma separated; use all for every channel [default: 0]
+      --iterations <ITERATIONS>
+          Richardson-Lucy iterations (1 to 1000) [default: 10]
+      --tikhonov <TIKHONOV>
+          Tikhonov damping (finite, non-negative) [default: 0]
+      --immersion <VALUE|CHANNEL=VALUE>
+          Immersion refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)
+      --sample <VALUE|CHANNEL=VALUE>
+          Sample refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)
+      --depth <VALUE|CHANNEL=VALUE>
+          Imaging depth in micrometres; repeat or CHANNEL=VALUE per channel (default 0)
+      --gpu-budget <MIB>
+          Graphics memory budget in MiB (default 1024)
+      --memory-budget <MIB>
+          Host memory budget in MiB
+      --jobs <N>
+          Maximum executor threads per lane (1 to 8)
+      --scene
+          Write an OME-Zarr 0.6 scene with views and restored members
+      --resume
+          Resume from verified chunk and iteration checkpoints
+      --dry-run
+          Print the validated plan and fingerprint without writing
+      --events
+          Stream progress as line oriented events
+      --control
+          Read cancel commands from stdin
+  -h, --help
+          Print help
 
 Examples:
   grana deconvolve data.xml out.ome.zarr --na 1.4 --wavelength 0.52

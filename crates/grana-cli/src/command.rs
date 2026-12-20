@@ -564,12 +564,24 @@ pub(crate) struct DeconvolveArgs {
         help = "Tikhonov damping (finite, non-negative)"
     )]
     pub tikhonov: f32,
-    #[arg(long, default_value_t = 1.33, help = "Immersion refractive index")]
-    pub immersion: f32,
-    #[arg(long, default_value_t = 1.33, help = "Sample refractive index")]
-    pub sample: f32,
-    #[arg(long, default_value_t = 0.0, help = "Imaging depth in micrometres")]
-    pub depth: f32,
+    #[arg(
+        long,
+        value_name = "VALUE|CHANNEL=VALUE",
+        help = "Immersion refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)"
+    )]
+    pub immersion: Vec<String>,
+    #[arg(
+        long,
+        value_name = "VALUE|CHANNEL=VALUE",
+        help = "Sample refractive index; repeat or CHANNEL=VALUE per channel (default 1.33)"
+    )]
+    pub sample: Vec<String>,
+    #[arg(
+        long,
+        value_name = "VALUE|CHANNEL=VALUE",
+        help = "Imaging depth in micrometres; repeat or CHANNEL=VALUE per channel (default 0)"
+    )]
+    pub depth: Vec<String>,
     #[arg(
         long = "gpu-budget",
         alias = "budget",

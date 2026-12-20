@@ -1,0 +1,43 @@
+format = 1
+name = "coloc-tcyx"
+
+[[metric]]
+name = "objects.mean"
+value = 1315
+relative = 0.01
+
+[[metric]]
+name = "coloc.pearson"
+value = 0.508021
+relative = 0.02
+absolute = 0.002
+
+[[metric]]
+name = "coloc.overlap"
+value = 0.673360
+relative = 0.02
+absolute = 0.002
+
+[[metric]]
+name = "coloc.spearman"
+value = 0.416785
+relative = 0.02
+absolute = 0.002
+
+[[metric]]
+name = "coloc.icq"
+value = 0.318011
+relative = 0.02
+absolute = 0.002
+
+[[metric]]
+name = "coloc.manders_a"
+value = 0.020658
+relative = 0.02
+absolute = 0.002
+
+[[metric]]
+name = "coloc.manders_b"
+value = 0.014197
+relative = 0.02
+absolute = 0.002

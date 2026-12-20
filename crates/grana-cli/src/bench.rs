@@ -10,6 +10,7 @@ use grana_bench::{
 use grana_event::{Control as Input, Stage, Stream};
 use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
 use grana_protocol::Protocol;
+use grana_quality::{golden, image};
 use grana_sync::Cancel;
 
 use crate::Error;
@@ -180,7 +181,7 @@ fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
     let mut stream = Stream::new(arguments.events, arguments.control);
     let mut input = Input::new(arguments.control, Cancel::new());
     stream.start(format!("bench render {}", arguments.input));
-    match render_report(&arguments, &mut stream, &mut input) {
+    match render_report(&arguments, &mut stream, &mut input, None) {
         Ok(report) => {
             stream.done(false);
             finished(stream, &report, arguments.output)
@@ -189,10 +190,22 @@ fn render(arguments: BenchRenderArgs) -> Result<String, Error> {
     }
 }
 
+fn append_image_metrics(run: &mut BenchRun, actual: &Path, reference: &Path) -> Result<(), Error> {
+    let scores = image::compare_files(actual, reference).map_err(Error::failed)?;
+    run.higher("image_ssim", scores.ssim(), "ratio");
+    run.higher("image_psnr_db", scores.psnr_db(), "db");
+    run.lower("image_mae", scores.mae(), "ratio");
+    run.higher("image_correlation", scores.correlation(), "ratio");
+    run.higher("image_foreground", scores.foreground(), "ratio");
+    run.higher("image_luma", scores.luma(), "ratio");
+    Ok(())
+}
+
 fn render_report(
     arguments: &BenchRenderArgs,
     stream: &mut Stream,
     input: &mut Input,
+    reference: Option<&Path>,
 ) -> Result<BenchReport, Error> {
     let budgets = validate_render(arguments)?;
     let matrix = budgets.len() > 1;
@@ -324,6 +337,9 @@ fn render_report(
                 })
             });
             run.higher("orientation_ok", if matches { 1.0 } else { 0.0 }, "flag");
+            if let Some(reference) = reference {
+                append_image_metrics(&mut run, &rendered, reference)?;
+            }
             report.push(run);
             stream.progress("bench", ordinal, total);
         }
@@ -335,7 +351,7 @@ fn analyze(arguments: BenchAnalyzeArgs) -> Result<String, Error> {
     let mut stream = Stream::new(arguments.events, arguments.control);
     let mut input = Input::new(arguments.control, Cancel::new());
     stream.start(format!("bench analyze {}", arguments.protocol.display()));
-    match analyze_report(&arguments, &mut stream, &mut input) {
+    match analyze_report(&arguments, &mut stream, &mut input, None, None) {
         Ok(report) => {
             stream.done(false);
             finished(stream, &report, arguments.output)
@@ -348,6 +364,8 @@ fn analyze_report(
     arguments: &BenchAnalyzeArgs,
     stream: &mut Stream,
     input: &mut Input,
+    golden: Option<&golden::Golden>,
+    reference: Option<(&Path, &str)>,
 ) -> Result<BenchReport, Error> {
     positive_repeats(arguments.repeats)?;
     if arguments.jobs == Some(0) {
@@ -482,6 +500,19 @@ fn analyze_report(
         run.lower("decode_blocks", blocks as f64, "blocks");
         run.lower("decode_amplification", amplification, "ratio");
         run.lower("cancelled", 0.0, "flag");
+        if let Some(golden) = golden {
+            let outcome = golden::evaluate(scratch.path(), golden).map_err(Error::failed)?;
+            run.higher("golden_checks", outcome.checks() as f64, "checks");
+            run.lower("golden_failures", outcome.failures() as f64, "checks");
+            run.lower("golden_max_error", outcome.max_error(), "ratio");
+            for (name, flag) in outcome.flags() {
+                run.higher(name, *flag, "flag");
+            }
+        }
+        if let Some((reference, artifact)) = reference {
+            let actual = scratch.path().join(artifact);
+            append_image_metrics(&mut run, &actual, reference)?;
+        }
         report.push(run);
         if failed > 0 {
             return Err(Error::failed(format!(
@@ -723,7 +754,11 @@ fn render_scenario(
         control: false,
         output: None,
     };
-    let mut report = render_report(&arguments, stream, input)?;
+    let reference = scenario
+        .reference
+        .as_ref()
+        .map(|path| resolve_local(base, path));
+    let mut report = render_report(&arguments, stream, input, reference.as_deref())?;
     if let Some(server) = &server {
         let requests = server.requests() as f64;
         for run in &mut report.runs {
@@ -753,7 +788,36 @@ fn analyze_scenario(
             select: scenario.select.clone(),
         },
     };
-    analyze_report(&arguments, stream, input)
+    let golden = scenario
+        .golden
+        .as_ref()
+        .map(|path| golden::Golden::read(&resolve_local(base, path)))
+        .transpose()
+        .map_err(|detail| {
+            Error::invalid_hint(
+                detail,
+                "fix the golden file; expected format = 1 with unique [[metric]] entries",
+            )
+        })?;
+    let reference = scenario.reference.as_ref().map(|path| {
+        (
+            resolve_local(base, path),
+            scenario.artifact.clone().unwrap_or_default(),
+        )
+    });
+    let mut report = analyze_report(
+        &arguments,
+        stream,
+        input,
+        golden.as_ref(),
+        reference
+            .as_ref()
+            .map(|(path, artifact)| (path.as_path(), artifact.as_str())),
+    )?;
+    if scenario.reference.is_some() {
+        report.kind = "figure".to_string();
+    }
+    Ok(report)
 }
 
 fn stitch_scenario(
@@ -950,7 +1014,7 @@ fn s3_repeat(
         control: false,
         output: None,
     };
-    let render_ok = match render_report(&arguments, stream, input) {
+    let render_ok = match render_report(&arguments, stream, input, None) {
         Ok(_) => 1u64,
         Err(error) => return Err(error),
     };

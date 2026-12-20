@@ -22,6 +22,7 @@ event done keys=cancelled
 event start deconvolve
 event step open
 event plan keys=op,state,target,fp,steps
+event optics keys=ch,src,na,wl,imm,smp,depth,planes,layers,band
 event memory keys=mem_peak,mem_budget,over_mem,gpu_peak,gpu_budget,over_gpu,jobs,retries,evict_bytes
 event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
 event done keys=cancelled

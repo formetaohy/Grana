@@ -148,6 +148,13 @@ fn check_storage(
     }
 }
 
+fn missing_levels(held: usize, expected: usize) -> String {
+    (held..expected)
+        .map(|level| level.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn check_setup_levels(setup: u32, timepoints: &[TimepointLevels], findings: &mut Findings) {
     let Some((first_time, first_levels)) = timepoints.iter().find(|(_, levels)| !levels.is_empty())
     else {
@@ -155,10 +162,18 @@ fn check_setup_levels(setup: u32, timepoints: &[TimepointLevels], findings: &mut
     };
     for (time, levels) in timepoints {
         if levels.len() != first_levels.len() {
+            let detail = if levels.len() < first_levels.len() {
+                format!(
+                    "; missing level(s) {}",
+                    missing_levels(levels.len(), first_levels.len())
+                )
+            } else {
+                String::new()
+            };
             findings.error(
                 "level_mismatch",
                 format!(
-                    "view setup {setup} at timepoint {time} stores {} resolution level(s) where timepoint {first_time} stores {}",
+                    "view setup {setup} at timepoint {time} stores {} resolution level(s) where timepoint {first_time} stores {}{detail}",
                     levels.len(),
                     first_levels.len()
                 ),
@@ -261,13 +276,14 @@ pub(crate) fn check(path: &Path) -> CheckReport {
         .and_then(|setup| setup.voxel)
         .unwrap_or([1.0, 1.0, 1.0]);
     let mut expected_format: Option<VoxelFormat> = None;
+    let mut setup_levels: Vec<(u32, Vec<LevelShape>)> = Vec::new();
     for setup in &data.setups {
         let voxel = setup.voxel.unwrap_or([1.0, 1.0, 1.0]);
         let mut timepoint_levels: Vec<TimepointLevels> = Vec::new();
         for time in &data.timepoints {
             let mut levels = Vec::new();
             let mut level = 0usize;
-            loop {
+            while level < 64 {
                 let name = format!("t{time:05}/s{:02}/{level}/cells", setup.id);
                 match probe(&file, &hdf5_path, &name) {
                     Ok(Some((dims, datatype))) => {
@@ -286,7 +302,7 @@ pub(crate) fn check(path: &Path) -> CheckReport {
                                 findings.error(
                                     "mixed_voxel_types",
                                     format!(
-                                        "the dataset `{name}` stores {format:?} where other views store {expected:?}"
+                                        "the dataset `{name}` stores {format:?} where the earlier view dataset stores {expected:?}"
                                     ),
                                     None,
                                 );
@@ -308,6 +324,21 @@ pub(crate) fn check(path: &Path) -> CheckReport {
                                 ),
                                 None,
                             );
+                            break;
+                        }
+                        let next = format!("t{time:05}/s{:02}/{}/cells", setup.id, level + 1);
+                        if matches!(probe(&file, &hdf5_path, &next), Ok(Some(_))) {
+                            findings.error(
+                                "level_mismatch",
+                                format!(
+                                    "view setup {} at timepoint {time} is missing resolution level {level} (`{name}`), but level {} exists",
+                                    setup.id,
+                                    level + 1
+                                ),
+                                None,
+                            );
+                            level += 1;
+                            continue;
                         }
                         break;
                     }
@@ -346,6 +377,49 @@ pub(crate) fn check(path: &Path) -> CheckReport {
             }
         }
         check_setup_levels(setup.id, &timepoint_levels, &mut findings);
+        if let Some((_, levels)) = timepoint_levels
+            .iter()
+            .find(|(_, levels)| !levels.is_empty())
+        {
+            setup_levels.push((setup.id, levels.clone()));
+        }
+    }
+    if let Some((reference_setup, reference_levels)) = setup_levels.first() {
+        for (setup, levels) in &setup_levels[1..] {
+            if levels.len() != reference_levels.len() {
+                let detail = if levels.len() < reference_levels.len() {
+                    format!(
+                        "; missing level(s) {}",
+                        missing_levels(levels.len(), reference_levels.len())
+                    )
+                } else {
+                    String::new()
+                };
+                findings.error(
+                    "level_mismatch",
+                    format!(
+                        "view setup {setup} stores {} resolution level(s) where view setup {reference_setup} stores {}{detail}",
+                        levels.len(),
+                        reference_levels.len()
+                    ),
+                    None,
+                );
+            }
+            for (level, ((dims, _), (reference_dims, _))) in
+                levels.iter().zip(reference_levels).enumerate()
+            {
+                if dims != reference_dims {
+                    findings.error(
+                        "shape_mismatch",
+                        format!(
+                            "view setup {setup} level {level} measures {}x{}x{} where view setup {reference_setup} measures {}x{}x{}",
+                            dims[0], dims[1], dims[2], reference_dims[0], reference_dims[1], reference_dims[2]
+                        ),
+                        None,
+                    );
+                }
+            }
+        }
     }
     findings.finish()
 }

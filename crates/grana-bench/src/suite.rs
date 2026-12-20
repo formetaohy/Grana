@@ -111,6 +111,8 @@ pub struct RenderScenario {
     pub transport: Transport,
     #[serde(default)]
     pub params: Option<PathBuf>,
+    #[serde(default)]
+    pub reference: Option<PathBuf>,
     #[serde(default = "default_one")]
     pub repeats: usize,
     #[serde(default)]
@@ -133,6 +135,12 @@ pub struct AnalyzeScenario {
     pub group: Option<String>,
     #[serde(default)]
     pub select: Vec<String>,
+    #[serde(default)]
+    pub golden: Option<PathBuf>,
+    #[serde(default)]
+    pub reference: Option<PathBuf>,
+    #[serde(default)]
+    pub artifact: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -256,6 +264,15 @@ impl Suite {
                     if render.budget == Some(0) || render.budgets.contains(&0) {
                         return Err(format!("the scenario {name} lists a zero texture budget"));
                     }
+                    if render
+                        .reference
+                        .as_deref()
+                        .is_some_and(|path| path.as_os_str().is_empty())
+                    {
+                        return Err(format!(
+                            "the scenario {name} names an empty reference image"
+                        ));
+                    }
                 }
                 Scenario::Analyze(analyze) => {
                     if analyze.repeats == 0 {
@@ -273,6 +290,37 @@ impl Suite {
                     }
                     if analyze.select.iter().any(|path| path.trim().is_empty()) {
                         return Err(format!("the scenario {name} lists an empty selection path"));
+                    }
+                    if analyze
+                        .golden
+                        .as_deref()
+                        .is_some_and(|path| path.as_os_str().is_empty())
+                    {
+                        return Err(format!("the scenario {name} names an empty golden file"));
+                    }
+                    if analyze
+                        .reference
+                        .as_deref()
+                        .is_some_and(|path| path.as_os_str().is_empty())
+                    {
+                        return Err(format!(
+                            "the scenario {name} names an empty reference image"
+                        ));
+                    }
+                    if analyze.reference.is_some()
+                        && analyze
+                            .artifact
+                            .as_deref()
+                            .is_none_or(|artifact| artifact.trim().is_empty())
+                    {
+                        return Err(format!(
+                            "the scenario {name} names a reference image without an artifact path"
+                        ));
+                    }
+                    if analyze.reference.is_none() && analyze.artifact.is_some() {
+                        return Err(format!(
+                            "the scenario {name} names an artifact without a reference image"
+                        ));
                     }
                 }
                 Scenario::Stitch(stitch) => {

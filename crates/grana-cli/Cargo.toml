@@ -34,6 +34,7 @@ grana-plugin-api = { workspace = true }
 grana-plugin-host = { workspace = true }
 grana-project = { workspace = true }
 grana-protocol = { workspace = true }
+grana-quality = { workspace = true }
 grana-query = { workspace = true }
 grana-raster = { workspace = true }
 grana-recipe = { workspace = true }

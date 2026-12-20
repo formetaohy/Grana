@@ -94,7 +94,7 @@ impl CacheInner {
     }
 }
 
-fn voxel_format(datatype: &Datatype) -> Option<(VoxelFormat, bool)> {
+pub(crate) fn voxel_format(datatype: &Datatype) -> Option<(VoxelFormat, bool)> {
     match datatype {
         Datatype::FixedPoint {
             size,

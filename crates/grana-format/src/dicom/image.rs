@@ -402,10 +402,65 @@ fn check_series_positions(members: &[Member], findings: &mut crate::validate::Fi
     }
 }
 
-pub(crate) fn check(path: &Path) -> crate::core::model::CheckReport {
+#[derive(Default)]
+struct Decoded {
+    frames: u64,
+    bytes: u64,
+}
+
+fn check_frames(
+    source: &Source,
+    header: &Header,
+    findings: &mut crate::validate::Findings,
+    decoded: &mut Decoded,
+) {
+    let expected = (header.rows as usize)
+        .checked_mul(header.columns as usize)
+        .and_then(|pixels| pixels.checked_mul(header.samples as usize))
+        .and_then(|samples| samples.checked_mul(header.bytes_per_sample));
+    for frame in 0..header.frames {
+        match frame::decode(source, header, frame) {
+            Ok(buffer) => match expected {
+                Some(expected) if buffer.len() == expected => {
+                    decoded.frames += 1;
+                    decoded.bytes += buffer.len() as u64;
+                }
+                Some(expected) => findings.error(
+                    "frame_size",
+                    format!(
+                        "{}: decoded DICOM frame {frame} holds {} bytes where its header geometry needs {expected}",
+                        source.path().display(),
+                        buffer.len()
+                    ),
+                    None,
+                ),
+                None => findings.error(
+                    "frame_size",
+                    format!(
+                        "{}: the header geometry of DICOM frame {frame} overflows",
+                        source.path().display()
+                    ),
+                    None,
+                ),
+            },
+            Err(error) => findings.error(
+                "frame_decode",
+                format!(
+                    "{}: DICOM frame {frame} failed to decode: {error}",
+                    source.path().display()
+                ),
+                None,
+            ),
+        }
+    }
+}
+
+pub(crate) fn check(path: &Path, depth: crate::validate::Depth) -> crate::core::model::CheckReport {
+    let full = depth == crate::validate::Depth::Full;
     let mut findings = crate::validate::Findings::new(path, FORMAT_ID);
     findings
         .performed("DICOM header, transfer syntax, pixel data ranges and series metadata parsed");
+    let mut decoded = Decoded::default();
     if path.is_dir() {
         let groups = match directory_groups(path) {
             Ok(groups) => groups,
@@ -428,6 +483,9 @@ pub(crate) fn check(path: &Path) -> crate::core::model::CheckReport {
             };
             for member in &members {
                 check_frame_layout(&member.header, &member.source, &mut findings);
+                if full {
+                    check_frames(&member.source, &member.header, &mut findings, &mut decoded);
+                }
             }
             check_series_positions(&members, &mut findings);
         }
@@ -436,9 +494,20 @@ pub(crate) fn check(path: &Path) -> crate::core::model::CheckReport {
             "every native PixelData frame range and every encapsulated fragment address lies inside the file and every compressed frame names a fragment",
         );
         match load_file(path) {
-            Ok((source, header)) => check_frame_layout(&header, &source, &mut findings),
+            Ok((source, header)) => {
+                check_frame_layout(&header, &source, &mut findings);
+                if full {
+                    check_frames(&source, &header, &mut findings, &mut decoded);
+                }
+            }
             Err(error) => return crate::validate::failed_format_report(path, FORMAT_ID, &error),
         }
+    }
+    if full {
+        findings.performed(format!(
+            "every DICOM frame decoded and its normalized sample buffer matches the header geometry ({} frames, {} bytes)",
+            decoded.frames, decoded.bytes
+        ));
     }
     findings.finish()
 }
@@ -1084,16 +1153,34 @@ mod tests {
             )
             .unwrap();
         }
-        let report = check(&folder);
+        let report = check(&folder, crate::validate::Depth::Full);
         assert!(report.ok, "{:?}", report.findings);
-        assert!(report.checks_performed.len() >= 4);
+        assert!(report.checks_performed.len() >= 5);
+        assert!(
+            report
+                .checks_performed
+                .iter()
+                .any(|check| check.contains("3 frames, 48 bytes")),
+            "{:?}",
+            report.checks_performed
+        );
+        let headers = check(&folder, crate::validate::Depth::HeadersOnly);
+        assert!(headers.ok, "{:?}", headers.findings);
+        assert!(
+            headers
+                .checks_performed
+                .iter()
+                .all(|check| !check.contains("decoded")),
+            "{:?}",
+            headers.checks_performed
+        );
         std::fs::remove_file(folder.join("slice2.dcm")).unwrap();
         std::fs::write(
             folder.join("slice2.dcm"),
             positioned_dicom(2, "0\\0\\20", "5", "1.2.3", 16),
         )
         .unwrap();
-        let report = check(&folder);
+        let report = check(&folder, crate::validate::Depth::Full);
         assert!(!report.ok);
         let missing = report
             .findings
@@ -1105,13 +1192,83 @@ mod tests {
         let mut bytes = positioned_dicom(0, "0\\0\\0", "5", "1.2.4", 16);
         bytes.truncate(bytes.len() - 4);
         std::fs::write(&single, bytes).unwrap();
-        let report = check(&single);
+        let report = check(&single, crate::validate::Depth::Full);
         assert!(!report.ok);
         assert!(report.findings.iter().any(|finding| {
             finding.code == "pixel_range"
                 || finding.code == "truncated"
                 || finding.code == "missing_member"
         }));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    fn rle_dicom(corrupt: bool) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(text(0x0002, 0x0010, *b"UI", "1.2.840.10008.1.2.5"));
+        bytes.extend(number(0x0028, 0x0010, 4));
+        bytes.extend(number(0x0028, 0x0011, 4));
+        bytes.extend(number(0x0028, 0x0002, 1));
+        bytes.extend(text(0x0028, 0x0004, *b"CS", "MONOCHROME2"));
+        bytes.extend(number(0x0028, 0x0100, 8));
+        bytes.extend(number(0x0028, 0x0101, 8));
+        bytes.extend(number(0x0028, 0x0102, 7));
+        bytes.extend(number(0x0028, 0x0103, 0));
+        bytes.extend(0x7FE0u16.to_le_bytes());
+        bytes.extend(0x0010u16.to_le_bytes());
+        bytes.extend(*b"OB");
+        bytes.extend([0, 0]);
+        bytes.extend(u32::MAX.to_le_bytes());
+        bytes.extend(0xFFFEu16.to_le_bytes());
+        bytes.extend(0xE000u16.to_le_bytes());
+        bytes.extend(0u32.to_le_bytes());
+        let mut frame = vec![0u8; 64];
+        frame[..4].copy_from_slice(&1u32.to_le_bytes());
+        frame[4..8].copy_from_slice(&64u32.to_le_bytes());
+        if corrupt {
+            frame.extend([0x80u8; 18]);
+        } else {
+            frame.push(15);
+            frame.extend(1..=16u8);
+            frame.push(0);
+        }
+        bytes.extend(0xFFFEu16.to_le_bytes());
+        bytes.extend(0xE000u16.to_le_bytes());
+        bytes.extend((frame.len() as u32).to_le_bytes());
+        bytes.extend(frame);
+        bytes.extend(0xFFFEu16.to_le_bytes());
+        bytes.extend(0xE0DDu16.to_le_bytes());
+        bytes.extend(0u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn dicom_full_check_decodes_compressed_frames_and_headers_only_stays_fast() {
+        let folder = root("rle");
+        let valid = folder.join("valid.dcm");
+        std::fs::write(&valid, rle_dicom(false)).unwrap();
+        let report = check(&valid, crate::validate::Depth::Full);
+        assert!(report.ok, "{:?}", report.findings);
+        assert!(
+            report
+                .checks_performed
+                .iter()
+                .any(|check| check.contains("1 frames, 16 bytes")),
+            "{:?}",
+            report.checks_performed
+        );
+        let corrupt = folder.join("corrupt.dcm");
+        std::fs::write(&corrupt, rle_dicom(true)).unwrap();
+        let headers = check(&corrupt, crate::validate::Depth::HeadersOnly);
+        assert!(headers.ok, "{:?}", headers.findings);
+        let full = check(&corrupt, crate::validate::Depth::Full);
+        assert!(!full.ok);
+        assert!(
+            full.findings
+                .iter()
+                .any(|finding| finding.code == "frame_decode"),
+            "{:?}",
+            full.findings
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
