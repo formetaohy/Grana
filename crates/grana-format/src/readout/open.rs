@@ -33,13 +33,6 @@ pub(crate) fn registry() -> Registry {
 }
 
 pub(crate) fn open(path: &Path) -> Result<Document, Error> {
-    if path.is_dir() {
-        return Err(crate::error::Error::unsupported(
-            crate::error::Format::Readout,
-            path,
-            "the path is a directory and not a microscope file",
-        ));
-    }
     let (detection, dataset) = registry().open(path).map_err(|error| {
         crate::error::Error::open(crate::error::Format::Readout, path, error.to_string())
     })?;

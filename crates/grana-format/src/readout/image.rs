@@ -64,8 +64,9 @@ impl Image {
         let levels = levels(path, image, unit)?;
         let frames = scene.frames();
         let interval = interval(path, image)?;
+        let identity_path = PathBuf::from(&document.info.path);
         let mut dataset = document.dataset;
-        let source = source_identity(path, image.index)?;
+        let source = source_identity(&identity_path, image.index)?;
         let regional = document.family.regional();
         let probes = probe::measure(path, &mut *dataset, image, &views, source, frames, regional)?;
         let channels = probes

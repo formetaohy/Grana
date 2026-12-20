@@ -54,7 +54,7 @@ pub fn scene_count(path: &Path) -> Result<usize, Error> {
 }
 
 pub fn is_supported(path: &Path) -> bool {
-    !path.is_dir() && !plain_tiff(path) && open::registry().detect(path).is_ok()
+    !plain_tiff(path) && open::registry().detect(path).is_ok()
 }
 
 pub fn has_extension(path: &Path) -> bool {

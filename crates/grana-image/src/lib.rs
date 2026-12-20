@@ -4,6 +4,7 @@ mod fingerprint;
 mod identity;
 mod image;
 mod metric;
+mod plate;
 mod read;
 mod reader;
 mod region;
@@ -14,12 +15,13 @@ mod source;
 pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;
 pub use grana_format::zarr::{
-    Cell, DataFrame, Decode, Elements, Embed, Field, Inventory as SpatialInventory, Label, Labels,
-    Matrix, Plate, Points, PolygonShape, Raw, Selection, ShapeRef, Shapes, Table, TableInventory,
-    Tables, Transfer, Well, clear_decode_cache,
+    Cell, DataFrame, Decode, Elements, Embed, Inventory as SpatialInventory, Label, Labels, Matrix,
+    Points, PolygonShape, Raw, Selection, ShapeRef, Shapes, Table, TableInventory, Tables,
+    Transfer, clear_decode_cache,
 };
 pub use image::Image;
 pub use metric::Metric;
+pub use plate::{Field, Plate, Well};
 pub use reader::{
     Format, dataset_name, is_image, is_remote, plate, plate_at, remote_digest, remote_series_count,
     remote_series_group, remote_series_names, resolve_series, series_count, series_group,

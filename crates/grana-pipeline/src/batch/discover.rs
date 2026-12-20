@@ -98,13 +98,24 @@ impl DatasetEntry {
         }
     }
 
-    pub fn well(path: PathBuf, group: String, key: WellKey, field: String) -> Self {
+    pub fn well(
+        path: PathBuf,
+        group: String,
+        key: WellKey,
+        field: String,
+        scene: usize,
+        scenes: usize,
+    ) -> Self {
+        assert!(
+            scenes >= 1 && scene < scenes,
+            "a plate field names a series of its plate dataset"
+        );
         Self {
             path,
             stitched: None,
             group,
-            scene: 0,
-            scenes: 1,
+            scene,
+            scenes,
             scene_name: None,
             well: Some(key),
             plate_label: Some(field),
@@ -420,20 +431,27 @@ fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
     let mut entries = Vec::with_capacity(plate.len());
     for well in plate.wells() {
         for field in well.fields() {
-            let segments = field
-                .path()
-                .trim_start_matches('/')
-                .split('/')
-                .filter(|segment| !segment.is_empty());
-            let mut path = root.to_path_buf();
-            for segment in segments {
-                path.push(segment);
-            }
+            let (path, scene, scenes) = match field.group() {
+                Some(group) => {
+                    let mut path = root.to_path_buf();
+                    for segment in group
+                        .trim_start_matches('/')
+                        .split('/')
+                        .filter(|segment| !segment.is_empty())
+                    {
+                        path.push(segment);
+                    }
+                    (path, 0, 1)
+                }
+                None => (root.to_path_buf(), field.series(), plate.len()),
+            };
             entries.push(DatasetEntry::well(
                 path,
                 plate.name().to_string(),
                 WellKey::new(well.row(), well.column(), field.index()),
                 field.name().to_string(),
+                scene,
+                scenes,
             ));
         }
     }
@@ -664,6 +682,24 @@ fn walk(
             }
         };
         let path = entry.path();
+        match grana_image::plate_at(&path) {
+            Ok(Some(plate)) => {
+                datasets.extend(plate_entries(&path, &plate));
+                continue;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                datasets.push(DatasetEntry::broken(
+                    path.clone(),
+                    group_of(root, &path),
+                    grana_fault::Fault::Read {
+                        path: path.display().to_string(),
+                        detail: error.to_string(),
+                    },
+                ));
+                continue;
+            }
+        }
         if grana_image::is_image(&path) {
             datasets.extend(entries_of(&path, &group_of(root, &entry.path())));
             continue;

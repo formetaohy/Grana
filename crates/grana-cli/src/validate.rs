@@ -50,6 +50,12 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     {
         return validate_raw(target, report);
     }
+    if let Ok(located) = grana_artifact::locate(target) {
+        if arguments.headers_only {
+            return Err(headers_only_target());
+        }
+        return validate_artifact(target, located);
+    }
     if !target.is_file() {
         return Err(Error::hinted(
             format!(
@@ -118,6 +124,9 @@ fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result
             acquisition.tail_bytes
         ));
     }
+    if let Ok(Some(plate)) = grana_image::plate_at(target) {
+        lines.push(grana_query::plate_line(&plate));
+    }
     lines.push(format!("checks={}", report.checks().len()));
     for check in report.checks() {
         lines.push(format!("check {check}"));
@@ -184,6 +193,34 @@ fn image_summary(target: &Path) -> Option<String> {
         pyramid.level_count(),
         names.join(",")
     ))
+}
+
+fn validate_artifact(target: &Path, located: grana_artifact::Located) -> Result<String, Error> {
+    let report = located.verify();
+    if report.ok() {
+        return Ok(format!(
+            "{} {}\nfiles={} bytes={}\n",
+            report.kind(),
+            target.display(),
+            report.file_count(),
+            report.bytes()
+        ));
+    }
+    let mut output = String::new();
+    for check in report.failures() {
+        output.push_str(&format!("failed {} {}\n", check.path(), check.state()));
+    }
+    Err(Error::failed_with(
+        format!(
+            "artifact verification failed: {} of {} files at {}",
+            report.failed_count(),
+            report.file_count(),
+            target.display()
+        ),
+        output,
+    )
+    .coded(Code::Check)
+    .with_hint(Some(DIGEST_HINT)))
 }
 
 fn headers_only_target() -> Error {
@@ -262,6 +299,10 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
             validation.points(),
             validation.tables()
         ));
+    }
+    if let Ok(Some(plate)) = grana_image::plate_at(target) {
+        output.push_str(&grana_query::plate_line(&plate));
+        output.push('\n');
     }
     output.push_str(match validation.consolidated() {
         true => "consolidated=verified\n",

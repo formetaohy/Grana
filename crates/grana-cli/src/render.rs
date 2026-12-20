@@ -220,6 +220,18 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 Fault::InputMissing { .. } => {
                     Some("check the input path; run grana inspect <input>")
                 }
+                Fault::OutputSize { .. } => {
+                    Some("keep --width and --height between 64 and 16384 pixels")
+                }
+                Fault::FrameOutside { .. } => {
+                    Some("pass a --frame inside the dataset or omit --frame")
+                }
+                Fault::StillFormat { .. } => Some("choose a .png, .tif or .tiff output path"),
+                Fault::TextureMemory { .. }
+                | Fault::PixelLimit { .. }
+                | Fault::ReadbackMemory { .. }
+                | Fault::TextureBudget { .. }
+                | Fault::ExportResidency { .. } => Some("lower --width or --height"),
                 _ if fault == Fault::Cancelled => None,
                 _ if resumable => Some(
                     "lower --jobs or raise --gpu-budget/--memory-budget, then rerun with --resume",

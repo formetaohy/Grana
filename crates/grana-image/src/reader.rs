@@ -4,11 +4,11 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use grana_format::zarr::{Labels, Plate};
+use grana_format::zarr::Labels;
 use grana_volume::{Extent, Pyramid, VoxelData};
 use grana_warp::Warp;
 
-use crate::{Error, Series, Source};
+use crate::{Error, Plate, Series, Source};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -65,6 +65,22 @@ impl Reader {
                     })
                     .collect();
                 return Ok((Self::Dicom(image), scenes));
+            }
+            if grana_format::readout::is_supported(path) {
+                let image = grana_format::readout::Image::open(path, series)?;
+                let scenes = image
+                    .scenes()
+                    .iter()
+                    .map(|scene| {
+                        Series::new(
+                            scene.extent(),
+                            scene.channels(),
+                            scene.frames(),
+                            scene.name().map(str::to_string),
+                        )
+                    })
+                    .collect();
+                return Ok((Self::Readout(image), scenes));
             }
             return Err(Error::Unsupported {
                 path: path.to_path_buf(),
@@ -544,10 +560,38 @@ fn open_zarr(
         return Ok((image, listed));
     }
     if plate {
-        return Err(Error::Unsupported {
+        let plate = plate_of_root(&root)?.ok_or_else(|| Error::Unsupported {
             path: location.to_path_buf(),
-            detail: "the OME-Zarr plate lists its fields of view as series".to_string(),
-        });
+            detail: "the OME-Zarr plate holds no field of view".to_string(),
+        })?;
+        let field = plate.field(series).ok_or_else(|| Error::Unsupported {
+            path: location.to_path_buf(),
+            detail: format!(
+                "the plate holds {} fields of view and field {series} was requested",
+                plate.len()
+            ),
+        })?;
+        let image = grana_format::zarr::Image::open_root(root.clone(), field.path())?;
+        let paths = plate
+            .fields()
+            .iter()
+            .map(|field| field.path())
+            .collect::<Vec<_>>();
+        let outlines = grana_format::zarr::outlines(&root, &paths)?;
+        let listed = plate
+            .fields()
+            .iter()
+            .zip(outlines)
+            .map(|(field, outline)| {
+                Series::new(
+                    outline.extent(),
+                    outline.channels() as usize,
+                    outline.frames(),
+                    Some(field.name().to_string()),
+                )
+            })
+            .collect();
+        return Ok((image, listed));
     }
     let Some(collection) = collection_of_root(&root)? else {
         let image = grana_format::zarr::Image::open_root(root, "/")?;
@@ -713,7 +757,9 @@ fn single_series(pyramid: &Pyramid, path: &Path, series: usize) -> Result<Vec<Se
     Ok(vec![Series::of(pyramid)])
 }
 
-pub(crate) fn plate_of_root(root: &grana_format::zarr::Root) -> Result<Option<Plate>, Error> {
+pub(crate) fn plate_of_root(
+    root: &grana_format::zarr::Root,
+) -> Result<Option<grana_format::zarr::Plate>, Error> {
     if grana_format::zarr::group_kind(root)? != grana_format::zarr::GroupKind::Plate {
         return Ok(None);
     }
@@ -769,7 +815,9 @@ fn is_zarr(path: &Path) -> bool {
 
 pub fn is_image(path: &Path) -> bool {
     if path.is_dir() {
-        return is_zarr(path) || grana_format::dicom::is_directory(path);
+        return is_zarr(path)
+            || grana_format::dicom::is_directory(path)
+            || grana_format::readout::is_supported(path);
     }
     if grana_format::zarr::is_archive(path) {
         return true;
@@ -832,6 +880,9 @@ pub fn series_count(path: &Path) -> Result<usize, Error> {
         if grana_format::dicom::is_directory(path) {
             return Ok(grana_format::dicom::scene_count(path)?);
         }
+        if grana_format::readout::is_supported(path) {
+            return Ok(grana_format::readout::scene_count(path)?);
+        }
         return Ok(1);
     }
     if grana_format::zarr::is_archive(path) {
@@ -884,6 +935,12 @@ pub fn series_names(path: &Path) -> Result<Vec<Option<String>>, Error> {
         }
         if grana_format::dicom::is_directory(path) {
             return Ok(grana_format::dicom::scenes(path)?
+                .into_iter()
+                .map(|scene| scene.name().map(str::to_string))
+                .collect());
+        }
+        if grana_format::readout::is_supported(path) {
+            return Ok(grana_format::readout::scenes(path)?
                 .into_iter()
                 .map(|scene| scene.name().map(str::to_string))
                 .collect());
@@ -1109,22 +1166,36 @@ pub fn spatial_inventory(source: &Source) -> Result<Option<grana_format::zarr::I
 
 pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
     match source {
-        Source::File { path, .. } => {
+        Source::File {
+            path, selection, ..
+        } => {
             let zarr = if path.is_dir() {
                 is_zarr(path)
             } else {
                 grana_format::zarr::is_archive(path)
             };
-            if !zarr {
-                return Ok(None);
+            if zarr {
+                let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
+                let Some(plate) = plate_of_root(&root)? else {
+                    return Ok(None);
+                };
+                return Ok(Some(Plate::from_zarr(&plate, Some(path.clone()), None)));
             }
-            plate_of_root(
-                &grana_format::zarr::Root::local(path)?.with_selection(source.selection().clone()),
-            )
+            if path.is_dir() || grana_format::readout::has_extension(path) {
+                let Some(dataset) = grana_format::readout::plate(path)? else {
+                    return Ok(None);
+                };
+                return Ok(Some(Plate::from_hcs(path.clone(), dataset)?));
+            }
+            Ok(None)
         }
-        Source::Remote { url, .. } => plate_of_root(
-            &grana_format::zarr::Root::remote(url)?.with_selection(source.selection().clone()),
-        ),
+        Source::Remote { url, selection, .. } => {
+            let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
+            let Some(plate) = plate_of_root(&root)? else {
+                return Ok(None);
+            };
+            Ok(Some(Plate::from_zarr(&plate, None, Some(url.clone()))))
+        }
     }
 }
 
@@ -1134,10 +1205,24 @@ pub fn plate_at(path: &Path) -> Result<Option<Plate>, Error> {
     } else {
         grana_format::zarr::is_archive(path)
     };
-    if !zarr {
-        return Ok(None);
+    if zarr {
+        let root = grana_format::zarr::Root::local(path)?;
+        let Some(plate) = plate_of_root(&root)? else {
+            return Ok(None);
+        };
+        return Ok(Some(Plate::from_zarr(
+            &plate,
+            Some(path.to_path_buf()),
+            None,
+        )));
     }
-    plate_of_root(&grana_format::zarr::Root::local(path)?)
+    if path.is_dir() || grana_format::readout::has_extension(path) {
+        let Some(dataset) = grana_format::readout::plate(path)? else {
+            return Ok(None);
+        };
+        return Ok(Some(Plate::from_hcs(path.to_path_buf(), dataset)?));
+    }
+    Ok(None)
 }
 
 pub fn is_remote(location: &str) -> bool {
@@ -1245,6 +1330,9 @@ pub fn dataset_name(path: &Path) -> String {
     }
     if path.is_dir() && !is_zarr(path) && grana_format::dicom::is_directory(path) {
         return grana_format::dicom::dataset_name(path);
+    }
+    if path.is_dir() && !is_zarr(path) && grana_format::readout::is_supported(path) {
+        return grana_format::readout::dataset_name(path);
     }
     if Path::new(name)
         .extension()

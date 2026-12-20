@@ -2,7 +2,7 @@ use crate::command::InspectArgs;
 use crate::{Code, Error};
 
 const INSPECT_HINT: &str =
-    "input must be a dataset, project, batch output, result folder or csv table";
+    "input must be a dataset, plate, project, batch output, result folder or csv table";
 
 pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
     if arguments.tables {
@@ -50,7 +50,7 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     grana_query::describe(
         &arguments.input,
-        arguments.series.unwrap_or(0),
+        arguments.series,
         group.as_deref(),
         &selection,
     )

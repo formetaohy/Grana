@@ -10,7 +10,7 @@ use crate::table;
 
 pub(crate) fn describe(
     input: &str,
-    series: usize,
+    series: Option<usize>,
     group: Option<&str>,
     selection: &grana_image::Selection,
 ) -> Result<String, String> {
@@ -46,7 +46,134 @@ pub(crate) fn describe(
     {
         return csv_summary(path);
     }
-    dataset(input, series, group, selection)
+    if series.is_none() && group.is_none() && selection.is_empty() {
+        let source = if input.starts_with("s3://")
+            || input.starts_with("http://")
+            || input.starts_with("https://")
+        {
+            grana_image::Source::remote_series(input.to_string(), 0)
+        } else {
+            grana_image::Source::file_series(PathBuf::from(input), 0)
+        };
+        if let Some(plate) = grana_image::plate(&source).map_err(|error| error.to_string())? {
+            return plate_summary(&plate);
+        }
+    }
+    dataset(input, series.unwrap_or(0), group, selection)
+}
+
+fn quoted(value: &str) -> String {
+    if value.chars().any(char::is_whitespace) || value.contains('"') {
+        format!("\"{}\"", value.replace('"', "'"))
+    } else {
+        value.to_string()
+    }
+}
+
+pub(crate) fn plate_line(plate: &grana_image::Plate) -> String {
+    let mut line = String::from("plate");
+    if let Some(id) = plate.id() {
+        line.push_str(&format!(" id={}", quoted(id)));
+    }
+    line.push_str(&format!(" name={}", quoted(plate.name())));
+    if let Some(kind) = plate.plate_type() {
+        line.push_str(&format!(" type={}", quoted(kind)));
+    }
+    line.push_str(&format!(
+        " rows={} columns={} wells={} fields={}",
+        plate.rows(),
+        plate.columns(),
+        plate.wells().len(),
+        plate.len()
+    ));
+    if plate.planes_expected() > 0 {
+        line.push_str(&format!(" planes={}", plate.planes_expected()));
+        if plate.planes_absent() > 0 {
+            line.push_str(&format!(" absent={}", plate.planes_absent()));
+        }
+        if plate.planes_missing() > 0 {
+            line.push_str(&format!(" missing={}", plate.planes_missing()));
+        }
+    }
+    line.push_str(&format!(" complete={}", plate.complete()));
+    line
+}
+
+fn plate_summary(plate: &grana_image::Plate) -> Result<String, String> {
+    let mut output = format!(
+        "{} {}\n{}\n",
+        plate.format(),
+        plate.name(),
+        plate_line(plate)
+    );
+    if !plate.is_empty() {
+        let source = plate.field_source(0).map_err(|error| error.to_string())?;
+        let image = grana_image::Image::open(&source).map_err(|error| error.to_string())?;
+        image_summary(&mut output, &image);
+    }
+    for well in plate.wells() {
+        let missing = match well.planes_missing() {
+            0 => String::new(),
+            count => format!(" missing={count}"),
+        };
+        output.push_str(&format!(
+            "well {} fields={}{missing}\n",
+            well.label(),
+            well.fields().len()
+        ));
+    }
+    for field in plate.fields() {
+        output.push_str(&format!("field {} {}\n", field.series(), field.name()));
+    }
+    Ok(output)
+}
+
+fn image_summary(output: &mut String, image: &grana_image::Image) {
+    let pyramid = image.pyramid();
+    let extent = pyramid.level(0).extent();
+    let spacing = pyramid.level(0).spacing();
+    let frames = pyramid.frame_count();
+    let interval = pyramid.frame_interval();
+    let dt = match frames > 1 {
+        true => format!(" dt={}", number(interval)),
+        false => String::new(),
+    };
+    output.push_str(&format!(
+        "size={}x{}x{} frames={frames}{dt}\nspacing={}x{}x{}\nlevels={}/{}\n",
+        extent.x(),
+        extent.y(),
+        extent.z(),
+        number(spacing.x()),
+        number(spacing.y()),
+        number(spacing.z()),
+        pyramid.level_count(),
+        pyramid.stored(),
+    ));
+    let orientations = pyramid.orientations();
+    if orientations.iter().any(Option::is_some) {
+        let label = |orientation: Option<grana_volume::Orientation>| {
+            orientation.map_or_else(|| "-".to_string(), |value| value.name().to_string())
+        };
+        output.push_str(&format!(
+            "orientation x={} y={} z={}\n",
+            label(orientations[0]),
+            label(orientations[1]),
+            label(orientations[2])
+        ));
+    }
+    let channels = pyramid.channels();
+    output.push_str(&format!("channels={}\n", channels.len()));
+    for (index, channel) in channels.iter().enumerate() {
+        let labels = channel
+            .labels()
+            .map(|labels| format!(" labels={labels}"))
+            .unwrap_or_default();
+        output.push_str(&format!(
+            "channel {index} {} {:?}{labels}\n",
+            channel.name(),
+            channel.format()
+        ));
+    }
 }
 
 fn number(value: f32) -> String {
@@ -140,10 +267,6 @@ fn dataset(
             return Err(error.to_string());
         }
     };
-    let pyramid = image.pyramid();
-    let extent = pyramid.level(0).extent();
-    let spacing = pyramid.level(0).spacing();
-    let channels = pyramid.channels();
     let format = image
         .format()
         .map(|format| format!("{format:?}").to_lowercase())
@@ -156,47 +279,7 @@ fn dataset(
             image.series().len()
         ));
     }
-    let frames = pyramid.frame_count();
-    let interval = pyramid.frame_interval();
-    let dt = match frames > 1 {
-        true => format!(" dt={}", number(interval)),
-        false => String::new(),
-    };
-    output.push_str(&format!(
-        "size={}x{}x{} frames={frames}{dt}\nspacing={}x{}x{}\nlevels={}/{}\n",
-        extent.x(),
-        extent.y(),
-        extent.z(),
-        number(spacing.x()),
-        number(spacing.y()),
-        number(spacing.z()),
-        pyramid.level_count(),
-        pyramid.stored()
-    ));
-    let orientations = pyramid.orientations();
-    if orientations.iter().any(Option::is_some) {
-        let label = |orientation: Option<grana_volume::Orientation>| {
-            orientation.map_or_else(|| "-".to_string(), |value| value.name().to_string())
-        };
-        output.push_str(&format!(
-            "orientation x={} y={} z={}\n",
-            label(orientations[0]),
-            label(orientations[1]),
-            label(orientations[2])
-        ));
-    }
-    output.push_str(&format!("channels={}\n", channels.len()));
-    for (index, channel) in channels.iter().enumerate() {
-        let labels = channel
-            .labels()
-            .map(|labels| format!(" labels={labels}"))
-            .unwrap_or_default();
-        output.push_str(&format!(
-            "channel {index} {} {:?}{labels}\n",
-            channel.name(),
-            channel.format()
-        ));
-    }
+    image_summary(&mut output, &image);
     if let Some(scene) = image.scene_info() {
         for line in scene.lines() {
             output.push_str(&format!("{line}\n"));
