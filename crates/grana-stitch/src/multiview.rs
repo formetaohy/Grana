@@ -469,11 +469,10 @@ pub fn deconvolve_to(
         }
     }
     let (bytes, resumed_chunks) = if scene {
-        let bytes = write_scene(
-            request, &prepared, &meta, &state, &channels, &levels, placement, &local, &failure,
-            &notify,
-        )?;
-        (bytes, 0)
+        write_scene(
+            request, &prepared, &meta, &state, &channels, &levels, placement, checkpoint, &local,
+            &failure, &notify,
+        )?
     } else {
         let fill = |block: Block| -> Result<VoxelData, String> {
             assert_eq!(
@@ -588,15 +587,34 @@ fn write_scene(
     channels: &[WriteChannel<'_>],
     levels: &[Level],
     placement: [f32; 3],
+    checkpoint: Option<grana_format::zarr::Resume<'_>>,
     cancel: &Cancel,
     failure: &grana_sync::Mutex<Option<String>>,
     notify: &RefCell<&mut dyn FnMut(DeconvolveUpdate)>,
-) -> Result<u64, Error> {
+) -> Result<(u64, u64), Error> {
     let memory_budget = request.memory_budget;
-    let mut writer = grana_format::zarr::SceneWriter::create(request.output)
-        .map_err(|error| Error::new(error.to_string()))?;
+    let baseline = grana_log::memory::meter().bytes;
+    if let Some(budget) = memory_budget {
+        if let Some(detail) = memory_failure(budget) {
+            return Err(Error::new(detail));
+        }
+        if baseline > budget {
+            return Err(Error::new(memory_detail(baseline, budget)));
+        }
+    }
+    let writer_budget = memory_budget.map(|budget| budget.saturating_sub(baseline));
+    let mut writer = match checkpoint {
+        Some(resume) => {
+            grana_format::zarr::SceneWriter::resumable(request.output, resume, writer_budget)
+        }
+        None => grana_format::zarr::SceneWriter::create_budgeted(request.output, writer_budget),
+    }
+    .map_err(|error| Error::new(error.to_string()))?;
     let total = prepared.len() + 1;
     for (index, view) in prepared.iter().enumerate() {
+        writer.set_memory(
+            memory_budget.map(|budget| budget.saturating_sub(grana_log::memory::meter().bytes)),
+        );
         (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, index, total));
         let extent = view.extent;
         let spacing = view.spacing.axes();
@@ -655,6 +673,9 @@ fn write_scene(
         (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, index + 1, total));
     }
     (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, total - 1, total));
+    writer.set_memory(
+        memory_budget.map(|budget| budget.saturating_sub(grana_log::memory::meter().bytes)),
+    );
     let fill = |block: Block| -> Result<VoxelData, String> {
         assert_eq!(
             block.level, 0,
@@ -689,9 +710,11 @@ fn write_scene(
         .image("restored", &mut spec)
         .map_err(|error| Error::new(error.to_string()))?;
     (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, total, total));
-    writer
+    let resumed = writer.resumed();
+    let bytes = writer
         .commit()
-        .map_err(|error| Error::new(error.to_string()))
+        .map_err(|error| Error::new(error.to_string()))?;
+    Ok((bytes, resumed))
 }
 
 fn prepare_all(dataset: &Dataset, time: u32, channel: usize) -> Result<Vec<Prepared>, Error> {
@@ -1125,6 +1148,85 @@ mod tests {
         let data = image.read_region(0, 0, 0, 0..33, 0..8, 0..4).unwrap();
         assert!(data.value(0).is_finite());
         assert!(data.value(data.voxel_count() / 2) > 0.0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deconvolve_scene_resumes_member_chunks_after_interruption() {
+        grana_log::memory::reset_peak();
+        let root = workspace("scene-resume");
+        let xml = fixture(&root, [320, 12, 8], 0.0);
+        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let settings = Settings::new(2, 0.0);
+        let output = root.join("scene-resumed.ome.zarr");
+        let fingerprint = "bdv-scene-resume";
+        let stop = Cancel::new();
+        let trigger = stop.clone();
+        let first = DeconvolveRequest {
+            dataset: &dataset,
+            output: &output,
+            time: 0,
+            channel: 0,
+            settings: &settings,
+            resume: Some(grana_format::zarr::Resume::new(fingerprint, false)),
+            gpu_budget: 1 << 30,
+            memory_budget: None,
+            scene: true,
+        };
+        let interrupted = deconvolve_to(&first, &stop, &mut |update| {
+            if let DeconvolveUpdate::Progress(Stage::Write, done, _) = update
+                && done >= 1
+            {
+                trigger.trigger();
+            }
+        });
+        assert!(interrupted.is_err());
+        assert!(!output.exists());
+        assert!(
+            grana_format::zarr::resume_chunks(&output, fingerprint) >= 1,
+            "the interrupted scene write recorded verified member chunks"
+        );
+        assert_eq!(crate::saved_iterations(&output, fingerprint), Some(2));
+        let second = DeconvolveRequest {
+            resume: Some(grana_format::zarr::Resume::new(fingerprint, true)),
+            ..first
+        };
+        let summary = deconvolve_to(&second, &Cancel::new(), &mut |_| {}).unwrap();
+        assert!(summary.resumed() >= 3, "resumed {}", summary.resumed());
+        assert_eq!(grana_format::zarr::resume_chunks(&output, fingerprint), 0);
+        assert_eq!(crate::saved_iterations(&output, fingerprint), None);
+        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let scene = report.scene().expect("the scene output reports its graph");
+        assert_eq!(scene.members().len(), 3);
+        assert!(scene.members().iter().all(|member| member.connected()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deconvolve_scene_rejects_a_tiny_memory_budget_without_output() {
+        grana_log::memory::reset_peak();
+        let root = workspace("scene-budget");
+        let xml = fixture(&root, [32, 8, 4], 0.0);
+        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let settings = Settings::new(1, 0.0);
+        let output = root.join("scene-budget.ome.zarr");
+        let request = DeconvolveRequest {
+            dataset: &dataset,
+            output: &output,
+            time: 0,
+            channel: 0,
+            settings: &settings,
+            resume: Some(grana_format::zarr::Resume::new("scene-budget", false)),
+            gpu_budget: 1 << 30,
+            memory_budget: Some(1),
+            scene: true,
+        };
+        let error = deconvolve_to(&request, &Cancel::new(), &mut |_| {})
+            .err()
+            .expect("the low memory budget fails")
+            .to_string();
+        assert!(error.contains("memory budget"), "{error}");
+        assert!(!output.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

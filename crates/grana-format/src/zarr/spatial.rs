@@ -114,6 +114,66 @@ pub(crate) fn legacy(root: &Root) -> Result<bool, Error> {
     Ok(false)
 }
 
+fn nested_version(attributes: &Map<String, Value>) -> Option<&str> {
+    attributes
+        .get("spatialdata_attrs")
+        .and_then(Value::as_object)
+        .and_then(|attrs| attrs.get("version"))
+        .and_then(Value::as_str)
+}
+
+fn version_label(attributes: &Map<String, Value>) -> String {
+    let nested = nested_version(attributes);
+    let top = attributes.get("version").and_then(Value::as_str);
+    let ome = attributes
+        .get("ome")
+        .and_then(Value::as_object)
+        .and_then(|ome| ome.get("version"))
+        .and_then(Value::as_str);
+    match (top.or(nested), ome) {
+        (Some(version), Some(ome)) => format!("version `{version}` with NGFF `{ome}`"),
+        (Some(version), None) => format!("version `{version}`"),
+        (None, Some(ome)) => format!("NGFF `{ome}`"),
+        (None, None) => "no version".to_string(),
+    }
+}
+
+fn skipped(kind: &str, name: &str, attributes: &Map<String, Value>) -> String {
+    format!(
+        "the {kind} element `{name}` ({}) is not supported; skipped",
+        version_label(attributes)
+    )
+}
+
+fn raster_supported(attributes: &Map<String, Value>, label: bool) -> bool {
+    let Some(spatial) = nested_version(attributes) else {
+        return false;
+    };
+    let Some(ome) = attributes.get("ome").and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(version) = ome.get("version").and_then(Value::as_str) else {
+        return false;
+    };
+    if ome.contains_key("image-label") != label {
+        return false;
+    }
+    matches!(
+        (spatial, version),
+        ("0.3", crate::zarr::metadata::DRAFT_VERSION) | ("0.4", "0.6")
+    )
+}
+
+fn shapes_supported(attributes: &Map<String, Value>) -> bool {
+    attributes.get("encoding-type").and_then(Value::as_str) == Some("ngff:shapes")
+        && matches!(nested_version(attributes), Some("0.3" | "0.4"))
+}
+
+fn points_supported(attributes: &Map<String, Value>) -> bool {
+    attributes.get("encoding-type").and_then(Value::as_str) == Some("ngff:points")
+        && matches!(nested_version(attributes), Some("0.2" | "0.3"))
+}
+
 fn require_version(
     root: &Root,
     group: &str,
@@ -121,11 +181,6 @@ fn require_version(
     expected04: &str,
     expected05: &str,
 ) -> Result<(), Error> {
-    let expected = match Container::of_root(root)? {
-        Some(Container::Storage04) => expected04,
-        Some(Container::Storage05) => expected05,
-        _ => return Ok(()),
-    };
     let attrs = attributes
         .get("spatialdata_attrs")
         .and_then(Value::as_object)
@@ -140,7 +195,7 @@ fn require_version(
             path: root.tag(group),
             detail: "the spatialdata_attrs metadata names no version".to_string(),
         })?;
-    if version != expected {
+    if version != expected04 && version != expected05 {
         return Err(Error::Unsupported {
             path: root.tag(group),
             detail: format!("the spatial element version `{version}` is not supported"),
@@ -191,11 +246,15 @@ pub fn validate_spatial(path: &Path) -> Result<(), Error> {
 }
 
 pub(crate) fn validate(root: &Root) -> Result<(), Error> {
+    validate_with_notices(root).map(|_| ())
+}
+
+pub(crate) fn validate_with_notices(root: &Root) -> Result<Vec<String>, Error> {
     let container = Container::of_root(root)?;
     if !matches!(container, Some(Container::Storage04 | Container::Storage05)) {
         return Err(Error::Unsupported {
             path: root.tag("/"),
-            detail: "the store is not a SpatialData storage format 0.4 (container 0.2) or 0.5 draft (container 0.3) store".to_string(),
+            detail: "the store is not a SpatialData storage format 0.4.1 (container 0.2) or 0.5 draft (container 0.3) store".to_string(),
         });
     }
     let format = root.zarr_format()?;
@@ -208,11 +267,16 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
         });
     }
     validate_namespace(root, "/")?;
+    let mut notices = Vec::new();
     if decode::present(root, "/images")? {
         let _ = attributes(root, "/images")?;
-        for name in images(root)? {
+        for name in root.children("/images")? {
             let group = hcs::join("/images", &name);
             let attributes = attributes(root, &group)?;
+            if !raster_supported(&attributes, false) {
+                notices.push(skipped("images", &name, &attributes));
+                continue;
+            }
             require_version(root, &group, &attributes, "0.3", "0.4")?;
             crate::zarr::Image::open_spatial(root.clone(), &group)?;
         }
@@ -251,6 +315,10 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
                     detail: error.to_string(),
                 }
             })?;
+            if !raster_supported(opened.attributes(), true) {
+                notices.push(skipped("labels", name, opened.attributes()));
+                continue;
+            }
             require_version(root, &group, opened.attributes(), "0.3", "0.4")?;
             let metadata = crate::zarr::metadata::parse(root, &group, opened.attributes())
                 .map_err(|error| Error::Metadata {
@@ -293,7 +361,19 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
         let _ = attributes(root, &shapes_group)?;
         for name in root.children(&shapes_group)? {
             validate_name(root, &shapes_group, &name)?;
-            read_shapes(root, &hcs::join(&shapes_group, &name), &name)?;
+            let group = hcs::join(&shapes_group, &name);
+            let attributes = attributes(root, &group)?;
+            if !shapes_supported(&attributes) {
+                notices.push(skipped("shapes", &name, &attributes));
+                continue;
+            }
+            match read_shapes(root, &group, &name) {
+                Ok(_) => {}
+                Err(Error::Unsupported { detail, .. }) => {
+                    notices.push(format!("the shapes element `{name}` was skipped: {detail}"));
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
     let points_group = hcs::join("/", "points");
@@ -301,17 +381,30 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
         let _ = attributes(root, &points_group)?;
         for name in root.children(&points_group)? {
             validate_name(root, &points_group, &name)?;
-            read_points(root, &hcs::join(&points_group, &name), &name)?;
+            let group = hcs::join(&points_group, &name);
+            let attributes = attributes(root, &group)?;
+            if !points_supported(&attributes) {
+                notices.push(skipped("points", &name, &attributes));
+                continue;
+            }
+            match read_points(root, &group, &name) {
+                Ok(_) => {}
+                Err(Error::Unsupported { detail, .. }) => {
+                    notices.push(format!("the points element `{name}` was skipped: {detail}"));
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
     let tables_group = hcs::join("/", "tables");
     if decode::present(root, &tables_group)? {
         let _ = attributes(root, &tables_group)?;
         if !root.children(&tables_group)?.is_empty() {
-            crate::zarr::tables::read_at(root, "/")?;
+            let tables = crate::zarr::tables::read_at(root, "/")?;
+            notices.extend(tables.notices().iter().cloned());
         }
     }
-    Ok(())
+    Ok(notices)
 }
 
 pub fn images(root: &Root) -> Result<Vec<String>, Error> {
@@ -323,7 +416,15 @@ pub fn images(root: &Root) -> Result<Vec<String>, Error> {
         other => other,
     })?;
     validate_namespace(root, "/")?;
-    Ok(names)
+    let mut supported = Vec::new();
+    for name in names {
+        let group = hcs::join("/images", &name);
+        let attributes = attributes(root, &group)?;
+        if raster_supported(&attributes, false) {
+            supported.push(name);
+        }
+    }
+    Ok(supported)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -431,17 +532,58 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
         return Ok(None);
     }
     validate_namespace(root, "/")?;
-    let images = kind_names(root, "images")?;
-    let labels = kind_names(root, "labels")?;
-    let shapes = kind_names(root, "shapes")?;
-    let points = kind_names(root, "points")?;
-    let mut tables = Vec::new();
     let mut notices = Vec::new();
-    let summaries = crate::zarr::tables::summaries(root, "/")?
+    let mut images = Vec::new();
+    for name in kind_names(root, "images")? {
+        let group = hcs::join("/images", &name);
+        let attributes = attributes(root, &group)?;
+        if raster_supported(&attributes, false) {
+            images.push(name);
+        } else {
+            notices.push(skipped("images", &name, &attributes));
+        }
+    }
+    let mut labels = Vec::new();
+    for name in kind_names(root, "labels")? {
+        let group = hcs::join("/labels", &name);
+        let attributes = attributes(root, &group)?;
+        if raster_supported(&attributes, true) {
+            labels.push(name);
+        } else {
+            notices.push(skipped("labels", &name, &attributes));
+        }
+    }
+    let mut shapes = Vec::new();
+    for name in kind_names(root, "shapes")? {
+        let group = hcs::join("/shapes", &name);
+        let attributes = attributes(root, &group)?;
+        if shapes_supported(&attributes) {
+            shapes.push(name);
+        } else {
+            notices.push(skipped("shapes", &name, &attributes));
+        }
+    }
+    let mut points = Vec::new();
+    for name in kind_names(root, "points")? {
+        let group = hcs::join("/points", &name);
+        let attributes = attributes(root, &group)?;
+        if points_supported(&attributes) {
+            points.push(name);
+        } else {
+            notices.push(skipped("points", &name, &attributes));
+        }
+    }
+    let mut tables = Vec::new();
+    let (table_summaries, table_notices) = crate::zarr::tables::summaries(root, "/")?;
+    notices.extend(table_notices);
+    let summaries = table_summaries
         .into_iter()
         .map(|summary| (summary.name.clone(), summary))
         .collect::<HashMap<_, _>>();
     for name in kind_names(root, "tables")? {
+        let Some(summary) = summaries.get(&name) else {
+            continue;
+        };
         let table = format!("/tables/{name}");
         let keys = |slot: &str| -> Result<Vec<String>, Error> {
             let group = hcs::join(&table, slot);
@@ -458,10 +600,6 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
         let obsm = keys("obsm")?;
         let uns = keys("uns")?;
         notices.extend(decode::optional_notices(root, &table, &name)?);
-        let summary = summaries.get(&name).ok_or_else(|| Error::Metadata {
-            path: root.tag(&table),
-            detail: "the table summary is missing".to_string(),
-        })?;
         tables.push(TableInventory {
             name,
             rows: summary.rows,
@@ -489,6 +627,7 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
 pub struct Elements {
     shapes: Vec<Shapes>,
     points: Vec<Points>,
+    notices: Vec<String>,
 }
 
 impl Elements {
@@ -496,6 +635,7 @@ impl Elements {
         Self {
             shapes: Vec::new(),
             points: Vec::new(),
+            notices: Vec::new(),
         }
     }
 
@@ -505,6 +645,10 @@ impl Elements {
 
     pub fn points(&self) -> &[Points] {
         &self.points
+    }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
     }
 
     pub fn is_empty(&self) -> bool {
@@ -688,22 +832,51 @@ impl Points {
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Elements, Error> {
     validate_namespace(root, group)?;
     let mut shapes = Vec::new();
+    let mut points = Vec::new();
+    let mut notices = Vec::new();
     let shapes_group = hcs::join(group, "shapes");
     if decode::present(root, &shapes_group)? {
         for name in root.children(&shapes_group)? {
             validate_name(root, &shapes_group, &name)?;
-            shapes.push(read_shapes(root, &hcs::join(&shapes_group, &name), &name)?);
+            let element = hcs::join(&shapes_group, &name);
+            let attributes = attributes(root, &element)?;
+            if !shapes_supported(&attributes) {
+                notices.push(skipped("shapes", &name, &attributes));
+                continue;
+            }
+            match read_shapes(root, &element, &name) {
+                Ok(shape) => shapes.push(shape),
+                Err(Error::Unsupported { detail, .. }) => {
+                    notices.push(format!("the shapes element `{name}` was skipped: {detail}"));
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
-    let mut points = Vec::new();
     let points_group = hcs::join(group, "points");
     if decode::present(root, &points_group)? {
         for name in root.children(&points_group)? {
             validate_name(root, &points_group, &name)?;
-            points.push(read_points(root, &hcs::join(&points_group, &name), &name)?);
+            let element = hcs::join(&points_group, &name);
+            let attributes = attributes(root, &element)?;
+            if !points_supported(&attributes) {
+                notices.push(skipped("points", &name, &attributes));
+                continue;
+            }
+            match read_points(root, &element, &name) {
+                Ok(point) => points.push(point),
+                Err(Error::Unsupported { detail, .. }) => {
+                    notices.push(format!("the points element `{name}` was skipped: {detail}"));
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
-    Ok(Elements { shapes, points })
+    Ok(Elements {
+        shapes,
+        points,
+        notices,
+    })
 }
 
 fn validate_name(root: &Root, group: &str, name: &str) -> Result<(), Error> {

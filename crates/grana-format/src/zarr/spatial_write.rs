@@ -434,7 +434,7 @@ impl SpatialStore {
         self.link(&attributes, "instance_key");
         write_group(self.staging(), Path::new("tables"), json!({}))
             .map_err(|detail| fault(&self.root, detail))?;
-        table::write(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
+        table::write(self.staging(), spec, self.format).map_err(|detail| fault(&self.root, detail))
     }
 
     pub fn commit(mut self) -> Result<u64, Error> {
@@ -2910,6 +2910,311 @@ mod tests {
             other => panic!("expected a circle, got {other:?}"),
         }
         crate::zarr::spatial::validate(&handle).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn write_test_group(root: &Path, group: &str, attributes: Value) {
+        let directory = root.join(group);
+        std::fs::create_dir_all(&directory).unwrap();
+        let document = json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": attributes,
+        });
+        std::fs::write(
+            directory.join("zarr.json"),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn test_channel() -> Channel<'static> {
+        Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: grana_volume::VoxelSemantics::Scalar,
+        }
+    }
+
+    #[test]
+    fn spatial_draft_table_version_moves_under_spatialdata_attrs_and_validates_without_raster() {
+        let root =
+            std::env::temp_dir().join(format!("grana-spatial-05-table-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store =
+            SpatialStore::create_with_format(&root, SpatialFormat::Storage05Draft).unwrap();
+        store
+            .shapes(&ShapesSpec {
+                name: "spots-shapes".to_string(),
+                kind: ShapeKind::Circles(vec![CircleRow {
+                    row_id: 7,
+                    center: [1.5, 2.5],
+                    radius: 1.5,
+                }]),
+                calibration: Calibration::Declared,
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "spots-table".to_string(),
+                regions: vec!["spots-shapes".to_string()],
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 1,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["spots-shapes".to_string()],
+                        codes: vec![0],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![7],
+                    },
+                    TableColumn::Numeric {
+                        name: "area".to_string(),
+                        values: vec![2.5],
+                    },
+                ],
+                variables: Vec::new(),
+                layers: Vec::new(),
+                obsm: Vec::new(),
+                uns: Vec::new(),
+            })
+            .unwrap();
+        store.commit().unwrap();
+        let metadata: Value = serde_json::from_slice(
+            &std::fs::read(root.join("tables/spots-table/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(metadata["attributes"].get("version").is_none());
+        assert_eq!(
+            metadata["attributes"]["spatialdata_attrs"]["version"],
+            json!("0.3")
+        );
+        let report = crate::zarr::validate_store(&root).unwrap();
+        assert_eq!(report.kind(), crate::zarr::ValidationKind::SpatialData);
+        assert_eq!(report.version(), "0.5");
+        assert_eq!(report.images(), 0);
+        assert_eq!(report.labels(), 0);
+        assert_eq!(report.shapes(), 1);
+        assert_eq!(report.tables(), 1);
+        assert!(report.notices().is_empty(), "{:?}", report.notices());
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        let tables = crate::zarr::tables::read_at(&handle, "/").unwrap();
+        assert_eq!(tables.tables().len(), 1);
+        assert_eq!(tables.tables()[0].row_count(), 1);
+        assert_eq!(tables.tables()[0].region_names, vec!["spots-shapes"]);
+        assert!(tables.notices().is_empty(), "{:?}", tables.notices());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spatial_reader_skips_unknown_element_versions_with_notices() {
+        let root =
+            std::env::temp_dir().join(format!("grana-spatial-skip-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let levels = [Level::new(
+            Extent::new(4, 3, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let placement = [0.0; 3];
+        let channel = test_channel();
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![4; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut store = SpatialStore::create(&root).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "known-image",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement,
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations: [None; 3],
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        store
+            .shapes(&ShapesSpec {
+                name: "known-shapes".to_string(),
+                kind: ShapeKind::Circles(vec![CircleRow {
+                    row_id: 7,
+                    center: [1.0, 2.0],
+                    radius: 1.0,
+                }]),
+                calibration: Calibration::Declared,
+            })
+            .unwrap();
+        store
+            .points(&PointsSpec {
+                name: "known-points".to_string(),
+                rows: vec![PointRow {
+                    row_id: 8,
+                    position: [1.0, 2.0, 3.0],
+                }],
+                calibration: Calibration::Declared,
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "known-table".to_string(),
+                regions: vec!["known-shapes".to_string()],
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 1,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["known-shapes".to_string()],
+                        codes: vec![0],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![7],
+                    },
+                ],
+                variables: Vec::new(),
+                layers: Vec::new(),
+                obsm: Vec::new(),
+                uns: Vec::new(),
+            })
+            .unwrap();
+        store.commit().unwrap();
+        write_test_group(
+            &root,
+            "images/future-image",
+            json!({
+                "ome": { "version": "0.5-dev-spatialdata", "multiscales": [] },
+                "spatialdata_attrs": { "version": "9.9" },
+            }),
+        );
+        write_test_group(
+            &root,
+            "shapes/future-shapes",
+            json!({
+                "encoding-type": "ngff:shapes",
+                "axes": ["x", "y"],
+                "spatialdata_attrs": { "version": "9.9" },
+            }),
+        );
+        write_test_group(
+            &root,
+            "points/future-points",
+            json!({
+                "encoding-type": "ngff:points",
+                "axes": ["x", "y"],
+                "spatialdata_attrs": { "version": "9.9" },
+            }),
+        );
+        write_test_group(
+            &root,
+            "tables/future-table",
+            json!({
+                "encoding-type": "anndata",
+                "encoding-version": "0.1.0",
+                "spatialdata-encoding-type": "ngff:regions_table",
+                "version": "9.9",
+                "region": null,
+                "region_key": null,
+                "instance_key": null,
+            }),
+        );
+        crate::zarr::consolidate::refresh(&root).unwrap();
+        let report = crate::zarr::validate_store(&root).unwrap();
+        assert_eq!(report.kind(), crate::zarr::ValidationKind::SpatialData);
+        assert_eq!(report.version(), "0.4");
+        assert_eq!(report.images(), 1);
+        assert_eq!(report.shapes(), 1);
+        assert_eq!(report.points(), 1);
+        assert_eq!(report.tables(), 1);
+        assert_eq!(report.notices().len(), 4, "{:?}", report.notices());
+        assert!(
+            report
+                .notices()
+                .iter()
+                .all(|notice| notice.contains("skipped")),
+            "{:?}",
+            report.notices()
+        );
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        assert_eq!(
+            crate::zarr::spatial::images(&handle).unwrap(),
+            vec!["known-image".to_string()]
+        );
+        let inventory = crate::zarr::spatial::inventory(&handle).unwrap().unwrap();
+        assert_eq!(inventory.images(), &["known-image".to_string()]);
+        assert_eq!(inventory.shapes(), &["known-shapes".to_string()]);
+        assert_eq!(inventory.points(), &["known-points".to_string()]);
+        assert_eq!(inventory.tables().len(), 1);
+        assert_eq!(inventory.notices().len(), 4, "{:?}", inventory.notices());
+        let elements = crate::zarr::spatial::read_at(&handle, "/").unwrap();
+        assert_eq!(elements.shapes().len(), 1);
+        assert_eq!(elements.points().len(), 1);
+        assert_eq!(elements.notices().len(), 2, "{:?}", elements.notices());
+        let tables = crate::zarr::tables::read_at(&handle, "/").unwrap();
+        assert_eq!(tables.tables().len(), 1);
+        assert_eq!(tables.notices().len(), 1, "{:?}", tables.notices());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spatial_reader_accepts_numeric_and_missing_omero_labels() {
+        let root =
+            std::env::temp_dir().join(format!("grana-spatial-label-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let levels = [Level::new(
+            Extent::new(4, 3, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = test_channel();
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![4; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut store = SpatialStore::create(&root).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "img",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations: [None; 3],
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        store.commit().unwrap();
+        let metadata_path = root.join("images/img/zarr.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+        document["attributes"]["ome"]["omero"]["channels"][0]["label"] = json!(7);
+        std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        let reader = crate::zarr::Image::open_spatial(handle.clone(), "/images/img").unwrap();
+        assert_eq!(reader.pyramid().channels()[0].name(), "7");
+        document["attributes"]["ome"]["omero"]["channels"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("label");
+        std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        let reader = crate::zarr::Image::open_spatial(handle, "/images/img").unwrap();
+        assert_eq!(reader.pyramid().channels()[0].name(), "0");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

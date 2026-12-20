@@ -6,11 +6,22 @@ use crate::Error;
 use crate::command::StitchArgs;
 
 pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
+    grana_log::memory::reset_peak();
     let events = arguments.events;
     let control = arguments.control;
+    let memory = crate::resources::mib_bytes(
+        arguments.memory_budget,
+        "--memory-budget",
+        "pass a positive memory budget in MiB such as --memory-budget 4096",
+    )?;
+    let limits = crate::resources::Limits {
+        gpu: None,
+        memory,
+        jobs: None,
+    };
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
-    match execute(arguments, &mut stream, &mut input) {
+    match execute(arguments, memory, limits, &mut stream, &mut input) {
         Ok(text) => {
             stream.done(false);
             stream.line(text);
@@ -26,12 +37,22 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
             let detail = error.to_string();
             let streaming = stream.streaming();
             let output = stream.finish();
-            Err(error.streamed(detail, output, streaming))
+            Err(error
+                .with_hint(Some(
+                    "fix the tile inputs or raise --memory-budget, then rerun with --resume to continue from verified checkpoints",
+                ))
+                .streamed(detail, output, streaming))
         }
     }
 }
 
-fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Result<String, Error> {
+fn execute(
+    arguments: StitchArgs,
+    memory: Option<u64>,
+    limits: crate::resources::Limits,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<String, Error> {
     stream.start(format!("stitch {} {}", arguments.folder, arguments.grid));
     let cancel = input.cancel().clone();
     let grid = grid_size(&arguments.grid).ok_or_else(|| {
@@ -161,10 +182,11 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         }
         stream.progress(current.name(), done, total);
     };
-    let summary = grana_stitch::stitch_resumable(
+    let summary = grana_stitch::stitch_resumable_budgeted(
         &request,
         &fingerprint,
         arguments.resume,
+        memory,
         &cancel,
         &mut progress,
     )
@@ -172,12 +194,26 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         if cancel.cancelled() {
             Error::failed("cancelled")
         } else {
-            Error::failed(format!("the stitch failed: {error}"))
+            Error::hinted(
+                format!("the stitch failed: {error}"),
+                "fix the tile inputs or raise --memory-budget, then rerun with --resume to continue from verified checkpoints",
+            )
         }
     })?;
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
+    }
+    if crate::resources::report(stream, limits, 0) {
+        let metrics = grana_metric::Metrics::capture();
+        let detail = match memory {
+            Some(budget) => format!(
+                "the stitch exceeded the memory budget: peak_memory_bytes={} budget_bytes={budget}; raise --memory-budget or process a smaller extent, then rerun with --resume",
+                metrics.peak_memory_bytes()
+            ),
+            None => "the stitch exceeded its memory budget".to_string(),
+        };
+        return Err(Error::failed(detail));
     }
     if summary.resumed() > 0 {
         stream.emit("resumed", summary.resumed());

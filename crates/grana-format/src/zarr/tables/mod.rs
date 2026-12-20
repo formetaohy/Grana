@@ -612,26 +612,40 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     let mut tables = Vec::with_capacity(names.len());
     let mut notices = Vec::new();
     for name in &names {
-        tables.push(table(root, group, &tables_group, name, &mut notices, true)?);
+        match table(root, group, &tables_group, name, &mut notices, true) {
+            Ok(table) => tables.push(table),
+            Err(Error::Unsupported { detail, .. }) => {
+                notices.push(format!("table `{name}` skipped: {detail}"));
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(Tables { tables, notices })
 }
 
-pub(crate) fn summaries(root: &Root, group: &str) -> Result<Vec<TableSummary>, Error> {
+pub(crate) fn summaries(
+    root: &Root,
+    group: &str,
+) -> Result<(Vec<TableSummary>, Vec<String>), Error> {
     crate::zarr::spatial::validate_namespace(root, group)?;
     let tables_group = hcs::join(group, "tables");
     recover(root, &tables_group)?;
     if !decode::present(root, &tables_group)? {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let names = list_names(root, group)?;
     let mut notices = Vec::new();
     let mut summaries = Vec::with_capacity(names.len());
     for name in &names {
-        let table = table(root, group, &tables_group, name, &mut notices, false)?;
-        summaries.push(table.summary());
+        match table(root, group, &tables_group, name, &mut notices, false) {
+            Ok(table) => summaries.push(table.summary()),
+            Err(Error::Unsupported { detail, .. }) => {
+                notices.push(format!("table `{name}` skipped: {detail}"));
+            }
+            Err(error) => return Err(error),
+        }
     }
-    Ok(summaries)
+    Ok((summaries, notices))
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {
@@ -693,16 +707,29 @@ fn table(
             .and_then(Value::as_str)
             != Some("ngff:regions_table")
         {
-            return Err(decode::metadata_error(
-                &origin,
-                "the table carries no ngff:regions_table marker",
-            ));
+            return Err(Error::Unsupported {
+                path: origin.clone(),
+                detail: format!("the table `{name}` carries no ngff:regions_table marker"),
+            });
         }
-        if attributes.get("version").and_then(Value::as_str) != Some("0.2") {
-            return Err(decode::metadata_error(
-                &origin,
-                "the spatial table is not version 0.2",
-            ));
+        let version = attributes
+            .get("version")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                attributes
+                    .get("spatialdata_attrs")
+                    .and_then(Value::as_object)
+                    .and_then(|attrs| attrs.get("version"))
+                    .and_then(Value::as_str)
+            });
+        if !matches!(version, Some("0.2" | "0.3")) {
+            return Err(Error::Unsupported {
+                path: origin.clone(),
+                detail: format!(
+                    "the spatial table `{name}` uses version `{}`, which is not supported",
+                    version.unwrap_or("missing")
+                ),
+            });
         }
         if attributes.contains_key("coordinateTransformations") {
             return Err(decode::metadata_error(

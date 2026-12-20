@@ -190,7 +190,7 @@ pub fn stitch(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
 ) -> Result<Summary, Error> {
-    stitch_run(request, None, cancel, progress)
+    stitch_run(request, None, None, cancel, progress)
 }
 
 pub fn stitch_resumable(
@@ -203,14 +203,54 @@ pub fn stitch_resumable(
     stitch_run(
         request,
         Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        None,
         cancel,
         progress,
     )
 }
 
+pub fn stitch_resumable_budgeted(
+    request: &Request,
+    fingerprint: &str,
+    resume: bool,
+    memory_budget: Option<u64>,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
+) -> Result<Summary, Error> {
+    stitch_run(
+        request,
+        Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        memory_budget,
+        cancel,
+        progress,
+    )
+}
+
+fn memory_detail(peak: u64, budget: u64) -> String {
+    format!(
+        "the stitch exceeded the memory budget: peak_memory_bytes={peak} budget_bytes={budget}; raise --memory-budget or process a smaller extent, then rerun with --resume"
+    )
+}
+
+fn check_memory_budget(budget: Option<u64>) -> Result<Option<u64>, Error> {
+    let Some(budget) = budget else {
+        return Ok(None);
+    };
+    let peak = grana_log::memory::meter().peak;
+    if peak > budget {
+        return Err(Error::new(memory_detail(peak, budget)));
+    }
+    let live = grana_log::memory::meter().bytes;
+    if live > budget {
+        return Err(Error::new(memory_detail(live, budget)));
+    }
+    Ok(Some(budget.saturating_sub(live)))
+}
+
 fn stitch_run(
     request: &Request,
     checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    memory_budget: Option<u64>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
 ) -> Result<Summary, Error> {
@@ -236,16 +276,29 @@ fn stitch_run(
     );
     let levels = mosaic.levels();
     let channels = mosaic.channels();
+    let writer_budget = check_memory_budget(memory_budget)?;
     let (bytes, resumed) = match request.scene {
-        true => {
-            let bytes = write_scene(request, &mosaic, sidecar, cancel, progress)?;
-            (bytes, mosaic.registration_resumed as u64)
-        }
+        true => write_scene(
+            request,
+            &mosaic,
+            sidecar,
+            checkpoint,
+            memory_budget,
+            writer_budget,
+            cancel,
+            progress,
+        )?,
         false => {
             let fill = |block: Block| -> Result<VoxelData, String> {
                 assert_eq!(block.level, 0, "a stitched mosaic fills its finest level");
                 if cancel.cancelled() {
                     return Err(CANCELLED.to_string());
+                }
+                if let Some(budget) = memory_budget {
+                    let peak = grana_log::memory::meter().peak;
+                    if peak > budget {
+                        return Err(memory_detail(peak, budget));
+                    }
                 }
                 let mut values = vec![0.0f32; block.voxels()];
                 mosaic.fill(
@@ -275,15 +328,28 @@ fn stitch_run(
                 metadata: &[],
             };
             let written = match checkpoint {
-                Some(resume) => {
-                    grana_format::zarr::write_image_resumable(&request.output, &mut image, resume)
-                }
-                None => grana_format::zarr::write_image(&request.output, &mut image),
+                Some(resume) => grana_format::zarr::write_image_resumable_budgeted(
+                    &request.output,
+                    &mut image,
+                    resume,
+                    writer_budget,
+                ),
+                None => grana_format::zarr::write_image_budgeted(
+                    &request.output,
+                    &mut image,
+                    writer_budget,
+                ),
             }
             .map_err(|error| Error::new(error.to_string()))?;
             (written.bytes(), written.resumed())
         }
     };
+    if let Some(budget) = memory_budget {
+        let peak = grana_log::memory::meter().peak;
+        if peak > budget {
+            return Err(Error::new(memory_detail(peak, budget)));
+        }
+    }
     if let Some(registration) = registration {
         registration.complete()?;
     }
@@ -308,13 +374,17 @@ fn stitch_run(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_scene(
     request: &Request,
     mosaic: &Mosaic,
     sidecar: Option<(&str, &str)>,
+    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    memory_budget: Option<u64>,
+    writer_budget: Option<u64>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
-) -> Result<u64, Error> {
+) -> Result<(u64, u64), Error> {
     let positions = &mosaic.positions[0];
     if mosaic
         .positions
@@ -326,8 +396,13 @@ fn write_scene(
             "a scene stitch requires every frame to share one registration; stitch a single frame or write a fused image",
         ));
     }
-    let mut writer = grana_format::zarr::SceneWriter::create(&request.output)
-        .map_err(|error| Error::new(error.to_string()))?;
+    let mut writer = match checkpoint {
+        Some(resume) => {
+            grana_format::zarr::SceneWriter::resumable(&request.output, resume, writer_budget)
+        }
+        None => grana_format::zarr::SceneWriter::create_budgeted(&request.output, writer_budget),
+    }
+    .map_err(|error| Error::new(error.to_string()))?;
     if let Some((name, text)) = sidecar {
         writer.sidecar(name, text);
     }
@@ -339,6 +414,9 @@ fn write_scene(
             return Err(Error::new(CANCELLED));
         }
         progress(Stage::Write, index, total);
+        writer.set_memory(
+            memory_budget.map(|budget| budget.saturating_sub(grana_log::memory::meter().bytes)),
+        );
         let extent = image.pyramid().level(0).extent();
         let offset = positions[index];
         let placement = [
@@ -376,6 +454,12 @@ fn write_scene(
             assert_eq!(block.level, 0, "a scene tile fills its finest level");
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
+            }
+            if let Some(budget) = memory_budget {
+                let peak = grana_log::memory::meter().peak;
+                if peak > budget {
+                    return Err(memory_detail(peak, budget));
+                }
             }
             let ranges = [
                 block.origin[0]..block.origin[0] + block.extent[0],
@@ -419,9 +503,11 @@ fn write_scene(
             .map_err(|error| Error::new(error.to_string()))?;
         progress(Stage::Write, index + 1, total);
     }
-    writer
+    let resumed = writer.resumed();
+    let bytes = writer
         .commit()
-        .map_err(|error| Error::new(error.to_string()))
+        .map_err(|error| Error::new(error.to_string()))?;
+    Ok((bytes, resumed))
 }
 
 fn levels_of(extent: Extent, spacing: Spacing) -> Vec<grana_volume::Level> {
@@ -1025,6 +1111,83 @@ mod tests {
             crate::compute::saved_registration(&request.output, &fingerprint),
             0
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stitch_scene_resumes_verified_member_chunks_after_interruption() {
+        let root =
+            std::env::temp_dir().join(format!("grana-stitch-scene-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let spec = root.join("tile.toml");
+        std::fs::write(
+            &spec,
+            "name = \"tile\"\nextent = [300, 300, 1]\nspacing = [1.0, 1.0, 1.0]\nformat = \"u8\"\nsignal = { kind = \"plane\", axis = \"x\", frequency = 1.0, baseline = 0.1, amplitude = 0.8 }\n",
+        )
+        .unwrap();
+        let first = root.join("a.ome.zarr");
+        let second = root.join("b.ome.zarr");
+        grana_synth::synthesize_file(&spec, &first).unwrap();
+        grana_synth::synthesize_file(&spec, &second).unwrap();
+        let tiles = vec![
+            Source::file_series(first, 0),
+            Source::file_series(second, 0),
+        ];
+        let output = root.join("scene-resumed.ome.zarr");
+        let request = Request {
+            tiles: tiles.clone(),
+            output: output.clone(),
+            rows: 1,
+            columns: 2,
+            channel: 0,
+            series: 0,
+            scene: true,
+        };
+        let options = request.options();
+        let fingerprint = crate::fingerprint(&tiles, options, &Cancel::new()).unwrap();
+        let stop = Cancel::new();
+        let trigger = stop.clone();
+        let interrupted = stitch_resumable_budgeted(
+            &request,
+            &fingerprint,
+            false,
+            None,
+            &stop,
+            &mut |stage, done, _| {
+                if stage == Stage::Write && done >= 1 {
+                    trigger.trigger();
+                }
+            },
+        );
+        assert!(interrupted.is_err());
+        assert!(!output.exists());
+        assert!(crate::saved_registration(&output, &fingerprint) >= 1);
+        let chunks = grana_format::zarr::resume_chunks(&output, &fingerprint);
+        assert!(
+            chunks >= 1,
+            "the interrupted scene recorded {chunks} chunks"
+        );
+        let mut progress = |_: Stage, _: usize, _: usize| {};
+        let summary = stitch_resumable_budgeted(
+            &request,
+            &fingerprint,
+            true,
+            Some(512 << 20),
+            &Cancel::new(),
+            &mut progress,
+        )
+        .unwrap();
+        assert!(
+            summary.resumed() as usize > chunks,
+            "resumed {} for {chunks} chunks",
+            summary.resumed()
+        );
+        assert_eq!(grana_format::zarr::resume_chunks(&output, &fingerprint), 0);
+        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let scene = report.scene().expect("the stitch scene reports its graph");
+        assert_eq!(scene.members().len(), 2);
+        assert!(scene.members().iter().all(|member| member.connected()));
         let _ = std::fs::remove_dir_all(&root);
     }
 

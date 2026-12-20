@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 
 use crate::zarr::Error;
 use crate::zarr::hcs;
+use crate::zarr::journal::Journal;
 use crate::zarr::naming;
 use crate::zarr::ozx;
 use crate::zarr::schema;
-use crate::zarr::write;
+use crate::zarr::write::{self, Resume};
 
 const SCENE_SYSTEM: &str = "scene";
 
@@ -65,6 +66,8 @@ pub struct SceneWriter {
     transforms: Vec<Value>,
     axes: Option<Vec<Value>>,
     sidecar: Option<(String, String)>,
+    journal: Option<Journal>,
+    memory: Option<u64>,
 }
 
 impl Drop for SceneWriter {
@@ -77,41 +80,74 @@ impl Drop for SceneWriter {
 
 impl SceneWriter {
     pub fn create(path: &Path) -> Result<Self, Error> {
+        Self::open(path, None, None)
+    }
+
+    pub fn create_budgeted(path: &Path, memory: Option<u64>) -> Result<Self, Error> {
+        Self::open(path, None, memory)
+    }
+
+    pub fn resumable(path: &Path, resume: Resume<'_>, memory: Option<u64>) -> Result<Self, Error> {
+        Self::open(path, Some(resume), memory)
+    }
+
+    fn open(path: &Path, resume: Option<Resume<'_>>, memory: Option<u64>) -> Result<Self, Error> {
         let archive = ozx::is_archive(path);
-        if archive {
-            if path.is_dir() {
-                return Err(fault(path, "the destination is a folder".to_string()));
-            }
-            let staging = ozx::staging_path(path).map_err(|detail| fault(path, detail))?;
-            return Ok(Self {
-                root: path.to_path_buf(),
-                staging: staging.clone(),
-                atomic: None,
-                cleanup: Some(staging),
-                archive: true,
-                members: HashSet::new(),
-                transforms: Vec::new(),
-                axes: None,
-                sidecar: None,
-            });
+        if archive && path.is_dir() {
+            return Err(fault(path, "the destination is a folder".to_string()));
         }
-        if path.is_file() {
+        if !archive && path.is_file() {
             return Err(fault(path, "the destination is a file".to_string()));
         }
-        let atomic =
-            grana_file::Atomic::directory(path).map_err(|error| fault(path, error.to_string()))?;
-        let staging = atomic.staging().to_path_buf();
+        let mut journal = None;
+        let (staging, atomic, cleanup) = match resume {
+            Some(resume) => {
+                let opened = Journal::open(path, resume.fingerprint(), resume.enabled())?;
+                let staging = opened.staging().to_path_buf();
+                let atomic = if archive {
+                    None
+                } else {
+                    Some(
+                        grana_file::Atomic::adopt_directory(path, &staging)
+                            .map_err(|error| fault(path, error.to_string()))?,
+                    )
+                };
+                journal = Some(opened);
+                (staging, atomic, None)
+            }
+            None => {
+                if archive {
+                    let staging = ozx::staging_path(path).map_err(|detail| fault(path, detail))?;
+                    (staging.clone(), None, Some(staging))
+                } else {
+                    let atomic = grana_file::Atomic::directory(path)
+                        .map_err(|error| fault(path, error.to_string()))?;
+                    let staging = atomic.staging().to_path_buf();
+                    (staging, Some(atomic), None)
+                }
+            }
+        };
         Ok(Self {
             root: path.to_path_buf(),
             staging,
-            atomic: Some(atomic),
-            cleanup: None,
-            archive: false,
+            atomic,
+            cleanup,
+            archive,
             members: HashSet::new(),
             transforms: Vec::new(),
             axes: None,
             sidecar: None,
+            journal,
+            memory,
         })
+    }
+
+    pub fn resumed(&self) -> u64 {
+        self.journal.as_ref().map_or(0, Journal::resumed)
+    }
+
+    pub fn set_memory(&mut self, memory: Option<u64>) {
+        self.memory = memory;
     }
 
     pub fn sidecar(&mut self, name: &str, text: &str) {
@@ -165,8 +201,18 @@ impl SceneWriter {
         }
         self.transforms
             .push(member_transform(group, spec, placement));
-        write::build_group(&self.staging, &hcs::join("/", group), spec, None, None)
-            .map_err(|detail| fault(&self.root, detail))
+        write::build_group(
+            &self.staging,
+            &hcs::join("/", group),
+            spec,
+            self.journal.as_ref(),
+            self.memory,
+        )
+        .map_err(|detail| fault(&self.root, detail))?;
+        if spec.cancelled() {
+            return Err(fault(&self.root, write::CANCELLED.to_string()));
+        }
+        Ok(())
     }
 
     pub fn commit(mut self) -> Result<u64, Error> {
@@ -213,6 +259,11 @@ impl SceneWriter {
             if let Some(path) = self.cleanup.take() {
                 let _ = std::fs::remove_dir_all(path);
             }
+            if let Some(journal) = self.journal.take() {
+                journal
+                    .complete()
+                    .map_err(|error| fault(&self.root, error.to_string()))?;
+            }
             return Ok(bytes);
         }
         let bytes = grana_file::bytes(&self.staging)
@@ -224,6 +275,11 @@ impl SceneWriter {
                 format!("failed to move the store into place: {error}"),
             )
         })?;
+        if let Some(journal) = self.journal.take() {
+            journal
+                .complete()
+                .map_err(|error| fault(&self.root, error.to_string()))?;
+        }
         Ok(bytes)
     }
 }
@@ -480,6 +536,208 @@ mod tests {
         {
             assert!((got - want).abs() < 1.0e-4, "{got} != {want}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn u8_channel() -> Channel<'static> {
+        Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: VoxelSemantics::Scalar,
+        }
+    }
+
+    fn chunk_shape(path: &Path) -> Vec<u64> {
+        fn find(value: &Value) -> Option<Vec<u64>> {
+            match value {
+                Value::Object(map) => {
+                    if let Some(shape) = map.get("chunk_shape").and_then(Value::as_array) {
+                        return Some(
+                            shape
+                                .iter()
+                                .map(|entry| entry.as_u64().expect("a chunk shape is unsigned"))
+                                .collect(),
+                        );
+                    }
+                    map.values().find_map(find)
+                }
+                Value::Array(items) => items.iter().find_map(find),
+                _ => None,
+            }
+        }
+        let document: Value = serde_json::from_slice(
+            &std::fs::read(path.join("tile/0/zarr.json")).expect("the level metadata exists"),
+        )
+        .unwrap();
+        find(&document).expect("the level array declares its chunk shape")
+    }
+
+    #[test]
+    fn scene_writer_resumes_verified_member_chunks_and_cleans_checkpoints() {
+        for name in ["resume.ome.zarr", "resume.ozx"] {
+            let root = std::env::temp_dir().join(format!(
+                "grana-scene-resume-{}-{}",
+                name.replace('.', "_"),
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            let output = root.join(name);
+            let levels = [Level::new(
+                Extent::new(300, 20, 1),
+                Spacing::new(1.0, 1.0, 1.0),
+            )];
+            let channel = u8_channel();
+            let fingerprint = "scene-member-resume";
+            let cancel = Cancel::new();
+            let mut progress = |_: usize, _: usize| {};
+            let mut writer =
+                SceneWriter::resumable(&output, Resume::new(fingerprint, false), Some(40_960))
+                    .unwrap();
+            let mut interrupted = false;
+            for (group, placement, value) in [
+                ("left", [-150.0f32, 0.0, 0.0], 1u8),
+                ("right", [150.0, 0.0, 0.0], 2u8),
+            ] {
+                let fill = move |block: Block| -> Result<VoxelData, String> {
+                    if group == "left" && block.origin[0] > 0 {
+                        return Err("interrupted".to_string());
+                    }
+                    Ok(VoxelData::U8(vec![value; block.voxels()]))
+                };
+                let mut spec = ImageSpec {
+                    name: group,
+                    channels: std::slice::from_ref(&channel),
+                    levels: &levels,
+                    placement,
+                    frames: 1,
+                    interval: Some(1.0),
+                    sample: VoxelFormat::U8,
+                    calibration: Calibration::Declared,
+                    orientations: [None; 3],
+                    fill: Fill::FinestLevel(&fill),
+                    cancel: &cancel,
+                    progress: &mut progress,
+                    sidecar: None,
+                    metadata: &[],
+                };
+                if let Err(error) = writer.image(group, &mut spec) {
+                    assert!(error.to_string().contains("interrupted"), "{error}");
+                    interrupted = true;
+                    break;
+                }
+            }
+            assert!(interrupted);
+            drop(writer);
+            assert!(!output.exists());
+            assert!(crate::zarr::resume_chunks(&output, fingerprint) >= 1);
+            let cancel = Cancel::new();
+            let mut progress = |_: usize, _: usize| {};
+            let mut writer =
+                SceneWriter::resumable(&output, Resume::new(fingerprint, true), None).unwrap();
+            for (group, placement, value) in [
+                ("left", [-150.0f32, 0.0, 0.0], 1u8),
+                ("right", [150.0, 0.0, 0.0], 2u8),
+            ] {
+                let fill = move |block: Block| -> Result<VoxelData, String> {
+                    Ok(VoxelData::U8(vec![value; block.voxels()]))
+                };
+                let mut spec = ImageSpec {
+                    name: group,
+                    channels: std::slice::from_ref(&channel),
+                    levels: &levels,
+                    placement,
+                    frames: 1,
+                    interval: Some(1.0),
+                    sample: VoxelFormat::U8,
+                    calibration: Calibration::Declared,
+                    orientations: [None; 3],
+                    fill: Fill::FinestLevel(&fill),
+                    cancel: &cancel,
+                    progress: &mut progress,
+                    sidecar: None,
+                    metadata: &[],
+                };
+                writer.image(group, &mut spec).unwrap();
+            }
+            assert!(writer.resumed() >= 1);
+            writer.commit().unwrap();
+            assert_eq!(crate::zarr::resume_chunks(&output, fingerprint), 0);
+            assert!(!crate::zarr::checkpoint_directory(&output).exists());
+            crate::zarr::validate_store(&output).unwrap();
+            let image = crate::zarr::Image::open(&output).unwrap();
+            let extent = image.pyramid().level(0).extent();
+            let data = image
+                .read_region(0, 0, 0, 0..extent.x(), 0..extent.y(), 0..extent.z())
+                .unwrap();
+            assert!(data.value(0) > 0.0);
+            assert!(data.value(data.voxel_count() - 1) > 0.0);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn scene_writer_shrinks_chunks_under_low_memory_and_rejects_tiny_budget() {
+        let root =
+            std::env::temp_dir().join(format!("grana-scene-budget-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let levels = [Level::new(
+            Extent::new(300, 300, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = u8_channel();
+        let cancel = Cancel::new();
+        let write = |output: &Path, memory: Option<u64>| -> Result<(), String> {
+            let fill = |block: Block| -> Result<VoxelData, String> {
+                Ok(VoxelData::U8(vec![9; block.voxels()]))
+            };
+            let mut progress = |_: usize, _: usize| {};
+            let mut spec = ImageSpec {
+                name: "tile",
+                channels: std::slice::from_ref(&channel),
+                levels: &levels,
+                placement: [0.0; 3],
+                frames: 1,
+                interval: Some(1.0),
+                sample: VoxelFormat::U8,
+                calibration: Calibration::Declared,
+                orientations: [None; 3],
+                fill: Fill::FinestLevel(&fill),
+                cancel: &cancel,
+                progress: &mut progress,
+                sidecar: None,
+                metadata: &[],
+            };
+            let mut writer =
+                SceneWriter::create_budgeted(output, memory).map_err(|error| error.to_string())?;
+            writer
+                .image("tile", &mut spec)
+                .map_err(|error| error.to_string())?;
+            writer.commit().map_err(|error| error.to_string())?;
+            Ok(())
+        };
+        let tiny = root.join("tiny.ome.zarr");
+        let error = write(&tiny, Some(1)).unwrap_err();
+        assert!(error.contains("memory budget"), "{error}");
+        assert!(!tiny.exists());
+        let low = root.join("low.ome.zarr");
+        let high = root.join("high.ome.zarr");
+        write(&low, Some(300 * 1024)).unwrap();
+        write(&high, None).unwrap();
+        crate::zarr::validate_store(&low).unwrap();
+        crate::zarr::validate_store(&high).unwrap();
+        let low_shape = chunk_shape(&low);
+        let high_shape = chunk_shape(&high);
+        assert_ne!(low_shape, high_shape, "{low_shape:?} == {high_shape:?}");
+        assert!(low_shape[3] * low_shape[4] < high_shape[3] * high_shape[4]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

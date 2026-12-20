@@ -6,22 +6,20 @@ use serde_json::json;
 use crate::zarr::naming;
 
 use super::{
-    TableColumn, TableEmbed, TableMatrix, TableSpec, TableUns, write_f64_array, write_f64_matrix,
-    write_group, write_i32_array, write_i64_array, write_scalar_bool, write_scalar_f64,
-    write_scalar_string, write_string_array,
+    SpatialFormat, TableColumn, TableEmbed, TableMatrix, TableSpec, TableUns, write_f64_array,
+    write_f64_matrix, write_group, write_i32_array, write_i64_array, write_scalar_bool,
+    write_scalar_f64, write_scalar_string, write_string_array,
 };
 
-pub(crate) fn write(root: &Path, spec: &TableSpec) -> Result<(), String> {
+pub(crate) fn write(root: &Path, spec: &TableSpec, format: SpatialFormat) -> Result<(), String> {
     validate(spec)?;
     let base = Path::new("tables").join(&spec.name);
     let region = match spec.regions.as_slice() {
         [only] => json!(only),
         regions => json!(regions),
     };
-    write_group(
-        root,
-        &base,
-        json!({
+    let attributes = match format {
+        SpatialFormat::Storage04 => json!({
             "encoding-type": "anndata",
             "encoding-version": "0.1.0",
             "spatialdata-encoding-type": "ngff:regions_table",
@@ -30,7 +28,17 @@ pub(crate) fn write(root: &Path, spec: &TableSpec) -> Result<(), String> {
             "region_key": spec.region_key,
             "instance_key": spec.instance_key,
         }),
-    )?;
+        SpatialFormat::Storage05Draft => json!({
+            "encoding-type": "anndata",
+            "encoding-version": "0.1.0",
+            "spatialdata-encoding-type": "ngff:regions_table",
+            "spatialdata_attrs": { "version": "0.3" },
+            "region": region,
+            "region_key": spec.region_key,
+            "instance_key": spec.instance_key,
+        }),
+    };
+    write_group(root, &base, attributes)?;
     let obs = base.join("obs");
     write_frame(root, &obs, &spec.columns, spec.rows)?;
     let var = base.join("var");

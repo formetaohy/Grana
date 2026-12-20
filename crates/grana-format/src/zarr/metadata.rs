@@ -283,7 +283,8 @@ pub(crate) fn parse(
             )
         };
     let axes = frame.source.clone();
-    let mut channels = channels(path, fields.get("omero"))?;
+    let spatial_raster = version == DRAFT_VERSION || attributes.contains_key("spatialdata_attrs");
+    let mut channels = channels(path, fields.get("omero"), spatial_raster)?;
     for (channel, color_table) in color_tables(path, attributes)? {
         let Some(held) = channels.get_mut(channel) else {
             return Err(metadata_error(
@@ -2068,7 +2069,11 @@ fn time_factor(unit: &str) -> Option<f64> {
     })
 }
 
-fn channels(path: &str, omero: Option<&Value>) -> Result<Vec<ChannelMetadata>, Error> {
+fn channels(
+    path: &str,
+    omero: Option<&Value>,
+    spatial: bool,
+) -> Result<Vec<ChannelMetadata>, Error> {
     let Some(channels) = omero
         .and_then(|omero| omero.get("channels"))
         .and_then(Value::as_array)
@@ -2077,7 +2082,8 @@ fn channels(path: &str, omero: Option<&Value>) -> Result<Vec<ChannelMetadata>, E
     };
     channels
         .iter()
-        .map(|channel| {
+        .enumerate()
+        .map(|(index, channel)| {
             let color = channel
                 .get("color")
                 .and_then(Value::as_str)
@@ -2099,12 +2105,14 @@ fn channels(path: &str, omero: Option<&Value>) -> Result<Vec<ChannelMetadata>, E
                     )
                 })
                 .unwrap_or((None, None));
+            let label = match channel.get("label") {
+                Some(Value::String(text)) if !text.is_empty() => Some(text.clone()),
+                Some(Value::Number(number)) => Some(number.to_string()),
+                _ if spatial => Some(index.to_string()),
+                _ => None,
+            };
             Ok(ChannelMetadata {
-                label: channel
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .filter(|label| !label.is_empty())
-                    .map(str::to_owned),
+                label,
                 tint,
                 data: window.0,
                 window: window.1,

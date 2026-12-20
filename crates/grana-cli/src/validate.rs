@@ -124,6 +124,9 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
         true => "consolidated verified\n",
         false => "consolidated none\n",
     });
+    for notice in validation.notices() {
+        output.push_str(&format!("notice {notice}\n"));
+    }
     verify_manifest(target)?;
     Ok(output)
 }
@@ -195,7 +198,7 @@ fn verify_manifest(target: &Path) -> Result<(), Error> {
 
 fn zarr_hint(detail: &str) -> &'static str {
     if detail.contains("legacy") || detail.contains("storage format") {
-        "re-export the store with grana analyze as SpatialData storage format 0.4 (container 0.2, Zarr v3)"
+        "re-export the store with grana analyze as SpatialData storage format 0.4.1 (container 0.2, Zarr v3)"
     } else if detail.contains("consolidated metadata") {
         "re-run the command that wrote the dataset (stitch, synthesize, deconvolve or analyze) to refresh consolidated metadata"
     } else if detail.contains("SpatialData")

@@ -19,7 +19,7 @@ pub use multiview::{
     Dataset, DeconvolveRequest, DeconvolveUpdate, Reconstruction, Settings, View, deconvolve,
     deconvolve_to,
 };
-pub use run::{Request, Stage, Summary, stitch, stitch_resumable};
+pub use run::{Request, Stage, Summary, stitch, stitch_resumable, stitch_resumable_budgeted};
 pub use tile::{Folder, folder, folder_remote};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

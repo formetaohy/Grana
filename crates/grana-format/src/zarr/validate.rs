@@ -42,6 +42,7 @@ pub struct Validation {
     systems: usize,
     transforms: usize,
     scene: Option<crate::zarr::SceneInfo>,
+    notices: Vec<String>,
 }
 
 impl Validation {
@@ -124,6 +125,10 @@ impl Validation {
     pub fn scene(&self) -> Option<&crate::zarr::SceneInfo> {
         self.scene.as_ref()
     }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
+    }
 }
 
 pub fn calibration_name(calibration: grana_volume::Calibration) -> &'static str {
@@ -148,6 +153,24 @@ struct ImageSummary {
     frames: u32,
     systems: usize,
     transforms: usize,
+}
+
+impl ImageSummary {
+    fn empty(version: &str) -> Self {
+        Self {
+            version: version.to_string(),
+            levels: 0,
+            extent: [0; 3],
+            spacing: [0.0; 3],
+            orientation: [None; 3],
+            calibration: calibration_name(grana_volume::Calibration::Uncalibrated),
+            frame_interval: 0.0,
+            channels: 0,
+            frames: 0,
+            systems: 0,
+            transforms: 0,
+        }
+    }
 }
 
 fn summarize(image: &Image, tag: &str) -> Result<ImageSummary, Error> {
@@ -264,7 +287,7 @@ fn validate_metadata_consistency(image: &Image, tag: &str) -> Result<(), Error> 
 fn spatial_legacy(root: &Root) -> Error {
     Error::Unsupported {
         path: root.tag("/"),
-        detail: "the SpatialData store uses a legacy storage format (container 0.1 or Zarr v2); re-export it with grana analyze as storage format 0.4 (container 0.2, Zarr v3)".to_string(),
+        detail: "the SpatialData store uses a legacy storage format (container 0.1 or Zarr v2); re-export it with grana analyze as storage format 0.4.1 (container 0.2, Zarr v3)".to_string(),
     }
 }
 
@@ -324,6 +347,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             systems: summary.systems,
             transforms: summary.transforms,
             scene: None,
+            notices: Vec::new(),
         });
     }
     if let Some(collection) = collection::collection(&root)? {
@@ -360,6 +384,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             systems: summary.systems,
             transforms: summary.transforms,
             scene: None,
+            notices: Vec::new(),
         });
     }
     let image = Image::open_root(root.clone(), "/")?;
@@ -385,15 +410,21 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         systems: summary.systems,
         transforms: summary.transforms,
         scene: image.scene_info(),
+        notices: Vec::new(),
     })
 }
 
 fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error> {
-    spatial::validate(root)?;
+    let mut notices = spatial::validate_with_notices(root)?;
     let inventory = spatial::inventory(root)?.ok_or_else(|| Error::Metadata {
         path: root.tag("/"),
         detail: "the store declares no SpatialData container metadata".to_string(),
     })?;
+    for notice in inventory.notices() {
+        if !notices.contains(notice) {
+            notices.push(notice.clone());
+        }
+    }
     let mut primary = None;
     for name in inventory.images() {
         let group = hcs::join("/images", name);
@@ -411,17 +442,15 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
             primary = Some(summary);
         }
     }
-    let summary = primary.ok_or_else(|| Error::Metadata {
-        path: root.tag("/"),
-        detail: "the SpatialData container holds no image or label raster element".to_string(),
-    })?;
+    let version = if spatial::storage05(root)? {
+        "0.5".to_string()
+    } else {
+        "0.4".to_string()
+    };
+    let summary = primary.unwrap_or_else(|| ImageSummary::empty(&version));
     Ok(Validation {
         kind: Kind::SpatialData,
-        version: if spatial::storage05(root)? {
-            "0.5".to_string()
-        } else {
-            "0.4".to_string()
-        },
+        version,
         series: inventory.images().len() + inventory.labels().len(),
         levels: summary.levels,
         extent: summary.extent,
@@ -440,6 +469,7 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
         systems: summary.systems,
         transforms: summary.transforms,
         scene: None,
+        notices,
     })
 }
 
