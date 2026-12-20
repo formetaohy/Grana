@@ -1,3 +1,11 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn limit(threads: usize) {
+    LIMIT.store(threads, Ordering::Relaxed);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
     read: usize,
@@ -36,11 +44,20 @@ impl Shape {
 
     pub(crate) fn tuned() -> Self {
         let shape = Self::automatic();
-        Self::new(
+        let mut tuned = Self::new(
             override_threads("GRANA_EXEC_READ_THREADS", shape.read),
             override_threads("GRANA_EXEC_WRITE_THREADS", shape.write),
             override_threads("GRANA_EXEC_COMPUTE_THREADS", shape.compute),
-        )
+        );
+        let limit = LIMIT.load(Ordering::Relaxed);
+        if limit > 0 {
+            tuned = Self::new(
+                tuned.read.min(limit).max(1),
+                tuned.write.min(limit).max(1),
+                tuned.compute.min(limit).max(1),
+            );
+        }
+        tuned
     }
 
     fn automatic() -> Self {

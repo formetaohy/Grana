@@ -15,6 +15,7 @@ mod plugin;
 mod project;
 mod protocol;
 mod render;
+mod resources;
 mod selection;
 mod session;
 mod stitch;

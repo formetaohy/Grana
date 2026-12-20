@@ -229,6 +229,8 @@ fn render_report(
                 write_params: None,
                 save_view: None,
                 budget: budget_bytes,
+                memory_budget: None,
+                jobs: None,
                 resume: false,
                 dry_run: false,
                 await_identity: true,

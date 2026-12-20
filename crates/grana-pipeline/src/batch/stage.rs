@@ -95,8 +95,57 @@ impl Stages {
     }
 
     pub(super) fn record(&mut self, stage: &str, files: &[PathBuf]) -> Result<(), Fault> {
+        self.record_value(stage, None, files)
+    }
+
+    pub(super) fn record_value(
+        &mut self,
+        key: &str,
+        value: Option<&str>,
+        files: &[PathBuf],
+    ) -> Result<(), Fault> {
         self.ledger
-            .record(stage, None, files)
+            .record(key, value, files)
+            .map_err(|error| Fault::Write {
+                path: self.directory.display().to_string(),
+                detail: error.to_string(),
+            })
+    }
+
+    pub(super) fn step_records(&self) -> Vec<(String, Option<String>, Vec<String>)> {
+        self.ledger
+            .records()
+            .iter()
+            .filter(|record| record.key().starts_with(super::step::PREFIX))
+            .map(|record| {
+                (
+                    record.key().to_string(),
+                    record.value().map(str::to_string),
+                    record
+                        .files()
+                        .iter()
+                        .map(|file| file.path().to_string())
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn retain_step_records(
+        &mut self,
+        keep: &std::collections::HashSet<String>,
+    ) -> Result<(), Fault> {
+        self.ledger
+            .retain(|key| !key.starts_with(super::step::PREFIX) || keep.contains(key))
+            .map_err(|error| Fault::Write {
+                path: self.directory.display().to_string(),
+                detail: error.to_string(),
+            })
+    }
+
+    pub(super) fn forget_step_records(&mut self) -> Result<(), Fault> {
+        self.ledger
+            .retain(|key| !key.starts_with(super::step::PREFIX))
             .map_err(|error| Fault::Write {
                 path: self.directory.display().to_string(),
                 detail: error.to_string(),

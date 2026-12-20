@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::alignment::Alignment;
 use crate::annotation::Annotations;
 use crate::channel::Channel;
-use crate::coloc::{Coloc, MaskKey};
+use crate::coloc::{Coloc, ColocState, MaskKey};
 use crate::color::{ColumnKey, effective_extent};
 use crate::curation::Curation;
 use crate::dataset::Dataset;
@@ -3413,6 +3413,33 @@ impl Scene {
             self.retain_track_selection(id);
         }
         Ok(())
+    }
+
+    pub fn restore_tracks(
+        &mut self,
+        id: ObjectSetId,
+        tracks: Option<TrackSet>,
+    ) -> Result<bool, grana_i18n::Fault> {
+        if self.objects.get(id).is_none() {
+            return Ok(false);
+        }
+        match tracks {
+            Some(tracks) => {
+                self.install_tracks(id, tracks)?;
+                Ok(true)
+            }
+            None => {
+                self.objects.clear_tracks(id);
+                Ok(true)
+            }
+        }
+    }
+
+    pub fn restore_coloc(&mut self, state: ColocState) {
+        let mask = self.coloc.mask();
+        self.coloc
+            .restore(state, self.channels.len(), self.frame_count(), mask);
+        self.sync_coloc_mask();
     }
 
     pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {

@@ -117,8 +117,12 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 BatchEvent::Progress { index, done, total } => {
                     stream.progress(&index.to_string(), done, total);
                 }
-                BatchEvent::Resumed { index, stages } => {
-                    stream.emit("resumed", format!("{index} {stages}"));
+                BatchEvent::Resumed {
+                    index,
+                    stages,
+                    steps,
+                } => {
+                    stream.emit("resumed", format!("{index} stages={stages} steps={steps}"));
                 }
                 BatchEvent::Dataset { index, outcome } => {
                     let name = names
@@ -230,16 +234,8 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             }
         }
     }
-    let recorded = if arguments.output.is_dir() {
-        grana_artifact::record_path_with("analyze", &arguments.output, Some(&fingerprint))
-    } else {
-        Ok(std::path::PathBuf::new())
-    };
     if failures > 0 {
-        let detail = match recorded {
-            Ok(_) => format!("{failures} batch item(s) failed"),
-            Err(error) => format!("{failures} batch item(s) failed and {error}"),
-        };
+        let detail = format!("{failures} batch item(s) failed");
         let hint = match over_budget {
             true => {
                 "raise --memory-budget or lower --jobs, then rerun with --resume to continue from verified stage checkpoints"
@@ -254,7 +250,10 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         }
         .with_hint(Some(hint)));
     }
-    recorded.map_err(|error| Error::failed(format!("the batch finished but {error}")))?;
+    if arguments.output.is_dir() {
+        grana_artifact::record_path_with("analyze", &arguments.output, Some(&fingerprint))
+            .map_err(|error| Error::failed(format!("the batch finished but {error}")))?;
+    }
     Ok(stream.finish())
 }
 

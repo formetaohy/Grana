@@ -7,11 +7,37 @@ use crate::command::DeconvolveArgs;
 pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     let events = arguments.events;
     let control = arguments.control;
+    let gpu = crate::resources::mib_bytes(
+        arguments.gpu_budget,
+        "--gpu-budget",
+        "pass a positive graphics budget in MiB such as --gpu-budget 512",
+    )?;
+    let gpu_budget = gpu.unwrap_or(grana_restore::DEFAULT_JOINT_BUDGET);
+    let memory = crate::resources::mib_bytes(
+        arguments.memory_budget,
+        "--memory-budget",
+        "pass a positive memory budget in MiB such as --memory-budget 4096",
+    )?;
+    let jobs = crate::resources::job_limit(
+        arguments.jobs,
+        8,
+        "--jobs",
+        "pass a concurrency limit between 1 and 8 such as --jobs 2",
+    )?;
+    if let Some(limit) = jobs {
+        grana_exec::limit(limit);
+    }
+    let limits = crate::resources::Limits {
+        gpu: Some(gpu_budget),
+        memory,
+        jobs,
+    };
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
     stream.start(format!("deconvolve {}", arguments.xml.display()));
-    match execute(arguments, &mut stream, &mut input) {
+    match execute(arguments, &mut stream, &mut input, gpu_budget, memory, jobs) {
         Ok(text) => {
+            crate::resources::report(&mut stream, limits, 0);
             stream.done(false);
             stream.line(text);
             Ok(stream.finish())
@@ -21,12 +47,19 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
             if input.cancelled() {
                 stream.done(true);
             } else {
+                crate::resources::report(&mut stream, limits, 0);
                 stream.failed(&error);
             }
+            let hint = match input.cancelled() {
+                true => None,
+                false => Some(
+                    "raise --gpu-budget if the workspace cannot fit or lower it if the device runs out of memory, adjust --memory-budget, then rerun with --resume to continue from the last verified iteration",
+                ),
+            };
             let detail = error.to_string();
             let streaming = stream.streaming();
             let output = stream.finish();
-            Err(error.streamed(detail, output, streaming))
+            Err(error.with_hint(hint).streamed(detail, output, streaming))
         }
     }
 }
@@ -44,6 +77,9 @@ fn execute(
     arguments: DeconvolveArgs,
     stream: &mut Stream,
     input: &mut Input,
+    gpu_budget: u64,
+    memory_budget: Option<u64>,
+    jobs: Option<usize>,
 ) -> Result<String, Error> {
     stream.stage(Stage::Open);
     let xml_bytes = std::fs::read(&arguments.xml).map_err(|error| {
@@ -147,12 +183,31 @@ fn execute(
     }
     let extent = dataset.extent();
     let spacing = dataset.spacing();
+    let voxels = u64::from(extent.x())
+        .saturating_mul(u64::from(extent.y()))
+        .saturating_mul(u64::from(extent.z()));
+    let host_need = voxels.saturating_mul(4 * 4);
+    if let Some(budget) = memory_budget
+        && host_need > budget
+    {
+        return Err(Error::hinted(
+            format!(
+                "the deconvolution needs at least {:.1} MiB of host memory, above the {:.1} MiB --memory-budget",
+                host_need as f64 / (1024.0 * 1024.0),
+                budget as f64 / (1024.0 * 1024.0)
+            ),
+            "raise --memory-budget or run a smaller timepoint or extent",
+        ));
+    }
     let fingerprint = grana_plan::Fingerprint::new("deconvolve")
         .field("xml", xml_digest)
         .field("timepoint", arguments.timepoint.to_string())
         .field("iterations", arguments.iterations.to_string())
         .field("tikhonov", arguments.tikhonov.to_bits().to_string())
         .field("psf", psf_key)
+        .field("gpu_budget", gpu_budget.to_string())
+        .field("memory_budget", memory_budget.unwrap_or(0).to_string())
+        .field("jobs", jobs.unwrap_or(0).to_string())
         .field("views", view_key)
         .field(
             "extent",
@@ -194,6 +249,14 @@ fn execute(
             .step("register", "map registered views onto the joint grid")
             .step("restore", "run joint Richardson-Lucy iterations")
             .step(
+                "resources",
+                format!(
+                    "gpu_budget_bytes={gpu_budget} memory_budget_bytes={} jobs={}",
+                    memory_budget.unwrap_or(0),
+                    jobs.unwrap_or(0)
+                ),
+            )
+            .step(
                 "write",
                 format!("write ome-zarr to {}", arguments.output.display()),
             );
@@ -213,19 +276,35 @@ fn execute(
     if state == grana_plan::State::UpToDate {
         return Ok(plan.up_to_date());
     }
-    let mut current = None;
-    let mut progress = |stage: grana_stitch::Stage, done: usize, total: usize| {
-        input.poll_cancel(stream);
-        if current != Some(stage) {
-            current = Some(stage);
-            stream.stage(match stage {
-                grana_stitch::Stage::Prepare => Stage::Prepare,
-                grana_stitch::Stage::Register => Stage::Register,
-                grana_stitch::Stage::Restore => Stage::Restore,
-                grana_stitch::Stage::Write => Stage::Write,
-            });
+    let mut current: Option<grana_stitch::Stage> = None;
+    let mut notify = |update: grana_stitch::DeconvolveUpdate| match update {
+        grana_stitch::DeconvolveUpdate::Progress(stage, done, total) => {
+            input.poll_cancel(stream);
+            if current != Some(stage) {
+                current = Some(stage);
+                stream.stage(match stage {
+                    grana_stitch::Stage::Prepare => Stage::Prepare,
+                    grana_stitch::Stage::Register => Stage::Register,
+                    grana_stitch::Stage::Restore => Stage::Restore,
+                    grana_stitch::Stage::Write => Stage::Write,
+                });
+            }
+            stream.progress(stage.name(), done, total);
         }
-        stream.progress(stage.name(), done, total);
+        grana_stitch::DeconvolveUpdate::Retry { attempt, detail } => {
+            grana_metric::retry();
+            stream.emit("retry", format!("tile attempt={attempt} {detail}"));
+        }
+        grana_stitch::DeconvolveUpdate::Plan {
+            edge,
+            bytes,
+            budget_bytes,
+        } => {
+            stream.emit(
+                "chunk",
+                format!("plan edge={edge} bytes={bytes} budget_bytes={budget_bytes}"),
+            );
+        }
     };
     let request = grana_stitch::DeconvolveRequest {
         dataset: &dataset,
@@ -237,20 +316,21 @@ fn execute(
             &fingerprint,
             arguments.resume,
         )),
+        gpu_budget,
     };
-    let summary =
-        grana_stitch::deconvolve_to(&request, &cancel, &mut progress).map_err(|error| {
-            if cancel.cancelled() {
-                Error::failed("cancelled")
-            } else {
-                Error::failed(format!("the multi-view deconvolution failed: {error}"))
-            }
-        })?;
-    drop(progress);
+    let summary = grana_stitch::deconvolve_to(&request, &cancel, &mut notify).map_err(|error| {
+        if cancel.cancelled() {
+            Error::failed("cancelled")
+        } else {
+            Error::failed(format!("the multi-view deconvolution failed: {error}"))
+        }
+    })?;
+    drop(notify);
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
     }
+    grana_metric::observe_gpu(summary.peak_gpu_bytes());
     if summary.resumed() > 0 {
         stream.emit("resumed", summary.resumed());
     }

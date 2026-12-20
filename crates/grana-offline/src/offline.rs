@@ -164,6 +164,8 @@ impl Offline {
             surfaces,
             language,
             budget: _,
+            memory: _,
+            jobs: _,
         } = task;
         self.peak_gpu_bytes = 0;
         self.resumed = 0;

@@ -182,6 +182,13 @@ impl Image {
         }
     }
 
+    pub fn version(&self) -> Option<&str> {
+        match &self.kind {
+            Kind::Group(image) => Some(image.version()),
+            Kind::Scene(_) => None,
+        }
+    }
+
     pub fn stamps(
         &self,
         level: usize,

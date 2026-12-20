@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::Path;
 
@@ -5,7 +6,7 @@ use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
 use grana_optics::{Kernel, Psf};
-use grana_restore::{JointGrid, JointParams, JointView, Restorer};
+use grana_restore::{DEFAULT_JOINT_BUDGET, JointGrid, JointParams, JointView, Restorer};
 use grana_volume::{
     Calibration, ChannelInfo, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
     VoxelSemantics,
@@ -239,6 +240,19 @@ struct Meta {
     interval: f32,
 }
 
+pub enum DeconvolveUpdate {
+    Progress(Stage, usize, usize),
+    Retry {
+        attempt: u32,
+        detail: String,
+    },
+    Plan {
+        edge: u32,
+        bytes: u64,
+        budget_bytes: u64,
+    },
+}
+
 pub fn deconvolve(
     dataset: &Dataset,
     time: u32,
@@ -247,13 +261,22 @@ pub fn deconvolve(
     cancel: &Cancel,
 ) -> Result<Reconstruction, Error> {
     let prepared = prepare_all(dataset, time, channel)?;
-    let mut progress = |_: Stage, _: usize, _: usize| {};
-    let (values, _) = restore(&prepared, dataset, settings, cancel, &mut progress, None)?;
+    let mut sink = |_: DeconvolveUpdate| {};
+    let notify = RefCell::new(&mut sink as &mut dyn FnMut(DeconvolveUpdate));
+    let restored = restore(
+        &prepared,
+        dataset,
+        settings,
+        cancel,
+        &notify,
+        None,
+        DEFAULT_JOINT_BUDGET,
+    )?;
     Ok(Reconstruction {
         extent: dataset.extent,
         spacing: dataset.spacing,
         origin: dataset.origin,
-        values,
+        values: restored.values,
     })
 }
 
@@ -264,12 +287,13 @@ pub struct DeconvolveRequest<'a> {
     pub channel: usize,
     pub settings: &'a Settings,
     pub resume: Option<grana_format::zarr::Resume<'a>>,
+    pub gpu_budget: u64,
 }
 
 pub fn deconvolve_to(
     request: &DeconvolveRequest<'_>,
     cancel: &Cancel,
-    progress: &mut dyn FnMut(Stage, usize, usize),
+    notify: &mut dyn FnMut(DeconvolveUpdate),
 ) -> Result<Summary, Error> {
     let DeconvolveRequest {
         dataset,
@@ -278,7 +302,9 @@ pub fn deconvolve_to(
         channel,
         settings,
         resume: checkpoint,
+        gpu_budget,
     } = *request;
+    let notify = RefCell::new(notify);
     let mut iterations = match checkpoint {
         Some(resume) => Some(IterationCheckpoint::open(
             output,
@@ -294,23 +320,28 @@ pub fn deconvolve_to(
         if cancel.cancelled() {
             return Err(Error::new(CANCELLED));
         }
-        progress(Stage::Prepare, index, total);
+        (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Prepare, index, total));
         let (view_prepared, view_meta) = prepare(view, time, channel)?;
         if meta.is_none() {
             meta = Some(view_meta);
         }
         prepared.push(view_prepared);
     }
-    progress(Stage::Prepare, total, total);
+    (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Prepare, total, total));
     let meta = meta.expect("a multi-view dataset holds a view");
-    let (values, resumed_iterations) = restore(
+    let restored = restore(
         &prepared,
         dataset,
         settings,
         cancel,
-        progress,
+        &notify,
         iterations.as_mut(),
+        gpu_budget,
     )?;
+    let values = restored.values;
+    let resumed_iterations = restored.resumed;
+    let peak_gpu_bytes = restored.peak_gpu_bytes;
+    let retries = restored.retries;
     let extent = dataset.extent;
     let axes = [extent.x(), extent.y(), extent.z()];
     let spacing = dataset.spacing.axes();
@@ -362,7 +393,9 @@ pub fn deconvolve_to(
         || "deconvolved".to_string(),
         |stem| stem.to_string_lossy().into_owned(),
     );
-    let mut write = |done: usize, total: usize| progress(Stage::Write, done, total);
+    let mut write = |done: usize, total: usize| {
+        (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, done, total));
+    };
     let mut image = ImageSpec {
         name: &name,
         channels: &channels,
@@ -402,6 +435,8 @@ pub fn deconvolve_to(
         plane_built: 0,
         offsets: Vec::new(),
         resumed: written.resumed() + resumed_iterations,
+        peak_gpu_bytes,
+        retries,
     }))
 }
 
@@ -513,14 +548,22 @@ fn kernel_of(psf: &Psf, spacing: Spacing, source: &Source) -> Result<Kernel, Err
     }
 }
 
+struct Restored {
+    values: Vec<f32>,
+    resumed: u64,
+    peak_gpu_bytes: u64,
+    retries: u32,
+}
+
 fn restore(
     views: &[Prepared],
     dataset: &Dataset,
     settings: &Settings,
     cancel: &Cancel,
-    progress: &mut dyn FnMut(Stage, usize, usize),
+    notify: &RefCell<&mut dyn FnMut(DeconvolveUpdate)>,
     mut checkpoint: Option<&mut IterationCheckpoint>,
-) -> Result<(Vec<f32>, u64), Error> {
+    gpu_budget: u64,
+) -> Result<Restored, Error> {
     let extent = dataset.extent;
     let spacing = dataset.spacing;
     let origin = dataset.origin;
@@ -536,7 +579,7 @@ fn restore(
     if let Some(checkpoint) = checkpoint.as_deref() {
         saved = checkpoint.load(count)?;
     }
-    let mut estimate = match saved {
+    let estimate = match saved {
         Some((iteration, values)) => {
             if iteration > settings.iterations {
                 return Err(Error::new(format!(
@@ -581,7 +624,11 @@ fn restore(
                     }
                 }
                 blended += 1;
-                progress(Stage::Restore, blended.min(planes), total);
+                (*notify.borrow_mut())(DeconvolveUpdate::Progress(
+                    Stage::Restore,
+                    blended.min(planes),
+                    total,
+                ));
             }
             if let Some(checkpoint) = checkpoint.as_deref_mut() {
                 checkpoint.record(0, &estimate)?;
@@ -589,7 +636,11 @@ fn restore(
             estimate
         }
     };
-    progress(Stage::Restore, base + start as usize, total);
+    (*notify.borrow_mut())(DeconvolveUpdate::Progress(
+        Stage::Restore,
+        base + start as usize,
+        total,
+    ));
     let mut joint_views = Vec::with_capacity(views.len());
     for view in views {
         let (forward, forward_offset) = affine_of(&view.warp)?;
@@ -608,11 +659,11 @@ fn restore(
     }
     let shared_grid = JointGrid::new(dims32(extent), spacing.axes(), origin);
     let mut iterations = |done: u32, total_iterations: u32| {
-        progress(
+        (*notify.borrow_mut())(DeconvolveUpdate::Progress(
             Stage::Restore,
             base + done as usize,
             base + total_iterations as usize,
-        );
+        ));
     };
     let mut save = |iteration: u32, values: &[f32]| -> Result<(), String> {
         if let Some(checkpoint) = checkpoint.as_deref_mut() {
@@ -622,8 +673,23 @@ fn restore(
         }
         Ok(())
     };
-    let restored = {
-        let sink = grana_restore::JointSink::new(&mut iterations, &mut save);
+    let mut retry = |attempt: u32, detail: &str| {
+        (*notify.borrow_mut())(DeconvolveUpdate::Retry {
+            attempt,
+            detail: detail.to_string(),
+        });
+    };
+    let mut planned = |edge: u32, bytes: u64| {
+        (*notify.borrow_mut())(DeconvolveUpdate::Plan {
+            edge,
+            bytes,
+            budget_bytes: gpu_budget,
+        });
+    };
+    let outcome = {
+        let sink = grana_restore::JointSink::new(&mut iterations, &mut save)
+            .with_retry(&mut retry)
+            .with_planned(&mut planned);
         Restorer::shared()
             .map_err(Error::new)?
             .joint_restore(
@@ -634,17 +700,22 @@ fn restore(
                     iterations: settings.iterations,
                     tikhonov: settings.tikhonov,
                     start,
+                    budget: gpu_budget,
                 },
                 sink,
                 cancel,
             )
             .map_err(Error::new)?
     };
-    drop(save);
-    drop(iterations);
-    progress(Stage::Restore, total, total);
-    estimate = restored;
-    Ok((estimate, resumed))
+    (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Restore, total, total));
+    let peak_gpu_bytes = outcome.peak_gpu_bytes();
+    let retries = outcome.retries();
+    Ok(Restored {
+        values: outcome.into_values(),
+        resumed,
+        peak_gpu_bytes,
+        retries,
+    })
 }
 
 fn dims32(extent: Extent) -> [u32; 3] {

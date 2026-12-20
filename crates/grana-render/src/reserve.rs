@@ -133,7 +133,7 @@ fn affordable(pyramid: &Pyramid, budget: u64, max_allocation: u64) -> usize {
 
 fn too_small(budget: u64, fixed: u64) -> String {
     format!(
-        "the renderer needs {:.1} MiB for a brick residency, above the {:.1} MiB the texture budget leaves for the dataset; lower the texture budget or close running analyses",
+        "the renderer needs {:.1} MiB for a brick residency, above the {:.1} MiB the texture budget leaves for the dataset; raise --budget, lower --jobs or close running analyses",
         fixed as f64 / (1u64 << 20) as f64,
         budget as f64 / (1u64 << 20) as f64
     )

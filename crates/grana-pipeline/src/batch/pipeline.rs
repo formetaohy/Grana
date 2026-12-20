@@ -32,6 +32,7 @@ use super::profile;
 use super::resume::{DatasetResult, artifact_of, build, label_of};
 use super::sholl;
 use super::stage;
+use super::step;
 use super::{DatasetEntry, DecodeStats, Event, RESULT, Task};
 
 pub(super) struct Report {
@@ -42,6 +43,7 @@ pub(super) struct Report {
     pub(super) calibration: grana_volume::Calibration,
     pub(super) decode: DecodeStats,
     pub(super) resumed: usize,
+    pub(super) steps: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,6 +66,7 @@ struct Segment {
     localizations: Vec<ObjectSetId>,
     localization_records: Vec<LocalizationRecord>,
     decode_before: Option<grana_format::zarr::Decode>,
+    resumed: usize,
 }
 
 pub(super) fn analyse(
@@ -94,17 +97,21 @@ pub(super) fn analyse(
             calibration,
             decode: DecodeStats::default(),
             resumed: 3,
+            steps: 0,
         };
         publish(&folder, &work)?;
         stages.complete()?;
         return Ok(report);
     }
     let mut resumed = 0usize;
+    let mut steps = 0usize;
     let mut segment = if stages.contains(stage::SEGMENT) {
         resumed += 1;
         restore_segment(task, dataset, &stages)?
     } else {
-        run_segment(task, dataset, &mut stages)?
+        let segment = run_segment(task, dataset, &mut stages)?;
+        steps += segment.resumed;
+        segment
     };
     let summary = if stages.contains(stage::MEASURE) {
         resumed += 1;
@@ -130,6 +137,7 @@ pub(super) fn analyse(
     publish(&folder, &work)?;
     stages.complete()?;
     report.resumed = resumed;
+    report.steps = steps;
     Ok(report)
 }
 
@@ -302,6 +310,7 @@ fn restore_segment(
         localizations,
         localization_records: project.localizations,
         decode_before,
+        resumed: 0,
     })
 }
 
@@ -322,6 +331,17 @@ fn run_segment(
     let sets = replay.sets().to_vec();
     let localizations = replay.localizations();
     let mut localization_records = Vec::new();
+    let (restored, step_resumed) = step::restore(
+        stages,
+        &mut scene,
+        Arc::clone(&store),
+        task.cancel,
+        replay.steps_len(),
+        &mut localization_records,
+    )?;
+    replay.seek(restored);
+    let mut checkpointed = restored;
+    let mut localization_start = localization_records.len();
     let mut channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
     let mut measure = Measure::new();
     loop {
@@ -339,14 +359,54 @@ fn run_segment(
         let next = replay.next(&mut scene, &env);
         match next {
             Err(error) => return Err(error.into_fault()),
-            Ok(Next::Continue) => {}
+            Ok(Next::Continue) => {
+                let now = replay.position();
+                if now != checkpointed {
+                    step::record(
+                        stages,
+                        &scene,
+                        &replay,
+                        checkpointed,
+                        now,
+                        &localization_records,
+                        &mut localization_start,
+                    )?;
+                    checkpointed = now;
+                }
+            }
             Ok(Next::Drift) => {
+                let now = replay.position();
+                if now != checkpointed {
+                    step::record(
+                        stages,
+                        &scene,
+                        &replay,
+                        checkpointed,
+                        now,
+                        &localization_records,
+                        &mut localization_start,
+                    )?;
+                    checkpointed = now;
+                }
                 let _ = task.events.send(Event::Step {
                     index: task.index,
                     label: Stage::Aligning(reader.resolved_name().to_string()),
                 });
             }
             Ok(Next::Register) => {
+                let now = replay.position();
+                if now != checkpointed {
+                    step::record(
+                        stages,
+                        &scene,
+                        &replay,
+                        checkpointed,
+                        now,
+                        &localization_records,
+                        &mut localization_start,
+                    )?;
+                    checkpointed = now;
+                }
                 let reference = scene.registration().reference();
                 let label = scene.dataset.channels()[reference].name().to_string();
                 let _ = task.events.send(Event::Step {
@@ -356,6 +416,19 @@ fn run_segment(
                 channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
             }
             Ok(Next::Work(work)) => {
+                let now = replay.position();
+                if now != checkpointed {
+                    step::record(
+                        stages,
+                        &scene,
+                        &replay,
+                        checkpointed,
+                        now,
+                        &localization_records,
+                        &mut localization_start,
+                    )?;
+                    checkpointed = now;
+                }
                 let _ = task.events.send(Event::Step {
                     index: task.index,
                     label: work.stage(),
@@ -405,8 +478,34 @@ fn run_segment(
                 replay
                     .complete(&mut scene, &work, Ok(()))
                     .map_err(ReplayError::into_fault)?;
+                let now = replay.position();
+                if now != checkpointed {
+                    step::record(
+                        stages,
+                        &scene,
+                        &replay,
+                        checkpointed,
+                        now,
+                        &localization_records,
+                        &mut localization_start,
+                    )?;
+                    checkpointed = now;
+                }
             }
             Ok(Next::Present) => {
+                let now = replay.position();
+                if now != checkpointed {
+                    step::record(
+                        stages,
+                        &scene,
+                        &replay,
+                        checkpointed,
+                        now,
+                        &localization_records,
+                        &mut localization_start,
+                    )?;
+                    checkpointed = now;
+                }
                 task.protocol
                     .present_measure(replay.sets(), &mut measure, &scene)?;
                 measure.apply(&mut scene);
@@ -435,6 +534,7 @@ fn run_segment(
             detail: error.to_string(),
         })?;
     stages.record(stage::SEGMENT, std::slice::from_ref(&snapshot))?;
+    stages.forget_step_records()?;
     Ok(Segment {
         reader,
         scene,
@@ -444,6 +544,7 @@ fn run_segment(
         localizations,
         localization_records,
         decode_before,
+        resumed: step_resumed,
     })
 }
 
@@ -783,6 +884,7 @@ fn export_stage(
         localizations,
         localization_records,
         decode_before,
+        resumed: _,
     } = segment;
     let reader: &Arc<Image> = reader;
     let scene: &mut Scene = scene;
@@ -1143,6 +1245,7 @@ fn export_stage(
         calibration,
         decode,
         resumed: 0,
+        steps: 0,
     })
 }
 

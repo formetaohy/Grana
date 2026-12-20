@@ -4,9 +4,13 @@ mod encode;
 mod error;
 mod localization;
 mod project;
+mod step;
+mod validate;
 
 pub use error::Error;
 pub use project::{
     EXTENSION, Export, LocalizationRecord, Mismatch, NamedView, PACKAGE_EXTENSION, Pane, Project,
     Source, ViewState, in_package, is_project, package_project,
 };
+pub use step::{StepPatch, StepPosition, TrackPatch, read_patch, write_patch};
+pub use validate::{Validation, validate};

@@ -105,6 +105,27 @@ pub enum Next {
     Done,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Position {
+    Enter { cursor: usize },
+    Track { cursor: usize, set: ObjectSetId },
+}
+
+impl Position {
+    pub fn cursor(self) -> usize {
+        match self {
+            Self::Enter { cursor } | Self::Track { cursor, .. } => cursor,
+        }
+    }
+
+    pub fn track(self) -> Option<ObjectSetId> {
+        match self {
+            Self::Enter { .. } => None,
+            Self::Track { set, .. } => Some(set),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Phase {
     Enter,
@@ -184,6 +205,56 @@ impl Replay {
 
     pub fn sets(&self) -> &[ObjectSetId] {
         &self.sets
+    }
+
+    pub fn steps_len(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn step_at(&self, index: usize) -> &Step {
+        &self.steps[index]
+    }
+
+    pub fn position(&self) -> Position {
+        match self.phase {
+            Phase::Enter => Position::Enter {
+                cursor: self.cursor,
+            },
+            Phase::Track(set) => Position::Track {
+                cursor: self.cursor,
+                set,
+            },
+        }
+    }
+
+    pub fn seek(&mut self, position: Position) {
+        assert!(
+            !self.waiting,
+            "a replay only seeks while no step job is running"
+        );
+        match position {
+            Position::Enter { cursor } => {
+                assert!(
+                    cursor <= self.steps.len(),
+                    "a replay position lies inside its steps"
+                );
+                self.cursor = cursor;
+                self.phase = Phase::Enter;
+            }
+            Position::Track { cursor, set } => {
+                assert!(
+                    cursor < self.steps.len(),
+                    "a tracking position names a protocol step"
+                );
+                assert!(
+                    self.sets.contains(&set),
+                    "a tracking position names an object set of the protocol"
+                );
+                self.cursor = cursor;
+                self.phase = Phase::Track(set);
+            }
+        }
+        self.clusters_ready = false;
     }
 
     pub fn pairs(&self) -> &[ColocPair] {

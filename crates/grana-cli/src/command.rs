@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     about = "Microscopy visualization and analysis for AI agents",
     arg_required_else_help = true,
-    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, memory, metrics, done, failed.\n  The metrics event reports elapsed_ms, peak_memory_bytes, peak_gpu_bytes, cache_hits and retries before done or failed.\n  Analyze with --memory-budget also emits a memory event with peak_memory_bytes, budget_bytes, over_budget and a hint when the peak exceeds the budget.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output with file digests and task metrics.\n  grana verify <path> checks every recorded file size and sha256 digest and prints the recorded metrics.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n  Session and project build keep digest-verified step checkpoints, accept --resume and report resumed counts in events.\n  Analyze keeps verified segment, measure and export stage checkpoints; stitch keeps registration frames and output chunks, deconvolve keeps restored iterations and output chunks, and synthesize keeps output chunks.\n  These commands accept --resume, clean damaged or orphan artifacts, and emit a resumed event with the reused count.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, memory, metrics, done, failed.\n  The metrics event reports elapsed_ms, peak_memory_bytes, peak_gpu_bytes, cache_hits and retries before done or failed.\n  render, session, deconvolve and analyze emit a memory event with peak_memory_bytes, budget_bytes, over_budget, peak_gpu_bytes, gpu_budget_bytes, over_gpu, jobs, retries and a hint when a peak exceeds its budget.\n  Deconvolve emits chunk plan and retry events when a tiled restoration retries with a smaller graphics plan; render emits chunk and retry events for parallel frames.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nResources:\n  render accepts --budget (alias --gpu-budget), --memory-budget and --jobs (1 to 8).\n  session accepts --budget, --memory-budget and --jobs overrides for its script values.\n  deconvolve accepts --gpu-budget (alias --budget), --memory-budget and --jobs.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output with file digests and task metrics.\n  grana verify <path> checks every recorded file size and sha256 digest and prints the recorded metrics.\n  grana validate <path> validates a protocol, OME-Zarr or SpatialData store (structure, orientation, calibration, consolidated metadata) or grana project (shape, calibration, summary), plus any recorded artifact digests.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command; the hint suggests lowering budgets or jobs and resuming.\n  Session and project build keep digest-verified step checkpoints, accept --resume and report resumed counts in events.\n  Analyze keeps verified detection, tracking, localization and edit step checkpoints with summary validation, plus segment, measure and export stage checkpoints; resumed events report stages and steps.\n  Stitch keeps registration frames and output chunks, deconvolve keeps restored iterations and output chunks, and synthesize keeps output chunks.\n  These commands accept --resume, clean damaged or orphan artifacts, and emit a resumed event with the reused count.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana validate dataset.ome.zarr\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -29,7 +29,7 @@ pub(crate) enum Command {
     Render(RenderArgs),
     #[command(
         about = "Run a rendering session script and write its report",
-        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --dry-run\n  grana session dataset.ome.zarr script.toml --resume --events --control"
+        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --budget 512 --memory-budget 2048 --jobs 2\n  grana session dataset.ome.zarr script.toml --dry-run\n  grana session dataset.ome.zarr script.toml --resume --events --control"
     )]
     Session(SessionArgs),
     #[command(
@@ -42,12 +42,12 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Run an analysis protocol across datasets",
-        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --dry-run\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana analyze protocol.toml datasets/ results/ --resume --events\n  grana verify results/"
+        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --dry-run\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana analyze protocol.toml datasets/ results/ --resume --events\n  grana analyze protocol.toml datasets/ results/ --memory-budget 2048 --resume\n  grana verify results/"
     )]
     Analyze(AnalyzeArgs),
     #[command(
-        about = "Validate a protocol file",
-        after_help = "Examples:\n  grana validate protocol.toml\n  grana validate candidate.toml --base old.toml"
+        about = "Validate a protocol, OME-Zarr, SpatialData store or grana project",
+        after_help = "Examples:\n  grana validate protocol.toml\n  grana validate candidate.toml --base old.toml\n  grana validate dataset.ome.zarr\n  grana validate results/spatialdata.zarr\n  grana validate project.grana"
     )]
     Validate(ValidateArgs),
     #[command(
@@ -65,7 +65,7 @@ pub(crate) enum Command {
     Stitch(StitchArgs),
     #[command(
         about = "Deconvolve a multi-view bdv dataset",
-        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --resume --events"
+        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --gpu-budget 512 --memory-budget 4096 --jobs 2\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --resume --events"
     )]
     Deconvolve(DeconvolveArgs),
     #[command(
@@ -227,8 +227,24 @@ pub(crate) struct RenderArgs {
         help = "Save the effective view as a named view in the project input"
     )]
     pub save_view: Option<String>,
-    #[arg(long, help = "Texture budget in MiB (positive whole number)")]
+    #[arg(
+        long,
+        visible_alias = "gpu-budget",
+        help = "Graphics texture budget in MiB (positive whole number)"
+    )]
     pub budget: Option<u64>,
+    #[arg(
+        long = "memory-budget",
+        value_name = "MIB",
+        help = "Host memory budget in MiB for concurrent chunk workers (positive whole number)"
+    )]
+    pub memory_budget: Option<u64>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Maximum concurrent chunk workers (1 to 8)"
+    )]
+    pub jobs: Option<usize>,
     #[arg(
         long,
         help = "Resume a frame sequence folder or movie file from its verified frame checkpoints"
@@ -255,6 +271,24 @@ pub(crate) struct SessionArgs {
     pub script: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(
+        long,
+        visible_alias = "gpu-budget",
+        help = "Graphics texture budget in MiB, overriding the script budget"
+    )]
+    pub budget: Option<u64>,
+    #[arg(
+        long = "memory-budget",
+        value_name = "MIB",
+        help = "Host memory budget in MiB, overriding the script memory_budget"
+    )]
+    pub memory_budget: Option<u64>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Maximum executor threads per lane (1 to 8), overriding the script jobs"
+    )]
+    pub jobs: Option<usize>,
     #[arg(
         long,
         help = "Resume from the verified step checkpoints written after each session step"
@@ -332,7 +366,7 @@ pub(crate) struct AnalyzeArgs {
     pub channels: bool,
     #[arg(
         long,
-        help = "Resume incomplete datasets from their verified segment, measure and export stage checkpoints"
+        help = "Resume incomplete datasets from their verified protocol step checkpoints and segment, measure and export stage checkpoints"
     )]
     pub resume: bool,
     #[arg(
@@ -353,8 +387,8 @@ pub(crate) struct AnalyzeArgs {
 
 #[derive(Args)]
 pub(crate) struct ValidateArgs {
-    #[arg(help = "Protocol file in toml")]
-    pub protocol: PathBuf,
+    #[arg(help = "Protocol file, OME-Zarr store, SpatialData store or grana project")]
+    pub target: PathBuf,
     #[arg(long, help = "Earlier protocol to diff against")]
     pub base: Option<PathBuf>,
 }
@@ -552,6 +586,25 @@ pub(crate) struct DeconvolveArgs {
     pub sample: f32,
     #[arg(long, default_value_t = 0.0, help = "Imaging depth in micrometres")]
     pub depth: f32,
+    #[arg(
+        long = "gpu-budget",
+        visible_alias = "budget",
+        value_name = "MIB",
+        help = "Graphics memory budget in MiB for the tiled restoration workspace (positive whole number, default 1024)"
+    )]
+    pub gpu_budget: Option<u64>,
+    #[arg(
+        long = "memory-budget",
+        value_name = "MIB",
+        help = "Host memory budget in MiB for the restoration volume (positive whole number)"
+    )]
+    pub memory_budget: Option<u64>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Maximum executor threads per lane (1 to 8)"
+    )]
+    pub jobs: Option<usize>,
     #[arg(
         long,
         help = "Resume a deconvolution write from its verified chunk checkpoints"

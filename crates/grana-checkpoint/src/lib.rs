@@ -539,6 +539,24 @@ impl Ledger {
         self.write()
     }
 
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) -> Result<(), Error> {
+        let mut dropped = Vec::new();
+        let mut held = Vec::with_capacity(self.records.len());
+        for record in self.records.drain(..) {
+            if keep(&record.key) {
+                held.push(record);
+            } else {
+                dropped.push(record);
+            }
+        }
+        self.records = held;
+        if dropped.is_empty() {
+            return Ok(());
+        }
+        remove_recorded_ledger(&self.root, &dropped);
+        self.write()
+    }
+
     pub fn complete(&mut self) -> Result<(), Error> {
         match std::fs::remove_dir_all(&self.directory) {
             Ok(()) => {}

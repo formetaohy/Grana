@@ -64,7 +64,13 @@ pub struct ParallelOutcome {
     pub workers: usize,
 }
 
-pub fn parallel_workers(plan: &Plan, pyramid: &grana_volume::Pyramid, budget: u64) -> usize {
+pub fn parallel_workers(
+    plan: &Plan,
+    pyramid: &grana_volume::Pyramid,
+    budget: u64,
+    memory: Option<u64>,
+    jobs: Option<usize>,
+) -> usize {
     if !matches!(
         plan.destination(),
         Destination::Movie { .. } | Destination::Sequence { .. }
@@ -73,6 +79,10 @@ pub fn parallel_workers(plan: &Plan, pyramid: &grana_volume::Pyramid, budget: u6
     }
     let frames = plan.frame_count();
     if frames < 2 {
+        return 1;
+    }
+    let jobs_cap = jobs.unwrap_or(usize::MAX).max(1);
+    if jobs_cap == 1 {
         return 1;
     }
     let Ok(headless) = Headless::shared() else {
@@ -91,8 +101,21 @@ pub fn parallel_workers(plan: &Plan, pyramid: &grana_volume::Pyramid, budget: u6
     let available = std::thread::available_parallelism()
         .map(|count| count.get())
         .unwrap_or(1);
-    let cap = available.min(MAX_WORKERS).min(frames);
-    ((budget / minimum) as usize).clamp(1, cap.max(1))
+    let cap = available.min(MAX_WORKERS).min(frames).min(jobs_cap);
+    let size = plan.output_size();
+    let frame_bytes = u64::from(size[0])
+        .saturating_mul(u64::from(size[1]))
+        .saturating_mul(4);
+    let per_worker = footprint
+        .bytes()
+        .saturating_add(pyramid.brick_bytes().max(1).saturating_mul(2))
+        .saturating_add(frame_bytes.saturating_mul(4))
+        .max(64 << 20);
+    let memory_cap = memory.map_or(usize::MAX, |bytes| (bytes / per_worker).max(1) as usize);
+    ((budget / minimum) as usize)
+        .clamp(1, cap.max(1))
+        .min(memory_cap)
+        .max(1)
 }
 
 struct Base {
@@ -141,7 +164,14 @@ pub fn run(
     cancel: &Cancel,
     notify: &mut dyn FnMut(Update),
 ) -> ParallelOutcome {
-    let workers = parallel_workers(&task.plan, task.scene.dataset.pyramid(), budget).max(1);
+    let workers = parallel_workers(
+        &task.plan,
+        task.scene.dataset.pyramid(),
+        budget,
+        task.memory,
+        task.jobs,
+    )
+    .max(1);
     let total = task.plan.frame_count();
     let fingerprint = task.plan.fingerprint();
     let size = task.plan.output_size();
@@ -641,7 +671,8 @@ fn worker(
                 return;
             }
             let started = Instant::now();
-            let result = run_chunk(base, job, chunk_budget, cancel);
+            let attempt_budget = (chunk_budget >> (attempts.saturating_sub(1)).min(4)).max(1);
+            let result = run_chunk(base, job, attempt_budget, cancel);
             let spent = started.elapsed().as_secs_f64() * 1.0e3;
             elapsed_ms += spent;
             match result {
@@ -656,7 +687,7 @@ fn worker(
                                 frames: job.poses.len(),
                                 elapsed_ms,
                                 peak_gpu_bytes: peak,
-                                budget_bytes: chunk_budget,
+                                budget_bytes: attempt_budget,
                                 attempts,
                                 complete: true,
                                 resumed: false,
@@ -686,7 +717,7 @@ fn worker(
                                 frames: job.poses.len(),
                                 elapsed_ms,
                                 peak_gpu_bytes: peak,
-                                budget_bytes: chunk_budget,
+                                budget_bytes: attempt_budget,
                                 attempts,
                                 complete: false,
                                 resumed: false,
@@ -707,7 +738,7 @@ fn worker(
                                 frames: job.poses.len(),
                                 elapsed_ms,
                                 peak_gpu_bytes: peak,
-                                budget_bytes: chunk_budget,
+                                budget_bytes: attempt_budget,
                                 attempts,
                                 complete: false,
                                 resumed: false,
@@ -739,7 +770,7 @@ fn worker(
                         frames: job.poses.len(),
                         elapsed_ms,
                         peak_gpu_bytes: peak,
-                        budget_bytes: chunk_budget,
+                        budget_bytes: attempt_budget,
                         attempts,
                         complete: false,
                         resumed: false,
@@ -787,6 +818,8 @@ fn run_chunk(
         surfaces: Arc::clone(&base.surfaces),
         language: base.language,
         budget: Some(chunk_budget),
+        memory: None,
+        jobs: None,
     };
     let outcome = offline.run(task, cancel, &mut |_, _| {});
     Ok((outcome, offline.peak_gpu_bytes(), offline.timing()))

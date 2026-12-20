@@ -47,6 +47,8 @@ pub(crate) struct Script {
     width: u32,
     height: u32,
     budget: Option<u64>,
+    memory_budget: Option<u64>,
+    jobs: Option<usize>,
     timeout: Option<u64>,
     delivery: Option<String>,
     samples: Option<u32>,
@@ -242,6 +244,21 @@ pub(crate) struct Target<'a> {
     pub selection: &'a grana_image::Selection,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Overrides {
+    pub gpu: Option<u64>,
+    pub memory: Option<u64>,
+    pub jobs: Option<usize>,
+}
+
+struct Invocation<'a> {
+    target: Target<'a>,
+    script_path: &'a Path,
+    dry_run: bool,
+    resume: bool,
+    overrides: Overrides,
+}
+
 pub(crate) fn run(
     target: Target<'_>,
     script_path: &Path,
@@ -249,7 +266,40 @@ pub(crate) fn run(
     control: &mut Input,
     dry_run: bool,
     resume: bool,
+    overrides: Overrides,
 ) -> Result<SessionRun, String> {
+    let mut resolved = None;
+    let outcome = run_inner(
+        Invocation {
+            target,
+            script_path,
+            dry_run,
+            resume,
+            overrides,
+        },
+        stream,
+        control,
+        &mut resolved,
+    );
+    if let Some((limits, retries)) = resolved {
+        crate::resources::report(stream, limits, retries);
+    }
+    outcome
+}
+
+fn run_inner(
+    invocation: Invocation<'_>,
+    stream: &mut Stream,
+    control: &mut Input,
+    resolved: &mut Option<(crate::resources::Limits, u64)>,
+) -> Result<SessionRun, String> {
+    let Invocation {
+        target,
+        script_path,
+        dry_run,
+        resume,
+        overrides,
+    } = invocation;
     let Target {
         input,
         series,
@@ -276,6 +326,32 @@ pub(crate) fn run(
         })?,
         None => Convention::default(),
     };
+    if script
+        .budget
+        .is_some_and(|budget| budget == 0 || budget > (u64::MAX >> 20))
+    {
+        return Err("a session script budgets a positive whole number of MiB".to_string());
+    }
+    if script
+        .memory_budget
+        .is_some_and(|budget| budget == 0 || budget > (u64::MAX >> 20))
+    {
+        return Err("a session script memory_budget is a positive whole number of MiB".to_string());
+    }
+    if script.jobs.is_some_and(|jobs| jobs == 0 || jobs > 8) {
+        return Err("a session script jobs lies between 1 and 8".to_string());
+    }
+    let budget = overrides
+        .gpu
+        .or(script.budget.map(|budget| budget << 20))
+        .unwrap_or(grana_render::DEFAULT_BUDGET);
+    let memory = overrides
+        .memory
+        .or(script.memory_budget.map(|budget| budget << 20));
+    let jobs = overrides.jobs.or(script.jobs);
+    if let Some(limit) = jobs {
+        grana_exec::limit(limit);
+    }
     grana_plan::validate_target("session", &script.output, grana_plan::Shape::Directory)
         .map_err(|error| error.to_string())?;
     control.poll_cancel(stream);
@@ -306,6 +382,9 @@ pub(crate) fn run(
         .field("series", series.to_string())
         .field("script", script_digest)
         .field("output", script.output.to_string_lossy().as_bytes())
+        .field("gpu_budget", budget.to_string())
+        .field("memory_budget", memory.unwrap_or(0).to_string())
+        .field("jobs", jobs.unwrap_or(0).to_string())
         .field("scene", scene.unwrap_or_default())
         .field("identity", identity.to_string())
         .finish();
@@ -329,6 +408,14 @@ pub(crate) fn run(
                 script.width,
                 script.height,
                 script.steps.len()
+            ),
+        )
+        .step(
+            "resources",
+            format!(
+                "gpu_budget_bytes={budget} memory_budget_bytes={} jobs={}",
+                memory.unwrap_or(0),
+                jobs.unwrap_or(0)
             ),
         );
     if resume_saved > 0 {
@@ -368,21 +455,19 @@ pub(crate) fn run(
     stream.stage(Stage::Prepare);
     let headless = Headless::shared()?;
     if script
-        .budget
-        .is_some_and(|budget| budget == 0 || budget > (u64::MAX >> 20))
-    {
-        return Err("a session script budgets a positive whole number of MiB".to_string());
-    }
-    if script
         .timeout
         .is_some_and(|timeout| timeout == 0 || timeout > 86400)
     {
         return Err("a session script times out between 1 and 86400 seconds".to_string());
     }
-    let budget = script
-        .budget
-        .map(|budget| budget << 20)
-        .unwrap_or(grana_render::DEFAULT_BUDGET);
+    *resolved = Some((
+        crate::resources::Limits {
+            gpu: Some(budget),
+            memory,
+            jobs,
+        },
+        0,
+    ));
     let mut engine = Engine::new(
         &headless.device,
         &headless.queue,
@@ -515,6 +600,8 @@ pub(crate) fn run(
     let path = script.output.join("report.toml");
     write_report(&path, &fragments, None)?;
     checkpoint.complete().map_err(|error| error.to_string())?;
+    let residency = driver.engine.statistics().residency();
+    grana_metric::observe_gpu(residency);
     Ok(SessionRun::Complete { path, fingerprint })
 }
 

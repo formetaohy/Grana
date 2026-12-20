@@ -1667,6 +1667,9 @@ mod tests {
             ]
         );
         crate::zarr::validate_spatial(&root).unwrap();
+        let report = crate::zarr::validate_store(&root).unwrap();
+        assert_eq!(report.kind(), crate::zarr::ValidationKind::SpatialData);
+        assert!(report.consolidated());
         let root_json = root.join("zarr.json");
         let mut document: Value =
             serde_json::from_slice(&std::fs::read(&root_json).unwrap()).unwrap();

@@ -99,4 +99,70 @@ impl Step {
             | Self::Present => None,
         }
     }
+
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Drift { .. } => "drift",
+            Self::Register { .. } => "register",
+            Self::Detect { .. } => "detect",
+            Self::Import { .. } => "import",
+            Self::Localize { .. } => "localize",
+            Self::Filter { .. } => "filter",
+            Self::Boolean { .. } => "boolean",
+            Self::Copy { .. } => "copy",
+            Self::Transform { .. } => "transform",
+            Self::Edit { .. } => "edit",
+            Self::Merge { .. } => "merge",
+            Self::Relation { .. } => "relation",
+            Self::Coloc { .. } => "coloc",
+            Self::ObjectColoc { .. } => "object_coloc",
+            Self::Labels { .. } => "labels",
+            Self::Present => "present",
+        }
+    }
+
+    pub fn touched_sets(&self) -> Vec<ObjectSetId> {
+        let mut sets = Vec::new();
+        let mut push = |id: ObjectSetId| {
+            if !sets.contains(&id) {
+                sets.push(id);
+            }
+        };
+        match self {
+            Self::Drift { .. } | Self::Register { .. } | Self::Coloc { .. } | Self::Present => {}
+            Self::Detect { set, mask, .. } => {
+                push(*set);
+                if let Some(mask) = mask {
+                    push(*mask);
+                }
+            }
+            Self::Import { set }
+            | Self::Localize { set, .. }
+            | Self::ObjectColoc { set, .. }
+            | Self::Labels { set } => push(*set),
+            Self::Filter { set, source, .. }
+            | Self::Copy { set, source }
+            | Self::Transform { set, source, .. }
+            | Self::Edit { set, source } => {
+                push(*set);
+                push(*source);
+            }
+            Self::Boolean {
+                set, left, right, ..
+            } => {
+                push(*set);
+                push(*left);
+                push(*right);
+            }
+            Self::Merge { set, part } => {
+                push(*set);
+                push(*part);
+            }
+            Self::Relation { source, target, .. } => {
+                push(*source);
+                push(*target);
+            }
+        }
+        sets
+    }
 }

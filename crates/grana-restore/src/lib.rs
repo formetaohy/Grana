@@ -35,25 +35,73 @@ pub struct Job<'a> {
     pub iterations: u32,
 }
 
+pub const DEFAULT_JOINT_BUDGET: u64 = 1 << 30;
+
 #[derive(Clone, Copy, Debug)]
 pub struct JointParams {
     pub iterations: u32,
     pub tikhonov: f32,
     pub start: u32,
+    pub budget: u64,
 }
 
 pub type JointProgress<'a> = dyn FnMut(u32, u32) + 'a;
 
 pub type JointState<'a> = dyn FnMut(u32, &[f32]) -> Result<(), String> + 'a;
 
+pub type JointRetry<'a> = dyn FnMut(u32, &str) + 'a;
+
+pub type JointPlanned<'a> = dyn FnMut(u32, u64) + 'a;
+
+pub struct JointOutcome {
+    values: Vec<f32>,
+    peak_gpu_bytes: u64,
+    retries: u32,
+}
+
+impl JointOutcome {
+    pub fn values(&self) -> &[f32] {
+        &self.values
+    }
+
+    pub fn into_values(self) -> Vec<f32> {
+        self.values
+    }
+
+    pub fn peak_gpu_bytes(&self) -> u64 {
+        self.peak_gpu_bytes
+    }
+
+    pub fn retries(&self) -> u32 {
+        self.retries
+    }
+}
+
 pub struct JointSink<'a> {
     pub(crate) progress: &'a mut JointProgress<'a>,
     pub(crate) state: &'a mut JointState<'a>,
+    pub(crate) retry: Option<&'a mut JointRetry<'a>>,
+    pub(crate) planned: Option<&'a mut JointPlanned<'a>>,
 }
 
 impl<'a> JointSink<'a> {
     pub fn new(progress: &'a mut JointProgress<'a>, state: &'a mut JointState<'a>) -> Self {
-        Self { progress, state }
+        Self {
+            progress,
+            state,
+            retry: None,
+            planned: None,
+        }
+    }
+
+    pub fn with_retry(mut self, retry: &'a mut JointRetry<'a>) -> Self {
+        self.retry = Some(retry);
+        self
+    }
+
+    pub fn with_planned(mut self, planned: &'a mut JointPlanned<'a>) -> Self {
+        self.planned = Some(planned);
+        self
     }
 }
 
@@ -359,7 +407,7 @@ impl Restorer {
         params: JointParams,
         sink: JointSink<'_>,
         cancel: &grana_exec::Cancel,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<JointOutcome, String> {
         assert!(
             (1..=1000).contains(&params.iterations),
             "a joint restoration runs a bounded number of iterations"
@@ -371,6 +419,10 @@ impl Restorer {
         assert!(
             params.tikhonov.is_finite() && params.tikhonov >= 0.0,
             "a joint restoration regularizes by a finite non-negative amount"
+        );
+        assert!(
+            params.budget > 0,
+            "a joint restoration budgets at least one byte of graphics memory"
         );
         assert_eq!(
             initial.len() as u64,
@@ -389,7 +441,11 @@ impl Restorer {
         );
         if params.start == params.iterations {
             (sink.progress)(params.iterations, params.iterations);
-            return Ok(initial);
+            return Ok(JointOutcome {
+                values: initial,
+                peak_gpu_bytes: 0,
+                retries: 0,
+            });
         }
         let mut sink = sink;
         let outcome = self
@@ -398,7 +454,7 @@ impl Restorer {
             .map_err(|_| "the restore graphics lock was poisoned".to_string())?
             .joint_restore(
                 shared,
-                initial,
+                &initial,
                 views,
                 cancel,
                 gpu::JointRun {
@@ -406,12 +462,13 @@ impl Restorer {
                     tikhonov: params.tikhonov,
                     tile: None,
                     start: params.start,
+                    budget: params.budget,
                 },
                 &mut sink,
             );
         let health = grana_gpu::health();
         match (outcome, health) {
-            (Ok(restored), None) => Ok(restored),
+            (Ok(outcome), None) => Ok(outcome),
             (Ok(_), Some(report)) => Err(format!(
                 "the multi-view deconvolution ran out of graphics memory: {}",
                 report.detail

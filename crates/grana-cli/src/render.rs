@@ -37,6 +37,8 @@ pub(crate) struct Request {
     pub write_params: Option<PathBuf>,
     pub save_view: Option<String>,
     pub budget: Option<u64>,
+    pub memory_budget: Option<u64>,
+    pub jobs: Option<usize>,
     pub resume: bool,
     pub dry_run: bool,
     pub await_identity: bool,
@@ -129,6 +131,25 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     let events = arguments.events;
     let control = arguments.control;
     let budget = budget_bytes(arguments.budget)?;
+    let memory = crate::resources::mib_bytes(
+        arguments.memory_budget,
+        "--memory-budget",
+        "pass a positive memory budget in MiB such as --memory-budget 2048",
+    )?;
+    let jobs = crate::resources::job_limit(
+        arguments.jobs,
+        8,
+        "--jobs",
+        "pass a concurrency limit between 1 and 8 such as --jobs 2",
+    )?;
+    if let Some(limit) = jobs {
+        grana_exec::limit(limit);
+    }
+    let limits = crate::resources::Limits {
+        gpu: Some(budget.unwrap_or(grana_render::DEFAULT_BUDGET)),
+        memory,
+        jobs,
+    };
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let request = Request {
         input: arguments.input,
@@ -148,6 +169,8 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         write_params: arguments.write_params,
         save_view: arguments.save_view,
         budget,
+        memory_budget: memory,
+        jobs,
         resume: arguments.resume,
         dry_run: arguments.dry_run,
         await_identity: false,
@@ -165,12 +188,14 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 grana_artifact::record_path_with("render", &path, Some(&fingerprint))
             {
                 let detail = format!("the render finished but {error}");
+                crate::resources::report(&mut stream, limits, 0);
                 stream.failed(&detail);
                 return Err(Error::failed(detail));
             }
             if metrics.resumed_frames > 0 {
                 stream.emit("resumed", metrics.resumed_frames);
             }
+            crate::resources::report(&mut stream, limits, 0);
             stream.done(false);
             grana_log::info!(target: "grana::render", output = %path.display(), "the render finished");
             stream.line(format!("{}\n", path.display()));
@@ -183,6 +208,7 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
             if fault == Fault::Cancelled {
                 stream.done(true);
             } else {
+                crate::resources::report(&mut stream, limits, 0);
                 stream.failed(&fault);
             }
             grana_log::error!(target: "grana::render", detail = %fault, "the render failed");
@@ -190,11 +216,19 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 true => Vec::new(),
                 false => recovery_notes(&request),
             };
+            let resumable = matches!(
+                classify(&request.output, request.lineage.is_some()),
+                Ok(DestinationKind::Movie | DestinationKind::Sequence)
+            );
             let hint = match &fault {
                 Fault::InputMissing { .. } => Some(
                     "check the dataset path or url; run `grana inspect <input>` to verify the dataset opens",
                 ),
-                _ => None,
+                _ if fault == Fault::Cancelled => None,
+                _ if resumable => Some(
+                    "adjust --budget, --memory-budget or --jobs to fit the device, then rerun with --resume to continue from verified chunks",
+                ),
+                _ => Some("adjust --budget, --memory-budget or --jobs to fit the device and retry"),
             };
             let detail = fault.to_string();
             let error = match stream.streaming() {
@@ -477,6 +511,11 @@ pub(crate) fn run_measured_with(
                 .unwrap_or(grana_render::DEFAULT_BUDGET)
                 .to_string(),
         )
+        .field(
+            "memory_budget",
+            request.memory_budget.unwrap_or(0).to_string(),
+        )
+        .field("jobs", request.jobs.unwrap_or(0).to_string())
         .field("params", params_digest)
         .field("convention", convention.name())
         .field("plan", plan.fingerprint())
@@ -504,6 +543,15 @@ pub(crate) fn run_measured_with(
             format!("{} {}x{}", kind.name(), size[0], size[1]),
         )
         .step("render", format!("{} frame(s)", plan.frame_count()))
+        .step(
+            "resources",
+            format!(
+                "gpu_budget_bytes={} memory_budget_bytes={} jobs={}",
+                request.budget.unwrap_or(grana_render::DEFAULT_BUDGET),
+                request.memory_budget.unwrap_or(0),
+                request.jobs.unwrap_or(0)
+            ),
+        )
         .step(
             "write",
             format!("write {} to {}", kind.name(), request.output.display()),
@@ -578,8 +626,16 @@ pub(crate) fn run_measured_with(
         surfaces,
         language: grana_i18n::Language::English,
         budget: request.budget,
+        memory: request.memory_budget,
+        jobs: request.jobs,
     };
-    let workers = grana_offline::parallel_workers(&task.plan, scene.dataset.pyramid(), budget);
+    let workers = grana_offline::parallel_workers(
+        &task.plan,
+        scene.dataset.pyramid(),
+        budget,
+        request.memory_budget,
+        request.jobs,
+    );
     let mut started = starting.elapsed();
     let mut shown = u32::MAX;
     let (

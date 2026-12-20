@@ -48,6 +48,59 @@ pub(crate) fn refresh(root: &Path) -> Result<(), String> {
     })
 }
 
+pub(crate) fn verify(root: &Path) -> Result<bool, String> {
+    let metadata_path = root.join("zarr.json");
+    if !metadata_path.is_file() {
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(&metadata_path).map_err(|error| {
+        format!(
+            "failed to read {} to verify consolidated metadata: {error}",
+            metadata_path.display()
+        )
+    })?;
+    let document: Value = serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "failed to parse {} to verify consolidated metadata: {error}",
+            metadata_path.display()
+        )
+    })?;
+    let Some(consolidated) = document.get("consolidated_metadata") else {
+        return Ok(false);
+    };
+    let recorded = consolidated
+        .get("metadata")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            format!(
+                "the consolidated metadata in {} carries no metadata map",
+                metadata_path.display()
+            )
+        })?;
+    let mut nodes = BTreeMap::new();
+    walk(root, root, &mut nodes)?;
+    for (relative, actual) in &nodes {
+        let Some(held) = recorded.get(relative) else {
+            return Err(format!(
+                "the consolidated metadata misses `{relative}`; re-run the command that wrote the dataset to refresh consolidated metadata"
+            ));
+        };
+        if held != actual {
+            return Err(format!(
+                "the consolidated metadata entry `{relative}` differs from {relative}/zarr.json; re-run the command that wrote the dataset to refresh consolidated metadata"
+            ));
+        }
+    }
+    for key in recorded.keys() {
+        if !nodes.contains_key(key) {
+            return Err(format!(
+                "the consolidated metadata lists `{key}`, but {key}/zarr.json does not exist; re-run the command that wrote the dataset to refresh consolidated metadata"
+            ));
+        }
+    }
+    Ok(true)
+}
+
 fn walk(root: &Path, directory: &Path, nodes: &mut BTreeMap<String, Value>) -> Result<(), String> {
     let entries = std::fs::read_dir(directory).map_err(|error| {
         format!(

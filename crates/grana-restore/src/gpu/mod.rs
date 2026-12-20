@@ -9,13 +9,14 @@ use grana_optics::KernelBank;
 use self::pipeline::Pipelines;
 use self::workspace::Workspace;
 
-use crate::{BLOCK, Job, JointGrid, JointSink, JointView};
+use crate::{BLOCK, Job, JointGrid, JointOutcome, JointSink, JointView};
 
 const WORKGROUP: [u32; 3] = [8, 8, 4];
 const BATCH_VOXELS: u64 = 16 << 20;
 const BATCH_BYTES: u64 = 512 << 20;
 const POOL_LIMIT: u64 = 64 << 20;
-const JOINT_BUDGET: u64 = 1 << 30;
+const JOINT_ATTEMPTS: u32 = 3;
+const JOINT_FLOOR: u64 = 16 << 20;
 const ITERATION_CHUNK: u32 = 8;
 const CANCELLED: &str = "the deconvolution was cancelled";
 
@@ -51,6 +52,7 @@ pub(crate) struct JointRun {
     pub(crate) tikhonov: f32,
     pub(crate) tile: Option<u32>,
     pub(crate) start: u32,
+    pub(crate) budget: u64,
 }
 
 pub(crate) struct Gpu {
@@ -270,42 +272,80 @@ impl Gpu {
     pub(crate) fn joint_restore(
         &mut self,
         shared: &JointGrid,
-        initial: Vec<f32>,
+        initial: &[f32],
         views: &[JointView<'_>],
         cancel: &grana_exec::Cancel,
         run: JointRun,
         sink: &mut JointSink<'_>,
-    ) -> Result<Vec<f32>, String> {
-        let plan = match run.tile {
-            Some(edge) => crate::tile::plan(shared, views, edge),
-            None => crate::tile::choose(shared, views, JOINT_BUDGET)?,
-        };
-        let restored = {
-            let workspace = joint::JointWorkspace::new(
-                &self.device,
-                &self.queue,
-                &self.joint,
-                shared,
-                views,
-                &plan,
-            )?;
-            workspace.run(
-                views,
-                initial,
-                joint::WorkspaceRun {
-                    start: run.start,
-                    iterations: run.iterations,
-                    tikhonov: run.tikhonov,
-                },
-                cancel,
-                sink,
-            )
-        };
-        let health = grana_gpu::health();
-        match (restored, health) {
-            (Ok(restored), None) => Ok(restored),
-            (Ok(_), Some(report)) => Err(report.detail),
-            (Err(detail), _) => Err(detail),
+    ) -> Result<JointOutcome, String> {
+        let mut budget = run.budget.max(1);
+        let mut attempts = 0u32;
+        let mut peak = 0u64;
+        loop {
+            attempts += 1;
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            let plan = match run.tile {
+                Some(edge) => crate::tile::plan(shared, views, edge),
+                None => crate::tile::choose(shared, views, budget)?,
+            };
+            peak = peak.max(plan.bytes());
+            if let Some(planned) = sink.planned.as_deref_mut() {
+                planned(plan.edge(), plan.bytes());
+            }
+            let restored = {
+                let workspace = joint::JointWorkspace::new(
+                    &self.device,
+                    &self.queue,
+                    &self.joint,
+                    shared,
+                    views,
+                    &plan,
+                );
+                match workspace {
+                    Ok(workspace) => workspace.run(
+                        views,
+                        initial,
+                        joint::WorkspaceRun {
+                            start: run.start,
+                            iterations: run.iterations,
+                            tikhonov: run.tikhonov,
+                        },
+                        cancel,
+                        sink,
+                    ),
+                    Err(detail) => Err(detail),
+                }
+            };
+            let health = grana_gpu::health();
+            match (restored, health) {
+                (Ok(values), None) => {
+                    return Ok(JointOutcome {
+                        values,
+                        peak_gpu_bytes: peak,
+                        retries: attempts - 1,
+                    });
+                }
+                (Ok(_), Some(report)) | (Err(_), Some(report)) => {
+                    return Err(report.detail);
+                }
+                (Err(detail), None) => {
+                    let next = (budget / 2).max(JOINT_FLOOR);
+                    if attempts < JOINT_ATTEMPTS
+                        && retryable(&detail)
+                        && next < budget
+                        && !cancel.cancelled()
+                    {
+                        if let Some(retry) = sink.retry.as_deref_mut() {
+                            retry(attempts + 1, &detail);
+                        }
+                        budget = next;
+                        continue;
+                    }
+                    return Err(detail);
+                }
+            }
         }
     }
 
@@ -410,6 +450,15 @@ fn convolution_dispatch(dims: [u32; 3]) -> [u32; 3] {
 
 fn voxels_of(dims: [u32; 3]) -> u64 {
     u64::from(dims[0]) * u64::from(dims[1]) * u64::from(dims[2])
+}
+
+fn retryable(detail: &str) -> bool {
+    let detail = detail.to_ascii_lowercase();
+    detail.contains("graphics memory")
+        || detail.contains("out of memory")
+        || detail.contains("allocation")
+        || detail.contains("device limit")
+        || detail.contains("buffer")
 }
 
 fn mirror(value: i32, limit: u32) -> u32 {

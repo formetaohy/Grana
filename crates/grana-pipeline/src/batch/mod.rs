@@ -14,6 +14,7 @@ mod ro_crate;
 mod sheet;
 mod sholl;
 mod stage;
+mod step;
 mod stitch;
 
 use std::path::{Path, PathBuf};
@@ -196,6 +197,7 @@ pub enum Event {
     Resumed {
         index: usize,
         stages: usize,
+        steps: usize,
     },
     Dataset {
         index: usize,
@@ -386,11 +388,16 @@ fn record(event: &Event) {
             grana_log::info!(target: "grana::batch", index = *index, name = %name, "a dataset started");
         }
         Event::Step { .. } | Event::Progress { .. } => {}
-        Event::Resumed { index, stages } => {
+        Event::Resumed {
+            index,
+            stages,
+            steps,
+        } => {
             grana_log::info!(
                 target: "grana::batch",
                 index = *index,
                 stages = *stages,
+                steps = *steps,
                 "a dataset resumed its analysis stages"
             );
         }
@@ -1081,13 +1088,14 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
     });
     match analyse(task, dataset, &plan.output, plan.resume) {
         Ok(report) => {
-            if report.resumed > 0 {
+            if report.resumed > 0 || report.steps > 0 {
                 let _ = task.events.send(Event::Resumed {
                     index,
                     stages: report.resumed,
+                    steps: report.steps,
                 });
             }
-            let resumed = report.resumed > 0;
+            let resumed = report.resumed > 0 || report.steps > 0;
             let detail = marked(report.detail, task.corrected);
             let _ = task.events.send(Event::Dataset {
                 index,

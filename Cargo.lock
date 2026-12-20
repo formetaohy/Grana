@@ -3938,6 +3938,7 @@ dependencies = [
  "grana-raster",
  "grana-recipe",
  "grana-render",
+ "grana-restore",
  "grana-scene",
  "grana-session",
  "grana-stitch",

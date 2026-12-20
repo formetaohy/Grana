@@ -129,6 +129,8 @@ impl Capture for OfflineCapture {
             surfaces,
             language: grana_i18n::Language::English,
             budget: None,
+            memory: None,
+            jobs: None,
         };
         match offline.run(task, cancel, &mut |_, _| {}) {
             Outcome::Complete { .. } => Ok(()),

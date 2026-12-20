@@ -62,6 +62,8 @@ pub struct Summary {
     plane_built: u64,
     offsets: Vec<[i64; 2]>,
     resumed: u64,
+    peak_gpu_bytes: u64,
+    retries: u32,
 }
 
 impl Summary {
@@ -121,6 +123,14 @@ impl Summary {
         self.resumed
     }
 
+    pub fn peak_gpu_bytes(&self) -> u64 {
+        self.peak_gpu_bytes
+    }
+
+    pub fn retries(&self) -> u32 {
+        self.retries
+    }
+
     pub(crate) fn from_parts(parts: SummaryParts) -> Self {
         Self {
             width: parts.width,
@@ -137,6 +147,8 @@ impl Summary {
             plane_built: parts.plane_built,
             offsets: parts.offsets,
             resumed: parts.resumed,
+            peak_gpu_bytes: parts.peak_gpu_bytes,
+            retries: parts.retries,
         }
     }
 }
@@ -156,6 +168,8 @@ pub(crate) struct SummaryParts {
     pub(crate) plane_built: u64,
     pub(crate) offsets: Vec<[i64; 2]>,
     pub(crate) resumed: u64,
+    pub(crate) peak_gpu_bytes: u64,
+    pub(crate) retries: u32,
 }
 
 pub fn stitch(
@@ -262,6 +276,8 @@ fn stitch_run(
     }
     let (decoded_bytes, decode_requested_bytes, plane_hits, plane_built) = mosaic.decode_totals();
     Ok(Summary {
+        peak_gpu_bytes: 0,
+        retries: 0,
         width: mosaic.extent.x(),
         height: mosaic.extent.y(),
         depth: mosaic.extent.z(),

@@ -316,13 +316,13 @@ impl<'a> JointWorkspace<'a> {
     pub(crate) fn run(
         mut self,
         views: &[JointView<'_>],
-        initial: Vec<f32>,
+        initial: &[f32],
         run: WorkspaceRun,
         cancel: &Cancel,
         sink: &mut JointSink<'_>,
     ) -> Result<Vec<f32>, String> {
         self.tikhonov = run.tikhonov;
-        let mut front = initial;
+        let mut front = initial.to_vec();
         let mut back = vec![0.0f32; front.len()];
         let tiles = self.plan.tiles.clone();
         let mut cache = tiles

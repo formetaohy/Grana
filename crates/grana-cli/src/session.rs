@@ -7,6 +7,22 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
     let events = arguments.events;
     let control = arguments.control;
     let series = arguments.series.unwrap_or(0);
+    let gpu = crate::resources::mib_bytes(
+        arguments.budget,
+        "--budget",
+        "pass a positive graphics budget in MiB such as --budget 512",
+    )?;
+    let memory = crate::resources::mib_bytes(
+        arguments.memory_budget,
+        "--memory-budget",
+        "pass a positive memory budget in MiB such as --memory-budget 2048",
+    )?;
+    let jobs = crate::resources::job_limit(
+        arguments.jobs,
+        8,
+        "--jobs",
+        "pass a concurrency limit between 1 and 8 such as --jobs 2",
+    )?;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
@@ -27,6 +43,7 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
         &mut input,
         arguments.dry_run,
         arguments.resume,
+        crate::driver::Overrides { gpu, memory, jobs },
     ) {
         Ok(crate::driver::SessionRun::Complete { path, fingerprint }) => {
             if let Some(folder) = path.parent() {
@@ -50,11 +67,17 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
                 true => Vec::new(),
                 false => crate::driver::recovery_notes(&arguments.script),
             };
+            let hint = match cancelled {
+                true => None,
+                false => Some(
+                    "adjust --budget, --memory-budget or --jobs to fit the device, then rerun with --resume to continue from verified step checkpoints",
+                ),
+            };
             let error = match stream.streaming() {
                 true => Error::failed(detail),
                 false => Error::failed_with(detail, stream.finish()),
             };
-            Err(error.with_notes(notes))
+            Err(error.with_hint(hint).with_notes(notes))
         }
     }
 }

@@ -66,6 +66,7 @@ pub(crate) struct TilePlan {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Plan {
+    pub(crate) edge: u32,
     pub(crate) tiles: Vec<TilePlan>,
     pub(crate) core_dims: [u32; 3],
     pub(crate) estimate_dims: [u32; 3],
@@ -73,6 +74,16 @@ pub(crate) struct Plan {
     pub(crate) view_q: Vec<[u32; 3]>,
     pub(crate) view_r: Vec<[u32; 3]>,
     pub(crate) bytes: u64,
+}
+
+impl Plan {
+    pub(crate) fn edge(&self) -> u32 {
+        self.edge
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.bytes
+    }
 }
 
 fn widen(dims: [u32; 3], values: [u32; 3]) -> [u32; 3] {
@@ -259,6 +270,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
         total += (view.kernel.len() as u64 * 4).max(16);
     }
     Plan {
+        edge,
         tiles,
         core_dims,
         estimate_dims,
