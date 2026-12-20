@@ -55,7 +55,7 @@ pub type JointState<'a> = dyn FnMut(u32, &Spill) -> Result<(), String> + 'a;
 
 pub type JointRetry<'a> = dyn FnMut(u32, &str) + 'a;
 
-pub type JointPlanned<'a> = dyn FnMut(u32, u64) + 'a;
+pub type JointPlanned<'a> = dyn FnMut(u32, u64, u64) + 'a;
 
 pub struct JointOutcome {
     state: Spill,
@@ -330,6 +330,10 @@ impl Restorer {
         Ok(Self {
             graphics: Mutex::new(gpu::Gpu::new()?),
         })
+    }
+
+    pub fn allocated_gpu_bytes(&self) -> u64 {
+        self.graphics.lock_or_reset(|_| {}).allocated_bytes()
     }
 
     pub fn restore(

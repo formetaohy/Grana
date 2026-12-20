@@ -53,7 +53,8 @@ pub use label::{
 pub use outline::Outline;
 pub use ozx::is_archive;
 pub use root::Root;
-pub use scene_write::SceneWriter;
+pub use scene::{SceneAxis, SceneInfo, SceneMember, SceneSystem, SceneTransform};
+pub use scene_write::{ScenePlacement, SceneWriter};
 pub use selection::Selection;
 pub use space::{image_space, label_space};
 pub use spatial::{

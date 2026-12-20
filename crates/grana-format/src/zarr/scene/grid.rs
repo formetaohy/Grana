@@ -67,8 +67,8 @@ pub(super) fn grid(
             }
         }
     }
-    let shift = low.map(f64::floor);
-    let reach = [0usize, 1, 2].map(|axis| high[axis].ceil() - shift[axis]);
+    let shift = low.map(snapped_floor);
+    let reach = [0usize, 1, 2].map(|axis| snapped_ceil(high[axis]) - shift[axis]);
     let mut extent = [0u32; 3];
     for axis in 0..3 {
         if !(reach[axis] >= 1.0 && reach[axis] <= f64::from(EXTENT_LIMIT)) {
@@ -114,6 +114,26 @@ pub(super) fn grid(
         placement: placement.map(|value| value as f32),
         shift,
     })
+}
+
+fn snapped_floor(value: f64) -> f64 {
+    let rounded = value.round();
+    let tolerance = 1.0e-6 * value.abs().max(rounded.abs()).max(1.0);
+    if (value - rounded).abs() <= tolerance {
+        rounded
+    } else {
+        value.floor()
+    }
+}
+
+fn snapped_ceil(value: f64) -> f64 {
+    let rounded = value.round();
+    let tolerance = 1.0e-6 * value.abs().max(rounded.abs()).max(1.0);
+    if (value - rounded).abs() <= tolerance {
+        rounded
+    } else {
+        value.ceil()
+    }
 }
 
 pub(super) fn basis_of(path: &str, matrix: [[f64; 3]; 3]) -> Result<Basis, Error> {

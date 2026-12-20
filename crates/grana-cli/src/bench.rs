@@ -580,6 +580,7 @@ fn stitch_report(
             columns,
             channel: arguments.channel,
             series: arguments.series,
+            scene: false,
         };
         let started = Instant::now();
         let cancel = input.cancel().clone();

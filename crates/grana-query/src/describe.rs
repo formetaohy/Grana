@@ -161,6 +161,11 @@ fn dataset(
         image.selected() + 1,
         image.series().len()
     ));
+    if let Some(scene) = image.scene_info() {
+        for line in scene.lines() {
+            output.push_str(&format!("{line}\n"));
+        }
+    }
     output.push_str(&format!(
         "extent {}x{}x{}\n",
         extent.x(),

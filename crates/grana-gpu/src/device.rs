@@ -280,6 +280,12 @@ pub fn health() -> Option<LostReport> {
     shared().reason()
 }
 
+pub fn allocated_bytes(device: &Device) -> Option<u64> {
+    device
+        .generate_allocator_report()
+        .map(|report| report.total_allocated_bytes)
+}
+
 fn request(instance: &Instance) -> Result<Graphics, String> {
     let options = RequestAdapterOptions {
         power_preference: PowerPreference::HighPerformance,

@@ -282,6 +282,21 @@ impl Reader {
         }
     }
 
+    pub(crate) fn scene_info(&self) -> Option<grana_format::zarr::SceneInfo> {
+        match self {
+            Self::Zarr(image) => image.scene_info(),
+            Self::Tiff(_)
+            | Self::Bdv(_)
+            | Self::Czi(_)
+            | Self::Nd2(_)
+            | Self::Lif(_)
+            | Self::Mrc(_)
+            | Self::Ims(_)
+            | Self::Dicom(_)
+            | Self::Readout(_) => None,
+        }
+    }
+
     pub(crate) fn family(&self) -> Option<grana_format::readout::Family> {
         match self {
             Self::Readout(image) => Some(image.family()),

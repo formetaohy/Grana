@@ -10,7 +10,7 @@ use crate::Error;
 
 pub(crate) const FILE: &str = "stitch.toml";
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +20,7 @@ struct Manifest {
     columns: usize,
     channel: usize,
     series: usize,
+    scene: bool,
     tiles: Vec<Tile>,
 }
 
@@ -56,10 +57,7 @@ fn digest(tile: &Source, cancel: &Cancel) -> Result<Option<(u64, Fingerprint)>, 
 
 pub(crate) fn text(
     tiles: &[Source],
-    rows: usize,
-    columns: usize,
-    channel: usize,
-    series: usize,
+    options: crate::Options,
     cancel: &Cancel,
 ) -> Result<Option<String>, Error> {
     let mut entries = Vec::with_capacity(tiles.len());
@@ -75,10 +73,11 @@ pub(crate) fn text(
     }
     toml::to_string(&Manifest {
         format: FORMAT,
-        rows,
-        columns,
-        channel,
-        series,
+        rows: options.rows,
+        columns: options.columns,
+        channel: options.channel,
+        series: options.series,
+        scene: options.scene,
         tiles: entries,
     })
     .map(Some)
@@ -96,14 +95,16 @@ fn hex(bytes: &[u8]) -> String {
 
 pub fn fingerprint(
     tiles: &[Source],
-    rows: usize,
-    columns: usize,
-    channel: usize,
-    series: usize,
+    options: crate::Options,
     cancel: &Cancel,
 ) -> Result<String, Error> {
     let mut text = format!(
-        "grana-stitch-v1\n{rows}\n{columns}\n{channel}\n{series}\n{}",
+        "grana-stitch-v1\n{}\n{}\n{}\n{}\n{}\n{}",
+        options.rows,
+        options.columns,
+        options.channel,
+        options.series,
+        options.scene,
         env!("CARGO_PKG_VERSION")
     );
     for tile in tiles {
@@ -117,15 +118,7 @@ pub fn fingerprint(
     Ok(hex(&grana_file::sha256_bytes(text.as_bytes())))
 }
 
-pub fn current(
-    output: &Path,
-    tiles: &[Source],
-    rows: usize,
-    columns: usize,
-    channel: usize,
-    series: usize,
-    cancel: &Cancel,
-) -> bool {
+pub fn current(output: &Path, tiles: &[Source], options: crate::Options, cancel: &Cancel) -> bool {
     let Ok(text) = std::fs::read_to_string(output.join(FILE)) else {
         return false;
     };
@@ -133,10 +126,11 @@ pub fn current(
         return false;
     };
     if manifest.format != FORMAT
-        || manifest.rows != rows
-        || manifest.columns != columns
-        || manifest.channel != channel
-        || manifest.series != series
+        || manifest.rows != options.rows
+        || manifest.columns != options.columns
+        || manifest.channel != options.channel
+        || manifest.series != options.series
+        || manifest.scene != options.scene
         || manifest.tiles.len() != tiles.len()
     {
         return false;

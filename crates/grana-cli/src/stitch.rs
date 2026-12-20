@@ -89,18 +89,12 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         columns,
         channel: arguments.channel,
         series: arguments.series,
+        scene: arguments.scene,
     };
     grana_plan::validate_target("stitch", &request.output, grana_plan::Shape::Directory)
         .map_err(|error| Error::failed(error.to_string()))?;
-    let fingerprint = grana_stitch::fingerprint(
-        &request.tiles,
-        rows,
-        columns,
-        arguments.channel,
-        arguments.series,
-        &cancel,
-    )
-    .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
+    let fingerprint = grana_stitch::fingerprint(&request.tiles, request.options(), &cancel)
+        .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
     let chunks = match arguments.resume {
         true => grana_format::zarr::resume_chunks(&request.output, &fingerprint),
         false => 0,
@@ -131,7 +125,14 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         .step("restore", "restore tile intensities")
         .step(
             "write",
-            format!("write ome-zarr to {}", request.output.display()),
+            match arguments.scene {
+                true => format!(
+                    "write ome-zarr 0.6 scene with {} members to {}",
+                    folder.count(),
+                    request.output.display()
+                ),
+                false => format!("write ome-zarr to {}", request.output.display()),
+            },
         );
     if saved > 0 {
         plan = plan.step(

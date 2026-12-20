@@ -7,6 +7,10 @@ mod multiview;
 mod run;
 mod tile;
 
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: grana_log::memory::Track = grana_log::memory::Track;
+
 pub use bdv::{load, load_bdv};
 pub use compute::{saved_iterations, saved_registration};
 pub use manifest::{current, fingerprint};
@@ -17,6 +21,15 @@ pub use multiview::{
 };
 pub use run::{Request, Stage, Summary, stitch, stitch_resumable};
 pub use tile::{Folder, folder, folder_remote};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    pub rows: usize,
+    pub columns: usize,
+    pub channel: usize,
+    pub series: usize,
+    pub scene: bool,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("{detail}")]

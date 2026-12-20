@@ -249,7 +249,11 @@ pub enum DeconvolveUpdate {
     Plan {
         edge: u32,
         bytes: u64,
+        total_bytes: u64,
         budget_bytes: u64,
+    },
+    Gpu {
+        bytes: u64,
     },
 }
 
@@ -292,6 +296,54 @@ pub struct DeconvolveRequest<'a> {
     pub resume: Option<grana_format::zarr::Resume<'a>>,
     pub gpu_budget: u64,
     pub memory_budget: Option<u64>,
+    pub scene: bool,
+}
+
+fn memory_detail(peak: u64, budget: u64) -> String {
+    format!(
+        "the deconvolution exceeded the memory budget: peak_memory_bytes={peak} budget_bytes={budget}; lower --jobs, raise --memory-budget or process a smaller timepoint/extent, then rerun with --resume"
+    )
+}
+
+fn memory_failure(budget: u64) -> Option<String> {
+    let peak = grana_log::memory::meter().peak;
+    (peak > budget).then(|| memory_detail(peak, budget))
+}
+
+fn check_memory(
+    memory_budget: Option<u64>,
+    cancel: &Cancel,
+    failure: &grana_sync::Mutex<Option<String>>,
+) {
+    let Some(budget) = memory_budget else {
+        return;
+    };
+    if failure.lock_or_reset(|slot| *slot = None).is_some() {
+        return;
+    }
+    if let Some(detail) = memory_failure(budget) {
+        let mut held = failure.lock_or_reset(|slot| *slot = None);
+        if held.is_none() {
+            *held = Some(detail);
+            drop(held);
+            grana_format::zarr::clear_decode_cache();
+            cancel.trigger();
+        }
+    }
+}
+
+fn pending_failure(
+    failure: &grana_sync::Mutex<Option<String>>,
+    cancel: &Cancel,
+    local: &Cancel,
+) -> Option<Error> {
+    if let Some(detail) = failure.lock_or_reset(|slot| *slot = None).take() {
+        return Some(Error::new(detail));
+    }
+    if cancel.cancelled() || local.cancelled() {
+        return Some(Error::new(CANCELLED));
+    }
+    None
 }
 
 pub fn deconvolve_to(
@@ -308,8 +360,23 @@ pub fn deconvolve_to(
         resume: checkpoint,
         gpu_budget,
         memory_budget,
+        scene,
     } = *request;
-    let notify = RefCell::new(notify);
+    if let Some(budget) = memory_budget
+        && let Some(detail) = memory_failure(budget)
+    {
+        return Err(Error::new(detail));
+    }
+    let local = Cancel::new();
+    let failure = grana_sync::Mutex::new(None::<String>);
+    let mut forward = |update: DeconvolveUpdate| {
+        if cancel.cancelled() {
+            local.trigger();
+        }
+        check_memory(memory_budget, &local, &failure);
+        (*notify)(update);
+    };
+    let notify = RefCell::new(&mut forward as &mut dyn FnMut(DeconvolveUpdate));
     let mut iterations = match checkpoint {
         Some(resume) => Some(IterationCheckpoint::open(
             output,
@@ -322,8 +389,8 @@ pub fn deconvolve_to(
     let mut prepared = Vec::with_capacity(total);
     let mut meta = None;
     for (index, view) in dataset.views.iter().enumerate() {
-        if cancel.cancelled() {
-            return Err(Error::new(CANCELLED));
+        if let Some(error) = pending_failure(&failure, cancel, &local) {
+            return Err(error);
         }
         (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Prepare, index, total));
         let (view_prepared, view_meta) = prepare(view, time, channel)?;
@@ -333,19 +400,36 @@ pub fn deconvolve_to(
         prepared.push(view_prepared);
     }
     (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Prepare, total, total));
+    if let Some(error) = pending_failure(&failure, cancel, &local) {
+        return Err(error);
+    }
     let meta = meta.expect("a multi-view dataset holds a view");
-    let restored = restore(
+    let restored = match restore(
         &prepared,
         dataset,
         settings,
-        cancel,
+        &local,
         &notify,
         iterations.as_mut(),
         RestoreBudget {
             gpu: gpu_budget,
             memory: memory_budget,
         },
-    )?;
+    ) {
+        Ok(restored) => restored,
+        Err(error) => {
+            let detail = error.to_string();
+            if let Some(budget) = memory_budget
+                && (detail.contains("host") || detail.contains("memory budget"))
+            {
+                grana_log::memory::observe_peak(budget.saturating_add(1));
+            }
+            return Err(pending_failure(&failure, cancel, &local).unwrap_or(error));
+        }
+    };
+    if let Some(error) = pending_failure(&failure, cancel, &local) {
+        return Err(error);
+    }
     let state = restored.state;
     let resumed_iterations = restored.resumed;
     let peak_gpu_bytes = restored.peak_gpu_bytes;
@@ -375,50 +459,103 @@ pub fn deconvolve_to(
         semantics: VoxelSemantics::Scalar,
     }];
     let levels = levels_of(extent, dataset.spacing);
-    let fill = |block: Block| -> Result<VoxelData, String> {
-        assert_eq!(
-            block.level, 0,
-            "a deconvolved volume fills its finest level"
-        );
-        state
-            .read_region(block.origin, block.extent)
-            .map(VoxelData::F32)
-    };
-    let name = output.file_stem().map_or_else(
-        || "deconvolved".to_string(),
-        |stem| stem.to_string_lossy().into_owned(),
-    );
-    let mut write = |done: usize, total: usize| {
-        (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, done, total));
-    };
-    let mut image = ImageSpec {
-        name: &name,
-        channels: &channels,
-        levels: &levels,
-        placement,
-        frames: 1,
-        interval: Some(meta.interval),
-        sample: grana_volume::VoxelFormat::F32,
-        calibration: meta.calibration,
-        orientations: [None; 3],
-        fill: Fill::FinestLevel(&fill),
-        cancel,
-        progress: &mut write,
-        sidecar: None,
-        metadata: &[],
-    };
     let baseline = grana_log::memory::meter().bytes;
-    let writer_budget = memory_budget.map(|budget| budget.saturating_sub(baseline));
-    let written = match checkpoint {
-        Some(resume) => grana_format::zarr::write_image_resumable_budgeted(
-            output,
-            &mut image,
-            resume,
-            writer_budget,
-        ),
-        None => grana_format::zarr::write_image_budgeted(output, &mut image, writer_budget),
+    if let Some(budget) = memory_budget {
+        if let Some(detail) = memory_failure(budget) {
+            return Err(Error::new(detail));
+        }
+        if baseline > budget {
+            return Err(Error::new(memory_detail(baseline, budget)));
+        }
     }
-    .map_err(|error| Error::new(error.to_string()))?;
+    let (bytes, resumed_chunks) = if scene {
+        let bytes = write_scene(
+            request, &prepared, &meta, &state, &channels, &levels, placement, &local, &failure,
+            &notify,
+        )?;
+        (bytes, 0)
+    } else {
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            assert_eq!(
+                block.level, 0,
+                "a deconvolved volume fills its finest level"
+            );
+            check_memory(memory_budget, &local, &failure);
+            if local.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            state
+                .read_region(block.origin, block.extent)
+                .map(VoxelData::F32)
+        };
+        let name = output.file_stem().map_or_else(
+            || "deconvolved".to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        );
+        let mut write = |done: usize, total: usize| {
+            (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, done, total));
+        };
+        let mut image = ImageSpec {
+            name: &name,
+            channels: &channels,
+            levels: &levels,
+            placement,
+            frames: 1,
+            interval: Some(meta.interval),
+            sample: grana_volume::VoxelFormat::F32,
+            calibration: meta.calibration,
+            orientations: [None; 3],
+            fill: Fill::FinestLevel(&fill),
+            cancel: &local,
+            progress: &mut write,
+            sidecar: None,
+            metadata: &[],
+        };
+        let writer_budget = memory_budget.map(|budget| budget.saturating_sub(baseline));
+        let written = match checkpoint {
+            Some(resume) => grana_format::zarr::write_image_resumable_budgeted(
+                output,
+                &mut image,
+                resume,
+                writer_budget,
+            ),
+            None => grana_format::zarr::write_image_budgeted(output, &mut image, writer_budget),
+        };
+        let written = match written {
+            Ok(written) => written,
+            Err(error) => {
+                let detail = error.to_string();
+                if let Some(budget) = memory_budget
+                    && (detail.contains("memory budget") || detail.contains("host memory"))
+                {
+                    grana_log::memory::observe_peak(budget.saturating_add(1));
+                }
+                return Err(
+                    pending_failure(&failure, cancel, &local).unwrap_or_else(|| Error::new(detail))
+                );
+            }
+        };
+        (written.bytes(), written.resumed())
+    };
+    if let Some(error) = pending_failure(&failure, cancel, &local) {
+        return Err(error);
+    }
+    if let Some(budget) = memory_budget
+        && let Some(detail) = memory_failure(budget)
+    {
+        return Err(Error::new(detail));
+    }
+    if peak_gpu_bytes > gpu_budget {
+        (*notify.borrow_mut())(DeconvolveUpdate::Plan {
+            edge: 0,
+            bytes: 0,
+            total_bytes: peak_gpu_bytes,
+            budget_bytes: gpu_budget,
+        });
+        return Err(Error::new(format!(
+            "the multi-view deconvolution peak graphics memory of {peak_gpu_bytes} bytes exceeds the {gpu_budget} byte budget; raise --gpu-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume"
+        )));
+    }
     if let Some(iterations) = iterations {
         iterations.complete()?;
     }
@@ -430,16 +567,131 @@ pub fn deconvolve_to(
         frames: 1,
         series: dataset.views[0].series(),
         levels: levels.len(),
-        bytes: written.bytes(),
+        bytes,
         decoded_bytes: 0,
         decode_requested_bytes: 0,
         plane_hits: 0,
         plane_built: 0,
         offsets: Vec::new(),
-        resumed: written.resumed() + resumed_iterations,
+        resumed: resumed_chunks + resumed_iterations,
         peak_gpu_bytes,
         retries,
     }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_scene(
+    request: &DeconvolveRequest<'_>,
+    prepared: &[Prepared],
+    meta: &Meta,
+    state: &Spill,
+    channels: &[WriteChannel<'_>],
+    levels: &[Level],
+    placement: [f32; 3],
+    cancel: &Cancel,
+    failure: &grana_sync::Mutex<Option<String>>,
+    notify: &RefCell<&mut dyn FnMut(DeconvolveUpdate)>,
+) -> Result<u64, Error> {
+    let memory_budget = request.memory_budget;
+    let mut writer = grana_format::zarr::SceneWriter::create(request.output)
+        .map_err(|error| Error::new(error.to_string()))?;
+    let total = prepared.len() + 1;
+    for (index, view) in prepared.iter().enumerate() {
+        (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, index, total));
+        let extent = view.extent;
+        let spacing = view.spacing.axes();
+        let view_placement = [
+            0.5 * extent.x() as f32 * spacing[0],
+            0.5 * extent.y() as f32 * spacing[1],
+            0.5 * extent.z() as f32 * spacing[2],
+        ];
+        let (linear, offset) = affine_of(&view.inverse)?;
+        let scene_placement = grana_format::zarr::ScenePlacement::physical(
+            linear.map(|row| row.map(f64::from)),
+            offset.map(f64::from),
+        );
+        let view_levels = levels_of(view.extent, view.spacing);
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            assert_eq!(block.level, 0, "a deconvolved view fills its finest level");
+            check_memory(memory_budget, cancel, failure);
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            let ranges = [
+                block.origin[0]..block.origin[0] + block.extent[0],
+                block.origin[1]..block.origin[1] + block.extent[1],
+                block.origin[2]..block.origin[2] + block.extent[2],
+            ];
+            let data = view
+                .image
+                .read_region(view.time, 0, view.channel, &ranges, &Warp::IDENTITY)
+                .map_err(|error| error.to_string())?;
+            let values = (0..block.voxels())
+                .map(|voxel| data.value(voxel))
+                .collect::<Vec<f32>>();
+            Ok(VoxelData::F32(values))
+        };
+        let mut report = |_: usize, _: usize| {};
+        let group = format!("view-{index}");
+        let mut spec = ImageSpec {
+            name: &group,
+            channels,
+            levels: &view_levels,
+            placement: view_placement,
+            frames: 1,
+            interval: Some(meta.interval),
+            sample: VoxelFormat::F32,
+            calibration: meta.calibration,
+            orientations: [None; 3],
+            fill: Fill::FinestLevel(&fill),
+            cancel,
+            progress: &mut report,
+            sidecar: None,
+            metadata: &[],
+        };
+        writer
+            .placed_image(&group, &mut spec, scene_placement)
+            .map_err(|error| Error::new(error.to_string()))?;
+        (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, index + 1, total));
+    }
+    (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, total - 1, total));
+    let fill = |block: Block| -> Result<VoxelData, String> {
+        assert_eq!(
+            block.level, 0,
+            "a deconvolved volume fills its finest level"
+        );
+        check_memory(memory_budget, cancel, failure);
+        if cancel.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        state
+            .read_region(block.origin, block.extent)
+            .map(VoxelData::F32)
+    };
+    let mut report = |_: usize, _: usize| {};
+    let mut spec = ImageSpec {
+        name: "restored",
+        channels,
+        levels,
+        placement,
+        frames: 1,
+        interval: Some(meta.interval),
+        sample: VoxelFormat::F32,
+        calibration: meta.calibration,
+        orientations: [None; 3],
+        fill: Fill::FinestLevel(&fill),
+        cancel,
+        progress: &mut report,
+        sidecar: None,
+        metadata: &[],
+    };
+    writer
+        .image("restored", &mut spec)
+        .map_err(|error| Error::new(error.to_string()))?;
+    (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, total, total));
+    writer
+        .commit()
+        .map_err(|error| Error::new(error.to_string()))
 }
 
 fn prepare_all(dataset: &Dataset, time: u32, channel: usize) -> Result<Vec<Prepared>, Error> {
@@ -678,15 +930,27 @@ fn restore(
             detail: detail.to_string(),
         });
     };
-    let mut planned = |edge: u32, bytes: u64| {
+    let mut planned = |edge: u32, bytes: u64, total_bytes: u64| {
         (*notify.borrow_mut())(DeconvolveUpdate::Plan {
             edge,
             bytes,
+            total_bytes,
             budget_bytes: gpu_budget,
         });
     };
     let restorer = Restorer::shared().map_err(Error::new)?;
+    (*notify.borrow_mut())(DeconvolveUpdate::Gpu {
+        bytes: restorer.allocated_gpu_bytes(),
+    });
     let baseline = grana_log::memory::meter().bytes;
+    if let Some(budget) = memory_budget {
+        if let Some(detail) = memory_failure(budget) {
+            return Err(Error::new(detail));
+        }
+        if baseline > budget {
+            return Err(Error::new(memory_detail(baseline, budget)));
+        }
+    }
     let host_memory = memory_budget.map(|budget| budget.saturating_sub(baseline));
     let outcome = {
         let sink = grana_restore::JointSink::new(&mut iterations, &mut save)
@@ -745,4 +1009,220 @@ fn levels_of(extent: Extent, spacing: Spacing) -> Vec<Level> {
         levels.push(coarser);
     }
     levels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    use grana_optics::PsfParams;
+    use hdf5_pure::FileBuilder;
+
+    fn fixture(root: &std::path::Path, dims: [u32; 3], shift: f64) -> PathBuf {
+        let hdf5 = root.join("data.h5");
+        let xml = root.join("dataset.xml");
+        let [x, y, z] = dims;
+        let mut builder = FileBuilder::new();
+        let mut time = builder.create_group("t00000");
+        for setup in 0..2u32 {
+            let mut group = time.create_group(&format!("s{setup:02}"));
+            let mut level = group.create_group("0");
+            let mut values = Vec::with_capacity((x * y * z) as usize);
+            for zi in 0..z {
+                for yi in 0..y {
+                    for xi in 0..x {
+                        let value = 100 + (xi + 2 * yi + 3 * zi + setup) % 50;
+                        values.push(value as u16);
+                    }
+                }
+            }
+            level
+                .create_dataset("cells")
+                .with_u16_data(&values)
+                .with_shape(&[u64::from(z), u64::from(y), u64::from(x)]);
+            group.add_group(level.finish());
+            time.add_group(group.finish());
+        }
+        builder.add_group(time.finish());
+        builder.write(&hdf5).unwrap();
+        let setups = (0..2)
+            .map(|setup| {
+                format!(
+                    "<ViewSetup><id>{setup}</id><name>view {setup}</name><size>{x} {y} {z}</size><voxelSize><size>1.0 1.0 1.0</size><unit>micrometer</unit></voxelSize><attributes><channel>0</channel></attributes></ViewSetup>"
+                )
+            })
+            .collect::<String>();
+        let registrations = (0..2)
+            .map(|setup| {
+                let offset = if setup == 1 { shift } else { 0.0 };
+                format!(
+                    "<ViewRegistration timepoint=\"0\" setup=\"{setup}\"><ViewTransform type=\"affine\"><affine>1 0 0 {offset} 0 1 0 0 0 0 1 0</affine></ViewTransform></ViewRegistration>"
+                )
+            })
+            .collect::<String>();
+        let text = format!(
+            "<SpimData><BasePath>.</BasePath><SequenceDescription><ImageLoader format=\"bdv.hdf5\"><hdf5>data.h5</hdf5></ImageLoader><ViewSetups>{setups}</ViewSetups><Timepoints type=\"range\"><first>0</first><last>0</last></Timepoints></SequenceDescription><ViewRegistrations>{registrations}</ViewRegistrations></SpimData>"
+        );
+        std::fs::write(&xml, text).unwrap();
+        xml
+    }
+
+    fn workspace(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("grana-deconvolve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn psf() -> Psf {
+        Psf::theoretical(PsfParams::checked(1.4, 0.52, 1.33, 1.33, 0.0).unwrap())
+    }
+
+    #[test]
+    fn deconvolve_scene_round_trips_real_bdv_views_and_restored() {
+        grana_log::memory::reset_peak();
+        let root = workspace("scene");
+        let xml = fixture(&root, [32, 8, 4], 1.0);
+        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let settings = Settings::new(2, 0.0);
+        let output = root.join("scene.ome.zarr");
+        let request = DeconvolveRequest {
+            dataset: &dataset,
+            output: &output,
+            time: 0,
+            channel: 0,
+            settings: &settings,
+            resume: None,
+            gpu_budget: 1 << 30,
+            memory_budget: None,
+            scene: true,
+        };
+        let summary = deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
+        assert_eq!(summary.width(), 33);
+        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let scene = report.scene().expect("the scene output reports its graph");
+        assert_eq!(scene.systems().len(), 1);
+        assert_eq!(scene.transforms().len(), 3);
+        assert_eq!(scene.members().len(), 3);
+        assert!(scene.members().iter().all(|member| member.connected()));
+        let lines = scene.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("scene member view-0 system=physical connected=true")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("scene member restored system=physical connected=true")),
+            "{lines:?}"
+        );
+        let image = grana_format::zarr::Image::open(&output).unwrap();
+        assert_eq!(image.pyramid().level(0).extent(), Extent::new(33, 8, 4));
+        let data = image.read_region(0, 0, 0, 0..33, 0..8, 0..4).unwrap();
+        assert!(data.value(0).is_finite());
+        assert!(data.value(data.voxel_count() / 2) > 0.0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deconvolve_resumes_multichunk_bdv_after_interruption() {
+        grana_log::memory::reset_peak();
+        let root = workspace("resume");
+        let xml = fixture(&root, [320, 12, 8], 0.0);
+        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let settings = Settings::new(2, 0.0);
+        let output = root.join("resumed.ome.zarr");
+        let fingerprint = "bdv-multichunk-resume";
+        let stop = Cancel::new();
+        let trigger = stop.clone();
+        let first = DeconvolveRequest {
+            dataset: &dataset,
+            output: &output,
+            time: 0,
+            channel: 0,
+            settings: &settings,
+            resume: Some(grana_format::zarr::Resume::new(fingerprint, false)),
+            gpu_budget: 1 << 30,
+            memory_budget: None,
+            scene: false,
+        };
+        let interrupted = deconvolve_to(&first, &stop, &mut |update| {
+            if let DeconvolveUpdate::Progress(Stage::Write, done, _) = update
+                && done >= 1
+            {
+                trigger.trigger();
+            }
+        });
+        assert!(interrupted.is_err());
+        assert!(
+            grana_format::zarr::resume_chunks(&output, fingerprint) >= 1,
+            "the interrupted write recorded verified output chunks"
+        );
+        assert_eq!(crate::saved_iterations(&output, fingerprint), Some(2));
+        let second = DeconvolveRequest {
+            resume: Some(grana_format::zarr::Resume::new(fingerprint, true)),
+            ..first
+        };
+        let summary = deconvolve_to(&second, &Cancel::new(), &mut |_| {}).unwrap();
+        assert!(summary.resumed() >= 3, "resumed {}", summary.resumed());
+        assert_eq!(grana_format::zarr::resume_chunks(&output, fingerprint), 0);
+        assert_eq!(crate::saved_iterations(&output, fingerprint), None);
+        grana_format::zarr::validate_store(&output).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deconvolve_low_budgets_fail_with_over_budget_peaks() {
+        grana_log::memory::reset_peak();
+        let root = workspace("budget");
+        let xml = fixture(&root, [32, 8, 4], 0.0);
+        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let settings = Settings::new(1, 0.0);
+        let output = root.join("memory.ome.zarr");
+        let memory_request = DeconvolveRequest {
+            dataset: &dataset,
+            output: &output,
+            time: 0,
+            channel: 0,
+            settings: &settings,
+            resume: None,
+            gpu_budget: 1 << 30,
+            memory_budget: Some(1),
+            scene: false,
+        };
+        let error = deconvolve_to(&memory_request, &Cancel::new(), &mut |_| {})
+            .err()
+            .expect("the low memory budget fails")
+            .to_string();
+        assert!(error.contains("memory budget"), "{error}");
+        assert!(!output.exists());
+        let gpu_output = root.join("gpu.ome.zarr");
+        let gpu_request = DeconvolveRequest {
+            output: &gpu_output,
+            memory_budget: None,
+            gpu_budget: 1,
+            ..memory_request
+        };
+        let mut observed = 0u64;
+        let mut notify = |update: DeconvolveUpdate| match update {
+            DeconvolveUpdate::Gpu { bytes } => observed = observed.max(bytes),
+            DeconvolveUpdate::Plan { total_bytes, .. } => observed = observed.max(total_bytes),
+            _ => {}
+        };
+        let error = deconvolve_to(&gpu_request, &Cancel::new(), &mut notify)
+            .err()
+            .expect("the low graphics budget fails")
+            .to_string();
+        assert!(error.contains("graphics"), "{error}");
+        assert!(
+            observed > 1,
+            "the reported peak {observed} exceeds the one byte budget"
+        );
+        assert!(!gpu_output.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -262,7 +262,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     let core_voxels = voxels(core_dims);
     let estimate_voxels = voxels(estimate_dims);
     let mut total = core_voxels * 4 * 4 + estimate_voxels * 4;
-    let mut host_total = HOST_FIXED;
+    let mut cache_total = 0u64;
     let buffer_dims = |dims: [u32; 3]| if dims == [0; 3] { [1, 1, 1] } else { dims };
     for (index, view) in views.iter().enumerate() {
         let p = voxels(buffer_dims(view_p[index]));
@@ -273,15 +273,27 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
         total += (view.kernel.len() as u64 * 4).max(16);
     }
     for tile in &tiles {
-        let mut tile_host = tile.estimate.voxels() * 4;
+        for planned in &tile.views {
+            if let Some(q) = planned.q {
+                cache_total = cache_total.saturating_add(voxels(q.dims).saturating_mul(4));
+            }
+        }
+    }
+    let mut host_total = HOST_FIXED.saturating_add(cache_total);
+    for tile in &tiles {
+        let mut tile_host = tile.estimate.voxels().saturating_mul(4);
         let mut largest_q = 0u64;
         for planned in &tile.views {
             if let Some(q) = planned.q {
-                largest_q = largest_q.max(voxels(q.dims) * 4);
+                largest_q = largest_q.max(voxels(q.dims).saturating_mul(4));
             }
         }
         tile_host += largest_q;
-        host_total = host_total.max(HOST_FIXED + tile_host);
+        host_total = host_total.max(
+            HOST_FIXED
+                .saturating_add(cache_total)
+                .saturating_add(tile_host),
+        );
     }
     Plan {
         edge,
@@ -296,12 +308,17 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     }
 }
 
+pub(crate) struct Exceeded {
+    pub(crate) detail: String,
+    pub(crate) gpu_bytes: u64,
+}
+
 pub(crate) fn choose(
     shared: &JointGrid,
     views: &[JointView<'_>],
     allowance: u64,
     host_allowance: Option<u64>,
-) -> Result<Plan, String> {
+) -> Result<Plan, Exceeded> {
     let cap = shared.dims.into_iter().max().unwrap_or(1).max(1);
     let mut tried = 0u32;
     for candidate in CANDIDATES {
@@ -325,11 +342,14 @@ pub(crate) fn choose(
             limit as f64 / (1u64 << 20) as f64,
         )
     });
-    Err(format!(
-        "the tiled multi-view deconvolution needs {:.1} MiB of graphics memory, above the {:.1} MiB the graphics allowance leaves free{host}",
-        smallest.bytes as f64 / (1u64 << 20) as f64,
-        allowance as f64 / (1u64 << 20) as f64,
-    ))
+    Err(Exceeded {
+        detail: format!(
+            "the tiled multi-view deconvolution needs {:.1} MiB of graphics memory, above the {:.1} MiB the graphics allowance leaves free{host}",
+            smallest.bytes as f64 / (1u64 << 20) as f64,
+            allowance as f64 / (1u64 << 20) as f64,
+        ),
+        gpu_bytes: smallest.bytes,
+    })
 }
 
 fn voxels(dims: [u32; 3]) -> u64 {

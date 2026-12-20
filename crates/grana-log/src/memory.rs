@@ -44,6 +44,10 @@ pub fn reset_peak() {
     PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
+pub fn observe_peak(bytes: u64) {
+    PEAK.fetch_max(bytes, Ordering::Relaxed);
+}
+
 fn grow(bytes: u64) {
     COUNT.fetch_add(1, Ordering::Relaxed);
     TOTAL.fetch_add(bytes, Ordering::Relaxed);

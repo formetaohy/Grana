@@ -22,7 +22,7 @@ pub use buffer::storage as storage_buffer;
 pub use command::{InstanceCommands, MultiDraw};
 pub use device::{
     GpuAdapter, HEADLESS_FORMAT, Headless, Lost, LostKind, LostReport, adapter_filter, adapters,
-    health, persist,
+    allocated_bytes, health, persist,
 };
 pub use pipeline::Pipelines;
 pub use readback::{Poll, Readback, Watchdog, drain, drain_with};

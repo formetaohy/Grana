@@ -26,6 +26,19 @@ pub struct Request {
     pub columns: usize,
     pub channel: usize,
     pub series: usize,
+    pub scene: bool,
+}
+
+impl Request {
+    pub fn options(&self) -> crate::Options {
+        crate::Options {
+            rows: self.rows,
+            columns: self.columns,
+            channel: self.channel,
+            series: self.series,
+            scene: self.scene,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,14 +217,7 @@ fn stitch_run(
     if cancel.cancelled() {
         return Err(Error::new(CANCELLED));
     }
-    let manifest = crate::manifest::text(
-        &request.tiles,
-        request.rows,
-        request.columns,
-        request.channel,
-        request.series,
-        cancel,
-    )?;
+    let manifest = crate::manifest::text(&request.tiles, request.options(), cancel)?;
     let sidecar = manifest
         .as_deref()
         .map(|text| (crate::manifest::FILE, text));
@@ -230,46 +236,53 @@ fn stitch_run(
     );
     let levels = mosaic.levels();
     let channels = mosaic.channels();
-    let written = {
-        let fill = |block: Block| -> Result<VoxelData, String> {
-            assert_eq!(block.level, 0, "a stitched mosaic fills its finest level");
-            if cancel.cancelled() {
-                return Err(CANCELLED.to_string());
-            }
-            let mut values = vec![0.0f32; block.voxels()];
-            mosaic.fill(
-                block.frame,
-                block.channel,
-                block.origin,
-                block.extent,
-                &mut values,
-            )?;
-            Ok(VoxelData::F32(values))
-        };
-        let mut report = |done: usize, total: usize| progress(Stage::Write, done, total);
-        let mut image = ImageSpec {
-            name: &name,
-            channels: &channels,
-            levels: &levels,
-            placement: mosaic.placement,
-            frames: mosaic.frames,
-            interval: Some(mosaic.interval),
-            sample: grana_volume::VoxelFormat::F32,
-            calibration: mosaic.calibration,
-            orientations: [None; 3],
-            fill: Fill::FinestLevel(&fill),
-            cancel,
-            progress: &mut report,
-            sidecar,
-            metadata: &[],
-        };
-        match checkpoint {
-            Some(resume) => {
-                grana_format::zarr::write_image_resumable(&request.output, &mut image, resume)
-            }
-            None => grana_format::zarr::write_image(&request.output, &mut image),
+    let (bytes, resumed) = match request.scene {
+        true => {
+            let bytes = write_scene(request, &mosaic, sidecar, cancel, progress)?;
+            (bytes, mosaic.registration_resumed as u64)
         }
-        .map_err(|error| Error::new(error.to_string()))?
+        false => {
+            let fill = |block: Block| -> Result<VoxelData, String> {
+                assert_eq!(block.level, 0, "a stitched mosaic fills its finest level");
+                if cancel.cancelled() {
+                    return Err(CANCELLED.to_string());
+                }
+                let mut values = vec![0.0f32; block.voxels()];
+                mosaic.fill(
+                    block.frame,
+                    block.channel,
+                    block.origin,
+                    block.extent,
+                    &mut values,
+                )?;
+                Ok(VoxelData::F32(values))
+            };
+            let mut report = |done: usize, total: usize| progress(Stage::Write, done, total);
+            let mut image = ImageSpec {
+                name: &name,
+                channels: &channels,
+                levels: &levels,
+                placement: mosaic.placement,
+                frames: mosaic.frames,
+                interval: Some(mosaic.interval),
+                sample: grana_volume::VoxelFormat::F32,
+                calibration: mosaic.calibration,
+                orientations: [None; 3],
+                fill: Fill::FinestLevel(&fill),
+                cancel,
+                progress: &mut report,
+                sidecar,
+                metadata: &[],
+            };
+            let written = match checkpoint {
+                Some(resume) => {
+                    grana_format::zarr::write_image_resumable(&request.output, &mut image, resume)
+                }
+                None => grana_format::zarr::write_image(&request.output, &mut image),
+            }
+            .map_err(|error| Error::new(error.to_string()))?;
+            (written.bytes(), written.resumed())
+        }
     };
     if let Some(registration) = registration {
         registration.complete()?;
@@ -285,14 +298,143 @@ fn stitch_run(
         frames: mosaic.frames,
         series: request.series,
         levels: levels.len(),
-        bytes: written.bytes(),
+        bytes,
         decoded_bytes,
         decode_requested_bytes,
         plane_hits,
         plane_built,
         offsets: mosaic.offsets(),
-        resumed: written.resumed() + mosaic.registration_resumed as u64,
+        resumed: resumed + mosaic.registration_resumed as u64,
     })
+}
+
+fn write_scene(
+    request: &Request,
+    mosaic: &Mosaic,
+    sidecar: Option<(&str, &str)>,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
+) -> Result<u64, Error> {
+    let positions = &mosaic.positions[0];
+    if mosaic
+        .positions
+        .iter()
+        .skip(1)
+        .any(|frame| frame != positions)
+    {
+        return Err(Error::new(
+            "a scene stitch requires every frame to share one registration; stitch a single frame or write a fused image",
+        ));
+    }
+    let mut writer = grana_format::zarr::SceneWriter::create(&request.output)
+        .map_err(|error| Error::new(error.to_string()))?;
+    if let Some((name, text)) = sidecar {
+        writer.sidecar(name, text);
+    }
+    let total = mosaic.images.len();
+    let spacing = mosaic.spacing.axes();
+    let canvas = mosaic.extent;
+    for (index, image) in mosaic.images.iter().enumerate() {
+        if cancel.cancelled() {
+            return Err(Error::new(CANCELLED));
+        }
+        progress(Stage::Write, index, total);
+        let extent = image.pyramid().level(0).extent();
+        let offset = positions[index];
+        let placement = [
+            mosaic.placement[0]
+                + ((offset.x - mosaic.min.x) as f32 - 0.5 * canvas.x() as f32
+                    + 0.5 * extent.x() as f32)
+                    * spacing[0],
+            mosaic.placement[1]
+                + ((offset.y - mosaic.min.y) as f32 - 0.5 * canvas.y() as f32
+                    + 0.5 * extent.y() as f32)
+                    * spacing[1],
+            mosaic.placement[2],
+        ];
+        let tile_levels = levels_of(extent, mosaic.spacing);
+        let base = image.pyramid().channels();
+        let channels = (0..base.len())
+            .map(|channel| {
+                let info = &base[channel];
+                let data = info.intensity();
+                WriteChannel {
+                    name: info.name(),
+                    tint: info.tint(),
+                    data,
+                    window: info.display(),
+                    background: info.statistics().background().clamp(data.min(), data.max()),
+                    color_table: info.color_table(),
+                    illumination: info.illumination(),
+                    appearance: info.appearance(),
+                    no_data: NoData::zero(VoxelFormat::F32),
+                    semantics: VoxelSemantics::Scalar,
+                }
+            })
+            .collect::<Vec<_>>();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            assert_eq!(block.level, 0, "a scene tile fills its finest level");
+            if cancel.cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            let ranges = [
+                block.origin[0]..block.origin[0] + block.extent[0],
+                block.origin[1]..block.origin[1] + block.extent[1],
+                block.origin[2]..block.origin[2] + block.extent[2],
+            ];
+            let data = image
+                .read_region(
+                    block.frame,
+                    0,
+                    block.channel,
+                    &ranges,
+                    &grana_warp::Warp::IDENTITY,
+                )
+                .map_err(|error| error.to_string())?;
+            let values = (0..block.voxels())
+                .map(|voxel| data.value(voxel))
+                .collect::<Vec<f32>>();
+            Ok(VoxelData::F32(values))
+        };
+        let mut report = |_: usize, _: usize| {};
+        let group = format!("tile-{index}");
+        let mut spec = ImageSpec {
+            name: &group,
+            channels: &channels,
+            levels: &tile_levels,
+            placement,
+            frames: mosaic.frames,
+            interval: Some(mosaic.interval),
+            sample: grana_volume::VoxelFormat::F32,
+            calibration: mosaic.calibration,
+            orientations: [None; 3],
+            fill: Fill::FinestLevel(&fill),
+            cancel,
+            progress: &mut report,
+            sidecar: None,
+            metadata: &[],
+        };
+        writer
+            .image(&group, &mut spec)
+            .map_err(|error| Error::new(error.to_string()))?;
+        progress(Stage::Write, index + 1, total);
+    }
+    writer
+        .commit()
+        .map_err(|error| Error::new(error.to_string()))
+}
+
+fn levels_of(extent: Extent, spacing: Spacing) -> Vec<grana_volume::Level> {
+    let mut levels = vec![grana_volume::Level::new(extent, spacing)];
+    while levels.len() < LEVEL_LIMIT {
+        let coarser = levels[levels.len() - 1].coarser();
+        let coarse = coarser.extent();
+        if coarse.max_dimension() < LEVEL_FLOOR || coarse == levels[levels.len() - 1].extent() {
+            break;
+        }
+        levels.push(coarser);
+    }
+    levels
 }
 
 struct Mosaic {
@@ -848,9 +990,21 @@ mod tests {
             columns: 2,
             channel: 0,
             series: 0,
+            scene: false,
         };
         let cancel = Cancel::new();
-        let fingerprint = crate::fingerprint(&tiles, 1, 2, 0, 0, &cancel).unwrap();
+        let fingerprint = crate::fingerprint(
+            &tiles,
+            crate::Options {
+                rows: 1,
+                columns: 2,
+                channel: 0,
+                series: 0,
+                scene: false,
+            },
+            &cancel,
+        )
+        .unwrap();
         let interrupted = {
             let stop = cancel.clone();
             let mut progress = |stage: Stage, _: usize, _: usize| {
@@ -870,6 +1024,56 @@ mod tests {
         assert_eq!(
             crate::compute::saved_registration(&request.output, &fingerprint),
             0
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stitch_scene_writes_placed_tile_members_and_validates() {
+        let root = std::env::temp_dir().join(format!("grana-stitch-scene-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/nikon_brightfield.nd2");
+        let first = root.join("a.nd2");
+        let second = root.join("b.nd2");
+        std::fs::copy(&source, &first).unwrap();
+        std::fs::copy(&source, &second).unwrap();
+        let tiles = vec![
+            Source::file_series(first, 0),
+            Source::file_series(second, 0),
+        ];
+        let output = root.join("scene.ome.zarr");
+        let request = Request {
+            tiles,
+            output: output.clone(),
+            rows: 1,
+            columns: 2,
+            channel: 0,
+            series: 0,
+            scene: true,
+        };
+        let mut progress = |_: Stage, _: usize, _: usize| {};
+        let summary = stitch(&request, &Cancel::new(), &mut progress).unwrap();
+        assert!(summary.bytes() > 0);
+        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let scene = report.scene().expect("the stitch scene reports its graph");
+        assert_eq!(scene.systems().len(), 1);
+        assert_eq!(scene.transforms().len(), 2);
+        assert_eq!(scene.members().len(), 2);
+        assert!(scene.members().iter().all(|member| member.connected()));
+        assert_eq!(
+            scene
+                .members()
+                .iter()
+                .map(|member| member.path())
+                .collect::<Vec<_>>(),
+            vec!["tile-0", "tile-1"]
+        );
+        let image = grana_format::zarr::Image::open(&output).unwrap();
+        assert_eq!(
+            image.pyramid().level(0).extent(),
+            grana_volume::Extent::new(summary.width(), summary.height(), summary.depth())
         );
         let _ = std::fs::remove_dir_all(&root);
     }

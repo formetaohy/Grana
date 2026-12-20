@@ -2,6 +2,7 @@ mod assemble;
 mod graph;
 mod grid;
 mod member;
+mod report;
 
 use std::ops::Range;
 
@@ -19,6 +20,8 @@ use self::assemble::{calibration, channels, frames, interval};
 use self::graph::{display, endpoints, groups_of, intrinsic, links, nodes, reference, spatial};
 use self::grid::grid;
 use self::member::Member;
+pub use self::report::{SceneAxis, SceneInfo, SceneMember, SceneSystem, SceneTransform};
+use self::report::{SceneMember as ReportMember, SceneTransform as ReportTransform, steps};
 
 pub(crate) struct Scene {
     root: Root,
@@ -29,6 +32,7 @@ pub(crate) struct Scene {
     pyramid: Pyramid,
     systems: Vec<metadata::System>,
     transforms: usize,
+    info: SceneInfo,
 }
 
 impl Scene {
@@ -75,9 +79,36 @@ impl Scene {
                 ));
             }
         }
+        let mut sources = Vec::with_capacity(groups.len());
+        for (index, image) in images.iter().enumerate() {
+            sources.push(intrinsic(&nodes, &groups[index], image)?);
+        }
+        let reported_transforms = transforms
+            .iter()
+            .zip(endpoints.chunks(2))
+            .map(|(transform, pair)| {
+                ReportTransform::new(
+                    pair[0].path.clone(),
+                    pair[0].name.clone(),
+                    pair[1].path.clone(),
+                    pair[1].name.clone(),
+                    steps(transform),
+                )
+            })
+            .collect::<Vec<_>>();
+        let reported_members = groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| {
+                let source = sources[index];
+                let connected = graph::route(&resolved, &nodes, source, display).is_some();
+                ReportMember::new(group.clone(), nodes[source].name.clone(), connected)
+            })
+            .collect::<Vec<_>>();
+        let info = SceneInfo::new(systems.clone(), reported_transforms, reported_members);
         let mut members = Vec::with_capacity(groups.len());
         for (index, image) in images.into_iter().enumerate() {
-            let source = intrinsic(&nodes, &groups[index], &image)?;
+            let source = sources[index];
             let route = graph::route(&resolved, &nodes, source, display).ok_or_else(|| {
                 grid::metadata_error(
                     &tag,
@@ -127,6 +158,7 @@ impl Scene {
             pyramid,
             systems,
             transforms: transforms.len(),
+            info,
         })
     }
 
@@ -136,6 +168,10 @@ impl Scene {
 
     pub(crate) fn transforms(&self) -> usize {
         self.transforms
+    }
+
+    pub(crate) fn info(&self) -> &SceneInfo {
+        &self.info
     }
 
     pub(crate) fn name(&self) -> &str {

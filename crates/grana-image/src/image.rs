@@ -142,6 +142,10 @@ impl Image {
         self.vault.reader().format()
     }
 
+    pub fn scene_info(&self) -> Option<grana_format::zarr::SceneInfo> {
+        self.vault.reader().scene_info()
+    }
+
     pub fn identity(&self) -> Option<u64> {
         self.identity.identity()
     }

@@ -63,6 +63,7 @@ pub(crate) struct Gpu {
     joint: joint::Pipelines,
     workspaces: HashMap<[u32; 3], Vec<Pooled>>,
     pooled: u64,
+    init_bytes: u64,
 }
 
 impl Gpu {
@@ -83,6 +84,7 @@ impl Gpu {
                 ));
             }
         };
+        let init_bytes = grana_gpu::allocated_bytes(&headless.device).unwrap_or(0);
         Ok(Self {
             device: headless.device,
             queue: headless.queue,
@@ -90,7 +92,16 @@ impl Gpu {
             joint: pipelines.1,
             workspaces: HashMap::new(),
             pooled: 0,
+            init_bytes,
         })
+    }
+
+    pub(crate) fn allocated_bytes(&self) -> u64 {
+        grana_gpu::allocated_bytes(&self.device).unwrap_or(self.init_bytes)
+    }
+
+    fn reported_bytes(&self) -> Option<u64> {
+        grana_gpu::allocated_bytes(&self.device)
     }
 
     pub(crate) fn restore_batch(
@@ -279,22 +290,58 @@ impl Gpu {
         run: JointRun,
         sink: &mut JointSink<'_>,
     ) -> Result<JointOutcome, String> {
+        let init = self.init_bytes;
         let mut budget = run.budget.max(1);
         let mut attempts = 0u32;
-        let mut peak = 0u64;
+        let mut peak = init;
         loop {
             attempts += 1;
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
             let host_allowance = run.memory;
+            let available = budget.saturating_sub(init);
+            if available == 0 {
+                if let Some(planned) = sink.planned.as_deref_mut() {
+                    planned(0, 0, init);
+                }
+                return Err(format!(
+                    "the multi-view deconvolution graphics memory budget of {:.1} MiB is below the {:.1} MiB held by graphics initialization; raise --gpu-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
+                    budget as f64 / (1u64 << 20) as f64,
+                    init as f64 / (1u64 << 20) as f64,
+                ));
+            }
             let plan = match run.tile {
                 Some(edge) => crate::tile::plan(shared, views, edge),
-                None => crate::tile::choose(shared, views, budget, host_allowance)?,
+                None => match crate::tile::choose(shared, views, available, host_allowance) {
+                    Ok(plan) => plan,
+                    Err(exceeded) => {
+                        let required = init.saturating_add(exceeded.gpu_bytes);
+                        if let Some(planned) = sink.planned.as_deref_mut() {
+                            planned(0, exceeded.gpu_bytes, required);
+                        }
+                        return Err(format!(
+                            "{} (including {:.1} MiB of graphics initialization)",
+                            exceeded.detail,
+                            init as f64 / (1u64 << 20) as f64,
+                        ));
+                    }
+                },
             };
-            peak = peak.max(plan.bytes());
+            let planned_total = init.saturating_add(plan.bytes());
+            if plan.bytes() > available {
+                if let Some(planned) = sink.planned.as_deref_mut() {
+                    planned(plan.edge(), plan.bytes(), planned_total);
+                }
+                return Err(format!(
+                    "the tiled multi-view deconvolution needs {:.1} MiB of graphics memory, above the {:.1} MiB the graphics allowance leaves free; raise --gpu-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
+                    plan.bytes() as f64 / (1u64 << 20) as f64,
+                    available as f64 / (1u64 << 20) as f64,
+                ));
+            }
+            peak = peak.max(planned_total);
             if let Some(planned) = sink.planned.as_deref_mut() {
-                planned(plan.edge(), plan.bytes());
+                planned(plan.edge(), plan.bytes(), planned_total);
             }
             let restored = {
                 let workspace = joint::JointWorkspace::new(
@@ -307,6 +354,18 @@ impl Gpu {
                 );
                 match workspace {
                     Ok(workspace) => {
+                        let used = self.reported_bytes().unwrap_or(planned_total);
+                        peak = peak.max(used);
+                        if used > budget {
+                            if let Some(planned) = sink.planned.as_deref_mut() {
+                                planned(plan.edge(), plan.bytes(), used);
+                            }
+                            return Err(format!(
+                                "the multi-view deconvolution workspace holds {:.1} MiB of graphics memory, above the {:.1} MiB budget; raise --gpu-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
+                                used as f64 / (1u64 << 20) as f64,
+                                budget as f64 / (1u64 << 20) as f64,
+                            ));
+                        }
                         let mut front = Spill::create(shared.dims)?;
                         front.copy_from(&initial)?;
                         workspace.run(
@@ -337,7 +396,7 @@ impl Gpu {
                     return Err(report.detail);
                 }
                 (Err(detail), None) => {
-                    let next = (budget / 2).max(JOINT_FLOOR);
+                    let next = (budget / 2).max(init.saturating_add(JOINT_FLOOR));
                     if attempts < JOINT_ATTEMPTS
                         && retryable(&detail)
                         && next < budget

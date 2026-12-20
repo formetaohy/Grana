@@ -48,10 +48,13 @@ pub(super) fn place(
     if grana_stitch::current(
         &path,
         &tiles,
-        spec.rows(),
-        spec.columns(),
-        channel,
-        series,
+        grana_stitch::Options {
+            rows: spec.rows(),
+            columns: spec.columns(),
+            channel,
+            series,
+            scene: false,
+        },
         cancel,
     ) {
         dataset.set_stitched(path);
@@ -75,6 +78,7 @@ pub(super) fn place(
         columns: spec.columns(),
         channel,
         series,
+        scene: false,
     };
     let mut report = |_: grana_stitch::Stage, done: usize, total: usize| {
         let _ = progress.events.send(Event::Progress {

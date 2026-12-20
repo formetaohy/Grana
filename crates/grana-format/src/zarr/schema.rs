@@ -263,6 +263,21 @@ pub(crate) fn spatial_transform(matrix: [[f64; 3]; 3], spatial: usize) -> Value 
     }
 }
 
+pub(crate) fn placed_transform(matrix: [[f64; 3]; 3], offset: [f64; 3]) -> Value {
+    if offset == [0.0; 3] {
+        return spatial_transform(matrix, 3);
+    }
+    let rows = (0..3)
+        .map(|row| {
+            (0..3)
+                .map(|column| matrix[row][column])
+                .chain(std::iter::once(offset[row]))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    json!({ "type": "affine", "affine": rows })
+}
+
 fn determinant(columns: &[[f64; 3]; 3], spatial: usize) -> f64 {
     if spatial == 2 {
         return columns[0][0] * columns[1][1] - columns[0][1] * columns[1][0];

@@ -41,6 +41,7 @@ pub struct Validation {
     consolidated: bool,
     systems: usize,
     transforms: usize,
+    scene: Option<crate::zarr::SceneInfo>,
 }
 
 impl Validation {
@@ -118,6 +119,10 @@ impl Validation {
 
     pub fn transforms(&self) -> usize {
         self.transforms
+    }
+
+    pub fn scene(&self) -> Option<&crate::zarr::SceneInfo> {
+        self.scene.as_ref()
     }
 }
 
@@ -318,6 +323,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             consolidated,
             systems: summary.systems,
             transforms: summary.transforms,
+            scene: None,
         });
     }
     if let Some(collection) = collection::collection(&root)? {
@@ -353,6 +359,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
             consolidated,
             systems: summary.systems,
             transforms: summary.transforms,
+            scene: None,
         });
     }
     let image = Image::open_root(root.clone(), "/")?;
@@ -377,6 +384,7 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         consolidated,
         systems: summary.systems,
         transforms: summary.transforms,
+        scene: image.scene_info(),
     })
 }
 
@@ -431,6 +439,7 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
         consolidated,
         systems: summary.systems,
         transforms: summary.transforms,
+        scene: None,
     })
 }
 

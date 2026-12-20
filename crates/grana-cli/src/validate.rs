@@ -105,6 +105,11 @@ fn validate_zarr(target: &Path) -> Result<String, Error> {
             validation.transforms()
         ));
     }
+    if let Some(scene) = validation.scene() {
+        for line in scene.lines() {
+            output.push_str(&format!("{line}\n"));
+        }
+    }
     if validation.kind() == grana_format::zarr::ValidationKind::SpatialData {
         output.push_str(&format!(
             "elements images={} labels={} shapes={} points={} tables={}\n",

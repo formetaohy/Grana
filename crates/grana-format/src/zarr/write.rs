@@ -171,13 +171,13 @@ pub(crate) fn build_group(
                 sample.bytes() as u64,
                 memory,
                 default_threads,
-            );
-            (
+            )?;
+            Ok((
                 Plan::new(level, extent(*held), block, subchunk, frames, channels),
                 threads,
-            )
+            ))
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, String>>()?;
     let total = plans
         .iter()
         .map(|(plan, _)| Plan::count(plan))
@@ -746,13 +746,13 @@ fn choose_block(
     bytes: u64,
     memory: Option<u64>,
     default_threads: usize,
-) -> (Chunk, Chunk, usize) {
+) -> Result<(Chunk, Chunk, usize), String> {
     let Some(limit) = memory else {
-        return (
+        return Ok((
             Chunk::new(shape::shard(extent)),
             Chunk::new(shape::inner(extent)),
             default_threads,
-        );
+        ));
     };
     let candidates = block_candidates(extent);
     for (chunk, subchunk) in &candidates {
@@ -764,13 +764,19 @@ fn choose_block(
             continue;
         }
         let threads = default_threads.min((limit / per_thread).max(1) as usize);
-        return (Chunk::new(*chunk), Chunk::new(*subchunk), threads);
+        return Ok((Chunk::new(*chunk), Chunk::new(*subchunk), threads));
     }
-    let (chunk, subchunk) = candidates
+    let (chunk, _) = candidates
         .last()
         .copied()
         .expect("a block candidate list holds its smallest shape");
-    (Chunk::new(chunk), Chunk::new(subchunk), 1)
+    let voxels = u64::from(chunk[0])
+        .saturating_mul(u64::from(chunk[1]))
+        .saturating_mul(u64::from(chunk[2]));
+    let needed = voxels.saturating_mul(bytes).saturating_mul(8);
+    Err(format!(
+        "the output write needs at least {needed} bytes of host memory per chunk, above the {limit} bytes left by the memory budget; raise --memory-budget, lower --jobs or process a smaller extent"
+    ))
 }
 
 fn chunk_shape(plan: &Plan) -> [u64; 5] {
@@ -1086,6 +1092,59 @@ mod tests {
         std::fs::write(&metadata_path, serde_json::to_vec(&document).unwrap()).unwrap();
         let error = crate::zarr::validate_store(&path).unwrap_err().to_string();
         assert!(error.contains("orientation"), "{error}");
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn budgeted_write_rejects_a_memory_budget_below_one_chunk() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-budget-test-{}.ome.zarr",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        let levels = [Level::new(
+            Extent::new(4, 4, 1),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::F32(0.0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::F32(vec![1.0; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut spec = ImageSpec {
+            name: "budget",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 1,
+            interval: Some(1.0),
+            sample: VoxelFormat::F32,
+            calibration: Calibration::Declared,
+            orientations: [None; 3],
+            fill: Fill::EveryLevel(&fill),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        };
+        let error = write_image_budgeted(&path, &mut spec, Some(1))
+            .err()
+            .expect("the low memory budget fails")
+            .to_string();
+        assert!(error.contains("host memory"), "{error}");
+        assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&path);
     }
 

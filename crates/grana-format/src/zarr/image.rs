@@ -191,6 +191,13 @@ impl Image {
         }
     }
 
+    pub fn scene_info(&self) -> Option<crate::zarr::SceneInfo> {
+        match &self.kind {
+            Kind::Group(_) => None,
+            Kind::Scene(scene) => Some(scene.info().clone()),
+        }
+    }
+
     pub fn stamps(
         &self,
         level: usize,
