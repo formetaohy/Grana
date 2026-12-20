@@ -23,10 +23,9 @@ pub(crate) fn run(arguments: SynthesizeArgs) -> Result<String, Error> {
                 stream.failed(&error);
             }
             let detail = error.to_string();
-            Err(match stream.streaming() {
-                true => Error::failed(detail),
-                false => Error::failed_with(detail, stream.finish()),
-            })
+            let streaming = stream.streaming();
+            let output = stream.finish();
+            Err(error.streamed(detail, output, streaming))
         }
     }
 }
@@ -55,7 +54,10 @@ fn execute(
         )
     })?;
     grana_synth::check_file(&arguments.spec).map_err(|error| {
-        Error::failed(format!("failed to validate the synthetic volume: {error}"))
+        Error::hinted(
+            format!("failed to validate the synthetic volume: {error}"),
+            "fix the synthesis spec toml; run `grana synthesize <spec> <output> --dry-run` to validate it",
+        )
     })?;
     grana_plan::validate_target(
         "synthesize",
@@ -66,13 +68,25 @@ fn execute(
     let fingerprint = grana_plan::Fingerprint::new("synthesize")
         .field("spec", hex(&grana_file::sha256_bytes(&spec_bytes)))
         .finish();
-    let state = grana_plan::State::of("synthesize", &arguments.output, &fingerprint);
-    let plan = grana_plan::Plan::new("synthesize", &arguments.output, fingerprint.clone(), state)
-        .step("prepare", format!("read spec {}", arguments.spec.display()))
-        .step(
-            "write",
-            format!("write ome-zarr to {}", arguments.output.display()),
-        );
+    let saved = match arguments.resume {
+        true => grana_format::zarr::resume_chunks(&arguments.output, &fingerprint),
+        false => 0,
+    };
+    let state = match grana_plan::State::of("synthesize", &arguments.output, &fingerprint) {
+        grana_plan::State::UpToDate => grana_plan::State::UpToDate,
+        _ if saved > 0 => grana_plan::State::Resume,
+        other => other,
+    };
+    let mut plan =
+        grana_plan::Plan::new("synthesize", &arguments.output, fingerprint.clone(), state)
+            .step("prepare", format!("read spec {}", arguments.spec.display()))
+            .step(
+                "write",
+                format!("write ome-zarr to {}", arguments.output.display()),
+            );
+    if saved > 0 {
+        plan = plan.step("resume", format!("{saved} verified chunks"));
+    }
     stream.emit("plan", plan.event());
     if arguments.dry_run {
         return Ok(plan.dry_run());
@@ -91,15 +105,17 @@ fn execute(
         input.poll_cancel(stream);
         stream.progress("write", done, total);
     };
-    let outcome = grana_synth::synthesize_file_with(
+    let outcome = grana_synth::synthesize_file_resumable(
         &arguments.spec,
         &arguments.output,
+        &fingerprint,
+        arguments.resume,
         &cancel,
         &mut progress,
     );
     drop(progress);
     input.poll_cancel(stream);
-    outcome.map_err(|error| {
+    let resumed = outcome.map_err(|error| {
         if cancel.cancelled() {
             Error::failed("cancelled")
         } else {
@@ -108,6 +124,9 @@ fn execute(
     })?;
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
+    }
+    if resumed > 0 {
+        stream.emit("resumed", resumed);
     }
     grana_artifact::record_path_with("synthesize", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the synthetic volume was written but {error}")))?;

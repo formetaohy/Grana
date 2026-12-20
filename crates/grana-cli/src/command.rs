@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     about = "Microscopy visualization and analysis for AI agents",
     arg_required_else_help = true,
-    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, metrics, done, failed.\n  The metrics event reports elapsed_ms, peak_memory_bytes, peak_gpu_bytes, cache_hits and retries before done or failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output with file digests and task metrics.\n  grana verify <path> checks every recorded file size and sha256 digest and prints the recorded metrics.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n  Session and project build keep digest-verified step checkpoints, accept --resume and report resumed counts in events.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, metrics, done, failed.\n  The metrics event reports elapsed_ms, peak_memory_bytes, peak_gpu_bytes, cache_hits and retries before done or failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output with file digests and task metrics.\n  grana verify <path> checks every recorded file size and sha256 digest and prints the recorded metrics.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n  Session and project build keep digest-verified step checkpoints, accept --resume and report resumed counts in events.\n  Analyze keeps verified segment, measure and export stage checkpoints; stitch, deconvolve and synthesize keep verified chunk checkpoints.\n  These commands accept --resume, clean damaged or orphan artifacts, and emit a resumed event with the reused count.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -42,7 +42,7 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Run an analysis protocol across datasets",
-        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --dry-run\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana verify results/"
+        after_help = "Examples:\n  grana analyze protocol.toml datasets/ results/ --jobs 4\n  grana analyze protocol.toml datasets/ results/ --dry-run\n  grana analyze protocol.toml dataset.ome.zarr results/ --events --control\n  grana analyze protocol.toml datasets/ results/ --resume --events\n  grana verify results/"
     )]
     Analyze(AnalyzeArgs),
     #[command(
@@ -60,17 +60,17 @@ pub(crate) enum Command {
     },
     #[command(
         about = "Stitch tiled images into an ome-zarr dataset",
-        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --dry-run\n  grana stitch tiles/ stitched.ome.zarr 2x3 --events --control\n  grana verify stitched.ome.zarr"
+        after_help = "Examples:\n  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0\n  grana stitch tiles/ stitched.ome.zarr 2x3 --dry-run\n  grana stitch tiles/ stitched.ome.zarr 2x3 --events --control\n  grana stitch tiles/ stitched.ome.zarr 2x3 --resume --events\n  grana verify stitched.ome.zarr"
     )]
     Stitch(StitchArgs),
     #[command(
         about = "Deconvolve a multi-view bdv dataset",
-        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events"
+        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --resume --events"
     )]
     Deconvolve(DeconvolveArgs),
     #[command(
         about = "Write a synthetic ome-zarr dataset from a toml spec",
-        after_help = "Examples:\n  grana synthesize spec.toml out.ome.zarr\n  grana synthesize spec.toml out.ome.zarr --dry-run\n  grana synthesize spec.toml out.ome.zarr --events --control"
+        after_help = "Examples:\n  grana synthesize spec.toml out.ome.zarr\n  grana synthesize spec.toml out.ome.zarr --dry-run\n  grana synthesize spec.toml out.ome.zarr --events --control\n  grana synthesize spec.toml out.ome.zarr --resume --events"
     )]
     Synthesize(SynthesizeArgs),
     #[command(
@@ -325,6 +325,11 @@ pub(crate) struct AnalyzeArgs {
     #[arg(long, help = "Also export derived channels")]
     pub channels: bool,
     #[arg(
+        long,
+        help = "Resume incomplete datasets from their verified segment, measure and export stage checkpoints"
+    )]
+    pub resume: bool,
+    #[arg(
         long = "dry-run",
         help = "Print the validated plan and fingerprint without writing"
     )]
@@ -496,6 +501,8 @@ pub(crate) struct StitchArgs {
     pub channel: usize,
     #[arg(long, default_value_t = 0, help = "Series index to stitch")]
     pub series: usize,
+    #[arg(long, help = "Resume a stitch from its verified chunk checkpoints")]
+    pub resume: bool,
     #[arg(
         long = "dry-run",
         help = "Print the validated plan and fingerprint without writing"
@@ -540,6 +547,11 @@ pub(crate) struct DeconvolveArgs {
     #[arg(long, default_value_t = 0.0, help = "Imaging depth in micrometres")]
     pub depth: f32,
     #[arg(
+        long,
+        help = "Resume a deconvolution write from its verified chunk checkpoints"
+    )]
+    pub resume: bool,
+    #[arg(
         long = "dry-run",
         help = "Print the validated plan and fingerprint without writing"
     )]
@@ -556,6 +568,11 @@ pub(crate) struct SynthesizeArgs {
     pub spec: PathBuf,
     #[arg(help = "Destination ome-zarr folder or .ozx single-file archive")]
     pub output: PathBuf,
+    #[arg(
+        long,
+        help = "Resume a synthesis write from its verified chunk checkpoints"
+    )]
+    pub resume: bool,
     #[arg(
         long = "dry-run",
         help = "Print the validated plan and fingerprint without writing"

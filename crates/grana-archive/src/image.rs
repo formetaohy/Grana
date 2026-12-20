@@ -175,6 +175,7 @@ pub struct Written {
     frames: u32,
     levels: usize,
     bytes: u64,
+    resumed: u64,
 }
 
 impl Written {
@@ -193,7 +194,18 @@ impl Written {
             frames,
             levels,
             bytes,
+            resumed: 0,
         }
+    }
+
+    #[must_use]
+    pub fn with_resumed(mut self, resumed: u64) -> Self {
+        self.resumed = resumed;
+        self
+    }
+
+    pub fn resumed(&self) -> u64 {
+        self.resumed
     }
 
     pub fn path(&self) -> &Path {

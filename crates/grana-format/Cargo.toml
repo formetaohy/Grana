@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-archive = { workspace = true }
+grana-checkpoint = { workspace = true }
 grana-file = { workspace = true }
 grana-log = { workspace = true }
 grana-net = { workspace = true }

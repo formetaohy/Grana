@@ -83,6 +83,31 @@ impl Error {
         self
     }
 
+    pub(crate) fn with_hint(mut self, hint: Option<&'static str>) -> Self {
+        match &mut self {
+            Self::Failed { hint: held, .. } | Self::Invalid { hint: held, .. } => {
+                if held.is_none() {
+                    *held = hint;
+                }
+            }
+            Self::Update(_) | Self::Protocol(_) => {}
+        }
+        self
+    }
+
+    pub(crate) fn streamed(self, detail: String, output: String, streaming: bool) -> Self {
+        match self {
+            Self::Failed { hint, notes, .. } => Self::Failed {
+                detail,
+                output: if streaming { String::new() } else { output },
+                hint,
+                notes,
+            },
+            Self::Invalid { hint, .. } => Self::Invalid { detail, hint },
+            other => other,
+        }
+    }
+
     fn notes(&self) -> &[String] {
         match self {
             Self::Failed { notes, .. } => notes,

@@ -190,12 +190,18 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 true => Vec::new(),
                 false => recovery_notes(&request),
             };
+            let hint = match &fault {
+                Fault::InputMissing { .. } => Some(
+                    "check the dataset path or url; run `grana inspect <input>` to verify the dataset opens",
+                ),
+                _ => None,
+            };
             let detail = fault.to_string();
             let error = match stream.streaming() {
                 true => Error::failed(detail),
                 false => Error::failed_with(detail, stream.finish()),
             };
-            Err(error.with_notes(notes))
+            Err(error.with_hint(hint).with_notes(notes))
         }
     }
 }

@@ -24,10 +24,9 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
                 stream.failed(&error);
             }
             let detail = error.to_string();
-            Err(match stream.streaming() {
-                true => Error::failed(detail),
-                false => Error::failed_with(detail, stream.finish()),
-            })
+            let streaming = stream.streaming();
+            let output = stream.finish();
+            Err(error.streamed(detail, output, streaming))
         }
     }
 }
@@ -165,25 +164,37 @@ fn execute(
         )
         .field("origin", format!("{:?}", dataset.origin()))
         .finish();
-    let state = grana_plan::State::of("deconvolve", &arguments.output, &fingerprint);
-    let plan = grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state)
-        .step(
-            "open",
-            format!("{} views at timepoint {}", views, arguments.timepoint),
-        )
-        .step(
-            "prepare",
-            format!(
-                "{} iterations damping {}",
-                arguments.iterations, arguments.tikhonov
-            ),
-        )
-        .step("register", "map registered views onto the joint grid")
-        .step("restore", "run joint Richardson-Lucy iterations")
-        .step(
-            "write",
-            format!("write ome-zarr to {}", arguments.output.display()),
-        );
+    let saved = match arguments.resume {
+        true => grana_format::zarr::resume_chunks(&arguments.output, &fingerprint),
+        false => 0,
+    };
+    let state = match grana_plan::State::of("deconvolve", &arguments.output, &fingerprint) {
+        grana_plan::State::UpToDate => grana_plan::State::UpToDate,
+        _ if saved > 0 => grana_plan::State::Resume,
+        other => other,
+    };
+    let mut plan =
+        grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state)
+            .step(
+                "open",
+                format!("{} views at timepoint {}", views, arguments.timepoint),
+            )
+            .step(
+                "prepare",
+                format!(
+                    "{} iterations damping {}",
+                    arguments.iterations, arguments.tikhonov
+                ),
+            )
+            .step("register", "map registered views onto the joint grid")
+            .step("restore", "run joint Richardson-Lucy iterations")
+            .step(
+                "write",
+                format!("write ome-zarr to {}", arguments.output.display()),
+            );
+    if saved > 0 {
+        plan = plan.step("resume", format!("{saved} verified chunks"));
+    }
     stream.emit("plan", plan.event());
     if arguments.dry_run {
         return Ok(plan.dry_run());
@@ -205,26 +216,31 @@ fn execute(
         }
         stream.progress(stage.name(), done, total);
     };
-    let summary = grana_stitch::deconvolve_to(
-        &dataset,
-        &arguments.output,
-        arguments.timepoint as u32,
-        0,
-        &settings,
-        &cancel,
-        &mut progress,
-    )
-    .map_err(|error| {
-        if cancel.cancelled() {
-            Error::failed("cancelled")
-        } else {
-            Error::failed(format!("the multi-view deconvolution failed: {error}"))
-        }
-    })?;
+    let request = grana_stitch::DeconvolveRequest {
+        dataset: &dataset,
+        output: &arguments.output,
+        time: arguments.timepoint as u32,
+        channel: 0,
+        settings: &settings,
+        resume: arguments
+            .resume
+            .then(|| grana_format::zarr::Resume::new(&fingerprint, true)),
+    };
+    let summary =
+        grana_stitch::deconvolve_to(&request, &cancel, &mut progress).map_err(|error| {
+            if cancel.cancelled() {
+                Error::failed("cancelled")
+            } else {
+                Error::failed(format!("the multi-view deconvolution failed: {error}"))
+            }
+        })?;
     drop(progress);
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
+    }
+    if summary.resumed() > 0 {
+        stream.emit("resumed", summary.resumed());
     }
     grana_log::info!(
         target: "grana::deconvolve",

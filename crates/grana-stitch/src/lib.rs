@@ -9,8 +9,10 @@ mod tile;
 pub use bdv::{load, load_bdv};
 pub use manifest::{current, fingerprint};
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
-pub use multiview::{Dataset, Reconstruction, Settings, View, deconvolve, deconvolve_to};
-pub use run::{Request, Stage, Summary, stitch};
+pub use multiview::{
+    Dataset, DeconvolveRequest, Reconstruction, Settings, View, deconvolve, deconvolve_to,
+};
+pub use run::{Request, Stage, Summary, stitch, stitch_resumable};
 pub use tile::{Folder, folder, folder_remote};
 
 #[derive(Debug, thiserror::Error)]

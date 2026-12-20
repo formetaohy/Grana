@@ -11,6 +11,7 @@ mod frame;
 mod hcs;
 mod identity;
 mod image;
+mod journal;
 mod label;
 mod matrix;
 mod metadata;
@@ -41,6 +42,7 @@ pub use hcs::{
     Field, Kind as GroupKind, Plate, Well, group_path, kind as group_kind, open as open_plate,
 };
 pub use image::{GroupImage, Image, outlines};
+pub use journal::directory as checkpoint_directory;
 pub use label::{
     ArchiveSpec as LabelArchiveSpec, Label, LabelSpec, Labels, Written,
     read_archive as read_label_archive, write as write_labels,
@@ -62,4 +64,4 @@ pub use spatial_write::{
 };
 pub use tables::{Cell, DataFrame, Embed, Matrix, Raw, Table, Tables, Uns};
 pub use tile::{Decode, clear as clear_decode_cache, drain as drain_decode};
-pub use write::write_image;
+pub use write::{Resume, resume_chunks, write_image, write_image_resumable};

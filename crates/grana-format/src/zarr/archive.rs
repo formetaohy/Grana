@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use grana_archive::ImageSpec;
 
 use crate::zarr::error::Error;
+use crate::zarr::journal::Journal;
 use crate::zarr::label::{self, LabelSpec};
 use crate::zarr::ozx;
 use crate::zarr::write;
@@ -15,6 +16,7 @@ pub struct Archive {
     staging: PathBuf,
     atomic: Option<grana_file::Atomic>,
     cleanup: Option<PathBuf>,
+    journal: Option<Journal>,
     archive: bool,
     group: Option<String>,
     version: Option<String>,
@@ -53,6 +55,7 @@ impl Archive {
                 staging: staging.clone(),
                 atomic: None,
                 cleanup: Some(staging),
+                journal: None,
                 archive: true,
                 group: None,
                 version: None,
@@ -71,6 +74,7 @@ impl Archive {
             staging,
             atomic: Some(atomic),
             cleanup: None,
+            journal: None,
             archive: false,
             group: None,
             version: None,
@@ -78,9 +82,54 @@ impl Archive {
         })
     }
 
+    pub(crate) fn resumable(path: &Path, expected: u64, journal: Journal) -> Result<Self, Error> {
+        let archive = ozx::is_archive(path);
+        if archive {
+            if path.is_dir() {
+                return Err(fault(path, "the destination is a folder".to_string()));
+            }
+            grana_file::require(path, expected).map_err(|error| fault(path, error.to_string()))?;
+            let staging = journal.staging().to_path_buf();
+            return Ok(Self {
+                root: path.to_path_buf(),
+                staging,
+                atomic: None,
+                cleanup: None,
+                journal: Some(journal),
+                archive: true,
+                group: None,
+                version: None,
+                labels: Vec::new(),
+            });
+        }
+        if path.is_file() {
+            return Err(fault(path, "the destination is a file".to_string()));
+        }
+        grana_file::require(path, expected).map_err(|error| fault(path, error.to_string()))?;
+        let staging = journal.staging().to_path_buf();
+        let atomic = grana_file::Atomic::adopt_directory(path, &staging)
+            .map_err(|error| fault(path, error.to_string()))?;
+        Ok(Self {
+            root: path.to_path_buf(),
+            staging,
+            atomic: Some(atomic),
+            cleanup: None,
+            journal: Some(journal),
+            archive: false,
+            group: None,
+            version: None,
+            labels: Vec::new(),
+        })
+    }
+
+    pub fn resumed(&self) -> u64 {
+        self.journal.as_ref().map_or(0, Journal::resumed)
+    }
+
     pub fn image(&mut self, spec: &mut ImageSpec<'_>) -> Result<(), Error> {
         spec.check();
-        write::build(&self.staging, spec).map_err(|detail| fault(&self.root, detail))?;
+        write::build(&self.staging, spec, self.journal.as_ref())
+            .map_err(|detail| fault(&self.root, detail))?;
         if spec.cancelled() {
             return Err(fault(&self.root, write::CANCELLED.to_string()));
         }
@@ -122,6 +171,11 @@ impl Archive {
             if let Some(path) = self.cleanup.take() {
                 let _ = std::fs::remove_dir_all(path);
             }
+            if let Some(journal) = self.journal.take() {
+                journal
+                    .complete()
+                    .map_err(|error| fault(&self.root, error.to_string()))?;
+            }
             return Ok(bytes);
         }
         let atomic = self.atomic.take().expect("the directory archive is open");
@@ -137,6 +191,11 @@ impl Archive {
                 format!("failed to move the dataset into place: {error}"),
             )
         })?;
+        if let Some(journal) = self.journal.take() {
+            journal
+                .complete()
+                .map_err(|error| fault(&self.root, error.to_string()))?;
+        }
         Ok(bytes)
     }
 }

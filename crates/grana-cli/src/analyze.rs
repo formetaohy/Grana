@@ -42,6 +42,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
         project: arguments.project,
         channels: arguments.channels,
+        resume: arguments.resume,
         capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
         clock: grana_pipeline::Clock::default(),
     };
@@ -94,6 +95,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 }
                 BatchEvent::Progress { index, done, total } => {
                     stream.progress(&index.to_string(), done, total);
+                }
+                BatchEvent::Resumed { index, stages } => {
+                    stream.emit("resumed", format!("{index} {stages}"));
                 }
                 BatchEvent::Dataset { index, outcome } => {
                     let name = names
@@ -195,7 +199,10 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 return Err(match stream.streaming() {
                     true => Error::failed(detail),
                     false => Error::failed_with(detail, stream.finish()),
-                });
+                }
+                .with_hint(Some(
+                    "rerun with --resume to continue from verified stage checkpoints",
+                )));
             }
         }
     }
@@ -212,7 +219,10 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         return Err(match stream.streaming() {
             true => Error::failed(detail),
             false => Error::failed_with(detail, stream.finish()),
-        });
+        }
+        .with_hint(Some(
+            "fix the failing dataset or protocol, then rerun with --resume to continue from verified stage checkpoints",
+        )));
     }
     recorded.map_err(|error| Error::failed(format!("the batch finished but {error}")))?;
     Ok(stream.finish())

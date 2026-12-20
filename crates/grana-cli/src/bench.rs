@@ -403,6 +403,7 @@ fn analyze_report(
             jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
             project: false,
             channels: false,
+            resume: index > 0,
             capture: Some(Arc::new(crate::capture::OfflineCapture::new())),
             clock: grana_pipeline::Clock::default(),
         });

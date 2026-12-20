@@ -19,6 +19,7 @@ grana-engine = { workspace = true }
 grana-event = { workspace = true }
 grana-exec = { workspace = true }
 grana-file = { workspace = true }
+grana-format = { workspace = true }
 grana-figure = { workspace = true }
 grana-gpu = { workspace = true }
 grana-i18n = { workspace = true }

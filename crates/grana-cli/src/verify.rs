@@ -33,5 +33,8 @@ pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
     Err(Error::failed_with(
         format!("the artifact at {} failed verification", target.display()),
         output,
-    ))
+    )
+    .with_hint(Some(
+        "re-run the command that wrote the artifact or remove the corrupted output",
+    )))
 }

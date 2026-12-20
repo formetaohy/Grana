@@ -35,6 +35,7 @@ pub struct Atomic {
     backup: PathBuf,
     directory: bool,
     committed: bool,
+    retain: bool,
     lease: Option<Lease>,
 }
 
@@ -54,6 +55,29 @@ impl Atomic {
         let atomic = Self::new(target, true)?;
         fs::create_dir_all(&atomic.staging)?;
         Ok(atomic)
+    }
+
+    pub fn adopt_directory(target: &Path, staging: &Path) -> io::Result<Self> {
+        if !staging.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("the staging folder {} does not exist", staging.display()),
+            ));
+        }
+        let name = segment(target)?;
+        let lease = Lease::acquire(target)?;
+        let backup = backup_path(target);
+        clear_staging(parent(target), &name)?;
+        restore_backup(target)?;
+        Ok(Self {
+            target: target.to_path_buf(),
+            staging: staging.to_path_buf(),
+            backup,
+            directory: true,
+            committed: false,
+            retain: true,
+            lease: Some(lease),
+        })
     }
 
     pub fn staging(&self) -> &Path {
@@ -132,6 +156,7 @@ impl Atomic {
             backup,
             directory,
             committed: false,
+            retain: false,
             lease: Some(lease),
         })
     }
@@ -139,7 +164,7 @@ impl Atomic {
 
 impl Drop for Atomic {
     fn drop(&mut self) {
-        if self.committed {
+        if self.committed || self.retain {
             return;
         }
         let _ = remove_if_present(&self.staging);

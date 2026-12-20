@@ -450,6 +450,7 @@ impl Session {
             jobs: self.batch_jobs,
             project: self.batch_project,
             channels: self.batch_channels,
+            resume: false,
             capture: self.capturer.as_ref().map(|factory| factory()),
             clock: self.clock.clone(),
         }));
@@ -548,6 +549,7 @@ impl Session {
                         row.detail = RowDetail::Progress { done, total };
                     }
                 }
+                BatchEvent::Resumed { .. } => {}
                 BatchEvent::Dataset { index, outcome } => {
                     if let Some(row) = self.batch_rows.get_mut(index) {
                         match outcome {

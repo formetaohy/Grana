@@ -24,54 +24,138 @@ use crate::mesh::{self, Export as MeshExport};
 use crate::replay::{Applied, Env, Next, Replay, ReplayError};
 use crate::run;
 use grana_protocol::{Protocol, SnapshotSpec, ViewSpec};
+use serde::{Deserialize, Serialize};
 
 use super::channel;
 use super::distance;
 use super::profile;
-use super::resume::{DatasetResult, LabelArtifact, artifact_of, build, label_of};
+use super::resume::{DatasetResult, artifact_of, build, label_of};
 use super::sholl;
+use super::stage;
 use super::{DatasetEntry, DecodeStats, Event, RESULT, Task};
 
 pub(super) struct Report {
     pub(super) objects: usize,
     pub(super) detail: String,
     pub(super) quality: Vec<grana_report::Quality>,
-    pub(super) labels: Vec<LabelArtifact>,
     pub(super) voxel: [f32; 3],
     pub(super) calibration: grana_volume::Calibration,
     pub(super) decode: DecodeStats,
+    pub(super) resumed: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeasureSummary {
+    objects: usize,
+    detail: String,
+    quality: Vec<grana_report::Quality>,
+    voxel: [f32; 3],
+    calibration: String,
+    figure_plot: bool,
+}
+
+struct Segment {
+    reader: Arc<Image>,
+    scene: Scene,
+    channels: Arc<Channels>,
+    measure: Measure,
+    sets: Vec<ObjectSetId>,
+    localizations: Vec<ObjectSetId>,
+    localization_records: Vec<LocalizationRecord>,
+    decode_before: Option<grana_format::zarr::Decode>,
 }
 
 pub(super) fn analyse(
     task: &Task<'_>,
     dataset: &DatasetEntry,
     output: &Path,
+    resume: bool,
 ) -> Result<Report, Fault> {
+    let mut stages = stage::Stages::open(output, dataset, task, resume)?;
     let folder = output.join(dataset.folder());
-    let atomic = grana_file::Atomic::directory(&folder).map_err(|error| Fault::Create {
-        path: folder.display().to_string(),
-        detail: error.to_string(),
-    })?;
-    if let Err(fault) = super::manifest::carry_correction(&folder, atomic.staging()) {
-        drop(atomic);
-        return Err(fault);
+    let work = stages.work().to_path_buf();
+    super::manifest::carry_correction(&folder, &work)?;
+    if stages.contains(stage::EXPORT) {
+        let record = super::resume::read(&work).ok_or_else(|| {
+            Fault::external("the export checkpoint holds no result record".to_string())
+        })?;
+        let calibration = grana_archive::calibration_of(record.calibration()).ok_or_else(|| {
+            Fault::external(format!(
+                "the export checkpoint names the unknown calibration {}",
+                record.calibration()
+            ))
+        })?;
+        let report = Report {
+            objects: record.objects(),
+            detail: record.detail().to_string(),
+            quality: record.quality().to_vec(),
+            voxel: record.voxel(),
+            calibration,
+            decode: DecodeStats::default(),
+            resumed: 3,
+        };
+        publish(&folder, &work)?;
+        stages.complete()?;
+        return Ok(report);
     }
-    let report = match write_dataset(task, dataset, atomic.staging()) {
-        Ok(report) => report,
-        Err(fault) => {
-            drop(atomic);
-            return Err(fault);
-        }
+    let mut resumed = 0usize;
+    let mut segment = if stages.contains(stage::SEGMENT) {
+        resumed += 1;
+        restore_segment(task, dataset, &stages)?
+    } else {
+        run_segment(task, dataset, &mut stages)?
     };
-    atomic.commit().map_err(|error| Fault::Write {
-        path: folder.display().to_string(),
-        detail: error.to_string(),
-    })?;
+    let summary = if stages.contains(stage::MEASURE) {
+        resumed += 1;
+        read_measure(&stages)?
+    } else {
+        let summary = measure_stage(task, dataset, &mut segment, &work, stages.directory())?;
+        let mut files = stage::files_under(&work)?;
+        files.push(stages.directory().join(stage::MEASURE_FILE));
+        files.push(stages.directory().join(stage::PAGES_FILE));
+        stages.record(stage::MEASURE, &files)?;
+        summary
+    };
+    let mut report = export_stage(
+        task,
+        dataset,
+        &mut segment,
+        &summary,
+        &work,
+        stages.directory(),
+    )?;
+    let files = stage::files_under(&work)?;
+    stages.record(stage::EXPORT, &files)?;
+    publish(&folder, &work)?;
+    stages.complete()?;
+    report.resumed = resumed;
     Ok(report)
 }
 
-fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Result<Report, Fault> {
-    task.protocol.check_plugins()?;
+fn publish(folder: &Path, work: &Path) -> Result<(), Fault> {
+    let atomic =
+        grana_file::Atomic::adopt_directory(folder, work).map_err(|error| Fault::Create {
+            path: folder.display().to_string(),
+            detail: error.to_string(),
+        })?;
+    atomic.commit().map_err(|error| Fault::Write {
+        path: folder.display().to_string(),
+        detail: error.to_string(),
+    })
+}
+
+fn read_measure(stages: &stage::Stages) -> Result<MeasureSummary, Fault> {
+    let path = stages.directory().join(stage::MEASURE_FILE);
+    let text = std::fs::read_to_string(&path).map_err(|error| Fault::Read {
+        path: path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    toml::from_str(&text)
+        .map_err(|error| Fault::external(format!("failed to parse {}: {error}", path.display())))
+}
+
+fn open_reader(dataset: &DatasetEntry) -> Result<(Arc<Image>, Source), Fault> {
     let path = dataset.image_path();
     let scene = dataset.image_scene();
     let selection = dataset.selection().clone();
@@ -111,10 +195,126 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         path: path.display().to_string(),
         detail: error.to_string(),
     })?);
+    Ok((reader, source))
+}
+
+fn project_source(dataset: &DatasetEntry, scene: &Scene) -> ProjectSource {
+    let project_name = scene.dataset.name().to_string();
+    match dataset.image_path().to_str() {
+        Some(location) if grana_image::is_remote(location) => ProjectSource::Remote {
+            name: project_name,
+            url: location.to_string(),
+            series: dataset.image_scene(),
+            group: dataset.image_group().map(str::to_string),
+            selection: dataset.selection().paths(),
+        },
+        _ => ProjectSource::File {
+            name: project_name,
+            path: dataset.image_path().to_path_buf(),
+            series: dataset.image_scene(),
+            group: dataset.image_group().map(str::to_string),
+            selection: dataset.selection().paths(),
+        },
+    }
+}
+
+fn protocol_sets(protocol: &Protocol, scene: &Scene) -> Result<Vec<ObjectSetId>, Fault> {
+    protocol
+        .sets()
+        .iter()
+        .map(|spec| {
+            let key = grana_scene::ObjectSetKey::parse(spec.key()).ok_or_else(|| {
+                Fault::external(format!(
+                    "the protocol names an invalid object set key {}",
+                    spec.key()
+                ))
+            })?;
+            scene
+                .objects
+                .iter()
+                .find(|set| set.key() == &key)
+                .map(|set| set.id())
+                .ok_or_else(|| {
+                    Fault::external(format!(
+                        "the segment checkpoint holds no object set {}",
+                        spec.key()
+                    ))
+                })
+        })
+        .collect()
+}
+
+fn localization_sets(protocol: &Protocol, sets: &[ObjectSetId]) -> Vec<ObjectSetId> {
+    protocol
+        .sets()
+        .iter()
+        .zip(sets)
+        .filter(|(spec, _)| {
+            matches!(
+                spec.source(),
+                grana_protocol::SourceSpec::Localizations { .. }
+                    | grana_protocol::SourceSpec::FrameLocalizations { .. }
+            )
+        })
+        .map(|(_, set)| *set)
+        .collect()
+}
+
+fn restore_segment(
+    task: &Task<'_>,
+    dataset: &DatasetEntry,
+    stages: &stage::Stages,
+) -> Result<Segment, Fault> {
+    let (reader, _source) = open_reader(dataset)?;
+    let scene_name = reader.resolved_name().to_string();
+    let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
+    let store =
+        SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
+    let snapshot = stages.directory().join(stage::SEGMENT_FILE);
+    let mut progress = |_: usize, _: usize| {};
+    let project = Project::read(&snapshot, store, task.cancel, &mut progress).map_err(|error| {
+        Fault::Read {
+            path: snapshot.display().to_string(),
+            detail: error.to_string(),
+        }
+    })?;
+    project
+        .matches(&scene.dataset, task.evidence.content)
+        .map_err(|_| {
+            Fault::external("the segment checkpoint belongs to another dataset".to_string())
+        })?;
+    scene
+        .restore(project.scene)
+        .map_err(|fault| Fault::external(fault.detail().to_string()))?;
+    let mut measure = Measure::new();
+    measure.restore(project.measure, &scene);
+    measure.apply(&mut scene);
+    let channels = Arc::new(Channels::analysis(Arc::clone(&reader), &scene));
+    let sets = protocol_sets(task.protocol, &scene)?;
+    let localizations = localization_sets(task.protocol, &sets);
+    let decode_before = reader.decode();
+    Ok(Segment {
+        reader,
+        scene,
+        channels,
+        measure,
+        sets,
+        localizations,
+        localization_records: project.localizations,
+        decode_before,
+    })
+}
+
+fn run_segment(
+    task: &Task<'_>,
+    dataset: &DatasetEntry,
+    stages: &mut stage::Stages,
+) -> Result<Segment, Fault> {
+    task.protocol.check_plugins()?;
+    let (reader, source) = open_reader(dataset)?;
     let decode_before = reader.decode();
     let store =
         SpillStore::temporary(SPILL_BUDGET).map_err(|error| Fault::external(error.to_string()))?;
-    let name = dataset.title();
     let scene_name = reader.resolved_name().to_string();
     let mut scene = Scene::new(dataset_of(reader.format(), &scene_name, reader.pyramid()));
     let mut replay = Replay::stage(task.protocol, &mut scene)?;
@@ -214,40 +414,58 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             Ok(Next::Done) => break,
         }
     }
-    if let Some(composition) = task.protocol.composition() {
-        compose(task, &scene, &sets, folder, composition)?;
-    }
-    for set in localizations {
-        superres_artifact(task, &mut scene, set, folder)?;
-    }
     scene.sync_masks();
-    if task.channels {
-        channel::write(task, &scene, &channels, folder)?;
-    }
-    let spatial_sets = task
-        .protocol
-        .sets()
-        .iter()
-        .enumerate()
-        .filter(|(_, spec)| spec.spatial())
-        .map(|(index, _)| sets[index])
-        .collect::<Vec<_>>();
-    if !spatial_sets.is_empty() {
-        let _ = task.events.send(Event::Step {
-            index: task.index,
-            label: Stage::SpatialData(reader.name().to_string()),
-        });
-        let prepared = crate::SpatialExport::prepare(&scene, Arc::clone(&channels), &spatial_sets)?;
-        let path = folder.join(format!("{}.spatialdata.zarr", slug(&name)));
-        let mut progress = |done: usize, total: usize| {
-            let _ = task.events.send(Event::Progress {
-                index: task.index,
-                done,
-                total,
-            });
-        };
-        prepared.write(&path, task.cancel, &mut progress)?;
-    }
+    let snapshot = stages.directory().join(stage::SEGMENT_FILE);
+    let project = Project::capture(
+        &scene,
+        &measure,
+        project_source(dataset, &scene),
+        view_state(None, None, &scene),
+        Vec::new(),
+        Vec::new(),
+        task.evidence.content,
+    )
+    .with_localizations(localization_records.clone());
+    let mut progress = |_: usize, _: usize| {};
+    project
+        .write(&snapshot, task.cancel, &mut progress)
+        .map_err(|error| Fault::Write {
+            path: snapshot.display().to_string(),
+            detail: error.to_string(),
+        })?;
+    stages.record(stage::SEGMENT, std::slice::from_ref(&snapshot))?;
+    Ok(Segment {
+        reader,
+        scene,
+        channels,
+        measure,
+        sets,
+        localizations,
+        localization_records,
+        decode_before,
+    })
+}
+
+fn measure_stage(
+    task: &Task<'_>,
+    dataset: &DatasetEntry,
+    segment: &mut Segment,
+    work: &Path,
+    checkpoint_dir: &Path,
+) -> Result<MeasureSummary, Fault> {
+    let Segment {
+        reader: _,
+        scene,
+        channels,
+        measure,
+        sets,
+        ..
+    } = segment;
+    let scene: &mut Scene = scene;
+    let channels: &Arc<Channels> = channels;
+    let measure: &Measure = measure;
+    let sets: &[ObjectSetId] = sets;
+    let name = dataset.title();
     let mut objects = 0usize;
     let mut detail = Vec::new();
     let mut quality = Vec::new();
@@ -312,19 +530,19 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             None => (0..table.columns().len()).collect(),
         };
         let file = format!("{}-{}.csv", spec.key(), spec.group().key());
-        stream(&folder.join(&file), &table, &rows, &columns)?;
+        stream(&work.join(&file), &table, &rows, &columns)?;
         if measured == Some(sets[index]) {
             pages.extend(
                 MeasurePlot {
-                    measure: &measure,
+                    measure,
                     table: &table,
                     rows: &rows,
                     filters: resolved
                         .as_ref()
                         .map_or(&[][..], |resolved| resolved.filters.as_slice()),
                     key: spec.key(),
-                    scene: &scene,
-                    folder,
+                    scene,
+                    folder: work,
                     language: language(),
                     figure_panel: figure_plot_panel,
                 }
@@ -395,7 +613,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             for (time, frame) in relation.frames() {
                 export.push(time, frame);
             }
-            write(&folder.join(&file), &export.text())?;
+            write(&work.join(&file), &export.text())?;
         }
     }
     if scene
@@ -405,12 +623,12 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: Stage::MeasuringPoints(reader.name().to_string()),
+            label: Stage::MeasuringPoints(dataset.title()),
         });
-        let table = crate::points::table(&scene, &channels, task.cancel)?;
+        let table = crate::points::table(scene, channels, task.cancel)?;
         let rows = (0..table.rows() as u32).collect::<Vec<_>>();
         let columns = (0..table.columns().len()).collect::<Vec<_>>();
-        stream(&folder.join("points-objects.csv"), &table, &rows, &columns)?;
+        stream(&work.join("points-objects.csv"), &table, &rows, &columns)?;
     }
     if scene
         .annotations
@@ -419,9 +637,9 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: Stage::Profiles(reader.name().to_string()),
+            label: Stage::Profiles(dataset.title()),
         });
-        pages.extend(profile::write(&scene, folder, language())?);
+        pages.extend(profile::write(scene, work, language())?);
     }
     if scene
         .objects
@@ -430,9 +648,9 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: Stage::Sholl(reader.name().to_string()),
+            label: Stage::Sholl(dataset.title()),
         });
-        pages.extend(sholl::write(&scene, folder, language())?);
+        pages.extend(sholl::write(scene, work, language())?);
     }
     let morph_profiles = scene
         .profiles
@@ -451,11 +669,11 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         .collect::<Vec<_>>();
     for (stem, title, profile) in &morph_profiles {
         write(
-            &folder.join(format!("{stem}.csv")),
+            &work.join(format!("{stem}.csv")),
             &crate::morph::csv_text(profile, scene.space()),
         )?;
         let page = crate::morph::page(profile, title, scene.space(), language());
-        grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
+        grana_page::write_page(&page, &work.join(format!("{stem}.svg")))?;
         pages.push(page);
     }
     if scene.objects.iter().any(|set| {
@@ -466,18 +684,18 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     }) {
         let _ = task.events.send(Event::Step {
             index: task.index,
-            label: Stage::DistanceProfile(reader.name().to_string()),
+            label: Stage::DistanceProfile(dataset.title()),
         });
         pages.extend(distance::write(
-            &mut scene,
-            &channels,
-            folder,
+            scene,
+            channels,
+            work,
             language(),
             task.cancel,
         )?);
     }
     if task.protocol.coloc().is_some() {
-        let channels = scene
+        let channel_names = scene
             .dataset
             .channels()
             .iter()
@@ -493,24 +711,110 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             let pair = result.pair();
             let stem = format!(
                 "coloc-{}-{}",
-                slug(&channels[pair.a()]),
-                slug(&channels[pair.b()])
+                slug(&channel_names[pair.a()]),
+                slug(&channel_names[pair.b()])
             );
             write(
-                &folder.join(format!("{stem}.csv")),
+                &work.join(format!("{stem}.csv")),
                 &result.series().csv(result.thresholds()),
             )?;
             let page = colocalization(
                 result,
-                &channels[pair.a()],
-                &channels[pair.b()],
+                &channel_names[pair.a()],
+                &channel_names[pair.b()],
                 [tints[pair.a()], tints[pair.b()]],
                 &name,
                 language(),
             );
-            grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
+            grana_page::write_page(&page, &work.join(format!("{stem}.svg")))?;
             pages.push(page);
         }
+    }
+    let records = pages
+        .iter()
+        .map(grana_page::Recorded::of)
+        .collect::<Vec<_>>();
+    let pages_text = grana_page::Recorded::encode(&records)?;
+    write(&checkpoint_dir.join(stage::PAGES_FILE), &pages_text)?;
+    let summary = MeasureSummary {
+        objects,
+        detail: detail.join("; "),
+        quality,
+        voxel: scene.dataset.voxel_size().to_array(),
+        calibration: grana_archive::calibration_name(scene.dataset.pyramid().calibration())
+            .to_string(),
+        figure_plot,
+    };
+    let text = toml::to_string(&summary).map_err(|error| Fault::Serialize {
+        detail: error.to_string(),
+    })?;
+    write(&checkpoint_dir.join(stage::MEASURE_FILE), &text)?;
+    Ok(summary)
+}
+
+fn export_stage(
+    task: &Task<'_>,
+    dataset: &DatasetEntry,
+    segment: &mut Segment,
+    summary: &MeasureSummary,
+    work: &Path,
+    checkpoint_dir: &Path,
+) -> Result<Report, Fault> {
+    let Segment {
+        reader,
+        scene,
+        channels,
+        measure,
+        sets,
+        localizations,
+        localization_records,
+        decode_before,
+    } = segment;
+    let reader: &Arc<Image> = reader;
+    let scene: &mut Scene = scene;
+    let channels: &Arc<Channels> = channels;
+    let measure: &Measure = measure;
+    let sets: &[ObjectSetId] = sets;
+    let localizations: &[ObjectSetId] = localizations;
+    let pages_path = checkpoint_dir.join(stage::PAGES_FILE);
+    let pages_text = std::fs::read_to_string(&pages_path).map_err(|error| Fault::Read {
+        path: pages_path.display().to_string(),
+        detail: error.to_string(),
+    })?;
+    let mut recorded = grana_page::Recorded::decode(&pages_text)?;
+    let name = dataset.title();
+    if let Some(composition) = task.protocol.composition() {
+        compose(task, scene, sets, work, composition)?;
+    }
+    for set in localizations.iter().copied() {
+        superres_artifact(task, scene, set, work)?;
+    }
+    if task.channels {
+        channel::write(task, scene, channels, work)?;
+    }
+    let spatial_sets = task
+        .protocol
+        .sets()
+        .iter()
+        .enumerate()
+        .filter(|(_, spec)| spec.spatial())
+        .map(|(index, _)| sets[index])
+        .collect::<Vec<_>>();
+    if !spatial_sets.is_empty() {
+        let _ = task.events.send(Event::Step {
+            index: task.index,
+            label: Stage::SpatialData(reader.name().to_string()),
+        });
+        let prepared = crate::SpatialExport::prepare(scene, Arc::clone(channels), &spatial_sets)?;
+        let path = work.join(format!("{}.spatialdata.zarr", slug(&name)));
+        let mut progress = |done: usize, total: usize| {
+            let _ = task.events.send(Event::Progress {
+                index: task.index,
+                done,
+                total,
+            });
+        };
+        prepared.write(&path, task.cancel, &mut progress)?;
     }
     if task
         .protocol
@@ -530,8 +834,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                         MeshFormat::Stl => format!("{stem}-t{time:04}"),
                         format => format!("{stem}-t{time:04}.{}", format.extension()),
                     };
-                    let path = folder.join(&file);
-                    match mesh::write(&scene, sets[index], time, *format, &path)? {
+                    let path = work.join(&file);
+                    match mesh::write(scene, sets[index], time, *format, &path)? {
                         MeshExport::Written | MeshExport::Empty => {}
                     }
                 }
@@ -539,10 +843,10 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         }
     }
     write_track_exports(
-        &scene,
-        &sets,
+        scene,
+        sets,
         task.protocol,
-        folder,
+        work,
         dataset.image_path(),
         task.cancel,
     )?;
@@ -552,7 +856,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             labels.push(label_of(Path::new(export.path()), task.cancel)?);
         }
     }
-    let decode = match (decode_before, reader.decode()) {
+    let decode = match (decode_before.as_ref(), reader.decode()) {
         (Some(before), Some(after)) => {
             let decoded = after.decoded_bytes().saturating_sub(before.decoded_bytes());
             let requested = after
@@ -571,15 +875,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         }
         _ => DecodeStats::default(),
     };
-    let report = Report {
-        objects,
-        detail: detail.join("; "),
-        quality,
-        labels,
-        voxel: scene.dataset.voxel_size().to_array(),
-        calibration: scene.dataset.pyramid().calibration(),
-        decode,
-    };
     let animation = task.protocol.selected_timeline();
     let figure = task
         .protocol
@@ -589,10 +884,10 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
     let panel_size = figure.as_ref().map(grana_board::panel_size);
     let mut figure_views = Vec::new();
     let mut figure_legends = Vec::new();
-    let figure_plotted = figure_plot;
+    let figure_plotted = summary.figure_plot;
     if let Some(spec) = task.protocol.snapshot() {
         let capture = task.capture.ok_or(Fault::NoRenderer)?;
-        let render = Channels::render(Arc::clone(&reader), &scene);
+        let render = Channels::render(Arc::clone(reader), scene);
         let time = task
             .protocol
             .view()
@@ -604,26 +899,26 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 index: task.index,
                 label: Stage::Captures(reader.name().to_string()),
             });
-            let view = view_state(task.protocol.view(), animation.as_ref(), &scene);
+            let view = view_state(task.protocol.view(), animation.as_ref(), scene);
             ViewCapture {
                 capture,
                 render: &render,
-                scene: &scene,
+                scene,
                 spec: &spec,
                 cancel: task.cancel,
-                folder,
+                folder: work,
             }
             .view(view, &stems[0])?;
         } else {
             let original = scene.presentation();
-            for (name, stem) in spec.views().iter().zip(&stems) {
+            for (view_name, stem) in spec.views().iter().zip(&stems) {
                 let named = task
                     .protocol
-                    .named_view(name)
+                    .named_view(view_name)
                     .expect("a checked protocol names its views");
                 let presentation = named
                     .presentation()
-                    .presentation(&scene)
+                    .presentation(scene)
                     .map_err(|error| Fault::external(error.to_string()))?;
                 scene
                     .apply_presentation(&presentation)
@@ -633,22 +928,22 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 let _ = task.events.send(Event::Step {
                     index: task.index,
                     label: Stage::View {
-                        name: name.to_string(),
+                        name: view_name.to_string(),
                         dataset: reader.name().to_string(),
                     },
                 });
-                let view = view_state(Some(named.view()), None, &scene);
+                let view = view_state(Some(named.view()), None, scene);
                 let capture = ViewCapture {
                     capture,
                     render: &render,
-                    scene: &scene,
+                    scene,
                     spec: &spec,
                     cancel: task.cancel,
-                    folder,
+                    folder: work,
                 };
                 capture.view(view.clone(), stem)?;
                 if let (Some(figure), Some(size)) = (figure.as_ref(), panel_size)
-                    && figure.view_panels().any(|candidate| candidate == name)
+                    && figure.view_panels().any(|candidate| candidate == view_name)
                 {
                     let file = format!("figure{stem}.png");
                     capture.panel(view.clone(), &file, size)?;
@@ -656,14 +951,14 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                     camera.restore(view.camera);
                     let world_per_point = camera.world_per_point(size[1] as f32, camera.distance());
                     figure_views.push(super::figure::FigureView {
-                        name: name.clone(),
+                        name: view_name.clone(),
                         file,
                         world_per_point,
                         physical: scene.space() == grana_volume::Space::Physical,
                     });
                     grana_board::merge_legends(
                         &mut figure_legends,
-                        grana_board::legends(&scene, language())?,
+                        grana_board::legends(scene, language())?,
                     );
                 }
             }
@@ -684,14 +979,13 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             let text = toml::to_string(&capture).map_err(|error| Fault::Serialize {
                 detail: error.to_string(),
             })?;
-            write(&folder.join(super::figure::CAPTURE), &text)?;
+            write(&work.join(super::figure::CAPTURE), &text)?;
         }
     }
-    let mut recorded = Vec::new();
     if let Some(spec) = task.protocol.snapshot() {
         let plate = dataset.plate();
         for (index, stem) in capture_stems(task.protocol).iter().enumerate() {
-            let file = folder.join(format!("snapshot{stem}.png"));
+            let file = work.join(format!("snapshot{stem}.png"));
             let mut detail = dataset.scene_label();
             if let Some(view) = spec.views().get(index) {
                 if !detail.is_empty() {
@@ -707,8 +1001,7 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             )?);
         }
     }
-    recorded.extend(pages.iter().map(grana_page::Recorded::of));
-    grana_page::Recorded::write(&folder.join(super::PAGES), &recorded)?;
+    grana_page::Recorded::write(&work.join(super::PAGES), &recorded)?;
     if task.project {
         let _ = task.events.send(Event::Step {
             index: task.index,
@@ -723,7 +1016,6 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .image()
             .fingerprint()
             .map_err(|error| Fault::external(error.to_string()))?;
-        let project_name = scene.dataset.name().to_string();
         let views = task
             .protocol
             .views()
@@ -731,11 +1023,11 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             .map(|named| {
                 let presentation = named
                     .presentation()
-                    .presentation(&scene)
+                    .presentation(scene)
                     .map_err(|error| Fault::external(error.to_string()))?;
                 Ok(NamedView::new(
                     named.name().to_string(),
-                    view_state(Some(named.view()), None, &scene),
+                    view_state(Some(named.view()), None, scene),
                     named
                         .view()
                         .time()
@@ -744,31 +1036,15 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 ))
             })
             .collect::<Result<Vec<_>, Fault>>()?;
-        let main_view = view_state(task.protocol.view(), animation.as_ref(), &scene);
+        let main_view = view_state(task.protocol.view(), animation.as_ref(), scene);
         let animations = match task.protocol.animation_library() {
             Some(library) => library.clamped(scene.frame_count()),
             None => Animations::new(main_view.timeline.clone().clamped(scene.frame_count())),
         };
-        let source = match dataset.image_path().to_str() {
-            Some(location) if grana_image::is_remote(location) => ProjectSource::Remote {
-                name: project_name.clone(),
-                url: location.to_string(),
-                series: dataset.image_scene(),
-                group: dataset.image_group().map(str::to_string),
-                selection: dataset.selection().paths(),
-            },
-            _ => ProjectSource::File {
-                name: project_name.clone(),
-                path: dataset.image_path().to_path_buf(),
-                series: dataset.image_scene(),
-                group: dataset.image_group().map(str::to_string),
-                selection: dataset.selection().paths(),
-            },
-        };
         let project = Project::capture(
-            &scene,
-            &measure,
-            source,
+            scene,
+            measure,
+            project_source(dataset, scene),
             main_view,
             views,
             Vec::new(),
@@ -776,8 +1052,8 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
         )
         .with_animations(animations)
         .with_figure(task.protocol.figure().cloned().unwrap_or_default())
-        .with_localizations(localization_records);
-        let file = format!("{}.grana", slug(&project_name));
+        .with_localizations(localization_records.clone());
+        let file = format!("{}.grana", slug(&name));
         let mut progress = |done: usize, total: usize| {
             let _ = task.events.send(Event::Progress {
                 index: task.index,
@@ -786,31 +1062,45 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
             });
         };
         project
-            .write(&folder.join(&file), task.cancel, &mut progress)
+            .write(&work.join(&file), task.cancel, &mut progress)
             .map_err(|error| Fault::Write {
-                path: folder.join(&file).display().to_string(),
+                path: work.join(&file).display().to_string(),
                 detail: error.to_string(),
             })?;
     }
-    let entries = dataset_artifacts(folder, task.cancel)?;
+    let entries = dataset_artifacts(work, task.cancel)?;
     let record = toml::to_string(&DatasetResult {
         protocol: task.digest,
         build: build(),
         content: task.evidence.content,
         bytes: task.evidence.bytes,
         artifacts: entries,
-        labels: report.labels.clone(),
-        objects: report.objects,
-        detail: report.detail.clone(),
-        quality: report.quality.clone(),
-        voxel: report.voxel,
-        calibration: grana_archive::calibration_name(report.calibration).to_string(),
+        labels: labels.clone(),
+        objects: summary.objects,
+        detail: summary.detail.clone(),
+        quality: summary.quality.clone(),
+        voxel: summary.voxel,
+        calibration: summary.calibration.clone(),
     })
     .map_err(|error| Fault::Serialize {
         detail: error.to_string(),
     })?;
-    write(&folder.join(RESULT), &record)?;
-    Ok(report)
+    write(&work.join(RESULT), &record)?;
+    let calibration = grana_archive::calibration_of(&summary.calibration).ok_or_else(|| {
+        Fault::external(format!(
+            "the measure checkpoint names the unknown calibration {}",
+            summary.calibration
+        ))
+    })?;
+    Ok(Report {
+        objects: summary.objects,
+        detail: summary.detail.clone(),
+        quality: summary.quality.clone(),
+        voxel: summary.voxel,
+        calibration,
+        decode,
+        resumed: 0,
+    })
 }
 
 struct ViewCapture<'a> {

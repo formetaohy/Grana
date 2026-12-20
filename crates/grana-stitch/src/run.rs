@@ -60,6 +60,7 @@ pub struct Summary {
     plane_hits: u64,
     plane_built: u64,
     offsets: Vec<[i64; 2]>,
+    resumed: u64,
 }
 
 impl Summary {
@@ -115,6 +116,10 @@ impl Summary {
         &self.offsets
     }
 
+    pub fn resumed(&self) -> u64 {
+        self.resumed
+    }
+
     pub(crate) fn from_parts(parts: SummaryParts) -> Self {
         Self {
             width: parts.width,
@@ -130,6 +135,7 @@ impl Summary {
             plane_hits: parts.plane_hits,
             plane_built: parts.plane_built,
             offsets: parts.offsets,
+            resumed: parts.resumed,
         }
     }
 }
@@ -148,10 +154,35 @@ pub(crate) struct SummaryParts {
     pub(crate) plane_hits: u64,
     pub(crate) plane_built: u64,
     pub(crate) offsets: Vec<[i64; 2]>,
+    pub(crate) resumed: u64,
 }
 
 pub fn stitch(
     request: &Request,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
+) -> Result<Summary, Error> {
+    stitch_run(request, None, cancel, progress)
+}
+
+pub fn stitch_resumable(
+    request: &Request,
+    fingerprint: &str,
+    resume: bool,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Stage, usize, usize),
+) -> Result<Summary, Error> {
+    stitch_run(
+        request,
+        Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        cancel,
+        progress,
+    )
+}
+
+fn stitch_run(
+    request: &Request,
+    checkpoint: Option<grana_format::zarr::Resume<'_>>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
 ) -> Result<Summary, Error> {
@@ -209,8 +240,13 @@ pub fn stitch(
             sidecar,
             metadata: &[],
         };
-        grana_format::zarr::write_image(&request.output, &mut image)
-            .map_err(|error| Error::new(error.to_string()))?
+        match checkpoint {
+            Some(resume) => {
+                grana_format::zarr::write_image_resumable(&request.output, &mut image, resume)
+            }
+            None => grana_format::zarr::write_image(&request.output, &mut image),
+        }
+        .map_err(|error| Error::new(error.to_string()))?
     };
     let (decoded_bytes, decode_requested_bytes, plane_hits, plane_built) = mosaic.decode_totals();
     Ok(Summary {
@@ -227,6 +263,7 @@ pub fn stitch(
         plane_hits,
         plane_built,
         offsets: mosaic.offsets(),
+        resumed: written.resumed(),
     })
 }
 

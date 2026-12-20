@@ -24,10 +24,9 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
                 stream.failed(&error);
             }
             let detail = error.to_string();
-            Err(match stream.streaming() {
-                true => Error::failed(detail),
-                false => Error::failed_with(detail, stream.finish()),
-            })
+            let streaming = stream.streaming();
+            let output = stream.finish();
+            Err(error.streamed(detail, output, streaming))
         }
     }
 }
@@ -47,7 +46,12 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
     } else {
         grana_stitch::folder(Path::new(&arguments.folder))
     }
-    .map_err(|detail| Error::failed(format!("failed to read the tiles: {detail}")))?;
+    .map_err(|detail| {
+        Error::hinted(
+            format!("failed to read the tiles: {detail}"),
+            "pass a folder holding the tile images or a reachable remote url",
+        )
+    })?;
     if rows * columns != folder.count() {
         return Err(Error::invalid_hint(
             format!(
@@ -97,8 +101,16 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         &cancel,
     )
     .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
-    let state = grana_plan::State::of("stitch", &request.output, &fingerprint);
-    let plan = grana_plan::Plan::new("stitch", &request.output, fingerprint.clone(), state)
+    let saved = match arguments.resume {
+        true => grana_format::zarr::resume_chunks(&request.output, &fingerprint),
+        false => 0,
+    };
+    let state = match grana_plan::State::of("stitch", &request.output, &fingerprint) {
+        grana_plan::State::UpToDate => grana_plan::State::UpToDate,
+        _ if saved > 0 => grana_plan::State::Resume,
+        other => other,
+    };
+    let mut plan = grana_plan::Plan::new("stitch", &request.output, fingerprint.clone(), state)
         .step(
             "prepare",
             format!(
@@ -116,6 +128,9 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
             "write",
             format!("write ome-zarr to {}", request.output.display()),
         );
+    if saved > 0 {
+        plan = plan.step("resume", format!("{saved} verified chunks"));
+    }
     stream.emit("plan", plan.event());
     if arguments.dry_run {
         return Ok(plan.dry_run());
@@ -137,7 +152,14 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         }
         stream.progress(current.name(), done, total);
     };
-    let summary = grana_stitch::stitch(&request, &cancel, &mut progress).map_err(|error| {
+    let summary = grana_stitch::stitch_resumable(
+        &request,
+        &fingerprint,
+        arguments.resume,
+        &cancel,
+        &mut progress,
+    )
+    .map_err(|error| {
         if cancel.cancelled() {
             Error::failed("cancelled")
         } else {
@@ -147,6 +169,9 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
     input.poll_cancel(stream);
     if cancel.cancelled() {
         return Err(Error::failed("cancelled"));
+    }
+    if summary.resumed() > 0 {
+        stream.emit("resumed", summary.resumed());
     }
     grana_log::info!(
         target: "grana::stitch",

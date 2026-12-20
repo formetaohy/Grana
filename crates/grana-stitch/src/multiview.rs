@@ -264,15 +264,28 @@ pub fn deconvolve(
     })
 }
 
+pub struct DeconvolveRequest<'a> {
+    pub dataset: &'a Dataset,
+    pub output: &'a Path,
+    pub time: u32,
+    pub channel: usize,
+    pub settings: &'a Settings,
+    pub resume: Option<grana_format::zarr::Resume<'a>>,
+}
+
 pub fn deconvolve_to(
-    dataset: &Dataset,
-    output: &Path,
-    time: u32,
-    channel: usize,
-    settings: &Settings,
+    request: &DeconvolveRequest<'_>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
 ) -> Result<Summary, Error> {
+    let DeconvolveRequest {
+        dataset,
+        output,
+        time,
+        channel,
+        settings,
+        resume: checkpoint,
+    } = *request;
     let total = dataset.views.len();
     let mut prepared = Vec::with_capacity(total);
     let mut meta = None;
@@ -366,8 +379,11 @@ pub fn deconvolve_to(
         sidecar: None,
         metadata: &[],
     };
-    let written = grana_format::zarr::write_image(output, &mut image)
-        .map_err(|error| Error::new(error.to_string()))?;
+    let written = match checkpoint {
+        Some(resume) => grana_format::zarr::write_image_resumable(output, &mut image, resume),
+        None => grana_format::zarr::write_image(output, &mut image),
+    }
+    .map_err(|error| Error::new(error.to_string()))?;
     Ok(Summary::from_parts(crate::run::SummaryParts {
         width: extent.x(),
         height: extent.y(),
@@ -382,6 +398,7 @@ pub fn deconvolve_to(
         plane_hits: 0,
         plane_built: 0,
         offsets: Vec::new(),
+        resumed: written.resumed(),
     }))
 }
 

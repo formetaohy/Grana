@@ -13,6 +13,7 @@ mod resume;
 mod ro_crate;
 mod sheet;
 mod sholl;
+mod stage;
 mod stitch;
 
 use std::path::{Path, PathBuf};
@@ -143,6 +144,7 @@ pub struct Plan {
     pub jobs: usize,
     pub project: bool,
     pub channels: bool,
+    pub resume: bool,
     pub capture: Option<Arc<dyn Capture>>,
     pub clock: grana_interop::Clock,
 }
@@ -187,6 +189,10 @@ pub enum Event {
         index: usize,
         done: usize,
         total: usize,
+    },
+    Resumed {
+        index: usize,
+        stages: usize,
     },
     Dataset {
         index: usize,
@@ -377,6 +383,14 @@ fn record(event: &Event) {
             grana_log::info!(target: "grana::batch", index = *index, name = %name, "a dataset started");
         }
         Event::Step { .. } | Event::Progress { .. } => {}
+        Event::Resumed { index, stages } => {
+            grana_log::info!(
+                target: "grana::batch",
+                index = *index,
+                stages = *stages,
+                "a dataset resumed its analysis stages"
+            );
+        }
         Event::Dataset { index, outcome } => match outcome {
             Outcome::Complete {
                 objects,
@@ -1026,6 +1040,9 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
     let folder = plan.output.join(dataset.folder());
     let record = completed(&folder, task.digest, &build(), &task.evidence, task.cancel);
     if let Some(record) = record {
+        if let Err(error) = stage::Stages::discard(&plan.output, dataset) {
+            grana_log::warn!(target: "grana::batch", detail = %error, "a stale analysis checkpoint could not be removed");
+        }
         let detail = marked(record.detail.clone(), task.corrected);
         let _ = task.events.send(Event::Dataset {
             index,
@@ -1049,20 +1066,27 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
         index,
         name: dataset.label(),
     });
-    match analyse(task, dataset, &plan.output) {
+    match analyse(task, dataset, &plan.output, plan.resume) {
         Ok(report) => {
+            if report.resumed > 0 {
+                let _ = task.events.send(Event::Resumed {
+                    index,
+                    stages: report.resumed,
+                });
+            }
+            let resumed = report.resumed > 0;
             let detail = marked(report.detail, task.corrected);
             let _ = task.events.send(Event::Dataset {
                 index,
                 outcome: Outcome::Complete {
                     objects: report.objects,
                     detail: detail.clone(),
-                    resumed: false,
+                    resumed,
                     decode: Some(report.decode),
                 },
             });
             Row {
-                status: Status::Ok,
+                status: if resumed { Status::Resumed } else { Status::Ok },
                 objects: report.objects,
                 detail,
                 quality: report.quality,

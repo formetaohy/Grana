@@ -13,6 +13,7 @@ use zarrs::group::GroupBuilder;
 use crate::zarr::archive::Archive;
 use crate::zarr::chunk::Chunk;
 use crate::zarr::error::Error;
+use crate::zarr::journal::{self, Journal};
 use crate::zarr::parallel;
 use crate::zarr::plan::{Located, Plan};
 use crate::zarr::shape;
@@ -37,7 +38,55 @@ pub fn write_image(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, Err
     ))
 }
 
-pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String> {
+#[derive(Clone, Copy)]
+pub struct Resume<'a> {
+    fingerprint: &'a str,
+    resume: bool,
+}
+
+impl<'a> Resume<'a> {
+    pub fn new(fingerprint: &'a str, resume: bool) -> Self {
+        assert!(!fingerprint.is_empty(), "a resume names its fingerprint");
+        Self {
+            fingerprint,
+            resume,
+        }
+    }
+}
+
+pub fn write_image_resumable(
+    path: &Path,
+    spec: &mut ImageSpec<'_>,
+    resume: Resume<'_>,
+) -> Result<Written, Error> {
+    spec.check();
+    let expected =
+        crate::zarr::space::image_space(spec.levels, spec.frames, spec.channels.len(), spec.sample);
+    let journal = Journal::open(path, resume.fingerprint, resume.resume)?;
+    let mut archive = Archive::resumable(path, expected, journal)?;
+    archive.image(spec)?;
+    let resumed = archive.resumed();
+    let bytes = archive.commit()?;
+    Ok(Written::new(
+        path.to_path_buf(),
+        spec.name.to_string(),
+        spec.channels.len(),
+        spec.frames,
+        spec.levels.len(),
+        bytes,
+    )
+    .with_resumed(resumed))
+}
+
+pub fn resume_chunks(output: &Path, fingerprint: &str) -> usize {
+    journal::saved(output, fingerprint)
+}
+
+pub(crate) fn build(
+    path: &Path,
+    spec: &mut ImageSpec<'_>,
+    journal: Option<&Journal>,
+) -> Result<(), String> {
     assert!(
         spec.interval.is_some(),
         "an OME-Zarr image declares its frame interval"
@@ -120,6 +169,7 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
                         cancel,
                         progress,
                     },
+                    journal,
                 )?;
             }
             (Fill::FinestLevel(_), _) => {
@@ -142,6 +192,7 @@ pub(crate) fn build(path: &Path, spec: &mut ImageSpec<'_>) -> Result<(), String>
                         cancel,
                         progress,
                     },
+                    journal,
                 )?;
             }
         }
@@ -172,16 +223,37 @@ fn fill_level(
     sample: VoxelFormat,
     no_data: &[NoData],
     progress: &mut LevelProgress<'_>,
+    journal: Option<&Journal>,
 ) -> Result<(), String> {
     let block = plan.block();
     let voxels = block.voxels();
     let report = progress.base;
     let total = progress.total;
+    let failure = grana_sync::Mutex::new(None::<String>);
     parallel::write_each(
         plan.count(),
-        &mut |done, _| (progress.progress)(report + done, total),
+        &mut |done, _| {
+            if failure.lock_or_reset(|slot| *slot = None).is_none() {
+                if let Some(journal) = journal
+                    && let Err(detail) = journal.flush()
+                {
+                    *failure.lock_or_reset(|slot| *slot = None) = Some(detail);
+                }
+                (progress.progress)(report + done, total);
+            }
+        },
         |index| {
+            if failure.lock_or_reset(|slot| *slot = None).is_some() {
+                return Err(CANCELLED.to_string());
+            }
             let located = plan.locate(index);
+            let indices = plan.indices(&located);
+            let key = array.chunk_key(&indices).as_str().to_string();
+            if let Some(journal) = journal
+                && journal.skip(&key)
+            {
+                return Ok(0);
+            }
             let data = staged(
                 block,
                 &located,
@@ -191,14 +263,20 @@ fn fill_level(
                 no_data[located.channel as usize],
             )?;
             array
-                .store_chunk(
-                    &plan.indices(&located),
-                    ArrayBytes::new_flen(data.to_le_bytes()),
-                )
+                .store_chunk(&indices, ArrayBytes::new_flen(data.to_le_bytes()))
                 .map_err(|error| format!("failed to write a chunk: {error}"))?;
+            if let Some(journal) = journal {
+                journal.record(&key, &journal.staging().join(&key))?;
+            }
             Ok((voxels * sample.bytes()) as u64)
         },
     )?;
+    if let Some(detail) = failure.lock_or_reset(|slot| *slot = None).take() {
+        return Err(detail);
+    }
+    if let Some(journal) = journal {
+        journal.flush()?;
+    }
     Ok(())
 }
 
@@ -208,6 +286,7 @@ fn derive_level(
     child: &Array<FilesystemStore>,
     source: &Plan,
     progress: &mut LevelProgress<'_>,
+    journal: Option<&Journal>,
 ) -> Result<(), String> {
     let LevelData {
         plan,
@@ -227,14 +306,34 @@ fn derive_level(
             1u32
         }
     });
+    let failure = grana_sync::Mutex::new(None::<String>);
     parallel::write_each(
         plan.count(),
-        &mut |done, _| (progress.progress)(report + done, total),
+        &mut |done, _| {
+            if failure.lock_or_reset(|slot| *slot = None).is_none() {
+                if let Some(journal) = journal
+                    && let Err(detail) = journal.flush()
+                {
+                    *failure.lock_or_reset(|slot| *slot = None) = Some(detail);
+                }
+                (progress.progress)(report + done, total);
+            }
+        },
         |index| {
+            if failure.lock_or_reset(|slot| *slot = None).is_some() {
+                return Err(CANCELLED.to_string());
+            }
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
             let located = plan.locate(index);
+            let indices = plan.indices(&located);
+            let key = array.chunk_key(&indices).as_str().to_string();
+            if let Some(journal) = journal
+                && journal.skip(&key)
+            {
+                return Ok(0);
+            }
             let data = derived(Derive {
                 block,
                 located: &located,
@@ -246,14 +345,20 @@ fn derive_level(
                 no_data: no_data[located.channel as usize],
             })?;
             array
-                .store_chunk(
-                    &plan.indices(&located),
-                    ArrayBytes::new_flen(data.to_le_bytes()),
-                )
+                .store_chunk(&indices, ArrayBytes::new_flen(data.to_le_bytes()))
                 .map_err(|error| format!("failed to write a chunk: {error}"))?;
+            if let Some(journal) = journal {
+                journal.record(&key, &journal.staging().join(&key))?;
+            }
             Ok((voxels * sample.bytes()) as u64)
         },
     )?;
+    if let Some(detail) = failure.lock_or_reset(|slot| *slot = None).take() {
+        return Err(detail);
+    }
+    if let Some(journal) = journal {
+        journal.flush()?;
+    }
     Ok(())
 }
 
@@ -780,6 +885,85 @@ mod tests {
         write_image(&path, &mut spec).unwrap();
         let image = crate::zarr::Image::open(&path).unwrap();
         assert_eq!(image.pyramid().orientations(), orientations);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn resumable_image_reuses_verified_chunks_after_interruption() {
+        let path = std::env::temp_dir().join(format!(
+            "grana-zarr-resume-test-{}.ome.zarr",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(crate::zarr::checkpoint_directory(&path));
+        let levels = [Level::new(
+            Extent::new(512, 512, 32),
+            Spacing::new(1.0, 1.0, 1.0),
+        )];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [1.0, 1.0, 1.0],
+            data: Intensity::new(0.0, 255.0),
+            window: Intensity::new(0.0, 255.0),
+            background: 0.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U8(0),
+            semantics: VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let interrupted = std::sync::atomic::AtomicUsize::new(0);
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            if interrupted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1 {
+                return Err("interrupted".to_string());
+            }
+            Ok(VoxelData::U8(vec![7; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut spec = ImageSpec {
+            name: "resume",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 1,
+            interval: Some(1.0),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations: [None; 3],
+            fill: Fill::EveryLevel(&fill),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        };
+        assert!(write_image_resumable(&path, &mut spec, Resume::new("fp", false)).is_err());
+        assert_eq!(resume_chunks(&path, "fp"), 1);
+        let filled = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U8(vec![7; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut spec = ImageSpec {
+            name: "resume",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement: [0.0; 3],
+            frames: 1,
+            interval: Some(1.0),
+            sample: VoxelFormat::U8,
+            calibration: Calibration::Declared,
+            orientations: [None; 3],
+            fill: Fill::EveryLevel(&filled),
+            cancel: &cancel,
+            progress: &mut progress,
+            sidecar: None,
+            metadata: &[],
+        };
+        let written = write_image_resumable(&path, &mut spec, Resume::new("fp", true)).unwrap();
+        assert_eq!(written.resumed(), 1);
+        assert!(!crate::zarr::checkpoint_directory(&path).exists());
+        let image = crate::zarr::Image::open(&path).unwrap();
+        assert_eq!(image.pyramid().level(0).extent(), Extent::new(512, 512, 32));
         let _ = std::fs::remove_dir_all(&path);
     }
 }

@@ -169,11 +169,38 @@ pub fn synthesize_file_with(
     cancel: &grana_sync::Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Error> {
+    synthesize_file_run(spec, output, None, cancel, progress).map(|_| ())
+}
+
+pub fn synthesize_file_resumable(
+    spec: &Path,
+    output: &Path,
+    fingerprint: &str,
+    resume: bool,
+    cancel: &grana_sync::Cancel,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<u64, Error> {
+    synthesize_file_run(
+        spec,
+        output,
+        Some(grana_format::zarr::Resume::new(fingerprint, resume)),
+        cancel,
+        progress,
+    )
+}
+
+fn synthesize_file_run(
+    spec: &Path,
+    output: &Path,
+    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    cancel: &grana_sync::Cancel,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<u64, Error> {
     let text = std::fs::read_to_string(spec)
         .map_err(|error| Error::Read(spec.display().to_string(), error.to_string()))?;
     let parsed: Spec = toml::from_str(&text)
         .map_err(|error| Error::Parse(spec.display().to_string(), error.to_string()))?;
-    synthesize_with(&parsed, output, cancel, progress)
+    synthesize_run(&parsed, output, checkpoint, cancel, progress)
 }
 
 pub fn synthesize(spec: &Spec, output: &Path) -> Result<(), Error> {
@@ -188,6 +215,16 @@ pub fn synthesize_with(
     cancel: &grana_sync::Cancel,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), Error> {
+    synthesize_run(spec, output, None, cancel, progress).map(|_| ())
+}
+
+fn synthesize_run(
+    spec: &Spec,
+    output: &Path,
+    checkpoint: Option<grana_format::zarr::Resume<'_>>,
+    cancel: &grana_sync::Cancel,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<u64, Error> {
     if Extent::checked(spec.extent[0], spec.extent[1], spec.extent[2]).is_none() {
         return Err(Error::Write(
             "the synthetic extent is outside the supported range".to_string(),
@@ -230,7 +267,10 @@ pub fn synthesize_with(
         sidecar: None,
         metadata: &[],
     };
-    grana_format::zarr::write_image(output, &mut image)
-        .map_err(|error| Error::Write(error.to_string()))?;
-    Ok(())
+    let written = match checkpoint {
+        Some(resume) => grana_format::zarr::write_image_resumable(output, &mut image, resume),
+        None => grana_format::zarr::write_image(output, &mut image),
+    }
+    .map_err(|error| Error::Write(error.to_string()))?;
+    Ok(written.resumed())
 }
