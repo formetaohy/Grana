@@ -7,7 +7,7 @@ use grana_volume::{Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spa
 
 use crate::dicom::FORMAT_ID;
 use crate::dicom::frame;
-use crate::dicom::metadata::{self, Header};
+use crate::dicom::metadata::{self, Header, Layout};
 use crate::dicom::parse;
 use crate::dicom::source::Source;
 use crate::error::{Error, Format};
@@ -233,6 +233,175 @@ fn directory_groups(path: &Path) -> Result<Vec<Vec<MemberFile>>, Error> {
     Ok(groups.into_iter().map(|(_, members)| members).collect())
 }
 
+fn check_frame_layout(header: &Header, source: &Source, findings: &mut crate::validate::Findings) {
+    let location = source.path();
+    match &header.layout {
+        Layout::Native { offset, length } => {
+            let frame_bytes = u64::from(header.rows)
+                .checked_mul(u64::from(header.columns))
+                .and_then(|pixels| pixels.checked_mul(u64::from(header.samples)))
+                .and_then(|samples| samples.checked_mul(header.bytes_per_sample as u64));
+            let needed = frame_bytes.and_then(|bytes| bytes.checked_mul(u64::from(header.frames)));
+            let end = offset.checked_add(u64::from(*length));
+            let inside = end.is_some_and(|end| end <= source.len())
+                && needed.is_some_and(|needed| needed <= u64::from(*length));
+            if !inside {
+                findings.error(
+                    "pixel_range",
+                    format!(
+                        "{}: PixelData ({length} bytes at offset {offset}) does not hold {} frame(s) inside the {}-byte file (truncated)",
+                        location.display(),
+                        header.frames,
+                        source.len()
+                    ),
+                    Some(*offset),
+                );
+            }
+        }
+        Layout::Encapsulated { offsets, fragments } => {
+            for fragment in fragments {
+                if fragment
+                    .offset
+                    .checked_add(u64::from(fragment.length))
+                    .is_none_or(|end| end > source.len())
+                {
+                    findings.error(
+                        "truncated_fragment",
+                        format!(
+                            "{}: an encapsulated pixel fragment at offset {} runs past the {}-byte file",
+                            location.display(),
+                            fragment.offset,
+                            source.len()
+                        ),
+                        Some(fragment.offset),
+                    );
+                }
+            }
+            if !offsets.is_empty() && offsets.len() != header.frames as usize {
+                findings.error(
+                    "pixel_offset_table",
+                    format!(
+                        "{}: the frame offset table names {} frame(s) where BasicOffsetTable expects {}",
+                        location.display(),
+                        offsets.len(),
+                        header.frames
+                    ),
+                    None,
+                );
+                return;
+            }
+            for frame in 0..header.frames {
+                let selected = if !offsets.is_empty() {
+                    let start = offsets[frame as usize];
+                    let end = offsets.get(frame as usize + 1).copied().unwrap_or(u32::MAX);
+                    fragments
+                        .iter()
+                        .filter(|fragment| {
+                            fragment.relative >= u64::from(start)
+                                && fragment.relative < u64::from(end)
+                        })
+                        .count()
+                } else if header.frames == 1 {
+                    fragments.len()
+                } else if fragments.len() == header.frames as usize {
+                    1
+                } else {
+                    0
+                };
+                if selected == 0 {
+                    findings.error(
+                        "missing_frame",
+                        format!(
+                            "{}: compressed frame {frame} names no encapsulated pixel fragment",
+                            location.display()
+                        ),
+                        None,
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn check_series_positions(members: &[Member], findings: &mut crate::validate::Findings) {
+    if members.len() < 2
+        || !members
+            .iter()
+            .all(|member| member.header.position.is_some())
+    {
+        return;
+    }
+    let axis = (0..3)
+        .max_by(|left, right| {
+            let span = |axis: usize| {
+                let low = members
+                    .iter()
+                    .filter_map(|member| member.header.position.map(|position| position[axis]))
+                    .fold(f64::INFINITY, f64::min);
+                let high = members
+                    .iter()
+                    .filter_map(|member| member.header.position.map(|position| position[axis]))
+                    .fold(f64::NEG_INFINITY, f64::max);
+                high - low
+            };
+            span(*left)
+                .partial_cmp(&span(*right))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .unwrap_or(2);
+    let mut positions = members
+        .iter()
+        .filter_map(|member| member.header.position.map(|position| position[axis]))
+        .collect::<Vec<_>>();
+    positions.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+    let gaps = positions
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .collect::<Vec<_>>();
+    let mut positive = gaps
+        .iter()
+        .copied()
+        .filter(|gap| *gap > 1.0e-6)
+        .collect::<Vec<_>>();
+    positive.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
+    let median = positive.get(positive.len() / 2).copied();
+    let recorded = members[0]
+        .header
+        .slice_spacing
+        .map(|spacing| f64::from(spacing) / 1000.0);
+    for (index, gap) in gaps.iter().copied().enumerate() {
+        if gap <= 1.0e-6 {
+            findings.error(
+                "duplicate_slice",
+                format!(
+                    "{} and {} share slice position {:.3} mm on axis {axis}",
+                    members[index].source.path().display(),
+                    members[index + 1].source.path().display(),
+                    positions[index]
+                ),
+                None,
+            );
+            continue;
+        }
+        let expected = recorded.filter(|spacing| *spacing > 1.0e-6).or(median);
+        let Some(expected) = expected else {
+            continue;
+        };
+        let ratio = gap / expected;
+        if ratio > 1.5 {
+            let missing = (ratio.round() as i64 - 1).max(1);
+            findings.error(
+                "missing_slice",
+                format!(
+                    "gap of {gap:.3} mm between slice positions {:.3} and {:.3} mm on axis {axis} spans {missing} missing slice(s) at {expected:.3} mm spacing",
+                    positions[index], positions[index + 1]
+                ),
+                None,
+            );
+        }
+    }
+}
+
 pub(crate) fn check(path: &Path) -> crate::core::model::CheckReport {
     let mut findings = crate::validate::Findings::new(path, FORMAT_ID);
     findings
@@ -244,13 +413,32 @@ pub(crate) fn check(path: &Path) -> crate::core::model::CheckReport {
         };
         findings
             .performed("every DICOM file in the folder parsed and grouped by SeriesInstanceUID");
+        findings.performed(
+            "every series frame lists slices in position order with matching sample layout, orientation and spacing",
+        );
+        findings.performed(
+            "every native PixelData frame range and every encapsulated fragment address lies inside its file and every compressed frame names a fragment",
+        );
         for group in groups {
-            if let Err(error) = prepare_group(path, group) {
-                return crate::validate::failed_format_report(path, FORMAT_ID, &error);
+            let (_, members, _) = match prepare_group(path, group) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    return crate::validate::failed_format_report(path, FORMAT_ID, &error);
+                }
+            };
+            for member in &members {
+                check_frame_layout(&member.header, &member.source, &mut findings);
             }
+            check_series_positions(&members, &mut findings);
         }
-    } else if let Err(error) = load_file(path) {
-        return crate::validate::failed_format_report(path, FORMAT_ID, &error);
+    } else {
+        findings.performed(
+            "every native PixelData frame range and every encapsulated fragment address lies inside the file and every compressed frame names a fragment",
+        );
+        match load_file(path) {
+            Ok((source, header)) => check_frame_layout(&header, &source, &mut findings),
+            Err(error) => return crate::validate::failed_format_report(path, FORMAT_ID, &error),
+        }
     }
     findings.finish()
 }
@@ -858,6 +1046,73 @@ mod tests {
         std::fs::write(&mixed, dicom(4, 5, 2, None, Some(&values))).unwrap();
         assert!(Image::open(&mixed, 0).is_err());
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    fn positioned_dicom(
+        instance: u16,
+        position: &str,
+        slice_spacing: &str,
+        series: &str,
+        pixel_bytes: usize,
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(text(0x0008, 0x103E, *b"LO", "stack"));
+        bytes.extend(text(0x0020, 0x000E, *b"UI", series));
+        bytes.extend(number(0x0020, 0x0013, instance));
+        bytes.extend(text(0x0020, 0x0032, *b"DS", position));
+        bytes.extend(iop("1\\0\\0\\0\\1\\0"));
+        bytes.extend(text(0x0018, 0x0088, *b"DS", slice_spacing));
+        bytes.extend(number(0x0028, 0x0010, 4));
+        bytes.extend(number(0x0028, 0x0011, 4));
+        bytes.extend(number(0x0028, 0x0002, 1));
+        bytes.extend(text(0x0028, 0x0004, *b"CS", "MONOCHROME2"));
+        bytes.extend(number(0x0028, 0x0100, 8));
+        bytes.extend(number(0x0028, 0x0101, 8));
+        bytes.extend(number(0x0028, 0x0102, 7));
+        bytes.extend(number(0x0028, 0x0103, 0));
+        bytes.extend(element(0x7FE0, 0x0010, *b"OB", &vec![7u8; pixel_bytes]));
+        bytes
+    }
+
+    #[test]
+    fn dicom_check_reports_missing_slices_and_truncated_pixel_ranges() {
+        let folder = root("check");
+        for (index, z) in [0.0, 5.0, 10.0].into_iter().enumerate() {
+            std::fs::write(
+                folder.join(format!("slice{index}.dcm")),
+                positioned_dicom(index as u16, &format!("0\\0\\{z}"), "5", "1.2.3", 16),
+            )
+            .unwrap();
+        }
+        let report = check(&folder);
+        assert!(report.ok, "{:?}", report.findings);
+        assert!(report.checks_performed.len() >= 4);
+        std::fs::remove_file(folder.join("slice2.dcm")).unwrap();
+        std::fs::write(
+            folder.join("slice2.dcm"),
+            positioned_dicom(2, "0\\0\\20", "5", "1.2.3", 16),
+        )
+        .unwrap();
+        let report = check(&folder);
+        assert!(!report.ok);
+        let missing = report
+            .findings
+            .iter()
+            .find(|finding| finding.code == "missing_slice")
+            .expect("the gap between 10mm and 20mm reports missing slices");
+        assert!(missing.message.contains("2 missing"), "{}", missing.message);
+        let single = folder.join("truncated.dcm");
+        let mut bytes = positioned_dicom(0, "0\\0\\0", "5", "1.2.4", 16);
+        bytes.truncate(bytes.len() - 4);
+        std::fs::write(&single, bytes).unwrap();
+        let report = check(&single);
+        assert!(!report.ok);
+        assert!(report.findings.iter().any(|finding| {
+            finding.code == "pixel_range"
+                || finding.code == "truncated"
+                || finding.code == "missing_member"
+        }));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

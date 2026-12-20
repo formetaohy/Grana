@@ -33,10 +33,9 @@ fn build(arguments: ProjectBuildArgs) -> Result<String, Error> {
                 stream.failed(&error);
             }
             let detail = error.to_string();
-            Err(match stream.streaming() {
-                true => Error::failed(detail),
-                false => Error::failed_with(detail, stream.finish()),
-            })
+            let streaming = stream.streaming();
+            let output = stream.finish();
+            Err(error.streamed(detail, output, streaming))
         }
     }
 }

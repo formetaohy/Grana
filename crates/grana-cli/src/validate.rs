@@ -21,6 +21,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
                 "pass a protocol toml with --base",
             ));
         }
+        if arguments.headers_only {
+            return Err(headers_only_target());
+        }
         return validate_project(target);
     }
     if is_zarr(target) {
@@ -30,11 +33,20 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
                 "pass a protocol toml with --base",
             ));
         }
+        if arguments.headers_only {
+            return Err(headers_only_target());
+        }
         return validate_zarr(target);
     }
     if target.exists()
-        && let Some(report) = grana_format::validate::check(target)
-            .map_err(|error| Error::hinted(error.to_string(), RAW_HINT).coded(Code::Input))?
+        && let Some(report) = grana_format::validate::check_depth(
+            target,
+            match arguments.headers_only {
+                true => grana_format::validate::Depth::HeadersOnly,
+                false => grana_format::validate::Depth::Full,
+            },
+        )
+        .map_err(|error| Error::hinted(error.to_string(), RAW_HINT).coded(Code::Input))?
     {
         return validate_raw(target, report);
     }
@@ -47,6 +59,9 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
             RAW_HINT,
         )
         .coded(Code::Input));
+    }
+    if arguments.headers_only {
+        return Err(headers_only_target());
     }
     let protocol = grana_protocol::Protocol::read(target)?;
     let mut output = format!("{}\n", protocol.digest());
@@ -102,6 +117,10 @@ fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result
             acquisition.complete_planes,
             acquisition.tail_bytes
         ));
+    }
+    lines.push(format!("checks={}", report.checks().len()));
+    for check in report.checks() {
+        lines.push(format!("check {check}"));
     }
     for finding in report.findings() {
         let offset = finding
@@ -165,6 +184,13 @@ fn image_summary(target: &Path) -> Option<String> {
         pyramid.level_count(),
         names.join(",")
     ))
+}
+
+fn headers_only_target() -> Error {
+    Error::invalid_hint(
+        "--headers-only applies to raw microscopy files",
+        "pass --headers-only with a raw microscopy file",
+    )
 }
 
 fn is_zarr(path: &Path) -> bool {

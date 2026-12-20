@@ -1,0 +1,1063 @@
+=== grana --help ===
+Microscopy visualization and analysis for AI agents
+
+Usage: grana <COMMAND>
+
+Commands:
+  inspect     Inspect a dataset, project, batch output, result folder or csv table
+  render      Render a dataset or project to an image, figure, movie or frame sequence
+  project     Build a grana project from a dataset and a recipe script
+  analyze     Run an analysis protocol across datasets
+  validate    Validate a protocol, store, project, raw microscopy file or artifact
+  protocol    Create, capture, inspect and compare analysis protocols
+  stitch      Stitch tiled images into an ome-zarr dataset
+  deconvolve  Deconvolve a multi-view bdv dataset
+  synthesize  Write a synthetic ome-zarr dataset from a toml spec
+  verify      Verify output files against their artifact manifest
+  doctor      Check directories, gpu, plugin runtime and remote credentials
+  cache       Clear derived caches
+  config      Show configuration and manage s3 credentials
+  plugin      Install, list and manage analysis plugins
+  bench       Run benchmarks and compare reports
+  update      Update grana to the latest release
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+
+Output:
+  stdout: result records only, one per line, single spaces, no prose; exit 0 means success.
+  stderr: error <code> <message>, hint <message>, warn <message>.
+  exit: 0 ok, 1 failed, 2 usage.
+  lists: one row per item; empty lists print nothing.
+  dry-run: plan <op> <state> <fingerprint>, target <path>, step <label> <detail>.
+  events: --events streams event <kind> ...; --control answers control ok|error ...
+  budgets: --gpu-budget <MiB> (alias --budget), --memory-budget <MiB>, --jobs <1..8>.
+  artifacts: outputs carry an artifact manifest; grana verify checks it.
+
+Examples:
+  grana inspect data.ome.zarr
+  grana render data.ome.zarr out.png --width 1024 --frame 0
+  grana protocol init data.ome.zarr --preset spots --output protocol.toml
+  grana analyze protocol.toml datasets/ results/ --jobs 4
+  grana validate data.czi
+  grana doctor
+=== grana inspect --help ===
+Inspect a dataset, project, batch output, result folder or csv table
+
+Usage: grana inspect [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Dataset, project, batch output, result folder or csv table
+
+Options:
+      --series <SERIES>      Zero-based series index
+      --table <TABLE>        Csv table in a batch output or result folder
+      --where <EXPR>         Row filter such as diameter_um>2
+      --columns <COLUMNS>    Comma separated columns to keep
+      --group-by <GROUP_BY>  Column to group rows by
+      --agg <FUNC[:COLUMN]>  Aggregate such as mean:diameter_um
+      --sort <SORT>          Sort rows by COLUMN or COLUMN:desc
+      --limit <LIMIT>        Keep at most this many rows
+      --csv <CSV>            Write queried rows to a csv file
+      --tables               List csv tables in a batch output or result folder
+      --group <GROUP>        Explicit zarr group path such as images/dapi
+      --select <PATH>        Explicit element, table key or column path for an unlistable store;
+                             repeatable
+  -h, --help                 Print help
+
+Examples:
+  grana inspect data.ome.tif
+  grana inspect results/ --tables
+  grana inspect results/ --table summary --where objects>10 --columns dataset,objects --limit 5
+=== grana render --help ===
+Render a dataset or project to an image, figure, movie or frame sequence
+
+Usage: grana render [OPTIONS] <INPUT> <OUTPUT>
+
+Arguments:
+  <INPUT>   Dataset path, remote url or project to render
+  <OUTPUT>  Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames
+
+Options:
+      --series <SERIES>              Zero-based series index
+      --width <WIDTH>                Output width in pixels
+      --height <HEIGHT>              Output height in pixels
+      --frame <FRAME>                Zero-based frame to render
+      --view <VIEW>                  Named view saved in the project
+      --lineage <LINEAGE>            Render the lineage page of this object set
+      --transparent                  Render with a transparent background
+      --projection <PROJECTION>      Channel projection [possible values: maximum, blend, shading]
+      --convention <CONVENTION>      Anatomical display convention [possible values: neurological,
+                                     radiological]
+      --params <PARAMS>              Toml file overriding render parameters
+      --write-params <WRITE_PARAMS>  Write effective render parameters to a toml file
+      --save-view <SAVE_VIEW>        Save the effective view in the project input
+      --gpu-budget <MIB>             Graphics texture budget in MiB
+      --memory-budget <MIB>          Host memory budget in MiB
+      --jobs <N>                     Maximum concurrent chunk workers (1 to 8)
+      --resume                       Resume a frame sequence or movie from verified frame
+                                     checkpoints
+      --dry-run                      Print the validated plan and fingerprint without writing
+      --events                       Stream progress as line oriented events
+      --control                      Read cancel commands from stdin
+      --group <GROUP>                Explicit zarr group path such as images/dapi
+      --select <PATH>                Explicit element, table key or column path for an unlistable
+                                     store; repeatable
+  -h, --help                         Print help
+
+Examples:
+  grana render data.ome.zarr out.png --width 1024 --frame 0
+  grana render data.ome.zarr movie.mp4 --resume --events
+=== grana project --help ===
+Build a grana project from a dataset and a recipe script
+
+Usage: grana project <COMMAND>
+
+Commands:
+  build  Open a dataset, apply a recipe script and save a grana project
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana project build data.ome.zarr recipe.toml project.grana
+=== grana analyze --help ===
+Run an analysis protocol across datasets
+
+Usage: grana analyze [OPTIONS] <PROTOCOL> <DATASETS> <OUTPUT>
+
+Arguments:
+  <PROTOCOL>  Protocol file in toml
+  <DATASETS>  Folder of datasets or a single dataset
+  <OUTPUT>    Output folder
+
+Options:
+      --jobs <JOBS>          Concurrent dataset workers (1 to 16)
+      --memory-budget <MIB>  Total memory budget in MiB
+      --project              Also write a grana project per dataset
+      --channels             Also export derived channels
+      --resume               Resume from verified protocol step and stage checkpoints
+      --dry-run              Print the validated plan and fingerprint without writing
+      --events               Stream progress as line oriented events
+      --control              Read pause, resume, cancel, adopt and correct commands from stdin
+      --group <GROUP>        Explicit zarr group path such as images/dapi
+      --select <PATH>        Explicit element, table key or column path for an unlistable store;
+                             repeatable
+  -h, --help                 Print help
+
+Examples:
+  grana analyze protocol.toml datasets/ results/ --jobs 4
+  grana analyze protocol.toml datasets/ results/ --resume --events
+=== grana validate --help ===
+Validate a protocol, store, project, raw microscopy file or artifact
+
+Usage: grana validate [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>  Protocol, OME-Zarr or SpatialData store, project, raw microscopy file or manifest
+
+Options:
+      --base <BASE>   Earlier protocol to diff against
+      --headers-only  Validate headers and structure only, skipping pixel decoding
+  -h, --help          Print help
+
+Examples:
+  grana validate protocol.toml --base old.toml
+  grana validate data.czi
+  grana validate results/
+=== grana protocol --help ===
+Create, capture, inspect and compare analysis protocols
+
+Usage: grana protocol <COMMAND>
+
+Commands:
+  init     Write a starter protocol from a dataset and a preset
+  capture  Capture a protocol from a project or open document state
+  schema   Print the protocol json schema or one named definition
+  diff     Show the differences between two protocols
+  sweep    Write protocol variants sweeping one parameter
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana protocol init data.ome.zarr --preset spots --output protocol.toml
+=== grana stitch --help ===
+Stitch tiled images into an ome-zarr dataset
+
+Usage: grana stitch [OPTIONS] <FOLDER> <OUTPUT> <GRID>
+
+Arguments:
+  <FOLDER>  Folder or remote url holding the tile files
+  <OUTPUT>  Destination ome-zarr folder or .ozx archive
+  <GRID>    Grid size as rowsxcols, for example 2x3
+
+Options:
+      --channel <CHANNEL>    Channel index to stitch [default: 0]
+      --series <SERIES>      Series index to stitch [default: 0]
+      --scene                Write an OME-Zarr 0.6 scene with each tile as a placed member
+      --memory-budget <MIB>  Host memory budget in MiB
+      --resume               Resume from verified chunk checkpoints
+      --dry-run              Print the validated plan and fingerprint without writing
+      --events               Stream progress as line oriented events
+      --control              Read cancel commands from stdin
+  -h, --help                 Print help
+
+Examples:
+  grana stitch tiles/ stitched.ome.zarr 2x3 --channel 0
+  grana stitch tiles/ stitched.ome.zarr 2x3 --scene --resume --events
+=== grana deconvolve --help ===
+Deconvolve a multi-view bdv dataset
+
+Usage: grana deconvolve [OPTIONS] <XML> <OUTPUT>
+
+Arguments:
+  <XML>     bdv xml dataset descriptor
+  <OUTPUT>  Destination ome-zarr folder or .ozx archive
+
+Options:
+      --psf <FILE|CHANNEL=FILE>  Point spread function toml; repeat as CHANNEL=FILE to map channels
+      --na <VALUE>               Numerical aperture; repeat or CHANNEL=VALUE per channel
+      --wavelength <VALUE>       Emission wavelength in micrometres; repeat or CHANNEL=VALUE per
+                                 channel
+      --timepoint <TIMEPOINT>    Zero-based timepoint [default: 0]
+      --channel <CHANNEL>        BDV channel id, comma separated; use all for every channel
+                                 [default: 0]
+      --iterations <ITERATIONS>  Richardson-Lucy iterations (1 to 1000) [default: 10]
+      --tikhonov <TIKHONOV>      Tikhonov damping (finite, non-negative) [default: 0]
+      --immersion <IMMERSION>    Immersion refractive index [default: 1.33]
+      --sample <SAMPLE>          Sample refractive index [default: 1.33]
+      --depth <DEPTH>            Imaging depth in micrometres [default: 0]
+      --gpu-budget <MIB>         Graphics memory budget in MiB (default 1024)
+      --memory-budget <MIB>      Host memory budget in MiB
+      --jobs <N>                 Maximum executor threads per lane (1 to 8)
+      --scene                    Write an OME-Zarr 0.6 scene with views and restored members
+      --resume                   Resume from verified chunk and iteration checkpoints
+      --dry-run                  Print the validated plan and fingerprint without writing
+      --events                   Stream progress as line oriented events
+      --control                  Read cancel commands from stdin
+  -h, --help                     Print help
+
+Examples:
+  grana deconvolve data.xml out.ome.zarr --na 1.4 --wavelength 0.52
+  grana deconvolve data.xml out.ome.zarr --channel all --psf 0=p0.toml --psf 1=p1.toml
+=== grana synthesize --help ===
+Write a synthetic ome-zarr dataset from a toml spec
+
+Usage: grana synthesize [OPTIONS] <SPEC> <OUTPUT>
+
+Arguments:
+  <SPEC>    Synthesis spec in toml
+  <OUTPUT>  Destination ome-zarr folder or .ozx archive
+
+Options:
+      --resume   Resume from verified chunk checkpoints
+      --dry-run  Print the validated plan and fingerprint without writing
+      --events   Stream progress as line oriented events
+      --control  Read cancel commands from stdin
+  -h, --help     Print help
+
+Example:
+  grana synthesize spec.toml out.ome.zarr
+=== grana verify --help ===
+Verify output files against their artifact manifest
+
+Usage: grana verify <PATH>
+
+Arguments:
+  <PATH>  Output file or folder carrying an artifact manifest
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana verify out.png
+  grana verify results/
+=== grana doctor --help ===
+Check directories, gpu, plugin runtime and remote credentials
+
+Usage: grana doctor
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana doctor
+=== grana cache --help ===
+Clear derived caches
+
+Usage: grana cache <COMMAND>
+
+Commands:
+  clear  Delete derived pyramid and surface caches
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana cache clear
+=== grana config --help ===
+Show configuration and manage s3 credentials
+
+Usage: grana config <COMMAND>
+
+Commands:
+  show  Show paths and remote storage configuration with secrets hidden
+  s3    Manage s3 credentials
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana config show
+  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY
+  --secret-key SECRET
+=== grana plugin --help ===
+Install, list and manage analysis plugins
+
+Usage: grana plugin <COMMAND>
+
+Commands:
+  list        List installed plugins, locks and broken diagnostics
+  init        Create a minimal plugin guest project
+  schema      Print the plugin manifest json schema or one named definition
+  validate    Validate a plugin manifest and module without installing
+  dev         Build a guest project, link a plugin or refresh linked plugins
+  install     Install or replace a plugin from a path, url, archive or git repository
+  update      Update installed plugins from their channel or an offline package
+  channel     Configure plugin update channel sources
+  lock        List locks or lock a plugin to a version
+  unlock      Remove a plugin version lock
+  rollback    Roll back an installed plugin to an archived version
+  remove      Remove an installed plugin
+  trust       Manage trusted ed25519 plugin signing keys
+  keygen      Generate an ed25519 plugin signing key pair file
+  sign        Sign a plugin package with an ed25519 key
+  sign-index  Sign a plugin repository index with an ed25519 key
+  export      Export an installed plugin to an offline tar.gz package
+  import      Import an offline plugin package after trust verification
+  audit       Show recent plugin install, update, rollback and removal records
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana plugin list
+  grana plugin install ./my-plugin
+  grana plugin update my-plugin
+=== grana bench --help ===
+Run benchmarks and compare reports
+
+Usage: grana bench <COMMAND>
+
+Commands:
+  render    Benchmark a headless render and report decode, GPU and cache metrics
+  analyze   Benchmark a batch analysis and report cold and resumed metrics
+  stitch    Benchmark stitching a tile folder
+  suite     Run a scenario suite manifest and optionally check thresholds
+  compare   Compare a benchmark report against a baseline with a tolerance
+  check     Check a benchmark report against threshold bounds
+  baseline  Archive and list local baselines for this machine class
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana bench render data.ome.zarr --output render.toml
+  grana bench check render.toml --thresholds thresholds.toml
+=== grana update --help ===
+Update grana to the latest release
+
+Usage: grana update [OPTIONS]
+
+Options:
+      --check  Only report whether a newer release exists
+  -h, --help   Print help
+
+Examples:
+  grana update --check
+  grana update
+=== grana project build --help ===
+Open a dataset, apply a recipe script and save a grana project
+
+Usage: grana project build [OPTIONS] <INPUT> <SCRIPT> <OUTPUT>
+
+Arguments:
+  <INPUT>   Dataset path or remote url
+  <SCRIPT>  Recipe script in toml
+  <OUTPUT>  Destination grana project file
+
+Options:
+      --series <SERIES>  Zero-based series index
+      --resume           Resume from the verified project step checkpoint
+      --dry-run          Print the validated plan and fingerprint without writing
+      --events           Stream progress as line oriented events
+      --control          Read cancel commands from stdin
+      --group <GROUP>    Explicit zarr group path such as images/dapi
+      --select <PATH>    Explicit element, table key or column path for an unlistable store;
+                         repeatable
+  -h, --help             Print help
+
+Example:
+  grana project build data.ome.zarr recipe.toml project.grana
+=== grana protocol init --help ===
+Write a starter protocol from a dataset and a preset
+
+Usage: grana protocol init [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Dataset path or remote url
+
+Options:
+      --series <SERIES>        Zero-based series index
+      --preset <PRESET>        Analysis preset [default: spots] [possible values: spots, surfaces,
+                               filaments, tracking, colocalization]
+      --channel <CHANNEL>      Channel the preset detects on
+      --secondary <SECONDARY>  Second channel of a colocalization pair
+      --output <OUTPUT>        Destination protocol file; stdout when omitted
+      --group <GROUP>          Explicit zarr group path such as images/dapi
+      --select <PATH>          Explicit element, table key or column path for an unlistable store;
+                               repeatable
+  -h, --help                   Print help
+
+Examples:
+  grana protocol init data.ome.zarr --preset spots --output protocol.toml
+  grana protocol init data.ome.zarr --preset colocalization --channel 0 --secondary 1
+=== grana protocol capture --help ===
+Capture a protocol from a project or open document state
+
+Usage: grana protocol capture [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Project file, dataset path or remote url
+
+Options:
+      --output <OUTPUT>  Destination protocol file; stdout when omitted
+      --group <GROUP>    Explicit zarr group path such as images/dapi
+      --select <PATH>    Explicit element, table key or column path for an unlistable store;
+                         repeatable
+  -h, --help             Print help
+
+Example:
+  grana protocol capture project.grana --output protocol.toml
+=== grana protocol schema --help ===
+Print the protocol json schema or one named definition
+
+Usage: grana protocol schema [OPTIONS]
+
+Options:
+      --type <KIND>      Named schema definition to print
+      --output <OUTPUT>  Destination json file; stdout when omitted
+  -h, --help             Print help
+
+Examples:
+  grana protocol schema
+  grana protocol schema --type Protocol --output protocol.schema.json
+=== grana protocol diff --help ===
+Show the differences between two protocols
+
+Usage: grana protocol diff <BASE> <CANDIDATE>
+
+Arguments:
+  <BASE>       Earlier protocol file
+  <CANDIDATE>  Candidate protocol file
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana protocol diff old.toml new.toml
+=== grana protocol sweep --help ===
+Write protocol variants sweeping one parameter
+
+Usage: grana protocol sweep [OPTIONS] --step <STEP> --parameter <PARAMETER> --output <OUTPUT> <PROTOCOL>
+
+Arguments:
+  <PROTOCOL>  Protocol file in toml
+
+Options:
+      --step <STEP>            Workflow step id such as set:spots
+      --parameter <PARAMETER>  Workflow parameter name
+      --values <VALUES>        Comma separated finite numbers to sweep
+      --output <OUTPUT>        Destination folder for variant protocols
+  -h, --help                   Print help
+
+Example:
+  grana protocol sweep protocol.toml --step set:spots --parameter threshold --values 0.1,0.2
+  --output variants/
+=== grana cache clear --help ===
+Delete derived pyramid and surface caches
+
+Usage: grana cache clear
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana cache clear
+=== grana config show --help ===
+Show paths and remote storage configuration with secrets hidden
+
+Usage: grana config show
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana config show
+=== grana config s3 --help ===
+Manage s3 credentials
+
+Usage: grana config s3 <COMMAND>
+
+Commands:
+  set    Store s3 credentials
+  clear  Remove stored s3 credentials
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY
+  --secret-key SECRET
+  grana config s3 clear
+=== grana plugin list --help ===
+List installed plugins, locks and broken diagnostics
+
+Usage: grana plugin list
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin list
+=== grana plugin init --help ===
+Create a minimal plugin guest project
+
+Usage: grana plugin init [OPTIONS] <DIRECTORY>
+
+Arguments:
+  <DIRECTORY>  Destination folder for the plugin guest project
+
+Options:
+      --name <NAME>  Plugin name; defaults to the folder name
+  -h, --help         Print help
+
+Example:
+  grana plugin init my-plugin
+=== grana plugin schema --help ===
+Print the plugin manifest json schema or one named definition
+
+Usage: grana plugin schema [OPTIONS]
+
+Options:
+      --type <KIND>      Named schema definition to print
+      --output <OUTPUT>  Destination json file; stdout when omitted
+  -h, --help             Print help
+
+Example:
+  grana plugin schema --type Manifest --output plugin.schema.json
+=== grana plugin validate --help ===
+Validate a plugin manifest and module without installing
+
+Usage: grana plugin validate <SOURCE>
+
+Arguments:
+  <SOURCE>  Plugin manifest or folder
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin validate ./my-plugin
+=== grana plugin dev --help ===
+Build a guest project, link a plugin or refresh linked plugins
+
+Usage: grana plugin dev [SOURCE]
+
+Arguments:
+  [SOURCE]  Plugin manifest, folder or guest project; omit to refresh linked plugins
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin dev ./my-plugin
+=== grana plugin install --help ===
+Install or replace a plugin from a path, url, archive or git repository
+
+Usage: grana plugin install [OPTIONS] <SOURCE>
+
+Arguments:
+  <SOURCE>  Plugin manifest, folder, tar.gz package, url or git+repository
+
+Options:
+      --digest <DIGEST>    Expected sha256 digest of the plugin module
+      --channel <CHANNEL>  Release channel required by the package signature
+  -h, --help               Print help
+
+Examples:
+  grana plugin install ./my-plugin
+  grana plugin install https://example.com/my-plugin.tar.gz --channel stable
+=== grana plugin update --help ===
+Update installed plugins from their channel or an offline package
+
+Usage: grana plugin update [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Plugin to update; omit to update every installed plugin
+
+Options:
+      --channel <CHANNEL>  Release channel to resolve
+      --version <VERSION>  Exact version to install and lock
+      --source <SOURCE>    Plugin source overriding the configured channel source
+      --archive <ARCHIVE>  Offline plugin tar.gz package to refresh from
+      --dry-run            Print planned version and digest changes without applying
+  -h, --help               Print help
+
+Examples:
+  grana plugin update my-plugin --dry-run
+  grana plugin update --channel stable
+  grana plugin update my-plugin --archive my-plugin.tar.gz
+=== grana plugin channel --help ===
+Configure plugin update channel sources
+
+Usage: grana plugin channel <COMMAND>
+
+Commands:
+  set     Set the source of a plugin update channel
+  remove  Remove a plugin update channel
+  list    List configured plugin update channels
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana plugin channel set stable https://example.com/stable
+  grana plugin channel list
+=== grana plugin lock --help ===
+List locks or lock a plugin to a version
+
+Usage: grana plugin lock [NAME]
+
+Arguments:
+  [NAME]  Plugin name to lock; omit to list locks
+
+Options:
+      --version <VERSION>  Version to lock; installed version when omitted
+  -h, --help               Print help
+
+Examples:
+  grana plugin lock
+  grana plugin lock my-plugin --version 2
+=== grana plugin unlock --help ===
+Remove a plugin version lock
+
+Usage: grana plugin unlock <NAME>
+
+Arguments:
+  <NAME>  Plugin name
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin unlock my-plugin
+=== grana plugin rollback --help ===
+Roll back an installed plugin to an archived version
+
+Usage: grana plugin rollback <NAME>
+
+Arguments:
+  <NAME>  Plugin name
+
+Options:
+      --version <VERSION>  Archived version to restore; previous when omitted
+  -h, --help               Print help
+
+Example:
+  grana plugin rollback my-plugin --version 1
+=== grana plugin remove --help ===
+Remove an installed plugin
+
+Usage: grana plugin remove <NAME>
+
+Arguments:
+  <NAME>  Plugin name
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin remove my-plugin
+=== grana plugin trust --help ===
+Manage trusted ed25519 plugin signing keys
+
+Usage: grana plugin trust <COMMAND>
+
+Commands:
+  add     Trust an ed25519 public key and its release channels
+  remove  Remove a trusted ed25519 public key
+  list    List trusted ed25519 public keys
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana plugin trust add alice <public-key> --channels stable,beta
+  grana plugin trust list
+=== grana plugin keygen --help ===
+Generate an ed25519 plugin signing key pair file
+
+Usage: grana plugin keygen <OUTPUT>
+
+Arguments:
+  <OUTPUT>  Destination key file; keep the private key secret
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin keygen signing-key.toml
+=== grana plugin sign --help ===
+Sign a plugin package with an ed25519 key
+
+Usage: grana plugin sign [OPTIONS] --key <KEY> <SOURCE>
+
+Arguments:
+  <SOURCE>  Plugin manifest or folder
+
+Options:
+      --key <KEY>          Signing key file created by keygen
+      --channel <CHANNEL>  Release channel recorded in the signature [default: stable]
+  -h, --help               Print help
+
+Example:
+  grana plugin sign ./my-plugin --key signing-key.toml --channel stable
+=== grana plugin sign-index --help ===
+Sign a plugin repository index with an ed25519 key
+
+Usage: grana plugin sign-index [OPTIONS] --key <KEY> <SOURCE>
+
+Arguments:
+  <SOURCE>  Plugin repository index ending in .index.toml
+
+Options:
+      --key <KEY>          Signing key file created by keygen
+      --channel <CHANNEL>  Release channel recorded in the signature [default: stable]
+  -h, --help               Print help
+
+Example:
+  grana plugin sign-index plugins.index.toml --key signing-key.toml --channel stable
+=== grana plugin export --help ===
+Export an installed plugin to an offline tar.gz package
+
+Usage: grana plugin export <NAME> <OUTPUT>
+
+Arguments:
+  <NAME>    Installed plugin name
+  <OUTPUT>  Destination tar.gz package
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin export my-plugin my-plugin.tar.gz
+=== grana plugin import --help ===
+Import an offline plugin package after trust verification
+
+Usage: grana plugin import [OPTIONS] <ARCHIVE>
+
+Arguments:
+  <ARCHIVE>  Plugin tar.gz package
+
+Options:
+      --digest <DIGEST>    Expected sha256 digest of the plugin module
+      --channel <CHANNEL>  Release channel required by the package signature
+  -h, --help               Print help
+
+Example:
+  grana plugin import my-plugin.tar.gz
+=== grana plugin audit --help ===
+Show recent plugin install, update, rollback and removal records
+
+Usage: grana plugin audit [OPTIONS]
+
+Options:
+      --limit <LIMIT>  Number of recent records to show [default: 20]
+  -h, --help           Print help
+
+Example:
+  grana plugin audit --limit 50
+=== grana bench render --help ===
+Benchmark a headless render and report decode, GPU and cache metrics
+
+Usage: grana bench render [OPTIONS] <INPUT>
+
+Arguments:
+  <INPUT>  Dataset path or project to render
+
+Options:
+      --width <WIDTH>            Output width in pixels [default: 512]
+      --height <HEIGHT>          Output height in pixels [default: 512]
+      --series <SERIES>          Zero-based series index
+      --frame <FRAME>            Zero-based frame to render
+      --transparent              Render with a transparent background
+      --projection <PROJECTION>  Channel projection [possible values: maximum, blend, shading]
+      --convention <CONVENTION>  Anatomical display convention [possible values: neurological,
+                                 radiological]
+      --params <PARAMS>          Toml file overriding render parameters
+      --repeats <REPEATS>        Number of timed repetitions (at least 1) [default: 1]
+      --gpu-budget <BUDGETS>     Texture budget in MiB; repeat or comma separate for a low memory
+                                 matrix
+      --events                   Stream progress as line oriented events
+      --control                  Read cancel commands from stdin
+      --output <OUTPUT>          Destination report toml file; stdout when omitted
+  -h, --help                     Print help
+
+Examples:
+  grana bench render data.ome.zarr --width 128 --height 128 --output render.toml
+  grana bench render data.ome.zarr --gpu-budget 512 --repeats 3 --output render.toml
+=== grana bench analyze --help ===
+Benchmark a batch analysis and report cold and resumed metrics
+
+Usage: grana bench analyze [OPTIONS] <PROTOCOL> <DATASETS>
+
+Arguments:
+  <PROTOCOL>  Protocol file in toml
+  <DATASETS>  Folder of datasets or a single dataset
+
+Options:
+      --jobs <JOBS>        Concurrent dataset workers (1 to 16)
+      --repeats <REPEATS>  Timed repetitions; later ones resume (at least 1) [default: 2]
+      --events             Stream progress as line oriented events
+      --control            Read cancel commands from stdin
+      --output <OUTPUT>    Destination report toml file; stdout when omitted
+      --group <GROUP>      Explicit zarr group path such as images/dapi
+      --select <PATH>      Explicit element, table key or column path for an unlistable store;
+                           repeatable
+  -h, --help               Print help
+
+Example:
+  grana bench analyze protocol.toml data.ome.zarr --repeats 2 --output analyze.toml
+=== grana bench stitch --help ===
+Benchmark stitching a tile folder
+
+Usage: grana bench stitch [OPTIONS] <FOLDER> <GRID>
+
+Arguments:
+  <FOLDER>  Folder or remote url holding the tile files
+  <GRID>    Grid size as rowsxcols, for example 2x3
+
+Options:
+      --channel <CHANNEL>  Channel index to stitch [default: 0]
+      --series <SERIES>    Series index to stitch [default: 0]
+      --repeats <REPEATS>  Number of timed repetitions (at least 1) [default: 1]
+      --events             Stream progress as line oriented events
+      --control            Read cancel commands from stdin
+      --output <OUTPUT>    Destination report toml file; stdout when omitted
+  -h, --help               Print help
+
+Example:
+  grana bench stitch tiles/ 2x3 --output stitch.toml
+=== grana bench suite --help ===
+Run a scenario suite manifest and optionally check thresholds
+
+Usage: grana bench suite [OPTIONS] <MANIFEST>
+
+Arguments:
+  <MANIFEST>  Scenario suite manifest in toml
+
+Options:
+      --output <OUTPUT>          Aggregated suite report toml; stdout when omitted
+      --thresholds <THRESHOLDS>  Threshold file to check every scenario report against; needs
+                                 --output
+      --events                   Stream progress as line oriented events
+      --control                  Read cancel commands from stdin
+  -h, --help                     Print help
+
+Examples:
+  grana bench suite scenarios.toml --output suite.toml
+  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml
+=== grana bench compare --help ===
+Compare a benchmark report against a baseline with a tolerance
+
+Usage: grana bench compare [OPTIONS] [BASELINE] [CANDIDATE]
+
+Arguments:
+  [BASELINE]   Baseline report, or the candidate when no stored baseline is used
+  [CANDIDATE]  Candidate report when a baseline report is given first
+
+Options:
+      --tolerance <TOLERANCE>  Allowed relative regression such as 0.1 for 10 percent [default: 0.1]
+      --update                 Update the stored baseline when the comparison passes
+  -h, --help                   Print help
+
+Examples:
+  grana bench compare render.toml --tolerance 0.1
+  grana bench compare baseline.toml candidate.toml --update
+=== grana bench check --help ===
+Check a benchmark report against threshold bounds
+
+Usage: grana bench check --thresholds <THRESHOLDS> <REPORT>
+
+Arguments:
+  <REPORT>  Benchmark report to check
+
+Options:
+      --thresholds <THRESHOLDS>  Threshold file in toml
+  -h, --help                     Print help
+
+Example:
+  grana bench check render.toml --thresholds thresholds.toml
+=== grana bench baseline --help ===
+Archive and list local baselines for this machine class
+
+Usage: grana bench baseline <COMMAND>
+
+Commands:
+  save  Archive a benchmark report as the baseline of its machine class
+  list  List the baselines stored for this machine class
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+
+Examples:
+  grana bench baseline save render.toml
+  grana bench baseline list
+=== grana config s3 set --help ===
+Store s3 credentials
+
+Usage: grana config s3 set [OPTIONS] --endpoint <ENDPOINT> --region <REGION> --access-key <ACCESS_KEY> --secret-key <SECRET_KEY>
+
+Options:
+      --endpoint <ENDPOINT>            S3 endpoint url
+      --region <REGION>                S3 region
+      --access-key <ACCESS_KEY>        S3 access key
+      --secret-key <SECRET_KEY>        S3 secret key
+      --session-token <SESSION_TOKEN>  Optional S3 session token
+  -h, --help                           Print help
+
+Example:
+  grana config s3 set --endpoint https://s3.example.com --region us-east-1 --access-key KEY
+  --secret-key SECRET
+=== grana config s3 clear --help ===
+Remove stored s3 credentials
+
+Usage: grana config s3 clear
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana config s3 clear
+=== grana plugin channel set --help ===
+Set the source of a plugin update channel
+
+Usage: grana plugin channel set <NAME> <SOURCE>
+
+Arguments:
+  <NAME>    Release channel name such as stable or beta
+  <SOURCE>  Plugin folder, manifest, archive, url or git+repository
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin channel set stable https://example.com/stable
+=== grana plugin channel remove --help ===
+Remove a plugin update channel
+
+Usage: grana plugin channel remove <NAME>
+
+Arguments:
+  <NAME>  Release channel name
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin channel remove beta
+=== grana plugin channel list --help ===
+List configured plugin update channels
+
+Usage: grana plugin channel list
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin channel list
+=== grana plugin trust add --help ===
+Trust an ed25519 public key and its release channels
+
+Usage: grana plugin trust add [OPTIONS] <NAME> <PUBLIC_KEY>
+
+Arguments:
+  <NAME>        Trusted key name
+  <PUBLIC_KEY>  Ed25519 public key as 64 hexadecimal digits
+
+Options:
+      --channels <CHANNELS>  Comma separated release channels trusted for this key
+  -h, --help                 Print help
+
+Example:
+  grana plugin trust add alice <public-key> --channels stable,beta
+=== grana plugin trust remove --help ===
+Remove a trusted ed25519 public key
+
+Usage: grana plugin trust remove <NAME>
+
+Arguments:
+  <NAME>  Trusted key name
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin trust remove alice
+=== grana plugin trust list --help ===
+List trusted ed25519 public keys
+
+Usage: grana plugin trust list
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana plugin trust list
+=== grana bench baseline save --help ===
+Archive a benchmark report as the baseline of its machine class
+
+Usage: grana bench baseline save <REPORT>
+
+Arguments:
+  <REPORT>  Benchmark report to archive
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana bench baseline save render.toml
+=== grana bench baseline list --help ===
+List the baselines stored for this machine class
+
+Usage: grana bench baseline list
+
+Options:
+  -h, --help  Print help
+
+Example:
+  grana bench baseline list

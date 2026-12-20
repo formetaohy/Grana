@@ -10,6 +10,9 @@ impl Protocol {
 
     pub fn schema_named(name: &str) -> Result<Value, ProtocolError> {
         let schema = Self::schema();
+        if name == "Protocol" {
+            return Ok(schema);
+        }
         let definitions = schema
             .get("$defs")
             .and_then(Value::as_object)

@@ -349,6 +349,11 @@ pub(crate) struct ValidateArgs {
     pub target: PathBuf,
     #[arg(long, help = "Earlier protocol to diff against")]
     pub base: Option<PathBuf>,
+    #[arg(
+        long = "headers-only",
+        help = "Validate headers and structure only, skipping pixel decoding"
+    )]
+    pub headers_only: bool,
 }
 
 #[derive(Subcommand)]
@@ -526,10 +531,18 @@ pub(crate) struct DeconvolveArgs {
         help = "Point spread function toml; repeat as CHANNEL=FILE to map channels"
     )]
     pub psf: Vec<String>,
-    #[arg(long, help = "Numerical aperture of the objective")]
-    pub na: Option<f32>,
-    #[arg(long, help = "Emission wavelength in micrometres")]
-    pub wavelength: Option<f32>,
+    #[arg(
+        long,
+        value_name = "VALUE",
+        help = "Numerical aperture; repeat or CHANNEL=VALUE per channel"
+    )]
+    pub na: Vec<String>,
+    #[arg(
+        long,
+        value_name = "VALUE",
+        help = "Emission wavelength in micrometres; repeat or CHANNEL=VALUE per channel"
+    )]
+    pub wavelength: Vec<String>,
     #[arg(long, default_value_t = 0, help = "Zero-based timepoint")]
     pub timepoint: usize,
     #[arg(

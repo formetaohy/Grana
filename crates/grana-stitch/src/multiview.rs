@@ -5,7 +5,7 @@ use std::path::Path;
 use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
-use grana_optics::{Kernel, KernelBank, Psf};
+use grana_optics::{KernelBank, Psf};
 use grana_restore::{DEFAULT_JOINT_BUDGET, JointGrid, JointParams, JointView, Restorer, Spill};
 use grana_volume::{
     Calibration, ChannelInfo, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
@@ -955,10 +955,7 @@ fn prepare(view: &View, time: u32) -> Result<(Prepared, Meta), Error> {
 }
 
 fn kernel_of(psf: &Psf, spacing: Spacing, planes: u32) -> KernelBank {
-    match psf {
-        Psf::Theoretical(params) => KernelBank::single(Kernel::new(*params, spacing), planes),
-        Psf::Measured(measured) => measured.bank(spacing, planes),
-    }
+    psf.bank(spacing, planes)
 }
 
 struct Restored {
@@ -1684,6 +1681,55 @@ mod tests {
             assert!(data.value(data.voxel_count() / 2) > 0.0);
         }
         grana_format::zarr::validate_store(&image_output).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deconvolve_theoretical_psf_uses_depth_band_layers() {
+        grana_log::memory::reset_peak();
+        let root = workspace("theoretical-depth");
+        let xml = fixture(&root, [8, 8, 8], 0.0);
+        let spacing = Spacing::new(1.0, 1.0, 1.0);
+        let params = PsfParams::checked(1.4, 0.52, 1.33, 1.33, 0.0).unwrap();
+        let theoretical = Psf::theoretical(params);
+        let bank = theoretical.bank(spacing, 8);
+        assert_eq!(bank.layers(), 2);
+        assert_eq!(bank.values().len(), bank.voxels() * bank.layers() as usize);
+        let flat = Psf::measured(MeasuredPsf::new(
+            spacing,
+            vec![Kernel::new(params, spacing)],
+        ));
+        let settings = Settings::new(1, 0.0);
+        let run = |name: &str, psf: Psf| -> Vec<f32> {
+            let dataset = crate::load_bdv(&xml, 0, &[0], &|_| psf.clone()).unwrap();
+            let output = root.join(format!("{name}.ome.zarr"));
+            let request = DeconvolveRequest {
+                dataset: &dataset,
+                output: &output,
+                time: 0,
+                settings: &settings,
+                resume: None,
+                gpu_budget: 1 << 30,
+                memory_budget: None,
+                scene: false,
+            };
+            deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
+            let image = grana_format::zarr::Image::open(&output).unwrap();
+            let data = image.read_region(0, 0, 0, 0..8, 0..8, 0..8).unwrap();
+            (0..data.voxel_count())
+                .map(|index| data.value(index))
+                .collect()
+        };
+        let banded = run("banded", theoretical);
+        let single = run("single", flat);
+        assert!(banded.iter().all(|value| value.is_finite()));
+        assert!(
+            banded
+                .iter()
+                .zip(&single)
+                .any(|(left, right)| (left - right).abs() > 1.0e-4),
+            "the theoretical depth bands change the restored volume"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

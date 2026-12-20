@@ -653,6 +653,7 @@ struct MetadataEntry {
 
 pub(crate) struct RemoteStore {
     target: Target,
+    created: Instant,
     client: Arc<Client>,
     probes: Mutex<HashMap<String, (Presence, Instant)>>,
     blocks: Pages<String, Vec<u8>, String>,
@@ -695,6 +696,7 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
     }
     let store = Arc::new(RemoteStore {
         target: target.clone(),
+        created: Instant::now(),
         client,
         probes,
         blocks,
@@ -1236,10 +1238,7 @@ impl RemoteStore {
     }
 
     fn metadata(&self, key: &str) -> Result<Arc<Option<MetadataEntry>>, StorageError> {
-        let bucket = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs())
-            / METADATA_TTL.as_secs();
+        let bucket = self.created.elapsed().as_secs() / METADATA_TTL.as_secs();
         let name = format!("{key}\u{0}{bucket}");
         let target = self.url(key);
         let client = Arc::clone(&self.client);

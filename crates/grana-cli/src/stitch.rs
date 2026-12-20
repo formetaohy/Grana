@@ -193,6 +193,12 @@ fn execute(
     .map_err(|error| {
         if cancel.cancelled() {
             Error::failed("cancelled").coded(crate::Code::Cancelled)
+        } else if error.to_string().contains("memory budget") {
+            Error::hinted(
+                format!("stitch failed: {error}"),
+                "raise --memory-budget or shrink the extent, then rerun with --resume",
+            )
+            .coded(crate::Code::Budget)
         } else {
             Error::hinted(
                 format!("stitch failed: {error}"),

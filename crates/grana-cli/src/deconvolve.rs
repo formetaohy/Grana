@@ -1,13 +1,9 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+mod optics;
 
 use grana_event::{Control as Input, Stage, Stream};
-use grana_optics::{Psf, PsfParams};
 
 use crate::command::DeconvolveArgs;
 use crate::{Code, Error};
-
-type PsfTable = BTreeMap<u32, (Psf, String)>;
 
 pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     grana_log::memory::reset_peak();
@@ -155,158 +151,6 @@ fn parse_channels(values: &[String], available: &[u32]) -> Result<Vec<u32>, Erro
     Ok(selected)
 }
 
-fn parse_psf_entries(
-    entries: &[String],
-) -> Result<(Option<PathBuf>, BTreeMap<u32, PathBuf>), Error> {
-    let mut bare = None;
-    let mut mapped = BTreeMap::new();
-    for entry in entries {
-        let trimmed = entry.trim();
-        if trimmed.is_empty() {
-            return Err(Error::invalid_hint(
-                "--psf needs a path or CHANNEL=FILE",
-                "pass --psf <file> or --psf CHANNEL=FILE",
-            ));
-        }
-        let mapping = trimmed.split_once('=').and_then(|(left, right)| {
-            left.trim()
-                .parse::<u32>()
-                .ok()
-                .map(|channel| (channel, right.trim().to_string()))
-        });
-        if let Some((channel, file)) = mapping {
-            if file.is_empty() {
-                return Err(Error::invalid_hint(
-                    format!("--psf {channel}= names no file"),
-                    "pass --psf CHANNEL=FILE with a toml psf path",
-                ));
-            }
-            if mapped.insert(channel, PathBuf::from(file)).is_some() {
-                return Err(Error::invalid_hint(
-                    format!("--psf maps channel {channel} twice"),
-                    "map each channel to one psf file",
-                ));
-            }
-        } else {
-            if bare.is_some() {
-                return Err(Error::invalid_hint(
-                    "only one unmapped --psf file can be given",
-                    "map extra psf files with --psf CHANNEL=FILE",
-                ));
-            }
-            bare = Some(PathBuf::from(trimmed));
-        }
-    }
-    Ok((bare, mapped))
-}
-
-fn read_psf(path: &Path) -> Result<(Psf, String), Error> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        Error::failed(format!(
-            "failed to read the point spread function {}: {error}",
-            path.display()
-        ))
-    })?;
-    let psf = Psf::read_file(path).map_err(|detail| {
-        Error::failed(format!(
-            "failed to read the point spread function {}: {detail}",
-            path.display()
-        ))
-    })?;
-    Ok((
-        psf,
-        format!("file:{}", hex(&grana_file::sha256_bytes(&bytes))),
-    ))
-}
-
-fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable, String), Error> {
-    let mut entries = BTreeMap::new();
-    if !arguments.psf.is_empty() {
-        if arguments.na.is_some() || arguments.wavelength.is_some() {
-            return Err(Error::invalid_hint(
-                "pass either --psf or --na/--wavelength, not both",
-                "pass --psf <file>, or --na and --wavelength",
-            ));
-        }
-        let (bare, mapped) = parse_psf_entries(&arguments.psf)?;
-        let selected_list = selected
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        for channel in mapped.keys() {
-            if !selected.contains(channel) {
-                return Err(Error::invalid_hint(
-                    format!("--psf maps channel {channel}, not selected ({selected_list})"),
-                    "map selected channels or add it to --channel",
-                ));
-            }
-        }
-        let mut files: BTreeMap<PathBuf, (Psf, String)> = BTreeMap::new();
-        for &channel in selected {
-            let path = if let Some(path) = mapped.get(&channel) {
-                path.clone()
-            } else if let Some(path) = &bare {
-                path.clone()
-            } else {
-                return Err(Error::invalid_hint(
-                    format!("no psf mapped to channel {channel}"),
-                    "pass --psf <file> or --psf CHANNEL=FILE for every selected channel",
-                ));
-            };
-            if !files.contains_key(&path) {
-                files.insert(path.clone(), read_psf(&path)?);
-            }
-            let held = files
-                .get(&path)
-                .expect("the point spread function was read into the cache");
-            entries.insert(channel, held.clone());
-        }
-    } else {
-        let (Some(na), Some(wavelength)) = (arguments.na, arguments.wavelength) else {
-            return Err(Error::invalid_hint(
-                "pass --psf or both --na and --wavelength",
-                "e.g. --na 1.4 --wavelength 0.52",
-            ));
-        };
-        let Some(params) = PsfParams::checked(
-            na,
-            wavelength,
-            arguments.immersion,
-            arguments.sample,
-            arguments.depth,
-        ) else {
-            return Err(Error::invalid_hint(
-                "optical parameters out of range",
-                "check --na, --wavelength, --immersion, --sample and --depth",
-            ));
-        };
-        let key = format!(
-            "params:{}:{}:{}:{}:{}",
-            na.to_bits(),
-            wavelength.to_bits(),
-            arguments.immersion.to_bits(),
-            arguments.sample.to_bits(),
-            arguments.depth.to_bits()
-        );
-        let psf = Psf::theoretical(params);
-        for &channel in selected {
-            entries.insert(channel, (psf.clone(), key.clone()));
-        }
-    }
-    let key = selected
-        .iter()
-        .map(|channel| {
-            let held = entries
-                .get(channel)
-                .expect("every selected channel holds a point spread function");
-            format!("{channel}={}", held.1)
-        })
-        .collect::<Vec<_>>()
-        .join("|");
-    Ok((entries, key))
-}
-
 fn execute(
     arguments: DeconvolveArgs,
     stream: &mut Stream,
@@ -351,7 +195,17 @@ fn execute(
     available.sort_unstable();
     available.dedup();
     let selected = parse_channels(&arguments.channel, &available)?;
-    let (psfs, psf_key) = resolve_psf(&arguments, &selected)?;
+    let (psfs, psf_key) = optics::resolve(
+        &optics::Optics {
+            psf: &arguments.psf,
+            na: &arguments.na,
+            wavelength: &arguments.wavelength,
+            immersion: arguments.immersion,
+            sample: arguments.sample,
+            depth: arguments.depth,
+        },
+        &selected,
+    )?;
     grana_plan::validate_target(
         "deconvolve",
         &arguments.output,

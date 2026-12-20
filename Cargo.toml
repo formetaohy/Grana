@@ -178,6 +178,9 @@ path = "src/main.rs"
 grana-cli = { workspace = true }
 grana-log = { workspace = true }
 
+[dev-dependencies]
+hdf5-pure = { workspace = true }
+
 [lints]
 workspace = true
 

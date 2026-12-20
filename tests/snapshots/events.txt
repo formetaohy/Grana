@@ -1,0 +1,52 @@
+=== synthesize events ===
+event start synthesize
+event plan keys=op,state,target,fp,steps
+event step prepare
+event step write
+event progress key=write
+event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
+event done keys=cancelled
+=== render events ===
+event start render
+event step open
+event step prepare
+event plan keys=op,state,target,fp,steps
+=== analyze events ===
+event plan keys=op,state,target,fp,steps
+=== stitch events ===
+event start stitch
+event plan keys=op,state,target,fp,steps
+event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
+event done keys=cancelled
+=== deconvolve events ===
+event start deconvolve
+event step open
+event plan keys=op,state,target,fp,steps
+event memory keys=mem_peak,mem_budget,over_mem,gpu_peak,gpu_budget,over_gpu,jobs,retries,evict_bytes
+event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
+event done keys=cancelled
+=== project events ===
+event start project
+event plan keys=op,state,target,fp,steps
+event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
+event done keys=cancelled
+=== analyze run events ===
+event plan keys=op,state,target,fp,steps
+event start 0
+event step 0
+event progress key=0
+event step 0
+event dataset keys=Spots
+event comparison keys=kind,objects,images
+event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
+event done keys=cancelled
+=== stitch run events ===
+event start stitch
+event plan keys=op,state,target,fp,steps
+event step register
+event progress key=register
+event step write
+event progress key=write
+event memory keys=mem_peak,mem_budget,over_mem,gpu_peak,gpu_budget,over_gpu,jobs,retries,evict_bytes
+event metrics keys=ms,mem_peak,gpu_peak,cache_hits,retries,evict_bytes
+event done keys=cancelled

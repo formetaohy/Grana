@@ -394,7 +394,7 @@ pub(crate) fn probe(
     Ok(Some(([dims[2], dims[1], dims[0]], datatype)))
 }
 
-fn voxel_format(datatype: &Datatype) -> Option<VoxelFormat> {
+pub(crate) fn voxel_format(datatype: &Datatype) -> Option<VoxelFormat> {
     match datatype {
         Datatype::FixedPoint { size, layout, .. } => match (size, layout.signed) {
             (1, false) => Some(VoxelFormat::U8),

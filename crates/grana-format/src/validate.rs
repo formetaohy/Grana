@@ -7,6 +7,12 @@ use crate::{Error, Format};
 
 const PER_CODE_LIMIT: usize = 20;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    Full,
+    HeadersOnly,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
     scenes: usize,
@@ -278,7 +284,7 @@ fn summary_of(info: &FileInfo) -> Option<Summary> {
     })
 }
 
-fn check_core(path: &Path) -> Result<Option<Report>, Error> {
+fn check_core(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
     let registry = crate::readout::registry();
     let (reader, detection) = match registry.detect(path) {
         Ok(found) => found,
@@ -303,7 +309,11 @@ fn check_core(path: &Path) -> Result<Option<Report>, Error> {
     };
     let info = dataset.info();
     let summary = info.as_ref().ok().and_then(summary_of);
-    let mut check = match dataset.check() {
+    let checked = match depth {
+        Depth::Full => dataset.check(),
+        Depth::HeadersOnly => dataset.check_headers(),
+    };
+    let mut check = match checked {
         Ok(report) => report,
         Err(error) => failed_core_report(path, &format, &error),
     };
@@ -323,7 +333,11 @@ fn check_core(path: &Path) -> Result<Option<Report>, Error> {
 }
 
 pub fn check(path: &Path) -> Result<Option<Report>, Error> {
-    if let Some(report) = check_core(path)? {
+    check_depth(path, Depth::Full)
+}
+
+pub fn check_depth(path: &Path, depth: Depth) -> Result<Option<Report>, Error> {
+    if let Some(report) = check_core(path, depth)? {
         return Ok(Some(report));
     }
     let (format, name, report) = if crate::czi::is_czi(path) {

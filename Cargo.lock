@@ -3752,6 +3752,7 @@ version = "0.2.3"
 dependencies = [
  "grana-cli",
  "grana-log",
+ "hdf5-pure",
 ]
 
 [[package]]

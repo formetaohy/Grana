@@ -321,6 +321,94 @@ impl HcsDataset {
     }
 }
 
+fn check_plate_board(p: &HcsPlate, r: &mut CheckReport) {
+    r.performed(
+        "every field lies inside the declared plate bounds, every declared well holds images and every field carries the full channel/z/time plane grid",
+    );
+    if p.fields.is_empty() {
+        r.push(Finding::error(
+            "empty_plate",
+            "the plate index names no field of view with image data",
+        ));
+    }
+    let expected_planes = p.planes_per_field();
+    let mut out_of_bounds = 0u64;
+    let mut wrong_grid = 0u64;
+    let mut first_oob: Option<String> = None;
+    let mut first_grid: Option<String> = None;
+    for f in &p.fields {
+        if (p.rows > 0 && f.row >= p.rows) || (p.columns > 0 && f.column >= p.columns) {
+            out_of_bounds += 1;
+            first_oob.get_or_insert_with(|| {
+                format!(
+                    "well {} field {} outside {}x{}",
+                    well_name(f.row, f.column),
+                    f.field,
+                    p.rows,
+                    p.columns
+                )
+            });
+        }
+        if f.planes.len() != expected_planes {
+            wrong_grid += 1;
+            first_grid.get_or_insert_with(|| {
+                format!(
+                    "well {} field {} holds {} of {expected_planes} planes",
+                    well_name(f.row, f.column),
+                    f.field,
+                    f.planes.len()
+                )
+            });
+        }
+    }
+    if out_of_bounds > 0 {
+        r.push(Finding::error(
+            "plate_bounds",
+            format!(
+                "{out_of_bounds} field(s) lie outside the declared {}x{} plate (e.g. {})",
+                p.rows,
+                p.columns,
+                first_oob.unwrap_or_default()
+            ),
+        ));
+    }
+    if wrong_grid > 0 {
+        r.push(Finding::error(
+            "incomplete_plane_grid",
+            format!(
+                "{wrong_grid} field(s) do not carry every channel/z/time plane (e.g. {})",
+                first_grid.unwrap_or_default()
+            ),
+        ));
+    }
+    let imaged: BTreeSet<(u32, u32)> = p.fields.iter().map(|f| (f.row, f.column)).collect();
+    let missing_wells: Vec<String> = p
+        .declared_wells
+        .iter()
+        .filter(|well| !imaged.contains(well))
+        .map(|(row, column)| well_name(*row, *column))
+        .collect();
+    if !missing_wells.is_empty() {
+        r.push(Finding::warning(
+            "well_not_imaged",
+            format!(
+                "{} declared well(s) hold no field of view: {}{}",
+                missing_wells.len(),
+                missing_wells
+                    .iter()
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                match missing_wells.len() > 8 {
+                    true => " ...",
+                    false => "",
+                }
+            ),
+        ));
+    }
+}
+
 impl Dataset for HcsDataset {
     fn info(&self) -> Result<FileInfo> {
         let p = &*self.plate;
@@ -561,6 +649,7 @@ impl Dataset for HcsDataset {
         r.performed(
             "every plane file present has a readable TIFF header with the plate's image size and sample type, and its strips lie inside the file".to_string(),
         );
+        check_plate_board(&p, &mut r);
         for n in &p.notes {
             r.push(Finding::info("index_note", n.clone()));
         }
@@ -696,6 +785,7 @@ impl Dataset for HcsDataset {
 
     fn member_files(&self) -> Vec<PathBuf> {
         let p = &*self.plate;
+
         let mut out: Vec<PathBuf> = p.sidecars.clone();
         for f in &p.fields {
             for s in &f.planes {
@@ -946,5 +1036,56 @@ impl Dataset for HcsDataset {
             complete: missing == 0,
             extra,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hcs::model::HcsField;
+
+    #[test]
+    fn board_check_reports_bounds_and_unimaged_declared_wells() {
+        let plate = HcsPlate {
+            format_id: "test",
+            source: PathBuf::from("Index.idx.xml"),
+            root: PathBuf::from("."),
+            rows: 2,
+            columns: 2,
+            declared_wells: vec![(0, 0), (1, 1)],
+            size_z: 1,
+            size_t: 1,
+            fields: vec![HcsField {
+                row: 3,
+                column: 0,
+                field: 0,
+                field_index: 0,
+                position_um: [None; 2],
+                acquired_at: None,
+                planes: Vec::new(),
+            }],
+            ..HcsPlate::default()
+        };
+        let mut report = CheckReport::new("Index.idx.xml", "test");
+        check_plate_board(&plate, &mut report);
+        assert!(report.checks_performed.len() == 1);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.code == "plate_bounds")
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.code == "well_not_imaged")
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.code != "incomplete_plane_grid")
+        );
     }
 }
