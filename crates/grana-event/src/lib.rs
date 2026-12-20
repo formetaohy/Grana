@@ -62,6 +62,7 @@ pub struct Stream {
 
 impl Stream {
     pub fn new(events: bool, control: bool) -> Self {
+        grana_metric::start();
         Self {
             events,
             streaming: events || control,
@@ -116,11 +117,18 @@ impl Stream {
         self.emit("progress", format!("{key} {done} {total}"));
     }
 
+    pub fn metrics(&mut self) {
+        let metrics = grana_metric::Metrics::capture();
+        self.emit("metrics", metrics.event());
+    }
+
     pub fn done(&mut self, cancelled: bool) {
+        self.metrics();
         self.emit("done", format!("cancelled={cancelled}"));
     }
 
     pub fn failed(&mut self, detail: impl fmt::Display) {
+        self.metrics();
         self.emit("failed", detail);
     }
 

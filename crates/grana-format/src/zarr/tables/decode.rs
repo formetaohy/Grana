@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -16,6 +17,941 @@ use crate::zarr::tables::{Cell, DataFrame, Embed, Matrix, Uns};
 
 const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
 const ELEMENT_LIMIT: u64 = 1 << 24;
+
+#[derive(Clone, Debug)]
+pub(super) struct ColumnSchema {
+    pub(super) name: String,
+    pub(super) child: String,
+}
+
+impl ColumnSchema {
+    fn label(&self) -> &str {
+        if self.name.is_empty() {
+            &self.child
+        } else {
+            &self.name
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct FrameSchema {
+    pub(super) group: String,
+    pub(super) index_name: String,
+    pub(super) index: Option<ColumnSchema>,
+    pub(super) rows: usize,
+    pub(super) columns: Vec<ColumnSchema>,
+}
+
+impl FrameSchema {
+    pub(super) fn column_names(&self) -> Vec<&str> {
+        self.columns
+            .iter()
+            .map(|column| column.name.as_str())
+            .collect()
+    }
+
+    pub(super) fn estimate_bytes(&self) -> u64 {
+        self.rows
+            .saturating_mul(self.columns.len().saturating_add(1)) as u64
+            * 8
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MatrixEncoding {
+    Dense,
+    Csr,
+    Csc,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct MatrixSchema {
+    pub(super) path: String,
+    pub(super) encoding: MatrixEncoding,
+    pub(super) rows: usize,
+    pub(super) cols: usize,
+}
+
+impl MatrixSchema {
+    pub(super) fn estimate_bytes(&self) -> u64 {
+        self.rows.saturating_mul(self.cols) as u64 * 8
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum EmbedSchema {
+    Matrix(MatrixSchema),
+    Frame(FrameSchema),
+}
+
+impl EmbedSchema {
+    pub(super) fn rows(&self) -> usize {
+        match self {
+            Self::Matrix(matrix) => matrix.rows,
+            Self::Frame(frame) => frame.rows,
+        }
+    }
+
+    pub(super) fn estimate_bytes(&self) -> u64 {
+        match self {
+            Self::Matrix(matrix) => matrix.estimate_bytes(),
+            Self::Frame(frame) => frame.estimate_bytes(),
+        }
+    }
+}
+
+pub(super) fn frame_schema(root: &Root, group: &str, slot: &str) -> Result<FrameSchema, Error> {
+    let path = hcs::join(group, slot);
+    frame_schema_at(root, &path)
+}
+
+pub(super) fn frame_schema_at(root: &Root, path: &str) -> Result<FrameSchema, Error> {
+    let origin = root.tag(path);
+    let attributes = attributes(root, path)?;
+    let encoding = encoding(&origin, &attributes)?;
+    if encoding != "dataframe" {
+        return Err(metadata_error(
+            &origin,
+            format!("the frame is encoded as `{encoding}`, not a dataframe"),
+        ));
+    }
+    if attributes.get("encoding-version").and_then(Value::as_str) == Some("0.3.0") {
+        return frame_schema_v03(root, path, &origin, &attributes);
+    }
+    let index_name = attributes
+        .get("_index")
+        .and_then(Value::as_str)
+        .filter(|held| !held.is_empty())
+        .ok_or_else(|| metadata_error(&origin, "the frame names no index"))
+        .map(str::to_string)?;
+    let rows = column_len(root, path, &index_name, &index_name)?;
+    let columns = match attributes.get("column-order") {
+        Some(Value::Array(order)) => order
+            .iter()
+            .map(|name| {
+                let name = name.as_str().ok_or_else(|| {
+                    metadata_error(&origin, "the frame column order is not strings")
+                })?;
+                if name == index_name {
+                    return Err(metadata_error(
+                        &origin,
+                        format!("the frame lists its index `{name}` as a column"),
+                    ));
+                }
+                Ok(ColumnSchema {
+                    name: name.to_string(),
+                    child: name.to_string(),
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?,
+        Some(_) => {
+            return Err(metadata_error(
+                &origin,
+                "the frame column order is not a list",
+            ));
+        }
+        None => {
+            let Some(names) = children(root, path)? else {
+                return Err(metadata_error(
+                    &origin,
+                    format!(
+                        "the remote frame cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit columns with {}",
+                        root.selection_hint(path)
+                    ),
+                ));
+            };
+            names
+                .into_iter()
+                .filter(|name| name != &index_name)
+                .map(|name| ColumnSchema {
+                    child: name.clone(),
+                    name,
+                })
+                .collect()
+        }
+    };
+    Ok(FrameSchema {
+        group: path.to_string(),
+        index_name: index_name.clone(),
+        index: Some(ColumnSchema {
+            name: index_name.clone(),
+            child: index_name,
+        }),
+        rows,
+        columns,
+    })
+}
+
+fn frame_schema_v03(
+    root: &Root,
+    path: &str,
+    origin: &str,
+    attributes: &Map<String, Value>,
+) -> Result<FrameSchema, Error> {
+    let names = frame_columns(root, path, origin, attributes)?;
+    let shape = attributes
+        .get("df:shape")
+        .and_then(Value::as_array)
+        .ok_or_else(|| metadata_error(origin, "the dataframe 0.3 names no df:shape"))?;
+    let sizes = shape
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| metadata_error(origin, "the df:shape is not a pair of sizes"))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    if sizes.len() != 2 {
+        return Err(metadata_error(
+            origin,
+            "the df:shape is not a pair of sizes",
+        ));
+    }
+    let (rows, total) = (sizes[0], sizes[1]);
+    if names.len() != total {
+        return Err(metadata_error(
+            origin,
+            format!(
+                "the dataframe 0.3 names {} columns where df:shape holds {total}",
+                names.len()
+            ),
+        ));
+    }
+    let index_position = match attributes.get("df:index") {
+        Some(value) => {
+            let position = value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| metadata_error(origin, "the df:index is not a position"))?;
+            if position >= total {
+                return Err(metadata_error(
+                    origin,
+                    "the df:index lies outside the dataframe columns",
+                ));
+            }
+            Some(position)
+        }
+        None => None,
+    };
+    let mut index_name = String::new();
+    let mut index = None;
+    let mut columns = Vec::with_capacity(total.saturating_sub(1));
+    for (position, name) in names.iter().enumerate() {
+        let child = format!("column_{position}");
+        let column = ColumnSchema {
+            name: name.clone(),
+            child,
+        };
+        if index_position == Some(position) {
+            index_name = name.clone();
+            index = Some(column);
+        } else {
+            columns.push(column);
+        }
+    }
+    Ok(FrameSchema {
+        group: path.to_string(),
+        index_name,
+        index,
+        rows,
+        columns,
+    })
+}
+
+fn column_len(root: &Root, group: &str, child: &str, name: &str) -> Result<usize, Error> {
+    let path = hcs::join(group, child);
+    let origin = root.tag(&path);
+    match open_array(root, &path) {
+        Ok(array) => {
+            let shape = array.shape();
+            if shape.len() != 1 {
+                return Err(metadata_error(
+                    &origin,
+                    "a table column is not one dimensional",
+                ));
+            }
+            usize::try_from(shape[0])
+                .map_err(|_| metadata_error(&origin, "the table column is too large"))
+        }
+        Err(_) => {
+            let attributes = attributes(root, &path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "categorical" => column_len(root, &path, "codes", "codes"),
+                "nullable-string-array" | "nullable-integer" | "nullable-boolean" => {
+                    column_len(root, &path, "values", "values")
+                }
+                other => Err(unsupported(
+                    &origin,
+                    format!("the column `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+pub(super) fn frame_page(
+    root: &Root,
+    schema: &FrameSchema,
+    selected: Option<&[&str]>,
+    rows: Range<usize>,
+) -> Result<DataFrame, Error> {
+    if rows.start > rows.end || rows.end > schema.rows {
+        return Err(metadata_error(
+            &root.tag(&schema.group),
+            format!(
+                "the requested rows {}..{} lie outside the {} rows",
+                rows.start, rows.end, schema.rows
+            ),
+        ));
+    }
+    let index = match &schema.index {
+        Some(column) => column_page(root, &schema.group, column, &rows)?,
+        None => vec![Cell::Missing; rows.end - rows.start],
+    };
+    let chosen = match selected {
+        None => schema.columns.iter().collect::<Vec<_>>(),
+        Some(names) => {
+            let mut chosen = Vec::with_capacity(names.len());
+            for name in names {
+                let column = schema
+                    .columns
+                    .iter()
+                    .find(|held| held.name == *name)
+                    .ok_or_else(|| {
+                        metadata_error(
+                            &root.tag(&schema.group),
+                            format!("the frame carries no `{name}` column"),
+                        )
+                    })?;
+                chosen.push(column);
+            }
+            chosen
+        }
+    };
+    let length = rows.end - rows.start;
+    let mut columns = Vec::with_capacity(chosen.len());
+    for column in chosen {
+        let values = column_page(root, &schema.group, column, &rows)?;
+        if values.len() != length {
+            return Err(metadata_error(
+                &root.tag(&schema.group),
+                format!(
+                    "the column `{}` holds {} values for {length} requested rows",
+                    column.label(),
+                    values.len()
+                ),
+            ));
+        }
+        columns.push((column.name.clone(), values));
+    }
+    Ok(DataFrame {
+        index_name: schema.index_name.clone(),
+        index,
+        columns,
+    })
+}
+
+fn column_page(
+    root: &Root,
+    frame_group: &str,
+    column: &ColumnSchema,
+    rows: &Range<usize>,
+) -> Result<Vec<Cell>, Error> {
+    column_page_at(root, frame_group, &column.child, column.label(), rows)
+}
+
+fn column_page_at(
+    root: &Root,
+    frame_group: &str,
+    child: &str,
+    name: &str,
+    rows: &Range<usize>,
+) -> Result<Vec<Cell>, Error> {
+    if rows.start == rows.end {
+        return Ok(Vec::new());
+    }
+    let path = hcs::join(frame_group, child);
+    let origin = root.tag(&path);
+    match open_array(root, &path) {
+        Ok(array) => cells_page(&origin, &array, rows),
+        Err(_) => {
+            let attributes = attributes(root, &path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "categorical" => categorical_page(root, &path, &origin, rows),
+                "nullable-string-array" | "nullable-integer" | "nullable-boolean" => {
+                    nullable_page(root, &path, &origin, &encoding, rows)
+                }
+                other => Err(unsupported(
+                    &origin,
+                    format!("the column `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+fn nullable_page(
+    root: &Root,
+    group: &str,
+    origin: &str,
+    encoding: &str,
+    rows: &Range<usize>,
+) -> Result<Vec<Cell>, Error> {
+    let values = column_page_at(root, group, "values", "values", rows)?;
+    let mask = column_page_at(root, group, "mask", "mask", rows)?;
+    if values.len() != mask.len() {
+        return Err(metadata_error(
+            origin,
+            format!("the `{encoding}` column values and mask hold different lengths"),
+        ));
+    }
+    values
+        .into_iter()
+        .zip(mask)
+        .map(|(value, flag)| match flag {
+            Cell::Number(0.0) => Ok(value),
+            Cell::Number(1.0) => Ok(Cell::Missing),
+            _ => Err(metadata_error(
+                origin,
+                format!("the `{encoding}` column carries a mask that is not boolean"),
+            )),
+        })
+        .collect()
+}
+
+fn categorical_page(
+    root: &Root,
+    group: &str,
+    origin: &str,
+    rows: &Range<usize>,
+) -> Result<Vec<Cell>, Error> {
+    let categories = column(root, group, "categories")?;
+    let codes = column_page_at(root, group, "codes", "codes", rows)?;
+    codes
+        .iter()
+        .map(|code| match code {
+            Cell::Number(value) => {
+                if !value.is_finite() || value.fract() != 0.0 || *value < -1.0 {
+                    return Err(metadata_error(
+                        origin,
+                        "a categorical code is not a missing flag or a category index",
+                    ));
+                }
+                if *value == -1.0 {
+                    return Ok(Cell::Missing);
+                }
+                let slot = *value as usize;
+                categories.get(slot).cloned().ok_or_else(|| {
+                    metadata_error(origin, "a categorical code lies outside the categories")
+                })
+            }
+            _ => Err(metadata_error(origin, "a categorical code is not a number")),
+        })
+        .collect()
+}
+
+fn cells_page(
+    origin: &str,
+    array: &Array<dyn ReadableStorageTraits>,
+    rows: &Range<usize>,
+) -> Result<Vec<Cell>, Error> {
+    let shape = array.shape();
+    if shape.len() != 1 {
+        return Err(metadata_error(
+            origin,
+            "a table column is not one dimensional",
+        ));
+    }
+    let elements = usize::try_from(shape[0])
+        .map_err(|_| metadata_error(origin, "the table column is too large"))?;
+    if rows.start > rows.end || rows.end > elements {
+        return Err(metadata_error(
+            origin,
+            format!(
+                "the column holds {elements} values and rows {}..{} were requested",
+                rows.start, rows.end
+            ),
+        ));
+    }
+    if rows.start == rows.end {
+        return Ok(Vec::new());
+    }
+    let subset = ArraySubset::new_with_start_shape(
+        vec![rows.start as u64],
+        vec![(rows.end - rows.start) as u64],
+    )
+    .expect("a one dimensional page subset keeps matching dimensions");
+    if array.data_type() == &string() {
+        let values = array
+            .retrieve_array_subset::<Vec<String>>(&subset)
+            .map_err(|error| Error::Read {
+                array: origin.to_string(),
+                detail: error.to_string(),
+            })?;
+        return Ok(values.into_iter().map(Cell::Text).collect());
+    }
+    let element = element::of(origin, array)?;
+    if element.components() != 1 {
+        return Err(unsupported(origin, "a table column holds complex values"));
+    }
+    let data = element::retrieve(array, &subset, origin)?;
+    Ok(numbers(&data).into_iter().map(Cell::Number).collect())
+}
+
+pub(super) fn matrix_schema(root: &Root, group: &str, name: &str) -> Result<MatrixSchema, Error> {
+    let path = hcs::join(group, name);
+    matrix_schema_at(root, &path, name)
+}
+
+fn matrix_schema_at(root: &Root, path: &str, name: &str) -> Result<MatrixSchema, Error> {
+    let origin = root.tag(path);
+    match open_array(root, path) {
+        Ok(array) => {
+            let shape = array.shape();
+            if shape.len() != 2 {
+                return Err(metadata_error(
+                    &origin,
+                    "a table matrix is not two dimensional",
+                ));
+            }
+            let rows = usize::try_from(shape[0])
+                .map_err(|_| unsupported(&origin, "the matrix is too large"))?;
+            let cols = usize::try_from(shape[1])
+                .map_err(|_| unsupported(&origin, "the matrix is too large"))?;
+            if array.data_type() == &string() {
+                return Err(unsupported(&origin, "a table matrix holds strings"));
+            }
+            let element = element::of(&origin, &array)?;
+            if element.components() != 1 {
+                return Err(unsupported(&origin, "a table matrix holds complex values"));
+            }
+            Ok(MatrixSchema {
+                path: path.to_string(),
+                encoding: MatrixEncoding::Dense,
+                rows,
+                cols,
+            })
+        }
+        Err(_) => {
+            let attributes = attributes(root, path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "csr_matrix" => {
+                    sparse_schema(root, &origin, path, &attributes, MatrixEncoding::Csr)
+                }
+                "csc_matrix" => {
+                    sparse_schema(root, &origin, path, &attributes, MatrixEncoding::Csc)
+                }
+                other => Err(unsupported(
+                    &origin,
+                    format!("the matrix `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+fn sparse_schema(
+    root: &Root,
+    origin: &str,
+    path: &str,
+    attributes: &Map<String, Value>,
+    encoding: MatrixEncoding,
+) -> Result<MatrixSchema, Error> {
+    let shape = attributes
+        .get("shape")
+        .and_then(Value::as_array)
+        .ok_or_else(|| metadata_error(origin, "a sparse matrix names no shape"))?;
+    let pair = shape
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| metadata_error(origin, "a sparse matrix shape is not a size"))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    if pair.len() != 2 {
+        return Err(metadata_error(
+            origin,
+            "a sparse matrix shape is not a pair",
+        ));
+    }
+    let (rows, cols) = (pair[0], pair[1]);
+    let major = match encoding {
+        MatrixEncoding::Csr => rows,
+        MatrixEncoding::Csc => cols,
+        MatrixEncoding::Dense => unreachable!("a sparse schema names a sparse encoding"),
+    };
+    let data = array_len(root, path, "data", origin)?;
+    let indices = array_len(root, path, "indices", origin)?;
+    let indptr = array_len(root, path, "indptr", origin)?;
+    if data != indices {
+        return Err(metadata_error(
+            origin,
+            "a sparse matrix data and indices hold different lengths",
+        ));
+    }
+    if indptr != major + 1 {
+        return Err(metadata_error(
+            origin,
+            format!("a sparse matrix indptr holds {indptr} entries for {major} major entries"),
+        ));
+    }
+    Ok(MatrixSchema {
+        path: path.to_string(),
+        encoding,
+        rows,
+        cols,
+    })
+}
+
+fn array_len(root: &Root, group: &str, name: &str, origin: &str) -> Result<usize, Error> {
+    let path = hcs::join(group, name);
+    let array = open_array(root, &path).map_err(|_| {
+        metadata_error(origin, format!("the sparse matrix names no `{name}` array"))
+    })?;
+    let shape = array.shape();
+    if shape.len() != 1 {
+        return Err(metadata_error(
+            origin,
+            format!("the sparse matrix `{name}` is not one dimensional"),
+        ));
+    }
+    usize::try_from(shape[0]).map_err(|_| metadata_error(origin, "the sparse matrix is too large"))
+}
+
+pub(super) fn matrix_page(
+    root: &Root,
+    schema: &MatrixSchema,
+    rows: Range<usize>,
+    columns: Option<&[usize]>,
+) -> Result<Matrix, Error> {
+    let origin = root.tag(&schema.path);
+    if rows.start > rows.end || rows.end > schema.rows {
+        return Err(metadata_error(
+            &origin,
+            format!(
+                "the requested rows {}..{} lie outside the {} rows",
+                rows.start, rows.end, schema.rows
+            ),
+        ));
+    }
+    let selected = match columns {
+        None => (0..schema.cols).collect::<Vec<_>>(),
+        Some(columns) => {
+            for column in columns {
+                if *column >= schema.cols {
+                    return Err(metadata_error(
+                        &origin,
+                        format!(
+                            "the requested column {column} lies outside the {} columns",
+                            schema.cols
+                        ),
+                    ));
+                }
+            }
+            columns.to_vec()
+        }
+    };
+    let page_rows = rows.end - rows.start;
+    if page_rows == 0 || selected.is_empty() {
+        return Ok(match schema.encoding {
+            MatrixEncoding::Dense => Matrix::Dense {
+                rows: page_rows,
+                cols: selected.len(),
+                values: Vec::new(),
+            },
+            MatrixEncoding::Csr => Matrix::Csr {
+                rows: page_rows,
+                cols: selected.len(),
+                data: Vec::new(),
+                indices: Vec::new(),
+                indptr: vec![0; page_rows + 1],
+            },
+            MatrixEncoding::Csc => Matrix::Csc {
+                rows: page_rows,
+                cols: selected.len(),
+                data: Vec::new(),
+                indices: Vec::new(),
+                indptr: vec![0; selected.len() + 1],
+            },
+        });
+    }
+    match schema.encoding {
+        MatrixEncoding::Dense => {
+            let array = open_array(root, &schema.path)?;
+            let contiguous = selected.windows(2).all(|pair| pair[1] == pair[0] + 1);
+            if contiguous {
+                let first = selected[0] as u64;
+                let last = selected[selected.len() - 1] as u64 + 1;
+                let subset = ArraySubset::new_with_ranges(&[
+                    rows.start as u64..rows.end as u64,
+                    first..last,
+                ]);
+                let data = element::retrieve(&array, &subset, &origin)?;
+                Ok(Matrix::Dense {
+                    rows: page_rows,
+                    cols: selected.len(),
+                    values: numbers(&data),
+                })
+            } else {
+                let mut values = vec![0.0; page_rows * selected.len()];
+                for (slot, column) in selected.iter().enumerate() {
+                    let subset = ArraySubset::new_with_ranges(&[
+                        rows.start as u64..rows.end as u64,
+                        *column as u64..*column as u64 + 1,
+                    ]);
+                    let data = element::retrieve(&array, &subset, &origin)?;
+                    let column_values = numbers(&data);
+                    for (row, value) in column_values.into_iter().enumerate() {
+                        values[row * selected.len() + slot] = value;
+                    }
+                }
+                Ok(Matrix::Dense {
+                    rows: page_rows,
+                    cols: selected.len(),
+                    values,
+                })
+            }
+        }
+        MatrixEncoding::Csr => {
+            let ptrs = numeric_array_page(
+                root,
+                &schema.path,
+                "indptr",
+                rows.start,
+                rows.end + 1,
+                &origin,
+            )?;
+            let mut indptr = Vec::with_capacity(page_rows + 1);
+            for value in &ptrs {
+                if *value < 0.0 || value.fract() != 0.0 {
+                    return Err(metadata_error(
+                        &origin,
+                        "a sparse matrix indptr is not a list of indices",
+                    ));
+                }
+                indptr.push(*value as usize);
+            }
+            if indptr.windows(2).any(|pair| pair[0] > pair[1]) {
+                return Err(metadata_error(
+                    &origin,
+                    "a sparse matrix indptr is not a rising range",
+                ));
+            }
+            let base = indptr[0];
+            let end = *indptr.last().expect("the indptr holds an entry");
+            let data = numeric_array_page(root, &schema.path, "data", base, end, &origin)?;
+            let raw_indices =
+                numeric_array_page(root, &schema.path, "indices", base, end, &origin)?;
+            let projected = columns.is_some();
+            let mut mapping = std::collections::HashMap::new();
+            if projected {
+                for (slot, column) in selected.iter().enumerate() {
+                    mapping.insert(*column, slot);
+                }
+            }
+            let mut out_data = Vec::with_capacity(data.len());
+            let mut out_indices = Vec::with_capacity(raw_indices.len());
+            let mut out_indptr = Vec::with_capacity(page_rows + 1);
+            out_indptr.push(0);
+            for row in 0..page_rows {
+                for entry in indptr[row]..indptr[row + 1] {
+                    let raw = raw_indices[entry - base];
+                    if raw < 0.0 || raw.fract() != 0.0 {
+                        return Err(metadata_error(
+                            &origin,
+                            "a sparse matrix index is not a list of indices",
+                        ));
+                    }
+                    let column = raw as usize;
+                    if column >= schema.cols {
+                        return Err(metadata_error(
+                            &origin,
+                            "a sparse matrix index lies outside its minor dimension",
+                        ));
+                    }
+                    let slot = match projected {
+                        true => match mapping.get(&column) {
+                            Some(slot) => *slot,
+                            None => continue,
+                        },
+                        false => column,
+                    };
+                    out_indices.push(slot);
+                    out_data.push(data[entry - base]);
+                }
+                out_indptr.push(out_data.len());
+            }
+            Ok(Matrix::Csr {
+                rows: page_rows,
+                cols: match projected {
+                    true => selected.len(),
+                    false => schema.cols,
+                },
+                data: out_data,
+                indices: out_indices,
+                indptr: out_indptr,
+            })
+        }
+        MatrixEncoding::Csc => {
+            let mut data_out = Vec::new();
+            let mut indices_out = Vec::new();
+            let mut indptr_out = Vec::with_capacity(selected.len() + 1);
+            indptr_out.push(0);
+            for column in &selected {
+                let ptrs = numeric_array_page(
+                    root,
+                    &schema.path,
+                    "indptr",
+                    *column,
+                    *column + 2,
+                    &origin,
+                )?;
+                if ptrs
+                    .iter()
+                    .any(|value| *value < 0.0 || value.fract() != 0.0)
+                {
+                    return Err(metadata_error(
+                        &origin,
+                        "a sparse matrix indptr is not a list of indices",
+                    ));
+                }
+                let (start, end) = (ptrs[0] as usize, ptrs[1] as usize);
+                if start > end {
+                    return Err(metadata_error(
+                        &origin,
+                        "a sparse matrix indptr is not a rising range",
+                    ));
+                }
+                let data = numeric_array_page(root, &schema.path, "data", start, end, &origin)?;
+                let indices =
+                    numeric_array_page(root, &schema.path, "indices", start, end, &origin)?;
+                for (value, raw) in data.into_iter().zip(indices) {
+                    if raw < 0.0 || raw.fract() != 0.0 {
+                        return Err(metadata_error(
+                            &origin,
+                            "a sparse matrix index is not a list of indices",
+                        ));
+                    }
+                    let row = raw as usize;
+                    if row >= schema.rows {
+                        return Err(metadata_error(
+                            &origin,
+                            "a sparse matrix index lies outside its minor dimension",
+                        ));
+                    }
+                    if row >= rows.start && row < rows.end {
+                        indices_out.push(row - rows.start);
+                        data_out.push(value);
+                    }
+                }
+                indptr_out.push(data_out.len());
+            }
+            Ok(Matrix::Csc {
+                rows: page_rows,
+                cols: selected.len(),
+                data: data_out,
+                indices: indices_out,
+                indptr: indptr_out,
+            })
+        }
+    }
+}
+
+fn numeric_array_page(
+    root: &Root,
+    group: &str,
+    name: &str,
+    start: usize,
+    end: usize,
+    origin: &str,
+) -> Result<Vec<f64>, Error> {
+    let path = hcs::join(group, name);
+    let array = open_array(root, &path)?;
+    let shape = array.shape();
+    if shape.len() != 1 {
+        return Err(metadata_error(
+            origin,
+            format!("the sparse matrix `{name}` is not one dimensional"),
+        ));
+    }
+    let len = usize::try_from(shape[0])
+        .map_err(|_| metadata_error(origin, "the sparse matrix is too large"))?;
+    if start > end || end > len {
+        return Err(metadata_error(
+            origin,
+            format!("the sparse matrix `{name}` slice {start}..{end} lies outside {len} entries"),
+        ));
+    }
+    if start == end {
+        return Ok(Vec::new());
+    }
+    if array.data_type() == &string() {
+        return Err(metadata_error(
+            origin,
+            format!("the sparse matrix `{name}` is not numeric"),
+        ));
+    }
+    let element = element::of(&path, &array)?;
+    if element.components() != 1 {
+        return Err(unsupported(origin, "a sparse matrix holds complex values"));
+    }
+    let subset = ArraySubset::new_with_start_shape(vec![start as u64], vec![(end - start) as u64])
+        .expect("a one dimensional slice subset keeps matching dimensions");
+    let data = element::retrieve(&array, &subset, &path)?;
+    Ok(numbers(&data))
+}
+
+pub(super) fn embed_schema(root: &Root, group: &str, name: &str) -> Result<EmbedSchema, Error> {
+    let path = hcs::join(group, name);
+    let origin = root.tag(&path);
+    match open_array(root, &path) {
+        Ok(_) => Ok(EmbedSchema::Matrix(matrix_schema_at(root, &path, name)?)),
+        Err(_) => {
+            let attributes = attributes(root, &path)?;
+            let encoding = encoding(&origin, &attributes)?;
+            match encoding.as_str() {
+                "dataframe" => Ok(EmbedSchema::Frame(frame_schema_at(root, &path)?)),
+                "csr_matrix" => Ok(EmbedSchema::Matrix(sparse_schema(
+                    root,
+                    &origin,
+                    &path,
+                    &attributes,
+                    MatrixEncoding::Csr,
+                )?)),
+                "csc_matrix" => Ok(EmbedSchema::Matrix(sparse_schema(
+                    root,
+                    &origin,
+                    &path,
+                    &attributes,
+                    MatrixEncoding::Csc,
+                )?)),
+                other => Err(unsupported(
+                    &origin,
+                    format!("the embedding `{name}` is encoded as `{other}`"),
+                )),
+            }
+        }
+    }
+}
+
+pub(super) fn embed_page(
+    root: &Root,
+    schema: &EmbedSchema,
+    rows: Range<usize>,
+    columns: Option<&[usize]>,
+) -> Result<Embed, Error> {
+    match schema {
+        EmbedSchema::Matrix(matrix) => Ok(Embed::Matrix(matrix_page(root, matrix, rows, columns)?)),
+        EmbedSchema::Frame(frame) => Ok(Embed::Frame(frame_page(root, frame, None, rows)?)),
+    }
+}
 
 pub(super) fn metadata_error(path: &str, detail: impl Into<String>) -> Error {
     Error::Metadata {
@@ -66,172 +1002,6 @@ pub(crate) fn attributes(root: &Root, group: &str) -> Result<Map<String, Value>,
 
 pub(crate) fn children(root: &Root, group: &str) -> Result<Option<Vec<String>>, Error> {
     root.children_optional(group)
-}
-
-pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, Error> {
-    let path = hcs::join(group, slot);
-    let origin = root.tag(&path);
-    let attributes = attributes(root, &path)?;
-    let encoding = encoding(&origin, &attributes)?;
-    if encoding != "dataframe" {
-        return Err(metadata_error(
-            &origin,
-            format!("the `{slot}` slot is encoded as `{encoding}`, not a dataframe"),
-        ));
-    }
-    if attributes.get("encoding-version").and_then(Value::as_str) == Some("0.3.0") {
-        return frame_v03(root, &path, &origin, &attributes);
-    }
-    let index_name = attributes
-        .get("_index")
-        .and_then(Value::as_str)
-        .filter(|held| !held.is_empty())
-        .ok_or_else(|| metadata_error(&origin, format!("the `{slot}` frame names no index")))
-        .map(str::to_string)?;
-    let index = column(root, &path, &index_name)?;
-    let rows = index.len();
-    let columns = match attributes.get("column-order") {
-        Some(Value::Array(order)) => order
-            .iter()
-            .map(|name| {
-                let name = name.as_str().ok_or_else(|| {
-                    metadata_error(&origin, format!("the `{slot}` column order is not strings"))
-                })?;
-                if name == index_name {
-                    return Err(metadata_error(
-                        &origin,
-                        format!("the `{slot}` frame lists its index `{name}` as a column"),
-                    ));
-                }
-                Ok((name.to_string(), column(root, &path, name)?))
-            })
-            .collect::<Result<Vec<_>, Error>>()?,
-        Some(_) => {
-            return Err(metadata_error(
-                &origin,
-                format!("the `{slot}` column order is not a list"),
-            ));
-        }
-        None => {
-            let Some(names) = children(root, &path)? else {
-                return Err(metadata_error(
-                    &origin,
-                    format!(
-                        "the remote `{slot}` frame cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit columns with {}",
-                        root.selection_hint(&path)
-                    ),
-                ));
-            };
-            let mut held = Vec::new();
-            for name in names {
-                if name != index_name {
-                    held.push((name.clone(), column(root, &path, &name)?));
-                }
-            }
-            held
-        }
-    };
-    for (name, values) in &columns {
-        if values.len() != rows {
-            return Err(metadata_error(
-                &origin,
-                format!(
-                    "the column `{name}` of `{slot}` holds {} values for {rows} rows",
-                    values.len()
-                ),
-            ));
-        }
-    }
-    Ok(DataFrame {
-        index_name,
-        index,
-        columns,
-    })
-}
-
-fn frame_v03(
-    root: &Root,
-    path: &str,
-    origin: &str,
-    attributes: &Map<String, Value>,
-) -> Result<DataFrame, Error> {
-    let names = frame_columns(root, path, origin, attributes)?;
-    let shape = attributes
-        .get("df:shape")
-        .and_then(Value::as_array)
-        .ok_or_else(|| metadata_error(origin, "the dataframe 0.3 names no df:shape"))?;
-    let sizes = shape
-        .iter()
-        .map(|value| {
-            value
-                .as_u64()
-                .and_then(|value| usize::try_from(value).ok())
-                .ok_or_else(|| metadata_error(origin, "the df:shape is not a pair of sizes"))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    if sizes.len() != 2 {
-        return Err(metadata_error(
-            origin,
-            "the df:shape is not a pair of sizes",
-        ));
-    }
-    let (rows, total) = (sizes[0], sizes[1]);
-    if names.len() != total {
-        return Err(metadata_error(
-            origin,
-            format!(
-                "the dataframe 0.3 names {} columns where df:shape holds {total}",
-                names.len()
-            ),
-        ));
-    }
-    let index_position = match attributes.get("df:index") {
-        Some(value) => {
-            let position = value
-                .as_u64()
-                .and_then(|value| usize::try_from(value).ok())
-                .ok_or_else(|| metadata_error(origin, "the df:index is not a position"))?;
-            if position >= total {
-                return Err(metadata_error(
-                    origin,
-                    "the df:index lies outside the dataframe columns",
-                ));
-            }
-            Some(position)
-        }
-        None => None,
-    };
-    let mut index_name = String::new();
-    let mut index = vec![Cell::Missing; rows];
-    let mut columns = Vec::with_capacity(total.saturating_sub(1));
-    for (position, name) in names.iter().enumerate() {
-        let child = format!("column_{position}");
-        let display = match name.is_empty() {
-            true => format!("column_{position}"),
-            false => name.clone(),
-        };
-        let values = column_at(root, path, &child, &display)?;
-        if values.len() != rows {
-            return Err(metadata_error(
-                origin,
-                format!(
-                    "the column `{display}` of the dataframe 0.3 holds {} values for {rows} rows",
-                    values.len()
-                ),
-            ));
-        }
-        if index_position == Some(position) {
-            index_name = name.clone();
-            index = values;
-        } else {
-            columns.push((name.clone(), values));
-        }
-    }
-    Ok(DataFrame {
-        index_name,
-        index,
-        columns,
-    })
 }
 
 fn frame_columns(
@@ -377,47 +1147,6 @@ fn categorical(root: &Root, group: &str, origin: &str) -> Result<Vec<Cell>, Erro
             )),
         })
         .collect()
-}
-
-pub(super) fn matrix(root: &Root, group: &str, name: &str) -> Result<Matrix, Error> {
-    let path = hcs::join(group, name);
-    let origin = root.tag(&path);
-    match open_array(root, &path) {
-        Ok(array) => dense(&origin, &array),
-        Err(_) => {
-            let attributes = attributes(root, &path)?;
-            let encoding = encoding(&origin, &attributes)?;
-            match encoding.as_str() {
-                "csr_matrix" => sparse(root, &path, &origin, true),
-                "csc_matrix" => sparse(root, &path, &origin, false),
-                other => Err(unsupported(
-                    &origin,
-                    format!("the matrix `{name}` is encoded as `{other}`"),
-                )),
-            }
-        }
-    }
-}
-
-pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error> {
-    let path = hcs::join(group, name);
-    let origin = root.tag(&path);
-    match open_array(root, &path) {
-        Ok(array) => Ok(Embed::Matrix(dense(&origin, &array)?)),
-        Err(_) => {
-            let attributes = attributes(root, &path)?;
-            let encoding = encoding(&origin, &attributes)?;
-            match encoding.as_str() {
-                "dataframe" => frame(root, group, name).map(Embed::Frame),
-                "csr_matrix" => sparse(root, &path, &origin, true).map(Embed::Matrix),
-                "csc_matrix" => sparse(root, &path, &origin, false).map(Embed::Matrix),
-                other => Err(unsupported(
-                    &origin,
-                    format!("the embedding `{name}` is encoded as `{other}`"),
-                )),
-            }
-        }
-    }
 }
 
 pub(super) fn uns(
@@ -956,150 +1685,4 @@ fn numbers(data: &grana_volume::VoxelData) -> Vec<f64> {
         VoxelData::F32(values) => values.iter().map(|value| f64::from(*value)).collect(),
         VoxelData::F64(values) => values.clone(),
     }
-}
-
-fn dense(origin: &str, array: &Array<dyn ReadableStorageTraits>) -> Result<Matrix, Error> {
-    let shape = array.shape();
-    if shape.len() != 2 {
-        return Err(metadata_error(
-            origin,
-            "a table matrix is not two dimensional",
-        ));
-    }
-    let (rows, columns) = (shape[0], shape[1]);
-    if rows
-        .checked_mul(columns)
-        .is_none_or(|count| count > ELEMENT_LIMIT)
-    {
-        return Err(unsupported(
-            origin,
-            format!("the matrix holds {rows} by {columns} values, more than can be held"),
-        ));
-    }
-    if array.data_type() == &string() {
-        return Err(unsupported(origin, "a table matrix holds strings"));
-    }
-    let element = element::of(origin, array)?;
-    if element.components() != 1 {
-        return Err(unsupported(origin, "a table matrix holds complex values"));
-    }
-    let data = element::retrieve(array, &whole(array), origin)?;
-    let values = numbers(&data);
-    let rows = usize::try_from(rows).map_err(|_| unsupported(origin, "the matrix is too large"))?;
-    let cols =
-        usize::try_from(columns).map_err(|_| unsupported(origin, "the matrix is too large"))?;
-    Ok(Matrix::Dense { rows, cols, values })
-}
-
-fn sparse(root: &Root, group: &str, origin: &str, csr: bool) -> Result<Matrix, Error> {
-    let attributes = attributes(root, group)?;
-    let shape = attributes
-        .get("shape")
-        .and_then(Value::as_array)
-        .ok_or_else(|| metadata_error(origin, "a sparse matrix names no shape"))?;
-    let pair = shape
-        .iter()
-        .map(|value| {
-            value
-                .as_u64()
-                .and_then(|value| usize::try_from(value).ok())
-                .ok_or_else(|| metadata_error(origin, "a sparse matrix shape is not a size"))
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
-    if pair.len() != 2 {
-        return Err(metadata_error(
-            origin,
-            "a sparse matrix shape is not a pair",
-        ));
-    }
-    let (rows, cols) = (pair[0], pair[1]);
-    let data = numeric_column(root, group, origin, "data")?;
-    let indices = index_column(root, group, origin, "indices")?;
-    let indptr = index_column(root, group, origin, "indptr")?;
-    let major = if csr { rows } else { cols };
-    let minor = if csr { cols } else { rows };
-    if indptr.len() != major + 1 {
-        return Err(metadata_error(
-            origin,
-            format!(
-                "a sparse matrix indptr holds {} entries for {major} major entries",
-                indptr.len()
-            ),
-        ));
-    }
-    if indptr.first() != Some(&0) || indptr.windows(2).any(|pair| pair[0] > pair[1]) {
-        return Err(metadata_error(
-            origin,
-            "a sparse matrix indptr is not a rising range from zero",
-        ));
-    }
-    if indptr.last() != Some(&data.len()) {
-        return Err(metadata_error(
-            origin,
-            "a sparse matrix indptr ends outside its data",
-        ));
-    }
-    if indices.iter().any(|index| *index >= minor) {
-        return Err(metadata_error(
-            origin,
-            "a sparse matrix index lies outside its minor dimension",
-        ));
-    }
-    if data.len() as u64 > ELEMENT_LIMIT {
-        return Err(unsupported(
-            origin,
-            "the sparse matrix holds more values than can be held",
-        ));
-    }
-    Ok(if csr {
-        Matrix::Csr {
-            rows,
-            cols,
-            data,
-            indices,
-            indptr,
-        }
-    } else {
-        Matrix::Csc {
-            rows,
-            cols,
-            data,
-            indices,
-            indptr,
-        }
-    })
-}
-
-fn numeric_column(root: &Root, group: &str, origin: &str, name: &str) -> Result<Vec<f64>, Error> {
-    column(root, group, name).and_then(|values| {
-        values
-            .into_iter()
-            .map(|value| match value {
-                Cell::Number(number) => Ok(number),
-                _ => Err(metadata_error(
-                    origin,
-                    format!("the sparse matrix `{name}` is not numeric"),
-                )),
-            })
-            .collect()
-    })
-}
-
-fn index_column(root: &Root, group: &str, origin: &str, name: &str) -> Result<Vec<usize>, Error> {
-    numeric_column(root, group, origin, name).and_then(|values| {
-        values
-            .iter()
-            .map(|value| {
-                if *value < 0.0 || value.fract() != 0.0 {
-                    return Err(metadata_error(
-                        origin,
-                        format!("the sparse matrix `{name}` is not a list of indices"),
-                    ));
-                }
-                usize::try_from(*value as u64).map_err(|_| {
-                    metadata_error(origin, format!("the sparse matrix `{name}` is too large"))
-                })
-            })
-            .collect()
-    })
 }

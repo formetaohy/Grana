@@ -1,6 +1,7 @@
 pub(crate) mod decode;
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use serde_json::Value;
 
@@ -188,60 +189,334 @@ pub enum Uns {
 }
 
 #[derive(Clone, Debug)]
+struct RawSchema {
+    x: decode::MatrixSchema,
+    var: decode::FrameSchema,
+    varm: Vec<(String, decode::EmbedSchema)>,
+}
+
+#[derive(Clone)]
 pub struct Table {
+    root: Root,
+    group: String,
     pub name: String,
     pub kind: Option<String>,
     pub region_names: Vec<String>,
     pub region_paths: Vec<String>,
     pub region_key: Option<String>,
     pub instance_key: Option<String>,
-    pub obs: DataFrame,
-    pub var: DataFrame,
-    pub x: Option<Matrix>,
-    pub layers: Vec<(String, Matrix)>,
-    pub obsm: Vec<(String, Embed)>,
-    pub varm: Vec<(String, Embed)>,
-    pub varp: Vec<(String, Matrix)>,
-    pub obsp: Vec<(String, Matrix)>,
-    pub uns: Vec<(String, Uns)>,
-    pub raw: Option<Raw>,
+    obs: decode::FrameSchema,
+    var: decode::FrameSchema,
+    x: Option<decode::MatrixSchema>,
+    layers: Vec<(String, decode::MatrixSchema)>,
+    obsm: Vec<(String, decode::EmbedSchema)>,
+    varm: Vec<(String, decode::EmbedSchema)>,
+    varp: Vec<(String, decode::MatrixSchema)>,
+    obsp: Vec<(String, decode::MatrixSchema)>,
+    uns: Vec<String>,
+    raw: Option<RawSchema>,
 }
 
 impl Table {
     pub fn row_count(&self) -> usize {
-        self.obs.rows()
+        self.obs.rows
+    }
+
+    pub fn var_count(&self) -> usize {
+        self.var.rows
     }
 
     pub fn annotates(&self) -> bool {
         !self.region_names.is_empty() || !self.region_paths.is_empty()
     }
 
-    pub fn x_column(&self, name: &str) -> Option<Vec<f64>> {
-        let matrix = self.x.as_ref()?;
-        let slot = self
-            .var
-            .index
+    pub fn obs_columns(&self) -> Vec<&str> {
+        self.obs.column_names()
+    }
+
+    pub fn var_columns(&self) -> Vec<&str> {
+        self.var.column_names()
+    }
+
+    pub fn obs_index_name(&self) -> &str {
+        &self.obs.index_name
+    }
+
+    pub fn var_index_name(&self) -> &str {
+        &self.var.index_name
+    }
+
+    pub fn x_shape(&self) -> Option<(usize, usize)> {
+        self.x.as_ref().map(|matrix| (matrix.rows, matrix.cols))
+    }
+
+    pub fn layer_names(&self) -> Vec<&str> {
+        self.layers.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    pub fn obsm_names(&self) -> Vec<&str> {
+        self.obsm.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    pub fn varm_names(&self) -> Vec<&str> {
+        self.varm.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    pub fn varp_names(&self) -> Vec<&str> {
+        self.varp.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    pub fn obsp_names(&self) -> Vec<&str> {
+        self.obsp.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    pub fn uns_names(&self) -> Vec<&str> {
+        self.uns.iter().map(String::as_str).collect()
+    }
+
+    pub fn obs_has_column(&self, name: &str) -> bool {
+        name == self.obs.index_name || self.obs.columns.iter().any(|column| column.name == name)
+    }
+
+    pub fn read_obs(
+        &self,
+        columns: Option<&[&str]>,
+        rows: Range<usize>,
+    ) -> Result<DataFrame, Error> {
+        decode::frame_page(&self.root, &self.obs, columns, rows)
+    }
+
+    pub fn read_var(
+        &self,
+        columns: Option<&[&str]>,
+        rows: Range<usize>,
+    ) -> Result<DataFrame, Error> {
+        decode::frame_page(&self.root, &self.var, columns, rows)
+    }
+
+    pub fn read_obs_column(
+        &self,
+        name: &str,
+        rows: Range<usize>,
+    ) -> Result<Option<Vec<Cell>>, Error> {
+        if name == self.obs.index_name {
+            return Ok(Some(self.read_obs(Some(&[]), rows)?.index));
+        }
+        if !self.obs.columns.iter().any(|column| column.name == name) {
+            return Ok(None);
+        }
+        let page = self.read_obs(Some(&[name]), rows)?;
+        Ok(page.column(name).map(<[Cell]>::to_vec))
+    }
+
+    pub fn instance_values(&self) -> Result<Option<Vec<Cell>>, Error> {
+        let Some(key) = self.instance_key.as_deref() else {
+            return Ok(None);
+        };
+        self.read_obs_column(key, 0..self.row_count())
+    }
+
+    pub fn region_values(&self) -> Result<Option<Vec<Cell>>, Error> {
+        let Some(key) = self.region_key.as_deref() else {
+            return Ok(None);
+        };
+        self.read_obs_column(key, 0..self.row_count())
+    }
+
+    pub fn x_column(&self, name: &str) -> Result<Option<Vec<f64>>, Error> {
+        let Some(matrix) = &self.x else {
+            return Ok(None);
+        };
+        let index = self.read_var(Some(&[]), 0..self.var.rows)?.index;
+        let Some(slot) = index
             .iter()
-            .position(|cell| matches!(cell, Cell::Text(text) if text == name))?;
-        Some(matrix.column(slot))
+            .position(|cell| matches!(cell, Cell::Text(text) if text == name))
+        else {
+            return Ok(None);
+        };
+        let page = decode::matrix_page(&self.root, matrix, 0..matrix.rows, Some(&[slot]))?;
+        Ok(Some(page.column(0)))
     }
 
-    pub fn region_values(&self) -> Option<&[Cell]> {
-        let key = self.region_key.as_deref()?;
-        self.obs.column(key)
+    pub fn read_x(
+        &self,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Matrix>, Error> {
+        self.x
+            .as_ref()
+            .map(|matrix| decode::matrix_page(&self.root, matrix, rows, columns))
+            .transpose()
     }
 
-    pub fn instance_column(&self) -> Option<&[Cell]> {
-        let key = self.instance_key.as_deref()?;
-        self.obs.column_or_index(key)
+    pub fn read_layer(
+        &self,
+        key: &str,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Matrix>, Error> {
+        self.layers
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, matrix)| decode::matrix_page(&self.root, matrix, rows, columns))
+            .transpose()
     }
 
-    pub fn instance_values(&self) -> Option<Vec<Cell>> {
-        self.instance_column().map(<[Cell]>::to_vec)
+    pub fn read_obsm(
+        &self,
+        key: &str,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Embed>, Error> {
+        self.obsm
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, embed)| decode::embed_page(&self.root, embed, rows, columns))
+            .transpose()
+    }
+
+    pub fn read_varm(
+        &self,
+        key: &str,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Embed>, Error> {
+        self.varm
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, embed)| decode::embed_page(&self.root, embed, rows, columns))
+            .transpose()
+    }
+
+    pub fn read_varp(
+        &self,
+        key: &str,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Matrix>, Error> {
+        self.varp
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, matrix)| decode::matrix_page(&self.root, matrix, rows, columns))
+            .transpose()
+    }
+
+    pub fn read_obsp(
+        &self,
+        key: &str,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Matrix>, Error> {
+        self.obsp
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, matrix)| decode::matrix_page(&self.root, matrix, rows, columns))
+            .transpose()
+    }
+
+    pub fn read_uns(&self) -> Result<Vec<(String, Uns)>, Error> {
+        let mut notices = Vec::new();
+        decode::uns(&self.root, &self.group, &self.name, &mut notices)
+    }
+
+    pub fn read_raw_x(
+        &self,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Matrix>, Error> {
+        self.raw
+            .as_ref()
+            .map(|raw| decode::matrix_page(&self.root, &raw.x, rows, columns))
+            .transpose()
+    }
+
+    pub fn read_raw_var(
+        &self,
+        columns: Option<&[&str]>,
+        rows: Range<usize>,
+    ) -> Result<Option<DataFrame>, Error> {
+        self.raw
+            .as_ref()
+            .map(|raw| decode::frame_page(&self.root, &raw.var, columns, rows))
+            .transpose()
+    }
+
+    pub fn read_raw_varm(
+        &self,
+        key: &str,
+        rows: Range<usize>,
+        columns: Option<&[usize]>,
+    ) -> Result<Option<Embed>, Error> {
+        self.raw
+            .as_ref()
+            .and_then(|raw| {
+                raw.varm
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, embed)| decode::embed_page(&self.root, embed, rows, columns))
+            })
+            .transpose()
+    }
+
+    pub fn estimated_bytes(&self) -> u64 {
+        let mut total = self
+            .obs
+            .estimate_bytes()
+            .saturating_add(self.var.estimate_bytes());
+        if let Some(x) = &self.x {
+            total = total.saturating_add(x.estimate_bytes());
+        }
+        for (_, matrix) in &self.layers {
+            total = total.saturating_add(matrix.estimate_bytes());
+        }
+        for (_, embed) in &self.obsm {
+            total = total.saturating_add(embed.estimate_bytes());
+        }
+        for (_, embed) in &self.varm {
+            total = total.saturating_add(embed.estimate_bytes());
+        }
+        for (_, matrix) in &self.varp {
+            total = total.saturating_add(matrix.estimate_bytes());
+        }
+        for (_, matrix) in &self.obsp {
+            total = total.saturating_add(matrix.estimate_bytes());
+        }
+        if let Some(raw) = &self.raw {
+            total = total
+                .saturating_add(raw.x.estimate_bytes())
+                .saturating_add(raw.var.estimate_bytes());
+            for (_, embed) in &raw.varm {
+                total = total.saturating_add(embed.estimate_bytes());
+            }
+        }
+        total
+    }
+
+    fn summary(&self) -> TableSummary {
+        TableSummary {
+            name: self.name.clone(),
+            rows: self.row_count(),
+            vars: self.var_count(),
+            obs_columns: self.obs_columns().into_iter().map(str::to_string).collect(),
+            var_columns: self.var_columns().into_iter().map(str::to_string).collect(),
+            x: self.x_shape(),
+            estimated_bytes: self.estimated_bytes(),
+        }
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
+pub(crate) struct TableSummary {
+    pub(crate) name: String,
+    pub(crate) rows: usize,
+    pub(crate) vars: usize,
+    pub(crate) obs_columns: Vec<String>,
+    pub(crate) var_columns: Vec<String>,
+    pub(crate) x: Option<(usize, usize)>,
+    pub(crate) estimated_bytes: u64,
+}
+
+#[derive(Clone, Default)]
 pub struct Tables {
     tables: Vec<Table>,
     notices: Vec<String>,
@@ -272,13 +547,8 @@ impl Tables {
     }
 }
 
-pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
-    crate::zarr::spatial::validate_namespace(root, group)?;
+fn list_names(root: &Root, group: &str) -> Result<Vec<String>, Error> {
     let tables_group = hcs::join(group, "tables");
-    recover(root, &tables_group)?;
-    if !decode::present(root, &tables_group)? {
-        return Ok(Tables::empty());
-    }
     let origin = root.tag(&tables_group);
     let attributes = decode::attributes(root, &tables_group)?;
     let names: Vec<String> = match attributes.get("tables").and_then(Value::as_array) {
@@ -328,12 +598,40 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
             "the tables group names a table twice",
         ));
     }
+    Ok(names)
+}
+
+pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
+    crate::zarr::spatial::validate_namespace(root, group)?;
+    let tables_group = hcs::join(group, "tables");
+    recover(root, &tables_group)?;
+    if !decode::present(root, &tables_group)? {
+        return Ok(Tables::empty());
+    }
+    let names = list_names(root, group)?;
     let mut tables = Vec::with_capacity(names.len());
     let mut notices = Vec::new();
     for name in &names {
-        tables.push(table(root, group, &tables_group, name, &mut notices)?);
+        tables.push(table(root, group, &tables_group, name, &mut notices, true)?);
     }
     Ok(Tables { tables, notices })
+}
+
+pub(crate) fn summaries(root: &Root, group: &str) -> Result<Vec<TableSummary>, Error> {
+    crate::zarr::spatial::validate_namespace(root, group)?;
+    let tables_group = hcs::join(group, "tables");
+    recover(root, &tables_group)?;
+    if !decode::present(root, &tables_group)? {
+        return Ok(Vec::new());
+    }
+    let names = list_names(root, group)?;
+    let mut notices = Vec::new();
+    let mut summaries = Vec::with_capacity(names.len());
+    for name in &names {
+        let table = table(root, group, &tables_group, name, &mut notices, false)?;
+        summaries.push(table.summary());
+    }
+    Ok(summaries)
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {
@@ -364,6 +662,7 @@ fn table(
     tables_group: &str,
     name: &str,
     notices: &mut Vec<String>,
+    validate: bool,
 ) -> Result<Table, Error> {
     let group = hcs::join(tables_group, name);
     let origin = root.tag(&group);
@@ -448,28 +747,19 @@ fn table(
     let region_paths = regions.paths;
     let region_key = regions.region_key;
     let instance_key = regions.instance_key;
-    let obs = decode::frame(root, &group, "obs")?;
-    let var = decode::frame(root, &group, "var")?;
+    let obs = decode::frame_schema(root, &group, "obs")?;
+    let var = decode::frame_schema(root, &group, "var")?;
     if storage04 {
         validate_frame_names(&origin, "obs", &obs)?;
         validate_frame_names(&origin, "var", &var)?;
-        validate_bindings(
-            root,
-            &group,
-            &origin,
-            &obs,
-            &region_names,
-            region_key.as_deref(),
-            instance_key.as_deref(),
-        )?;
     }
-    let rows = obs.rows();
-    let vars = var.rows();
+    let rows = obs.rows;
+    let vars = var.rows;
     let x = if decode::present(root, &hcs::join(&group, "X"))? {
-        match optional_decode(notices, name, "X", decode::matrix(root, &group, "X"))? {
+        match optional_decode(notices, name, "X", decode::matrix_schema(root, &group, "X"))? {
             Some(matrix) => {
-                agree(&origin, "X", matrix.rows(), rows)?;
-                agree(&origin, "X", matrix.cols(), vars)?;
+                agree(&origin, "X", matrix.rows, rows)?;
+                agree(&origin, "X", matrix.cols, vars)?;
                 Some(matrix)
             }
             None => None,
@@ -489,13 +779,13 @@ fn table(
             notices,
             name,
             &what,
-            decode::matrix(root, &group, &format!("layers/{child}")),
+            decode::matrix_schema(root, &group, &format!("layers/{child}")),
         )?
         else {
             continue;
         };
-        agree(&origin, &what, matrix.rows(), rows)?;
-        agree(&origin, &what, matrix.cols(), vars)?;
+        agree(&origin, &what, matrix.rows, rows)?;
+        agree(&origin, &what, matrix.cols, vars)?;
         layers.push((key.to_string(), matrix));
     }
     let mut obsm = Vec::new();
@@ -510,7 +800,7 @@ fn table(
             notices,
             name,
             &what,
-            decode::embed(root, &group, &format!("obsm/{child}")),
+            decode::embed_schema(root, &group, &format!("obsm/{child}")),
         )?
         else {
             continue;
@@ -538,7 +828,7 @@ fn table(
             notices,
             name,
             &what,
-            decode::embed(root, &group, &format!("varm/{child}")),
+            decode::embed_schema(root, &group, &format!("varm/{child}")),
         )?
         else {
             continue;
@@ -566,13 +856,13 @@ fn table(
             notices,
             name,
             &what,
-            decode::matrix(root, &group, &format!("varp/{child}")),
+            decode::matrix_schema(root, &group, &format!("varp/{child}")),
         )?
         else {
             continue;
         };
-        agree(&origin, &what, matrix.rows(), vars)?;
-        agree(&origin, &what, matrix.cols(), vars)?;
+        agree(&origin, &what, matrix.rows, vars)?;
+        agree(&origin, &what, matrix.cols, vars)?;
         varp.push((key.to_string(), matrix));
     }
     let mut obsp = Vec::new();
@@ -587,30 +877,45 @@ fn table(
             notices,
             name,
             &what,
-            decode::matrix(root, &group, &format!("obsp/{child}")),
+            decode::matrix_schema(root, &group, &format!("obsp/{child}")),
         )?
         else {
             continue;
         };
-        agree(&origin, &what, matrix.rows(), rows)?;
-        agree(&origin, &what, matrix.cols(), rows)?;
+        agree(&origin, &what, matrix.rows, rows)?;
+        agree(&origin, &what, matrix.cols, rows)?;
         obsp.push((key.to_string(), matrix));
     }
-    let uns = decode::uns(root, &group, name, notices)?;
-    if storage04 {
-        for (key, _) in &uns {
+    let mut uns = Vec::new();
+    let uns_group = hcs::join(&group, "uns");
+    for entry in decode::mapping_entries(root, &group, "uns")? {
+        let key = entry.key();
+        if key == "spatialdata_attrs" {
+            continue;
+        }
+        let encoding = decode::encoding_of(root, &uns_group, entry.child())?;
+        if encoding != "array" && encoding != "dict" {
+            notices.push(format!(
+                "table `{name}` skipped uns/{key}: the entry is encoded as `{encoding}`"
+            ));
+            continue;
+        }
+        if storage04 {
             validate_mapping_key(&origin, "uns", key)?;
         }
+        uns.push(key.to_string());
     }
-    let raw = match read_raw(root, &group, name, notices)? {
+    let raw = match read_raw_schema(root, &group, name, notices)? {
         Some(raw) => {
-            agree(&origin, "raw/X", raw.x.rows(), rows)?;
-            agree(&origin, "raw/var", raw.var.rows(), raw.x.cols())?;
+            agree(&origin, "raw/X", raw.x.rows, rows)?;
+            agree(&origin, "raw/var", raw.var.rows, raw.x.cols)?;
             Some(raw)
         }
         None => None,
     };
-    Ok(Table {
+    let table = Table {
+        root: root.clone(),
+        group,
         name: name.to_string(),
         kind,
         region_names,
@@ -627,7 +932,11 @@ fn table(
         obsp,
         uns,
         raw,
-    })
+    };
+    if storage04 && validate {
+        validate_bindings(&table, &origin)?;
+    }
+    Ok(table)
 }
 
 fn optional_decode<T>(
@@ -646,12 +955,12 @@ fn optional_decode<T>(
     }
 }
 
-fn read_raw(
+fn read_raw_schema(
     root: &Root,
     group: &str,
     table: &str,
     notices: &mut Vec<String>,
-) -> Result<Option<Raw>, Error> {
+) -> Result<Option<RawSchema>, Error> {
     let path = hcs::join(group, "raw");
     if !decode::present(root, &path)? {
         return Ok(None);
@@ -680,8 +989,13 @@ fn read_raw(
             "the raw slot names no var frame",
         ));
     }
-    let var = decode::frame(root, &path, "var")?;
-    let Some(x) = optional_decode(notices, table, "raw/X", decode::matrix(root, &path, "X"))?
+    let var = decode::frame_schema(root, &path, "var")?;
+    let Some(x) = optional_decode(
+        notices,
+        table,
+        "raw/X",
+        decode::matrix_schema(root, &path, "X"),
+    )?
     else {
         return Ok(None);
     };
@@ -694,15 +1008,15 @@ fn read_raw(
             notices,
             table,
             &what,
-            decode::embed(root, &path, &format!("varm/{child}")),
+            decode::embed_schema(root, &path, &format!("varm/{child}")),
         )?
         else {
             continue;
         };
-        agree(&origin, &what, embed.rows(), var.rows())?;
+        agree(&origin, &what, embed.rows(), var.rows)?;
         varm.push((key.to_string(), embed));
     }
-    Ok(Some(Raw { x, var, varm }))
+    Ok(Some(RawSchema { x, var, varm }))
 }
 
 struct TableRegions {
@@ -794,9 +1108,14 @@ fn optional_key(value: Option<&Value>, origin: &str, key: &str) -> Result<Option
     }
 }
 
-fn validate_frame_names(origin: &str, slot: &str, frame: &DataFrame) -> Result<(), Error> {
+fn validate_frame_names(
+    origin: &str,
+    slot: &str,
+    frame: &decode::FrameSchema,
+) -> Result<(), Error> {
     let mut seen = HashSet::new();
-    for (name, _) in &frame.columns {
+    for column in &frame.columns {
+        let name = &column.name;
         if name == "_index" || !naming::valid(name) {
             return Err(decode::metadata_error(
                 origin,
@@ -835,19 +1154,13 @@ fn cell_key(cell: &Cell) -> Option<String> {
     }
 }
 
-fn validate_bindings(
-    root: &Root,
-    group: &str,
-    origin: &str,
-    obs: &DataFrame,
-    region_names: &[String],
-    region_key: Option<&str>,
-    instance_key: Option<&str>,
-) -> Result<(), Error> {
-    let region_key = match region_key {
+fn validate_bindings(table: &Table, origin: &str) -> Result<(), Error> {
+    let region_key = match table.region_key.as_deref() {
         Some(key) => key,
         None => {
-            if let Some(copy) = decode::copy_attributes(root, group, "uns/spatialdata_attrs")? {
+            if let Some(copy) =
+                decode::copy_attributes(&table.root, &table.group, "uns/spatialdata_attrs")?
+            {
                 let copy_region = copy.get("region").and_then(Value::as_str);
                 if copy_region.is_some()
                     || copy.get("region_key").is_some_and(|value| !value.is_null())
@@ -864,58 +1177,90 @@ fn validate_bindings(
             return Ok(());
         }
     };
-    let instance_key = instance_key.expect("the spatial table sets both keys");
-    let encoding = decode::column_encoding(root, &hcs::join(group, "obs"), region_key)?;
+    let instance_key = table
+        .instance_key
+        .as_deref()
+        .expect("the spatial table sets both keys");
+    let encoding =
+        decode::column_encoding(&table.root, &hcs::join(&table.group, "obs"), region_key)?;
     if encoding != "categorical" {
         return Err(decode::metadata_error(
             origin,
             format!("the `region_key` column `{region_key}` is not categorical"),
         ));
     }
-    let regions = obs.column(region_key).ok_or_else(|| {
-        decode::metadata_error(
+    if !table.obs_has_column(region_key) {
+        return Err(decode::metadata_error(
             origin,
             format!("the `obs` frame carries no `{region_key}` column"),
-        )
-    })?;
-    let instances = obs.column_or_index(instance_key).ok_or_else(|| {
-        decode::metadata_error(
+        ));
+    }
+    if !table.obs_has_column(instance_key) {
+        return Err(decode::metadata_error(
             origin,
             format!("the `obs` frame carries no `{instance_key}` column"),
-        )
-    })?;
-    let expected = region_names.iter().cloned().collect::<HashSet<_>>();
+        ));
+    }
+    let expected = table.region_names.iter().cloned().collect::<HashSet<_>>();
     let mut observed = HashSet::new();
     let mut pairs = HashSet::new();
-    for row in 0..obs.rows() {
-        let region = match &regions[row] {
-            Cell::Text(text) if !text.is_empty() => text.clone(),
-            Cell::Missing => {
-                return Err(decode::metadata_error(
-                    origin,
-                    format!("the `region_key` column `{region_key}` misses row {row}"),
-                ));
-            }
-            _ => {
-                return Err(decode::metadata_error(
-                    origin,
-                    format!("the `region_key` column `{region_key}` is not text at row {row}"),
-                ));
-            }
-        };
-        let instance = cell_key(&instances[row]).ok_or_else(|| {
+    const PAGE: usize = 8192;
+    let total = table.row_count();
+    let mut start = 0;
+    let selected = if instance_key == table.obs.index_name {
+        vec![region_key]
+    } else {
+        vec![region_key, instance_key]
+    };
+    while start < total {
+        let end = (start + PAGE).min(total);
+        let page = table.read_obs(Some(&selected), start..end)?;
+        let regions = page.column(region_key).ok_or_else(|| {
             decode::metadata_error(
                 origin,
-                format!("the `instance_key` column `{instance_key}` misses or misstates row {row}"),
+                format!("the `obs` frame carries no `{region_key}` column"),
             )
         })?;
-        if !pairs.insert((region.clone(), instance)) {
-            return Err(decode::metadata_error(
+        let instances = page.column_or_index(instance_key).ok_or_else(|| {
+            decode::metadata_error(
                 origin,
-                format!("the observation at row {row} repeats a region and instance pair"),
-            ));
+                format!("the `obs` frame carries no `{instance_key}` column"),
+            )
+        })?;
+        for offset in 0..(end - start) {
+            let row = start + offset;
+            let region = match &regions[offset] {
+                Cell::Text(text) if !text.is_empty() => text.clone(),
+                Cell::Missing => {
+                    return Err(decode::metadata_error(
+                        origin,
+                        format!("the `region_key` column `{region_key}` misses row {row}"),
+                    ));
+                }
+                _ => {
+                    return Err(decode::metadata_error(
+                        origin,
+                        format!("the `region_key` column `{region_key}` is not text at row {row}"),
+                    ));
+                }
+            };
+            let instance = cell_key(&instances[offset]).ok_or_else(|| {
+                decode::metadata_error(
+                    origin,
+                    format!(
+                        "the `instance_key` column `{instance_key}` misses or misstates row {row}"
+                    ),
+                )
+            })?;
+            if !pairs.insert((region.clone(), instance)) {
+                return Err(decode::metadata_error(
+                    origin,
+                    format!("the observation at row {row} repeats a region and instance pair"),
+                ));
+            }
+            observed.insert(region);
         }
-        observed.insert(region);
+        start = end;
     }
     if observed != expected {
         return Err(decode::metadata_error(
@@ -923,12 +1268,13 @@ fn validate_bindings(
             "the region_key values do not match the declared regions",
         ));
     }
-    let copy = decode::copy_attributes(root, group, "uns/spatialdata_attrs")?.ok_or_else(|| {
-        decode::metadata_error(
-            origin,
-            "an annotating spatial table carries no uns/spatialdata_attrs copy",
-        )
-    })?;
+    let copy = decode::copy_attributes(&table.root, &table.group, "uns/spatialdata_attrs")?
+        .ok_or_else(|| {
+            decode::metadata_error(
+                origin,
+                "an annotating spatial table carries no uns/spatialdata_attrs copy",
+            )
+        })?;
     let copy_names = match copy.get("region") {
         Some(Value::String(name)) => vec![name.clone()],
         Some(Value::Array(entries)) => entries

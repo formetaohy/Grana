@@ -22,6 +22,8 @@ use crate::zarr::witness::{self, Local};
 
 const BLOCK_LIMIT: u64 = 64 << 20;
 const PROBE_TTL: Duration = Duration::from_secs(60);
+const METADATA_TTL: Duration = Duration::from_secs(300);
+const METADATA_CACHE: u64 = 32 << 20;
 const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmetadata"];
 
 #[derive(Clone)]
@@ -604,11 +606,17 @@ struct Derived {
     attempted: HashSet<String>,
 }
 
+struct MetadataEntry {
+    bytes: Vec<u8>,
+    presence: Presence,
+}
+
 pub(crate) struct RemoteStore {
     target: Target,
     client: Arc<Client>,
     probes: Mutex<HashMap<String, (Presence, Instant)>>,
     blocks: Pages<String, Vec<u8>, String>,
+    metadata: Pages<String, Option<MetadataEntry>, String>,
     transfer: Arc<Transfer>,
     hierarchy: Mutex<Hierarchy>,
     derived: Mutex<Derived>,
@@ -636,6 +644,9 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
     let client = Client::shared();
     let probes = Mutex::new(HashMap::new());
     let blocks = Pages::scoped(512 << 20, &LIVE, |bytes: &Vec<u8>| bytes.len() as u64);
+    let metadata = Pages::scoped(METADATA_CACHE, &LIVE, |entry: &Option<MetadataEntry>| {
+        entry.as_ref().map_or(0, |held| held.bytes.len() as u64)
+    });
     let transfer = Arc::new(Transfer::default());
     let mut held = stores.lock().map_err(|_| Error::Poisoned)?;
     held.retain(|_, held| held.strong_count() > 0);
@@ -647,6 +658,7 @@ fn shared(target: &Target) -> Result<Arc<RemoteStore>, Error> {
         client,
         probes,
         blocks,
+        metadata,
         transfer,
         hierarchy: Mutex::new(Hierarchy::Unloaded),
         derived: Mutex::new(Derived::default()),
@@ -1183,6 +1195,45 @@ impl RemoteStore {
         name
     }
 
+    fn metadata(&self, key: &str) -> Result<Arc<Option<MetadataEntry>>, StorageError> {
+        let bucket = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs())
+            / METADATA_TTL.as_secs();
+        let name = format!("{key}\u{0}{bucket}");
+        let target = self.url(key);
+        let client = Arc::clone(&self.client);
+        let transfer = Arc::clone(&self.transfer);
+        let probes = &self.probes;
+        let loaded = key.to_string();
+        self.metadata
+            .load(name, move || {
+                let fetched = client
+                    .get(&target, None)
+                    .map_err(|error| error.to_string())?;
+                let Some(fetched) = fetched else {
+                    probes
+                        .lock_or_reset(|held| held.clear())
+                        .insert(loaded, (Presence::Missing, Instant::now()));
+                    return Ok(None);
+                };
+                transfer.record(fetched.bytes.len() as u64, fetched.resumed);
+                let presence = Presence::Object {
+                    size: Some(fetched.bytes.len() as u64),
+                    etag: fetched.etag,
+                    last_modified: fetched.last_modified,
+                };
+                probes
+                    .lock_or_reset(|held| held.clear())
+                    .insert(loaded, (presence.clone(), Instant::now()));
+                Ok(Some(MetadataEntry {
+                    bytes: fetched.bytes,
+                    presence,
+                }))
+            })
+            .map_err(StorageError::Other)
+    }
+
     fn block(&self, key: &StoreKey) -> Result<Option<Block>, StorageError> {
         let presence = self.probe(key.as_str())?;
         let name = format!("{}\u{0}{}", self.name(key), fingerprint(&presence));
@@ -1236,8 +1287,25 @@ impl RemoteStore {
     }
 }
 
+fn is_metadata(key: &str) -> bool {
+    key.rsplit('/')
+        .next()
+        .is_some_and(|name| MARKERS.contains(&name))
+}
+
 impl ReadableStorageTraits for RemoteStore {
     fn get(&self, key: &StoreKey) -> Result<MaybeBytes, StorageError> {
+        if is_metadata(key.as_str()) {
+            let entry = self.metadata(key.as_str())?;
+            let Some(held) = entry.as_ref() else {
+                return Ok(None);
+            };
+            self.probes
+                .lock_or_reset(|held| held.clear())
+                .entry(key.as_str().to_string())
+                .or_insert_with(|| (held.presence.clone(), Instant::now()));
+            return Ok(Some(Bytes::from(held.bytes.clone())));
+        }
         match self.block(key)? {
             Some(Block::Ready(block)) => Ok(Some(Bytes::copy_from_slice(&block))),
             Some(Block::Ranged) => Ok(self.fetch(key, None)?.map(Bytes::from)),
@@ -1499,4 +1567,94 @@ fn empty() -> StorageError {
 
 fn unsupported() -> StorageError {
     StorageError::Unsupported("a remote store cannot list its keys".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn remote_metadata_cache_deduplicates_concurrent_reads() {
+        let root =
+            std::env::temp_dir().join(format!("grana-zarr-metadata-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let document = serde_json::json!({
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": { "answer": 42 }
+        });
+        std::fs::write(
+            root.join("zarr.json"),
+            serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&requests);
+        let served = root.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buffer = [0u8; 4096];
+                let Ok(read) = stream.read(&mut buffer) else {
+                    continue;
+                };
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let mut lines = request.lines();
+                let Some(first) = lines.next() else {
+                    continue;
+                };
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("/");
+                let path = path.split('?').next().unwrap_or("/");
+                counted.fetch_add(1, Ordering::Relaxed);
+                let file = served.join(path.trim_start_matches('/'));
+                let response = if file.is_file() {
+                    let bytes = std::fs::read(&file).unwrap_or_default();
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"{}\"\r\nConnection: close\r\n\r\n",
+                        bytes.len(),
+                        bytes.len()
+                    );
+                    let mut out = head.into_bytes();
+                    if method != "HEAD" {
+                        out.extend_from_slice(&bytes);
+                    }
+                    out
+                } else {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_vec()
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        let url = format!("http://{address}");
+        let remote = super::Root::remote(&url).unwrap();
+        let workers = (0..8)
+            .map(|_| {
+                let remote = remote.clone();
+                std::thread::spawn(move || {
+                    let attributes = crate::zarr::hcs::attributes(&remote, "/").unwrap();
+                    attributes.get("answer").and_then(serde_json::Value::as_u64)
+                })
+            })
+            .collect::<Vec<_>>();
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), Some(42));
+        }
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
+        let again = crate::zarr::hcs::attributes(&remote, "/").unwrap();
+        assert_eq!(
+            again.get("answer").and_then(serde_json::Value::as_u64),
+            Some(42)
+        );
+        assert_eq!(requests.load(Ordering::Relaxed), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

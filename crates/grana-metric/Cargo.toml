@@ -1,0 +1,15 @@
+[package]
+name = "grana-metric"
+version.workspace = true
+edition.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+grana-log = { workspace = true }
+grana-net = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true

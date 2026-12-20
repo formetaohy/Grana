@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 grana-file = { workspace = true }
+grana-metric = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }

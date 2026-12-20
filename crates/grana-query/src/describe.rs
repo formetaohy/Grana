@@ -60,6 +60,8 @@ fn names(values: &[String]) -> String {
     }
 }
 
+const SPATIAL_TABLE_MEMORY_HINT: u64 = 512 << 20;
+
 fn spatial_summary(inventory: &grana_image::SpatialInventory) -> String {
     let mut output = String::new();
     output.push_str(&format!("spatial images {}\n", names(inventory.images())));
@@ -73,13 +75,31 @@ fn spatial_summary(inventory: &grana_image::SpatialInventory) -> String {
         .collect::<Vec<_>>();
     output.push_str(&format!("spatial tables {}\n", names(&tables)));
     for table in inventory.tables() {
+        let x = table.x().map_or_else(
+            || "none".to_string(),
+            |(rows, cols)| format!("{rows}x{cols}"),
+        );
         output.push_str(&format!(
-            "spatial table {} layers={} obsm={} uns={}\n",
+            "spatial table {} rows={} vars={} x={} columns={} variables={} layers={} obsm={} uns={} estimated_bytes={}\n",
             table.name(),
+            table.rows(),
+            table.vars(),
+            x,
+            names(table.obs_columns()),
+            names(table.var_columns()),
             names(table.layers()),
             names(table.obsm()),
-            names(table.uns())
+            names(table.uns()),
+            table.estimated_bytes()
         ));
+        if table.estimated_bytes() > SPATIAL_TABLE_MEMORY_HINT {
+            output.push_str(&format!(
+                "spatial notice table `{}` decodes to an estimated {:.1} MiB, above the {:.0} MiB memory limit; read it with column projection and row pages\n",
+                table.name(),
+                table.estimated_bytes() as f64 / (1024.0 * 1024.0),
+                SPATIAL_TABLE_MEMORY_HINT as f64 / (1024.0 * 1024.0)
+            ));
+        }
     }
     for notice in inventory.notices() {
         output.push_str(&format!("spatial notice {notice}\n"));

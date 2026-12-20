@@ -1495,6 +1495,18 @@ mod tests {
             .iter()
             .find(|table| table.name() == "combined-table")
             .unwrap();
+        assert_eq!(combined.rows(), 2);
+        assert_eq!(combined.vars(), 2);
+        assert_eq!(
+            combined.obs_columns(),
+            &[
+                "region".to_string(),
+                "object".to_string(),
+                "area_um2".to_string()
+            ]
+        );
+        assert!(combined.var_columns().is_empty());
+        assert!(combined.estimated_bytes() > 0);
         assert_eq!(combined.layers(), &["scaled".to_string()]);
         assert_eq!(
             combined.obsm(),
@@ -1551,26 +1563,27 @@ mod tests {
         assert_eq!(table.row_count(), 1);
         assert_eq!(table.region_names, vec!["shapes-spots".to_string()]);
         assert_eq!(
-            table.instance_values(),
+            table.instance_values().unwrap(),
             Some(vec![crate::zarr::Cell::Number(7.0)])
         );
+        let obs = table.read_obs(None, 0..table.row_count()).unwrap();
         assert_eq!(
-            table.obs.column("area_um2"),
+            obs.column("area_um2"),
             Some(&[crate::zarr::Cell::Number(4.0)][..])
         );
         assert_eq!(
-            table.obs.column("class"),
+            obs.column("class"),
             Some(&[crate::zarr::Cell::Text("B".to_string())][..])
         );
         let table = tables.get("points-spots-table").unwrap();
         assert_eq!(table.row_count(), 1);
         assert_eq!(
-            table.instance_values(),
+            table.instance_values().unwrap(),
             Some(vec![crate::zarr::Cell::Number(8.0)])
         );
-        assert!(table.layers.is_empty());
-        assert!(table.obsm.is_empty());
-        assert!(table.uns.is_empty());
+        assert!(table.layer_names().is_empty());
+        assert!(table.obsm_names().is_empty());
+        assert!(table.uns_names().is_empty());
         let combined = tables.get("combined-table").unwrap();
         assert_eq!(
             combined.region_names,
@@ -1578,21 +1591,49 @@ mod tests {
         );
         assert_eq!(combined.row_count(), 2);
         assert_eq!(
-            combined.var.index,
+            combined
+                .read_var(None, 0..combined.var_count())
+                .unwrap()
+                .index,
             vec![
                 crate::zarr::Cell::Text("area".to_string()),
                 crate::zarr::Cell::Text("intensity".to_string())
             ]
         );
-        assert_eq!(combined.layers.len(), 1);
-        assert_eq!(combined.layers[0].0, "scaled");
-        assert_eq!(combined.layers[0].1.rows(), 2);
-        assert_eq!(combined.layers[0].1.cols(), 2);
-        assert_eq!(combined.layers[0].1.value(1, 0), 3.0);
-        assert_eq!(combined.obsm.len(), 2);
-        assert_eq!(combined.obsm[0].0, "centroid");
-        assert_eq!(combined.obsm[0].1.rows(), 2);
-        match &combined.obsm[1].1 {
+        let page = combined.read_obs(Some(&["area_um2"]), 1..2).unwrap();
+        assert_eq!(page.rows(), 1);
+        assert_eq!(
+            page.column("area_um2"),
+            Some(&[crate::zarr::Cell::Number(1.5)][..])
+        );
+        assert_eq!(combined.layer_names(), vec!["scaled"]);
+        let scaled = combined.read_layer("scaled", 0..2, None).unwrap().unwrap();
+        assert_eq!(scaled.rows(), 2);
+        assert_eq!(scaled.cols(), 2);
+        assert_eq!(scaled.value(1, 0), 3.0);
+        let partial = combined
+            .read_layer("scaled", 1..2, Some(&[1]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(partial.rows(), 1);
+        assert_eq!(partial.cols(), 1);
+        assert_eq!(partial.value(0, 0), 4.0);
+        assert_eq!(combined.obsm_names(), vec!["centroid", "meta"]);
+        let centroid = combined.read_obsm("centroid", 0..2, None).unwrap().unwrap();
+        assert_eq!(centroid.rows(), 2);
+        let centroid_page = combined
+            .read_obsm("centroid", 1..2, Some(&[2]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(centroid_page.rows(), 1);
+        match centroid_page {
+            crate::zarr::Embed::Matrix(matrix) => {
+                assert_eq!(matrix.cols(), 1);
+                assert_eq!(matrix.value(0, 0), 5.0);
+            }
+            other => panic!("expected a matrix obsm, got {other:?}"),
+        }
+        match combined.read_obsm("meta", 0..2, None).unwrap().unwrap() {
             crate::zarr::Embed::Frame(frame) => {
                 assert_eq!(
                     frame.column("score"),
@@ -1607,7 +1648,7 @@ mod tests {
             other => panic!("expected a frame obsm, got {other:?}"),
         }
         assert_eq!(
-            combined.uns,
+            combined.read_uns().unwrap(),
             vec![
                 ("flag".to_string(), crate::zarr::Uns::Boolean(true)),
                 (
@@ -1665,15 +1706,19 @@ mod tests {
             assert_eq!(tables.tables().len(), 3);
             assert_eq!(tables.get("shapes-spots-table").unwrap().row_count(), 1);
             assert_eq!(
-                tables.get("points-spots-table").unwrap().instance_values(),
+                tables
+                    .get("points-spots-table")
+                    .unwrap()
+                    .instance_values()
+                    .unwrap(),
                 Some(vec![crate::zarr::Cell::Number(8.0)])
             );
             let combined = tables.get("combined-table").unwrap();
             assert_eq!(combined.row_count(), 2);
             assert_eq!(combined.region_names.len(), 2);
-            assert_eq!(combined.layers.len(), 1);
-            assert_eq!(combined.obsm.len(), 2);
-            assert_eq!(combined.uns.len(), 5);
+            assert_eq!(combined.layer_names().len(), 1);
+            assert_eq!(combined.obsm_names().len(), 2);
+            assert_eq!(combined.uns_names().len(), 5);
         }
         let mut document: Value =
             serde_json::from_slice(&std::fs::read(&root_json).unwrap()).unwrap();
@@ -1721,9 +1766,9 @@ mod tests {
         let tables = reader.tables().unwrap();
         assert_eq!(tables.tables().len(), 3);
         let combined = tables.get("combined-table").unwrap();
-        assert_eq!(combined.layers.len(), 1);
-        assert_eq!(combined.obsm.len(), 2);
-        assert_eq!(combined.uns.len(), 5);
+        assert_eq!(combined.layer_names().len(), 1);
+        assert_eq!(combined.obsm_names().len(), 2);
+        assert_eq!(combined.uns_names().len(), 5);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1988,13 +2033,10 @@ mod tests {
         let combined = tables
             .get("combined")
             .expect("the remote table is readable");
-        assert_eq!(combined.layers.len(), 1);
-        assert_eq!(combined.layers[0].0, "scaled");
-        assert_eq!(combined.obsm.len(), 2);
-        assert_eq!(combined.obsm[0].0, "centroid");
-        assert_eq!(combined.obsm[1].0, "meta");
+        assert_eq!(combined.layer_names(), vec!["scaled"]);
+        assert_eq!(combined.obsm_names(), vec!["centroid", "meta"]);
         assert_eq!(
-            combined.uns,
+            combined.read_uns().unwrap(),
             vec![
                 (
                     "method".to_string(),
@@ -2030,9 +2072,15 @@ mod tests {
         let combined = tables
             .get("combined")
             .expect("the indexed mapping table is readable");
-        assert_eq!(combined.layers.len(), 1);
-        assert_eq!(combined.layers[0].0, "scaled");
-        assert_eq!(combined.layers[0].1.value(0, 1), 2.0);
+        assert_eq!(combined.layer_names(), vec!["scaled"]);
+        assert_eq!(
+            combined
+                .read_layer("scaled", 0..combined.row_count(), None)
+                .unwrap()
+                .unwrap()
+                .value(0, 1),
+            2.0
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -2195,9 +2243,12 @@ mod tests {
         );
         let combined = tables.get("combined").expect("the table is readable");
         assert_eq!(combined.row_count(), 2);
-        assert_eq!(combined.obs.index_name, "");
+        assert_eq!(combined.obs_index_name(), "");
         assert_eq!(
-            combined.obs.column("area_um2"),
+            combined
+                .read_obs(Some(&["area_um2"]), 0..2)
+                .unwrap()
+                .column("area_um2"),
             Some(
                 &[
                     crate::zarr::Cell::Number(4.0),
@@ -2205,14 +2256,12 @@ mod tests {
                 ][..]
             )
         );
-        assert_eq!(combined.layers.len(), 1);
-        assert_eq!(combined.layers[0].0, "scaled");
-        assert_eq!(combined.uns.len(), 1);
-        assert_eq!(combined.uns[0].0, "method");
-        let raw = combined.raw.as_ref().expect("the raw slot is readable");
-        assert_eq!(raw.x.value(1, 0), 3.0);
+        assert_eq!(combined.layer_names(), vec!["scaled"]);
+        assert_eq!(combined.uns_names(), vec!["method"]);
+        let raw_x = combined.read_raw_x(0..2, None).unwrap().unwrap();
+        assert_eq!(raw_x.value(1, 0), 3.0);
         assert_eq!(
-            raw.var.index,
+            combined.read_raw_var(None, 0..2).unwrap().unwrap().index,
             vec![
                 crate::zarr::Cell::Text("g1".to_string()),
                 crate::zarr::Cell::Text("g2".to_string())
@@ -2259,7 +2308,10 @@ mod tests {
             .expect("the remote dataframe 0.3 table is readable");
         assert_eq!(combined.row_count(), 2);
         assert_eq!(
-            combined.obs.column("area_um2"),
+            combined
+                .read_obs(Some(&["area_um2"]), 0..2)
+                .unwrap()
+                .column("area_um2"),
             Some(
                 &[
                     crate::zarr::Cell::Number(4.0),
@@ -2267,14 +2319,13 @@ mod tests {
                 ][..]
             )
         );
-        assert_eq!(combined.layers.len(), 1);
-        assert_eq!(combined.uns.len(), 1);
+        assert_eq!(combined.layer_names().len(), 1);
+        assert_eq!(combined.uns_names().len(), 1);
         assert_eq!(
             combined
-                .raw
-                .as_ref()
+                .read_raw_x(0..2, None)
+                .unwrap()
                 .expect("the remote raw slot")
-                .x
                 .value(0, 1),
             2.0
         );

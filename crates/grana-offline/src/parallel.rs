@@ -422,11 +422,14 @@ pub fn run(
                     index,
                     attempt,
                     detail,
-                } => notify(Update::Chunk(ChunkEvent::Retry {
-                    index,
-                    attempt,
-                    detail,
-                })),
+                } => {
+                    grana_metric::retry();
+                    notify(Update::Chunk(ChunkEvent::Retry {
+                        index,
+                        attempt,
+                        detail,
+                    }));
+                }
                 Message::Finished {
                     mut report,
                     timing,
@@ -448,6 +451,7 @@ pub fn run(
                     completed_frames += progress_frames;
                     total_timing.add(timing);
                     peak_gpu_bytes = peak_gpu_bytes.max(report.peak_gpu_bytes);
+                    grana_metric::observe_gpu(peak_gpu_bytes);
                     let index = report.index;
                     notify(Update::Chunk(ChunkEvent::Finished {
                         report: ChunkReport {

@@ -125,6 +125,7 @@ impl Error {
 }
 
 pub fn run() -> i32 {
+    grana_metric::start();
     let arguments = match Arguments::try_parse() {
         Ok(arguments) => arguments,
         Err(error) => return parse_failure(error),

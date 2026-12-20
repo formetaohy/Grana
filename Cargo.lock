@@ -3801,6 +3801,7 @@ name = "grana-artifact"
 version = "0.2.3"
 dependencies = [
  "grana-file",
+ "grana-metric",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -3922,6 +3923,7 @@ dependencies = [
  "grana-i18n",
  "grana-image",
  "grana-log",
+ "grana-metric",
  "grana-net",
  "grana-offline",
  "grana-optics",
@@ -3989,6 +3991,7 @@ dependencies = [
 name = "grana-event"
 version = "0.2.3"
 dependencies = [
+ "grana-metric",
  "grana-sync",
 ]
 
@@ -4207,6 +4210,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-metric"
+version = "0.2.3"
+dependencies = [
+ "grana-log",
+ "grana-net",
+ "serde",
+]
+
+[[package]]
 name = "grana-net"
 version = "0.2.3"
 dependencies = [
@@ -4263,6 +4275,7 @@ dependencies = [
  "grana-gpu",
  "grana-i18n",
  "grana-log",
+ "grana-metric",
  "grana-noise",
  "grana-page",
  "grana-raster",

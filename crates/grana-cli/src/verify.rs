@@ -9,8 +9,13 @@ pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
         .map_err(|error| Error::hinted(error.to_string(), "render, stitch, analyze, deconvolve, synthesize, project build and session write an artifact manifest beside their output"))?;
     let report = located.verify();
     if report.ok() {
+        let metrics = located
+            .manifest()
+            .metrics()
+            .map(|held| format!("metrics {}\n", held.event()))
+            .unwrap_or_default();
         return Ok(format!(
-            "ok {} {} files {} bytes\n",
+            "ok {} {} files {} bytes\n{metrics}",
             report.kind(),
             report.file_count(),
             report.bytes()

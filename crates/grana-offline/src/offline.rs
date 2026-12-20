@@ -573,6 +573,7 @@ impl Offline {
         let statistics = self.renderer.statistics();
         let total = statistics.residency().saturating_add(export_bytes);
         self.peak_gpu_bytes = self.peak_gpu_bytes.max(total);
+        grana_metric::observe_gpu(self.peak_gpu_bytes);
     }
 
     fn reserve(

@@ -301,17 +301,22 @@ fn bind_tables_to_element(
         if !table_names_element(table, element) {
             continue;
         }
-        let Some(instances) = table.instance_column() else {
+        let Some(instances) = table
+            .instance_values()
+            .map_err(|error| Fault::external(error.to_string()))?
+        else {
             continue;
         };
-        let regions = table.region_values();
+        let regions = table
+            .region_values()
+            .map_err(|error| Fault::external(error.to_string()))?;
         if table.region_key.is_some() && regions.is_none() {
             continue;
         }
         let mut table_rows = vec![None; instances.len()];
         let mut repeated = false;
         for (row, instance) in instances.iter().enumerate() {
-            if let Some(regions) = regions
+            if let Some(regions) = &regions
                 && !region_cell_matches(&regions[row], element)
             {
                 continue;
@@ -332,7 +337,7 @@ fn bind_tables_to_element(
                 table.name
             )));
         }
-        push_table_columns(held, table, &table_rows, &[]);
+        push_table_columns(held, table, &table_rows, &[])?;
     }
     Ok(())
 }
@@ -450,10 +455,17 @@ impl Session {
         let box_center = bounds_center(scene);
         let placement = scene.dataset.pyramid().placement();
         for table in tables.tables() {
+            let proxy = match spots_of(table, box_center, placement) {
+                Ok(proxy) => proxy,
+                Err(fault) => {
+                    self.notices.say(Message::error(Notice::fault(fault)));
+                    continue;
+                }
+            };
             let Some(Proxy {
                 spots: held,
                 box_proxy,
-            }) = spots_of(table, box_center, placement)
+            }) = proxy
             else {
                 continue;
             };
@@ -498,9 +510,12 @@ impl Session {
             }
             let row_ids: Vec<Option<ObjectId>> =
                 (0..held.len()).map(|row| committed.get(row)).collect();
-            let columns = table_columns(table, &row_ids, &GEOMETRY);
-            if !columns.is_empty() {
-                scene.set_external_columns(set, columns);
+            match table_columns(table, &row_ids, &GEOMETRY) {
+                Ok(columns) if !columns.is_empty() => {
+                    scene.set_external_columns(set, columns);
+                }
+                Ok(_) => {}
+                Err(fault) => self.notices.say(Message::error(Notice::fault(fault))),
             }
             if box_proxy && let Some(installed) = scene.objects.get_mut(set) {
                 installed.set_visible(false);
@@ -545,10 +560,10 @@ impl Session {
             if !annotated {
                 continue;
             }
-            let Some(instances) = table.instance_column() else {
+            let Some(instances) = table.instance_values().ok().flatten() else {
                 continue;
             };
-            let regions = table.region_values();
+            let regions = table.region_values().ok().flatten();
             if table.region_key.is_some() && regions.is_none() {
                 continue;
             }
@@ -556,7 +571,7 @@ impl Session {
                 .iter()
                 .enumerate()
                 .map(|(row, cell)| {
-                    if let Some(regions) = regions
+                    if let Some(regions) = &regions
                         && !candidates
                             .iter()
                             .any(|name| region_cell_matches(&regions[row], name))
@@ -571,7 +586,10 @@ impl Session {
                     })
                 })
                 .collect();
-            for column in table_columns(table, &row_ids, &[]) {
+            let Ok(columns) = table_columns(table, &row_ids, &[]) else {
+                continue;
+            };
+            for column in columns {
                 match merged.iter_mut().find(|held| held.key() == column.key()) {
                     Some(held) => *held = held.merged(&column),
                     None => merged.push(column),
@@ -658,44 +676,61 @@ fn shift_center(center: [f32; 3], offset: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+type Spots = Vec<([f32; 3], [f32; 3])>;
+
 struct Proxy {
-    spots: Vec<([f32; 3], [f32; 3])>,
+    spots: Spots,
     box_proxy: bool,
 }
 
-fn spots_of(table: &Table, box_offset: [f32; 3], point_offset: [f32; 3]) -> Option<Proxy> {
-    if let Some(held) = roi_spots(table) {
+const TABLE_PAGE: usize = 4096;
+
+fn fault(error: impl std::fmt::Display) -> Fault {
+    Fault::external(error.to_string())
+}
+
+fn spots_of(
+    table: &Table,
+    box_offset: [f32; 3],
+    point_offset: [f32; 3],
+) -> Result<Option<Proxy>, Fault> {
+    if let Some(held) = roi_spots(table)? {
         let spots = held
             .into_iter()
             .map(|(center, sigma)| (shift_center(center, box_offset), sigma))
             .collect();
-        return Some(Proxy {
+        return Ok(Some(Proxy {
             spots,
             box_proxy: true,
-        });
+        }));
     }
     if !table.annotates() {
-        let held = spatial_spots(table)?;
+        let Some(held) = spatial_spots(table)? else {
+            return Ok(None);
+        };
         let spots = held
             .into_iter()
             .map(|(center, sigma)| (shift_center(center, point_offset), sigma))
             .collect();
-        return Some(Proxy {
+        return Ok(Some(Proxy {
             spots,
             box_proxy: false,
-        });
+        }));
     }
-    None
+    Ok(None)
 }
 
-fn roi_spots(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
+fn roi_spots(table: &Table) -> Result<Option<Spots>, Fault> {
     let mut columns = Vec::with_capacity(6);
     for name in GEOMETRY {
-        columns.push(table.x_column(name)?);
+        let Some(column) = table.x_column(name).map_err(fault)? else {
+            return Ok(None);
+        };
+        columns.push(column);
     }
     let rows = columns[0].len();
     if rows == 0 {
-        return None;
+        return Ok(None);
     }
     let mut held = Vec::with_capacity(rows);
     for row in 0..rows {
@@ -706,52 +741,63 @@ fn roi_spots(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
         if !values.iter().all(|value| value.is_finite())
             || values[3..].iter().any(|value| *value <= 0.0)
         {
-            return None;
+            return Ok(None);
         }
         let center = [0, 1, 2].map(|axis| (values[axis] + 0.5 * values[axis + 3]) as f32);
         let sigma =
             [0, 1, 2].map(|axis| (0.5 * values[axis + 3] / f64::from(RADIUS_PER_SIGMA)) as f32);
         held.push((center, sigma));
     }
-    Some(held)
+    Ok(Some(held))
 }
 
-fn spatial_spots(table: &Table) -> Option<Vec<([f32; 3], [f32; 3])>> {
-    let (_, embed) = table.obsm.iter().find(|(name, _)| name == "spatial")?;
-    let Embed::Matrix(Matrix::Dense { cols, values, .. }) = embed else {
-        return None;
-    };
-    if *cols < 2 || *cols > 3 {
-        return None;
-    }
+fn spatial_spots(table: &Table) -> Result<Option<Spots>, Fault> {
     let sigma = 1.0 / RADIUS_PER_SIGMA;
-    let mut held = Vec::with_capacity(table.row_count());
-    for row in 0..table.row_count() {
-        let base = row * cols;
-        let point = &values[base..base + cols];
-        if !point.iter().all(|value| value.is_finite()) {
-            return None;
+    let total = table.row_count();
+    let mut held = Vec::with_capacity(total);
+    let mut start = 0;
+    while start < total {
+        let end = (start + TABLE_PAGE).min(total);
+        let Some(embed) = table
+            .read_obsm("spatial", start..end, None)
+            .map_err(fault)?
+        else {
+            return Ok(None);
+        };
+        let Embed::Matrix(Matrix::Dense { cols, values, .. }) = embed else {
+            return Ok(None);
+        };
+        if !(2..=3).contains(&cols) {
+            return Ok(None);
         }
-        held.push((
-            [
-                point[0] as f32,
-                point[1] as f32,
-                point.get(2).copied().unwrap_or(0.0) as f32,
-            ],
-            [sigma; 3],
-        ));
+        for row in 0..(end - start) {
+            let base = row * cols;
+            let point = &values[base..base + cols];
+            if !point.iter().all(|value| value.is_finite()) {
+                return Ok(None);
+            }
+            held.push((
+                [
+                    point[0] as f32,
+                    point[1] as f32,
+                    point.get(2).copied().unwrap_or(0.0) as f32,
+                ],
+                [sigma; 3],
+            ));
+        }
+        start = end;
     }
-    (!held.is_empty()).then_some(held)
+    Ok((!held.is_empty()).then_some(held))
 }
 
 fn table_columns(
     table: &Table,
     row_ids: &[Option<ObjectId>],
     exclude_x: &[&str],
-) -> Vec<ExternalColumn> {
+) -> Result<Vec<ExternalColumn>, Fault> {
     let mut held = Vec::new();
-    push_table_columns(&mut held, table, row_ids, exclude_x);
-    held
+    push_table_columns(&mut held, table, row_ids, exclude_x)?;
+    Ok(held)
 }
 
 fn push_table_columns(
@@ -759,26 +805,80 @@ fn push_table_columns(
     table: &Table,
     row_ids: &[Option<ObjectId>],
     exclude_x: &[&str],
-) {
-    if let Some(x) = &table.x {
-        for (slot, cell) in table.var.index.iter().enumerate() {
-            let Cell::Text(name) = cell else {
-                continue;
-            };
-            if exclude_x.contains(&name.as_str()) {
+) -> Result<(), Fault> {
+    if table.x_shape().is_some() {
+        let index = table
+            .read_var(Some(&[]), 0..table.var_count())
+            .map_err(fault)?
+            .index;
+        let selected = index
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, cell)| match cell {
+                Cell::Text(name) if !exclude_x.contains(&name.as_str()) => {
+                    Some((slot, name.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let slots = selected.iter().map(|(slot, _)| *slot).collect::<Vec<_>>();
+        let mut builders = vec![Vec::<(ObjectId, f64)>::new(); selected.len()];
+        let total = table.row_count();
+        let mut start = 0;
+        while start < total && !selected.is_empty() {
+            let end = (start + TABLE_PAGE).min(total);
+            if let Some(matrix) = table.read_x(start..end, Some(&slots)).map_err(fault)? {
+                for (slot, (_, _)) in selected.iter().enumerate() {
+                    let values = matrix.column(slot);
+                    for (offset, value) in values.into_iter().enumerate() {
+                        let row = start + offset;
+                        let Some(id) = row_ids.get(row).copied().flatten() else {
+                            continue;
+                        };
+                        if value.is_finite() {
+                            builders[slot].push((id, value));
+                        }
+                    }
+                }
+            }
+            start = end;
+        }
+        for ((_, name), pairs) in selected.into_iter().zip(builders) {
+            if pairs.is_empty() {
                 continue;
             }
-            push_column(held, &table.name, name, x.column(slot), row_ids);
+            let key = unique_column_key(held, &table.name, &name);
+            held.push(ExternalColumn::new(
+                name.clone(),
+                key,
+                unit_of(&name),
+                pairs,
+            ));
         }
     }
-    for (name, values) in &table.obs.columns {
-        if table.instance_key.as_deref() == Some(name.as_str())
-            || table.region_key.as_deref() == Some(name.as_str())
+    for name in table.obs_columns() {
+        if table.instance_key.as_deref() == Some(name) || table.region_key.as_deref() == Some(name)
         {
             continue;
         }
-        push_cells_column(held, &table.name, name, values, row_ids);
+        let mut values = Vec::new();
+        let total = table.row_count();
+        let mut start = 0;
+        while start < total {
+            let end = (start + TABLE_PAGE).min(total);
+            let Some(page) = table.read_obs_column(name, start..end).map_err(fault)? else {
+                values.clear();
+                break;
+            };
+            values.extend(page);
+            start = end;
+        }
+        if values.len() != total {
+            continue;
+        }
+        push_cells_column(held, &table.name, name, &values, row_ids);
     }
+    Ok(())
 }
 
 fn sanitize(text: &str) -> String {

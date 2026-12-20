@@ -56,13 +56,15 @@ impl Entry {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     format: u32,
     kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metrics: Option<grana_metric::Metrics>,
     #[serde(default, rename = "file")]
     files: Vec<Entry>,
 }
@@ -74,6 +76,10 @@ impl Manifest {
 
     pub fn fingerprint(&self) -> Option<&str> {
         self.fingerprint.as_deref()
+    }
+
+    pub fn metrics(&self) -> Option<&grana_metric::Metrics> {
+        self.metrics.as_ref()
     }
 
     pub fn files(&self) -> &[Entry] {
@@ -322,6 +328,7 @@ fn record_file_with(kind: &str, file: &Path, fingerprint: Option<&str>) -> Resul
         format: FORMAT,
         kind: kind.to_string(),
         fingerprint: fingerprint.map(str::to_string),
+        metrics: Some(grana_metric::Metrics::capture()),
         files: vec![entry],
     };
     let path = sidecar(file);
@@ -351,6 +358,7 @@ fn record_directory_with(
         format: FORMAT,
         kind: kind.to_string(),
         fingerprint: fingerprint.map(str::to_string),
+        metrics: Some(grana_metric::Metrics::capture()),
         files,
     };
     manifest.checked(&manifest_path)?;

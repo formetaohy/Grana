@@ -241,14 +241,40 @@ pub fn images(root: &Root) -> Result<Vec<String>, Error> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TableInventory {
     name: String,
+    rows: usize,
+    vars: usize,
+    obs_columns: Vec<String>,
+    var_columns: Vec<String>,
+    x: Option<(usize, usize)>,
     layers: Vec<String>,
     obsm: Vec<String>,
     uns: Vec<String>,
+    estimated_bytes: u64,
 }
 
 impl TableInventory {
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    pub fn vars(&self) -> usize {
+        self.vars
+    }
+
+    pub fn obs_columns(&self) -> &[String] {
+        &self.obs_columns
+    }
+
+    pub fn var_columns(&self) -> &[String] {
+        &self.var_columns
+    }
+
+    pub fn x(&self) -> Option<(usize, usize)> {
+        self.x
     }
 
     pub fn layers(&self) -> &[String] {
@@ -261,6 +287,10 @@ impl TableInventory {
 
     pub fn uns(&self) -> &[String] {
         &self.uns
+    }
+
+    pub fn estimated_bytes(&self) -> u64 {
+        self.estimated_bytes
     }
 }
 
@@ -319,6 +349,10 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
     let points = kind_names(root, "points")?;
     let mut tables = Vec::new();
     let mut notices = Vec::new();
+    let summaries = crate::zarr::tables::summaries(root, "/")?
+        .into_iter()
+        .map(|summary| (summary.name.clone(), summary))
+        .collect::<HashMap<_, _>>();
     for name in kind_names(root, "tables")? {
         let table = format!("/tables/{name}");
         let keys = |slot: &str| -> Result<Vec<String>, Error> {
@@ -336,11 +370,21 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
         let obsm = keys("obsm")?;
         let uns = keys("uns")?;
         notices.extend(decode::optional_notices(root, &table, &name)?);
+        let summary = summaries.get(&name).ok_or_else(|| Error::Metadata {
+            path: root.tag(&table),
+            detail: "the table summary is missing".to_string(),
+        })?;
         tables.push(TableInventory {
             name,
+            rows: summary.rows,
+            vars: summary.vars,
+            obs_columns: summary.obs_columns.clone(),
+            var_columns: summary.var_columns.clone(),
+            x: summary.x,
             layers,
             obsm,
             uns,
+            estimated_bytes: summary.estimated_bytes,
         });
     }
     Ok(Some(Inventory {

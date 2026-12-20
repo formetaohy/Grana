@@ -795,6 +795,7 @@ impl Driver<'_> {
                 let reporting = Instant::now();
                 memory_reported = Instant::now();
                 let statistics = self.engine.statistics();
+                grana_metric::observe_gpu(statistics.residency());
                 let reads = self.session.reads();
                 let cadence = self.engine.cadence();
                 let span = cadence_span.get_or_insert((cadence, iterations));

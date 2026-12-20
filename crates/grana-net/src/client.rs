@@ -14,6 +14,7 @@ use ureq::Agent;
 
 use crate::Error;
 use crate::s3;
+use crate::stats;
 
 const CACHE_LIMIT: usize = 4096;
 const CACHE_DIR: &str = "http-cache";
@@ -1396,6 +1397,7 @@ impl Client {
                 None => self.load_body(url),
             };
             if let Some(bytes) = body {
+                stats::hit_cache();
                 return Ok(Some(Fetch {
                     resumed: bytes.len() as u64,
                     bytes,
@@ -1581,6 +1583,7 @@ impl Client {
                 request = request.header(name.as_str(), value.as_str());
             }
             let mut wait = None;
+            stats::request();
             match request.call() {
                 Ok(mut response) => {
                     let status = response.status().as_u16();
@@ -1713,6 +1716,7 @@ impl Client {
         if let Some(presence) = revalidate {
             request = conditional(request, Some(presence));
         }
+        stats::request();
         let mut response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, store),
@@ -1815,6 +1819,7 @@ impl Client {
             request = request.header(name.as_str(), value.as_str());
         }
         request = conditional(request, cached);
+        stats::request();
         let response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, ()),
@@ -1822,7 +1827,10 @@ impl Client {
         let status = response.status().as_u16();
         if status == 304 {
             return match cached {
-                Some(presence) => Outcome::Ready(presence.clone()),
+                Some(presence) => {
+                    stats::hit_cache();
+                    Outcome::Ready(presence.clone())
+                }
                 None => Outcome::Refuse(status_error(url, status)),
             };
         }
@@ -1863,6 +1871,7 @@ impl Client {
             request = request.header("Range", &range);
         }
         request = conditional(request, cached);
+        stats::request();
         let response = match request.call() {
             Ok(response) => response,
             Err(error) => return classify(url, error, ()),
@@ -1870,7 +1879,10 @@ impl Client {
         let status = response.status().as_u16();
         if status == 304 {
             return match cached {
-                Some(presence) => Outcome::Ready(presence.clone()),
+                Some(presence) => {
+                    stats::hit_cache();
+                    Outcome::Ready(presence.clone())
+                }
                 None => Outcome::Refuse(status_error(url, status)),
             };
         }
@@ -1957,6 +1969,7 @@ fn attempt<S, T>(seed: S, mut call: impl FnMut(S) -> Outcome<S, T>) -> Result<T,
                 if round + 1 == ATTEMPTS {
                     return Err(error);
                 }
+                stats::retry();
                 held = retained;
                 sleep(
                     wait.unwrap_or(BACKOFF * (1u32 << round))
