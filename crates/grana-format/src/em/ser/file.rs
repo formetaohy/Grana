@@ -315,7 +315,7 @@ pub(crate) fn read_element(
         Err(Error::unsupported(
             FORMAT_ID,
             format!("series data type id 0x{data_type_id:04x}"),
-            "Series files hold 1-D (0x4120) or 2-D (0x4122) elements; this value is neither. Run `grana check`.",
+            "Series files hold 1-D (0x4120) or 2-D (0x4122) elements; this value is neither. Run `grana validate`.",
         ))
     }
 }

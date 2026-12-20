@@ -7,20 +7,49 @@ use grana_volume::{Extent, Spacing};
 
 use crate::{Dataset, Error, View};
 
-pub fn load_bdv(path: &Path, timepoint: usize, psf: &dyn Fn(u32) -> Psf) -> Result<Dataset, Error> {
+pub fn load_bdv(
+    path: &Path,
+    timepoint: usize,
+    channel: u32,
+    psf: &dyn Fn(u32) -> Psf,
+) -> Result<Dataset, Error> {
     let data =
         grana_format::bdv::xml::parse(path).map_err(|error| Error::new(error.to_string()))?;
-    load(path, &data, timepoint, psf)
+    load(path, &data, timepoint, channel, psf)
 }
 
 pub fn load(
     path: &Path,
     data: &SpimData,
     timepoint: usize,
+    channel: u32,
     psf: &dyn Fn(u32) -> Psf,
 ) -> Result<Dataset, Error> {
+    let selected = data
+        .setups
+        .iter()
+        .enumerate()
+        .filter(|(_, setup)| setup.channel_id() == channel)
+        .collect::<Vec<_>>();
+    if selected.is_empty() {
+        let mut channels = data
+            .setups
+            .iter()
+            .map(|setup| setup.channel_id())
+            .collect::<Vec<_>>();
+        channels.sort_unstable();
+        channels.dedup();
+        let list = channels
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(Error::new(format!(
+            "the dataset holds channels {list} and channel {channel} was requested"
+        )));
+    }
     let mut units: Vec<&str> = Vec::new();
-    for setup in &data.setups {
+    for (_, setup) in &selected {
         if let Some(unit) = setup.unit.as_deref()
             && !units.contains(&unit)
         {
@@ -40,7 +69,7 @@ pub fn load(
             timepoint + 1
         ))
     })?;
-    let reference = data.setups[0].voxel.unwrap_or([1.0, 1.0, 1.0]);
+    let reference = selected[0].1.voxel.unwrap_or([1.0, 1.0, 1.0]);
     if reference.iter().any(|value| {
         !(value.is_finite() && *value > 0.0)
             || (*value as f32) == 0.0
@@ -50,10 +79,10 @@ pub fn load(
             "the reference voxel size lies outside the representable range",
         ));
     }
-    let mut views = Vec::with_capacity(data.setups.len());
+    let mut views = Vec::with_capacity(selected.len());
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
-    for (ordinal, setup) in data.setups.iter().enumerate() {
+    for &(ordinal, setup) in &selected {
         let registration = data
             .registrations
             .iter()
@@ -97,8 +126,9 @@ pub fn load(
         views.push(View::new(
             Source::file_series(path.to_path_buf(), ordinal),
             ordinal,
+            0,
             warp,
-            psf(setup.id),
+            psf(setup.channel_id()),
         ));
     }
     let origin = low.map(|value| value.floor());
@@ -121,5 +151,6 @@ pub fn load(
             reference[2] as f32,
         ),
         origin.map(|value| value as f32),
+        channel,
     ))
 }

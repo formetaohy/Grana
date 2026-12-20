@@ -18,7 +18,7 @@ fn usage_hint(message: &str) -> &'static str {
     } else if m.contains("out of range: use") {
         "Use a value inside the range the message gives."
     } else if m.contains("select") {
-        "Selections are zero-based and repeatable: `c=0`, `z=1-3`, `t=0,2`; `grana info FILE --json` gives each image's size_c, size_z and size_t."
+        "Selections are zero-based and repeatable: `c=0`, `z=1-3`, `t=0,2`; `grana inspect FILE` gives each image's size_c, size_z and size_t."
     } else if [
         "out of range",
         "does not exist",
@@ -29,9 +29,9 @@ fn usage_hint(message: &str) -> &'static str {
     .iter()
     .any(|k| m.contains(k))
     {
-        "Indices are zero-based; `grana info FILE --json` lists the images, traces (sweep_count, sample_count), tables (row_count) and spectra the file holds."
+        "Indices are zero-based; `grana inspect FILE` lists the images, traces (sweep_count, sample_count), tables (row_count) and spectra the file holds."
     } else {
-        "Check the arguments with `grana help <command>`; `grana info FILE --json` shows what the file holds."
+        "Check the arguments with `grana help <command>`; `grana inspect FILE` shows what the file holds."
     }
 }
 
@@ -41,7 +41,7 @@ fn other_hint(message: &str) -> &'static str {
     if m.contains("read-back") || m.contains("read back") || m.contains("verif") {
         "The output was written to a temporary file that failed verification, so nothing was kept; check free disk space and the output directory, then rerun."
     } else {
-        "Unexpected failure: rerun with --json for the full error, and report it with `grana --version` and `grana info FILE --json`."
+        "Unexpected failure: report it with `grana --version` and the output of `grana inspect FILE`."
     }
 }
 
@@ -49,14 +49,14 @@ fn other_hint(message: &str) -> &'static str {
 pub(crate) const EXTENSION_ONLY: &str = "only the file extension matched this format";
 
 /// The hint for such a failure.
-pub(crate) const EXTENSION_ONLY_HINT: &str = "The file's first bytes do not look like this format, only its extension does: it may be another kind of file with the same extension, or damaged from the start. `grana info --view format FILE` shows what was detected.";
+pub(crate) const EXTENSION_ONLY_HINT: &str = "The file's first bytes do not look like this format, only its extension does: it may be another kind of file with the same extension, or damaged from the start. `grana inspect FILE` shows what was detected.";
 
 /// Readers put this phrase in the message when a file that a multi-file data set lists is not
 /// there (an OME-TIFF member, an NDPI set's NDPI, a MetaMorph `.nd` file).
 pub const MISSING_MEMBER: &str = "of the data set is missing";
 
 /// The hint for such a failure.
-pub(crate) const MISSING_MEMBER_HINT: &str = "A file this data set lists is not next to the file you opened. Copy the whole data set (the file you opened and every file it names) into one folder, keeping the names; `grana check FILE` lists what is missing.";
+pub(crate) const MISSING_MEMBER_HINT: &str = "A file this data set lists is not next to the file you opened. Copy the whole data set (the file you opened and every file it names) into one folder, keeping the names; `grana validate FILE` reports what is missing.";
 
 /// Result alias used throughout `Grana`.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -143,7 +143,7 @@ impl Error {
     pub fn hint(&self) -> Option<String> {
         match self {
             Error::UnknownFormat { path } if path.is_dir() => Some(
-                "This folder is not a data set that one reader opens as a whole: name a file in it, or use `grana batch` to read every file of the folder.".into(),
+                "This folder is not a data set that one reader opens as a whole: name a file in it, or run `grana analyze` with a protocol to process every file of the folder.".into(),
             ),
             Error::UnknownFormat { path } => {
                 let name = path.file_name().map(|n| n.to_string_lossy());
@@ -151,7 +151,7 @@ impl Error {
                     Some(data) if !data.is_empty() => format!(
                         "This is a macOS AppleDouble file: Finder metadata that macOS writes next to `{data}`, not data. Open `{data}` instead, and skip `._*` files."
                     ),
-                    _ => "No reader recognised the file's first bytes, so a matching extension alone is not enough: the file may be another kind of file with the same extension, a format not yet implemented, or a renamed export. `grana self formats` lists the supported formats.".into(),
+                    _ => "No reader recognised the file's first bytes, so a matching extension alone is not enough: the file may be another kind of file with the same extension, a format not yet implemented, or a renamed export. `grana inspect FILE` reports the format when one is recognised.".into(),
                 })
             }
             Error::Unsupported { hint, .. } => hint.clone(),
@@ -162,11 +162,11 @@ impl Error {
                 Some(MISSING_MEMBER_HINT.into())
             }
             Error::Corrupt { .. } => Some(
-                "Run `grana check <file>` for a full integrity report. The file may be truncated by an interrupted acquisition or copy."
+                "Run `grana validate <file>` for a full integrity report. The file may be truncated by an interrupted acquisition or copy."
                     .into(),
             ),
             Error::Io { source, .. } if source.kind() == std::io::ErrorKind::IsADirectory => Some(
-                "This is a folder and the command takes one file: name a file in it, or use `grana batch` to read every file of the folder.".into(),
+                "This is a folder and the command takes one file: name a file in it, or run `grana analyze` with a protocol to process every file of the folder.".into(),
             ),
             Error::Io { .. } => Some("Check that the path exists and is readable.".into()),
             Error::Usage(m) => Some(usage_hint(m).into()),
@@ -211,5 +211,83 @@ impl Error {
             feature: feature.into(),
             hint: Some(hint.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REMOVED: [&str; 6] = [
+        "grana info",
+        "grana check",
+        "grana batch",
+        "grana self formats",
+        "--json",
+        "grana-ops",
+    ];
+
+    fn assert_current(hint: &str) {
+        for removed in REMOVED {
+            assert!(!hint.contains(removed), "hint mentions {removed}: {hint}");
+        }
+        assert!(
+            hint.contains("grana inspect")
+                || hint.contains("grana validate")
+                || hint.contains("grana analyze"),
+            "hint names no current command: {hint}"
+        );
+    }
+
+    #[test]
+    fn hints_name_current_commands_instead_of_removed_ones() {
+        let hints = [
+            Error::Usage("select plane out of range".into())
+                .hint()
+                .unwrap(),
+            Error::Usage("plane index out of range".into())
+                .hint()
+                .unwrap(),
+            Error::Usage("something else".into()).hint().unwrap(),
+            Error::Other("unexpected failure".into()).hint().unwrap(),
+            Error::UnknownFormat {
+                path: PathBuf::from("unknown.bin"),
+            }
+            .hint()
+            .unwrap(),
+            Error::UnknownFormat {
+                path: PathBuf::from("."),
+            }
+            .hint()
+            .unwrap(),
+            Error::corrupt("tiff", format!("bad header; {EXTENSION_ONLY}"))
+                .hint()
+                .unwrap(),
+            Error::corrupt("tiff", format!("member {MISSING_MEMBER}"))
+                .hint()
+                .unwrap(),
+            Error::corrupt("tiff", "truncated").hint().unwrap(),
+            Error::io(
+                PathBuf::from("folder"),
+                std::io::Error::new(std::io::ErrorKind::IsADirectory, "folder"),
+            )
+            .hint()
+            .unwrap(),
+            EXTENSION_ONLY_HINT.to_string(),
+            MISSING_MEMBER_HINT.to_string(),
+        ];
+        for hint in &hints {
+            assert_current(hint);
+        }
+        assert!(hints[0].contains("grana inspect"));
+        assert!(hints[1].contains("grana inspect"));
+        assert!(hints[2].contains("grana inspect"));
+        assert!(hints[3].contains("grana inspect"));
+        assert!(hints[4].contains("grana inspect"));
+        assert!(hints[5].contains("grana analyze"));
+        assert!(hints[6].contains("grana inspect"));
+        assert!(hints[7].contains("grana validate"));
+        assert!(hints[8].contains("grana validate"));
+        assert!(hints[9].contains("grana analyze"));
     }
 }

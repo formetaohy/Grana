@@ -198,7 +198,7 @@ pub fn checked_plane_count(what: &'static str, c: u32, z: u32, t: u32) -> Result
             what,
             format!("an image declaring {c} x {z} x {t} = {n} planes"),
             format!(
-                "More than {MAX_ITEM_COUNT} planes per image is not exported; the header is probably corrupt (run `grana check`)."
+                "More than {MAX_ITEM_COUNT} planes per image is not exported; the header is probably corrupt (run `grana validate`)."
             ),
         ));
     }

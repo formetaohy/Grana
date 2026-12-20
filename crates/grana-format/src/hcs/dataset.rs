@@ -525,7 +525,7 @@ impl Dataset for HcsDataset {
                     std::io::Error::new(
                         std::io::ErrorKind::NotFound,
                         format!(
-                            "the plane file of {} {} is not on disk: this copy of the plate is incomplete (`grana check` lists every missing file; images[].extra.missing_planes says which planes of an image can be read)",
+                            "the plane file of {} {} is not on disk: this copy of the plate is incomplete (`grana validate` reports every missing file; images[].extra.missing_planes says which planes of an image can be read)",
                             self.where_is(image, index),
                             name.as_deref().map_or_else(
                                 || "(no file found for it)".to_string(),

@@ -610,7 +610,7 @@ impl DmDataset {
             return Err(Error::unsupported(
                 FORMAT_ID,
                 "HDF5 file without a DM5 ImageList group",
-                "This HDF5 file is not a DigitalMicrograph DM5 file; `grana info` on it without forcing the format reads it as generic HDF5.",
+                "This HDF5 file is not a DigitalMicrograph DM5 file; `grana inspect` reads it as generic HDF5.",
             ));
         }
         let mut images = read_images(&root);

@@ -679,7 +679,7 @@ impl Assurance {
                 }
             ),
             hint: Some(format!(
-                "--strict (MCP strict: true) refuses {} that no independent reader has confirmed for this kind of file. Rerun without --strict to read them anyway and treat them as unverified (`info --json` → assurance says why), or check them against another reader.",
+                "--strict refuses {} that no independent reader has confirmed for this kind of file. Rerun without --strict to read them anyway and treat them as unverified (`grana inspect FILE` reports the assurance and why), or check them against another reader.",
                 scope.as_str()
             )),
         })

@@ -6,7 +6,7 @@ use std::path::Path;
 
 pub use error::Error;
 pub use image::{Image, Scene};
-pub use xml::{Affine, Registration, Setup, SpimData};
+pub use xml::{Affine, Channel, Registration, Setup, SpimData};
 
 pub fn is_bdv(path: &Path) -> bool {
     let xml = path

@@ -202,9 +202,10 @@ impl Image {
             )?;
             Ok(slice_rows(&rows, levels[series][0], &ranges))
         })?;
-        let channel_name = setup
-            .name
-            .clone()
+        let channel_name = data
+            .channel_name(setup.channel_id())
+            .map(str::to_string)
+            .or_else(|| setup.name.clone())
             .or_else(|| setup.channel.map(|held| format!("channel {held}")))
             .unwrap_or_else(|| name_of(0));
         let channels = vec![ChannelInfo::measured(

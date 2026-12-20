@@ -71,7 +71,7 @@ impl StrictDataset {
                     scope.as_str()
                 ),
                 hint: Some(
-                    "--strict needs the file's header to assess it; run `grana check FILE` to see what is wrong."
+                    "--strict needs the file's header to assess it; run `grana validate FILE` to see what is wrong."
                         .into(),
                 ),
             }),

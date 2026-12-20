@@ -60,7 +60,7 @@ pub(crate) enum Command {
     Stitch(StitchArgs),
     #[command(
         about = "Deconvolve a multi-view bdv dataset",
-        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --gpu-budget 512 --memory-budget 4096 --jobs 2\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --scene\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --resume --events"
+        after_help = "Examples:\n  grana deconvolve dataset.xml out.ome.zarr --na 1.4 --wavelength 0.52 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --channel 1 --na 1.4 --wavelength 0.64 --iterations 20\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --gpu-budget 512 --memory-budget 4096 --jobs 2\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --scene\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --dry-run\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --events\n  grana deconvolve dataset.xml out.ome.zarr --psf psf.toml --resume --events"
     )]
     Deconvolve(DeconvolveArgs),
     #[command(
@@ -530,6 +530,12 @@ pub(crate) struct DeconvolveArgs {
     pub wavelength: Option<f32>,
     #[arg(long, default_value_t = 0, help = "Zero-based timepoint")]
     pub timepoint: usize,
+    #[arg(
+        long,
+        default_value_t = 0,
+        help = "BDV channel id to deconvolve (from the dataset channel definitions)"
+    )]
+    pub channel: u32,
     #[arg(
         long,
         default_value_t = 10,

@@ -24,12 +24,13 @@ const CANCELLED: &str = "the multi-view deconvolution was cancelled";
 pub struct View {
     source: Source,
     series: usize,
+    channel: usize,
     warp: Warp,
     psf: Psf,
 }
 
 impl View {
-    pub fn new(source: Source, series: usize, warp: Warp, psf: Psf) -> Self {
+    pub fn new(source: Source, series: usize, channel: usize, warp: Warp, psf: Psf) -> Self {
         assert!(
             warp.inverted().is_some(),
             "a multi-view view carries an invertible registration warp"
@@ -37,6 +38,7 @@ impl View {
         Self {
             source,
             series,
+            channel,
             warp,
             psf,
         }
@@ -45,6 +47,7 @@ impl View {
     pub fn rotated(
         source: Source,
         series: usize,
+        channel: usize,
         axis: [f32; 3],
         degrees: f32,
         translation: [f32; 3],
@@ -53,6 +56,7 @@ impl View {
         Self::new(
             source,
             series,
+            channel,
             Warp::rotated(axis, degrees, translation),
             psf,
         )
@@ -64,6 +68,10 @@ impl View {
 
     pub fn series(&self) -> usize {
         self.series
+    }
+
+    pub fn channel(&self) -> usize {
+        self.channel
     }
 
     pub fn warp(&self) -> &Warp {
@@ -80,10 +88,17 @@ pub struct Dataset {
     extent: Extent,
     spacing: Spacing,
     origin: [f32; 3],
+    channel: u32,
 }
 
 impl Dataset {
-    pub fn new(views: Vec<View>, extent: Extent, spacing: Spacing, origin: [f32; 3]) -> Self {
+    pub fn new(
+        views: Vec<View>,
+        extent: Extent,
+        spacing: Spacing,
+        origin: [f32; 3],
+        channel: u32,
+    ) -> Self {
         assert!(
             !views.is_empty(),
             "a multi-view dataset holds at least one view"
@@ -97,6 +112,7 @@ impl Dataset {
             extent,
             spacing,
             origin,
+            channel,
         }
     }
 
@@ -114,6 +130,10 @@ impl Dataset {
 
     pub fn origin(&self) -> [f32; 3] {
         self.origin
+    }
+
+    pub fn channel(&self) -> u32 {
+        self.channel
     }
 }
 
@@ -260,11 +280,10 @@ pub enum DeconvolveUpdate {
 pub fn deconvolve(
     dataset: &Dataset,
     time: u32,
-    channel: usize,
     settings: &Settings,
     cancel: &Cancel,
 ) -> Result<Reconstruction, Error> {
-    let prepared = prepare_all(dataset, time, channel)?;
+    let prepared = prepare_all(dataset, time)?;
     let mut sink = |_: DeconvolveUpdate| {};
     let notify = RefCell::new(&mut sink as &mut dyn FnMut(DeconvolveUpdate));
     let restored = restore(
@@ -291,7 +310,6 @@ pub struct DeconvolveRequest<'a> {
     pub dataset: &'a Dataset,
     pub output: &'a Path,
     pub time: u32,
-    pub channel: usize,
     pub settings: &'a Settings,
     pub resume: Option<grana_format::zarr::Resume<'a>>,
     pub gpu_budget: u64,
@@ -355,7 +373,6 @@ pub fn deconvolve_to(
         dataset,
         output,
         time,
-        channel,
         settings,
         resume: checkpoint,
         gpu_budget,
@@ -393,7 +410,7 @@ pub fn deconvolve_to(
             return Err(error);
         }
         (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Prepare, index, total));
-        let (view_prepared, view_meta) = prepare(view, time, channel)?;
+        let (view_prepared, view_meta) = prepare(view, time)?;
         if meta.is_none() {
             meta = Some(view_meta);
         }
@@ -650,7 +667,8 @@ fn write_scene(
             Ok(VoxelData::F32(values))
         };
         let mut report = |_: usize, _: usize| {};
-        let group = format!("view-{index}");
+        let channel = request.dataset.channel();
+        let group = format!("view-{index}-channel-{channel}");
         let mut spec = ImageSpec {
             name: &group,
             channels,
@@ -690,8 +708,9 @@ fn write_scene(
             .map(VoxelData::F32)
     };
     let mut report = |_: usize, _: usize| {};
+    let restored = format!("restored-channel-{}", request.dataset.channel());
     let mut spec = ImageSpec {
-        name: "restored",
+        name: &restored,
         channels,
         levels,
         placement,
@@ -707,7 +726,7 @@ fn write_scene(
         metadata: &[],
     };
     writer
-        .image("restored", &mut spec)
+        .image(&restored, &mut spec)
         .map_err(|error| Error::new(error.to_string()))?;
     (*notify.borrow_mut())(DeconvolveUpdate::Progress(Stage::Write, total, total));
     let resumed = writer.resumed();
@@ -717,15 +736,16 @@ fn write_scene(
     Ok((bytes, resumed))
 }
 
-fn prepare_all(dataset: &Dataset, time: u32, channel: usize) -> Result<Vec<Prepared>, Error> {
+fn prepare_all(dataset: &Dataset, time: u32) -> Result<Vec<Prepared>, Error> {
     dataset
         .views
         .iter()
-        .map(|view| prepare(view, time, channel).map(|(prepared, _)| prepared))
+        .map(|view| prepare(view, time).map(|(prepared, _)| prepared))
         .collect()
 }
 
-fn prepare(view: &View, time: u32, channel: usize) -> Result<(Prepared, Meta), Error> {
+fn prepare(view: &View, time: u32) -> Result<(Prepared, Meta), Error> {
+    let channel = view.channel;
     let source = crate::run::at_series(&view.source, view.series);
     let stored = source.path().is_some_and(grana_format::bdv::is_bdv);
     let image = if stored {
@@ -1099,6 +1119,58 @@ mod tests {
         root
     }
 
+    fn multi_channel_fixture(root: &std::path::Path, dims: [u32; 3]) -> PathBuf {
+        let hdf5 = root.join("channels.h5");
+        let xml = root.join("channels.xml");
+        let [x, y, z] = dims;
+        let layouts = [(0u32, 0u32, 0.0f64), (1, 0, 1.0), (2, 1, 0.0), (3, 1, 1.0)];
+        let mut builder = FileBuilder::new();
+        let mut time = builder.create_group("t00000");
+        for &(setup, channel, _) in &layouts {
+            let mut group = time.create_group(&format!("s{setup:02}"));
+            let mut level = group.create_group("0");
+            let mut values = Vec::with_capacity((x * y * z) as usize);
+            for zi in 0..z {
+                for yi in 0..y {
+                    for xi in 0..x {
+                        let value = 100 + channel * 50 + (xi + 2 * yi + 3 * zi + setup) % 50;
+                        values.push(value as u16);
+                    }
+                }
+            }
+            level
+                .create_dataset("cells")
+                .with_u16_data(&values)
+                .with_shape(&[u64::from(z), u64::from(y), u64::from(x)]);
+            group.add_group(level.finish());
+            time.add_group(group.finish());
+        }
+        builder.add_group(time.finish());
+        builder.write(&hdf5).unwrap();
+        let channels = "<Attributes name=\"channel\"><Channel><id>0</id><name>DAPI</name></Channel><Channel><id>1</id><name>GFP</name></Channel></Attributes>";
+        let setups = layouts
+            .iter()
+            .map(|&(setup, channel, _)| {
+                format!(
+                    "<ViewSetup><id>{setup}</id><name>view {setup}</name><size>{x} {y} {z}</size><voxelSize><size>1.0 1.0 1.0</size><unit>micrometer</unit></voxelSize><attributes><channel>{channel}</channel></attributes></ViewSetup>"
+                )
+            })
+            .collect::<String>();
+        let registrations = layouts
+            .iter()
+            .map(|&(setup, _, shift)| {
+                format!(
+                    "<ViewRegistration timepoint=\"0\" setup=\"{setup}\"><ViewTransform type=\"affine\"><affine>1 0 0 {shift} 0 1 0 0 0 0 1 0</affine></ViewTransform></ViewRegistration>"
+                )
+            })
+            .collect::<String>();
+        let text = format!(
+            "<SpimData><BasePath>.</BasePath><SequenceDescription><ImageLoader format=\"bdv.hdf5\"><hdf5>channels.h5</hdf5></ImageLoader><ViewSetups>{channels}{setups}</ViewSetups><Timepoints type=\"range\"><first>0</first><last>0</last></Timepoints></SequenceDescription><ViewRegistrations>{registrations}</ViewRegistrations></SpimData>"
+        );
+        std::fs::write(&xml, text).unwrap();
+        xml
+    }
+
     fn psf() -> Psf {
         Psf::theoretical(PsfParams::checked(1.4, 0.52, 1.33, 1.33, 0.0).unwrap())
     }
@@ -1108,14 +1180,13 @@ mod tests {
         grana_log::memory::reset_peak();
         let root = workspace("scene");
         let xml = fixture(&root, [32, 8, 4], 1.0);
-        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let dataset = crate::load_bdv(&xml, 0, 0, &|_| psf()).unwrap();
         let settings = Settings::new(2, 0.0);
         let output = root.join("scene.ome.zarr");
         let request = DeconvolveRequest {
             dataset: &dataset,
             output: &output,
             time: 0,
-            channel: 0,
             settings: &settings,
             resume: None,
             gpu_budget: 1 << 30,
@@ -1132,15 +1203,13 @@ mod tests {
         assert!(scene.members().iter().all(|member| member.connected()));
         let lines = scene.lines();
         assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("scene member view-0 system=physical connected=true")),
+            lines.iter().any(|line| line
+                .contains("scene member view-0-channel-0 system=physical connected=true")),
             "{lines:?}"
         );
         assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("scene member restored system=physical connected=true")),
+            lines.iter().any(|line| line
+                .contains("scene member restored-channel-0 system=physical connected=true")),
             "{lines:?}"
         );
         let image = grana_format::zarr::Image::open(&output).unwrap();
@@ -1156,7 +1225,7 @@ mod tests {
         grana_log::memory::reset_peak();
         let root = workspace("scene-resume");
         let xml = fixture(&root, [320, 12, 8], 0.0);
-        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let dataset = crate::load_bdv(&xml, 0, 0, &|_| psf()).unwrap();
         let settings = Settings::new(2, 0.0);
         let output = root.join("scene-resumed.ome.zarr");
         let fingerprint = "bdv-scene-resume";
@@ -1166,7 +1235,6 @@ mod tests {
             dataset: &dataset,
             output: &output,
             time: 0,
-            channel: 0,
             settings: &settings,
             resume: Some(grana_format::zarr::Resume::new(fingerprint, false)),
             gpu_budget: 1 << 30,
@@ -1207,14 +1275,13 @@ mod tests {
         grana_log::memory::reset_peak();
         let root = workspace("scene-budget");
         let xml = fixture(&root, [32, 8, 4], 0.0);
-        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let dataset = crate::load_bdv(&xml, 0, 0, &|_| psf()).unwrap();
         let settings = Settings::new(1, 0.0);
         let output = root.join("scene-budget.ome.zarr");
         let request = DeconvolveRequest {
             dataset: &dataset,
             output: &output,
             time: 0,
-            channel: 0,
             settings: &settings,
             resume: Some(grana_format::zarr::Resume::new("scene-budget", false)),
             gpu_budget: 1 << 30,
@@ -1235,7 +1302,7 @@ mod tests {
         grana_log::memory::reset_peak();
         let root = workspace("resume");
         let xml = fixture(&root, [320, 12, 8], 0.0);
-        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let dataset = crate::load_bdv(&xml, 0, 0, &|_| psf()).unwrap();
         let settings = Settings::new(2, 0.0);
         let output = root.join("resumed.ome.zarr");
         let fingerprint = "bdv-multichunk-resume";
@@ -1245,7 +1312,6 @@ mod tests {
             dataset: &dataset,
             output: &output,
             time: 0,
-            channel: 0,
             settings: &settings,
             resume: Some(grana_format::zarr::Resume::new(fingerprint, false)),
             gpu_budget: 1 << 30,
@@ -1282,14 +1348,13 @@ mod tests {
         grana_log::memory::reset_peak();
         let root = workspace("budget");
         let xml = fixture(&root, [32, 8, 4], 0.0);
-        let dataset = crate::load_bdv(&xml, 0, &|_| psf()).unwrap();
+        let dataset = crate::load_bdv(&xml, 0, 0, &|_| psf()).unwrap();
         let settings = Settings::new(1, 0.0);
         let output = root.join("memory.ome.zarr");
         let memory_request = DeconvolveRequest {
             dataset: &dataset,
             output: &output,
             time: 0,
-            channel: 0,
             settings: &settings,
             resume: None,
             gpu_budget: 1 << 30,
@@ -1325,6 +1390,94 @@ mod tests {
             "the reported peak {observed} exceeds the one byte budget"
         );
         assert!(!gpu_output.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deconvolve_filters_bdv_channel_selects_psf_and_round_trips_scene() {
+        grana_log::memory::reset_peak();
+        let root = workspace("channels");
+        let xml = multi_channel_fixture(&root, [32, 8, 4]);
+        let psf0 = psf();
+        let psf1 = Psf::theoretical(PsfParams::checked(1.4, 0.64, 1.33, 1.33, 0.0).unwrap());
+        assert_ne!(psf0.digest(), psf1.digest());
+        let calls = std::cell::RefCell::new(Vec::new());
+        let dataset = crate::load_bdv(&xml, 0, 1, &|channel| {
+            calls.borrow_mut().push(channel);
+            match channel {
+                1 => psf1.clone(),
+                _ => psf0.clone(),
+            }
+        })
+        .unwrap();
+        assert_eq!(calls.borrow().as_slice(), &[1, 1]);
+        assert_eq!(dataset.channel(), 1);
+        assert_eq!(dataset.views().len(), 2);
+        assert!(dataset.views().iter().all(|view| view.series() >= 2));
+        assert!(dataset.views().iter().all(|view| view.channel() == 0));
+        assert!(
+            dataset
+                .views()
+                .iter()
+                .all(|view| view.psf().digest() == psf1.digest())
+        );
+        let error = crate::load_bdv(&xml, 0, 7, &|_| psf0.clone())
+            .err()
+            .expect("a missing channel fails")
+            .to_string();
+        assert!(error.contains("channels 0, 1"), "{error}");
+        assert!(error.contains("channel 7"), "{error}");
+        let settings = Settings::new(2, 0.0);
+        let output = root.join("channels.ome.zarr");
+        let request = DeconvolveRequest {
+            dataset: &dataset,
+            output: &output,
+            time: 0,
+            settings: &settings,
+            resume: None,
+            gpu_budget: 1 << 30,
+            memory_budget: None,
+            scene: true,
+        };
+        let summary = deconvolve_to(&request, &Cancel::new(), &mut |_| {}).unwrap();
+        assert_eq!(summary.width(), 33);
+        assert_eq!(summary.channels(), 1);
+        let report = grana_format::zarr::validate_store(&output).unwrap();
+        let scene = report.scene().expect("the scene output reports its graph");
+        assert_eq!(scene.members().len(), 3);
+        assert!(scene.members().iter().all(|member| member.connected()));
+        let lines = scene.lines();
+        for member in ["view-0-channel-1", "view-1-channel-1", "restored-channel-1"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains(&format!("scene member {member} "))),
+                "{lines:?}"
+            );
+        }
+        let image = grana_format::zarr::Image::open(&output).unwrap();
+        assert_eq!(image.pyramid().level(0).extent(), Extent::new(33, 8, 4));
+        assert_eq!(image.pyramid().channels()[0].name(), "GFP");
+        let data = image.read_region(0, 0, 0, 0..33, 0..8, 0..4).unwrap();
+        assert!(data.value(0).is_finite());
+        assert!(data.value(data.voxel_count() / 2) > 0.0);
+        let low_output = root.join("channels-budget.ome.zarr");
+        let low = DeconvolveRequest {
+            dataset: &dataset,
+            output: &low_output,
+            time: 0,
+            settings: &settings,
+            resume: Some(grana_format::zarr::Resume::new("channels-budget", false)),
+            gpu_budget: 1 << 30,
+            memory_budget: Some(1),
+            scene: true,
+        };
+        let error = deconvolve_to(&low, &Cancel::new(), &mut |_| {})
+            .err()
+            .expect("the low memory budget fails")
+            .to_string();
+        assert!(error.contains("memory budget"), "{error}");
+        assert!(!low_output.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

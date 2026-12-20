@@ -443,7 +443,7 @@ impl BerkeleyDataset {
             return Err(Error::unsupported(
                 FORMAT_ID,
                 "a Berkeley EMD file without data groups",
-                "No group carries emd_group_type = 1 (EMD 0.2) or \"array\" (EMD 1.0) with a data array; `grana info --view structure` lists the HDF5 tree.",
+                "No group carries emd_group_type = 1 (EMD 0.2) or \"array\" (EMD 1.0) with a data array; `grana inspect` lists the HDF5 tree.",
             ));
         }
         let root = file.root().attrs().unwrap_or_default();

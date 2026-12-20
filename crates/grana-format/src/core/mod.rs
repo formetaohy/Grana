@@ -20,16 +20,14 @@
 //!   spectrometry scans) and *traces* (uniformly sampled signals: electrophysiology sweeps,
 //!   chromatograms, NMR signals).
 //! - [`Error`] carries a stable code, a process exit code and an actionable hint;
-//!   [`Envelope`] is the JSON wrapper every `--json` command prints.
+//!   [`Envelope`] is the JSON wrapper for serialized command output.
 //! - [`provenance`] records where the meaning of each normalized field came from.
 //! - [`experiment`] derives the experiment (sample, instrument, method, acquisition,
-//!   measurements) from the normalized model, with terms from [`vocab`]; `info` prints it as
-//!   [`InfoOutput`].
-//! - [`stats`] and [`trace`] implement those commands; [`batch`] and [`select`] parse their
-//!   inputs. Other command-level operations (`compare`, `info --view explain`,
-//!   `extract`, `--only`) live in the `grana-ops` crate.
-//! - [`live`] judges whether an incomplete file is still being written (`acquisition` in
-//!   `info`, `info --view structure`, `check` and `planes`).
+//!   measurements) from the normalized model, with terms from [`vocab`]; `grana inspect`
+//!   reports it as [`InfoOutput`].
+//! - [`stats`] and [`trace`] summarize metadata and sampled signals; [`select`] parses
+//!   plane selections.
+//! - [`live`] judges whether an incomplete file is still being written.
 //! - [`bytes`], [`cfb`], [`xml`], [`xmljson`], [`zip`], [`time`] and [`parallel`] are helpers for
 //!   format crates.
 //!

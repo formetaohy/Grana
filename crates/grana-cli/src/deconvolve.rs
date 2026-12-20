@@ -183,13 +183,18 @@ fn execute(
     .map_err(|error| Error::failed(error.to_string()))?;
     let settings = grana_stitch::Settings::new(arguments.iterations, arguments.tikhonov);
     let cancel = grana_sync::Cancel::new();
-    let dataset = grana_stitch::load_bdv(&arguments.xml, arguments.timepoint, &|_| psf.clone())
-        .map_err(|detail| {
-            Error::hinted(
-                format!("failed to read the BDV dataset: {detail}"),
-                "check the BDV xml path, its referenced dataset files and --timepoint",
-            )
-        })?;
+    let dataset = grana_stitch::load_bdv(
+        &arguments.xml,
+        arguments.timepoint,
+        arguments.channel,
+        &|_| psf.clone(),
+    )
+    .map_err(|detail| {
+        Error::hinted(
+            format!("failed to read the BDV dataset: {detail}"),
+            "check the BDV xml path, its referenced dataset files, --timepoint and --channel",
+        )
+    })?;
     let views = dataset.views().len();
     let mut view_key = String::new();
     for view in dataset.views() {
@@ -206,6 +211,7 @@ fn execute(
     let fingerprint = grana_plan::Fingerprint::new("deconvolve")
         .field("xml", xml_digest)
         .field("timepoint", arguments.timepoint.to_string())
+        .field("channel", arguments.channel.to_string())
         .field("iterations", arguments.iterations.to_string())
         .field("tikhonov", arguments.tikhonov.to_bits().to_string())
         .field("psf", psf_key)
@@ -242,7 +248,10 @@ fn execute(
         grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state)
             .step(
                 "open",
-                format!("{} views at timepoint {}", views, arguments.timepoint),
+                format!(
+                    "{} views at timepoint {} channel {}",
+                    views, arguments.timepoint, arguments.channel
+                ),
             )
             .step(
                 "prepare",
@@ -376,7 +385,6 @@ fn execute(
         dataset: &dataset,
         output: &arguments.output,
         time: arguments.timepoint as u32,
-        channel: 0,
         settings: &settings,
         resume: Some(grana_format::zarr::Resume::new(
             &fingerprint,
@@ -426,6 +434,7 @@ fn execute(
         width = summary.width(),
         height = summary.height(),
         depth = summary.depth(),
+        channel = arguments.channel,
         views,
         "the deconvolved volume was written"
     );
@@ -433,10 +442,11 @@ fn execute(
         .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
     Ok(format!(
-        "deconvolved {}x{}x{} {views} views {} levels {mebibytes:.1} MiB\n{}\n",
+        "deconvolved {}x{}x{} channel {} {views} views {} levels {mebibytes:.1} MiB\n{}\n",
         summary.width(),
         summary.height(),
         summary.depth(),
+        arguments.channel,
         summary.levels(),
         arguments.output.display()
     ))

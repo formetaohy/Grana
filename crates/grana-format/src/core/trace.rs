@@ -344,7 +344,7 @@ pub fn slice_trace(
                 Error::unsupported(
                     "trace",
                     format!("sampled-signal reads of a {} file", info.format.name),
-                    "This file holds no traces; see `grana info` for what it contains.",
+                    "This file holds no traces; see `grana inspect` for what it contains.",
                 )
             } else {
                 Error::Usage(format!(

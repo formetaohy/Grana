@@ -180,7 +180,7 @@ impl MrcDataset {
             return Err(Error::unsupported(
                 FORMAT_ID,
                 format!("MODE {code}"),
-                "MRC2014 defines modes 0, 1, 2, 3, 4, 6, 12 and 101 (IMOD also writes 16); this value is none of them. Run `grana check` to see whether the header is damaged.",
+                "MRC2014 defines modes 0, 1, 2, 3, 4, 6, 12 and 101 (IMOD also writes 16); this value is none of them. Run `grana validate` to see whether the header is damaged.",
             ));
         }
         if header.nsymbt < 0 {

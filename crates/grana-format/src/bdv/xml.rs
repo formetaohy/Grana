@@ -52,6 +52,18 @@ pub struct Setup {
     pub channel: Option<u32>,
 }
 
+impl Setup {
+    pub fn channel_id(&self) -> u32 {
+        self.channel.unwrap_or(0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Channel {
+    pub id: u32,
+    pub name: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Registration {
     pub timepoint: u32,
@@ -106,8 +118,18 @@ pub struct SpimData {
     pub base: String,
     pub hdf5: String,
     pub setups: Vec<Setup>,
+    pub channels: Vec<Channel>,
     pub timepoints: Vec<u32>,
     pub registrations: Vec<Registration>,
+}
+
+impl SpimData {
+    pub fn channel_name(&self, id: u32) -> Option<&str> {
+        self.channels
+            .iter()
+            .find(|channel| channel.id == id)
+            .and_then(|channel| channel.name.as_deref())
+    }
 }
 
 struct Node {
@@ -191,15 +213,48 @@ pub fn parse(path: &Path) -> Result<SpimData, Error> {
         ));
     }
     let setups = setups(path, sequence)?;
+    let channels = channels(path, sequence)?;
     let timepoints = timepoints(path, sequence)?;
     let registrations = registrations(path, &root)?;
     Ok(SpimData {
         base,
         hdf5,
         setups,
+        channels,
         timepoints,
         registrations,
     })
+}
+
+fn channels(path: &Path, sequence: &Node) -> Result<Vec<Channel>, Error> {
+    fn collect<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
+        if node.name == "Channel" {
+            out.push(node);
+        }
+        for child in &node.children {
+            collect(child, out);
+        }
+    }
+    let mut nodes = Vec::new();
+    collect(sequence, &mut nodes);
+    let mut channels = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        let id = number::<u32>(path, node, "id")?;
+        let name = node
+            .child("name")
+            .map(|child| child.text())
+            .filter(|held| !held.is_empty());
+        if channels.iter().any(|held: &Channel| held.id == id) {
+            return Err(crate::error::Error::metadata(
+                crate::error::Format::Bdv,
+                path,
+                format!("the channel {id} is listed twice"),
+            ));
+        }
+        channels.push(Channel { id, name });
+    }
+    channels.sort_by_key(|held| held.id);
+    Ok(channels)
 }
 
 fn tree(path: &Path, text: &str) -> Result<Node, Error> {

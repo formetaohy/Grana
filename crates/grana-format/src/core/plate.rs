@@ -611,7 +611,7 @@ pub fn well_stats(
     let missing_total: u64 = missing.values().sum();
     if missing_total > 0 {
         notes.push(format!(
-            "{missing_total} selected planes have no file on disk (a partial copy) and are skipped; `grana check` lists them"
+            "{missing_total} selected planes have no file on disk (a partial copy) and are skipped; `grana validate` reports them"
         ));
     }
     Ok(WellStatsOutput {

@@ -1,4 +1,4 @@
-//! The JSON envelope every command emits with `--json`.
+//! The JSON envelope for serialized command output.
 //!
 //! ```json
 //! {"ok":true,"schema_version":"2","tool":{"name":"grana","version":"0.1.0"},"data":{...}}
@@ -57,8 +57,8 @@ pub struct Envelope<T> {
     pub schema_version: String,
     /// The producing tool.
     pub tool: ToolId,
-    /// The input this envelope answers for, in batch mode (`--jsonl`, JSON arrays, MCP
-    /// `grana_batch`); absent for single-file commands.
+    /// The input this envelope answers for when one run covers several files; absent for
+    /// single-file commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// The command's output, on success.
