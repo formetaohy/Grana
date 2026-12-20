@@ -1,4 +1,5 @@
 mod bitrate;
+mod decode;
 mod encoder;
 mod error;
 mod format;
@@ -10,6 +11,7 @@ mod recovery;
 mod sequence;
 mod yuv;
 
+pub use decode::{DecodedFrame, decode_frames};
 pub use error::Error;
 pub use format::Format;
 pub use frames::{MovieFrames, MovieSpec, MovieStart, encode_rgba_png, encode_rgba_png_with_text};

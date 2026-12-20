@@ -408,6 +408,37 @@ struct Decoded {
     bytes: u64,
 }
 
+fn frame_offset(header: &Header, frame: u32) -> Option<u64> {
+    match &header.layout {
+        Layout::Native { offset, .. } => {
+            let bytes = u64::from(header.rows)
+                .checked_mul(u64::from(header.columns))?
+                .checked_mul(u64::from(header.samples))?
+                .checked_mul(header.bytes_per_sample as u64)?;
+            offset.checked_add(u64::from(frame) * bytes)
+        }
+        Layout::Encapsulated { offsets, fragments } => {
+            let selected: Vec<&crate::dicom::parse::Fragment> = if !offsets.is_empty() {
+                let start = offsets.get(frame as usize).copied()?;
+                let end = offsets.get(frame as usize + 1).copied().unwrap_or(u32::MAX);
+                fragments
+                    .iter()
+                    .filter(|fragment| {
+                        fragment.relative >= u64::from(start) && fragment.relative < u64::from(end)
+                    })
+                    .collect()
+            } else if header.frames == 1 {
+                fragments.iter().collect()
+            } else if fragments.len() == header.frames as usize {
+                vec![&fragments[frame as usize]]
+            } else {
+                Vec::new()
+            };
+            selected.first().map(|fragment| fragment.offset)
+        }
+    }
+}
+
 fn check_frames(
     source: &Source,
     header: &Header,
@@ -419,6 +450,7 @@ fn check_frames(
         .and_then(|pixels| pixels.checked_mul(header.samples as usize))
         .and_then(|samples| samples.checked_mul(header.bytes_per_sample));
     for frame in 0..header.frames {
+        let offset = frame_offset(header, frame);
         match frame::decode(source, header, frame) {
             Ok(buffer) => match expected {
                 Some(expected) if buffer.len() == expected => {
@@ -432,7 +464,7 @@ fn check_frames(
                         source.path().display(),
                         buffer.len()
                     ),
-                    None,
+                    offset,
                 ),
                 None => findings.error(
                     "frame_size",
@@ -440,7 +472,7 @@ fn check_frames(
                         "{}: the header geometry of DICOM frame {frame} overflows",
                         source.path().display()
                     ),
-                    None,
+                    offset,
                 ),
             },
             Err(error) => findings.error(
@@ -449,7 +481,7 @@ fn check_frames(
                     "{}: DICOM frame {frame} failed to decode: {error}",
                     source.path().display()
                 ),
-                None,
+                offset,
             ),
         }
     }

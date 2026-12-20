@@ -41,6 +41,59 @@ impl Golden {
         Ok(golden)
     }
 
+    pub fn write(
+        path: &Path,
+        name: &str,
+        values: &BTreeMap<String, f64>,
+        previous: Option<&Self>,
+    ) -> Result<(), String> {
+        if values.is_empty() {
+            return Err("no quality metric was collected for the golden baseline".to_string());
+        }
+        let metrics = match previous {
+            Some(previous) => {
+                let mut metrics = Vec::with_capacity(previous.metrics.len());
+                for held in &previous.metrics {
+                    let value = values
+                        .get(&held.name)
+                        .copied()
+                        .ok_or_else(|| format!("the collected metrics hold no {}", held.name))?;
+                    metrics.push(Expected {
+                        name: held.name.clone(),
+                        value,
+                        relative: held.relative,
+                        absolute: held.absolute,
+                    });
+                }
+                metrics
+            }
+            None => values
+                .iter()
+                .map(|(name, value)| Expected {
+                    name: name.clone(),
+                    value: *value,
+                    relative: default_relative(),
+                    absolute: 0.0,
+                })
+                .collect(),
+        };
+        let golden = Self {
+            format: FORMAT,
+            name: name.to_string(),
+            metrics,
+        };
+        golden.validate()?;
+        let text = toml::to_string_pretty(&golden).map_err(|error| error.to_string())?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+        }
+        std::fs::write(path, text)
+            .map_err(|error| format!("failed to write {}: {error}", path.display()))
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.format != FORMAT {
             return Err(format!(
@@ -417,6 +470,12 @@ mod tests {
             outcome.max_error()
         );
         assert!(outcome.flags().iter().all(|(_, flag)| *flag == 1.0));
+        let values = collect(&output).unwrap();
+        Golden::write(&golden_path, "spots", &values, Some(&golden)).unwrap();
+        let updated = Golden::read(&golden_path).unwrap();
+        assert_eq!(updated.metrics.len(), golden.metrics.len());
+        assert_eq!(updated.metrics[1].relative, golden.metrics[1].relative);
+        assert!((updated.metrics[1].value - 3.228).abs() < 1.0e-9);
         std::fs::write(
             &golden_path,
             "format = 1\nname = \"wrong\"\n\n[[metric]]\nname = \"objects.mean\"\nvalue = 1300\nrelative = 0.0\n",

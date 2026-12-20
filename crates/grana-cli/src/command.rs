@@ -867,6 +867,11 @@ pub(crate) struct BenchSuiteArgs {
         help = "Threshold file to check every scenario report against; needs --output"
     )]
     pub thresholds: Option<PathBuf>,
+    #[arg(
+        long = "update-golden",
+        help = "Write golden baselines and reference images from actual results"
+    )]
+    pub update_golden: bool,
     #[arg(long, help = "Stream progress as line oriented events")]
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]

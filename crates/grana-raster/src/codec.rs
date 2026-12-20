@@ -33,11 +33,26 @@ pub fn text(path: &Path, key: &str) -> Result<Option<String>, Error> {
 }
 
 pub fn read(path: &Path) -> Result<Raster, Error> {
-    let file = std::fs::File::open(path).map_err(|error| Error::Read {
+    let bytes = std::fs::read(path).map_err(|error| Error::Read {
         path: path.to_path_buf(),
         detail: error.to_string(),
     })?;
-    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decode(&bytes).map_err(|error| match error {
+        Error::Read { detail, .. } => Error::Read {
+            path: path.to_path_buf(),
+            detail,
+        },
+        Error::Unsupported { detail, .. } => Error::Unsupported {
+            path: path.to_path_buf(),
+            detail,
+        },
+        other => other,
+    })
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Raster, Error> {
+    let path = Path::new("<memory>");
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(|error| Error::Read {
         path: path.to_path_buf(),

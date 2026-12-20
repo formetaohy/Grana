@@ -45,6 +45,23 @@ pub fn page_shape(fs: &Fs, path: &Path, page: u32) -> Result<PageShape> {
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaneProblem {
+    pub code: &'static str,
+    pub detail: String,
+    pub offset: Option<u64>,
+}
+
+impl PlaneProblem {
+    fn new(code: &'static str, detail: String, offset: Option<u64>) -> Self {
+        Self {
+            code,
+            detail,
+            offset,
+        }
+    }
+}
+
 /// Structural problems of one plane file (headers and strip/tile offsets only): an empty list
 /// when the page is readable as `(width, height, pixel_type)`.
 pub fn check_file(
@@ -52,41 +69,63 @@ pub fn check_file(
     path: &Path,
     page: u32,
     want: Option<(u32, u32, PixelType)>,
-) -> Vec<String> {
+) -> Vec<PlaneProblem> {
     let mut out = Vec::new();
     let (tf, _) = match TiffFile::open_in(fs, path) {
         Ok(v) => v,
         Err(e) => {
-            out.push(format!("cannot be read as TIFF: {e}"));
+            out.push(PlaneProblem::new(
+                "plane_file_unreadable",
+                format!("cannot be read as TIFF: {e}"),
+                None,
+            ));
             return out;
         }
     };
     for p in &tf.problems {
-        out.push(format!("{} at offset {}: {}", p.code, p.offset, p.detail));
+        let code = if p.code.contains("truncated") {
+            "plane_file_truncated"
+        } else {
+            "plane_file_unreadable"
+        };
+        out.push(PlaneProblem::new(
+            code,
+            format!("{} at offset {}: {}", p.code, p.offset, p.detail),
+            Some(p.offset),
+        ));
     }
     let Some(ifd) = tf.ifds.get(page as usize) else {
-        out.push(format!(
-            "has {} page(s); page {page} is expected",
-            tf.ifds.len()
+        out.push(PlaneProblem::new(
+            "plane_file_unreadable",
+            format!("has {} page(s); page {page} is expected", tf.ifds.len()),
+            None,
         ));
         return out;
     };
     let layout = match PageLayout::from_ifd(ifd, tf.header.byte_order) {
         Ok(l) => l,
         Err(e) => {
-            out.push(format!("page {page}: {e}"));
+            out.push(PlaneProblem::new(
+                "plane_file_unreadable",
+                format!("page {page}: {e}"),
+                Some(ifd.offset),
+            ));
             return out;
         }
     };
     if let Some((w, h, pt)) = want {
         let got = layout.pixel_type().ok();
         if layout.width != w || layout.height != h || got != Some(pt) {
-            out.push(format!(
-                "is {}x{} {}, the plate index says {w}x{h} {}",
-                layout.width,
-                layout.height,
-                got.map_or("(unsupported sample type)", |p| p.ome_name()),
-                pt.ome_name()
+            out.push(PlaneProblem::new(
+                "plane_file_mismatch",
+                format!(
+                    "is {}x{} {}, the plate index says {w}x{h} {}",
+                    layout.width,
+                    layout.height,
+                    got.map_or("(unsupported sample type)", |p| p.ome_name()),
+                    pt.ome_name()
+                ),
+                None,
             ));
         }
     }
@@ -94,19 +133,27 @@ pub fn check_file(
         match off.checked_add(n) {
             Some(end) if end <= tf.file_len => {}
             _ => {
-                out.push(format!(
-                    "strip/tile {i} ({n} bytes at offset {off}) runs past the end of the file ({} bytes): truncated",
-                    tf.file_len
+                out.push(PlaneProblem::new(
+                    "plane_file_truncated",
+                    format!(
+                        "strip/tile {i} ({n} bytes at offset {off}) runs past the end of the file ({} bytes): truncated",
+                        tf.file_len
+                    ),
+                    Some(off),
                 ));
                 break;
             }
         }
     }
     if (layout.offsets.len() as u64) < layout.expected_chunks() {
-        out.push(format!(
-            "page {page} has {} strips/tiles, {} expected",
-            layout.offsets.len(),
-            layout.expected_chunks()
+        out.push(PlaneProblem::new(
+            "plane_file_unreadable",
+            format!(
+                "page {page} has {} strips/tiles, {} expected",
+                layout.offsets.len(),
+                layout.expected_chunks()
+            ),
+            None,
         ));
     }
     out

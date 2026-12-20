@@ -900,6 +900,7 @@ Options:
       --output <OUTPUT>          Aggregated suite report toml; stdout when omitted
       --thresholds <THRESHOLDS>  Threshold file to check every scenario report against; needs
                                  --output
+      --update-golden            Write golden baselines and reference images from actual results
       --events                   Stream progress as line oriented events
       --control                  Read cancel commands from stdin
   -h, --help                     Print help

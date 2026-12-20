@@ -421,4 +421,124 @@ mod tests {
         assert!(report.repair_hint().is_some());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    fn fixture(path: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(path)
+    }
+
+    fn workspace(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "grana-validate-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn real_dicom_compressed_fixtures_pass_full_checks_and_headers_only_skips_decode() {
+        for name in [
+            "SC_rgb_rle.dcm",
+            "SC_rgb_rle_16bit.dcm",
+            "SC_rgb_rle_2frame.dcm",
+            "rtdose_rle_1frame.dcm",
+            "SC_rgb_small_odd_jpeg.dcm",
+            "SC_rgb_jpeg_dcmtk.dcm",
+            "MR_small_jpeg_ls_lossless.dcm",
+            "MR_small_jp2klossless.dcm",
+            "JPEG-LL.dcm",
+        ] {
+            let path = fixture("assets/data/dicom").join(name);
+            let full = check_depth(&path, Depth::Full).unwrap().unwrap();
+            assert!(full.ok(), "{name}: {:?}", full.findings());
+            assert_eq!(full.format(), "dicom");
+            assert!(
+                full.checks().iter().any(|check| check.contains("decoded")),
+                "{name}: {:?}",
+                full.checks()
+            );
+            let headers = check_depth(&path, Depth::HeadersOnly).unwrap().unwrap();
+            assert!(headers.ok(), "{name}: {:?}", headers.findings());
+            assert!(
+                headers
+                    .checks()
+                    .iter()
+                    .all(|check| !check.contains("decoded")),
+                "{name}: {:?}",
+                headers.checks()
+            );
+        }
+    }
+
+    #[test]
+    fn real_compressed_fixture_rejects_corrupt_frame_at_fragment_offset() {
+        let root = workspace("dicom-corrupt");
+        let source = fixture("assets/data/dicom/SC_rgb_rle.dcm");
+        let mut bytes = std::fs::read(&source).unwrap();
+        bytes[1400] = 0xff;
+        let path = root.join("corrupt.dcm");
+        std::fs::write(&path, &bytes).unwrap();
+        let headers = check_depth(&path, Depth::HeadersOnly).unwrap().unwrap();
+        assert!(headers.ok(), "{:?}", headers.findings());
+        let full = check_depth(&path, Depth::Full).unwrap().unwrap();
+        assert!(!full.ok());
+        let finding = full
+            .findings()
+            .iter()
+            .find(|finding| finding.code == "frame_decode")
+            .expect("the corrupt compressed frame is reported");
+        assert_eq!(finding.offset, Some(1334));
+        assert!(finding.message.contains("frame 0"), "{}", finding.message);
+        assert!(full.repair_hint().is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn real_hcs_plate_fixture_validates_and_locates_truncated_plane() {
+        let source = fixture("assets/data/hcs/opera_zenodo7841360");
+        let full = check_depth(&source, Depth::Full).unwrap().unwrap();
+        assert!(full.ok(), "{:?}", full.findings());
+        assert_eq!(full.format(), "opera-harmony");
+        assert!(
+            full.checks()
+                .iter()
+                .any(|check| check.contains("1 planes, 2332800 bytes")),
+            "{:?}",
+            full.checks()
+        );
+        let headers = check_depth(&source, Depth::HeadersOnly).unwrap().unwrap();
+        assert!(headers.ok(), "{:?}", headers.findings());
+        assert!(
+            headers
+                .checks()
+                .iter()
+                .all(|check| !check.contains("decoded")),
+            "{:?}",
+            headers.checks()
+        );
+        let root = workspace("hcs-truncated");
+        std::fs::copy(source.join("Index.idx.xml"), root.join("Index.idx.xml")).unwrap();
+        let plane = "r03c07f01p01-ch1sk1fk1fl1.tiff";
+        let bytes = std::fs::read(source.join(plane)).unwrap();
+        std::fs::write(root.join(plane), &bytes[..bytes.len() - 1000]).unwrap();
+        let report = check_depth(&root, Depth::HeadersOnly).unwrap().unwrap();
+        assert!(!report.ok());
+        let finding = report
+            .findings()
+            .iter()
+            .find(|finding| finding.code == "plane_file_truncated")
+            .expect("the truncated plane is located");
+        assert!(finding.offset.is_some(), "{finding:?}");
+        assert!(finding.offset.unwrap() > 0);
+        let full = check_depth(&root, Depth::Full).unwrap().unwrap();
+        assert!(!full.ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

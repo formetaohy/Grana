@@ -142,6 +142,14 @@ pub(super) fn analyse(
 }
 
 fn publish(folder: &Path, work: &Path) -> Result<(), Fault> {
+    if let Some(parent) = folder.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| Fault::Create {
+            path: parent.display().to_string(),
+            detail: error.to_string(),
+        })?;
+    }
     let atomic =
         grana_file::Atomic::adopt_directory(folder, work).map_err(|error| Fault::Create {
             path: folder.display().to_string(),

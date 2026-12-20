@@ -79,6 +79,15 @@ golden = "golden/filaments-zebra.toml"
 
 [[scenario]]
 kind = "analyze"
+name = "labels-plate"
+protocol = "protocols/labels-plate.toml"
+datasets = "../data/plate_labels.ome.zarr"
+jobs = 1
+repeats = 1
+golden = "golden/labels-plate.toml"
+
+[[scenario]]
+kind = "analyze"
 name = "figure-tcyx"
 protocol = "protocols/figure-tcyx.toml"
 datasets = "../data/tcyx.ome.zarr"
@@ -87,3 +96,99 @@ repeats = 1
 golden = "golden/spots-tcyx.toml"
 reference = "golden/figure-tcyx.png"
 artifact = "figure.png"
+
+[[scenario]]
+kind = "render"
+name = "render-tiff-tcyx"
+input = "../data/tcyx.ome.zarr"
+output = "render.tiff"
+width = 128
+height = 128
+frame = 0
+convention = "neurological"
+reference = "golden/render-tcyx-tiff.png"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "render-svg-tcyx"
+input = "../data/tcyx.ome.zarr"
+output = "figure.svg"
+width = 128
+height = 128
+frame = 0
+convention = "neurological"
+reference = "golden/render-tcyx-figure.png"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "render-pdf-tcyx"
+input = "../data/tcyx.ome.zarr"
+output = "figure.pdf"
+width = 128
+height = 128
+frame = 0
+convention = "neurological"
+reference = "golden/render-tcyx-figure.png"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "render-movie-tcyx"
+input = "../data/tcyx.ome.zarr"
+output = "movie.mp4"
+width = 64
+height = 64
+reference = "golden/movie-tcyx"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "render-sequence-tcyx"
+input = "../data/tcyx.ome.zarr"
+output = "frames"
+width = 64
+height = 64
+reference = "golden/sequence-tcyx"
+repeats = 1
+
+[[scenario]]
+kind = "stitch"
+name = "scene-stitch"
+folder = "tiles"
+grid = "1x2"
+scene = true
+reference = "golden/scene-stitch.png"
+repeats = 1
+
+[[scenario]]
+kind = "deconvolve"
+name = "deconvolve-synthetic"
+xml = "bdv/synthetic/dataset.xml"
+channel = ["all"]
+na = ["0=1.4", "1=1.2"]
+wavelength = ["0=0.52", "1=0.64"]
+immersion = ["0=1.515", "1=1.33"]
+sample = ["0=1.33", "1=1.33"]
+depth = ["0=0", "1=2.0"]
+iterations = 2
+reference = "bdv/synthetic/groundtruth.ome.zarr"
+expect_optics = [
+    "ch=0 src=theory na=1.4 wl=0.52 imm=1.515 smp=1.33 depth=0 planes=8 layers=2 band=4",
+    "ch=1 src=theory na=1.2 wl=0.64 imm=1.33 smp=1.33 depth=2 planes=8 layers=2 band=4",
+]
+
+[[scenario]]
+kind = "deconvolve"
+name = "deconvolve-real"
+xml = "bdv/real/dataset.xml"
+channel = ["0"]
+na = ["1.4"]
+wavelength = ["0.52"]
+depth = ["0"]
+iterations = 2
+reference = "bdv/real/restored.ome.zarr"
+expect_optics = [
+    "ch=0 src=theory na=1.4 wl=0.52 imm=1.33 smp=1.33 depth=0 planes=39 layers=16 band=3",
+]

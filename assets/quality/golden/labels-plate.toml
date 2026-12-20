@@ -1,0 +1,56 @@
+format = 1
+name = "labels-plate"
+
+[[metric]]
+name = "area_um2.deviation"
+value = 43.233
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "area_um2.mean"
+value = 132.484
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "dapi_intensity_mean.deviation"
+value = 52.14
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "dapi_intensity_mean.mean"
+value = 304.09
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "objects.frame.distinct"
+value = 1.0
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "objects.mean"
+value = 1497.0
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "objects.track.distinct"
+value = 1.0
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "volume_um3.deviation"
+value = 40.719
+relative = 0.02
+absolute = 0.0
+
+[[metric]]
+name = "volume_um3.mean"
+value = 120.347
+relative = 0.02
+absolute = 0.0

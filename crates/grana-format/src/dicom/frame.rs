@@ -200,7 +200,7 @@ fn packbits(input: &[u8], expected: usize) -> Result<Vec<u8>, String> {
                 count
             }
             129..=255 => {
-                let count = usize::from(255u8 - control) + 1;
+                let count = 257usize - usize::from(control);
                 let Some(&value) = input.get(at) else {
                     return Err("the DICOM RLE repeat run holds no byte".to_string());
                 };

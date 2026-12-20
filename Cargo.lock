@@ -4496,8 +4496,13 @@ dependencies = [
 name = "grana-quality"
 version = "0.2.3"
 dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "grana-image",
  "grana-measure",
  "grana-raster",
+ "grana-video",
+ "grana-volume",
  "serde",
  "toml",
 ]

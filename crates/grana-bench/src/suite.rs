@@ -31,6 +31,10 @@ fn default_objects() -> usize {
     6
 }
 
+fn default_iterations() -> u32 {
+    10
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Projection {
@@ -70,6 +74,7 @@ pub enum Scenario {
     Render(RenderScenario),
     Analyze(AnalyzeScenario),
     Stitch(StitchScenario),
+    Deconvolve(DeconvolveScenario),
     Cache(CacheScenario),
     HttpCache(HttpCacheScenario),
     S3(S3Scenario),
@@ -81,6 +86,7 @@ impl Scenario {
             Self::Render(scenario) => &scenario.name,
             Self::Analyze(scenario) => &scenario.name,
             Self::Stitch(scenario) => &scenario.name,
+            Self::Deconvolve(scenario) => &scenario.name,
             Self::Cache(scenario) => &scenario.name,
             Self::HttpCache(scenario) => &scenario.name,
             Self::S3(scenario) => &scenario.name,
@@ -93,6 +99,8 @@ impl Scenario {
 pub struct RenderScenario {
     pub name: String,
     pub input: String,
+    #[serde(default)]
+    pub output: Option<String>,
     #[serde(default)]
     pub width: Option<u32>,
     #[serde(default)]
@@ -155,6 +163,53 @@ pub struct StitchScenario {
     pub series: usize,
     #[serde(default = "default_one")]
     pub repeats: usize,
+    #[serde(default)]
+    pub scene: bool,
+    #[serde(default)]
+    pub reference: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeconvolveScenario {
+    pub name: String,
+    pub xml: String,
+    #[serde(default)]
+    pub channel: Vec<String>,
+    #[serde(default)]
+    pub psf: Vec<String>,
+    #[serde(default)]
+    pub na: Vec<String>,
+    #[serde(default)]
+    pub wavelength: Vec<String>,
+    #[serde(default)]
+    pub immersion: Vec<String>,
+    #[serde(default)]
+    pub sample: Vec<String>,
+    #[serde(default)]
+    pub depth: Vec<String>,
+    #[serde(default = "default_iterations")]
+    pub iterations: u32,
+    #[serde(default)]
+    pub tikhonov: f32,
+    #[serde(default)]
+    pub gpu_budget: Option<u64>,
+    #[serde(default)]
+    pub memory_budget: Option<u64>,
+    #[serde(default)]
+    pub jobs: Option<usize>,
+    #[serde(default)]
+    pub scene: bool,
+    #[serde(default)]
+    pub reference: Option<PathBuf>,
+    #[serde(default)]
+    pub reference_channel: usize,
+    #[serde(default)]
+    pub output_channel: usize,
+    #[serde(default)]
+    pub expect_optics: Vec<String>,
+    #[serde(default)]
+    pub expect_budget_shrinks: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -253,6 +308,19 @@ impl Suite {
                     if render.input.trim().is_empty() {
                         return Err(format!("the scenario {name} has an empty input"));
                     }
+                    if let Some(output) = render.output.as_deref() {
+                        let path = Path::new(output);
+                        if output.trim().is_empty()
+                            || path.is_absolute()
+                            || path.components().any(|component| {
+                                !matches!(component, std::path::Component::Normal(_))
+                            })
+                        {
+                            return Err(format!(
+                                "the scenario {name} names an invalid relative output `{output}`"
+                            ));
+                        }
+                    }
                     if render.width == Some(0) || render.height == Some(0) {
                         return Err(format!(
                             "the scenario {name} needs positive width and height"
@@ -329,6 +397,57 @@ impl Suite {
                     }
                     if stitch.repeats == 0 {
                         return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                    if stitch
+                        .reference
+                        .as_deref()
+                        .is_some_and(|path| path.as_os_str().is_empty())
+                    {
+                        return Err(format!(
+                            "the scenario {name} names an empty reference image"
+                        ));
+                    }
+                    if stitch.reference.is_some() && !stitch.scene {
+                        return Err(format!(
+                            "the scenario {name} names a reference image without scene"
+                        ));
+                    }
+                }
+                Scenario::Deconvolve(deconvolve) => {
+                    if deconvolve.xml.trim().is_empty() {
+                        return Err(format!("the scenario {name} has an empty xml"));
+                    }
+                    if !(1..=1000).contains(&deconvolve.iterations)
+                        || !deconvolve.tikhonov.is_finite()
+                        || deconvolve.tikhonov < 0.0
+                    {
+                        return Err(format!(
+                            "the scenario {name} needs 1 to 1000 iterations and finite non-negative damping"
+                        ));
+                    }
+                    if deconvolve.gpu_budget == Some(0) || deconvolve.memory_budget == Some(0) {
+                        return Err(format!("the scenario {name} lists a zero budget"));
+                    }
+                    if deconvolve.jobs.is_some_and(|jobs| !(1..=8).contains(&jobs)) {
+                        return Err(format!("the scenario {name} needs between 1 and 8 jobs"));
+                    }
+                    if deconvolve
+                        .expect_optics
+                        .iter()
+                        .any(|text| text.trim().is_empty())
+                    {
+                        return Err(format!(
+                            "the scenario {name} lists empty optics expectations"
+                        ));
+                    }
+                    if deconvolve
+                        .reference
+                        .as_deref()
+                        .is_some_and(|path| path.as_os_str().is_empty())
+                    {
+                        return Err(format!(
+                            "the scenario {name} names an empty reference volume"
+                        ));
                     }
                 }
                 Scenario::Cache(cache) => {

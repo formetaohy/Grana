@@ -681,7 +681,11 @@ impl Dataset for HcsDataset {
                     Err(error) => {
                         failed += 1;
                         if failed <= 50 {
-                            report.push(Finding::error(
+                            let offset = match &error {
+                                crate::core::Error::Corrupt { offset, .. } => *offset,
+                                _ => None,
+                            };
+                            let mut finding = Finding::error(
                                 "plane_decode_failed",
                                 format!(
                                     "{} (well {} field {}): pixel blocks failed to decode: {error}",
@@ -689,7 +693,11 @@ impl Dataset for HcsDataset {
                                     well_name(field.row, field.column),
                                     field.field
                                 ),
-                            ));
+                            );
+                            if let Some(offset) = offset {
+                                finding = finding.at(offset);
+                            }
+                            report.push(finding);
                         }
                     }
                 }
@@ -829,23 +837,38 @@ impl Dataset for HcsDataset {
                     if !problems.is_empty() {
                         bad += 1;
                         if bad <= 50 {
-                            let code = if problems.iter().any(|x| x.contains("truncated")) {
+                            let code = if problems
+                                .iter()
+                                .any(|problem| problem.code == "plane_file_truncated")
+                            {
                                 "plane_file_truncated"
-                            } else if problems.iter().any(|x| x.contains("the plate index says")) {
+                            } else if problems
+                                .iter()
+                                .any(|problem| problem.code == "plane_file_mismatch")
+                            {
                                 "plane_file_mismatch"
                             } else {
                                 "plane_file_unreadable"
                             };
-                            r.push(Finding::error(
+                            let detail = problems
+                                .iter()
+                                .map(|problem| problem.detail.as_str())
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            let mut finding = Finding::error(
                                 code,
                                 format!(
-                                    "{} (well {} field {}): {}",
+                                    "{} (well {} field {}): {detail}",
                                     pf.name,
                                     well_name(f.row, f.column),
-                                    f.field,
-                                    problems.join("; ")
+                                    f.field
                                 ),
-                            ));
+                            );
+                            if let Some(offset) = problems.iter().find_map(|problem| problem.offset)
+                            {
+                                finding = finding.at(offset);
+                            }
+                            r.push(finding);
                         }
                     }
                 }

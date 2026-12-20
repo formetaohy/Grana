@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SpimData version="0.2">
+  <BasePath type="relative">.</BasePath>
+  <SequenceDescription>
+    <ImageLoader format="bdv.hdf5">
+      <hdf5 type="relative">data.h5</hdf5>
+    </ImageLoader>
+    <ViewSetups>
+      <ViewSetup><id>0</id><name>Angle 0</name><size>32 32 8</size><voxelSize><unit>um</unit><size>0.7310779690742493 0.7310779690742493 2.0</size></voxelSize><attributes><illumination>0</illumination><channel>0</channel><angle>0</angle></attributes></ViewSetup>
+      <ViewSetup><id>1</id><name>Angle 45</name><size>32 32 8</size><voxelSize><unit>um</unit><size>0.7310779690742493 0.7310779690742493 2.0</size></voxelSize><attributes><illumination>0</illumination><channel>0</channel><angle>1</angle></attributes></ViewSetup>
+      <Attributes name="illumination"><Illumination><id>0</id><name>0</name></Illumination></Attributes>
+      <Attributes name="channel"><Channel><id>0</id><name>YFP</name></Channel></Attributes>
+      <Attributes name="angle"><Angle><id>0</id><name>0</name></Angle><Angle><id>1</id><name>45</name></Angle></Attributes>
+    </ViewSetups>
+    <Timepoints type="pattern"><integerpattern>18</integerpattern></Timepoints>
+    <MissingViews />
+  </SequenceDescription>
+  <ViewRegistrations>
+    <ViewRegistration timepoint="18" setup="0">
+      <ViewTransform type="affine"><Name>crop adjusted registration</Name><affine>1 0 0 722.221188895347 0 1 0 558.08000960095 0 0 1 21</affine></ViewTransform>
+      <ViewTransform type="affine"><Name>calibration</Name><affine>1 0 0 0 0 1 0 0 0 0 2.73568632157328 0</affine></ViewTransform>
+    </ViewRegistration>
+    <ViewRegistration timepoint="18" setup="1">
+      <ViewTransform type="affine"><Name>crop adjusted registration</Name><affine>0.99965113401413 0.00799335166811943 0.00531980395317078 720.605192921556 0.00388311129063368 0.713392317295074 0.728869259357452 510.368409208947 0.00696581415832043 -0.686867535114288 0.698906302452087 26.1113023630881</affine></ViewTransform>
+      <ViewTransform type="affine"><Name>calibration</Name><affine>1 0 0 0 0 1 0 0 0 0 2.73568632157328 0</affine></ViewTransform>
+    </ViewRegistration>
+  </ViewRegistrations>
+</SpimData>

@@ -12,6 +12,8 @@ pub enum Error {
     Opaque { name: String },
     #[error("the movie encoder failed: {0}")]
     Encode(String),
+    #[error("the movie decoder failed: {0}")]
+    Decode(String),
     #[error("failed to write {}: {detail}", path.display())]
     Write { path: PathBuf, detail: String },
     #[error("the movie encoder stopped before the movie was complete")]
