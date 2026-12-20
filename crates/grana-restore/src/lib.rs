@@ -1,5 +1,8 @@
 mod gpu;
+mod spill;
 mod tile;
+
+pub use spill::Spill;
 
 use std::sync::OnceLock;
 
@@ -48,25 +51,25 @@ pub struct JointParams {
 
 pub type JointProgress<'a> = dyn FnMut(u32, u32) + 'a;
 
-pub type JointState<'a> = dyn FnMut(u32, &[f32]) -> Result<(), String> + 'a;
+pub type JointState<'a> = dyn FnMut(u32, &Spill) -> Result<(), String> + 'a;
 
 pub type JointRetry<'a> = dyn FnMut(u32, &str) + 'a;
 
 pub type JointPlanned<'a> = dyn FnMut(u32, u64) + 'a;
 
 pub struct JointOutcome {
-    values: Vec<f32>,
+    state: Spill,
     peak_gpu_bytes: u64,
     retries: u32,
 }
 
 impl JointOutcome {
-    pub fn values(&self) -> &[f32] {
-        &self.values
+    pub fn state(&self) -> &Spill {
+        &self.state
     }
 
-    pub fn into_values(self) -> Vec<f32> {
-        self.values
+    pub fn into_state(self) -> Spill {
+        self.state
     }
 
     pub fn peak_gpu_bytes(&self) -> u64 {
@@ -403,7 +406,7 @@ impl Restorer {
     pub fn joint_restore(
         &self,
         shared: &JointGrid,
-        initial: Vec<f32>,
+        initial: Spill,
         views: &[JointView<'_>],
         params: JointParams,
         sink: JointSink<'_>,
@@ -430,16 +433,11 @@ impl Restorer {
             "a joint restoration budgets at least one byte of host memory"
         );
         assert_eq!(
-            initial.len() as u64,
-            voxels_of(shared.dims),
+            initial.dims(),
+            shared.dims,
             "a joint restoration initial estimate holds every voxel of the shared volume"
         );
-        assert!(
-            initial
-                .iter()
-                .all(|value| value.is_finite() && *value >= 0.0),
-            "a joint restoration initial estimate holds finite nonnegative intensities"
-        );
+        initial.validate()?;
         assert!(
             !views.is_empty(),
             "a joint restoration holds at least one view"
@@ -447,7 +445,7 @@ impl Restorer {
         if params.start == params.iterations {
             (sink.progress)(params.iterations, params.iterations);
             return Ok(JointOutcome {
-                values: initial,
+                state: initial,
                 peak_gpu_bytes: 0,
                 retries: 0,
             });
@@ -459,7 +457,7 @@ impl Restorer {
             .map_err(|_| "the restore graphics lock was poisoned".to_string())?
             .joint_restore(
                 shared,
-                &initial,
+                initial,
                 views,
                 cancel,
                 gpu::JointRun {

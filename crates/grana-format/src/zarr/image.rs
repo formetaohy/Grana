@@ -187,7 +187,7 @@ impl Image {
     pub fn version(&self) -> Option<&str> {
         match &self.kind {
             Kind::Group(image) => Some(image.version()),
-            Kind::Scene(_) => None,
+            Kind::Scene(_) => Some("0.6"),
         }
     }
 
@@ -266,14 +266,14 @@ impl Image {
     pub(crate) fn systems(&self) -> &[metadata::System] {
         match &self.kind {
             Kind::Group(image) => image.systems(),
-            Kind::Scene(_) => &[],
+            Kind::Scene(scene) => scene.systems(),
         }
     }
 
     pub(crate) fn transforms(&self) -> usize {
         match &self.kind {
             Kind::Group(image) => image.transforms,
-            Kind::Scene(_) => 0,
+            Kind::Scene(scene) => scene.transforms(),
         }
     }
 
@@ -320,11 +320,8 @@ impl GroupImage {
         for dataset in datasets {
             let array_path = crate::zarr::hcs::join(group, &dataset.path);
             let array = Arc::new(open_array(readable.clone(), &array_path)?);
-            if metadata.label_image && array.data_type() == &zarrs::array::data_type::bool() {
-                return Err(Error::Unsupported {
-                    path: array_path.clone(),
-                    detail: "label images hold integer voxels, not booleans".to_string(),
-                });
+            if metadata.label_image {
+                crate::zarr::element::label_type(&array_path, array.data_type())?;
             }
             let level_element = crate::zarr::element::of(&tag, &array)?;
             match element {

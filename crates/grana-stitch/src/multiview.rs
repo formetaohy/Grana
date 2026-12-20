@@ -6,7 +6,7 @@ use grana_archive::{Block, Channel as WriteChannel, Fill, ImageSpec};
 use grana_exec::Cancel;
 use grana_image::{Image, Source};
 use grana_optics::{Kernel, Psf};
-use grana_restore::{DEFAULT_JOINT_BUDGET, JointGrid, JointParams, JointView, Restorer};
+use grana_restore::{DEFAULT_JOINT_BUDGET, JointGrid, JointParams, JointView, Restorer, Spill};
 use grana_volume::{
     Calibration, ChannelInfo, Extent, Intensity, Level, NoData, Spacing, VoxelData, VoxelFormat,
     VoxelSemantics,
@@ -279,7 +279,7 @@ pub fn deconvolve(
         extent: dataset.extent,
         spacing: dataset.spacing,
         origin: dataset.origin,
-        values: restored.values,
+        values: restored.state.read_all().map_err(Error::new)?,
     })
 }
 
@@ -346,7 +346,7 @@ pub fn deconvolve_to(
             memory: memory_budget,
         },
     )?;
-    let values = restored.values;
+    let state = restored.state;
     let resumed_iterations = restored.resumed;
     let peak_gpu_bytes = restored.peak_gpu_bytes;
     let retries = restored.retries;
@@ -355,8 +355,7 @@ pub fn deconvolve_to(
     let spacing = dataset.spacing.axes();
     let placement =
         [0, 1, 2].map(|axis| dataset.origin[axis] + 0.5 * axes[axis] as f32 * spacing[axis]);
-    let low = values.iter().copied().fold(f32::INFINITY, f32::min);
-    let high = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let (low, high) = state.min_max().map_err(Error::new)?;
     let source = meta.info.intensity();
     let data = Intensity::new(low.min(source.min()), high.max(source.max()));
     let channels = [WriteChannel {
@@ -376,26 +375,14 @@ pub fn deconvolve_to(
         semantics: VoxelSemantics::Scalar,
     }];
     let levels = levels_of(extent, dataset.spacing);
-    let dims = dims_of(extent);
     let fill = |block: Block| -> Result<VoxelData, String> {
         assert_eq!(
             block.level, 0,
             "a deconvolved volume fills its finest level"
         );
-        let mut out = vec![0.0f32; block.voxels()];
-        for z in 0..block.extent[2] as usize {
-            for y in 0..block.extent[1] as usize {
-                for x in 0..block.extent[0] as usize {
-                    let source = (block.origin[0] as usize + x)
-                        + dims[0]
-                            * ((block.origin[1] as usize + y)
-                                + dims[1] * (block.origin[2] as usize + z));
-                    out[x + block.extent[0] as usize * (y + block.extent[1] as usize * z)] =
-                        values[source];
-                }
-            }
-        }
-        Ok(VoxelData::F32(out))
+        state
+            .read_region(block.origin, block.extent)
+            .map(VoxelData::F32)
     };
     let name = output.file_stem().map_or_else(
         || "deconvolved".to_string(),
@@ -420,9 +407,16 @@ pub fn deconvolve_to(
         sidecar: None,
         metadata: &[],
     };
+    let baseline = grana_log::memory::meter().bytes;
+    let writer_budget = memory_budget.map(|budget| budget.saturating_sub(baseline));
     let written = match checkpoint {
-        Some(resume) => grana_format::zarr::write_image_resumable(output, &mut image, resume),
-        None => grana_format::zarr::write_image(output, &mut image),
+        Some(resume) => grana_format::zarr::write_image_resumable_budgeted(
+            output,
+            &mut image,
+            resume,
+            writer_budget,
+        ),
+        None => grana_format::zarr::write_image_budgeted(output, &mut image, writer_budget),
     }
     .map_err(|error| Error::new(error.to_string()))?;
     if let Some(iterations) = iterations {
@@ -557,7 +551,7 @@ fn kernel_of(psf: &Psf, spacing: Spacing, source: &Source) -> Result<Kernel, Err
 }
 
 struct Restored {
-    values: Vec<f32>,
+    state: Spill,
     resumed: u64,
     peak_gpu_bytes: u64,
     retries: u32,
@@ -585,85 +579,62 @@ fn restore(
     let extent = dataset.extent;
     let spacing = dataset.spacing;
     let origin = dataset.origin;
-    let shared = dims_of(extent);
-    let count = shared[0] * shared[1] * shared[2];
-    if let Some(budget) = memory_budget {
-        let fixed = count as u64 * 12;
-        if budget <= fixed {
-            return Err(Error::new(format!(
-                "the deconvolution needs at least {:.1} MiB of host memory for its full volume buffers, above the {:.1} MiB --memory-budget; raise --memory-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
-                fixed as f64 / (1u64 << 20) as f64,
-                budget as f64 / (1u64 << 20) as f64,
-            )));
-        }
-    }
+    let shared = dims32(extent);
     let blend_edge = 32u32;
     let planes = extent.z().div_ceil(blend_edge) as usize;
     let total = planes + settings.iterations as usize;
     let base = planes;
     let mut start = 0u32;
     let mut resumed = 0u64;
-    let mut saved = None;
-    if let Some(checkpoint) = checkpoint.as_deref() {
-        saved = checkpoint.load(count)?;
-    }
-    let estimate = match saved {
-        Some((iteration, values)) => {
-            if iteration > settings.iterations {
-                return Err(Error::new(format!(
-                    "the deconvolution checkpoint holds iteration {iteration} and the run stops at {}",
-                    settings.iterations
-                )));
-            }
-            start = iteration;
-            resumed = u64::from(iteration.max(1));
-            values
-        }
-        None => {
-            let grid = fusion::Grid::new(origin, spacing);
-            let fused_views = views
-                .iter()
-                .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
-                .collect::<Vec<_>>();
-            let mut estimate = vec![0.0f32; count];
-            let mut blended = 0usize;
-            for z in (0..extent.z()).step_by(blend_edge as usize) {
-                if cancel.cancelled() {
-                    return Err(Error::new(CANCELLED));
-                }
-                let depth = blend_edge.min(extent.z() - z);
-                for y in (0..extent.y()).step_by(blend_edge as usize) {
-                    let height = blend_edge.min(extent.y() - y);
-                    for x in (0..extent.x()).step_by(blend_edge as usize) {
-                        let width = blend_edge.min(extent.x() - x);
-                        let block = fusion::Region::new([x, y, z], [width, height, depth]);
-                        let mut values = vec![0.0f32; block.voxels()];
-                        fusion::blend(&grid, block, &fused_views, &mut values)?;
-                        for dz in 0..depth as usize {
-                            for dy in 0..height as usize {
-                                let global = (x as usize)
-                                    + shared[0]
-                                        * ((y as usize + dy) + shared[1] * (z as usize + dz));
-                                let local = width as usize * (dy + height as usize * dz);
-                                estimate[global..global + width as usize]
-                                    .copy_from_slice(&values[local..local + width as usize]);
-                            }
-                        }
-                    }
-                }
-                blended += 1;
-                (*notify.borrow_mut())(DeconvolveUpdate::Progress(
-                    Stage::Restore,
-                    blended.min(planes),
-                    total,
-                ));
-            }
-            if let Some(checkpoint) = checkpoint.as_deref_mut() {
-                checkpoint.record(0, &estimate)?;
-            }
-            estimate
-        }
+    let mut estimate = Spill::create(shared).map_err(Error::new)?;
+    let saved = match checkpoint.as_deref() {
+        Some(checkpoint) => checkpoint.load(&mut estimate)?,
+        None => None,
     };
+    if let Some(iteration) = saved {
+        if iteration > settings.iterations {
+            return Err(Error::new(format!(
+                "the deconvolution checkpoint holds iteration {iteration} and the run stops at {}",
+                settings.iterations
+            )));
+        }
+        start = iteration;
+        resumed = u64::from(iteration.max(1));
+    } else {
+        let grid = fusion::Grid::new(origin, spacing);
+        let fused_views = views
+            .iter()
+            .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
+            .collect::<Vec<_>>();
+        let mut blended = 0usize;
+        for z in (0..extent.z()).step_by(blend_edge as usize) {
+            if cancel.cancelled() {
+                return Err(Error::new(CANCELLED));
+            }
+            let depth = blend_edge.min(extent.z() - z);
+            for y in (0..extent.y()).step_by(blend_edge as usize) {
+                let height = blend_edge.min(extent.y() - y);
+                for x in (0..extent.x()).step_by(blend_edge as usize) {
+                    let width = blend_edge.min(extent.x() - x);
+                    let block = fusion::Region::new([x, y, z], [width, height, depth]);
+                    let mut values = vec![0.0f32; block.voxels()];
+                    fusion::blend(&grid, block, &fused_views, &mut values)?;
+                    estimate
+                        .write_region([x, y, z], [width, height, depth], &values)
+                        .map_err(Error::new)?;
+                }
+            }
+            blended += 1;
+            (*notify.borrow_mut())(DeconvolveUpdate::Progress(
+                Stage::Restore,
+                blended.min(planes),
+                total,
+            ));
+        }
+        if let Some(checkpoint) = checkpoint.as_deref_mut() {
+            checkpoint.record(0, &estimate)?;
+        }
+    }
     (*notify.borrow_mut())(DeconvolveUpdate::Progress(
         Stage::Restore,
         base + start as usize,
@@ -693,7 +664,7 @@ fn restore(
             base + total_iterations as usize,
         ));
     };
-    let mut save = |iteration: u32, values: &[f32]| -> Result<(), String> {
+    let mut save = |iteration: u32, values: &Spill| -> Result<(), String> {
         if let Some(checkpoint) = checkpoint.as_deref_mut() {
             checkpoint
                 .record(iteration, values)
@@ -714,12 +685,14 @@ fn restore(
             budget_bytes: gpu_budget,
         });
     };
+    let restorer = Restorer::shared().map_err(Error::new)?;
+    let baseline = grana_log::memory::meter().bytes;
+    let host_memory = memory_budget.map(|budget| budget.saturating_sub(baseline));
     let outcome = {
         let sink = grana_restore::JointSink::new(&mut iterations, &mut save)
             .with_retry(&mut retry)
             .with_planned(&mut planned);
-        Restorer::shared()
-            .map_err(Error::new)?
+        restorer
             .joint_restore(
                 &shared_grid,
                 estimate,
@@ -729,7 +702,7 @@ fn restore(
                     tikhonov: settings.tikhonov,
                     start,
                     budget: gpu_budget,
-                    memory: memory_budget,
+                    memory: host_memory,
                 },
                 sink,
                 cancel,
@@ -740,7 +713,7 @@ fn restore(
     let peak_gpu_bytes = outcome.peak_gpu_bytes();
     let retries = outcome.retries();
     Ok(Restored {
-        values: outcome.into_values(),
+        state: outcome.into_state(),
         resumed,
         peak_gpu_bytes,
         retries,
@@ -759,14 +732,6 @@ fn affine_of(warp: &Warp) -> Result<([[f32; 3]; 3], [f32; 3]), Error> {
             "a multi-view view carries an affine registration warp",
         )),
     }
-}
-
-fn dims_of(extent: Extent) -> [usize; 3] {
-    [
-        extent.x() as usize,
-        extent.y() as usize,
-        extent.z() as usize,
-    ]
 }
 
 fn levels_of(extent: Extent, spacing: Spacing) -> Vec<Level> {

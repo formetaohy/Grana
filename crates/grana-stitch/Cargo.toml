@@ -13,6 +13,7 @@ grana-archive = { workspace = true }
 grana-checkpoint = { workspace = true }
 grana-file = { workspace = true }
 grana-exec = { workspace = true }
+grana-log = { workspace = true }
 grana-warp = { workspace = true }
 grana-image = { workspace = true }
 grana-net = { workspace = true }

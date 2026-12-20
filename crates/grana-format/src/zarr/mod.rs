@@ -22,6 +22,7 @@ mod parallel;
 mod plan;
 mod root;
 mod scene;
+mod scene_write;
 mod schema;
 mod selection;
 mod shape;
@@ -52,6 +53,7 @@ pub use label::{
 pub use outline::Outline;
 pub use ozx::is_archive;
 pub use root::Root;
+pub use scene_write::SceneWriter;
 pub use selection::Selection;
 pub use space::{image_space, label_space};
 pub use spatial::{
@@ -59,7 +61,7 @@ pub use spatial::{
     images as spatial_images, inventory as spatial_inventory, validate_spatial,
 };
 pub use spatial_write::{
-    CircleRow, LabelFill, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec,
+    CircleRow, LabelFill, PointRow, PointsSpec, PolygonRow, ShapeKind, ShapesSpec, SpatialFormat,
     SpatialImageSpec, SpatialLabelSpec, SpatialStore, TableColumn, TableEmbed, TableMatrix,
     TableSpec, TableUns,
 };
@@ -68,4 +70,7 @@ pub use tile::{Decode, clear as clear_decode_cache, drain as drain_decode};
 pub use validate::{
     Kind as ValidationKind, Validation, calibration_name, validate as validate_store,
 };
-pub use write::{Resume, resume_chunks, write_image, write_image_resumable};
+pub use write::{
+    Resume, resume_chunks, write_image, write_image_budgeted, write_image_resumable,
+    write_image_resumable_budgeted,
+};

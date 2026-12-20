@@ -45,10 +45,47 @@ pub enum ShapeKind {
     Polygons(Vec<PolygonRow>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpatialFormat {
+    Storage04,
+    Storage05Draft,
+}
+
+impl SpatialFormat {
+    fn container_version(self) -> &'static str {
+        match self {
+            Self::Storage04 => "0.2",
+            Self::Storage05Draft => "0.3-dev",
+        }
+    }
+
+    fn raster_element_version(self) -> &'static str {
+        match self {
+            Self::Storage04 => "0.3",
+            Self::Storage05Draft => "0.4",
+        }
+    }
+
+    fn shapes_version(self) -> &'static str {
+        match self {
+            Self::Storage04 => "0.3",
+            Self::Storage05Draft => "0.4",
+        }
+    }
+
+    fn points_version(self) -> &'static str {
+        match self {
+            Self::Storage04 => "0.2",
+            Self::Storage05Draft => "0.3",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ShapesSpec {
     pub name: String,
     pub kind: ShapeKind,
+    pub calibration: Calibration,
 }
 
 #[derive(Clone, Debug)]
@@ -61,6 +98,7 @@ pub struct PointRow {
 pub struct PointsSpec {
     pub name: String,
     pub rows: Vec<PointRow>,
+    pub calibration: Calibration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +189,7 @@ pub struct SpatialLabelSpec<'a> {
     pub levels: &'a [Level],
     pub placement: [f32; 3],
     pub orientations: [Option<Orientation>; 3],
+    pub calibration: Calibration,
     pub fill: &'a LabelFill<'a>,
     pub cancel: &'a Cancel,
     pub progress: &'a mut dyn FnMut(usize, usize),
@@ -162,6 +201,7 @@ pub struct SpatialStore {
     atomic: Option<grana_file::Atomic>,
     cleanup: Option<PathBuf>,
     archive: bool,
+    format: SpatialFormat,
     labels: Vec<String>,
     names: HashSet<String>,
     children: BTreeMap<String, BTreeSet<String>>,
@@ -177,6 +217,10 @@ impl Drop for SpatialStore {
 
 impl SpatialStore {
     pub fn create(path: &Path) -> Result<Self, Error> {
+        Self::create_with_format(path, SpatialFormat::Storage04)
+    }
+
+    pub fn create_with_format(path: &Path, format: SpatialFormat) -> Result<Self, Error> {
         if crate::zarr::ozx::is_archive(path) {
             if path.is_dir() {
                 return Err(fault(path, "the destination is a folder".to_string()));
@@ -193,6 +237,7 @@ impl SpatialStore {
                 atomic: None,
                 cleanup: Some(staging),
                 archive: true,
+                format,
                 labels: Vec::new(),
                 names: HashSet::new(),
                 children,
@@ -214,6 +259,7 @@ impl SpatialStore {
             atomic: Some(atomic),
             cleanup: None,
             archive: false,
+            format,
             labels: Vec::new(),
             names: HashSet::new(),
             children,
@@ -249,14 +295,14 @@ impl SpatialStore {
 
     pub fn image(&mut self, spec: &mut SpatialImageSpec<'_>) -> Result<(), Error> {
         self.claim(spec.name)?;
-        image(self.staging(), spec).map_err(|detail| fault(&self.root, detail))?;
+        image(self.staging(), spec, self.format).map_err(|detail| fault(&self.root, detail))?;
         self.link("images", spec.name);
         Ok(())
     }
 
     pub fn label(&mut self, spec: &mut SpatialLabelSpec<'_>) -> Result<(), Error> {
         self.claim(spec.name)?;
-        label(self.staging(), spec).map_err(|detail| fault(&self.root, detail))?;
+        label(self.staging(), spec, self.format).map_err(|detail| fault(&self.root, detail))?;
         self.labels.push(spec.name.to_string());
         self.link("", "labels");
         self.link("labels", spec.name);
@@ -269,16 +315,27 @@ impl SpatialStore {
         self.link("shapes", &spec.name);
         write_group(self.staging(), Path::new("shapes"), json!({}))
             .map_err(|detail| fault(&self.root, detail))?;
-        let (axes, transform) = element_transform(&["x", "y"]);
+        let attributes = match self.format {
+            SpatialFormat::Storage04 => {
+                let (axes, transform) = element_transform(&["x", "y"]);
+                json!({
+                    "encoding-type": "ngff:shapes",
+                    "axes": axes,
+                    "coordinateTransformations": [transform],
+                    "spatialdata_attrs": { "version": self.format.shapes_version() },
+                })
+            }
+            SpatialFormat::Storage05Draft => named_element_attributes(
+                "ngff:shapes",
+                &["x", "y"],
+                unit_of(spec.calibration),
+                self.format.shapes_version(),
+            ),
+        };
         write_group(
             self.staging(),
             &Path::new("shapes").join(&spec.name),
-            json!({
-                "encoding-type": "ngff:shapes",
-                "axes": axes,
-                "coordinateTransformations": [transform],
-                "spatialdata_attrs": { "version": "0.3" },
-            }),
+            attributes,
         )
         .map_err(|detail| fault(&self.root, detail))?;
         shapes::shapes(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
@@ -293,16 +350,27 @@ impl SpatialStore {
         self.link(&format!("{element}/points.parquet"), "part.0.parquet");
         write_group(self.staging(), Path::new("points"), json!({}))
             .map_err(|detail| fault(&self.root, detail))?;
-        let (axes, transform) = element_transform(&["x", "y", "z"]);
+        let attributes = match self.format {
+            SpatialFormat::Storage04 => {
+                let (axes, transform) = element_transform(&["x", "y", "z"]);
+                json!({
+                    "encoding-type": "ngff:points",
+                    "axes": axes,
+                    "coordinateTransformations": [transform],
+                    "spatialdata_attrs": { "version": self.format.points_version() },
+                })
+            }
+            SpatialFormat::Storage05Draft => named_element_attributes(
+                "ngff:points",
+                &["x", "y", "z"],
+                unit_of(spec.calibration),
+                self.format.points_version(),
+            ),
+        };
         write_group(
             self.staging(),
             &Path::new("points").join(&spec.name),
-            json!({
-                "encoding-type": "ngff:points",
-                "axes": axes,
-                "coordinateTransformations": [transform],
-                "spatialdata_attrs": { "version": "0.2" },
-            }),
+            attributes,
         )
         .map_err(|detail| fault(&self.root, detail))?;
         shapes::points(self.staging(), spec).map_err(|detail| fault(&self.root, detail))
@@ -376,21 +444,23 @@ impl SpatialStore {
             atomic,
             cleanup,
             archive,
+            format,
             labels,
             children,
             ..
         } = &mut self;
         if !labels.is_empty() {
-            write_group(
-                staging,
-                Path::new("labels"),
-                json!({
-                    "ome": {
-                        "labels": labels,
-                    }
+            let ome = match *format {
+                SpatialFormat::Storage04 => json!({
+                    "labels": labels,
                 }),
-            )
-            .map_err(|detail| fault(root, detail))?;
+                SpatialFormat::Storage05Draft => json!({
+                    "version": "0.6",
+                    "labels": labels,
+                }),
+            };
+            write_group(staging, Path::new("labels"), json!({ "ome": ome }))
+                .map_err(|detail| fault(root, detail))?;
         }
         let manifest = children
             .iter()
@@ -411,7 +481,7 @@ impl SpatialStore {
             Path::new(""),
             json!({
                 "spatialdata_attrs": {
-                    "version": "0.2",
+                    "version": format.container_version(),
                     "spatialdata_software_version": format!("grana {}", env!("CARGO_PKG_VERSION")),
                 },
                 "grana": { "children": manifest },
@@ -663,6 +733,14 @@ fn group_path(path: &Path) -> String {
     text
 }
 
+fn unit_of(calibration: Calibration) -> &'static str {
+    if calibration.measured() {
+        "micrometer"
+    } else {
+        "unit"
+    }
+}
+
 fn element_transform(axes: &[&str]) -> (Vec<Value>, Value) {
     let specs = axes.iter().map(|axis| json!(axis)).collect::<Vec<_>>();
     let input_axes = axes
@@ -697,12 +775,48 @@ fn element_transform(axes: &[&str]) -> (Vec<Value>, Value) {
     )
 }
 
+fn named_element_attributes(kind: &str, axes: &[&str], unit: &str, version: &str) -> Value {
+    let input_axes = axes
+        .iter()
+        .map(|axis| spatial_axis(axis, Some(unit), None))
+        .collect::<Vec<_>>();
+    let output_axes = ["x", "y", "z"]
+        .into_iter()
+        .filter(|axis| axes.contains(axis))
+        .map(|axis| spatial_axis(axis, Some(unit), None))
+        .collect::<Vec<_>>();
+    let mut rows = vec![vec![0.0; axes.len() + 1]; output_axes.len()];
+    for (row, axis) in output_axes.iter().enumerate() {
+        let name = axis["name"].as_str().expect("an output axis is named");
+        let input = axes
+            .iter()
+            .position(|held| *held == name)
+            .expect("an output axis names an input axis");
+        rows[row][input] = 1.0;
+    }
+    json!({
+        "encoding-type": kind,
+        "axes": axes.iter().map(|axis| json!(axis)).collect::<Vec<_>>(),
+        "coordinateSystems": [
+            { "name": "physical", "axes": input_axes },
+            { "name": "global", "axes": output_axes },
+        ],
+        "coordinateTransformations": [{
+            "type": "affine",
+            "input": { "name": "physical" },
+            "output": { "name": "global" },
+            "affine": rows,
+        }],
+        "spatialdata_attrs": { "version": version },
+    })
+}
+
 struct RasterTransform {
     axes: Vec<Value>,
     input_axes: Vec<Value>,
     output_axes: Vec<Value>,
     rows: Vec<Vec<f64>>,
-    datasets: Vec<Value>,
+    scales: Vec<Vec<f64>>,
 }
 
 fn spatial_axis(name: &str, unit: Option<&str>, orientation: Option<Orientation>) -> Value {
@@ -790,8 +904,8 @@ fn raster_transform(
         };
     }
     let base = shape::extent(levels[0]);
-    let mut datasets = Vec::with_capacity(levels.len());
-    for (level_index, level) in levels.iter().enumerate() {
+    let mut scales = Vec::with_capacity(levels.len());
+    for level in levels {
         let extent = shape::extent(*level);
         let ratio = [0, 1, 2].map(|axis| f64::from(base[axis]) / f64::from(extent[axis]));
         let scale = if image {
@@ -799,25 +913,33 @@ fn raster_transform(
         } else {
             vec![ratio[2], ratio[1], ratio[0]]
         };
-        datasets.push(json!({
-            "path": level_index.to_string(),
-            "coordinateTransformations": [{ "type": "scale", "scale": scale }],
-        }));
+        scales.push(scale);
     }
     Ok(RasterTransform {
         axes: axis_json,
         input_axes,
         output_axes,
         rows,
-        datasets,
+        scales,
     })
 }
 
 fn multiscale(name: &str, transform: RasterTransform) -> Value {
+    let datasets = transform
+        .scales
+        .iter()
+        .enumerate()
+        .map(|(index, scale)| {
+            json!({
+                "path": index.to_string(),
+                "coordinateTransformations": [{ "type": "scale", "scale": scale }],
+            })
+        })
+        .collect::<Vec<_>>();
     json!([{
         "name": name,
         "axes": transform.axes,
-        "datasets": transform.datasets,
+        "datasets": datasets,
         "coordinateTransformations": [{
             "type": "affine",
             "input": { "name": "physical", "axes": transform.input_axes },
@@ -827,7 +949,60 @@ fn multiscale(name: &str, transform: RasterTransform) -> Value {
     }])
 }
 
-fn image(root: &Path, spec: &mut SpatialImageSpec<'_>) -> Result<(), String> {
+fn multiscale_named(name: &str, transform: RasterTransform) -> Value {
+    let image = transform.axes.len() == 4;
+    let rows = if image {
+        transform
+            .rows
+            .iter()
+            .map(|row| vec![row[1], row[2], row[3], row[4]])
+            .collect::<Vec<_>>()
+    } else {
+        transform.rows.clone()
+    };
+    let mut transformations = Vec::new();
+    if image {
+        transformations.push(json!({
+            "type": "projectAxis",
+            "droppedInputs": [0],
+            "createdOutputs": [],
+        }));
+    }
+    transformations.push(json!({ "type": "affine", "affine": rows }));
+    let datasets = transform
+        .scales
+        .iter()
+        .enumerate()
+        .map(|(index, scale)| {
+            crate::zarr::schema::dataset(
+                crate::zarr::schema::Schema::Named,
+                &index.to_string(),
+                scale,
+                &vec![0.0; scale.len()],
+            )
+        })
+        .collect::<Vec<_>>();
+    json!([{
+        "name": name,
+        "coordinateSystems": [
+            { "name": "physical", "axes": transform.input_axes },
+            { "name": "global", "axes": transform.output_axes },
+        ],
+        "datasets": datasets,
+        "coordinateTransformations": [{
+            "type": "sequence",
+            "input": { "name": "physical" },
+            "output": { "name": "global" },
+            "transformations": transformations,
+        }],
+    }])
+}
+
+fn image(
+    root: &Path,
+    spec: &mut SpatialImageSpec<'_>,
+    format: SpatialFormat,
+) -> Result<(), String> {
     assert!(
         !spec.name.trim().is_empty(),
         "a SpatialData image carries a name"
@@ -862,23 +1037,25 @@ fn image(root: &Path, spec: &mut SpatialImageSpec<'_>) -> Result<(), String> {
         }),
         "every SpatialData channel shares the sample format and fill value"
     );
-    let unit = if spec.calibration.measured() {
-        "micrometer"
-    } else {
-        "unit"
-    };
+    let unit = unit_of(spec.calibration);
     let transform = raster_transform(spec.levels, spec.placement, true, spec.orientations, unit)?;
-    let multiscales = multiscale(spec.name, transform);
+    let (version, multiscales) = match format {
+        SpatialFormat::Storage04 => (DRAFT_VERSION, multiscale(spec.name, transform)),
+        SpatialFormat::Storage05Draft => ("0.6", multiscale_named(spec.name, transform)),
+    };
     let mut attributes = Map::new();
     attributes.insert(
         "ome".to_string(),
         json!({
-            "version": DRAFT_VERSION,
+            "version": version,
             "multiscales": multiscales,
             "omero": super::write::omero(spec.channels),
         }),
     );
-    attributes.insert("spatialdata_attrs".to_string(), json!({ "version": "0.3" }));
+    attributes.insert(
+        "spatialdata_attrs".to_string(),
+        json!({ "version": format.raster_element_version() }),
+    );
     attributes.insert(
         grana_archive::ANNOTATION.to_string(),
         Value::Object(super::write::annotations(spec.channels, spec.calibration)),
@@ -1056,7 +1233,11 @@ impl Sample for u32 {
     }
 }
 
-fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
+fn label(
+    root: &Path,
+    spec: &mut SpatialLabelSpec<'_>,
+    format: SpatialFormat,
+) -> Result<(), String> {
     assert!(
         !spec.name.trim().is_empty() && !spec.name.contains('/') && !spec.name.contains('\\'),
         "a SpatialData label image name is a path segment"
@@ -1086,9 +1267,12 @@ fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
         spec.placement,
         false,
         spec.orientations,
-        "unit",
+        unit_of(spec.calibration),
     )?;
-    let multiscales = multiscale(spec.name, transform);
+    let (version, multiscales, label_version) = match format {
+        SpatialFormat::Storage04 => (DRAFT_VERSION, multiscale(spec.name, transform), "0.5"),
+        SpatialFormat::Storage05Draft => ("0.6", multiscale_named(spec.name, transform), "0.6"),
+    };
     let colors = (1..=spec.labels)
         .map(|label| {
             json!({
@@ -1113,15 +1297,15 @@ fn label(root: &Path, spec: &mut SpatialLabelSpec<'_>) -> Result<(), String> {
         &group,
         json!({
             "ome": {
-                "version": DRAFT_VERSION,
+                "version": version,
                 "multiscales": multiscales,
                 "image-label": {
-                    "version": "0.5",
+                    "version": label_version,
                     "colors": colors,
                     "properties": properties,
                 },
             },
-            "spatialdata_attrs": { "version": "0.3" },
+            "spatialdata_attrs": { "version": format.raster_element_version() },
         }),
     )?;
     let store = store(root)?;
@@ -1349,6 +1533,7 @@ mod tests {
             levels: &levels,
             placement,
             orientations,
+            calibration: Calibration::Recorded,
             fill: &label_fill,
             cancel: &cancel,
             progress: &mut label_progress,
@@ -1367,11 +1552,13 @@ mod tests {
                         [0.0, 0.0],
                     ]]],
                 }]),
+                calibration: Calibration::Recorded,
             })
             .unwrap();
         store
             .points(&PointsSpec {
                 name: "points-spots".to_string(),
+                calibration: Calibration::Recorded,
                 rows: vec![PointRow {
                     row_id: 8,
                     position: [1.5, 2.5, 3.5],
@@ -1921,6 +2108,7 @@ mod tests {
             levels: &levels,
             placement: [10.0, 20.0, 30.0],
             orientations,
+            calibration: Calibration::Declared,
             fill: &label_fill,
             cancel: &cancel,
             progress: &mut label_progress,
@@ -2078,6 +2266,7 @@ mod tests {
                         [0.0, 0.0],
                     ]]],
                 }]),
+                calibration: Calibration::Recorded,
             })
             .unwrap();
         store
@@ -2246,6 +2435,7 @@ mod tests {
             .shapes(&ShapesSpec {
                 name: "spots".to_string(),
                 kind: ShapeKind::Polygons(vec![polygon(7), polygon(8)]),
+                calibration: Calibration::Declared,
             })
             .unwrap();
         store
@@ -2477,6 +2667,249 @@ mod tests {
             "{:?}",
             tables.notices()
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spatial_store_writes_and_reads_storage_05_draft_with_named_systems() {
+        let root =
+            std::env::temp_dir().join(format!("grana-spatial-05-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let levels = [Level::new(
+            Extent::new(4, 3, 2),
+            Spacing::new(0.5, 0.7, 1.5),
+        )];
+        let placement = [1.0, 2.0, 3.0];
+        let channel = Channel {
+            name: "DAPI",
+            tint: [0.2, 0.4, 0.8],
+            data: Intensity::new(0.0, 2000.0),
+            window: Intensity::new(0.0, 2000.0),
+            background: 100.0,
+            color_table: None,
+            illumination: None,
+            appearance: None,
+            no_data: NoData::U16(0),
+            semantics: grana_volume::VoxelSemantics::Scalar,
+        };
+        let cancel = Cancel::new();
+        let fill = |block: Block| -> Result<VoxelData, String> {
+            Ok(VoxelData::U16(vec![7; block.voxels()]))
+        };
+        let mut progress = |_: usize, _: usize| {};
+        let mut store =
+            SpatialStore::create_with_format(&root, SpatialFormat::Storage05Draft).unwrap();
+        let mut image = SpatialImageSpec {
+            name: "img-t0000",
+            channels: std::slice::from_ref(&channel),
+            levels: &levels,
+            placement,
+            sample: VoxelFormat::U16,
+            calibration: Calibration::Recorded,
+            orientations: [None; 3],
+            fill: &fill,
+            cancel: &cancel,
+            progress: &mut progress,
+        };
+        store.image(&mut image).unwrap();
+        let label_fill = |_: usize,
+                          _: u32,
+                          _: [u32; 3],
+                          extent: [u32; 3],
+                          data: &mut [u32]|
+         -> Result<(), String> {
+            let count = (extent[0] * extent[1] * extent[2]) as usize;
+            for value in data.iter_mut().take(count) {
+                *value = 1;
+            }
+            Ok(())
+        };
+        let properties = vec![(1, "Object 1".to_string())];
+        let mut label_progress = |_: usize, _: usize| {};
+        let mut label = SpatialLabelSpec {
+            name: "spots-t0000",
+            labels: 1,
+            color: [1.0, 0.0, 0.0],
+            opacity: 1.0,
+            properties: &properties,
+            levels: &levels,
+            placement,
+            orientations: [None; 3],
+            calibration: Calibration::Recorded,
+            fill: &label_fill,
+            cancel: &cancel,
+            progress: &mut label_progress,
+        };
+        store.label(&mut label).unwrap();
+        store
+            .shapes(&ShapesSpec {
+                name: "spots-shapes".to_string(),
+                kind: ShapeKind::Circles(vec![CircleRow {
+                    row_id: 7,
+                    center: [1.5, 2.5],
+                    radius: 1.5,
+                }]),
+                calibration: Calibration::Recorded,
+            })
+            .unwrap();
+        store
+            .points(&PointsSpec {
+                name: "spots-points".to_string(),
+                rows: vec![PointRow {
+                    row_id: 8,
+                    position: [1.5, 2.5, 3.5],
+                }],
+                calibration: Calibration::Recorded,
+            })
+            .unwrap();
+        store.commit().unwrap();
+        let report = crate::zarr::validate_store(&root).unwrap();
+        assert_eq!(report.kind(), crate::zarr::ValidationKind::SpatialData);
+        assert_eq!(report.version(), "0.5");
+        let root_meta: Value =
+            serde_json::from_slice(&std::fs::read(root.join("zarr.json")).unwrap()).unwrap();
+        assert_eq!(
+            root_meta["attributes"]["spatialdata_attrs"]["version"],
+            json!("0.3-dev")
+        );
+        let image_meta: Value = serde_json::from_slice(
+            &std::fs::read(root.join("images/img-t0000/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(image_meta["attributes"]["ome"]["version"], json!("0.6"));
+        assert_eq!(
+            image_meta["attributes"]["ome"]["multiscales"][0]["coordinateSystems"][0]["axes"][1]["unit"],
+            json!("micrometer")
+        );
+        assert_eq!(
+            image_meta["attributes"]["spatialdata_attrs"]["version"],
+            json!("0.4")
+        );
+        let label_meta: Value = serde_json::from_slice(
+            &std::fs::read(root.join("labels/spots-t0000/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(label_meta["attributes"]["ome"]["version"], json!("0.6"));
+        let label_array: Value = serde_json::from_slice(
+            &std::fs::read(root.join("labels/spots-t0000/0/zarr.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(label_array["data_type"], json!("uint8"));
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        let reader = crate::zarr::Image::open_spatial(handle.clone(), "/images/img-t0000").unwrap();
+        assert_eq!(reader.pyramid().level(0).extent(), Extent::new(4, 3, 2));
+        let data = reader.read_region(0, 0, 0, 0..2, 0..2, 0..1).unwrap();
+        let VoxelData::U16(values) = data else {
+            panic!("expected uint16 voxels");
+        };
+        assert_eq!(values, vec![7; 4]);
+        let labels = reader.labels().unwrap();
+        assert_eq!(labels.images().len(), 1);
+        let label = labels.get("spots-t0000").unwrap();
+        assert_eq!(
+            label.read(0, 0, &[0..1, 0..1, 0..1], [0, 0, 0]).unwrap(),
+            vec![1]
+        );
+        let elements = reader.elements().unwrap();
+        assert_eq!(elements.shapes().len(), 1);
+        match elements.shapes()[0].shape(0) {
+            crate::zarr::ShapeRef::Circle { center, radii } => {
+                assert!((center[0] - 1.5).abs() < 1e-4, "{center:?}");
+                assert!((center[1] - 2.5).abs() < 1e-4, "{center:?}");
+                assert!((radii[0] - 1.5).abs() < 1e-4, "{radii:?}");
+            }
+            other => panic!("expected a circle, got {other:?}"),
+        }
+        assert_eq!(elements.points().len(), 1);
+        assert_eq!(elements.points()[0].positions(), &[[1.5, 2.5, 3.5]]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shapes_radius_non_finite_is_warned_not_rejected() {
+        use arrow_array::{ArrayRef, BinaryArray, Float64Array, Int64Array, RecordBatch};
+        use arrow_schema::{DataType, Field, Schema};
+        use parquet::arrow::ArrowWriter;
+        use parquet::file::metadata::KeyValue;
+        use parquet::file::properties::WriterProperties;
+        use std::sync::Arc;
+
+        let root = std::env::temp_dir().join(format!(
+            "grana-spatial-nan-radius-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = SpatialStore::create(&root).unwrap();
+        store
+            .shapes(&ShapesSpec {
+                name: "spots".to_string(),
+                kind: ShapeKind::Circles(vec![CircleRow {
+                    row_id: 7,
+                    center: [1.0, 2.0],
+                    radius: 1.0,
+                }]),
+                calibration: Calibration::Declared,
+            })
+            .unwrap();
+        store.commit().unwrap();
+        let mut wkb = vec![1u8];
+        wkb.extend_from_slice(&1u32.to_le_bytes());
+        wkb.extend_from_slice(&1.0f64.to_le_bytes());
+        wkb.extend_from_slice(&2.0f64.to_le_bytes());
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("geometry", DataType::Binary, false),
+            Field::new("_row_id", DataType::Int64, false),
+            Field::new("radius", DataType::Float64, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(BinaryArray::from_iter_values([wkb.as_slice()])) as ArrayRef,
+                Arc::new(Int64Array::from(vec![7i64])),
+                Arc::new(Float64Array::from(vec![f64::NAN])),
+            ],
+        )
+        .unwrap();
+        let geo = json!({
+            "version": "1.1.0",
+            "primary_column": "geometry",
+            "columns": {
+                "geometry": {
+                    "encoding": "WKB",
+                    "geometry_types": ["Point"],
+                    "crs": null
+                }
+            }
+        });
+        let properties = WriterProperties::builder()
+            .set_key_value_metadata(Some(vec![KeyValue::new(
+                "geo".to_string(),
+                geo.to_string(),
+            )]))
+            .build();
+        let file = std::fs::File::create(root.join("shapes/spots/shapes.parquet")).unwrap();
+        let mut writer = ArrowWriter::try_new(file, schema, Some(properties)).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+        let handle = crate::zarr::Root::local(&root).unwrap();
+        let elements = crate::zarr::spatial::read_at(&handle, "/").unwrap();
+        assert_eq!(elements.shapes().len(), 1);
+        let shapes = &elements.shapes()[0];
+        assert!(
+            shapes
+                .notices()
+                .iter()
+                .any(|notice| notice.contains("not finite")),
+            "{:?}",
+            shapes.notices()
+        );
+        match shapes.shape(0) {
+            crate::zarr::ShapeRef::Circle { radii, .. } => {
+                assert!(radii[0].is_nan(), "{radii:?}");
+            }
+            other => panic!("expected a circle, got {other:?}"),
+        }
+        crate::zarr::spatial::validate(&handle).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 }

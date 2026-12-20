@@ -13,6 +13,7 @@ pub(crate) struct Plan {
     level: usize,
     extent: [u32; 3],
     block: Chunk,
+    subchunk: Chunk,
     counts: [u32; 3],
     frames: u32,
     channels: usize,
@@ -23,6 +24,7 @@ impl Plan {
         level: usize,
         extent: [u32; 3],
         block: Chunk,
+        subchunk: Chunk,
         frames: u32,
         channels: usize,
     ) -> Self {
@@ -38,6 +40,7 @@ impl Plan {
             level,
             extent,
             block,
+            subchunk,
             counts,
             frames,
             channels,
@@ -54,6 +57,10 @@ impl Plan {
 
     pub(crate) fn block(&self) -> Chunk {
         self.block
+    }
+
+    pub(crate) fn subchunk(&self) -> Chunk {
+        self.subchunk
     }
 
     pub(crate) fn count(&self) -> usize {

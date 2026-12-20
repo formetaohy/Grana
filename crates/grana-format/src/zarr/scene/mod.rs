@@ -27,6 +27,8 @@ pub(crate) struct Scene {
     members: Vec<Member>,
     levels: Vec<Level>,
     pyramid: Pyramid,
+    systems: Vec<metadata::System>,
+    transforms: usize,
 }
 
 impl Scene {
@@ -62,6 +64,17 @@ impl Scene {
         let resolved = links(&tag, transforms, &endpoints, &nodes, &matrices)?;
         let reference = reference(&images)?;
         let display = display(&systems, &nodes, &groups, &images, reference)?;
+        for (index, node) in nodes.iter().enumerate() {
+            if node.path.is_empty() && graph::route(&resolved, &nodes, index, display).is_none() {
+                return Err(grid::metadata_error(
+                    &tag,
+                    format!(
+                        "the coordinate system `{}` of the scene is not connected to the scene",
+                        node.name
+                    ),
+                ));
+            }
+        }
         let mut members = Vec::with_capacity(groups.len());
         for (index, image) in images.into_iter().enumerate() {
             let source = intrinsic(&nodes, &groups[index], &image)?;
@@ -112,7 +125,17 @@ impl Scene {
             members,
             levels: grid.levels,
             pyramid,
+            systems,
+            transforms: transforms.len(),
         })
+    }
+
+    pub(crate) fn systems(&self) -> &[metadata::System] {
+        &self.systems
+    }
+
+    pub(crate) fn transforms(&self) -> usize {
+        self.transforms
     }
 
     pub(crate) fn name(&self) -> &str {

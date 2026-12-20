@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use grana_checkpoint::{Checkpoint, Ledger};
+use grana_restore::Spill;
 
 use crate::Error;
 
@@ -112,7 +113,7 @@ impl IterationCheckpoint {
         })
     }
 
-    pub(crate) fn load(&self, expected: usize) -> Result<Option<(u32, Vec<f32>)>, Error> {
+    pub(crate) fn load(&self, spill: &mut Spill) -> Result<Option<u32>, Error> {
         let Some(block) = self.checkpoint.blocks().last() else {
             return Ok(None);
         };
@@ -122,32 +123,19 @@ impl IterationCheckpoint {
             ));
         };
         let path = self.directory.join(file.path());
-        let bytes = std::fs::read(&path).map_err(|error| io_error(&path, error))?;
-        if bytes.len() != expected * 4 {
-            return Err(Error::new(format!(
-                "the deconvolution checkpoint holds {} bytes and the volume needs {}",
-                bytes.len(),
-                expected * 4
-            )));
-        }
-        let mut values = Vec::with_capacity(expected);
-        for chunk in bytes.as_chunks::<4>().0 {
-            values.push(f32::from_le_bytes(*chunk));
-        }
-        Ok(Some((block.index() as u32, values)))
+        let file = std::fs::File::open(&path).map_err(|error| io_error(&path, error))?;
+        let mut reader = std::io::BufReader::new(file);
+        spill.read_from(&mut reader).map_err(Error::new)?;
+        Ok(Some(block.index() as u32))
     }
 
-    pub(crate) fn record(&mut self, iteration: u32, values: &[f32]) -> Result<(), Error> {
+    pub(crate) fn record(&mut self, iteration: u32, state: &Spill) -> Result<(), Error> {
         let path = self.directory.join(format!("state-{iteration:04}.bin"));
         let atomic = grana_file::Atomic::file(&path).map_err(|error| io_error(&path, error))?;
         let file = std::fs::File::create(atomic.staging())
             .map_err(|error| io_error(atomic.staging(), error))?;
         let mut writer = std::io::BufWriter::new(file);
-        for value in values {
-            writer
-                .write_all(&value.to_le_bytes())
-                .map_err(|error| io_error(&path, error))?;
-        }
+        state.write_to(&mut writer).map_err(Error::new)?;
         writer.flush().map_err(|error| io_error(&path, error))?;
         drop(writer);
         atomic.commit().map_err(|error| io_error(&path, error))?;
@@ -179,23 +167,35 @@ mod tests {
     fn iteration_checkpoint_retains_latest_state_and_clears_stale_runs() {
         let root = workspace("iteration");
         let output = root.join("volume.ome.zarr");
-        let values = [1.0f32, 2.0, 3.0, 4.0];
+        let dims = [2, 2, 1];
+        let mut values = Spill::create(dims).unwrap();
+        values
+            .write_region([0, 0, 0], dims, &[1.0, 2.0, 3.0, 4.0])
+            .unwrap();
         {
             let mut checkpoint = IterationCheckpoint::open(&output, "fp-one", false).unwrap();
             checkpoint.record(0, &values).unwrap();
-            checkpoint.record(1, &[5.0, 6.0, 7.0, 8.0]).unwrap();
+            let mut next = Spill::create(dims).unwrap();
+            next.write_region([0, 0, 0], dims, &[5.0, 6.0, 7.0, 8.0])
+                .unwrap();
+            checkpoint.record(1, &next).unwrap();
         }
         {
             let checkpoint = IterationCheckpoint::open(&output, "fp-one", true).unwrap();
-            let (iteration, loaded) = checkpoint.load(values.len()).unwrap().unwrap();
+            let mut loaded = Spill::create(dims).unwrap();
+            let iteration = checkpoint.load(&mut loaded).unwrap().unwrap();
             assert_eq!(iteration, 1);
-            assert_eq!(loaded, vec![5.0, 6.0, 7.0, 8.0]);
+            assert_eq!(
+                loaded.read_region([0, 0, 0], dims).unwrap(),
+                vec![5.0, 6.0, 7.0, 8.0]
+            );
             let directory = directory(&output, "iterations");
             assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
         }
         {
             let checkpoint = IterationCheckpoint::open(&output, "fp-two", true).unwrap();
-            assert!(checkpoint.load(values.len()).unwrap().is_none());
+            let mut loaded = Spill::create(dims).unwrap();
+            assert!(checkpoint.load(&mut loaded).unwrap().is_none());
         }
         let directory = directory(&output, "iterations");
         let mut checkpoint = IterationCheckpoint::open(&output, "fp-three", false).unwrap();

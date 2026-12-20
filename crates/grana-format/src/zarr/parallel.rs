@@ -25,8 +25,17 @@ pub(crate) fn write_each(
     progress: &mut dyn FnMut(usize, usize),
     write: impl Fn(usize) -> Result<u64, String> + Sync,
 ) -> Result<u64, String> {
+    write_each_threads(count, threads(), progress, write)
+}
+
+pub(crate) fn write_each_threads(
+    count: usize,
+    threads: usize,
+    progress: &mut dyn FnMut(usize, usize),
+    write: impl Fn(usize) -> Result<u64, String> + Sync,
+) -> Result<u64, String> {
     assert!(count > 0, "a written level holds at least one chunk");
-    let threads = threads().min(count);
+    let threads = threads.max(1).min(count);
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let bytes = AtomicU64::new(0);

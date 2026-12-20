@@ -2029,6 +2029,7 @@ fn space_factor(unit: &str) -> Option<f64> {
         "petameter" => 1e21,
         "pm" | "picometer" => 1e-6,
         "terameter" => 1e18,
+        "unit" => 1.0,
         "yard" | "yd" => 914_400.0,
         "yoctometer" => 1e-18,
         "yottameter" => 1e30,

@@ -3,13 +3,94 @@ use std::collections::VecDeque;
 use grana_exec::Cancel;
 use grana_gpu::Readback;
 use grana_gpu::layout::{storage, uniform};
+use grana_store::Scratch;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, BufferUsages, CommandEncoder, ComputePipeline, Device,
     Queue, ShaderStages,
 };
 
 use crate::tile::{Box3, PARAMS_BYTES, Plan, TilePlan};
-use crate::{JointGrid, JointSink, JointView};
+use crate::{JointGrid, JointSink, JointView, Spill};
+
+struct TileCache {
+    scratch: Option<Scratch>,
+    offsets: Vec<Vec<Option<u64>>>,
+    ready: Vec<Vec<bool>>,
+}
+
+impl TileCache {
+    fn new(plan: &Plan, views: usize) -> Result<Self, String> {
+        let mut offsets = Vec::with_capacity(plan.tiles.len());
+        let mut ready = Vec::with_capacity(plan.tiles.len());
+        let mut total = 0u64;
+        for tile in &plan.tiles {
+            let mut row = Vec::with_capacity(views);
+            let mut flags = Vec::with_capacity(views);
+            for planned in &tile.views {
+                if let Some(q) = planned.q {
+                    row.push(Some(total));
+                    flags.push(false);
+                    total += q.voxels();
+                } else {
+                    row.push(None);
+                    flags.push(false);
+                }
+            }
+            offsets.push(row);
+            ready.push(flags);
+        }
+        let scratch = match total {
+            0 => None,
+            _ => Some(Scratch::acquire(total * 4).map_err(|error| error.to_string())?),
+        };
+        Ok(Self {
+            scratch,
+            offsets,
+            ready,
+        })
+    }
+
+    fn load(
+        &mut self,
+        tile: usize,
+        view: usize,
+        q: Box3,
+        views: &[JointView<'_>],
+    ) -> Result<Vec<f32>, String> {
+        let offset = self.offsets[tile][view]
+            .ok_or_else(|| "an active view has no cached source region".to_string())?;
+        let count = q.voxels() as usize;
+        let bytes = count * 4;
+        let start = usize::try_from(offset * 4)
+            .map_err(|_| "the tile cache offset lies outside the addressable range".to_string())?;
+        if self.ready[tile][view] {
+            let mapped = self
+                .scratch
+                .as_ref()
+                .and_then(Scratch::bytes)
+                .ok_or_else(|| "the tile cache is not mapped".to_string())?;
+            let values = bytemuck::try_cast_slice::<u8, f32>(&mapped[start..start + bytes])
+                .map_err(|error| format!("the tile cache is not aligned: {error}"))?;
+            return Ok(values.to_vec());
+        }
+        let values = views[view].read_region(q.origin, q.dims)?;
+        if values.len() != count {
+            return Err(format!(
+                "a multi-view source returned {} voxels for {count} requested",
+                values.len()
+            ));
+        }
+        let mapped = self
+            .scratch
+            .as_mut()
+            .expect("a cached region has a tile cache")
+            .bytes_mut()
+            .map_err(|error| error.to_string())?;
+        mapped[start..start + bytes].copy_from_slice(bytemuck::cast_slice(&values));
+        self.ready[tile][view] = true;
+        Ok(values)
+    }
+}
 
 pub(crate) struct WorkspaceRun {
     pub(crate) start: u32,
@@ -316,19 +397,16 @@ impl<'a> JointWorkspace<'a> {
     pub(crate) fn run(
         mut self,
         views: &[JointView<'_>],
-        initial: &[f32],
+        initial: Spill,
         run: WorkspaceRun,
         cancel: &Cancel,
         sink: &mut JointSink<'_>,
-    ) -> Result<Vec<f32>, String> {
+    ) -> Result<Spill, String> {
         self.tikhonov = run.tikhonov;
-        let mut front = initial.to_vec();
-        let mut back = vec![0.0f32; front.len()];
+        let mut front = initial;
+        let mut back = Spill::create(self.shared_dims)?;
         let tiles = self.plan.tiles.clone();
-        let mut cache = tiles
-            .iter()
-            .map(|_| vec![None; views.len()])
-            .collect::<Vec<Vec<Option<Vec<f32>>>>>();
+        let mut cache = TileCache::new(&self.plan, views.len())?;
         let mut pending = VecDeque::with_capacity(READBACK_SLOTS);
         for iteration in run.start..run.iterations {
             if cancel.cancelled() {
@@ -361,33 +439,19 @@ impl<'a> JointWorkspace<'a> {
             (sink.progress)(iteration + 1, run.iterations);
             (sink.state)(iteration + 1, &front)?;
         }
-        if front.iter().any(|value| !value.is_finite() || *value < 0.0) {
-            return Err("the multi-view deconvolution diverged".to_string());
-        }
+        front.validate()?;
         Ok(front)
     }
 
-    fn collect(&mut self, core: Box3, back: &mut [f32]) -> Result<(), String> {
-        let shared_dims = self.shared_dims;
+    fn collect(&mut self, core: Box3, back: &mut Spill) -> Result<(), String> {
         let bytes = core.voxels() as usize * 4;
         self.readback
             .take_with(self.device, grana_gpu::Poll::Await, |_slot, range| {
-                let values = bytemuck::cast_slice::<u8, f32>(&range[..bytes]);
-                let [cx, cy, cz] = core.dims;
-                let [core_x, core_y, core_z] = core.origin;
-                let [vx, vy] = [shared_dims[0] as usize, shared_dims[1] as usize];
-                for z in 0..cz as usize {
-                    for y in 0..cy as usize {
-                        let local = (cx as usize) * (y + cy as usize * z);
-                        let global = (core_x as usize)
-                            + vx * ((core_y as usize + y) + vy * (core_z as usize + z));
-                        let span = &values[local..local + cx as usize];
-                        back[global..global + cx as usize].copy_from_slice(span);
-                    }
-                }
+                let values = bytemuck::try_cast_slice::<u8, f32>(&range[..bytes])
+                    .map_err(|error| format!("the readback buffer is not aligned: {error}"))?;
+                back.write_region(core.origin, core.dims, values)
             })?
-            .ok_or_else(|| "the multi-view mapping reported no result".to_string())?;
-        Ok(())
+            .ok_or_else(|| "the multi-view mapping reported no result".to_string())?
     }
 
     fn params_for(&self, view: usize, tile: &TilePlan) -> Params {
@@ -470,26 +534,14 @@ impl<'a> JointWorkspace<'a> {
         views: &[JointView<'_>],
         tile_index: usize,
         tile: &TilePlan,
-        front: &[f32],
-        cache: &mut [Vec<Option<Vec<f32>>>],
+        front: &Spill,
+        cache: &mut TileCache,
         slot: usize,
     ) -> Result<wgpu::SubmissionIndex, String> {
         let device = self.device;
         let queue = self.queue;
         let pipelines = self.pipelines;
-        let [sx, sy, _] = self.shared_dims;
-        let [ox, oy, oz] = tile.estimate.origin;
-        let [ex, ey, ez] = tile.estimate.dims;
-        let mut packed = Vec::with_capacity(tile.estimate.voxels() as usize);
-        for z in 0..ez {
-            for y in 0..ey {
-                let row = (ox as usize)
-                    + sx as usize
-                        * ((oy as usize + y as usize) + sy as usize * (oz as usize + z as usize));
-                let span = &front[row..row + ex as usize];
-                packed.extend_from_slice(span);
-            }
-        }
+        let packed = front.read_region(tile.estimate.origin, tile.estimate.dims)?;
         queue.write_buffer(&self.estimate, 0, bytemuck::cast_slice(&packed));
         let mut encoder = new_encoder(device);
         encoder.clear_buffer(&self.numerator, 0, None);
@@ -507,14 +559,8 @@ impl<'a> JointWorkspace<'a> {
             let q = tile.views[index]
                 .q
                 .expect("an active view plans its ratio box");
-            if cache[tile_index][index].is_none() {
-                let pixels = views[index].read_region(q.origin, q.dims)?;
-                cache[tile_index][index] = Some(pixels);
-            }
-            let pixels = cache[tile_index][index]
-                .as_ref()
-                .expect("a decoded source tile stays between iterations");
-            queue.write_buffer(&workspace.measured, 0, bytemuck::cast_slice(pixels));
+            let pixels = cache.load(tile_index, index, q, views)?;
+            queue.write_buffer(&workspace.measured, 0, bytemuck::cast_slice(&pixels));
             dispatch(&mut encoder, &pipelines.project, &workspace.group, r.dims);
             dispatch(&mut encoder, &pipelines.blur, &workspace.group, q.dims);
             dispatch(&mut encoder, &pipelines.ratio, &workspace.group, q.dims);

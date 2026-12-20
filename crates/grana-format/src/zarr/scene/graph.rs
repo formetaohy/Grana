@@ -32,6 +32,46 @@ pub(super) struct Link {
     inverse: Option<Affine>,
 }
 
+fn relative_path(path: &str, stored: &str, key: &str) -> Result<(), Error> {
+    let stored = stored.trim();
+    if stored.starts_with('/')
+        || stored.contains('\\')
+        || stored
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err(metadata_error(
+            path,
+            format!("the scene `{key}` path `{stored}` is not a relative group path"),
+        ));
+    }
+    Ok(())
+}
+
+fn transform_paths(path: &str, value: &Value) -> Result<(), Error> {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                if key == "path"
+                    && let Some(stored) = child.as_str()
+                    && !stored.trim().is_empty()
+                {
+                    relative_path(path, stored, "transform")?;
+                }
+                transform_paths(path, child)?;
+            }
+            Ok(())
+        }
+        Value::Array(entries) => {
+            for entry in entries {
+                transform_paths(path, entry)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(super) fn endpoints(
     path: &str,
     group: &str,
@@ -39,6 +79,7 @@ pub(super) fn endpoints(
 ) -> Result<Vec<Endpoint>, Error> {
     let mut found = Vec::new();
     for transform in transforms {
+        transform_paths(path, transform)?;
         for key in ["input", "output"] {
             let endpoint = transform
                 .get(key)
@@ -63,7 +104,8 @@ pub(super) fn endpoints(
                 None | Some(Value::Null) => String::new(),
                 Some(Value::String(stored)) if stored.is_empty() => String::new(),
                 Some(Value::String(stored)) => {
-                    crate::zarr::hcs::join(group, stored.trim_matches('/'))
+                    relative_path(path, stored, key)?;
+                    crate::zarr::hcs::join(group, stored.trim())
                 }
                 Some(_) => {
                     return Err(metadata_error(

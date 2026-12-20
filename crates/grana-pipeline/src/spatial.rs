@@ -375,6 +375,7 @@ impl SpatialExport {
                     levels: &levels,
                     placement,
                     orientations,
+                    calibration,
                     fill: &fill,
                     cancel,
                     progress: &mut report,
@@ -409,6 +410,7 @@ impl SpatialExport {
                     .shapes(&ShapesSpec {
                         name: geometry.name.clone(),
                         kind: ShapeKind::Polygons(polygons),
+                        calibration,
                     })
                     .map_err(external)?;
             } else if let Some(circles) = rows.circles {
@@ -416,6 +418,7 @@ impl SpatialExport {
                     .shapes(&ShapesSpec {
                         name: geometry.name.clone(),
                         kind: ShapeKind::Circles(circles),
+                        calibration,
                     })
                     .map_err(external)?;
             } else {
@@ -429,6 +432,7 @@ impl SpatialExport {
                     .points(&PointsSpec {
                         name: geometry.name.clone(),
                         rows: points,
+                        calibration,
                     })
                     .map_err(external)?;
             }

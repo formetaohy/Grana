@@ -30,6 +30,7 @@ const ELEMENT_LIMIT: u64 = 1 << 24;
 pub(crate) enum Container {
     Legacy,
     Storage04,
+    Storage05,
 }
 
 impl Container {
@@ -63,18 +64,37 @@ impl Container {
                 }
                 Ok(Some(Self::Storage04))
             }
+            "0.3" | "0.3-dev" => {
+                let format = root.zarr_format()?;
+                if format != 3 {
+                    return Err(Error::Metadata {
+                        path: root.tag("/"),
+                        detail: format!(
+                            "the SpatialData container format 0.3 requires Zarr v3, but the store is Zarr v{format}"
+                        ),
+                    });
+                }
+                Ok(Some(Self::Storage05))
+            }
             other => Err(Error::Unsupported {
                 path: root.tag("/"),
                 detail: format!(
-                    "the SpatialData container version `{other}` is not supported; storage format 0.4 uses container 0.2 (Zarr v3)"
+                    "the SpatialData container version `{other}` is not supported; storage format 0.4 uses container 0.2 (Zarr v3) and storage format 0.5 uses container 0.3 (Zarr v3)"
                 ),
             }),
         }
     }
 }
 
-pub(crate) fn storage04(root: &Root) -> Result<bool, Error> {
-    Ok(Container::of_root(root)? == Some(Container::Storage04))
+pub(crate) fn storage05(root: &Root) -> Result<bool, Error> {
+    Ok(Container::of_root(root)? == Some(Container::Storage05))
+}
+
+pub(crate) fn spatial_standard(root: &Root) -> Result<bool, Error> {
+    Ok(matches!(
+        Container::of_root(root)?,
+        Some(Container::Storage04 | Container::Storage05)
+    ))
 }
 
 pub(crate) fn legacy(root: &Root) -> Result<bool, Error> {
@@ -98,11 +118,14 @@ fn require_version(
     root: &Root,
     group: &str,
     attributes: &Map<String, Value>,
-    expected: &str,
+    expected04: &str,
+    expected05: &str,
 ) -> Result<(), Error> {
-    if !storage04(root)? {
-        return Ok(());
-    }
+    let expected = match Container::of_root(root)? {
+        Some(Container::Storage04) => expected04,
+        Some(Container::Storage05) => expected05,
+        _ => return Ok(()),
+    };
     let attrs = attributes
         .get("spatialdata_attrs")
         .and_then(Value::as_object)
@@ -127,7 +150,7 @@ fn require_version(
 }
 
 pub(crate) fn validate_namespace(root: &Root, base: &str) -> Result<(), Error> {
-    if !storage04(root)? {
+    if !spatial_standard(root)? {
         return Ok(());
     }
     let mut seen: HashMap<String, (String, String)> = HashMap::new();
@@ -168,11 +191,11 @@ pub fn validate_spatial(path: &Path) -> Result<(), Error> {
 }
 
 pub(crate) fn validate(root: &Root) -> Result<(), Error> {
-    if Container::of_root(root)? != Some(Container::Storage04) {
+    let container = Container::of_root(root)?;
+    if !matches!(container, Some(Container::Storage04 | Container::Storage05)) {
         return Err(Error::Unsupported {
             path: root.tag("/"),
-            detail: "the store is not a SpatialData storage format 0.4 (container 0.2) store"
-                .to_string(),
+            detail: "the store is not a SpatialData storage format 0.4 (container 0.2) or 0.5 draft (container 0.3) store".to_string(),
         });
     }
     let format = root.zarr_format()?;
@@ -180,7 +203,7 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
         return Err(Error::Metadata {
             path: root.tag("/"),
             detail: format!(
-                "the SpatialData container format 0.2 requires Zarr v3, but the store is Zarr v{format}"
+                "the SpatialData container format requires Zarr v3, but the store is Zarr v{format}"
             ),
         });
     }
@@ -188,7 +211,10 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
     if decode::present(root, "/images")? {
         let _ = attributes(root, "/images")?;
         for name in images(root)? {
-            crate::zarr::Image::open_spatial(root.clone(), &hcs::join("/images", &name))?;
+            let group = hcs::join("/images", &name);
+            let attributes = attributes(root, &group)?;
+            require_version(root, &group, &attributes, "0.3", "0.4")?;
+            crate::zarr::Image::open_spatial(root.clone(), &group)?;
         }
     }
     let labels_group = hcs::join("/", "labels");
@@ -225,6 +251,7 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
                     detail: error.to_string(),
                 }
             })?;
+            require_version(root, &group, opened.attributes(), "0.3", "0.4")?;
             let metadata = crate::zarr::metadata::parse(root, &group, opened.attributes())
                 .map_err(|error| Error::Metadata {
                     path: root.tag(&group),
@@ -238,12 +265,14 @@ pub(crate) fn validate(root: &Root) -> Result<(), Error> {
             }
             for dataset in &metadata.datasets {
                 let array_path = hcs::join(&group, &dataset.path);
-                zarrs::array::Array::open(root.readable(), &array_path).map_err(|error| {
-                    Error::Open {
-                        path: root.tag(&array_path),
-                        detail: error.to_string(),
-                    }
-                })?;
+                let array =
+                    zarrs::array::Array::open(root.readable(), &array_path).map_err(|error| {
+                        Error::Open {
+                            path: root.tag(&array_path),
+                            detail: error.to_string(),
+                        }
+                    })?;
+                crate::zarr::element::label_type(&root.tag(&array_path), array.data_type())?;
             }
         }
         if let Some(children) = root.children_optional(&labels_group)? {
@@ -489,11 +518,16 @@ pub struct Shapes {
     geometry: ShapeGeometry,
     row_ids: Vec<Cell>,
     columns: Vec<(String, Vec<Cell>)>,
+    notices: Vec<String>,
 }
 
 impl Shapes {
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
     }
 
     pub fn len(&self) -> usize {
@@ -817,6 +851,124 @@ impl GeometryMap {
         })
     }
 
+    fn named(
+        root: &Root,
+        group: &str,
+        attributes: &Map<String, Value>,
+        axes: &[String],
+    ) -> Result<Self, Error> {
+        let origin = root.tag(group);
+        let systems_value = Value::Object(Map::from_iter([(
+            "coordinateSystems".to_string(),
+            attributes
+                .get("coordinateSystems")
+                .cloned()
+                .unwrap_or(Value::Null),
+        )]));
+        let systems = crate::zarr::metadata::coordinate_systems(&origin, &systems_value)?;
+        if systems.is_empty() {
+            return Err(Error::Metadata {
+                path: origin,
+                detail: "the element declares no coordinate systems".to_string(),
+            });
+        }
+        let transforms = attributes
+            .get("coordinateTransformations")
+            .and_then(Value::as_array)
+            .filter(|list| !list.is_empty())
+            .ok_or_else(|| Error::Metadata {
+                path: origin.clone(),
+                detail: "the element lists no coordinate transformations".to_string(),
+            })?;
+        let matrices = crate::zarr::matrix::Source::new(root, group);
+        let mut chosen: Option<(String, Vec<String>, Affine, Vec<String>)> = None;
+        for transform in transforms {
+            let endpoint = |key: &str| -> Result<&str, Error> {
+                transform
+                    .get(key)
+                    .and_then(Value::as_object)
+                    .and_then(|object| object.get("name"))
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| Error::Metadata {
+                        path: origin.clone(),
+                        detail: format!(
+                            "a coordinate transformation names no `{key}` coordinate system"
+                        ),
+                    })
+            };
+            let input_name = endpoint("input")?;
+            let output_name = endpoint("output")?;
+            let input = systems
+                .iter()
+                .find(|system| system.name() == input_name)
+                .ok_or_else(|| Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("the coordinate system `{input_name}` is not declared"),
+                })?;
+            let output = systems
+                .iter()
+                .find(|system| system.name() == output_name)
+                .ok_or_else(|| Error::Metadata {
+                    path: origin.clone(),
+                    detail: format!("the coordinate system `{output_name}` is not declared"),
+                })?;
+            let input_names = input
+                .axes()
+                .iter()
+                .map(|axis| axis.name().to_string())
+                .collect::<Vec<_>>();
+            if input_names != axes {
+                return Err(Error::Metadata {
+                    path: origin.clone(),
+                    detail: "the input coordinate system does not describe the element axes"
+                        .to_string(),
+                });
+            }
+            let affine = transform::parse(
+                &origin,
+                transform,
+                input.axes().len(),
+                output.axes().len(),
+                &matrices,
+            )?;
+            let mut scaled = Affine::zero(affine.rows(), affine.columns());
+            for row in 0..affine.rows() {
+                let output_factor = output.axes()[row].factor();
+                for column in 0..affine.columns() {
+                    scaled.set(
+                        row,
+                        column,
+                        affine.linear(row, column) * input.axes()[column].factor() * output_factor,
+                    );
+                }
+                scaled.add_offset(row, affine.offset(row) * output_factor);
+            }
+            let output_names = output
+                .axes()
+                .iter()
+                .map(|axis| axis.name().to_string())
+                .collect::<Vec<_>>();
+            let entry = (output_name.to_string(), output_names, scaled, input_names);
+            if output_name == "global" {
+                chosen = Some(entry);
+                break;
+            }
+            if chosen.is_none() {
+                chosen = Some(entry);
+            }
+        }
+        let (_, output, affine, input) = chosen.ok_or_else(|| Error::Metadata {
+            path: origin,
+            detail: "the element maps into no spatial coordinate system".to_string(),
+        })?;
+        Ok(Self {
+            input,
+            output,
+            affine,
+        })
+    }
+
     fn input_column(&self, name: &str) -> Result<usize, String> {
         self.input
             .iter()
@@ -895,7 +1047,7 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             detail: format!("the shapes element `{name}` is encoded as `{encoding}`"),
         });
     }
-    require_version(root, group, &attributes, "0.3")?;
+    require_version(root, group, &attributes, "0.3", "0.4")?;
     let axes = axes(root, group, &attributes)?;
     if axes != ["x", "y"] {
         return Err(Error::Metadata {
@@ -903,10 +1055,10 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
             detail: format!("the shapes element axes are {axes:?}, not x and y"),
         });
     }
-    let map = if storage04(root)? {
-        GeometryMap::draft(root, group, &attributes, &axes)?
-    } else {
-        GeometryMap::legacy(root, group, &attributes, &axes)?
+    let map = match Container::of_root(root)? {
+        Some(Container::Storage05) => GeometryMap::named(root, group, &attributes, &axes)?,
+        Some(Container::Storage04) => GeometryMap::draft(root, group, &attributes, &axes)?,
+        _ => GeometryMap::legacy(root, group, &attributes, &axes)?,
     };
     let payload = hcs::join(group, "shapes.parquet");
     let bytes = read_payload(root, &payload)?.ok_or_else(|| Error::Unsupported {
@@ -977,6 +1129,7 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
     let (row_ids, excluded) = parquet.row_ids(&origin)?;
     let mut circles = Vec::new();
     let mut polygons = Vec::new();
+    let mut notices = Vec::new();
     let mut kind: Option<bool> = None;
     let mut push_polygons = |polygon: PolygonShape, row: usize| -> Result<(), Error> {
         let area = polygon.area();
@@ -1024,7 +1177,11 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
                                 .to_string(),
                         })?;
                         let radius = values[row];
-                        if !radius.is_finite() || radius <= 0.0 {
+                        if !radius.is_finite() {
+                            notices.push(format!(
+                                "the circle radius of row {row} is not finite; it is kept as stored"
+                            ));
+                        } else if radius <= 0.0 {
                             return Err(Error::Metadata {
                                 path: origin.clone(),
                                 detail: format!(
@@ -1045,7 +1202,8 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
                             detail: format!("the circle of row {row} does not map: {detail}"),
                         })?;
                         if !center.iter().all(|value| value.is_finite())
-                            || !radii.iter().all(|value| value.is_finite() && *value > 0.0)
+                            || (radius.is_finite()
+                                && !radii.iter().all(|value| value.is_finite() && *value > 0.0))
                         {
                             return Err(Error::Metadata {
                                 path: origin.clone(),
@@ -1089,7 +1247,11 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
                             detail: format!("the point geometry of row {row} is invalid: {detail}"),
                         })?;
                     let radius = radius[row];
-                    if !radius.is_finite() || radius <= 0.0 {
+                    if !radius.is_finite() {
+                        notices.push(format!(
+                            "the circle radius of row {row} is not finite; it is kept as stored"
+                        ));
+                    } else if radius <= 0.0 {
                         return Err(Error::Metadata {
                             path: origin.clone(),
                             detail: format!(
@@ -1108,7 +1270,8 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
                         detail: format!("the circle of row {row} does not map: {detail}"),
                     })?;
                     if !center.iter().all(|value| value.is_finite())
-                        || !radii.iter().all(|value| value.is_finite() && *value > 0.0)
+                        || (radius.is_finite()
+                            && !radii.iter().all(|value| value.is_finite() && *value > 0.0))
                     {
                         return Err(Error::Metadata {
                             path: origin.clone(),
@@ -1197,6 +1360,7 @@ fn read_shapes(root: &Root, group: &str, name: &str) -> Result<Shapes, Error> {
         geometry,
         row_ids,
         columns,
+        notices,
     })
 }
 
@@ -1271,9 +1435,9 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             detail: format!("the points element `{name}` is encoded as `{encoding}`"),
         });
     }
-    require_version(root, group, &attributes, "0.2")?;
+    require_version(root, group, &attributes, "0.2", "0.3")?;
     let mut named_columns = Vec::new();
-    if storage04(root)?
+    if spatial_standard(root)?
         && let Some(attrs) = attributes
             .get("spatialdata_attrs")
             .and_then(Value::as_object)
@@ -1306,10 +1470,10 @@ fn read_points(root: &Root, group: &str, name: &str) -> Result<Points, Error> {
             });
         }
     };
-    let map = if storage04(root)? {
-        GeometryMap::draft(root, group, &attributes, &axes)?
-    } else {
-        GeometryMap::legacy(root, group, &attributes, &axes)?
+    let map = match Container::of_root(root)? {
+        Some(Container::Storage05) => GeometryMap::named(root, group, &attributes, &axes)?,
+        Some(Container::Storage04) => GeometryMap::draft(root, group, &attributes, &axes)?,
+        _ => GeometryMap::legacy(root, group, &attributes, &axes)?,
     };
     let payload = hcs::join(group, "points.parquet");
     let mut parts = root.children(&payload)?;

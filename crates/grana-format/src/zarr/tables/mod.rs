@@ -667,7 +667,7 @@ fn table(
     let group = hcs::join(tables_group, name);
     let origin = root.tag(&group);
     let attributes = decode::attributes(root, &group)?;
-    let storage04 = crate::zarr::spatial::storage04(root)?;
+    let storage04 = crate::zarr::spatial::spatial_standard(root)?;
     let encoding = attributes
         .get("encoding-type")
         .and_then(Value::as_str)

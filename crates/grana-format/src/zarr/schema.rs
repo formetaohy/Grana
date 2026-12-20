@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 const VERSION_DIRECT: &str = "0.5";
 const VERSION_NAMED: &str = "0.6";
-const INTRINSIC: &str = "physical";
+pub(crate) const INTRINSIC: &str = "physical";
 const DISPLAY: &str = "stage";
 
 const ALIGNMENT_TOLERANCE: f64 = 1.0e-6;
@@ -66,7 +66,7 @@ fn space(name: &str, measured: bool, orientation: Option<Orientation>) -> Value 
     Value::Object(axis)
 }
 
-fn display_axes(
+pub(crate) fn display_axes(
     spatial: usize,
     measured: bool,
     orientations: [Option<Orientation>; 3],
@@ -223,24 +223,6 @@ pub(crate) fn multiscales(
         measured,
         orientations,
     } = display;
-    let rows = (0..spatial)
-        .map(|row| {
-            (0..spatial)
-                .map(|column| matrix[row][column])
-                .chain(std::iter::once(0.0))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let transform = if orthonormal(matrix, spatial) && determinant(&matrix, spatial) > 0.0 {
-        json!({
-            "type": "rotation",
-            "rotation": (0..spatial)
-                .map(|row| (0..spatial).map(|column| matrix[row][column]).collect::<Vec<_>>())
-                .collect::<Vec<_>>(),
-        })
-    } else {
-        json!({ "type": "affine", "affine": rows })
-    };
     json!([{
         "name": name,
         "coordinateSystems": [
@@ -254,10 +236,31 @@ pub(crate) fn multiscales(
             "output": { "name": DISPLAY },
             "transformations": [
                 { "type": "projectAxis", "droppedInputs": dropped, "createdOutputs": [] },
-                transform,
+                spatial_transform(matrix, spatial),
             ],
         }],
     }])
+}
+
+pub(crate) fn spatial_transform(matrix: [[f64; 3]; 3], spatial: usize) -> Value {
+    if orthonormal(matrix, spatial) && determinant(&matrix, spatial) > 0.0 {
+        json!({
+            "type": "rotation",
+            "rotation": (0..spatial)
+                .map(|row| (0..spatial).map(|column| matrix[row][column]).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+        })
+    } else {
+        let rows = (0..spatial)
+            .map(|row| {
+                (0..spatial)
+                    .map(|column| matrix[row][column])
+                    .chain(std::iter::once(0.0))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        json!({ "type": "affine", "affine": rows })
+    }
 }
 
 fn determinant(columns: &[[f64; 3]; 3], spatial: usize) -> f64 {

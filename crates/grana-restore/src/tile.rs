@@ -2,6 +2,7 @@ use crate::{JointGrid, JointView};
 
 const MARGIN: f64 = 0.05;
 const CANDIDATES: [u32; 10] = [128, 96, 64, 48, 32, 24, 16, 12, 8, 4];
+const HOST_FIXED: u64 = 32 * 32 * 32 * 4;
 pub(crate) const PARAMS_BYTES: u64 = 352;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +262,7 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
     let core_voxels = voxels(core_dims);
     let estimate_voxels = voxels(estimate_dims);
     let mut total = core_voxels * 4 * 4 + estimate_voxels * 4;
-    let mut host_total = core_voxels * 4 * 2;
+    let mut host_total = HOST_FIXED;
     let buffer_dims = |dims: [u32; 3]| if dims == [0; 3] { [1, 1, 1] } else { dims };
     for (index, view) in views.iter().enumerate() {
         let p = voxels(buffer_dims(view_p[index]));
@@ -272,12 +273,15 @@ pub(crate) fn plan(shared: &JointGrid, views: &[JointView<'_>], edge: u32) -> Pl
         total += (view.kernel.len() as u64 * 4).max(16);
     }
     for tile in &tiles {
-        host_total += tile.estimate.voxels() * 4;
+        let mut tile_host = tile.estimate.voxels() * 4;
+        let mut largest_q = 0u64;
         for planned in &tile.views {
             if let Some(q) = planned.q {
-                host_total += voxels(q.dims) * 4;
+                largest_q = largest_q.max(voxels(q.dims) * 4);
             }
         }
+        tile_host += largest_q;
+        host_total = host_total.max(HOST_FIXED + tile_host);
     }
     Plan {
         edge,
@@ -316,7 +320,7 @@ pub(crate) fn choose(
     let smallest = plan(shared, views, CANDIDATES[CANDIDATES.len() - 1].min(cap));
     let host = host_allowance.map_or_else(String::new, |limit| {
         format!(
-            " and {:.1} MiB of host tile buffers, above the {:.1} MiB host allowance",
+            " and {:.1} MiB of host tile buffers, above the {:.1} MiB host allowance; raise --memory-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
             smallest.host_bytes as f64 / (1u64 << 20) as f64,
             limit as f64 / (1u64 << 20) as f64,
         )

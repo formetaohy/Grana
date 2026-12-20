@@ -77,6 +77,28 @@ pub(crate) fn of(path: &str, array: &Array<dyn ReadableStorageTraits>) -> Result
     })
 }
 
+pub(crate) fn label_type(path: &str, data_type: &zarrs::array::DataType) -> Result<(), Error> {
+    let integer = [
+        uint8(),
+        uint16(),
+        uint32(),
+        uint64(),
+        int8(),
+        int16(),
+        int32(),
+        int64(),
+    ]
+    .contains(data_type);
+    if integer {
+        Ok(())
+    } else {
+        Err(Error::Unsupported {
+            path: path.to_string(),
+            detail: format!("the label data type `{data_type}` is not an integer label type"),
+        })
+    }
+}
+
 pub(crate) fn no_data(
     path: &str,
     array: &Array<dyn ReadableStorageTraits>,

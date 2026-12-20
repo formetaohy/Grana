@@ -9,7 +9,7 @@ use grana_optics::KernelBank;
 use self::pipeline::Pipelines;
 use self::workspace::Workspace;
 
-use crate::{BLOCK, Job, JointGrid, JointOutcome, JointSink, JointView};
+use crate::{BLOCK, Job, JointGrid, JointOutcome, JointSink, JointView, Spill};
 
 const WORKGROUP: [u32; 3] = [8, 8, 4];
 const BATCH_VOXELS: u64 = 16 << 20;
@@ -273,7 +273,7 @@ impl Gpu {
     pub(crate) fn joint_restore(
         &mut self,
         shared: &JointGrid,
-        initial: &[f32],
+        initial: Spill,
         views: &[JointView<'_>],
         cancel: &grana_exec::Cancel,
         run: JointRun,
@@ -287,8 +287,7 @@ impl Gpu {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
-            let fixed_host = voxels_of(shared.dims).saturating_mul(12);
-            let host_allowance = run.memory.map(|memory| memory.saturating_sub(fixed_host));
+            let host_allowance = run.memory;
             let plan = match run.tile {
                 Some(edge) => crate::tile::plan(shared, views, edge),
                 None => crate::tile::choose(shared, views, budget, host_allowance)?,
@@ -307,25 +306,29 @@ impl Gpu {
                     &plan,
                 );
                 match workspace {
-                    Ok(workspace) => workspace.run(
-                        views,
-                        initial,
-                        joint::WorkspaceRun {
-                            start: run.start,
-                            iterations: run.iterations,
-                            tikhonov: run.tikhonov,
-                        },
-                        cancel,
-                        sink,
-                    ),
+                    Ok(workspace) => {
+                        let mut front = Spill::create(shared.dims)?;
+                        front.copy_from(&initial)?;
+                        workspace.run(
+                            views,
+                            front,
+                            joint::WorkspaceRun {
+                                start: run.start,
+                                iterations: run.iterations,
+                                tikhonov: run.tikhonov,
+                            },
+                            cancel,
+                            sink,
+                        )
+                    }
                     Err(detail) => Err(detail),
                 }
             };
             let health = grana_gpu::health();
             match (restored, health) {
-                (Ok(values), None) => {
+                (Ok(state), None) => {
                     return Ok(JointOutcome {
-                        values,
+                        state,
                         peak_gpu_bytes: peak,
                         retries: attempts - 1,
                     });

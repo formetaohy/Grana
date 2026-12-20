@@ -11,6 +11,7 @@ bytemuck = { workspace = true }
 grana-exec = { workspace = true }
 grana-gpu = { workspace = true }
 grana-optics = { workspace = true }
+grana-store = { workspace = true }
 grana-sync = { workspace = true }
 pollster = { workspace = true }
 rayon = { workspace = true }

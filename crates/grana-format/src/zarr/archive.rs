@@ -127,8 +127,16 @@ impl Archive {
     }
 
     pub fn image(&mut self, spec: &mut ImageSpec<'_>) -> Result<(), Error> {
+        self.image_budgeted(spec, None)
+    }
+
+    pub fn image_budgeted(
+        &mut self,
+        spec: &mut ImageSpec<'_>,
+        memory: Option<u64>,
+    ) -> Result<(), Error> {
         spec.check();
-        write::build(&self.staging, spec, self.journal.as_ref())
+        write::build(&self.staging, spec, self.journal.as_ref(), memory)
             .map_err(|detail| fault(&self.root, detail))?;
         if spec.cancelled() {
             return Err(fault(&self.root, write::CANCELLED.to_string()));

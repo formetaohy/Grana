@@ -24,13 +24,16 @@ pub(crate) type ChunkFill<'a> =
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dtype {
+    U8,
     U16,
     U32,
 }
 
 impl Dtype {
     pub(crate) fn of(labels: usize) -> Self {
-        if labels <= usize::from(u16::MAX) {
+        if labels <= usize::from(u8::MAX) {
+            Self::U8
+        } else if labels <= usize::from(u16::MAX) {
             Self::U16
         } else {
             Self::U32
@@ -39,6 +42,7 @@ impl Dtype {
 
     pub(crate) fn bytes(self) -> u64 {
         match self {
+            Self::U8 => 1,
             Self::U16 => 2,
             Self::U32 => 4,
         }
@@ -46,6 +50,7 @@ impl Dtype {
 
     fn data_type(self) -> DataType {
         match self {
+            Self::U8 => data_type::uint8(),
             Self::U16 => data_type::uint16(),
             Self::U32 => data_type::uint32(),
         }
@@ -53,6 +58,7 @@ impl Dtype {
 
     fn fill(self) -> FillValue {
         match self {
+            Self::U8 => FillValue::from(0u8),
             Self::U16 => FillValue::from(0u16),
             Self::U32 => FillValue::from(0u32),
         }
@@ -64,6 +70,13 @@ trait Sample: Element + Copy + Default {
 
     fn bytes() -> usize {
         size_of::<Self>()
+    }
+}
+
+impl Sample for u8 {
+    fn of(value: u32) -> Result<Self, String> {
+        u8::try_from(value)
+            .map_err(|_| format!("a uint8 label image cannot hold the label {value}"))
     }
 }
 
@@ -705,6 +718,15 @@ fn build(
             chunk: &chunk,
         };
         match dtype {
+            Dtype::U8 => write_level::<_, u8>(
+                &array,
+                slice,
+                geometry,
+                base,
+                total,
+                spec.fill,
+                &mut *spec.progress,
+            )?,
             Dtype::U16 => write_level::<_, u16>(
                 &array,
                 slice,

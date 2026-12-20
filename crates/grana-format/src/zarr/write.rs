@@ -22,11 +22,19 @@ pub(crate) const CANCELLED: &str = "the write was cancelled";
 const AXIS_NAMES: [&str; 5] = ["t", "c", "z", "y", "x"];
 
 pub fn write_image(path: &Path, spec: &mut ImageSpec<'_>) -> Result<Written, Error> {
+    write_image_budgeted(path, spec, None)
+}
+
+pub fn write_image_budgeted(
+    path: &Path,
+    spec: &mut ImageSpec<'_>,
+    memory: Option<u64>,
+) -> Result<Written, Error> {
     spec.check();
     let expected =
         crate::zarr::space::image_space(spec.levels, spec.frames, spec.channels.len(), spec.sample);
     let mut archive = Archive::create(path, expected)?;
-    archive.image(spec)?;
+    archive.image_budgeted(spec, memory)?;
     let bytes = archive.commit()?;
     Ok(Written::new(
         path.to_path_buf(),
@@ -67,12 +75,21 @@ pub fn write_image_resumable(
     spec: &mut ImageSpec<'_>,
     resume: Resume<'_>,
 ) -> Result<Written, Error> {
+    write_image_resumable_budgeted(path, spec, resume, None)
+}
+
+pub fn write_image_resumable_budgeted(
+    path: &Path,
+    spec: &mut ImageSpec<'_>,
+    resume: Resume<'_>,
+    memory: Option<u64>,
+) -> Result<Written, Error> {
     spec.check();
     let expected =
         crate::zarr::space::image_space(spec.levels, spec.frames, spec.channels.len(), spec.sample);
     let journal = Journal::open(path, resume.fingerprint, resume.resume)?;
     let mut archive = Archive::resumable(path, expected, journal)?;
-    archive.image(spec)?;
+    archive.image_budgeted(spec, memory)?;
     let resumed = archive.resumed();
     let bytes = archive.commit()?;
     Ok(Written::new(
@@ -94,6 +111,17 @@ pub(crate) fn build(
     path: &Path,
     spec: &mut ImageSpec<'_>,
     journal: Option<&Journal>,
+    memory: Option<u64>,
+) -> Result<(), String> {
+    build_group(path, "/", spec, journal, memory)
+}
+
+pub(crate) fn build_group(
+    path: &Path,
+    group: &str,
+    spec: &mut ImageSpec<'_>,
+    journal: Option<&Journal>,
+    memory: Option<u64>,
 ) -> Result<(), String> {
     assert!(
         spec.interval.is_some(),
@@ -104,13 +132,15 @@ pub(crate) fn build(
     );
     let mut builder = GroupBuilder::new();
     builder.attributes(attributes(spec));
-    let group = builder
-        .build(store.clone(), "/")
-        .map_err(|error| format!("failed to write the root group: {error}"))?;
-    group
+    let built = builder
+        .build(store.clone(), group)
+        .map_err(|error| format!("failed to write the image group {group}: {error}"))?;
+    built
         .store_metadata()
-        .map_err(|error| format!("failed to write the root metadata: {error}"))?;
-    if let Some((name, text)) = spec.sidecar {
+        .map_err(|error| format!("failed to write the metadata of {group}: {error}"))?;
+    if group == "/"
+        && let Some((name, text)) = spec.sidecar
+    {
         std::fs::write(path.join(name), text)
             .map_err(|error| format!("failed to write the {name} sidecar: {error}"))?;
     }
@@ -130,17 +160,32 @@ pub(crate) fn build(
         .iter()
         .map(|channel| channel.no_data)
         .collect::<Vec<_>>();
+    let default_threads = parallel::threads();
     let plans = spec
         .levels
         .iter()
         .enumerate()
-        .map(|(level, held)| Plan::new(level, extent(*held), block(*held), frames, channels))
+        .map(|(level, held)| {
+            let (block, subchunk, threads) = choose_block(
+                extent(*held),
+                sample.bytes() as u64,
+                memory,
+                default_threads,
+            );
+            (
+                Plan::new(level, extent(*held), block, subchunk, frames, channels),
+                threads,
+            )
+        })
         .collect::<Vec<_>>();
-    let total = plans.iter().map(Plan::count).sum::<usize>();
+    let total = plans
+        .iter()
+        .map(|(plan, _)| Plan::count(plan))
+        .sum::<usize>();
     let progress: &mut dyn FnMut(usize, usize) = &mut *spec.progress;
     let mut base = 0;
     let mut previous: Option<Array<FilesystemStore>> = None;
-    for (level, plan) in plans.iter().enumerate() {
+    for (level, (plan, threads)) in plans.iter().enumerate() {
         if cancel.cancelled() {
             return Err(CANCELLED.to_string());
         }
@@ -158,7 +203,10 @@ pub(crate) fn build(
                 .map(|name| (*name).to_string())
                 .collect::<Vec<_>>(),
         ))
-        .build(store.clone(), &format!("/{level}"))
+        .build(
+            store.clone(),
+            &crate::zarr::hcs::join(group, &level.to_string()),
+        )
         .map_err(|error| format!("failed to build level {level}: {error}"))?;
         array
             .store_metadata()
@@ -176,6 +224,7 @@ pub(crate) fn build(
                         total,
                         cancel,
                         progress,
+                        threads: *threads,
                     },
                     journal,
                 )?;
@@ -193,12 +242,13 @@ pub(crate) fn build(
                         no_data: &fills,
                     },
                     child,
-                    &plans[level - 1],
+                    &plans[level - 1].0,
                     &mut LevelProgress {
                         base,
                         total,
                         cancel,
                         progress,
+                        threads: *threads,
                     },
                     journal,
                 )?;
@@ -215,6 +265,7 @@ struct LevelProgress<'a> {
     total: usize,
     cancel: &'a Cancel,
     progress: &'a mut dyn FnMut(usize, usize),
+    threads: usize,
 }
 
 struct LevelData<'a> {
@@ -238,8 +289,9 @@ fn fill_level(
     let report = progress.base;
     let total = progress.total;
     let failure = grana_sync::Mutex::new(None::<String>);
-    parallel::write_each(
+    parallel::write_each_threads(
         plan.count(),
+        progress.threads,
         &mut |done, _| {
             if failure.lock_or_reset(|slot| *slot = None).is_none() {
                 if let Some(journal) = journal
@@ -274,7 +326,10 @@ fn fill_level(
                 .store_chunk(&indices, ArrayBytes::new_flen(data.to_le_bytes()))
                 .map_err(|error| format!("failed to write a chunk: {error}"))?;
             if let Some(journal) = journal {
-                journal.record(&key, &journal.staging().join(&key))?;
+                let path = journal.staging().join(&key);
+                if path.is_file() {
+                    journal.record(&key, &path)?;
+                }
             }
             Ok((voxels * sample.bytes()) as u64)
         },
@@ -315,8 +370,9 @@ fn derive_level(
         }
     });
     let failure = grana_sync::Mutex::new(None::<String>);
-    parallel::write_each(
+    parallel::write_each_threads(
         plan.count(),
+        progress.threads,
         &mut |done, _| {
             if failure.lock_or_reset(|slot| *slot = None).is_none() {
                 if let Some(journal) = journal
@@ -356,7 +412,10 @@ fn derive_level(
                 .store_chunk(&indices, ArrayBytes::new_flen(data.to_le_bytes()))
                 .map_err(|error| format!("failed to write a chunk: {error}"))?;
             if let Some(journal) = journal {
-                journal.record(&key, &journal.staging().join(&key))?;
+                let path = journal.staging().join(&key);
+                if path.is_file() {
+                    journal.record(&key, &path)?;
+                }
             }
             Ok((voxels * sample.bytes()) as u64)
         },
@@ -658,8 +717,60 @@ fn extent(level: Level) -> [u32; 3] {
     shape::extent(level)
 }
 
-fn block(level: Level) -> Chunk {
-    Chunk::new(shape::shard(shape::extent(level)))
+fn block_candidates(extent: [u32; 3]) -> Vec<([u32; 3], [u32; 3])> {
+    let mut chunk = shape::shard(extent);
+    let mut subchunk = shape::inner(extent);
+    let mut found = Vec::new();
+    loop {
+        found.push((chunk, subchunk));
+        let Some(axis) = (0..3)
+            .filter(|axis| chunk[*axis] > 1)
+            .max_by_key(|axis| chunk[*axis])
+        else {
+            break;
+        };
+        let factor = chunk[axis] / subchunk[axis];
+        if factor > 1 {
+            chunk[axis] = subchunk[axis] * (factor / 2).max(1);
+        } else {
+            let next = (chunk[axis] / 2).max(1);
+            chunk[axis] = next;
+            subchunk[axis] = next;
+        }
+    }
+    found
+}
+
+fn choose_block(
+    extent: [u32; 3],
+    bytes: u64,
+    memory: Option<u64>,
+    default_threads: usize,
+) -> (Chunk, Chunk, usize) {
+    let Some(limit) = memory else {
+        return (
+            Chunk::new(shape::shard(extent)),
+            Chunk::new(shape::inner(extent)),
+            default_threads,
+        );
+    };
+    let candidates = block_candidates(extent);
+    for (chunk, subchunk) in &candidates {
+        let voxels = u64::from(chunk[0])
+            .saturating_mul(u64::from(chunk[1]))
+            .saturating_mul(u64::from(chunk[2]));
+        let per_thread = voxels.saturating_mul(bytes).saturating_mul(8);
+        if per_thread == 0 || per_thread > limit {
+            continue;
+        }
+        let threads = default_threads.min((limit / per_thread).max(1) as usize);
+        return (Chunk::new(*chunk), Chunk::new(*subchunk), threads);
+    }
+    let (chunk, subchunk) = candidates
+        .last()
+        .copied()
+        .expect("a block candidate list holds its smallest shape");
+    (Chunk::new(chunk), Chunk::new(subchunk), 1)
 }
 
 fn chunk_shape(plan: &Plan) -> [u64; 5] {
@@ -674,14 +785,13 @@ fn chunk_shape(plan: &Plan) -> [u64; 5] {
 }
 
 fn subchunk_shape(plan: &Plan) -> [u64; 5] {
-    let extent = plan.extent();
-    let inner = shape::inner(extent);
+    let shape = plan.subchunk().shape();
     [
         1,
         1,
-        u64::from(inner[2]),
-        u64::from(inner[1]),
-        u64::from(inner[0]),
+        u64::from(shape[2]),
+        u64::from(shape[1]),
+        u64::from(shape[0]),
     ]
 }
 

@@ -184,22 +184,6 @@ fn execute(
     }
     let extent = dataset.extent();
     let spacing = dataset.spacing();
-    let voxels = u64::from(extent.x())
-        .saturating_mul(u64::from(extent.y()))
-        .saturating_mul(u64::from(extent.z()));
-    let host_need = voxels.saturating_mul(12);
-    if let Some(budget) = memory_budget
-        && host_need >= budget
-    {
-        return Err(Error::hinted(
-            format!(
-                "the deconvolution needs at least {:.1} MiB of host memory for its full volume buffers, above the {:.1} MiB --memory-budget",
-                host_need as f64 / (1024.0 * 1024.0),
-                budget as f64 / (1024.0 * 1024.0)
-            ),
-            "raise --memory-budget, lower --jobs or process a smaller timepoint or extent, then rerun with --resume",
-        ));
-    }
     let fingerprint = grana_plan::Fingerprint::new("deconvolve")
         .field("xml", xml_digest)
         .field("timepoint", arguments.timepoint.to_string())

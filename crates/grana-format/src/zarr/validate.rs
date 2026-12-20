@@ -275,7 +275,9 @@ pub fn validate(path: &Path) -> Result<Validation, Error> {
         _ => false,
     };
     match spatial::Container::of_root(&root)? {
-        Some(spatial::Container::Storage04) => return validate_spatial(&root, consolidated),
+        Some(spatial::Container::Storage04 | spatial::Container::Storage05) => {
+            return validate_spatial(&root, consolidated);
+        }
         Some(spatial::Container::Legacy) => return Err(spatial_legacy(&root)),
         None => {}
     }
@@ -407,7 +409,11 @@ fn validate_spatial(root: &Root, consolidated: bool) -> Result<Validation, Error
     })?;
     Ok(Validation {
         kind: Kind::SpatialData,
-        version: "0.4".to_string(),
+        version: if spatial::storage05(root)? {
+            "0.5".to_string()
+        } else {
+            "0.4".to_string()
+        },
         series: inventory.images().len() + inventory.labels().len(),
         levels: summary.levels,
         extent: summary.extent,
