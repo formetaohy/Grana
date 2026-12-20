@@ -435,15 +435,17 @@ pub fn check_suite(suite: &SuiteReport, thresholds: &Thresholds) -> Result<Compa
     for scenario in &suite.scenarios {
         let checked = check(&scenario.report, thresholds)
             .map_err(|error| format!("scenario {}: {error}", scenario.name))?;
-        lines.push(format!("scenario {}", scenario.name));
         for line in checked.lines() {
-            lines.push(format!("  {line}"));
+            if line.starts_with("thresholds ") {
+                continue;
+            }
+            lines.push(format!("scenario {} {line}", scenario.name));
         }
         regressions += checked.regressions();
         compared += checked.compared();
     }
     lines.push(format!(
-        "checked {} suite scenario(s): {regressions} violations",
+        "suite scenarios={} failed={regressions}",
         suite.scenarios.len()
     ));
     Ok(Comparison::assembled(lines, regressions, compared))

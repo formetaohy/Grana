@@ -79,7 +79,7 @@ impl Metrics {
 
     pub fn event(&self) -> String {
         format!(
-            "elapsed_ms={:.1} peak_memory_bytes={} peak_gpu_bytes={} cache_hits={} retries={} evicted_bytes={}",
+            "ms={:.1} mem_peak={} gpu_peak={} cache_hits={} retries={} evict_bytes={}",
             self.elapsed_ms,
             self.peak_memory_bytes,
             self.peak_gpu_bytes,

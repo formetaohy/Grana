@@ -258,7 +258,7 @@ pub(crate) fn run(input: &str, query: &Query) -> Result<String, String> {
         Some(path) => {
             grana_file::write(path, text.as_bytes())
                 .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
-            Ok(format!("wrote {} {} rows\n", path.display(), rows.len()))
+            Ok(format!("{} rows={}\n", path.display(), rows.len()))
         }
         None => Ok(text),
     }

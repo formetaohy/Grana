@@ -47,17 +47,19 @@ fn execute(
     let spec_bytes = std::fs::read(&arguments.spec).map_err(|error| {
         Error::hinted(
             format!(
-                "failed to read the synthesis spec {}: {error}",
+                "failed to read synthesis spec {}: {error}",
                 arguments.spec.display()
             ),
             "pass an existing synthesis spec toml file",
         )
+        .coded(crate::Code::Input)
     })?;
     grana_synth::check_file(&arguments.spec).map_err(|error| {
         Error::hinted(
-            format!("failed to validate the synthetic volume: {error}"),
-            "fix the synthesis spec toml; run `grana synthesize <spec> <output> --dry-run` to validate it",
+            format!("failed to validate synthetic volume: {error}"),
+            "fix the synthesis spec; test with grana synthesize <spec> <output> --dry-run",
         )
+        .coded(crate::Code::Input)
     })?;
     grana_plan::validate_target(
         "synthesize",
@@ -79,13 +81,10 @@ fn execute(
     };
     let mut plan =
         grana_plan::Plan::new("synthesize", &arguments.output, fingerprint.clone(), state)
-            .step("prepare", format!("read spec {}", arguments.spec.display()))
-            .step(
-                "write",
-                format!("write ome-zarr to {}", arguments.output.display()),
-            );
+            .step("prepare", format!("spec {}", arguments.spec.display()))
+            .step("write", format!("ome-zarr {}", arguments.output.display()));
     if saved > 0 {
-        plan = plan.step("resume", format!("{saved} verified chunks"));
+        plan = plan.step("resume", format!("chunks={saved}"));
     }
     stream.emit("plan", plan.event());
     if arguments.dry_run {
@@ -117,13 +116,13 @@ fn execute(
     input.poll_cancel(stream);
     let resumed = outcome.map_err(|error| {
         if cancel.cancelled() {
-            Error::failed("cancelled")
+            Error::failed("cancelled").coded(crate::Code::Cancelled)
         } else {
-            Error::failed(format!("failed to write the synthetic volume: {error}"))
+            Error::failed(format!("failed to write synthetic volume: {error}"))
         }
     })?;
     if cancel.cancelled() {
-        return Err(Error::failed("cancelled"));
+        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
     }
     if resumed > 0 {
         stream.emit("resumed", resumed);

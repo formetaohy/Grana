@@ -163,7 +163,7 @@ impl SignatureStatus {
         match self {
             Self::Verified { .. } => None,
             Self::Unsigned => Some(
-                "sign the package with `grana plugin sign <source> --key <key>` and trust its key with `grana plugin trust add <name> <public-key>`",
+                "sign with grana plugin sign <source> --key <key> and trust the key with grana plugin trust add",
             ),
             Self::Invalid { hint, .. } => Some(hint),
         }

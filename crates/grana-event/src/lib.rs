@@ -114,7 +114,7 @@ impl Stream {
                 total,
             },
         );
-        self.emit("progress", format!("{key} {done} {total}"));
+        self.emit("progress", format!("{key} {done}/{total}"));
     }
 
     pub fn metrics(&mut self) {
@@ -134,6 +134,7 @@ impl Stream {
 
     pub fn emit(&mut self, kind: &str, detail: impl fmt::Display) {
         if self.events {
+            let detail = detail.to_string().replace(['\r', '\n'], " ");
             self.line(format!("event {kind} {detail}\n"));
         }
     }

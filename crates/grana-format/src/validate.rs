@@ -99,7 +99,7 @@ impl Report {
             .iter()
             .any(|finding| finding.code == live::IN_PROGRESS_CODE)
         {
-            return Some("wait for the acquisition to finish, then run grana validate again");
+            return Some("wait for acquisition to finish, then rerun grana validate");
         }
         if self
             .check
@@ -108,7 +108,7 @@ impl Report {
             .any(|finding| finding.severity == Severity::Error && finding.code.contains("missing"))
         {
             return Some(
-                "copy the complete dataset from the instrument, including every member file named by the metadata, into one folder, then run grana validate again",
+                "copy every member file named by the metadata into one folder, then rerun grana validate",
             );
         }
         if self.check.findings.iter().any(|finding| {
@@ -117,13 +117,9 @@ impl Report {
                     || finding.code.contains("short")
                     || finding.code.contains("missing_chunks"))
         }) {
-            return Some(
-                "the file is incomplete or truncated; copy it again from the instrument or re-export it from the acquisition software, then run grana validate again",
-            );
+            return Some("recopy or re-export the incomplete file, then rerun grana validate");
         }
-        Some(
-            "compare the file with a fresh copy from the instrument or re-export it from the acquisition software; run grana inspect to see the metadata grana can read",
-        )
+        Some("compare with a fresh copy from the instrument, or run grana inspect")
     }
 }
 

@@ -13,24 +13,19 @@ fn show() -> Result<String, Error> {
     let cache =
         grana_dir::cache().ok_or_else(|| Error::failed("no cache directory is assigned"))?;
     let s3 = grana_net::s3::Config::load();
-    let configured = s3.ready();
-    let mut output = format!(
-        "data {}\ncache {}\ns3 {}\n",
-        data.display(),
-        cache.display(),
-        if configured {
-            "configured"
-        } else {
-            "unconfigured"
-        }
-    );
-    if configured {
-        if !s3.endpoint.trim().is_empty() {
-            output.push_str(&format!("endpoint {}\n", s3.endpoint));
-        }
-        if !s3.region.trim().is_empty() {
-            output.push_str(&format!("region {}\n", s3.region));
-        }
+    let mut output = format!("data {}\ncache {}\n", data.display(), cache.display());
+    if s3.ready() {
+        let endpoint = match s3.endpoint.trim().is_empty() {
+            true => String::new(),
+            false => format!(" endpoint={}", s3.endpoint.trim()),
+        };
+        let region = match s3.region.trim().is_empty() {
+            true => String::new(),
+            false => format!(" region={}", s3.region.trim()),
+        };
+        output.push_str(&format!("s3 on{endpoint}{region}\n"));
+    } else {
+        output.push_str("s3 off\n");
     }
     Ok(output)
 }
@@ -53,18 +48,18 @@ fn s3(command: S3Command) -> Result<String, Error> {
             };
             if !config.ready() {
                 return Err(Error::invalid_hint(
-                    "s3 credentials need a non-empty endpoint, region, access key and secret key",
-                    "pass non-empty --endpoint, --region, --access-key and --secret-key",
+                    "s3 needs non-empty endpoint, region, access key and secret key",
+                    "pass --endpoint, --region, --access-key and --secret-key",
                 ));
             }
             config.save().map_err(Error::failed)?;
-            Ok("saved s3 credentials\n".to_string())
+            Ok("saved\n".to_string())
         }
         S3Command::Clear => {
             grana_net::s3::Config::default()
                 .save()
                 .map_err(Error::failed)?;
-            Ok("cleared s3 credentials\n".to_string())
+            Ok("cleared\n".to_string())
         }
     }
 }

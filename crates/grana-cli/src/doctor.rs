@@ -1,7 +1,7 @@
-use crate::Error;
+use crate::{Code, Error};
 
 struct Report {
-    output: String,
+    lines: Vec<String>,
     ok: usize,
     warn: usize,
     fail: usize,
@@ -10,38 +10,38 @@ struct Report {
 impl Report {
     fn new() -> Self {
         Self {
-            output: format!("grana {}\n", env!("CARGO_PKG_VERSION")),
+            lines: Vec::new(),
             ok: 0,
             warn: 0,
             fail: 0,
         }
     }
 
-    fn line(&mut self, status: &str, area: &str, detail: impl std::fmt::Display) {
+    fn row(&mut self, status: &str, area: &str, detail: impl std::fmt::Display) {
         let detail = detail.to_string().replace(['\r', '\n'], " ");
-        self.output
-            .push_str(&format!("{status} {area} {}\n", detail.trim()));
+        self.lines
+            .push(format!("{status} {area} {}", detail.trim()));
     }
 
     fn ok(&mut self, area: &str, detail: impl std::fmt::Display) {
         self.ok += 1;
-        self.line("ok", area, detail);
+        let detail = detail.to_string().replace(['\r', '\n'], " ");
+        self.lines.push(format!("{area} {}", detail.trim()));
     }
 
     fn warn(&mut self, area: &str, detail: impl std::fmt::Display) {
         self.warn += 1;
-        self.line("warn", area, detail);
+        self.row("warn", area, detail);
     }
 
     fn fail(&mut self, area: &str, detail: impl std::fmt::Display) {
         self.fail += 1;
-        self.line("fail", area, detail);
+        self.row("fail", area, detail);
     }
 
     fn fix(&mut self, area: &str, command: impl std::fmt::Display) {
         let command = command.to_string().replace(['\r', '\n'], " ");
-        self.output
-            .push_str(&format!("fix {area} {}\n", command.trim()));
+        self.lines.push(format!("fix {area} {}", command.trim()));
     }
 }
 
@@ -80,14 +80,17 @@ fn check_directory(
     missing_ok: bool,
 ) {
     let Some(path) = path else {
-        report.fail(area, "no directory is assigned");
+        report.fail(area, "no directory assigned");
         if area == "data" {
             report.fix(
                 area,
-                "set APPDATA (Windows) or XDG_DATA_HOME or HOME (Unix) to a writable directory",
+                "set APPDATA (Windows) or XDG_DATA_HOME (Unix) to a writable directory",
             );
         } else {
-            report.fix(area, "set LOCALAPPDATA (Windows) or XDG_CACHE_HOME or HOME (Unix) to a writable directory");
+            report.fix(
+                area,
+                "set LOCALAPPDATA (Windows) or XDG_CACHE_HOME (Unix) to a writable directory",
+            );
         }
         return;
     };
@@ -126,6 +129,20 @@ fn check_gpu(report: &mut Report) {
         ),
         Err(error) => {
             report.fail("gpu", error);
+            for adapter in &adapters {
+                report.row(
+                    "adapter",
+                    adapter.name(),
+                    format!(
+                        "backend={} kind={} vendor={:04x} device={:04x} ok={}",
+                        adapter.backend(),
+                        adapter.kind(),
+                        adapter.vendor(),
+                        adapter.device(),
+                        adapter.supported()
+                    ),
+                );
+            }
             let supported = adapters
                 .iter()
                 .filter(|adapter| adapter.supported())
@@ -143,24 +160,10 @@ fn check_gpu(report: &mut Report) {
                 }
                 None => report.fix(
                     "gpu",
-                    "install a Vulkan or Metal driver that supports texture binding arrays, or set GRANA_GPU_ADAPTER to a supported adapter",
+                    "install a Vulkan or Metal driver with texture binding arrays, or set GRANA_GPU_ADAPTER",
                 ),
             }
         }
-    }
-    for adapter in &adapters {
-        report.line(
-            "gpu-adapter",
-            adapter.name(),
-            format!(
-                "{} {} vendor={:04x} device={:04x} supported={}",
-                adapter.backend(),
-                adapter.kind(),
-                adapter.vendor(),
-                adapter.device(),
-                adapter.supported()
-            ),
-        );
     }
     if let Some(lost) = grana_gpu::health() {
         report.fail("gpu", format!("device lost: {}", lost.detail));
@@ -172,18 +175,48 @@ fn check_plugins(report: &mut Report) {
     let registry = grana_plugin_host::Registry::installed();
     let entries = registry.entries();
     let diagnostics = registry.diagnostics();
+    let channels = registry.channel_list();
+    let locks = registry.lock_list();
+    let trust = registry.trust_policy();
+    if diagnostics.is_empty()
+        && let (Ok(channels), Ok(locks), Ok(policy)) = (&channels, &locks, &trust)
+    {
+        let invalid = entries
+            .iter()
+            .filter(|entry| entry.signature().status() == "invalid")
+            .count();
+        let unsigned = entries
+            .iter()
+            .filter(|entry| entry.signature().status() == "unsigned")
+            .count();
+        let healthy = !(policy.require_signature() && policy.keys() == 0)
+            && invalid == 0
+            && !(policy.require_signature() && unsigned > 0);
+        if healthy {
+            report.ok += 4;
+            report.lines.push(format!(
+                "plugins installed={} wasmtime channels={} locks={} keys={} require_signature={}",
+                entries.len(),
+                channels.len(),
+                locks.len(),
+                policy.keys(),
+                policy.require_signature()
+            ));
+            return;
+        }
+    }
     if diagnostics.is_empty() {
         report.ok(
             "plugin-runtime",
-            format!("plugins={} runtime=wasmtime", entries.len()),
+            format!("installed={} wasmtime", entries.len()),
         );
     } else {
         report.warn(
             "plugin-runtime",
-            format!("plugins={} broken={}", entries.len(), diagnostics.len()),
+            format!("installed={} broken={}", entries.len(), diagnostics.len()),
         );
         for diagnostic in &diagnostics {
-            report.line("plugin", diagnostic.path(), diagnostic.reason());
+            report.row("plugin", diagnostic.path(), diagnostic.reason());
             report.fix(
                 "plugin",
                 format!("grana plugin validate \"{}\"", diagnostic.path()),
@@ -191,7 +224,7 @@ fn check_plugins(report: &mut Report) {
         }
     }
     let root = registry.root();
-    match registry.channel_list() {
+    match channels {
         Ok(channels) => report.ok("plugin-channel", format!("channels={}", channels.len())),
         Err(error) => {
             report.fail("plugin-channel", &error);
@@ -204,7 +237,7 @@ fn check_plugins(report: &mut Report) {
             }
         }
     }
-    match registry.lock_list() {
+    match locks {
         Ok(locks) => report.ok("plugin-lock", format!("locks={}", locks.len())),
         Err(error) => {
             report.fail("plugin-lock", &error);
@@ -214,7 +247,7 @@ fn check_plugins(report: &mut Report) {
             }
         }
     }
-    match registry.trust_policy() {
+    match trust {
         Ok(policy) => {
             let invalid = entries
                 .iter()
@@ -234,7 +267,7 @@ fn check_plugins(report: &mut Report) {
                 report.fail(
                     "trust",
                     format!(
-                        "keys={} require_signature={} invalid_signatures={invalid}",
+                        "keys={} require_signature={} invalid={invalid}",
                         policy.keys(),
                         policy.require_signature()
                     ),
@@ -244,7 +277,7 @@ fn check_plugins(report: &mut Report) {
                 report.warn(
                     "trust",
                     format!(
-                        "keys={} require_signature=true unsigned_plugins={unsigned}",
+                        "keys={} require_signature=true unsigned={unsigned}",
                         policy.keys()
                     ),
                 );
@@ -282,15 +315,15 @@ fn check_remote(report: &mut Report) {
         report.ok(
             "remote",
             format!(
-                "s3 endpoint={} region={}",
+                "s3=on endpoint={} region={}",
                 config.endpoint.trim(),
                 config.region.trim()
             ),
         );
     } else if fields.iter().all(|field| field.trim().is_empty()) {
-        report.ok("remote", "s3 unconfigured");
+        report.ok("remote", "s3=off");
     } else {
-        report.warn("remote", "s3 incomplete");
+        report.warn("remote", "s3=incomplete");
         report.fix(
             "remote",
             "grana config s3 set --endpoint <url> --region <region> --access-key <key> --secret-key <secret>",
@@ -305,15 +338,23 @@ pub(crate) fn run() -> Result<String, Error> {
     check_gpu(&mut report);
     check_plugins(&mut report);
     check_remote(&mut report);
-    report.output.push_str(&format!(
-        "summary ok={} warn={} fail={}\n",
-        report.ok, report.warn, report.fail
-    ));
-    if report.fail > 0 {
-        return Err(Error::failed_with(
-            format!("doctor found {} failed check(s)", report.fail),
-            report.output,
-        ));
+    let checks = report.ok + report.warn + report.fail;
+    let header = match report.fail > 0 {
+        true => format!(
+            "failed checks={checks} warn={} fail={}",
+            report.warn, report.fail
+        ),
+        false => format!("ok checks={checks} warn={}", report.warn),
+    };
+    let mut output = format!("{header}\n");
+    for line in report.lines {
+        output.push_str(&line);
+        output.push('\n');
     }
-    Ok(report.output)
+    if report.fail > 0 {
+        return Err(
+            Error::failed_with(format!("{} failed checks", report.fail), output).coded(Code::Check),
+        );
+    }
+    Ok(output)
 }

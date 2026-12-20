@@ -1323,13 +1323,15 @@ mod tests {
         assert!(scene.members().iter().all(|member| member.connected()));
         let lines = scene.lines();
         assert!(
-            lines.iter().any(|line| line
-                .contains("scene member view-0-channel-0 system=physical connected=true")),
+            lines
+                .iter()
+                .any(|line| line.contains("member view-0-channel-0 physical ok")),
             "{lines:?}"
         );
         assert!(
-            lines.iter().any(|line| line
-                .contains("scene member restored-channel-0 system=physical connected=true")),
+            lines
+                .iter()
+                .any(|line| line.contains("member restored-channel-0 physical ok")),
             "{lines:?}"
         );
         let image = grana_format::zarr::Image::open(&output).unwrap();
@@ -1573,7 +1575,7 @@ mod tests {
             assert!(
                 lines
                     .iter()
-                    .any(|line| line.contains(&format!("scene member {member} "))),
+                    .any(|line| line.starts_with(&format!("member {member} "))),
                 "{lines:?}"
             );
         }
@@ -1655,7 +1657,7 @@ mod tests {
             assert!(
                 lines
                     .iter()
-                    .any(|line| line.contains(&format!("scene member {member} "))),
+                    .any(|line| line.starts_with(&format!("member {member} "))),
                 "{lines:?}"
             );
         }

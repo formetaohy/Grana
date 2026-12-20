@@ -116,12 +116,12 @@ pub(crate) fn budget_bytes(budget: Option<u64>) -> Result<Option<u64>, Error> {
     match budget {
         None => Ok(None),
         Some(0) => Err(Error::invalid_hint(
-            "--budget must be a positive whole number of MiB",
-            "pass a positive texture budget in MiB such as --budget 512",
+            "--gpu-budget must be a positive whole number of MiB",
+            "pass --gpu-budget 512",
         )),
         Some(mib) if mib > (u64::MAX >> 20) => Err(Error::invalid_hint(
-            "--budget is too large to express in bytes",
-            "pass a smaller texture budget in MiB",
+            "--gpu-budget is too large to express in bytes",
+            "pass a smaller --gpu-budget",
         )),
         Some(mib) => Ok(Some(mib << 20)),
     }
@@ -134,14 +134,9 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     let memory = crate::resources::mib_bytes(
         arguments.memory_budget,
         "--memory-budget",
-        "pass a positive memory budget in MiB such as --memory-budget 2048",
+        "pass --memory-budget 2048",
     )?;
-    let jobs = crate::resources::job_limit(
-        arguments.jobs,
-        8,
-        "--jobs",
-        "pass a concurrency limit between 1 and 8 such as --jobs 2",
-    )?;
+    let jobs = crate::resources::job_limit(arguments.jobs, 8, "--jobs", "pass --jobs 1..8")?;
     if let Some(limit) = jobs {
         grana_exec::limit(limit);
     }
@@ -222,21 +217,24 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 Ok(DestinationKind::Movie | DestinationKind::Sequence)
             );
             let hint = match &fault {
-                Fault::InputMissing { .. } => Some(
-                    "check the dataset path or url; run `grana inspect <input>` to verify the dataset opens",
-                ),
+                Fault::InputMissing { .. } => {
+                    Some("check the input path; run grana inspect <input>")
+                }
                 _ if fault == Fault::Cancelled => None,
                 _ if resumable => Some(
-                    "lower --jobs or raise --budget/--memory-budget to fit the device, then rerun with --resume to continue from verified chunks",
+                    "lower --jobs or raise --gpu-budget/--memory-budget, then rerun with --resume",
                 ),
-                _ => Some(
-                    "lower --jobs or raise --budget/--memory-budget to fit the device and retry",
-                ),
+                _ => Some("lower --jobs or raise --gpu-budget/--memory-budget"),
             };
             let detail = fault.to_string();
+            let cancelled = fault == Fault::Cancelled;
             let error = match stream.streaming() {
                 true => Error::failed(detail),
                 false => Error::failed_with(detail, stream.finish()),
+            };
+            let error = match cancelled {
+                true => error.coded(crate::Code::Cancelled),
+                false => error,
             };
             Err(error.with_hint(hint).with_notes(notes))
         }
@@ -548,6 +546,16 @@ pub(crate) fn run_measured_with(
         .finish();
     let state = grana_plan::State::of("render", &request.output, &fingerprint);
     let size = plan.output_size();
+    let mut resources = format!(
+        "gpu_mib={}",
+        request.budget.unwrap_or(grana_render::DEFAULT_BUDGET) >> 20
+    );
+    if let Some(memory) = request.memory_budget {
+        resources.push_str(&format!(" mem_mib={}", memory >> 20));
+    }
+    if let Some(jobs) = request.jobs {
+        resources.push_str(&format!(" jobs={jobs}"));
+    }
     let mut preview = grana_plan::Plan::new("render", &request.output, fingerprint.clone(), state)
         .step(
             "open",
@@ -557,19 +565,11 @@ pub(crate) fn run_measured_with(
             "prepare",
             format!("{} {}x{}", kind.name(), size[0], size[1]),
         )
-        .step("render", format!("{} frame(s)", plan.frame_count()))
-        .step(
-            "resources",
-            format!(
-                "gpu_budget_bytes={} memory_budget_bytes={} jobs={}",
-                request.budget.unwrap_or(grana_render::DEFAULT_BUDGET),
-                request.memory_budget.unwrap_or(0),
-                request.jobs.unwrap_or(0)
-            ),
-        )
+        .step("render", format!("{} frames", plan.frame_count()))
+        .step("resources", resources)
         .step(
             "write",
-            format!("write {} to {}", kind.name(), request.output.display()),
+            format!("{} {}", kind.name(), request.output.display()),
         );
     if let Some((path, _)) = &params_write {
         preview = preview.step("params", format!("write {}", path.display()));
@@ -673,11 +673,11 @@ pub(crate) fn run_measured_with(
                     budget_bytes,
                 }) => {
                     stream.emit(
-                            "chunk",
-                            format!(
-                                "{index} start first={first} frames={frames} budget_bytes={budget_bytes}"
-                            ),
-                        );
+                        "chunk",
+                        format!(
+                            "{index} start first={first} frames={frames} budget={budget_bytes}"
+                        ),
+                    );
                 }
                 grana_offline::Update::Chunk(grana_offline::ChunkEvent::Retry {
                     index,
@@ -689,15 +689,13 @@ pub(crate) fn run_measured_with(
                         stream.emit(
                             "budget",
                             format!(
-                                "action=evict cache=decode freed_bytes={freed_bytes} reason=chunk-retry chunk={index}"
+                                "action=evict cache=decode freed={freed_bytes} reason=chunk-retry chunk={index}"
                             ),
                         );
                     }
                     stream.emit(
                         "retry",
-                        format!(
-                            "chunk={index} attempt={attempt} freed_bytes={freed_bytes} {detail}"
-                        ),
+                        format!("chunk={index} attempt={attempt} freed={freed_bytes} {detail}"),
                     );
                 }
                 grana_offline::Update::Chunk(grana_offline::ChunkEvent::Finished { report }) => {
@@ -714,7 +712,7 @@ pub(crate) fn run_measured_with(
                     stream.emit(
                             "chunk",
                             format!(
-                                "{} {status} first={} frames={} ms={:.1} peak_bytes={} budget_bytes={} attempts={}{detail}",
+                                "{} {status} first={} frames={} ms={:.1} peak={} budget={} attempts={}{detail}",
                                 report.index,
                                 report.first,
                                 report.frames,
@@ -1058,8 +1056,7 @@ fn recovery_notes(request: &Request) -> Vec<String> {
     };
     vec![
         format!(
-            "recovery {} saved {} of {} damaged {} orphan {} stale {} checkpoint {}",
-            recovery.kind(),
+            "recovery saved={} total={} damaged={} orphan={} stale={} checkpoint={}",
             recovery.saved(),
             recovery.total(),
             recovery.damaged_label(),
@@ -1067,7 +1064,7 @@ fn recovery_notes(request: &Request) -> Vec<String> {
             recovery.stale(),
             recovery.checkpoint().display()
         ),
-        format!("recovery resume {}", resume_command()),
+        format!("resume {}", resume_command()),
     ]
 }
 

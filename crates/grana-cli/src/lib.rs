@@ -27,10 +27,44 @@ use clap::Parser;
 
 use crate::command::{Arguments, Command};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Code {
+    Usage,
+    Input,
+    Output,
+    Budget,
+    Cancelled,
+    Conflict,
+    Check,
+    Plugin,
+    Update,
+    Protocol,
+    Failed,
+}
+
+impl Code {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Usage => "usage",
+            Self::Input => "input",
+            Self::Output => "output",
+            Self::Budget => "budget",
+            Self::Cancelled => "cancelled",
+            Self::Conflict => "conflict",
+            Self::Check => "check",
+            Self::Plugin => "plugin",
+            Self::Update => "update",
+            Self::Protocol => "protocol",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error("{detail}")]
     Failed {
+        code: Code,
         detail: String,
         output: String,
         hint: Option<&'static str>,
@@ -50,6 +84,7 @@ pub(crate) enum Error {
 impl Error {
     pub(crate) fn failed(detail: impl Into<String>) -> Self {
         Self::Failed {
+            code: Code::Failed,
             detail: detail.into(),
             output: String::new(),
             hint: None,
@@ -59,6 +94,7 @@ impl Error {
 
     pub(crate) fn failed_with(detail: impl Into<String>, output: String) -> Self {
         Self::Failed {
+            code: Code::Failed,
             detail: detail.into(),
             output,
             hint: None,
@@ -68,11 +104,19 @@ impl Error {
 
     pub(crate) fn hinted(detail: impl Into<String>, hint: &'static str) -> Self {
         Self::Failed {
+            code: Code::Failed,
             detail: detail.into(),
             output: String::new(),
             hint: Some(hint),
             notes: Vec::new(),
         }
+    }
+
+    pub(crate) fn coded(mut self, code: Code) -> Self {
+        if let Self::Failed { code: held, .. } = &mut self {
+            *held = code;
+        }
+        self
     }
 
     pub(crate) fn with_notes(mut self, notes: Vec<String>) -> Self {
@@ -96,7 +140,10 @@ impl Error {
 
     pub(crate) fn streamed(self, detail: String, output: String, streaming: bool) -> Self {
         match self {
-            Self::Failed { hint, notes, .. } => Self::Failed {
+            Self::Failed {
+                code, hint, notes, ..
+            } => Self::Failed {
+                code,
                 detail,
                 output: if streaming { String::new() } else { output },
                 hint,
@@ -128,6 +175,15 @@ impl Error {
         }
     }
 
+    fn code(&self) -> Code {
+        match self {
+            Self::Failed { code, .. } => *code,
+            Self::Invalid { .. } => Code::Usage,
+            Self::Update(_) => Code::Update,
+            Self::Protocol(_) => Code::Protocol,
+        }
+    }
+
     fn output(&self) -> &str {
         match self {
             Self::Failed { output, .. } => output,
@@ -138,12 +194,10 @@ impl Error {
     fn hint(&self) -> Option<&'static str> {
         match self {
             Self::Failed { hint, .. } | Self::Invalid { hint, .. } => *hint,
-            Self::Update(_) => Some(
-                "check network access and write permission for the executable directory, then retry `grana update`",
-            ),
-            Self::Protocol(_) => Some(
-                "pass a valid protocol toml; create one with `grana protocol init <dataset> --preset spots --output <file>` and check it with `grana validate <file>`",
-            ),
+            Self::Update(_) => {
+                Some("check network access and write permission, then retry grana update")
+            }
+            Self::Protocol(_) => None,
         }
     }
 }
@@ -171,7 +225,8 @@ pub fn run() -> i32 {
             if !error.output().is_empty() {
                 print!("{}", error.output());
             }
-            eprintln!("error {error}");
+            let detail = error.to_string().replace(['\r', '\n'], " ");
+            eprintln!("error {} {detail}", error.code().name());
             for note in error.notes() {
                 eprintln!("{note}");
             }
@@ -185,21 +240,58 @@ pub fn run() -> i32 {
 
 fn parse_failure(error: clap::Error) -> i32 {
     let code = error.exit_code();
-    let _ = error.print();
     if matches!(
         error.kind(),
         clap::error::ErrorKind::DisplayHelp
             | clap::error::ErrorKind::DisplayVersion
             | clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
     ) {
+        let _ = error.print();
         print_update_notification();
+        return code;
+    }
+    let text = error.to_string();
+    let message = text
+        .split("\nUsage:")
+        .next()
+        .unwrap_or(&text)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let message = message.trim_start_matches("error: ");
+    if message.is_empty() {
+        let _ = error.print();
+        return code;
+    }
+    eprintln!("error usage {message}");
+    if let Some(hint) = help_hint() {
+        eprintln!("hint {hint}");
     }
     code
 }
 
+fn help_hint() -> Option<String> {
+    let mut words = Vec::new();
+    for argument in std::env::args().skip(1) {
+        if argument.starts_with('-') {
+            break;
+        }
+        words.push(argument);
+        if words.len() == 2 {
+            break;
+        }
+    }
+    if words.is_empty() {
+        return None;
+    }
+    Some(format!("grana {} --help", words.join(" ")))
+}
+
 fn print_update_notification() {
     if let Some(notice) = grana_update::notification() {
-        eprintln!("w {notice}");
+        eprintln!("warn {notice}");
     }
 }
 

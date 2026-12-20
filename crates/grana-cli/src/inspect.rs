@@ -1,12 +1,13 @@
-use crate::Error;
 use crate::command::InspectArgs;
+use crate::{Code, Error};
 
-const INSPECT_HINT: &str = "check the input path; inspect accepts a dataset, project, batch output, result folder or csv table";
+const INSPECT_HINT: &str =
+    "input must be a dataset, project, batch output, result folder or csv table";
 
 pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
     if arguments.tables {
         let names = grana_query::tables(&arguments.input)
-            .map_err(|detail| Error::hinted(detail, INSPECT_HINT))?;
+            .map_err(|detail| Error::hinted(detail, INSPECT_HINT).coded(Code::Input))?;
         let mut output = String::new();
         for name in names {
             output.push_str(&format!("table {name}\n"));
@@ -38,8 +39,13 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
             limit: arguments.limit,
             output: arguments.csv,
         };
-        return grana_query::run_query(&arguments.input, &query)
-            .map_err(|detail| Error::hinted(detail, INSPECT_HINT));
+        return grana_query::run_query(&arguments.input, &query).map_err(|detail| {
+            Error::hinted(
+                detail,
+                "run grana inspect on a table csv to list its columns, or --tables for table names",
+            )
+            .coded(Code::Input)
+        });
     }
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     grana_query::describe(
@@ -48,5 +54,5 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
         group.as_deref(),
         &selection,
     )
-    .map_err(|detail| Error::hinted(detail, INSPECT_HINT))
+    .map_err(|detail| Error::hinted(detail, INSPECT_HINT).coded(Code::Input))
 }

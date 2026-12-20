@@ -184,38 +184,32 @@ impl Plan {
 
     pub fn event(&self) -> String {
         format!(
-            "{} {} {} {} steps={}",
+            "op={} state={} target={} fp={} steps={}",
             self.operation,
             self.state.name(),
-            self.fingerprint,
             self.target,
+            self.fingerprint,
             self.steps.len()
         )
     }
 
     pub fn dry_run(&self) -> String {
         let mut output = format!(
-            "plan {}\nfingerprint {}\nstate {}\ntarget {}\n",
+            "plan {} {} {}\ntarget {}\n",
             self.operation,
-            self.fingerprint,
             self.state.name(),
+            self.fingerprint,
             self.target
         );
-        for (index, step) in self.steps.iter().enumerate() {
-            output.push_str(&format!(
-                "step {} {} {}\n",
-                index + 1,
-                step.label,
-                step.detail
-            ));
+        for step in &self.steps {
+            output.push_str(&format!("step {} {}\n", step.label, step.detail));
         }
-        output.push_str("dry-run\n");
         output
     }
 
     pub fn up_to_date(&self) -> String {
         format!(
-            "up to date {} {} {}\n",
+            "{} up-to-date {} {}\n",
             self.operation, self.target, self.fingerprint
         )
     }

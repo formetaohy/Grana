@@ -499,11 +499,9 @@ impl PluginError {
                 "install another version first or list the archived snapshots"
             }
             Self::Unsigned { .. } => {
-                "sign the package with `grana plugin sign <source> --key <key>` and trust its key with `grana plugin trust add <name> <public-key>`; only local paths may install unsigned when the trust policy allows it"
+                "sign with grana plugin sign <source> --key <key> and trust the key with grana plugin trust add"
             }
-            Self::Signature { .. } => {
-                "re-sign the package with `grana plugin sign <source> --key <key>`; the manifest, module or channel changed after signing"
-            }
+            Self::Signature { .. } => "re-sign with grana plugin sign <source> --key <key>",
             Self::Untrusted { .. } => {
                 "add the signing key with `grana plugin trust add <name> <public-key>`"
             }
@@ -513,9 +511,7 @@ impl PluginError {
             Self::ChannelMismatch { .. } => {
                 "install without --channel or sign the package for the requested channel"
             }
-            Self::Key { .. } => {
-                "generate a fresh key with `grana plugin keygen <file>` and keep the private key secret"
-            }
+            Self::Key { .. } => "generate a fresh key with grana plugin keygen <file>",
             Self::Trust { .. } => "fix or remove the plugin trust store file",
             Self::UntrustedName { .. } => "list trusted keys with `grana plugin trust list`",
             Self::Audit { .. } => "fix or remove the plugin audit log file",
@@ -527,7 +523,7 @@ impl PluginError {
                 "pass a non-empty plugin folder, manifest, archive or url as the channel source"
             }
             Self::ChannelMissing { .. } => {
-                "configure it with `grana plugin channel set <channel> <source>` or pass --source <source>"
+                "set the channel with grana plugin channel set or pass --source"
             }
             Self::NoChannel { .. } => "list configured channels with `grana plugin channel list`",
             Self::Locks { .. } => "fix or remove the plugin lock file",
@@ -535,31 +531,29 @@ impl PluginError {
             Self::VersionMismatch { .. } => {
                 "point the channel source at the requested version or omit --version"
             }
-            Self::NotLocked { .. } => "list locked plugins with `grana plugin lock list`",
-            Self::Locked { .. } => {
-                "run `grana plugin unlock <name>` before updating, or pass the locked version with --version"
-            }
+            Self::NotLocked { .. } => "list locked plugins with `grana plugin lock`",
+            Self::Locked { .. } => "run grana plugin unlock <name> or pass --version",
             Self::NameMismatch { .. } => {
                 "point the channel source at the package of the named plugin"
             }
             Self::Downgrade { .. } => {
-                "install an older package with `grana plugin rollback <name>` or pass --version <version> to pin a downgrade"
+                "use grana plugin rollback <name> or pass --version to pin a downgrade"
             }
             Self::Index { .. } => {
-                "fix the plugin index toml; set format = 1, a positive revision, and list plugins with [[plugin]] and versions with [[plugin.version]] fields version, source and digest"
+                "fix the plugin index toml: format=1, positive revision, [[plugin]] and [[plugin.version]] with version, source, digest"
             }
             Self::IndexMissing { .. } => {
                 "add the plugin to the index or configure a channel source that lists it"
             }
             Self::IndexVersion { .. } => "add the requested version to the index or omit --version",
             Self::IndexUnsigned { .. } => {
-                "sign the index with `grana plugin sign-index <index> --key <key> --channel <channel>` and trust its key with `grana plugin trust add <name> <public-key>`"
+                "sign the index with grana plugin sign-index <index> --key <key> --channel <channel> and trust the key"
             }
             Self::IndexSignature { .. } => {
                 "re-sign the index after changing its plugins, revision or channel"
             }
             Self::IndexRollback { .. } | Self::IndexConflict { .. } => {
-                "serve an index with a higher revision; remove the plugin index state file only to reset the accepted revision"
+                "serve an index with a higher revision, or remove the plugin index state file to reset"
             }
             Self::IndexState { .. } => "fix or remove the plugin index state file",
             Self::Rollback { .. } => {

@@ -95,7 +95,7 @@ fn diff(arguments: ProtocolDiffArgs) -> Result<String, Error> {
     if changes.is_empty() {
         return Ok(format!("identical {}\n", candidate.digest()));
     }
-    let mut output = format!("changed {} changes\n", changes.len());
+    let mut output = format!("changes={}\n", changes.len());
     output.push_str(&change_lines(&changes));
     Ok(output)
 }

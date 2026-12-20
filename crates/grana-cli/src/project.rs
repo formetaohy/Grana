@@ -71,22 +71,24 @@ fn execute(
             "choose an output path such as project.grana",
         ));
     }
-    grana_plan::validate_target("project build", &output, grana_plan::Shape::File)
-        .map_err(|error| Error::failed(error.to_string()))?;
+    grana_plan::validate_target("project", &output, grana_plan::Shape::File)
+        .map_err(|error| Error::failed(error.to_string()).coded(crate::Code::Output))?;
     if !grana_image::is_remote(&arguments.input) && !Path::new(&arguments.input).exists() {
         return Err(Error::hinted(
-            format!("the dataset {} does not exist", arguments.input),
+            format!("dataset {} does not exist", arguments.input),
             "pass an existing dataset path or a reachable remote url",
-        ));
+        )
+        .coded(crate::Code::Input));
     }
     let text = std::fs::read_to_string(&arguments.script).map_err(|error| {
         Error::hinted(
             format!(
-                "failed to read the recipe {}: {error}",
+                "failed to read recipe {}: {error}",
                 arguments.script.display()
             ),
             "pass an existing recipe toml file",
         )
+        .coded(crate::Code::Input)
     })?;
     let recipe = grana_recipe::Recipe::parse(&text, &arguments.script.display().to_string())
         .map_err(|error| Error::failed(error.to_string()))?;
@@ -104,7 +106,7 @@ fn execute(
         let cancel = grana_sync::Cancel::new();
         match grana_file::digested(Path::new(&arguments.input), &cancel, &|_| false) {
             Ok(Some(held)) => format!("local:{}:{}", held.bytes, held.content.hex()),
-            Ok(None) => return Err(Error::failed("cancelled")),
+            Ok(None) => return Err(Error::failed("cancelled").coded(crate::Code::Cancelled)),
             Err(error) => {
                 return Err(Error::failed(format!(
                     "failed to fingerprint {}: {error}",
@@ -113,7 +115,7 @@ fn execute(
             }
         }
     };
-    let fingerprint = grana_plan::Fingerprint::new("project build")
+    let fingerprint = grana_plan::Fingerprint::new("project")
         .field("input", input_fingerprint)
         .field("series", series.to_string())
         .field("recipe", recipe_digest)
@@ -135,8 +137,9 @@ fn execute(
                         "no checkpoint for {} matches this input and recipe",
                         output.display()
                     ),
-                    "run `grana project build` without --resume to start from the first step",
-                ));
+                    "run grana project build without --resume to start from step 1",
+                )
+                .coded(crate::Code::Conflict));
             }
         }
     } else {
@@ -148,16 +151,16 @@ fn execute(
         other => other,
     };
     let start = resume_steps.unwrap_or(0);
-    let mut preview = grana_plan::Plan::new("project build", &output, fingerprint.clone(), state)
-        .step("open", format!("{} series {series}", arguments.input));
+    let mut preview = grana_plan::Plan::new("project", &output, fingerprint.clone(), state)
+        .step("open", format!("{} series={series}", arguments.input));
     if start > 0 {
-        preview = preview.step("resume", format!("from step {start} of {total}"));
+        preview = preview.step("resume", format!("step {start}/{total}"));
     }
     for position in start..total {
         let label = recipe.step_label(position).expect("a recipe step exists");
         preview = preview.step("recipe", format!("{} {label}", position + 1));
     }
-    preview = preview.step("save", format!("write project to {}", output.display()));
+    preview = preview.step("save", format!("project {}", output.display()));
     stream.emit("plan", preview.event());
     if arguments.dry_run {
         return Ok(preview.dry_run());
@@ -188,8 +191,9 @@ fn execute(
                 "no checkpoint for {} matches this input and recipe",
                 output.display()
             ),
-            "run `grana project build` without --resume to start from the first step",
-        ));
+            "run grana project build without --resume to start from step 1",
+        )
+        .coded(crate::Code::Conflict));
     }
     let start = resume_file.as_ref().map_or(start, |(steps, _)| *steps);
     let mut workspace = if let Some((steps, path)) = resume_file {
@@ -199,7 +203,7 @@ fn execute(
             .map_err(|fault| Error::failed(fault.to_string()))?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
-            return Err(Error::failed("cancelled"));
+            return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
         }
         loaded
     } else {
@@ -215,7 +219,7 @@ fn execute(
         .map_err(|fault| Error::failed(fault.to_string()))?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
-            return Err(Error::failed("cancelled"));
+            return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
         }
         loaded
     };
@@ -226,7 +230,7 @@ fn execute(
         let label = recipe.step_label(position).expect("a recipe step exists");
         input.poll_cancel(stream);
         if cancel.cancelled() {
-            return Err(Error::failed("cancelled"));
+            return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
         }
         stream.stage_detail(Stage::Recipe, format!("{index} {label}"));
         stream.progress("recipe", position, total);
@@ -234,14 +238,14 @@ fn execute(
             .apply_step(&mut workspace, position, &cancel)
             .map_err(|error| {
                 if cancel.cancelled() {
-                    Error::failed("cancelled")
+                    Error::failed("cancelled").coded(crate::Code::Cancelled)
                 } else {
                     Error::failed(error.to_string())
                 }
             })?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
-            return Err(Error::failed("cancelled"));
+            return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
         }
         let snapshot = directory.join(format!("step-{index:04}.grana"));
         let view = default_view(&workspace);
@@ -257,7 +261,7 @@ fn execute(
     stream.progress("recipe", total, total);
     input.poll_cancel(stream);
     if cancel.cancelled() {
-        return Err(Error::failed("cancelled"));
+        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
     }
     stream.stage(Stage::Save);
     crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel)
@@ -270,13 +274,13 @@ fn execute(
         .map_err(|fault| Error::failed(fault.to_string()))?;
     input.poll_cancel(stream);
     if cancel.cancelled() {
-        return Err(Error::failed("cancelled"));
+        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
     }
     checkpoint
         .complete()
         .map_err(|error| Error::failed(error.to_string()))?;
     grana_artifact::record_path_with("project", &output, Some(&fingerprint))
-        .map_err(|error| Error::failed(format!("the project was saved but {error}")))?;
+        .map_err(|error| Error::failed(format!("project saved but {error}")))?;
     Ok(format!("{}\n", output.display()))
 }
 

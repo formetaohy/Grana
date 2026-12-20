@@ -1,12 +1,17 @@
 use std::path::PathBuf;
 
-use crate::Error;
 use crate::command::VerifyArgs;
+use crate::{Code, Error};
 
 pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
     let target = PathBuf::from(&arguments.path);
-    let located = grana_artifact::locate(&target)
-        .map_err(|error| Error::hinted(error.to_string(), "render, stitch, analyze, deconvolve, synthesize and project build write an artifact manifest beside their output"))?;
+    let located = grana_artifact::locate(&target).map_err(|error| {
+        Error::hinted(
+            error.to_string(),
+            "render, stitch, analyze, deconvolve, synthesize and project write a manifest beside the output",
+        )
+        .coded(Code::Input)
+    })?;
     let report = located.verify();
     if report.ok() {
         let metrics = located
@@ -15,7 +20,7 @@ pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
             .map(|held| format!("metrics {}\n", held.event()))
             .unwrap_or_default();
         return Ok(format!(
-            "ok {} {} files {} bytes\n{metrics}",
+            "{} files={} bytes={}\n{metrics}",
             report.kind(),
             report.file_count(),
             report.bytes()
@@ -25,15 +30,16 @@ pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
     for check in report.failures() {
         output.push_str(&format!("failed {} {}\n", check.path(), check.state()));
     }
-    output.push_str(&format!(
-        "failed {} of {} files\n",
-        report.failed_count(),
-        report.file_count()
-    ));
     Err(Error::failed_with(
-        format!("the artifact at {} failed verification", target.display()),
+        format!(
+            "artifact verification failed: {} of {} files at {}",
+            report.failed_count(),
+            report.file_count(),
+            target.display()
+        ),
         output,
     )
+    .coded(Code::Check)
     .with_hint(Some(
         "re-run the command that wrote the artifact or remove the corrupted output",
     )))

@@ -214,21 +214,22 @@ impl SceneInfo {
                 .map(SceneAxis::label)
                 .collect::<Vec<_>>()
                 .join(",");
-            lines.push(format!("scene system {} axes={axes}", system.name));
+            lines.push(format!("system {} {axes}", system.name));
         }
         for transform in &self.transforms {
             lines.push(format!(
-                "scene transform {} -> {} chain={}",
+                "transform {} {} {}",
                 transform.input_label(),
                 transform.output_label(),
                 transform.steps.join(">")
             ));
         }
         for member in &self.members {
-            lines.push(format!(
-                "scene member {} system={} connected={}",
-                member.path, member.system, member.connected
-            ));
+            let state = match member.connected {
+                true => "ok",
+                false => "disconnected",
+            };
+            lines.push(format!("member {} {} {state}", member.path, member.system));
         }
         lines
     }

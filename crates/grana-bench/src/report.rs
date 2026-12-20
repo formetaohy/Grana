@@ -237,10 +237,7 @@ pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<Comparison
         for run in runs {
             let Some(metric) = run.metric(&check.metric) else {
                 if check.optional {
-                    lines.push(format!(
-                        "skipped {} {} {} absent",
-                        report.kind, run.label, check.metric
-                    ));
+                    lines.push(format!("skip {} {}", run.label, check.metric));
                     continue;
                 }
                 return Err(format!(
@@ -260,20 +257,13 @@ pub fn check(report: &BenchReport, thresholds: &Thresholds) -> Result<Comparison
             if below || above {
                 violations += 1;
                 lines.push(format!(
-                    "violation {} {} {}={:.4} expected {bounds}",
-                    report.kind, run.label, check.metric, metric.value
-                ));
-            } else {
-                lines.push(format!(
-                    "ok {} {} {}={:.4} within {bounds}",
-                    report.kind, run.label, check.metric, metric.value
+                    "fail {} {}={:.4} {bounds}",
+                    run.label, check.metric, metric.value
                 ));
             }
         }
     }
-    lines.push(format!(
-        "checked {checked} thresholds: {violations} violations"
-    ));
+    lines.push(format!("thresholds checked={checked} failed={violations}"));
     Ok(Comparison {
         lines,
         regressions: violations,
@@ -308,8 +298,8 @@ pub fn compare(
         for metric in &run.metrics {
             let Some(held) = reference.metric(&metric.name) else {
                 lines.push(format!(
-                    "new {} {} {}={:.4}",
-                    candidate.kind, run.label, metric.name, metric.value
+                    "new {} {}={:.4}",
+                    run.label, metric.name, metric.value
                 ));
                 continue;
             };
@@ -334,22 +324,11 @@ pub fn compare(
             if regression(held.value, metric.value, metric.better, tolerance) {
                 regressions += 1;
                 lines.push(format!(
-                    "regression {} {} {} {} > {:.2}% (baseline {:.4}, candidate {:.4})",
-                    candidate.kind,
+                    "fail {} {} {} tol={:.2}% base={:.4} new={:.4}",
                     run.label,
                     metric.name,
                     percent(delta),
                     tolerance * 100.0,
-                    held.value,
-                    metric.value
-                ));
-            } else {
-                lines.push(format!(
-                    "ok {} {} {} {} (baseline {:.4}, candidate {:.4})",
-                    candidate.kind,
-                    run.label,
-                    metric.name,
-                    percent(delta),
                     held.value,
                     metric.value
                 ));
@@ -365,10 +344,8 @@ pub fn compare(
         }
     }
     lines.push(format!(
-        "compared {} metrics with tolerance {:.2}%: {} regressions",
-        compared,
-        tolerance * 100.0,
-        regressions
+        "compare metrics={compared} regressions={regressions} tolerance={:.2}%",
+        tolerance * 100.0
     ));
     Ok(Comparison {
         lines,

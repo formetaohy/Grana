@@ -72,23 +72,16 @@ impl Drop for CacheEnv {
     }
 }
 
-fn write_text(text: &str, output: Option<PathBuf>) -> Result<String, Error> {
-    match output {
-        Some(path) => {
-            if let Some(parent) = path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                std::fs::create_dir_all(parent).map_err(|error| {
-                    Error::failed(format!("failed to create {}: {error}", parent.display()))
-                })?;
-            }
-            std::fs::write(&path, text).map_err(|error| {
-                Error::failed(format!("failed to write {}: {error}", path.display()))
-            })?;
-            Ok(format!("{}\n", path.display()))
-        }
-        None => Ok(text.to_string()),
+fn write_text(text: &str, path: &Path) -> Result<(), Error> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            Error::failed(format!("failed to create {}: {error}", parent.display()))
+        })?;
     }
+    std::fs::write(path, text)
+        .map_err(|error| Error::failed(format!("failed to write {}: {error}", path.display())))
 }
 
 fn emit(report: &BenchReport, output: Option<PathBuf>) -> Result<String, Error> {
@@ -96,14 +89,20 @@ fn emit(report: &BenchReport, output: Option<PathBuf>) -> Result<String, Error> 
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    write_text(&text, output)
+    match output {
+        Some(path) => {
+            write_text(&text, &path)?;
+            Ok(format!("{}\n", path.display()))
+        }
+        None => Ok(text),
+    }
 }
 
 fn positive_repeats(repeats: usize) -> Result<(), Error> {
     if repeats == 0 {
         return Err(Error::invalid_hint(
-            "--repeats must be a positive whole number",
-            "pass at least --repeats 1",
+            "--repeats must be positive",
+            "pass --repeats 1",
         ));
     }
     Ok(())
@@ -118,9 +117,9 @@ fn abort_error(mut stream: Stream, input: &mut Input, error: Error) -> Error {
         stream.failed(&detail);
     }
     match error {
-        Error::Failed { .. } => match stream.streaming() {
-            true => Error::failed(detail),
-            false => Error::failed_with(detail, stream.finish()),
+        Error::Failed { code, .. } => match stream.streaming() {
+            true => Error::failed(detail).coded(code),
+            false => Error::failed_with(detail, stream.finish()).coded(code),
         },
         other => other,
     }
@@ -157,13 +156,13 @@ fn validate_render(arguments: &BenchRenderArgs) -> Result<Vec<Option<u64>>, Erro
     if arguments.width == 0 || arguments.height == 0 {
         return Err(Error::invalid_hint(
             "--width and --height must be positive",
-            "pass positive output dimensions such as --width 128 --height 128",
+            "pass --width 128 --height 128",
         ));
     }
     if arguments.budgets.contains(&0) {
         return Err(Error::invalid_hint(
-            "--budget lists positive whole numbers of MiB",
-            "pass budgets such as --budget 64 --budget 128 or --budgets 64,128,256",
+            "--gpu-budget lists positive MiB",
+            "pass --gpu-budget 64,128 or repeat --gpu-budget",
         ));
     }
     let budgets: Vec<Option<u64>> = if arguments.budgets.is_empty() {
@@ -354,7 +353,7 @@ fn analyze_report(
     if arguments.jobs == Some(0) {
         return Err(Error::invalid_hint(
             "--jobs must be a positive whole number",
-            "omit --jobs to use the default worker count, or pass 1 to 16",
+            "omit --jobs or pass 1..16",
         ));
     }
     let protocol = Protocol::read(&arguments.protocol)?;
@@ -372,7 +371,7 @@ fn analyze_report(
     if datasets.is_empty() {
         return Err(Error::invalid_hint(
             format!("{} holds no dataset", arguments.datasets.display()),
-            "point the datasets argument at a folder of datasets or a single dataset path",
+            "pass a folder of datasets or a single dataset path",
         ));
     }
     let dataset_count = datasets.len();
@@ -544,18 +543,18 @@ fn stitch_report(
                 folder.series(),
                 arguments.series
             ),
-            "run `grana inspect` on a tile to list its series and channels",
+            "run grana inspect on a tile to list series",
         ));
     }
     if arguments.channel >= folder.channels(arguments.series).len() {
         return Err(Error::invalid_hint(
             format!(
-                "the tiles name {} channels in series {} and channel {} was requested",
+                "tiles hold {} channels in series {}, channel {} requested",
                 folder.channels(arguments.series).len(),
                 arguments.series,
                 arguments.channel
             ),
-            "run `grana inspect` on a tile to list its series and channels",
+            "run grana inspect on a tile to list channels",
         ));
     }
     let mut report = BenchReport::new(
@@ -688,7 +687,7 @@ fn render_scenario(
                         "the scenario {} uses transport http with the remote input {resolved}",
                         scenario.name
                     ),
-                    "use transport http with a local dataset path that the benchmark serves over localhost, or leave transport direct for a remote url",
+                    "use transport http with a local dataset, or transport direct for a remote url",
                 ));
             }
             let server_instance =
@@ -792,7 +791,7 @@ fn local_input(base: &Path, value: &str, scenario: &str) -> Result<PathBuf, Erro
     if grana_image::is_remote(value) {
         return Err(Error::invalid_hint(
             format!("the scenario {scenario} needs a local dataset path, not {value}"),
-            "point the scenario input at a local dataset folder; the benchmark serves it over localhost",
+            "point the scenario input at a local dataset folder",
         ));
     }
     Ok(resolve_local(base, Path::new(value)))
@@ -998,7 +997,7 @@ fn s3_scenario(
                 scenario.name,
                 root.display()
             ),
-            "point the scenario input at a local dataset folder; the benchmark serves it over a local s3 endpoint",
+            "point the scenario input at a local dataset folder",
         ));
     }
     let bucket = scenario
@@ -1023,13 +1022,13 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
     let suite = Suite::read(&arguments.manifest).map_err(|detail| {
         Error::invalid_hint(
             detail,
-            "fix the suite manifest; each [[scenario]] needs name, kind and the fields of that benchmark kind",
+            "fix the suite manifest; each [[scenario]] needs name, kind and its fields",
         )
     })?;
     if arguments.thresholds.is_some() && arguments.output.is_none() {
         return Err(Error::invalid_hint(
             "--thresholds needs --output <report.toml>",
-            "pass --output <report.toml> together with --thresholds so the aggregated report is saved beside the check",
+            "pass --output <report.toml> together with --thresholds",
         ));
     }
     let thresholds = arguments
@@ -1089,8 +1088,10 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    let rendered = write_text(&text, arguments.output.clone())?;
-    let mut output = rendered;
+    if let Some(path) = &arguments.output {
+        write_text(&text, path)?;
+    }
+    let mut output = String::new();
     if let Some(thresholds) = &thresholds {
         let comparison = match grana_bench::check_suite(&report, thresholds) {
             Ok(comparison) => comparison,
@@ -1103,16 +1104,23 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
             output.push('\n');
         }
         if !comparison.ok() {
-            let detail = format!(
-                "{} benchmark threshold(s) violated",
-                comparison.regressions()
-            );
+            let detail = format!("{} threshold violations", comparison.regressions());
             stream.failed(&detail);
             if stream.streaming() {
                 stream.line(output);
-                return Err(Error::failed(detail));
+                return Err(Error::failed(detail).coded(crate::Code::Check));
             }
-            return Err(Error::failed_with(detail, output));
+            return Err(Error::failed_with(detail, output).coded(crate::Code::Check));
+        }
+    }
+    match &arguments.output {
+        Some(path) => {
+            output = format!("{}\n{output}", path.display());
+        }
+        None => {
+            let mut raw = text;
+            raw.push_str(&output);
+            output = raw;
         }
     }
     stream.done(false);
@@ -1159,14 +1167,15 @@ fn compare(arguments: BenchCompareArgs) -> Result<String, Error> {
     if comparison.ok() {
         if arguments.update {
             let path = store.save(&candidate).map_err(Error::failed)?;
-            output.push_str(&format!("updated {}\n", path.display()));
+            output.push_str(&format!("baseline {}\n", path.display()));
         }
         Ok(output)
     } else {
         Err(Error::failed_with(
-            format!("{} benchmark metric(s) regressed", comparison.regressions()),
+            format!("{} benchmark regressions", comparison.regressions()),
             output,
-        ))
+        )
+        .coded(crate::Code::Check))
     }
 }
 
@@ -1181,13 +1190,10 @@ fn baseline(command: BenchBaselineCommand) -> Result<String, Error> {
         BenchBaselineCommand::List => {
             let machine = grana_bench::machine_class();
             let entries = store.list(&machine).map_err(Error::failed)?;
-            let mut output = format!("machine {machine}\n");
-            if entries.is_empty() {
-                output.push_str("no baselines\n");
-            }
+            let mut output = String::new();
             for entry in entries {
                 output.push_str(&format!(
-                    "{} {} {}\n",
+                    "baseline {} {} {}\n",
                     entry.kind,
                     entry.target,
                     entry.path.display()
@@ -1214,12 +1220,10 @@ fn check(arguments: BenchCheckArgs) -> Result<String, Error> {
         Ok(output)
     } else {
         Err(Error::failed_with(
-            format!(
-                "{} benchmark threshold(s) violated",
-                comparison.regressions()
-            ),
+            format!("{} threshold violations", comparison.regressions()),
             output,
-        ))
+        )
+        .coded(crate::Code::Check))
     }
 }
 

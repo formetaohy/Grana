@@ -11,21 +11,21 @@ use crate::command::AnalyzeArgs;
 pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     if arguments.jobs == Some(0) {
         return Err(Error::invalid_hint(
-            "--jobs must be a positive whole number",
-            "omit --jobs to use the default worker count, or pass 1 to 16",
+            "--jobs must be positive",
+            "omit --jobs or pass 1..16",
         ));
     }
     let memory = match arguments.memory_budget {
         Some(0) => {
             return Err(Error::invalid_hint(
-                "--memory-budget must be a positive whole number of MiB",
-                "pass a positive whole number of MiB such as --memory-budget 2048",
+                "--memory-budget must be positive MiB",
+                "pass --memory-budget 2048",
             ));
         }
         Some(mib) if mib > (u64::MAX >> 20) => {
             return Err(Error::invalid_hint(
-                "--memory-budget is too large to express in bytes",
-                "pass a smaller memory budget in MiB",
+                "--memory-budget is too large",
+                "pass a smaller --memory-budget",
             ));
         }
         Some(mib) => Some(mib << 20),
@@ -36,9 +36,10 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let datasets = discover(&arguments.datasets, protocol.stitch())
         .map_err(|error| {
             Error::failed(format!(
-                "failed to read the datasets in {}: {error}",
+                "failed to read datasets in {}: {error}",
                 arguments.datasets.display()
             ))
+            .coded(crate::Code::Input)
         })?
         .into_iter()
         .map(|dataset| dataset.with_selection(group.clone(), selection.clone()))
@@ -46,11 +47,11 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     if datasets.is_empty() {
         return Err(Error::invalid_hint(
             format!("{} holds no dataset", arguments.datasets.display()),
-            "point the datasets argument at a folder of datasets or a single dataset path",
+            "pass a folder of datasets or a single dataset path",
         ));
     }
     grana_plan::validate_target("analyze", &arguments.output, grana_plan::Shape::Directory)
-        .map_err(|error| Error::failed(error.to_string()))?;
+        .map_err(|error| Error::failed(error.to_string()).coded(crate::Code::Output))?;
     let plan = Plan {
         protocol,
         datasets,
@@ -77,7 +78,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             format!("project={} channels={}", plan.project, plan.channels),
         );
     if let Some(mib) = arguments.memory_budget {
-        preview = preview.step("memory", format!("budget {mib} MiB"));
+        preview = preview.step("memory", format!("mem_mib={mib}"));
     }
     for (index, dataset) in plan.datasets.iter().enumerate() {
         preview = preview.step("dataset", format!("{index} {}", dataset.label()));
@@ -137,7 +138,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                             ..
                         } => {
                             let suffix = match resumed {
-                                true => " (resumed)",
+                                true => " resumed",
                                 false => "",
                             };
                             let detail = detail.trim();
@@ -146,14 +147,22 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                                     true => "resumed",
                                     false => "ok",
                                 };
-                                stream.emit(
-                                    "dataset",
-                                    format!("{index} {name} {status} {objects} {detail}"),
-                                );
+                                match detail.is_empty() {
+                                    true => stream.emit(
+                                        "dataset",
+                                        format!("{index} {name} {status} {objects}"),
+                                    ),
+                                    false => stream.emit(
+                                        "dataset",
+                                        format!("{index} {name} {status} {objects} {detail}"),
+                                    ),
+                                }
                             } else {
-                                stream.line(format!(
-                                    "ok {name} {objects} objects {detail}{suffix}\n"
-                                ));
+                                let detail = match detail.is_empty() {
+                                    true => String::new(),
+                                    false => format!(" {detail}"),
+                                };
+                                stream.line(format!("{name} objects={objects}{suffix}{detail}\n"));
                             }
                         }
                         Outcome::Failed { detail } => {
@@ -172,19 +181,19 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         let kind = &row.kind;
                         let group = match row.group.is_empty() {
                             true => String::new(),
-                            false => format!("{} ", row.group),
+                            false => format!("group={} ", row.group),
                         };
                         if arguments.events {
                             stream.emit(
                                 "comparison",
                                 format!(
-                                    "{group}{} ({kind}) {} objects {} images",
+                                    "{group}{} kind={kind} objects={} images={}",
                                     row.name, row.objects, row.images
                                 ),
                             );
                         } else {
                             stream.line(format!(
-                                "comparison {group}{} ({kind}) {} objects {} images\n",
+                                "comparison {group}{} kind={kind} objects={} images={}\n",
                                 row.name, row.objects, row.images
                             ));
                         }
@@ -222,13 +231,13 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             grana_pipeline::BatchPoll::Closed => {
-                let detail = "the batch stopped before it finished".to_string();
+                let detail = "batch stopped before finishing".to_string();
                 return Err(match stream.streaming() {
                     true => Error::failed(detail),
                     false => Error::failed_with(detail, stream.finish()),
                 }
                 .with_hint(Some(
-                    "rerun with --resume to continue from verified stage checkpoints",
+                    "rerun with --resume to continue from verified checkpoints",
                 )));
             }
         }
@@ -236,22 +245,22 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     if failures > 0 {
         let detail = format!("{failures} batch item(s) failed");
         let hint = match over_budget {
-            true => {
-                "raise --memory-budget or lower --jobs, then rerun with --resume to continue from verified stage checkpoints"
-            }
-            false => {
-                "fix the failing dataset or protocol, then rerun with --resume to continue from verified stage checkpoints"
-            }
+            true => "raise --memory-budget or lower --jobs, then rerun with --resume",
+            false => "fix the failing dataset or protocol, then rerun with --resume",
         };
-        return Err(match stream.streaming() {
+        let error = match stream.streaming() {
             true => Error::failed(detail),
             false => Error::failed_with(detail, stream.finish()),
-        }
-        .with_hint(Some(hint)));
+        };
+        let error = match over_budget {
+            true => error.coded(crate::Code::Budget),
+            false => error,
+        };
+        return Err(error.with_hint(Some(hint)));
     }
     if arguments.output.is_dir() {
         grana_artifact::record_path_with("analyze", &arguments.output, Some(&fingerprint))
-            .map_err(|error| Error::failed(format!("the batch finished but {error}")))?;
+            .map_err(|error| Error::failed(format!("batch finished but {error}")))?;
     }
     Ok(stream.finish())
 }
@@ -263,13 +272,13 @@ fn report_memory(stream: &mut Stream, budget: u64) -> bool {
         stream.emit(
             "memory",
             format!(
-                "peak_memory_bytes={peak} budget_bytes={budget} over_budget=true hint=raise --memory-budget or lower --jobs"
+                "mem_peak={peak} mem_budget={budget} over_mem=true hint=raise --memory-budget or lower --jobs"
             ),
         );
     } else {
         stream.emit(
             "memory",
-            format!("peak_memory_bytes={peak} budget_bytes={budget} over_budget=false"),
+            format!("mem_peak={peak} mem_budget={budget} over_mem=false"),
         );
     }
     over

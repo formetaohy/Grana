@@ -1,14 +1,14 @@
-use crate::Error;
 use crate::command::{
-    PluginChannelCommand, PluginCommand, PluginInitArgs, PluginLockCommand, PluginSchemaArgs,
+    PluginChannelCommand, PluginCommand, PluginInitArgs, PluginLockArgs, PluginSchemaArgs,
     PluginTrustCommand,
 };
+use crate::{Code, Error};
 
 fn plugin_error(error: grana_plugin_host::PluginError) -> Error {
-    Error::hinted(error.to_string(), error.hint())
+    Error::hinted(error.to_string(), error.hint()).coded(Code::Plugin)
 }
 
-fn capabilities(entry: &grana_plugin_host::Entry) -> Vec<&'static str> {
+fn capabilities(entry: &grana_plugin_host::Entry) -> String {
     let capabilities = entry.capabilities();
     let mut parts = Vec::new();
     if capabilities.channel {
@@ -20,7 +20,10 @@ fn capabilities(entry: &grana_plugin_host::Entry) -> Vec<&'static str> {
     if capabilities.measure {
         parts.push("measure");
     }
-    parts
+    match parts.is_empty() {
+        true => "-".to_string(),
+        false => parts.join(","),
+    }
 }
 
 fn parameter_counts(entry: &grana_plugin_host::Entry) -> String {
@@ -39,7 +42,12 @@ fn digest(text: Option<String>) -> Result<Option<grana_plugin_api::Digest>, Erro
     match text {
         Some(text) => grana_plugin_api::Digest::parse(&text)
             .map(Some)
-            .ok_or_else(|| Error::invalid_hint("--digest expects 64 hexadecimal digits", "pass the sha256 digest printed by `grana plugin validate` or `grana plugin list`")),
+            .ok_or_else(|| {
+                Error::invalid_hint(
+                    "--digest expects 64 hexadecimal digits",
+                    "pass the sha256 printed by grana plugin validate or list",
+                )
+            }),
         None => Ok(None),
     }
 }
@@ -51,11 +59,10 @@ fn preview_line(preview: &grana_plugin_host::UpdatePreview) -> String {
         .unwrap_or_default();
     if preview.changed() {
         format!(
-            "preview {} {} -> {} digest {} -> {} {}{} source {}\n",
+            "preview {} {}->{} {} sig={}{} src={}\n",
             preview.name(),
             preview.previous(),
             preview.current(),
-            preview.previous_digest(),
             preview.digest(),
             preview.signature(),
             lock,
@@ -63,7 +70,7 @@ fn preview_line(preview: &grana_plugin_host::UpdatePreview) -> String {
         )
     } else {
         format!(
-            "preview {} up-to-date {} digest {} {}{} source {}\n",
+            "preview {} up-to-date {} {} sig={}{} src={}\n",
             preview.name(),
             preview.current(),
             preview.digest(),
@@ -100,15 +107,34 @@ fn init(arguments: PluginInitArgs) -> Result<String, Error> {
     };
     let files = grana_plugin_api::scaffold(&arguments.directory, &name)
         .map_err(|error| Error::failed(error.to_string()))?;
-    let mut output = String::new();
-    for file in files {
-        output.push_str(&format!("created {}\n", file.display()));
-    }
-    output.push_str(&format!(
-        "next grana plugin dev {}\n",
+    Ok(format!(
+        "init {} files={}\nnext grana plugin dev {}\n",
+        arguments.directory.display(),
+        files.len(),
         arguments.directory.display()
-    ));
-    Ok(output)
+    ))
+}
+
+fn signature_fields(entry: &grana_plugin_host::Entry) -> String {
+    let status = entry.signature();
+    format!(
+        "sig={} ch={} key={}",
+        status.status(),
+        status.channel().unwrap_or("-"),
+        status.key().unwrap_or("-")
+    )
+}
+
+fn signature_notes(entry: &grana_plugin_host::Entry) -> String {
+    let status = entry.signature();
+    let mut output = String::new();
+    if let Some(detail) = status.detail() {
+        output.push_str(&format!("reason {} {detail}\n", entry.name()));
+    }
+    if let Some(hint) = status.hint() {
+        output.push_str(&format!("hint {} {hint}\n", entry.name()));
+    }
+    output
 }
 
 fn trust(
@@ -125,7 +151,7 @@ fn trust(
                 .trust_add(&name, &public_key, &channels)
                 .map_err(plugin_error)?;
             Ok(format!(
-                "trusted {} {} {}\n",
+                "{} {} {}\n",
                 key.name(),
                 key.public_key(),
                 key.channels().join(",")
@@ -133,17 +159,14 @@ fn trust(
         }
         PluginTrustCommand::Remove { name } => {
             registry.trust_remove(&name).map_err(plugin_error)?;
-            Ok(format!("untrusted {name}\n"))
+            Ok(format!("{name}\n"))
         }
         PluginTrustCommand::List => {
             let keys = registry.trust_list().map_err(plugin_error)?;
-            if keys.is_empty() {
-                return Ok("no trusted keys\n".to_string());
-            }
             let mut output = String::new();
             for key in keys {
                 output.push_str(&format!(
-                    "key {} {} {}\n",
+                    "{} {} {}\n",
                     key.name(),
                     key.public_key(),
                     key.channels().join(",")
@@ -154,24 +177,6 @@ fn trust(
     }
 }
 
-fn signature(entry: &grana_plugin_host::Entry) -> String {
-    let status = entry.signature();
-    let mut output = format!(
-        "signature {} {} channel={} key={}\n",
-        entry.name(),
-        status.status(),
-        status.channel().unwrap_or("none"),
-        status.key().unwrap_or("none")
-    );
-    if let Some(detail) = status.detail() {
-        output.push_str(&format!("reason {} {}\n", entry.name(), detail));
-    }
-    if let Some(hint) = status.hint() {
-        output.push_str(&format!("hint {} {}\n", entry.name(), hint));
-    }
-    output
-}
-
 fn channel(
     registry: &grana_plugin_host::Registry,
     command: PluginChannelCommand,
@@ -179,55 +184,39 @@ fn channel(
     match command {
         PluginChannelCommand::Set { name, source } => {
             let channel = registry.channel_set(&name, &source).map_err(plugin_error)?;
-            Ok(format!("channel {} {}\n", channel.name(), channel.source()))
+            Ok(format!("{} {}\n", channel.name(), channel.source()))
         }
         PluginChannelCommand::Remove { name } => {
             registry.channel_remove(&name).map_err(plugin_error)?;
-            Ok(format!("removed channel {name}\n"))
+            Ok(format!("{name}\n"))
         }
         PluginChannelCommand::List => {
             let channels = registry.channel_list().map_err(plugin_error)?;
-            if channels.is_empty() {
-                return Ok("no plugin channels\n".to_string());
-            }
             let mut output = String::new();
             for channel in channels {
-                output.push_str(&format!(
-                    "channel {} {}\n",
-                    channel.name(),
-                    channel.source()
-                ));
+                output.push_str(&format!("{} {}\n", channel.name(), channel.source()));
             }
             Ok(output)
         }
     }
 }
 
-fn lock(
+fn locks(
     registry: &grana_plugin_host::Registry,
-    command: PluginLockCommand,
+    arguments: PluginLockArgs,
 ) -> Result<String, Error> {
-    match command {
-        PluginLockCommand::Set { name, version } => {
-            let lock = registry.lock_set(&name, version).map_err(plugin_error)?;
-            Ok(format!("locked {} {}\n", lock.name(), lock.version()))
+    let Some(name) = arguments.name else {
+        let locks = registry.lock_list().map_err(plugin_error)?;
+        let mut output = String::new();
+        for lock in locks {
+            output.push_str(&format!("{} {}\n", lock.name(), lock.version()));
         }
-        PluginLockCommand::Remove { name } => {
-            registry.lock_remove(&name).map_err(plugin_error)?;
-            Ok(format!("unlocked {name}\n"))
-        }
-        PluginLockCommand::List => {
-            let locks = registry.lock_list().map_err(plugin_error)?;
-            if locks.is_empty() {
-                return Ok("no locked plugins\n".to_string());
-            }
-            let mut output = String::new();
-            for lock in locks {
-                output.push_str(&format!("lock {} {}\n", lock.name(), lock.version()));
-            }
-            Ok(output)
-        }
-    }
+        return Ok(output);
+    };
+    let lock = registry
+        .lock_set(&name, arguments.version)
+        .map_err(plugin_error)?;
+    Ok(format!("{} {}\n", lock.name(), lock.version()))
 }
 
 pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
@@ -235,26 +224,26 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
     match command {
         PluginCommand::List => {
             let entries = registry.entries();
+            let locks = registry.lock_list().map_err(plugin_error)?;
+            let diagnostics = registry.diagnostics();
             let mut output = String::new();
-            if entries.is_empty() {
-                output.push_str("no plugins installed\n");
-            }
             for entry in &entries {
                 output.push_str(&format!(
-                    "{} {} {} {}\n",
+                    "{} {} {} caps={} {}\n",
                     entry.name(),
                     entry.version(),
                     entry.digest(),
-                    capabilities(entry).join(",")
+                    capabilities(entry),
+                    signature_fields(entry)
                 ));
-                output.push_str(&signature(entry));
+                output.push_str(&signature_notes(entry));
             }
-            for lock in registry.lock_list().map_err(plugin_error)? {
+            for lock in locks {
                 output.push_str(&format!("lock {} {}\n", lock.name(), lock.version()));
             }
-            for diagnostic in registry.diagnostics() {
+            for diagnostic in diagnostics {
                 output.push_str(&format!(
-                    "failed {} {}\nhint {} {}\n",
+                    "broken {} {}\nfix {} {}\n",
                     diagnostic.path(),
                     diagnostic.reason(),
                     diagnostic.path(),
@@ -267,30 +256,20 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         PluginCommand::Schema(arguments) => schema(arguments),
         PluginCommand::Validate { source } => {
             let entry = grana_plugin_host::Registry::check(&source).map_err(plugin_error)?;
-            let status = entry.signature();
             let mut output = format!(
-                "ok {} {} {}\ncapabilities {}\nparameters {}\nsignature {} {}\nchannel {}\nkey {}\n",
+                "{} {} {}\ncaps {} params {}\n{}\n",
                 entry.name(),
                 entry.version(),
                 entry.digest(),
-                capabilities(&entry).join(","),
+                capabilities(&entry),
                 parameter_counts(&entry),
-                entry.name(),
-                status.status(),
-                status.channel().unwrap_or("none"),
-                status.key().unwrap_or("none")
+                signature_fields(&entry)
             );
-            if let Some(detail) = status.detail() {
-                output.push_str(&format!("reason {} {}\n", entry.name(), detail));
-            }
-            if let Some(hint) = status.hint() {
-                output.push_str(&format!("hint {} {}\n", entry.name(), hint));
-            }
+            output.push_str(&signature_notes(&entry));
             Ok(output)
         }
         PluginCommand::Update {
             name,
-            all,
             channel: release,
             version,
             source,
@@ -300,13 +279,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
             if archive.is_some() && source.is_some() {
                 return Err(Error::invalid_hint(
                     "--archive and --source cannot be combined",
-                    "pass one package source, either --archive <file> or --source <source>",
-                ));
-            }
-            if all && name.is_some() {
-                return Err(Error::invalid_hint(
-                    "--all updates every installed plugin and takes no plugin name",
-                    "omit the plugin name or omit --all to update one plugin",
+                    "pass --archive <file> or --source <source>",
                 ));
             }
             if dry_run {
@@ -320,7 +293,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     )
                     .map_err(plugin_error)?;
                 if previews.is_empty() {
-                    return Ok("no plugins installed\n".to_string());
+                    return Ok(String::new());
                 }
                 let mut output = String::new();
                 for preview in &previews {
@@ -338,12 +311,9 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                 )
                 .map_err(plugin_error)?;
             if batch.outcomes().is_empty() {
-                return Ok("no plugins installed\n".to_string());
+                return Ok(String::new());
             }
             let mut output = String::new();
-            for preview in batch.previews() {
-                output.push_str(&preview_line(preview));
-            }
             for outcome in batch.outcomes() {
                 let lock = outcome
                     .locked()
@@ -351,7 +321,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     .unwrap_or_default();
                 if outcome.changed() {
                     output.push_str(&format!(
-                        "updated {} {} -> {} {} {}{}\n",
+                        "update {} {}->{} {} sig={}{}\n",
                         outcome.name(),
                         outcome.previous(),
                         outcome.current(),
@@ -361,7 +331,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                     ));
                 } else {
                     output.push_str(&format!(
-                        "up to date {} {}{}\n",
+                        "up-to-date {} {}{}\n",
                         outcome.name(),
                         outcome.current(),
                         lock
@@ -371,31 +341,17 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
             Ok(output)
         }
         PluginCommand::Channel { command } => channel(registry, command),
-        PluginCommand::Lock(arguments) => match arguments.command {
-            Some(command) => lock(registry, command),
-            None => {
-                let Some(name) = arguments.name else {
-                    return Err(Error::invalid_hint(
-                        "lock needs a plugin name or one of set, remove or list",
-                        "run `grana plugin lock my-plugin --version 2` or `grana plugin lock list`",
-                    ));
-                };
-                let lock = registry
-                    .lock_set(&name, arguments.version)
-                    .map_err(plugin_error)?;
-                Ok(format!("locked {} {}\n", lock.name(), lock.version()))
-            }
-        },
+        PluginCommand::Lock(arguments) => locks(registry, arguments),
         PluginCommand::Unlock { name } => {
             registry.lock_remove(&name).map_err(plugin_error)?;
-            Ok(format!("unlocked {name}\n"))
+            Ok(format!("{name}\n"))
         }
         PluginCommand::Dev { source } => match source {
             Some(source) => {
                 let entries = registry.dev(Some(&source)).map_err(plugin_error)?;
                 let entry = entries.first().expect("a linked plugin yields an entry");
                 Ok(format!(
-                    "linked {} {} {}\n",
+                    "{} {} {}\n",
                     entry.name(),
                     entry.version(),
                     entry.digest()
@@ -403,13 +359,10 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
             }
             None => {
                 let entries = registry.dev(None).map_err(plugin_error)?;
-                if entries.is_empty() {
-                    return Ok("no development plugins linked\n".to_string());
-                }
                 let mut output = String::new();
                 for entry in &entries {
                     output.push_str(&format!(
-                        "linked {} {} {}\n",
+                        "{} {} {}\n",
                         entry.name(),
                         entry.version(),
                         entry.digest()
@@ -428,7 +381,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                 .install_source_with(&source, expected, channel.as_deref())
                 .map_err(plugin_error)?;
             Ok(format!(
-                "installed {} {} {}\n",
+                "{} {} {}\n",
                 entry.name(),
                 entry.version(),
                 entry.digest()
@@ -437,7 +390,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         PluginCommand::Rollback { name, version } => {
             let entry = registry.rollback(&name, version).map_err(plugin_error)?;
             Ok(format!(
-                "rolled back {} {} {}\n",
+                "{} {} {}\n",
                 entry.name(),
                 entry.version(),
                 entry.digest()
@@ -445,12 +398,12 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         }
         PluginCommand::Remove { name } => {
             registry.remove(&name).map_err(plugin_error)?;
-            Ok(format!("removed {name}\n"))
+            Ok(format!("{name}\n"))
         }
         PluginCommand::Trust { command } => trust(registry, command),
         PluginCommand::Keygen { output } => {
             let public = grana_plugin_host::generate_key(&output).map_err(plugin_error)?;
-            Ok(format!("created {}\npublic {}\n", output.display(), public))
+            Ok(format!("{}\npublic {}\n", output.display(), public))
         }
         PluginCommand::Sign {
             source,
@@ -459,7 +412,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         } => {
             let path =
                 grana_plugin_host::sign_package(&source, &key, &channel).map_err(plugin_error)?;
-            Ok(format!("signed {}\n", path.display()))
+            Ok(format!("{}\n", path.display()))
         }
         PluginCommand::SignIndex {
             source,
@@ -468,11 +421,11 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         } => {
             let path =
                 grana_plugin_host::sign_index(&source, &key, &channel).map_err(plugin_error)?;
-            Ok(format!("signed {}\n", path.display()))
+            Ok(format!("{}\n", path.display()))
         }
         PluginCommand::Export { name, output } => {
             let path = registry.export(&name, &output).map_err(plugin_error)?;
-            Ok(format!("exported {}\n", path.display()))
+            Ok(format!("{}\n", path.display()))
         }
         PluginCommand::Import {
             archive,
@@ -484,7 +437,7 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
                 .import(&archive, expected, channel.as_deref())
                 .map_err(plugin_error)?;
             Ok(format!(
-                "imported {} {} {}\n",
+                "{} {} {}\n",
                 entry.name(),
                 entry.version(),
                 entry.digest()
@@ -493,14 +446,11 @@ pub(crate) fn run(command: PluginCommand) -> Result<String, Error> {
         PluginCommand::Audit { limit } => {
             if limit == 0 {
                 return Err(Error::invalid_hint(
-                    "--limit must be a positive whole number",
-                    "omit --limit or pass a positive number such as --limit 20",
+                    "--limit must be positive",
+                    "omit --limit or pass --limit 20",
                 ));
             }
             let entries = registry.audit(limit).map_err(plugin_error)?;
-            if entries.is_empty() {
-                return Ok("no plugin audit records\n".to_string());
-            }
             let mut output = String::new();
             for entry in entries {
                 output.push_str(&format!(

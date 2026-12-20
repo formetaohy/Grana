@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use grana_event::{Control as Input, Stage, Stream};
 use grana_optics::{Psf, PsfParams};
 
-use crate::Error;
 use crate::command::DeconvolveArgs;
+use crate::{Code, Error};
 
 type PsfTable = BTreeMap<u32, (Psf, String)>;
 
@@ -16,20 +16,15 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     let gpu = crate::resources::mib_bytes(
         arguments.gpu_budget,
         "--gpu-budget",
-        "pass a positive graphics budget in MiB such as --gpu-budget 512",
+        "pass --gpu-budget 512",
     )?;
     let gpu_budget = gpu.unwrap_or(grana_restore::DEFAULT_JOINT_BUDGET);
     let memory = crate::resources::mib_bytes(
         arguments.memory_budget,
         "--memory-budget",
-        "pass a positive memory budget in MiB such as --memory-budget 4096",
+        "pass --memory-budget 2048",
     )?;
-    let jobs = crate::resources::job_limit(
-        arguments.jobs,
-        8,
-        "--jobs",
-        "pass a concurrency limit between 1 and 8 such as --jobs 2",
-    )?;
+    let jobs = crate::resources::job_limit(arguments.jobs, 8, "--jobs", "pass --jobs 1..8")?;
     if let Some(limit) = jobs {
         grana_exec::limit(limit);
     }
@@ -48,11 +43,11 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
                 let metrics = grana_metric::Metrics::capture();
                 let detail = match memory {
                     Some(budget) if metrics.peak_memory_bytes() > budget => format!(
-                        "the deconvolution exceeded the memory budget: peak_memory_bytes={} budget_bytes={budget}; lower --jobs, raise --memory-budget or process a smaller timepoint/extent, then rerun with --resume",
+                        "deconvolve exceeded memory budget: mem_peak={} mem_budget={budget}; lower --jobs, raise --memory-budget or shrink the volume, then --resume",
                         metrics.peak_memory_bytes()
                     ),
                     _ => format!(
-                        "the multi-view deconvolution peak graphics memory of {} bytes exceeds the {gpu_budget} byte budget; raise --gpu-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
+                        "deconvolve exceeded gpu budget: gpu_peak={} gpu_budget={gpu_budget}; raise --gpu-budget, lower --jobs or shrink the timepoint, then --resume",
                         metrics.peak_gpu_bytes()
                     ),
                 };
@@ -60,7 +55,9 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
                 let streaming = stream.streaming();
                 let output = stream.finish();
                 let message = detail.clone();
-                return Err(Error::failed(detail).streamed(message, output, streaming));
+                return Err(Error::failed(detail)
+                    .coded(Code::Budget)
+                    .streamed(message, output, streaming));
             }
             stream.done(false);
             stream.line(text);
@@ -78,12 +75,17 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
             let hint = match input.cancelled() {
                 true => None,
                 false => Some(
-                    "lower --jobs or raise --gpu-budget/--memory-budget to fit the device or host memory, then rerun with --resume to continue from the last verified iteration",
+                    "lower --jobs or raise --gpu-budget/--memory-budget, then rerun with --resume",
                 ),
             };
+            let cancelled = input.cancelled();
             let detail = error.to_string();
             let streaming = stream.streaming();
             let output = stream.finish();
+            let error = match cancelled {
+                true => error.coded(Code::Cancelled),
+                false => error,
+            };
             Err(error.with_hint(hint).streamed(detail, output, streaming))
         }
     }
@@ -110,15 +112,15 @@ fn parse_channels(values: &[String], available: &[u32]) -> Result<Vec<u32>, Erro
     }
     if tokens.is_empty() {
         return Err(Error::invalid_hint(
-            "--channel needs at least one channel id or all",
-            "pass --channel <id>, a comma separated list such as --channel 0,1 or --channel all",
+            "--channel needs a channel id or all",
+            "pass --channel 0,1 or --channel all",
         ));
     }
     if tokens.iter().any(|token| token.eq_ignore_ascii_case("all")) {
         if tokens.len() != 1 {
             return Err(Error::invalid_hint(
-                "--channel all cannot be combined with channel ids",
-                "pass --channel all or a comma separated list of channel ids",
+                "--channel all cannot be combined with ids",
+                "pass --channel all or a comma separated id list",
             ));
         }
         return Ok(available.to_vec());
@@ -127,24 +129,24 @@ fn parse_channels(values: &[String], available: &[u32]) -> Result<Vec<u32>, Erro
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
-        .join(", ");
+        .join(",");
     let mut selected = Vec::with_capacity(tokens.len());
     for token in tokens {
         let id: u32 = token.parse().map_err(|_| {
             Error::invalid_hint(
-                format!("the channel selector `{token}` is not a channel id or `all`"),
-                "pass --channel <id>, a comma separated list such as --channel 0,1 or --channel all",
+                format!("channel `{token}` is not an id or `all`"),
+                "pass --channel <id>, comma separated ids or all",
             )
         })?;
         if !available.contains(&id) {
             return Err(Error::invalid_hint(
-                format!("the dataset holds channels {list} and channel {id} was requested"),
-                "choose one of the dataset channels listed in the error or pass --channel all",
+                format!("channels available: {list}; channel {id} requested"),
+                "choose a listed channel or pass --channel all",
             ));
         }
         if selected.contains(&id) {
             return Err(Error::invalid_hint(
-                format!("channel {id} is selected more than once"),
+                format!("channel {id} selected more than once"),
                 "list each channel once",
             ));
         }
@@ -162,7 +164,7 @@ fn parse_psf_entries(
         let trimmed = entry.trim();
         if trimmed.is_empty() {
             return Err(Error::invalid_hint(
-                "--psf needs a file path or CHANNEL=FILE mapping",
+                "--psf needs a path or CHANNEL=FILE",
                 "pass --psf <file> or --psf CHANNEL=FILE",
             ));
         }
@@ -175,21 +177,21 @@ fn parse_psf_entries(
         if let Some((channel, file)) = mapping {
             if file.is_empty() {
                 return Err(Error::invalid_hint(
-                    format!("--psf {channel}= names no point spread function file"),
-                    "pass --psf CHANNEL=FILE with a toml point spread function path",
+                    format!("--psf {channel}= names no file"),
+                    "pass --psf CHANNEL=FILE with a toml psf path",
                 ));
             }
             if mapped.insert(channel, PathBuf::from(file)).is_some() {
                 return Err(Error::invalid_hint(
-                    format!("--psf maps channel {channel} more than once"),
-                    "map each channel to one point spread function file",
+                    format!("--psf maps channel {channel} twice"),
+                    "map each channel to one psf file",
                 ));
             }
         } else {
             if bare.is_some() {
                 return Err(Error::invalid_hint(
                     "only one unmapped --psf file can be given",
-                    "map extra point spread function files with --psf CHANNEL=FILE",
+                    "map extra psf files with --psf CHANNEL=FILE",
                 ));
             }
             bare = Some(PathBuf::from(trimmed));
@@ -222,8 +224,8 @@ fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable
     if !arguments.psf.is_empty() {
         if arguments.na.is_some() || arguments.wavelength.is_some() {
             return Err(Error::invalid_hint(
-                "pass either a point spread function file or optical parameters",
-                "pass either --psf <file> or both --na and --wavelength, not both forms",
+                "pass either --psf or --na/--wavelength, not both",
+                "pass --psf <file>, or --na and --wavelength",
             ));
         }
         let (bare, mapped) = parse_psf_entries(&arguments.psf)?;
@@ -231,14 +233,12 @@ fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable
             .iter()
             .map(u32::to_string)
             .collect::<Vec<_>>()
-            .join(", ");
+            .join(",");
         for channel in mapped.keys() {
             if !selected.contains(channel) {
                 return Err(Error::invalid_hint(
-                    format!(
-                        "--psf maps channel {channel}, which is not selected (selected channels: {selected_list})"
-                    ),
-                    "map only selected channels or add the channel to --channel",
+                    format!("--psf maps channel {channel}, not selected ({selected_list})"),
+                    "map selected channels or add it to --channel",
                 ));
             }
         }
@@ -250,8 +250,8 @@ fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable
                 path.clone()
             } else {
                 return Err(Error::invalid_hint(
-                    format!("no point spread function was mapped to selected channel {channel}"),
-                    "pass --psf <file> or map every selected channel with --psf CHANNEL=FILE",
+                    format!("no psf mapped to channel {channel}"),
+                    "pass --psf <file> or --psf CHANNEL=FILE for every selected channel",
                 ));
             };
             if !files.contains_key(&path) {
@@ -265,8 +265,8 @@ fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable
     } else {
         let (Some(na), Some(wavelength)) = (arguments.na, arguments.wavelength) else {
             return Err(Error::invalid_hint(
-                "pass either --psf or both --na and --wavelength",
-                "pass --psf <file> or both --na and --wavelength",
+                "pass --psf or both --na and --wavelength",
+                "e.g. --na 1.4 --wavelength 0.52",
             ));
         };
         let Some(params) = PsfParams::checked(
@@ -277,7 +277,7 @@ fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable
             arguments.depth,
         ) else {
             return Err(Error::invalid_hint(
-                "the optical parameters lie outside their physical ranges",
+                "optical parameters out of range",
                 "check --na, --wavelength, --immersion, --sample and --depth",
             ));
         };
@@ -319,11 +319,12 @@ fn execute(
     let xml_bytes = std::fs::read(&arguments.xml).map_err(|error| {
         Error::hinted(
             format!(
-                "failed to read the BDV xml {}: {error}",
+                "failed to read BDV xml {}: {error}",
                 arguments.xml.display()
             ),
-            "check the BDV xml path and its permissions",
+            "check the BDV xml path and permissions",
         )
+        .coded(Code::Input)
     })?;
     let xml_digest = hex(&grana_file::sha256_bytes(&xml_bytes));
     if !(1..=1000).contains(&arguments.iterations)
@@ -331,15 +332,16 @@ fn execute(
         || arguments.tikhonov < 0.0
     {
         return Err(Error::invalid_hint(
-            "the deconvolution settings lie outside their ranges (1 to 1000 iterations, finite non-negative damping)",
-            "use 1 to 1000 iterations and a finite non-negative --tikhonov",
+            "deconvolution settings out of range",
+            "pass --iterations 1..1000 and a finite non-negative --tikhonov",
         ));
     }
     let data = grana_format::bdv::xml::parse(&arguments.xml).map_err(|error| {
         Error::hinted(
-            format!("failed to read the BDV dataset: {error}"),
-            "check the BDV xml path and its referenced dataset files",
+            format!("failed to parse BDV dataset: {error}"),
+            "check the BDV xml and its referenced dataset files",
         )
+        .coded(Code::Input)
     })?;
     let mut available = data
         .setups
@@ -375,9 +377,10 @@ fn execute(
     }
     .map_err(|detail| {
         Error::hinted(
-            format!("failed to read the BDV dataset: {detail}"),
-            "check the BDV xml path, its referenced dataset files, --timepoint, --channel and --psf",
+            format!("failed to load BDV dataset: {detail}"),
+            "check the BDV files, --timepoint, --channel and --psf",
         )
+        .coded(Code::Input)
     })?;
     let views = dataset.views().len();
     let mut view_key = String::new();
@@ -454,47 +457,42 @@ fn execute(
         grana_plan::Plan::new("deconvolve", &arguments.output, fingerprint.clone(), state)
             .step(
                 "open",
-                format!(
-                    "{} views at timepoint {} channels {}",
-                    views, arguments.timepoint, channel_list
-                ),
+                format!("{views} views t={} ch={channel_list}", arguments.timepoint),
             )
             .step(
                 "prepare",
                 format!(
-                    "{} iterations damping {}",
+                    "{} iterations damping={}",
                     arguments.iterations, arguments.tikhonov
                 ),
             )
-            .step("register", "map registered views onto the joint grid")
-            .step("restore", "run joint Richardson-Lucy iterations")
-            .step(
-                "resources",
-                format!(
-                    "gpu_budget_bytes={gpu_budget} memory_budget_bytes={} jobs={}",
-                    memory_budget.unwrap_or(0),
-                    jobs.unwrap_or(0)
-                ),
-            )
+            .step("register", "map views onto joint grid")
+            .step("restore", "joint Richardson-Lucy")
+            .step("resources", {
+                let mut resources = format!("gpu_mib={}", gpu_budget >> 20);
+                if let Some(memory) = memory_budget {
+                    resources.push_str(&format!(" mem_mib={}", memory >> 20));
+                }
+                if let Some(jobs) = jobs {
+                    resources.push_str(&format!(" jobs={jobs}"));
+                }
+                resources
+            })
             .step(
                 "write",
                 match arguments.scene {
                     true => format!(
-                        "write ome-zarr 0.6 scene with {} views and {} restored channels to {}",
-                        views,
+                        "scene views={views} channels={} {}",
                         selected.len(),
                         arguments.output.display()
                     ),
-                    false => format!("write ome-zarr to {}", arguments.output.display()),
+                    false => format!("ome-zarr {}", arguments.output.display()),
                 },
             );
     if saved > 0 {
         plan = plan.step(
             "resume",
-            format!(
-                "{chunks} verified chunks and {} verified iterations",
-                iterations.unwrap_or(0)
-            ),
+            format!("chunks={chunks} iterations={}", iterations.unwrap_or(0)),
         );
     }
     stream.emit("plan", plan.event());
@@ -523,7 +521,7 @@ fn execute(
             let over = live > budget || peak > budget;
             if over {
                 *budget_failure = Some(format!(
-                    "the deconvolution exceeded the memory budget: peak_memory_bytes={peak} live_bytes={live} budget_bytes={budget}; lower --jobs, raise --memory-budget or process a smaller timepoint/extent, then rerun with --resume"
+                    "deconvolve exceeded memory budget: mem_peak={peak} live={live} mem_budget={budget}; lower --jobs, raise --memory-budget or shrink the volume, then --resume"
                 ));
                 cancel.trigger();
             }
@@ -556,10 +554,7 @@ fn execute(
                 grana_metric::retry();
                 crate::resources::evict_decode(stream, "deconvolve-retry");
                 monitor(stream, &cancel, &mut budget_failure);
-                stream.emit(
-                    "retry",
-                    format!("channel={channel} tile attempt={attempt} {detail}"),
-                );
+                stream.emit("retry", format!("ch={channel} attempt={attempt} {detail}"));
             }
             grana_stitch::DeconvolveUpdate::Plan {
                 channel,
@@ -577,7 +572,7 @@ fn execute(
                     stream.emit(
                         "budget",
                         format!(
-                            "action=shrink channel={channel} tile_edge={edge} previous_edge={previous} bytes={bytes} total_bytes={total_bytes} budget_bytes={budget_bytes}"
+                            "action=shrink ch={channel} edge={edge} prev={previous} bytes={bytes} total={total_bytes} budget={budget_bytes}"
                         ),
                     );
                 }
@@ -587,7 +582,7 @@ fn execute(
                 stream.emit(
                     "chunk",
                     format!(
-                        "plan channel={channel} edge={edge} bytes={bytes} total_bytes={total_bytes} budget_bytes={budget_bytes}"
+                        "ch={channel} edge={edge} bytes={bytes} total={total_bytes} budget={budget_bytes}"
                     ),
                 );
                 monitor(stream, &cancel, &mut budget_failure);
@@ -613,13 +608,13 @@ fn execute(
     let outcome = grana_stitch::deconvolve_to(&request, &cancel, &mut notify);
     drop(notify);
     if let Some(detail) = budget_failure.take() {
-        return Err(Error::failed(detail));
+        return Err(Error::failed(detail).coded(Code::Budget));
     }
     let summary = outcome.map_err(|error| {
         if input.cancelled() {
-            Error::failed("cancelled")
+            Error::failed("cancelled").coded(Code::Cancelled)
         } else {
-            Error::failed(format!("the multi-view deconvolution failed: {error}"))
+            Error::failed(format!("deconvolve failed: {error}"))
         }
     })?;
     grana_metric::observe_gpu(summary.peak_gpu_bytes());
@@ -627,19 +622,21 @@ fn execute(
         let peak = grana_log::memory::meter().peak;
         if peak > budget {
             return Err(Error::failed(format!(
-                "the deconvolution exceeded the memory budget: peak_memory_bytes={peak} budget_bytes={budget}; lower --jobs, raise --memory-budget or process a smaller timepoint/extent, then rerun with --resume"
-            )));
+                "deconvolve exceeded memory budget: mem_peak={peak} mem_budget={budget}; lower --jobs, raise --memory-budget or shrink the volume, then --resume"
+            ))
+            .coded(Code::Budget));
         }
     }
     if summary.peak_gpu_bytes() > gpu_budget {
         return Err(Error::failed(format!(
-            "the multi-view deconvolution peak graphics memory of {} bytes exceeds the {gpu_budget} byte budget; raise --gpu-budget, lower --jobs or process a smaller timepoint/extent, then rerun with --resume",
+            "deconvolve exceeded gpu budget: gpu_peak={} gpu_budget={gpu_budget}; raise --gpu-budget, lower --jobs or shrink the timepoint, then --resume",
             summary.peak_gpu_bytes()
-        )));
+        ))
+        .coded(Code::Budget));
     }
     input.poll_cancel(stream);
     if input.cancelled() {
-        return Err(Error::failed("cancelled"));
+        return Err(Error::failed("cancelled").coded(Code::Cancelled));
     }
     if summary.resumed() > 0 {
         stream.emit("resumed", summary.resumed());
@@ -656,18 +653,13 @@ fn execute(
     );
     grana_artifact::record_path_with("deconvolve", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
-    let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
-    let label = if selected.len() == 1 {
-        format!("channel {}", selected[0])
-    } else {
-        format!("channels {channel_list}")
-    };
     Ok(format!(
-        "deconvolved {}x{}x{} {label} {views} views {} levels {mebibytes:.1} MiB\n{}\n",
+        "{} size={}x{}x{} ch={channel_list} views={views} levels={} bytes={}\n",
+        arguments.output.display(),
         summary.width(),
         summary.height(),
         summary.depth(),
         summary.levels(),
-        arguments.output.display()
+        summary.bytes()
     ))
 }

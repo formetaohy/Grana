@@ -68,7 +68,7 @@ pub fn run() -> Result<String, Error> {
     let agent = agent(Duration::from_secs(30), Duration::from_secs(300));
     let release = latest_release(&agent)?;
     if release.version <= current {
-        return Ok(format!("grana {current} is up to date\n"));
+        return Ok(format!("up-to-date {current}\n"));
     }
     let archive_name = format!("grana-{}-{platform}.tar.gz", release.version);
     let base = format!("{RELEASE_DOWNLOAD}/{}", release.tag);
@@ -83,7 +83,7 @@ pub fn run() -> Result<String, Error> {
     fs::create_dir(&staging)?;
     extract(&archive, &staging, &files)?;
     replace_installation(&install_dir, &staging, &files)?;
-    Ok(format!("updated grana {current} -> {}\n", release.version))
+    Ok(format!("updated {current}->{}\n", release.version))
 }
 
 pub fn check() -> Result<Option<Version>, Error> {

@@ -12,7 +12,7 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
     let memory = crate::resources::mib_bytes(
         arguments.memory_budget,
         "--memory-budget",
-        "pass a positive memory budget in MiB such as --memory-budget 4096",
+        "pass --memory-budget 2048",
     )?;
     let limits = crate::resources::Limits {
         gpu: None,
@@ -39,7 +39,7 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
             let output = stream.finish();
             Err(error
                 .with_hint(Some(
-                    "fix the tile inputs or raise --memory-budget, then rerun with --resume to continue from verified checkpoints",
+                    "fix tile inputs or raise --memory-budget, then rerun with --resume",
                 ))
                 .streamed(detail, output, streaming))
         }
@@ -57,8 +57,8 @@ fn execute(
     let cancel = input.cancel().clone();
     let grid = grid_size(&arguments.grid).ok_or_else(|| {
         Error::invalid_hint(
-            "the grid must look like <rows>x<cols>",
-            "pass the grid as rowsxcols, for example 2x3",
+            "--grid must look like <rows>x<cols>",
+            "pass rowsxcols, for example 2x3",
         )
     })?;
     let (rows, columns) = grid;
@@ -69,38 +69,38 @@ fn execute(
     }
     .map_err(|detail| {
         Error::hinted(
-            format!("failed to read the tiles: {detail}"),
-            "pass a folder holding the tile images or a reachable remote url",
+            format!("failed to read tiles: {detail}"),
+            "pass a folder of tile images or a reachable remote url",
         )
     })?;
     if rows * columns != folder.count() {
         return Err(Error::invalid_hint(
             format!(
-                "the {columns} x {rows} grid does not cover {} tiles",
+                "grid {columns}x{rows} does not cover {} tiles",
                 folder.count()
             ),
-            "match the grid to the number of tiles in the folder",
+            "match --grid to the tile count in the folder",
         ));
     }
     if arguments.series >= folder.series() {
         return Err(Error::invalid_hint(
             format!(
-                "the tiles hold {} series and series {} was requested",
+                "tiles hold {} series, series {} requested",
                 folder.series(),
                 arguments.series
             ),
-            "run `grana inspect` on a tile to list its series and channels",
+            "run grana inspect on a tile to list series",
         ));
     }
     if arguments.channel >= folder.channels(arguments.series).len() {
         return Err(Error::invalid_hint(
             format!(
-                "the tiles name {} channels in series {} and channel {} was requested",
+                "tiles hold {} channels in series {}, channel {} requested",
                 folder.channels(arguments.series).len(),
                 arguments.series,
                 arguments.channel
             ),
-            "run `grana inspect` on a tile to list its series and channels",
+            "run grana inspect on a tile to list channels",
         ));
     }
     let request = grana_stitch::Request {
@@ -134,7 +134,7 @@ fn execute(
         .step(
             "prepare",
             format!(
-                "{} tiles {}x{} channel {} series {}",
+                "{} tiles {}x{} ch={} series={}",
                 folder.count(),
                 rows,
                 columns,
@@ -142,17 +142,17 @@ fn execute(
                 arguments.series
             ),
         )
-        .step("register", "estimate tile overlaps")
-        .step("restore", "restore tile intensities")
+        .step("register", "estimate overlaps")
+        .step("restore", "restore intensities")
         .step(
             "write",
             match arguments.scene {
                 true => format!(
-                    "write ome-zarr 0.6 scene with {} members to {}",
+                    "scene {} members {}",
                     folder.count(),
                     request.output.display()
                 ),
-                false => format!("write ome-zarr to {}", request.output.display()),
+                false => format!("ome-zarr {}", request.output.display()),
             },
         );
     if saved > 0 {
@@ -192,28 +192,28 @@ fn execute(
     )
     .map_err(|error| {
         if cancel.cancelled() {
-            Error::failed("cancelled")
+            Error::failed("cancelled").coded(crate::Code::Cancelled)
         } else {
             Error::hinted(
-                format!("the stitch failed: {error}"),
-                "fix the tile inputs or raise --memory-budget, then rerun with --resume to continue from verified checkpoints",
+                format!("stitch failed: {error}"),
+                "fix tile inputs or raise --memory-budget, then rerun with --resume",
             )
         }
     })?;
     input.poll_cancel(stream);
     if cancel.cancelled() {
-        return Err(Error::failed("cancelled"));
+        return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
     }
     if crate::resources::report(stream, limits, 0) {
         let metrics = grana_metric::Metrics::capture();
         let detail = match memory {
             Some(budget) => format!(
-                "the stitch exceeded the memory budget: peak_memory_bytes={} budget_bytes={budget}; raise --memory-budget or process a smaller extent, then rerun with --resume",
+                "stitch exceeded memory budget: mem_peak={} mem_budget={budget}; raise --memory-budget or shrink the extent, then --resume",
                 metrics.peak_memory_bytes()
             ),
-            None => "the stitch exceeded its memory budget".to_string(),
+            None => "stitch exceeded its memory budget".to_string(),
         };
-        return Err(Error::failed(detail));
+        return Err(Error::failed(detail).coded(crate::Code::Budget));
     }
     if summary.resumed() > 0 {
         stream.emit("resumed", summary.resumed());
@@ -229,16 +229,16 @@ fn execute(
     );
     grana_artifact::record_path_with("stitch", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the stitch finished but {error}")))?;
-    let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
     Ok(format!(
-        "stitched {}x{}x{} {} channels {} frames {} levels {mebibytes:.1} MiB\n{}\n",
+        "{} size={}x{}x{} ch={} frames={} levels={} bytes={}\n",
+        arguments.output.display(),
         summary.width(),
         summary.height(),
         summary.depth(),
         summary.channels(),
         summary.frames(),
         summary.levels(),
-        arguments.output.display()
+        summary.bytes()
     ))
 }
 

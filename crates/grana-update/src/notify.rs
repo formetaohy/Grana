@@ -60,7 +60,7 @@ fn check_and_notify(
 }
 
 fn update_notice(current: &Version, latest: &Version) -> Option<String> {
-    (latest > current).then(|| format!("update available {current} -> {latest}; run grana update"))
+    (latest > current).then(|| format!("update {current}->{latest}; run grana update"))
 }
 
 fn recently_checked(state: &State, now: u64) -> bool {

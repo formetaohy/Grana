@@ -378,14 +378,13 @@ mod tests {
         assert!(scene.members().iter().all(|member| member.connected()));
         let lines = scene.lines();
         assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("scene member left system=physical connected=true")),
+            lines.iter().any(|line| line == "member left physical ok"),
             "{lines:?}"
         );
         assert!(
-            lines.iter().any(|line| line
-                .contains("scene transform right:physical -> scene chain=projectAxis>affine")),
+            lines
+                .iter()
+                .any(|line| line == "transform right:physical scene projectAxis>affine"),
             "{lines:?}"
         );
         let image = crate::zarr::Image::open(&root).unwrap();

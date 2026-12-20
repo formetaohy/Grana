@@ -55,8 +55,8 @@ fn number(value: f32) -> String {
 
 fn names(values: &[String]) -> String {
     match values.is_empty() {
-        true => "none".to_string(),
-        false => values.join(", "),
+        true => "-".to_string(),
+        false => values.join(","),
     }
 }
 
@@ -76,11 +76,11 @@ fn spatial_summary(inventory: &grana_image::SpatialInventory) -> String {
     output.push_str(&format!("spatial tables {}\n", names(&tables)));
     for table in inventory.tables() {
         let x = table.x().map_or_else(
-            || "none".to_string(),
-            |(rows, cols)| format!("{rows}x{cols}"),
+            || "-".to_string(),
+            |(rows, columns)| format!("{rows}x{columns}"),
         );
         output.push_str(&format!(
-            "spatial table {} rows={} vars={} x={} columns={} variables={} layers={} obsm={} uns={} estimated_bytes={}\n",
+            "spatial table {} rows={} vars={} x={} obs={} var={} layers={} obsm={} uns={} bytes={}\n",
             table.name(),
             table.rows(),
             table.vars(),
@@ -94,15 +94,14 @@ fn spatial_summary(inventory: &grana_image::SpatialInventory) -> String {
         ));
         if table.estimated_bytes() > SPATIAL_TABLE_MEMORY_HINT {
             output.push_str(&format!(
-                "spatial notice table `{}` decodes to an estimated {:.1} MiB, above the {:.0} MiB memory limit; read it with column projection and row pages\n",
+                "notice table {} bytes={} limit={SPATIAL_TABLE_MEMORY_HINT}; use --columns/--limit\n",
                 table.name(),
-                table.estimated_bytes() as f64 / (1024.0 * 1024.0),
-                SPATIAL_TABLE_MEMORY_HINT as f64 / (1024.0 * 1024.0)
+                table.estimated_bytes()
             ));
         }
     }
     for notice in inventory.notices() {
-        output.push_str(&format!("spatial notice {notice}\n"));
+        output.push_str(&format!("notice {notice}\n"));
     }
     output
 }
@@ -124,10 +123,7 @@ fn dataset(
     .with_group(group.map(str::to_string))
     .with_selection(selection.clone());
     let inventory = grana_image::spatial_inventory(&source).map_err(|error| error.to_string())?;
-    let mut output = match &inventory {
-        Some(inventory) => spatial_summary(inventory),
-        None => String::new(),
-    };
+    let spatial = inventory.as_ref().map(spatial_summary).unwrap_or_default();
     let image = match grana_image::Image::open(&source) {
         Ok(image) => image,
         Err(error) => {
@@ -139,7 +135,7 @@ fn dataset(
                     .is_some_and(|held| held.images().is_empty())
                     || (group.is_some() && !image_group))
             {
-                return Ok(output);
+                return Ok(format!("spatialdata\n{spatial}"));
             }
             return Err(error.to_string());
         }
@@ -148,50 +144,39 @@ fn dataset(
     let extent = pyramid.level(0).extent();
     let spacing = pyramid.level(0).spacing();
     let channels = pyramid.channels();
-    output.push_str(&format!("name {}\n", image.resolved_name()));
-    output.push_str(&format!(
-        "format {}\n",
-        image
-            .format()
-            .map(|format| format!("{format:?}"))
-            .unwrap_or_else(|| "unknown".to_string())
-    ));
-    output.push_str(&format!(
-        "series {} of {}\n",
-        image.selected() + 1,
-        image.series().len()
-    ));
-    if let Some(scene) = image.scene_info() {
-        for line in scene.lines() {
-            output.push_str(&format!("{line}\n"));
-        }
+    let format = image
+        .format()
+        .map(|format| format!("{format:?}").to_lowercase())
+        .unwrap_or_else(|| "unknown".to_string());
+    let mut output = format!("{format} {}\n", image.resolved_name());
+    if image.series().len() > 1 {
+        output.push_str(&format!(
+            "series {}/{}\n",
+            image.selected() + 1,
+            image.series().len()
+        ));
     }
+    let frames = pyramid.frame_count();
+    let interval = pyramid.frame_interval();
+    let dt = match frames > 1 {
+        true => format!(" dt={}", number(interval)),
+        false => String::new(),
+    };
     output.push_str(&format!(
-        "extent {}x{}x{}\n",
+        "size={}x{}x{} frames={frames}{dt}\nspacing={}x{}x{}\nlevels={}/{}\n",
         extent.x(),
         extent.y(),
-        extent.z()
-    ));
-    output.push_str(&format!("frames {}\n", pyramid.frame_count()));
-    output.push_str(&format!("interval {}\n", number(pyramid.frame_interval())));
-    output.push_str(&format!(
-        "spacing {}x{}x{}\n",
+        extent.z(),
         number(spacing.x()),
         number(spacing.y()),
-        number(spacing.z())
-    ));
-    output.push_str(&format!(
-        "levels {} ({} stored)\n",
+        number(spacing.z()),
         pyramid.level_count(),
         pyramid.stored()
     ));
     let orientations = pyramid.orientations();
     if orientations.iter().any(Option::is_some) {
         let label = |orientation: Option<grana_volume::Orientation>| {
-            orientation.map_or_else(
-                || "unspecified".to_string(),
-                |value| value.name().to_string(),
-            )
+            orientation.map_or_else(|| "-".to_string(), |value| value.name().to_string())
         };
         output.push_str(&format!(
             "orientation x={} y={} z={}\n",
@@ -200,19 +185,24 @@ fn dataset(
             label(orientations[2])
         ));
     }
-    output.push_str(&format!("channels {}\n", channels.len()));
+    output.push_str(&format!("channels={}\n", channels.len()));
     for (index, channel) in channels.iter().enumerate() {
         let labels = channel
             .labels()
             .map(|labels| format!(" labels={labels}"))
             .unwrap_or_default();
         output.push_str(&format!(
-            "channel {} {} {:?}{labels}\n",
-            index,
+            "channel {index} {} {:?}{labels}\n",
             channel.name(),
             channel.format()
         ));
     }
+    if let Some(scene) = image.scene_info() {
+        for line in scene.lines() {
+            output.push_str(&format!("{line}\n"));
+        }
+    }
+    output.push_str(&spatial);
     Ok(output)
 }
 
@@ -222,58 +212,50 @@ fn project_summary(path: &Path) -> Result<String, String> {
     let cancel = Cancel::new();
     let project = Project::read(path, Arc::clone(&store), &cancel, &mut |_, _| {})
         .map_err(|error| error.to_string())?;
-    let mut output = String::new();
-    output.push_str("kind project\n");
-    match &project.source {
+    let (name, source) = match &project.source {
         Source::File {
             name, path, series, ..
-        } => {
-            output.push_str(&format!(
-                "source file {} series {}\n",
-                path.display(),
-                series
-            ));
-            output.push_str(&format!("name {name}\n"));
-        }
+        } => (
+            name.as_str(),
+            format!("source file {} series={series}", path.display()),
+        ),
         Source::Remote {
             name, url, series, ..
-        } => {
-            output.push_str(&format!("source remote {url} series {series}\n"));
-            output.push_str(&format!("name {name}\n"));
-        }
-        Source::Synthetic { name } => {
-            output.push_str("source synthetic\n");
-            output.push_str(&format!("name {name}\n"));
-        }
-    }
+        } => (
+            name.as_str(),
+            format!("source remote {url} series={series}"),
+        ),
+        Source::Synthetic { name } => (name.as_str(), "source synthetic".to_string()),
+    };
+    let mut output = format!("project {name}\n{source}\n");
     let shape = &project.shape;
     output.push_str(&format!(
-        "extent {}x{}x{}\n",
-        shape.extent[0], shape.extent[1], shape.extent[2]
-    ));
-    output.push_str(&format!(
-        "spacing {}x{}x{}\n",
+        "size={}x{}x{} spacing={}x{}x{} dt={} cal={}\n",
+        shape.extent[0],
+        shape.extent[1],
+        shape.extent[2],
         number(shape.spacing[0]),
         number(shape.spacing[1]),
-        number(shape.spacing[2])
+        number(shape.spacing[2]),
+        number(shape.frame_interval),
+        format!("{:?}", shape.calibration).to_lowercase()
     ));
-    output.push_str(&format!("interval {}\n", number(shape.frame_interval)));
-    output.push_str(&format!("calibration {:?}\n", shape.calibration));
     let scene = &project.scene;
-    output.push_str(&format!("frame {}\n", scene.time()));
-    if let Some(set) = scene.sets().first() {
-        output.push_str(&format!("frames {}\n", set.frames().len()));
-    }
+    let frames = scene.sets().first().map_or(0, |set| set.frames().len());
     output.push_str(&format!(
-        "channels {} derived {}\n",
+        "time={} frames={frames} channels={} derived={}\n",
+        scene.time(),
         scene.channels().len(),
         scene.derived().len()
     ));
     for (index, channel) in scene.channels().iter().enumerate() {
         let window = channel.window();
+        let state = match channel.enabled() {
+            true => "on",
+            false => "off",
+        };
         output.push_str(&format!(
-            "channel {index} enabled={} window={}..{} opacity={} projection={:?}\n",
-            channel.enabled(),
+            "channel {index} {state} win={}..{} opacity={} proj={:?}\n",
             number(window.min()),
             number(window.max()),
             number(channel.opacity()),
@@ -290,23 +272,24 @@ fn project_summary(path: &Path) -> Result<String, String> {
             .sum();
         let tracks = set.tracks().map_or(0, |tracks| tracks.len());
         output.push_str(&format!(
-            "set {index} {} \"{}\" kind={} objects={} tracks={}\n",
+            "set {index} {} \"{}\" kind={} objects={objects} tracks={tracks}\n",
             set.key().as_str(),
             set.name(),
-            set.kind().name(),
-            objects,
-            tracks
+            set.kind().name()
         ));
     }
-    output.push_str(&format!("named_views {}\n", project.views.len()));
+    output.push_str(&format!(
+        "views={} figure={} localizations={}\n",
+        project.views.len(),
+        project.figure.panels.len(),
+        project.localizations.len()
+    ));
     for view in &project.views {
         output.push_str(&format!(
-            "view \"{}\" frame {} image_width {}\n",
+            "view \"{}\" frame {} width {}\n",
             view.name, view.time, view.view.export.image
         ));
     }
-    output.push_str(&format!("figure panels {}\n", project.figure.panels.len()));
-    output.push_str(&format!("localizations {}\n", project.localizations.len()));
     Ok(output)
 }
 
@@ -314,21 +297,22 @@ fn batch_summary(path: &Path) -> Result<String, String> {
     let run = read_run(path)
         .map_err(|fault| fault.to_string())?
         .ok_or_else(|| format!("{} holds no run record", path.display()))?;
-    let mut output = String::new();
-    output.push_str("kind batch\n");
-    output.push_str(&format!("build {}\n", run.build()));
-    output.push_str(&format!("protocol {}\n", run.protocol()));
+    let mut output = format!("build={} protocol={}\n", run.build(), run.protocol());
     output.push_str(&format!(
-        "jobs {} project={} channels={}\n",
+        "jobs={} project={} channels={}\n",
         run.jobs(),
         run.project(),
         run.channels()
     ));
-    output.push_str(&format!("datasets {}\n", run.datasets().len()));
-    output.push_str(&format!("artifacts {}\n", run.artifacts().len()));
-    for name in run.artifacts() {
-        output.push_str(&format!("artifact {name}\n"));
-    }
+    let artifacts = match run.artifacts().is_empty() {
+        true => "-".to_string(),
+        false => run.artifacts().join(","),
+    };
+    output.push_str(&format!(
+        "datasets={} artifacts={} {artifacts}\n",
+        run.datasets().len(),
+        run.artifacts().len()
+    ));
     let mut tables = Vec::new();
     for (index, dataset) in run.datasets().iter().enumerate() {
         output.push_str(&format!(
@@ -357,7 +341,7 @@ fn batch_summary(path: &Path) -> Result<String, String> {
     tables.sort();
     tables.dedup();
     if !tables.is_empty() {
-        output.push_str(&format!("tables {}\n", tables.join(", ")));
+        output.push_str(&format!("tables {}\n", tables.join(",")));
     }
     Ok(output)
 }
@@ -365,46 +349,52 @@ fn batch_summary(path: &Path) -> Result<String, String> {
 fn result_summary(path: &Path) -> Result<String, String> {
     let result = DatasetResult::read(path)?
         .ok_or_else(|| format!("{} holds no result record", path.display()))?;
-    let mut output = String::new();
-    output.push_str("kind result\n");
-    output.push_str(&format!("protocol {}\n", result.protocol()));
-    output.push_str(&format!("build {}\n", result.build()));
-    output.push_str(&format!("objects {}\n", result.objects()));
+    let mut output = format!(
+        "protocol={} build={}\nobjects={}\n",
+        result.protocol(),
+        result.build(),
+        result.objects()
+    );
     if !result.detail().trim().is_empty() {
         output.push_str(&format!("detail {}\n", result.detail().trim()));
     }
     let voxel = result.voxel();
     output.push_str(&format!(
-        "voxel {}x{}x{}\n",
+        "voxel={}x{}x{} cal={} bytes={}\n",
         number(voxel[0]),
         number(voxel[1]),
-        number(voxel[2])
+        number(voxel[2]),
+        result.calibration(),
+        result.bytes()
     ));
-    output.push_str(&format!("calibration {}\n", result.calibration()));
-    output.push_str(&format!("bytes {}\n", result.bytes()));
     for quality in result.quality() {
         output.push_str(&quality_line(quality));
     }
-    output.push_str(&format!("artifacts {}\n", result.artifacts().len()));
-    for artifact in result.artifacts() {
-        output.push_str(&format!(
-            "artifact {} {}\n",
-            artifact.name(),
-            artifact.bytes()
-        ));
-    }
+    output.push_str(&format!(
+        "artifacts={} {}\n",
+        result.artifacts().len(),
+        result
+            .artifacts()
+            .iter()
+            .map(|artifact| format!("{}:{}", artifact.name(), artifact.bytes()))
+            .collect::<Vec<_>>()
+            .join(",")
+    ));
     Ok(output)
 }
 
 fn quality_line(quality: &grana_pipeline::Quality) -> String {
     let mut parts = Vec::new();
     for (metric, value) in quality.metrics.iter().zip(&quality.values) {
+        if metric.key() == "objects" {
+            continue;
+        }
         let Some(value) = value else {
             continue;
         };
         let text = match value.deviation() {
             Some(deviation) => format!(
-                "{}={}±{}",
+                "{}={}+-{}",
                 metric.key(),
                 grana_measure::format::significant(value.mean(), 6),
                 grana_measure::format::significant(deviation, 6)
@@ -429,12 +419,9 @@ fn quality_line(quality: &grana_pipeline::Quality) -> String {
 
 fn csv_summary(path: &Path) -> Result<String, String> {
     let table = table::TableData::load(path)?;
-    let mut output = String::new();
-    output.push_str("kind table\n");
-    output.push_str(&format!("columns {}\n", table.columns.len()));
-    output.push_str(&format!("rows {}\n", table.rows.len()));
-    for (index, column) in table.columns.iter().enumerate() {
-        output.push_str(&format!("column {index} {column}\n"));
+    let mut output = format!("rows={} cols={}\n", table.rows.len(), table.columns.len());
+    for column in &table.columns {
+        output.push_str(&format!("column {column}\n"));
     }
     Ok(output)
 }
