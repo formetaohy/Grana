@@ -13,12 +13,12 @@
 
 ## Features
 
-- Major microscopy formats: OME-TIFF, OME-Zarr, CZI, ND2, LIF, IMS, MRC, DICOM and readout families
-- Headless 3D and 4D rendering to images, figures, movies and frame sequences
-- Batch analysis protocols with segmentation, tracking, measurements, colocalization and exports
-- Concise, token-efficient output with JSON where machine parsing matters
-- Stitching, multi-view deconvolution and synthetic dataset generation
-- Plugin management and self-update from the command line
+- Broad support for microscopy formats and open standards
+- Headless rendering to images, figures, movies and frame sequences
+- Reproducible analysis workflows for single datasets and batches
+- Concise, machine-readable output designed for AI agents
+- Image processing, reconstruction and synthetic data tools
+- Extensible plugins and built-in self-update
 
 ## Install
 
