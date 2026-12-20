@@ -88,6 +88,9 @@ jobs:
             & $grana bench check $report --thresholds assets/bench/thresholds.toml
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          $suite = Join-Path $dir "suite.toml"
+          & $grana bench suite assets/bench/suite.toml --output $suite --thresholds assets/bench/thresholds.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   tests:
     name: Tests

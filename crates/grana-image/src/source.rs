@@ -1,16 +1,20 @@
 use std::path::{Path, PathBuf};
 
+use grana_format::zarr::Selection;
+
 #[derive(Clone)]
 pub enum Source {
     File {
         path: PathBuf,
         series: usize,
         group: Option<String>,
+        selection: Selection,
     },
     Remote {
         url: String,
         series: usize,
         group: Option<String>,
+        selection: Selection,
     },
 }
 
@@ -20,6 +24,7 @@ impl Source {
             path,
             series: 0,
             group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -28,6 +33,7 @@ impl Source {
             path,
             series,
             group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -36,6 +42,7 @@ impl Source {
             path,
             series,
             group: Some(group),
+            selection: Selection::new(),
         }
     }
 
@@ -44,6 +51,7 @@ impl Source {
             url,
             series: 0,
             group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -52,6 +60,7 @@ impl Source {
             url,
             series,
             group: None,
+            selection: Selection::new(),
         }
     }
 
@@ -60,7 +69,27 @@ impl Source {
             url,
             series,
             group: Some(group),
+            selection: Selection::new(),
         }
+    }
+
+    pub fn with_group(mut self, group: Option<String>) -> Self {
+        match &mut self {
+            Self::File { group: held, .. } | Self::Remote { group: held, .. } => *held = group,
+        }
+        self
+    }
+
+    pub fn with_selection(mut self, selection: Selection) -> Self {
+        match &mut self {
+            Self::File {
+                selection: held, ..
+            }
+            | Self::Remote {
+                selection: held, ..
+            } => *held = selection,
+        }
+        self
     }
 
     pub fn series(&self) -> usize {
@@ -75,10 +104,23 @@ impl Source {
         }
     }
 
+    pub fn selection(&self) -> &Selection {
+        match self {
+            Self::File { selection, .. } | Self::Remote { selection, .. } => selection,
+        }
+    }
+
     pub fn path(&self) -> Option<&Path> {
         match self {
             Self::Remote { .. } => None,
             Self::File { path, .. } => Some(path),
+        }
+    }
+
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            Self::Remote { url, .. } => Some(url),
+            Self::File { .. } => None,
         }
     }
 

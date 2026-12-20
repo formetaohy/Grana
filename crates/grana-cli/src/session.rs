@@ -7,6 +7,7 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
     let events = arguments.events;
     let control = arguments.control;
     let series = arguments.series.unwrap_or(0);
+    let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let mut stream = Stream::new(events, control);
     let mut input = Input::new(control, grana_sync::Cancel::new());
     stream.start(format!(
@@ -15,8 +16,12 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
         arguments.script.display()
     ));
     match crate::driver::run(
-        &arguments.input,
-        series,
+        crate::driver::Target {
+            input: &arguments.input,
+            series,
+            group: group.as_deref(),
+            selection: &selection,
+        },
         &arguments.script,
         &mut stream,
         &mut input,

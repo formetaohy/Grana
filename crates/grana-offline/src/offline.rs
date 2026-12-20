@@ -341,7 +341,14 @@ impl Offline {
             self.passes = None;
             self.profiled = 0;
             let metadata = plan.poses().first().map(|pose| {
-                crate::export::display_orientation(&scene, &pose.camera, plan.convention())
+                grana_video::MovieMetadata::new(
+                    Some(scene.dataset.name().to_string()),
+                    Some(crate::export::display_orientation(
+                        &scene,
+                        &pose.camera,
+                        plan.convention(),
+                    )),
+                )
             });
             let mut export = match Export::start(
                 &plan,
@@ -351,7 +358,7 @@ impl Offline {
                     levels,
                     language,
                     samples,
-                    metadata: metadata.as_deref(),
+                    metadata: metadata.as_ref(),
                 },
             ) {
                 Ok(export) => export,

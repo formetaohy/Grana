@@ -1,0 +1,33 @@
+format = 1
+name = "portable"
+
+[[scenario]]
+kind = "render"
+name = "orientation-neurological"
+input = "../data/tcyx.ome.zarr"
+width = 128
+height = 128
+frame = 0
+convention = "neurological"
+repeats = 1
+
+[[scenario]]
+kind = "render"
+name = "remote-http-radiological"
+input = "../data/tcyx.ome.zarr"
+width = 128
+height = 128
+frame = 0
+convention = "radiological"
+transport = "http"
+repeats = 1
+
+[[scenario]]
+kind = "cache"
+name = "concurrent-cache"
+entries = 32
+payload_bytes = 4096
+workers = 4
+repeats = 2
+budget_bytes = 262144
+retain_bytes = 131072

@@ -6,6 +6,7 @@ use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
 use grana_event::{Control as Input, Stage, Stream};
 use grana_i18n::Fault;
+use grana_image::Selection;
 use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
 use grana_project::ViewState;
@@ -22,6 +23,8 @@ pub(crate) struct Request {
     pub input: String,
     pub output: PathBuf,
     pub series: usize,
+    pub group: Option<String>,
+    pub selection: Selection,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub frame: Option<u32>,
@@ -125,10 +128,13 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
     let events = arguments.events;
     let control = arguments.control;
     let budget = budget_bytes(arguments.budget)?;
+    let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let request = Request {
         input: arguments.input,
         output: arguments.output,
         series: arguments.series.unwrap_or(0),
+        group,
+        selection,
         width: arguments.width,
         height: arguments.height,
         frame: arguments.frame,
@@ -258,7 +264,13 @@ pub(crate) fn run_measured_with(
     stream.stage(Stage::Open);
     let cancel = input.cancel().clone();
     let opening = Instant::now();
-    let mut session = crate::open::session_cancelled(&request.input, request.series, &cancel)?;
+    let mut session = crate::open::session_cancelled_selected(
+        &request.input,
+        request.series,
+        request.group.as_deref(),
+        &request.selection,
+        &cancel,
+    )?;
     let opened = opening.elapsed();
     input.poll_cancel(stream);
     if cancel.cancelled() {

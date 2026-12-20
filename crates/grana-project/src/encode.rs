@@ -325,17 +325,33 @@ impl Encode for Source {
                 writer.u8(0);
                 writer.string(name);
             }
-            Self::File { name, path, series } => {
+            Self::File {
+                name,
+                path,
+                series,
+                group,
+                selection,
+            } => {
                 writer.u8(1);
                 writer.string(name);
                 path.encode(writer);
                 writer.u32(u32::try_from(*series).expect("a series index fits a project"));
+                group.encode(writer);
+                selection.encode(writer);
             }
-            Self::Remote { name, url, series } => {
+            Self::Remote {
+                name,
+                url,
+                series,
+                group,
+                selection,
+            } => {
                 writer.u8(2);
                 writer.string(name);
                 writer.string(url);
                 writer.u32(u32::try_from(*series).expect("a series index fits a project"));
+                group.encode(writer);
+                selection.encode(writer);
             }
         }
     }

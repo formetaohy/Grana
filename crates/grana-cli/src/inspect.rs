@@ -41,6 +41,12 @@ pub(crate) fn run(arguments: InspectArgs) -> Result<String, Error> {
         return grana_query::run_query(&arguments.input, &query)
             .map_err(|detail| Error::hinted(detail, INSPECT_HINT));
     }
-    grana_query::describe(&arguments.input, arguments.series.unwrap_or(0))
-        .map_err(|detail| Error::hinted(detail, INSPECT_HINT))
+    let (group, selection) = crate::selection::resolve(arguments.selection)?;
+    grana_query::describe(
+        &arguments.input,
+        arguments.series.unwrap_or(0),
+        group.as_deref(),
+        &selection,
+    )
+    .map_err(|detail| Error::hinted(detail, INSPECT_HINT))
 }

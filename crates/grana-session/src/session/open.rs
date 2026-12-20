@@ -14,27 +14,7 @@ impl Session {
     }
 
     pub fn begin_load_series(&mut self, path: PathBuf, series: usize) -> Transfer {
-        grana_log::info!(target: "grana::session", path = %path.display(), series, "opening an image");
-        self.batch_review_pending = None;
-        self.stitch = None;
-        if self.reject_transfer() {
-            return Transfer::Refused;
-        }
-        if let Some(held) = self.admit() {
-            return held;
-        }
-        self.read_only = false;
-        self.loading = Some(file_name(&path));
-        self.source = Some(Loader::file_series(path, series));
-        self.pending = None;
-        self.document.project = None;
-        self.document.baseline = None;
-        self.plate = None;
-        self.field = 0;
-        self.fields.clear();
-        self.clear_plate();
-        self.reset();
-        Transfer::Started
+        self.begin_source(grana_image::Source::file_series(path, series))
     }
 
     pub fn begin_remote(&mut self, url: String) -> Transfer {
@@ -42,22 +22,46 @@ impl Session {
     }
 
     pub fn begin_remote_series(&mut self, url: String, series: usize) -> Transfer {
-        if self.reject_transfer() {
-            return Transfer::Refused;
-        }
-        if !grana_image::is_remote(&url) {
+        self.begin_source(grana_image::Source::remote_series(url, series))
+    }
+
+    pub fn begin_source(&mut self, source: grana_image::Source) -> Transfer {
+        if let Some(url) = source.url()
+            && !grana_image::is_remote(url)
+        {
             grana_log::error!(target: "grana::session", %url, "the remote source is not an http, https or s3 url");
             self.notices
-                .say(Message::error(Notice::NotHttpUrl(url.clone())));
+                .say(Message::error(Notice::NotHttpUrl(url.to_string())));
             return Transfer::Refused;
+        }
+        if source.is_remote() {
+            if self.reject_transfer() {
+                return Transfer::Refused;
+            }
+        } else {
+            self.batch_review_pending = None;
+            self.stitch = None;
+            if self.reject_transfer() {
+                return Transfer::Refused;
+            }
         }
         if let Some(held) = self.admit() {
             return held;
         }
-        grana_log::info!(target: "grana::session", url = %endpoint(&url), series, "opening a remote dataset");
+        match source.url() {
+            Some(url) => {
+                grana_log::info!(target: "grana::session", url = %endpoint(url), series = source.series(), "opening a remote dataset")
+            }
+            None => {
+                grana_log::info!(target: "grana::session", path = %source.label(), series = source.series(), "opening an image")
+            }
+        }
         self.read_only = false;
-        self.loading = Some(url.clone());
-        self.source = Some(Loader::remote_series(url, series));
+        self.loading = Some(match source.url() {
+            Some(url) => url.to_string(),
+            None => source.label(),
+        });
+        self.source = Some(Loader::from_source(source));
         self.pending = None;
         self.document.project = None;
         self.document.baseline = None;
@@ -145,8 +149,13 @@ impl Session {
             return Transfer::Refused;
         };
         let next = match &source {
-            Source::File { path, .. } => Loader::file_series(path.clone(), index),
-            Source::Remote { url, .. } => Loader::remote_series(url.clone(), index),
+            Source::File { path, .. } => Loader::from_source(
+                Source::file_series(path.clone(), index).with_selection(source.selection().clone()),
+            ),
+            Source::Remote { url, .. } => Loader::from_source(
+                Source::remote_series(url.clone(), index)
+                    .with_selection(source.selection().clone()),
+            ),
         };
         if self.reject_transfer() {
             return Transfer::Refused;
@@ -189,8 +198,13 @@ impl Session {
             return Transfer::Refused;
         };
         let next = match &source {
-            Source::File { path, .. } => Loader::file_series(path.clone(), index),
-            Source::Remote { url, .. } => Loader::remote_series(url.clone(), index),
+            Source::File { path, .. } => Loader::from_source(
+                Source::file_series(path.clone(), index).with_selection(source.selection().clone()),
+            ),
+            Source::Remote { url, .. } => Loader::from_source(
+                Source::remote_series(url.clone(), index)
+                    .with_selection(source.selection().clone()),
+            ),
         };
         if self.reject_transfer() {
             return Transfer::Refused;
@@ -323,7 +337,11 @@ impl Session {
                     .say(Message::error(Notice::ProjectRefersMemoryDatasetWhich));
             }
             ProjectSource::File {
-                path: data, series, ..
+                path: data,
+                series,
+                group,
+                selection,
+                ..
             } => {
                 let data = beside_project(path, data);
                 let series = *series;
@@ -333,7 +351,21 @@ impl Session {
                     )));
                     return;
                 }
-                self.source = Some(Loader::file_series(data.clone(), series));
+                let selection = match grana_image::Selection::from_paths(selection.iter().cloned())
+                {
+                    Ok(selection) => selection,
+                    Err(error) => {
+                        self.notices.say(Message::error(Notice::fault(
+                            grana_i18n::Fault::external(error.to_string()),
+                        )));
+                        return;
+                    }
+                };
+                self.source = Some(Loader::from_source(
+                    Source::file_series(data.clone(), series)
+                        .with_group(group.clone())
+                        .with_selection(selection),
+                ));
                 self.loading = Some(file_name(&data));
                 self.pending = Some(Pending {
                     path: path.to_path_buf(),
@@ -343,7 +375,13 @@ impl Session {
                 self.document.baseline = None;
                 self.reset();
             }
-            ProjectSource::Remote { url, series, .. } => {
+            ProjectSource::Remote {
+                url,
+                series,
+                group,
+                selection,
+                ..
+            } => {
                 let url = url.clone();
                 if !grana_image::is_remote(&url) {
                     grana_log::error!(target: "grana::session", %url, "the project remote source is not an http, https or s3 url");
@@ -351,8 +389,22 @@ impl Session {
                         .say(Message::error(Notice::NotHttpUrl(url.clone())));
                     return;
                 }
+                let selection = match grana_image::Selection::from_paths(selection.iter().cloned())
+                {
+                    Ok(selection) => selection,
+                    Err(error) => {
+                        self.notices.say(Message::error(Notice::fault(
+                            grana_i18n::Fault::external(error.to_string()),
+                        )));
+                        return;
+                    }
+                };
                 let series = *series;
-                self.source = Some(Loader::remote_series(url.clone(), series));
+                self.source = Some(Loader::from_source(
+                    Source::remote_series(url.clone(), series)
+                        .with_group(group.clone())
+                        .with_selection(selection),
+                ));
                 self.loading = Some(url);
                 self.pending = Some(Pending {
                     path: path.to_path_buf(),
@@ -447,11 +499,33 @@ impl Session {
             | Origin::Mrc
             | Origin::Ims
             | Origin::Readout => match self.source.as_ref()?.source() {
-                Source::File { path, .. } => Some(ProjectSource::File { name, path, series }),
+                Source::File {
+                    path,
+                    group,
+                    selection,
+                    ..
+                } => Some(ProjectSource::File {
+                    name,
+                    path,
+                    series,
+                    group,
+                    selection: selection.paths(),
+                }),
                 Source::Remote { .. } => None,
             },
             Origin::Remote => match self.source.as_ref()?.source() {
-                Source::Remote { url, .. } => Some(ProjectSource::Remote { name, url, series }),
+                Source::Remote {
+                    url,
+                    group,
+                    selection,
+                    ..
+                } => Some(ProjectSource::Remote {
+                    name,
+                    url,
+                    series,
+                    group,
+                    selection: selection.paths(),
+                }),
                 Source::File { .. } => None,
             },
         }

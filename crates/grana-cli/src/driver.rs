@@ -208,14 +208,26 @@ pub(crate) enum SessionRun {
     UpToDate(grana_plan::Plan),
 }
 
+pub(crate) struct Target<'a> {
+    pub input: &'a str,
+    pub series: usize,
+    pub group: Option<&'a str>,
+    pub selection: &'a grana_image::Selection,
+}
+
 pub(crate) fn run(
-    input: &str,
-    series: usize,
+    target: Target<'_>,
     script_path: &Path,
     stream: &mut Stream,
     control: &mut Input,
     dry_run: bool,
 ) -> Result<SessionRun, String> {
+    let Target {
+        input,
+        series,
+        group,
+        selection,
+    } = target;
     let script_bytes = std::fs::read(script_path)
         .map_err(|error| format!("failed to read {}: {error}", script_path.display()))?;
     let script = read(script_path)?;
@@ -244,11 +256,12 @@ pub(crate) fn run(
     }
     stream.stage(Stage::Open);
     let cancel = control.cancel().clone();
-    let mut session = crate::open::session_cancelled(input, series, &cancel).map_err(|fault| {
-        match fault == grana_i18n::Fault::Cancelled {
-            true => "cancelled".to_string(),
-            false => fault.to_string(),
-        }
+    let mut session = crate::open::session_cancelled_selected(
+        input, series, group, selection, &cancel,
+    )
+    .map_err(|fault| match fault == grana_i18n::Fault::Cancelled {
+        true => "cancelled".to_string(),
+        false => fault.to_string(),
     })?;
     let script_digest = grana_file::sha256_bytes(&script_bytes);
     let script_digest = script_digest

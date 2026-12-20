@@ -8,7 +8,12 @@ use grana_sync::Cancel;
 
 use crate::table;
 
-pub(crate) fn describe(input: &str, series: usize) -> Result<String, String> {
+pub(crate) fn describe(
+    input: &str,
+    series: usize,
+    group: Option<&str>,
+    selection: &grana_image::Selection,
+) -> Result<String, String> {
     let path = Path::new(input);
     if grana_project::is_project(path) {
         return project_summary(path);
@@ -41,14 +46,19 @@ pub(crate) fn describe(input: &str, series: usize) -> Result<String, String> {
     {
         return csv_summary(path);
     }
-    dataset(input, series)
+    dataset(input, series, group, selection)
 }
 
 fn number(value: f32) -> String {
     value.to_string()
 }
 
-fn dataset(input: &str, series: usize) -> Result<String, String> {
+fn dataset(
+    input: &str,
+    series: usize,
+    group: Option<&str>,
+    selection: &grana_image::Selection,
+) -> Result<String, String> {
     let source = if input.starts_with("s3://")
         || input.starts_with("http://")
         || input.starts_with("https://")
@@ -56,7 +66,9 @@ fn dataset(input: &str, series: usize) -> Result<String, String> {
         grana_image::Source::remote_series(input.to_string(), series)
     } else {
         grana_image::Source::file_series(PathBuf::from(input), series)
-    };
+    }
+    .with_group(group.map(str::to_string))
+    .with_selection(selection.clone());
     let image = grana_image::Image::open(&source).map_err(|error| error.to_string())?;
     let pyramid = image.pyramid();
     let extent = pyramid.level(0).extent();
@@ -135,7 +147,9 @@ fn project_summary(path: &Path) -> Result<String, String> {
     let mut output = String::new();
     output.push_str("kind project\n");
     match &project.source {
-        Source::File { name, path, series } => {
+        Source::File {
+            name, path, series, ..
+        } => {
             output.push_str(&format!(
                 "source file {} series {}\n",
                 path.display(),
@@ -143,7 +157,9 @@ fn project_summary(path: &Path) -> Result<String, String> {
             ));
             output.push_str(&format!("name {name}\n"));
         }
-        Source::Remote { name, url, series } => {
+        Source::Remote {
+            name, url, series, ..
+        } => {
             output.push_str(&format!("source remote {url} series {series}\n"));
             output.push_str(&format!("name {name}\n"));
         }

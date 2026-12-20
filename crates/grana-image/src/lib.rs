@@ -15,7 +15,7 @@ pub use error::Error;
 pub use fingerprint::FINGERPRINT_COVERAGE;
 pub use grana_format::zarr::{
     Cell, DataFrame, Decode, Elements, Embed, Field, Label, Labels, Matrix, Plate, Points,
-    PolygonShape, ShapeRef, Shapes, Table, Tables, Transfer, Well,
+    PolygonShape, Selection, ShapeRef, Shapes, Table, Tables, Transfer, Well,
 };
 pub use image::Image;
 pub use metric::Metric;

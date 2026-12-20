@@ -567,12 +567,16 @@ impl Decode for Source {
                 path: PathBuf::decode(reader)?,
                 series: usize::try_from(reader.u32()?)
                     .map_err(|_| "the project names an impossible series")?,
+                group: Option::<String>::decode(reader)?,
+                selection: Vec::<String>::decode(reader)?,
             }),
             2 => Ok(Self::Remote {
                 name: reader.string()?,
                 url: reader.string()?,
                 series: usize::try_from(reader.u32()?)
                     .map_err(|_| "the project names an impossible series")?,
+                group: Option::<String>::decode(reader)?,
+                selection: Vec::<String>::decode(reader)?,
             }),
             _ => Err("the project names an unknown dataset source"),
         }

@@ -4,8 +4,12 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Error;
 use crate::format::Format;
+use crate::metadata::MovieMetadata;
 
 const MOVIE_TIMESCALE: u32 = 1000;
+const XMP_UUID: [u8; 16] = [
+    0xbe, 0x7a, 0xcf, 0xcb, 0x97, 0xa9, 0x42, 0xe8, 0x9c, 0x71, 0x99, 0x94, 0x91, 0xe3, 0xaf, 0xac,
+];
 const MATRIX: [u32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000];
 const RESOLUTION: u32 = 0x0048_0000;
 const UNKNOWN_LANGUAGE: u16 = 0x55c4;
@@ -41,7 +45,7 @@ pub(crate) struct Movie {
     chunks: Vec<Chunk>,
     media: Option<MediaBox>,
     format: Format,
-    metadata: Option<String>,
+    metadata: Option<MovieMetadata>,
 }
 
 struct Chunk {
@@ -72,7 +76,7 @@ impl Movie {
         size: [u32; 2],
         fps: u32,
         format: Format,
-        metadata: Option<&str>,
+        metadata: Option<MovieMetadata>,
     ) -> Result<Self, Error> {
         if u16::try_from(size[0]).is_err() || u16::try_from(size[1]).is_err() {
             return Err(Error::Size { size });
@@ -99,7 +103,7 @@ impl Movie {
             chunks: Vec::new(),
             media: None,
             format,
-            metadata: metadata.map(str::to_string),
+            metadata,
         })
     }
 
@@ -143,6 +147,12 @@ impl Movie {
         };
         self.sink.seek(SeekFrom::End(0)).map_err(fault)?;
         self.sink.write_all(&moov).map_err(fault)?;
+        if self.format == Format::H264
+            && let Some(metadata) = &self.metadata
+        {
+            let xmp = xmp_uuid(metadata)?;
+            self.sink.write_all(&xmp).map_err(fault)?;
+        }
         self.sink.flush().map_err(fault)?;
         self.atomic
             .take()
@@ -216,7 +226,7 @@ impl Movie {
         let trak = boxed(*b"trak", [tkhd, mdia].concat());
         let mut children = [mvhd, trak].concat();
         if let Some(metadata) = &self.metadata {
-            children.extend_from_slice(&udta(metadata));
+            children.extend_from_slice(&udta(metadata, self.format));
         }
         boxed(*b"moov", children)
     }
@@ -397,23 +407,60 @@ fn dinf() -> Vec<u8> {
     boxed(*b"dinf", full_box(*b"dref", 0, 0, dref))
 }
 
-fn udta(metadata: &str) -> Vec<u8> {
+fn udta(metadata: &MovieMetadata, format: Format) -> Vec<u8> {
+    let items = metadata.items();
+    let mut keys_payload = Vec::new();
+    push_u32(&mut keys_payload, items.len() as u32);
+    for (key, _) in &items {
+        let length =
+            u32::try_from(8 + key.len()).expect("a QuickTime metadata key fits four bytes");
+        push_u32(&mut keys_payload, length);
+        keys_payload.extend_from_slice(b"mdta");
+        keys_payload.extend_from_slice(key.as_bytes());
+    }
+    let keys = full_box(*b"keys", 0, 0, keys_payload);
+    let mut ilst_payload = Vec::new();
+    for (index, (_, value)) in items.iter().enumerate() {
+        let mut data = Vec::new();
+        push_u32(&mut data, 1);
+        push_u32(&mut data, 0);
+        data.extend_from_slice(value.as_bytes());
+        let item = boxed((index as u32 + 1).to_be_bytes(), boxed(*b"data", data));
+        ilst_payload.extend_from_slice(&item);
+    }
+    let ilst = boxed(*b"ilst", ilst_payload);
+    let meta = full_box(*b"meta", 0, 0, [metadata_handler(), keys, ilst].concat());
+    let mut children = meta;
+    if format == Format::Png {
+        children.extend_from_slice(&boxed(*b"XMP_", metadata.xmp()));
+    }
+    boxed(*b"udta", children)
+}
+
+fn metadata_handler() -> Vec<u8> {
     let mut handler = Vec::new();
     push_u32(&mut handler, 0);
-    handler.extend_from_slice(b"mdir");
+    handler.extend_from_slice(b"mdta");
     for _ in 0..3 {
         push_u32(&mut handler, 0);
     }
     handler.extend_from_slice(b"\0");
-    let hdlr = full_box(*b"hdlr", 0, 0, handler);
-    let mut data = Vec::new();
-    push_u32(&mut data, 1);
-    push_u32(&mut data, 0);
-    data.extend_from_slice(metadata.as_bytes());
-    let item = boxed([0xa9, b'c', b'm', b't'], boxed(*b"data", data));
-    let ilst = boxed(*b"ilst", item);
-    let meta = full_box(*b"meta", 0, 0, [hdlr, ilst].concat());
-    boxed(*b"udta", meta)
+    full_box(*b"hdlr", 0, 0, handler)
+}
+
+fn xmp_uuid(metadata: &MovieMetadata) -> Result<Vec<u8>, Error> {
+    let xmp = metadata.xmp();
+    let total = 8usize
+        .checked_add(XMP_UUID.len())
+        .and_then(|length| length.checked_add(xmp.len()))
+        .and_then(|length| u32::try_from(length).ok())
+        .ok_or_else(|| Error::Encode("the XMP metadata packet outgrew its box".to_string()))?;
+    let mut out = Vec::with_capacity(total as usize);
+    push_u32(&mut out, total);
+    out.extend_from_slice(b"uuid");
+    out.extend_from_slice(&XMP_UUID);
+    out.extend_from_slice(&xmp);
+    Ok(out)
 }
 
 fn video_entry(kind: [u8; 4], depth: u16, size: [u32; 2], children: Vec<u8>) -> Vec<u8> {
@@ -524,4 +571,96 @@ fn write(sink: &mut BufWriter<File>, path: &Path, bytes: &[u8]) -> Result<(), Er
         path: path.to_path_buf(),
         detail: error.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+        let mut found = Vec::new();
+        let mut offset = 0usize;
+        while offset + 8 <= bytes.len() {
+            let size = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+            let kind: [u8; 4] = bytes[offset + 4..offset + 8].try_into().unwrap();
+            let end = offset + size;
+            if size < 8 || end > bytes.len() {
+                break;
+            }
+            found.push((kind, &bytes[offset + 8..end]));
+            offset = end;
+        }
+        found
+    }
+
+    #[test]
+    fn movie_writes_quicktime_and_xmp_metadata() {
+        let base = std::env::temp_dir().join(format!("grana-video-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let metadata = MovieMetadata::new(
+            Some("sample <title>".to_string()),
+            Some("convention=neurological; view=slice".to_string()),
+        );
+        let path = base.join("movie.mp4");
+        let mut movie =
+            Movie::create(&path, [2, 2], 1, Format::H264, Some(metadata.clone())).unwrap();
+        movie.sample(b"sample", true).unwrap();
+        movie
+            .finish(Codec::H264 {
+                sps: vec![0x67, 0x42, 0x00, 0x1e],
+                pps: vec![0x68, 0xce],
+            })
+            .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let top = boxes(&bytes);
+        let uuid = top
+            .iter()
+            .find(|(kind, payload)| *kind == *b"uuid" && payload.starts_with(&XMP_UUID))
+            .expect("the mp4 carries an Adobe XMP uuid box");
+        let xmp = String::from_utf8_lossy(&uuid.1[16..]);
+        assert!(xmp.starts_with("<?xpacket begin="));
+        assert!(xmp.contains("sample &lt;title&gt;"));
+        assert!(xmp.contains("convention=neurological; view=slice"));
+        assert!(xmp.contains(MovieMetadata::software()));
+        let moov = top.iter().find(|(kind, _)| *kind == *b"moov").unwrap();
+        let children = boxes(moov.1);
+        let udta = children.iter().find(|(kind, _)| *kind == *b"udta").unwrap();
+        let udta_children = boxes(udta.1);
+        let meta = udta_children
+            .iter()
+            .find(|(kind, _)| *kind == *b"meta")
+            .unwrap();
+        let meta_children = boxes(&meta.1[4..]);
+        let keys = meta_children
+            .iter()
+            .find(|(kind, _)| *kind == *b"keys")
+            .unwrap();
+        let keys_text = String::from_utf8_lossy(keys.1);
+        assert!(keys_text.contains("com.apple.quicktime.title"));
+        assert!(keys_text.contains("com.apple.quicktime.comment"));
+        assert!(keys_text.contains("com.apple.quicktime.software"));
+
+        let mov = base.join("movie.mov");
+        let mut movie = Movie::create(&mov, [2, 2], 1, Format::Png, Some(metadata)).unwrap();
+        movie.sample(b"sample", true).unwrap();
+        movie.finish(Codec::Png).unwrap();
+        let bytes = std::fs::read(&mov).unwrap();
+        let top = boxes(&bytes);
+        assert!(
+            !top.iter()
+                .any(|(kind, payload)| *kind == *b"uuid" && payload.starts_with(&XMP_UUID))
+        );
+        let moov = top.iter().find(|(kind, _)| *kind == *b"moov").unwrap();
+        let udta = boxes(moov.1)
+            .into_iter()
+            .find(|(kind, _)| *kind == *b"udta")
+            .unwrap();
+        let xmp = boxes(udta.1)
+            .into_iter()
+            .find(|(kind, _)| *kind == *b"XMP_")
+            .unwrap();
+        assert!(String::from_utf8_lossy(xmp.1).starts_with("<?xpacket begin="));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

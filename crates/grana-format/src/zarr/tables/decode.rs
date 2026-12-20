@@ -284,7 +284,7 @@ fn uns_mapping(
     let names = children(root, path)?.ok_or_else(|| {
         metadata_error(
             &origin,
-            "the remote `uns` mapping cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing",
+            "the remote `uns` mapping cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select",
         )
     })?;
     let mut held = Vec::new();

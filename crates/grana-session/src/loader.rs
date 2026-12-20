@@ -150,6 +150,10 @@ impl Loader {
         Self::open(Source::remote_series(url, series))
     }
 
+    pub fn from_source(source: Source) -> Self {
+        Self::open(source)
+    }
+
     fn open(source: Source) -> Self {
         let remote = source.is_remote();
         let (sender, events) = Pipe::new(INBOX);

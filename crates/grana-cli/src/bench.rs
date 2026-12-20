@@ -3,8 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use grana_bench::{
-    AnalyzeScenario, BenchReport, BenchRun, Projection as SuiteProjection, RenderScenario,
-    Scenario, StitchScenario, Suite, SuiteReport, Thresholds,
+    AnalyzeScenario, BenchReport, BenchRun, CacheScenario, Convention as SuiteConvention,
+    Projection as SuiteProjection, RenderScenario, Scenario, StitchScenario, Suite, SuiteReport,
+    Thresholds, Transport,
 };
 use grana_event::{Control as Input, Stage, Stream};
 use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
@@ -14,7 +15,7 @@ use grana_sync::Cancel;
 use crate::Error;
 use crate::command::{
     BenchAnalyzeArgs, BenchBaselineCommand, BenchCheckArgs, BenchCommand, BenchCompareArgs,
-    BenchRenderArgs, BenchStitchArgs, BenchSuiteArgs, ProjectionArg,
+    BenchRenderArgs, BenchStitchArgs, BenchSuiteArgs, ConventionArg, ProjectionArg,
 };
 
 struct Scratch {
@@ -189,6 +190,8 @@ fn render_report(
                 input: arguments.input.clone(),
                 output,
                 series: arguments.series.unwrap_or(0),
+                group: None,
+                selection: grana_image::Selection::new(),
                 width: Some(arguments.width),
                 height: Some(arguments.height),
                 frame: arguments.frame,
@@ -196,7 +199,7 @@ fn render_report(
                 lineage: None,
                 transparent: arguments.transparent,
                 projection: arguments.projection.map(|value| value.projection()),
-                convention: None,
+                convention: arguments.convention.map(|value| value.convention()),
                 params: arguments.params.clone(),
                 write_params: None,
                 save_view: None,
@@ -205,18 +208,19 @@ fn render_report(
                 dry_run: false,
             };
             let started = Instant::now();
-            let metrics = match crate::render::run_measured_with(&request, stream, input) {
-                Ok(crate::render::RenderRun::Rendered { metrics, .. }) => metrics,
-                Ok(_) => return Err(Error::failed("the benchmark render returned no metrics")),
-                Err(fault) => {
-                    let cancelled = fault == grana_i18n::Fault::Cancelled || input.cancelled();
-                    let detail = match cancelled {
-                        true => "cancelled".to_string(),
-                        false => fault.to_string(),
-                    };
-                    return Err(Error::failed(detail));
-                }
-            };
+            let (rendered, metrics) =
+                match crate::render::run_measured_with(&request, stream, input) {
+                    Ok(crate::render::RenderRun::Rendered { path, metrics, .. }) => (path, metrics),
+                    Ok(_) => return Err(Error::failed("the benchmark render returned no metrics")),
+                    Err(fault) => {
+                        let cancelled = fault == grana_i18n::Fault::Cancelled || input.cancelled();
+                        let detail = match cancelled {
+                            true => "cancelled".to_string(),
+                            false => fault.to_string(),
+                        };
+                        return Err(Error::failed(detail));
+                    }
+                };
             let wall_ms = started.elapsed().as_secs_f64() * 1.0e3;
             let label = match (matrix, budget) {
                 (true, Some(mib)) => format!("run-{}-budget-{mib}", index + 1),
@@ -278,6 +282,21 @@ fn render_report(
             run.lower("evictions", statistics.evictions() as f64, "count");
             run.lower("staged_bytes", statistics.staged() as f64, "bytes");
             run.lower("payload_bytes", statistics.payload() as f64, "bytes");
+            let expected = arguments
+                .convention
+                .map(|value| value.convention())
+                .unwrap_or(grana_volume::Convention::Neurological);
+            let orientation = grana_raster::text(&rendered, grana_volume::ORIENTATION_KEY)
+                .map_err(|error| {
+                    Error::failed(format!("failed to read {}: {error}", rendered.display()))
+                })?;
+            let matches = orientation.as_deref().is_some_and(|text| {
+                text.split("; ").any(|part| {
+                    part.strip_prefix("convention=")
+                        .is_some_and(|name| name == expected.name())
+                })
+            });
+            run.higher("orientation_ok", if matches { 1.0 } else { 0.0 }, "flag");
             report.push(run);
             stream.progress("bench", ordinal, total);
         }
@@ -622,8 +641,29 @@ fn render_scenario(
         budgets.push(budget);
     }
     budgets.extend(scenario.budgets.iter().copied());
+    let resolved = resolve_text(base, &scenario.input);
+    let mut server = None;
+    let served = match scenario.transport {
+        Transport::Direct => resolved,
+        Transport::Http => {
+            if grana_image::is_remote(&resolved) {
+                return Err(Error::invalid_hint(
+                    format!(
+                        "the scenario {} uses transport http with the remote input {resolved}",
+                        scenario.name
+                    ),
+                    "use transport http with a local dataset path that the benchmark serves over localhost, or leave transport direct for a remote url",
+                ));
+            }
+            let server_instance =
+                grana_bench::LocalServer::serve(Path::new(&resolved)).map_err(Error::failed)?;
+            let url = server_instance.url();
+            server = Some(server_instance);
+            url
+        }
+    };
     let arguments = BenchRenderArgs {
-        input: resolve_text(base, &scenario.input),
+        input: served,
         width: scenario.width.unwrap_or(512),
         height: scenario.height.unwrap_or(512),
         series: scenario.series,
@@ -633,6 +673,10 @@ fn render_scenario(
             SuiteProjection::Maximum => ProjectionArg::Maximum,
             SuiteProjection::Blend => ProjectionArg::Blend,
             SuiteProjection::Shading => ProjectionArg::Shading,
+        }),
+        convention: scenario.convention.map(|convention| match convention {
+            SuiteConvention::Neurological => ConventionArg::Neurological,
+            SuiteConvention::Radiological => ConventionArg::Radiological,
         }),
         params: scenario
             .params
@@ -644,7 +688,14 @@ fn render_scenario(
         control: false,
         output: None,
     };
-    render_report(&arguments, stream, input)
+    let mut report = render_report(&arguments, stream, input)?;
+    if let Some(server) = &server {
+        let requests = server.requests() as f64;
+        for run in &mut report.runs {
+            run.higher("remote_requests", requests, "requests");
+        }
+    }
+    Ok(report)
 }
 
 fn analyze_scenario(
@@ -653,9 +704,10 @@ fn analyze_scenario(
     stream: &mut Stream,
     input: &mut Input,
 ) -> Result<BenchReport, Error> {
+    let datasets = resolve_text(base, &scenario.datasets);
     let arguments = BenchAnalyzeArgs {
         protocol: resolve_local(base, &scenario.protocol),
-        datasets: resolve_local(base, &scenario.datasets),
+        datasets: PathBuf::from(datasets),
         jobs: scenario.jobs,
         repeats: scenario.repeats,
         events: false,
@@ -682,6 +734,18 @@ fn stitch_scenario(
         output: None,
     };
     stitch_report(&arguments, stream, input)
+}
+
+fn cache_scenario(
+    scenario: &CacheScenario,
+    stream: &mut Stream,
+    input: &mut Input,
+) -> Result<BenchReport, Error> {
+    input.poll_cancel(stream);
+    if input.cancelled() {
+        return Err(Error::failed("cancelled"));
+    }
+    grana_bench::run_cache(scenario).map_err(Error::failed)
 }
 
 fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
@@ -735,6 +799,7 @@ fn suite(arguments: BenchSuiteArgs) -> Result<String, Error> {
             Scenario::Render(render) => render_scenario(render, &base, &mut stream, &mut input),
             Scenario::Analyze(analyze) => analyze_scenario(analyze, &base, &mut stream, &mut input),
             Scenario::Stitch(stitch) => stitch_scenario(stitch, &base, &mut stream, &mut input),
+            Scenario::Cache(cache) => cache_scenario(cache, &mut stream, &mut input),
         };
         let scenario_report = match outcome {
             Ok(report) => report,

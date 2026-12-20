@@ -260,8 +260,15 @@ fn execute(
     } else {
         clear_checkpoints(&output);
         stream.stage(Stage::Open);
-        let loaded = crate::open::session_cancelled(&arguments.input, series, &cancel)
-            .map_err(|fault| Error::failed(fault.to_string()))?;
+        let (group, selection) = crate::selection::resolve(arguments.selection)?;
+        let loaded = crate::open::session_cancelled_selected(
+            &arguments.input,
+            series,
+            group.as_deref(),
+            &selection,
+            &cancel,
+        )
+        .map_err(|fault| Error::failed(fault.to_string()))?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
             return Err(Error::failed("cancelled"));

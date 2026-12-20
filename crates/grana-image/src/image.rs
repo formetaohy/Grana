@@ -51,10 +51,14 @@ impl Image {
                 path,
                 series,
                 group,
-            } => Reader::open_file(path, *series, group.as_deref())?,
-            Source::Remote { url, series, group } => {
-                Reader::open_remote(url, *series, group.as_deref())?
-            }
+                selection,
+            } => Reader::open_file(path, *series, group.as_deref(), selection)?,
+            Source::Remote {
+                url,
+                series,
+                group,
+                selection,
+            } => Reader::open_remote(url, *series, group.as_deref(), selection)?,
         };
         let frames = reader.pyramid().frame_count();
         let warps = if registered {
@@ -432,12 +436,16 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>, content: u64
             path,
             series,
             group,
+            selection,
         } => {
             let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
             hash = mix(hash, resolved.to_string_lossy().as_bytes());
             hash = mix(hash, &(*series as u64).to_le_bytes());
             if let Some(group) = group {
                 hash = mix(hash, group.as_bytes());
+            }
+            for path in selection.paths() {
+                hash = mix(hash, path.as_bytes());
             }
             match dataset {
                 Some(digest) => Some(mix(
@@ -456,11 +464,19 @@ fn identity(source: &Source, geometry: &[u8], dataset: Option<u64>, content: u64
                 }
             }
         }
-        Source::Remote { url, series, group } => {
+        Source::Remote {
+            url,
+            series,
+            group,
+            selection,
+        } => {
             let mut hash = mix(hash, url.as_bytes());
             hash = mix(hash, &(*series as u64).to_le_bytes());
             if let Some(group) = group {
                 hash = mix(hash, group.as_bytes());
+            }
+            for path in selection.paths() {
+                hash = mix(hash, path.as_bytes());
             }
             hash = mix(hash, &anonymous().to_le_bytes());
             Some(mix(

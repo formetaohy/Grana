@@ -3,8 +3,13 @@ mod table;
 
 pub use table::Query;
 
-pub fn describe(input: &str, series: usize) -> Result<String, String> {
-    describe::describe(input, series)
+pub fn describe(
+    input: &str,
+    series: usize,
+    group: Option<&str>,
+    selection: &grana_image::Selection,
+) -> Result<String, String> {
+    describe::describe(input, series, group, selection)
 }
 
 pub fn run_query(input: &str, query: &Query) -> Result<String, String> {

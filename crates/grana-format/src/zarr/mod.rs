@@ -22,6 +22,7 @@ mod plan;
 mod root;
 mod scene;
 mod schema;
+mod selection;
 mod shape;
 mod space;
 mod spatial;
@@ -48,6 +49,7 @@ pub use label::{
 pub use outline::Outline;
 pub use ozx::is_archive;
 pub use root::Root;
+pub use selection::Selection;
 pub use space::{image_space, label_space};
 pub use spatial::{
     Elements, Points, PolygonShape, ShapeRef, Shapes, images as spatial_images, validate_spatial,

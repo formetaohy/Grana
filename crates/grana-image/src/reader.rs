@@ -42,10 +42,11 @@ impl Reader {
         path: &Path,
         series: usize,
         group: Option<&str>,
+        selection: &grana_format::zarr::Selection,
     ) -> Result<(Self, Vec<Series>), Error> {
         if path.is_dir() {
             if is_zarr(path) {
-                let root = grana_format::zarr::Root::local(path)?;
+                let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
                 let (image, series) = open_zarr(root, path, series, group)?;
                 return Ok((Self::Zarr(image), series));
             }
@@ -71,7 +72,7 @@ impl Reader {
             });
         }
         if grana_format::zarr::is_archive(path) {
-            let root = grana_format::zarr::Root::local(path)?;
+            let root = grana_format::zarr::Root::local(path)?.with_selection(selection.clone());
             let (image, series) = open_zarr(root, path, series, group)?;
             return Ok((Self::Zarr(image), series));
         }
@@ -229,8 +230,9 @@ impl Reader {
         url: &str,
         series: usize,
         group: Option<&str>,
+        selection: &grana_format::zarr::Selection,
     ) -> Result<(Self, Vec<Series>), Error> {
-        let root = grana_format::zarr::Root::remote(url)?;
+        let root = grana_format::zarr::Root::remote(url)?.with_selection(selection.clone());
         let (image, series) = open_zarr(root, Path::new(url), series, group)?;
         Ok((Self::Zarr(image), series))
     }
@@ -1076,9 +1078,13 @@ pub fn plate(source: &Source) -> Result<Option<Plate>, Error> {
             if !zarr {
                 return Ok(None);
             }
-            plate_of_root(&grana_format::zarr::Root::local(path)?)
+            plate_of_root(
+                &grana_format::zarr::Root::local(path)?.with_selection(source.selection().clone()),
+            )
         }
-        Source::Remote { url, .. } => plate_of_root(&grana_format::zarr::Root::remote(url)?),
+        Source::Remote { url, .. } => plate_of_root(
+            &grana_format::zarr::Root::remote(url)?.with_selection(source.selection().clone()),
+        ),
     }
 }
 
@@ -1137,17 +1143,22 @@ pub fn resolve_series(source: &Source) -> Result<Source, Error> {
             path,
             series,
             group,
+            ..
         } => match group {
             Some(_) => Ok(source.clone()),
             None => Ok(match series_group(path, *series)? {
-                Some(group) => Source::file_group(path.clone(), *series, group),
+                Some(group) => Source::file_group(path.clone(), *series, group)
+                    .with_selection(source.selection().clone()),
                 None => source.clone(),
             }),
         },
-        Source::Remote { url, series, group } => match group {
+        Source::Remote {
+            url, series, group, ..
+        } => match group {
             Some(_) => Ok(source.clone()),
             None => Ok(match remote_series_group(url, *series)? {
-                Some(group) => Source::remote_group(url.clone(), *series, group),
+                Some(group) => Source::remote_group(url.clone(), *series, group)
+                    .with_selection(source.selection().clone()),
                 None => source.clone(),
             }),
         },

@@ -15,12 +15,39 @@ fn default_two() -> usize {
     2
 }
 
+fn default_cache_entries() -> usize {
+    64
+}
+
+fn default_cache_payload() -> usize {
+    4096
+}
+
+fn default_cache_workers() -> usize {
+    4
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Projection {
     Maximum,
     Blend,
     Shading,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transport {
+    #[default]
+    Direct,
+    Http,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Convention {
+    Neurological,
+    Radiological,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -39,6 +66,7 @@ pub enum Scenario {
     Render(RenderScenario),
     Analyze(AnalyzeScenario),
     Stitch(StitchScenario),
+    Cache(CacheScenario),
 }
 
 impl Scenario {
@@ -47,6 +75,7 @@ impl Scenario {
             Self::Render(scenario) => &scenario.name,
             Self::Analyze(scenario) => &scenario.name,
             Self::Stitch(scenario) => &scenario.name,
+            Self::Cache(scenario) => &scenario.name,
         }
     }
 }
@@ -69,6 +98,10 @@ pub struct RenderScenario {
     #[serde(default)]
     pub projection: Option<Projection>,
     #[serde(default)]
+    pub convention: Option<Convention>,
+    #[serde(default)]
+    pub transport: Transport,
+    #[serde(default)]
     pub params: Option<PathBuf>,
     #[serde(default = "default_one")]
     pub repeats: usize,
@@ -83,7 +116,7 @@ pub struct RenderScenario {
 pub struct AnalyzeScenario {
     pub name: String,
     pub protocol: PathBuf,
-    pub datasets: PathBuf,
+    pub datasets: String,
     #[serde(default)]
     pub jobs: Option<usize>,
     #[serde(default = "default_two")]
@@ -102,6 +135,24 @@ pub struct StitchScenario {
     pub series: usize,
     #[serde(default = "default_one")]
     pub repeats: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheScenario {
+    pub name: String,
+    #[serde(default = "default_cache_entries")]
+    pub entries: usize,
+    #[serde(default = "default_cache_payload")]
+    pub payload_bytes: usize,
+    #[serde(default = "default_cache_workers")]
+    pub workers: usize,
+    #[serde(default = "default_one")]
+    pub repeats: usize,
+    #[serde(default)]
+    pub budget_bytes: Option<u64>,
+    #[serde(default)]
+    pub retain_bytes: Option<u64>,
 }
 
 impl Suite {
@@ -166,6 +217,32 @@ impl Suite {
                     }
                     if stitch.repeats == 0 {
                         return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                }
+                Scenario::Cache(cache) => {
+                    if cache.entries == 0 {
+                        return Err(format!("the scenario {name} needs at least one entry"));
+                    }
+                    if cache.payload_bytes == 0 {
+                        return Err(format!("the scenario {name} needs a positive payload size"));
+                    }
+                    if cache.workers == 0 || cache.workers > 64 {
+                        return Err(format!(
+                            "the scenario {name} needs between 1 and 64 cache workers"
+                        ));
+                    }
+                    if cache.repeats == 0 {
+                        return Err(format!("the scenario {name} needs at least one repeat"));
+                    }
+                    if cache.budget_bytes == Some(0) || cache.retain_bytes == Some(0) {
+                        return Err(format!("the scenario {name} lists a zero cache byte bound"));
+                    }
+                    if let (Some(budget), Some(retain)) = (cache.budget_bytes, cache.retain_bytes)
+                        && retain > budget
+                    {
+                        return Err(format!(
+                            "the scenario {name} retains more cache bytes than its budget"
+                        ));
                     }
                 }
             }

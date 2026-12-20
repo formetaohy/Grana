@@ -38,6 +38,20 @@ min = 0.0
 max = 1.0
 
 [[check]]
+kind = "render"
+label = "run-1"
+metric = "orientation_ok"
+min = 1.0
+max = 1.0
+
+[[check]]
+kind = "render"
+label = "run-1"
+metric = "remote_requests"
+min = 1.0
+optional = true
+
+[[check]]
 kind = "analyze"
 label = "cold"
 metric = "failed"
@@ -116,3 +130,33 @@ kind = "stitch"
 label = "run-1"
 metric = "output_bytes"
 min = 1.0
+
+[[check]]
+kind = "cache"
+metric = "wall_ms"
+max = 120000.0
+
+[[check]]
+kind = "cache"
+metric = "operations"
+min = 1.0
+
+[[check]]
+kind = "cache"
+metric = "ops_per_sec"
+min = 1.0
+
+[[check]]
+kind = "cache"
+metric = "errors"
+max = 0.0
+
+[[check]]
+kind = "cache"
+metric = "integrity_failures"
+max = 0.0
+
+[[check]]
+kind = "cache"
+metric = "bytes_over_budget"
+max = 0.0

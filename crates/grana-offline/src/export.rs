@@ -115,7 +115,7 @@ pub(crate) struct Setup<'a> {
     pub(crate) levels: Vec<usize>,
     pub(crate) language: grana_i18n::Language,
     pub(crate) samples: u32,
-    pub(crate) metadata: Option<&'a str>,
+    pub(crate) metadata: Option<&'a grana_video::MovieMetadata>,
 }
 
 impl Export {

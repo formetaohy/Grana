@@ -8,12 +8,13 @@ use crate::Timing;
 use crate::encoder::{Encoder, Sample};
 use crate::error::Error;
 use crate::format::Format;
+use crate::metadata::MovieMetadata;
 use crate::movie::{Codec, Movie};
 use crate::recovery::Recovery;
 
 const MANIFEST: &str = "manifest.toml";
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 const CHUNK_CAP: usize = 32;
 
@@ -28,7 +29,7 @@ struct Manifest {
     fingerprint: String,
     complete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    metadata: Option<String>,
+    metadata: Option<MovieMetadata>,
     #[serde(default, rename = "frame")]
     records: Vec<FrameRecord>,
 }
@@ -50,7 +51,7 @@ pub struct MovieSpec<'a> {
     pub transparent: bool,
     pub frames: u32,
     pub fingerprint: &'a str,
-    pub metadata: Option<&'a str>,
+    pub metadata: Option<&'a MovieMetadata>,
     pub resume: bool,
 }
 
@@ -68,7 +69,7 @@ pub struct MovieFrames {
     transparent: bool,
     frames: u32,
     fingerprint: String,
-    metadata: Option<String>,
+    metadata: Option<MovieMetadata>,
     next: u32,
     records: Vec<FrameRecord>,
 }
@@ -113,7 +114,7 @@ fn fresh(spec: &MovieSpec<'_>, directory: PathBuf) -> Result<MovieFrames, Error>
         transparent: spec.transparent,
         frames: spec.frames,
         fingerprint: spec.fingerprint.to_string(),
-        metadata: spec.metadata.map(str::to_string),
+        metadata: spec.metadata.cloned(),
         next: 0,
         records: Vec::new(),
     };
@@ -274,6 +275,7 @@ impl MovieFrames {
                     && held.transparent == spec.transparent
                     && held.frames == spec.frames
                     && held.fingerprint == spec.fingerprint
+                    && held.metadata.as_ref() == spec.metadata
                     && !(held.complete && held.records.len() != spec.frames as usize) =>
             {
                 held
@@ -322,7 +324,7 @@ impl MovieFrames {
             transparent: spec.transparent,
             frames: spec.frames,
             fingerprint: spec.fingerprint.to_string(),
-            metadata: spec.metadata.map(str::to_string).or(held.metadata),
+            metadata: spec.metadata.cloned().or(held.metadata),
             next,
             records,
         };
@@ -400,7 +402,7 @@ impl MovieFrames {
                     self.size,
                     self.fps,
                     format,
-                    self.metadata.as_deref(),
+                    self.metadata.clone(),
                 )?;
                 for record in &self.records {
                     let path = self.directory.join(&record.file);
@@ -450,7 +452,7 @@ impl MovieFrames {
                     self.size,
                     self.fps,
                     format,
-                    self.metadata.as_deref(),
+                    self.metadata.clone(),
                 )?;
                 for held in &encoded {
                     for sample in &held.samples {
@@ -642,6 +644,49 @@ mod tests {
         assert!(!directory.join("frame-0000.png").exists());
         drop(resumed);
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn movie_frames_keep_container_and_png_orientation_aligned() {
+        let base = std::env::temp_dir().join(format!("grana-video-orient-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let size = [16, 16];
+        let path = base.join("movie.mov");
+        let orientation = "convention=radiological; view=slice; right=L; left=R";
+        let metadata =
+            crate::MovieMetadata::new(Some("aligned".to_string()), Some(orientation.to_string()));
+        let started = MovieFrames::start(MovieSpec {
+            path: &path,
+            size,
+            fps: 1,
+            transparent: true,
+            frames: 1,
+            fingerprint: "fp",
+            metadata: Some(&metadata),
+            resume: false,
+        })
+        .unwrap();
+        let mut frames = started.frames;
+        let png = encode_rgba_png_with_text(
+            size,
+            &rgba(size, 20),
+            Some(("grana-orientation", orientation)),
+        )
+        .unwrap();
+        frames.push_png(0, &png).unwrap();
+        frames.finish().unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let needle = orientation.as_bytes();
+        let occurrences = bytes
+            .windows(needle.len())
+            .filter(|window| *window == needle)
+            .count();
+        assert!(
+            occurrences >= 4,
+            "the container metadata and the PNG frame should both carry the orientation"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

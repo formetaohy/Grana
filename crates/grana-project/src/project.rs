@@ -18,7 +18,7 @@ use crate::codec::{Decode, Encode, Reader};
 use crate::error::Error;
 
 const MAGIC: &[u8; 9] = b"granaproj";
-const VERSION: u32 = 28;
+const VERSION: u32 = 29;
 const VERSION_BYTES: usize = size_of::<u32>();
 const LENGTH: usize = size_of::<u64>();
 const STEPS: usize = size_of::<u32>();
@@ -191,11 +191,15 @@ pub enum Source {
         name: String,
         path: PathBuf,
         series: usize,
+        group: Option<String>,
+        selection: Vec<String>,
     },
     Remote {
         name: String,
         url: String,
         series: usize,
+        group: Option<String>,
+        selection: Vec<String>,
     },
 }
 

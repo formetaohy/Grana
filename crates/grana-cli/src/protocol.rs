@@ -39,6 +39,7 @@ fn emit(protocol: &Protocol, output: Option<PathBuf>) -> Result<String, Error> {
 
 fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
     let series = arguments.series.unwrap_or(0);
+    let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let source = if arguments.input.starts_with("s3://")
         || arguments.input.starts_with("http://")
         || arguments.input.starts_with("https://")
@@ -46,7 +47,9 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
         grana_image::Source::remote_series(arguments.input.clone(), series)
     } else {
         grana_image::Source::file_series(PathBuf::from(&arguments.input), series)
-    };
+    }
+    .with_group(group)
+    .with_selection(selection);
     let image =
         grana_image::Image::open(&source).map_err(|error| Error::failed(error.to_string()))?;
     let pyramid = image.pyramid();
@@ -62,8 +65,10 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
 }
 
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
-    let mut session = crate::open::session(&arguments.input, 0)
-        .map_err(|fault| Error::failed(fault.to_string()))?;
+    let (group, selection) = crate::selection::resolve(arguments.selection)?;
+    let mut session =
+        crate::open::session_selected(&arguments.input, 0, group.as_deref(), &selection)
+            .map_err(|fault| Error::failed(fault.to_string()))?;
     let protocol = session
         .capture_current_protocol()
         .map_err(|fault| Error::failed(fault.to_string()))?;

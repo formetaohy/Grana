@@ -1607,37 +1607,87 @@ mod tests {
             .remove("points/points-spots/points.parquet");
         std::fs::write(&root_json, serde_json::to_vec(&document).unwrap()).unwrap();
         let url = serve(root.clone());
+        {
+            let remote = crate::zarr::Root::remote(&url).unwrap();
+            assert_eq!(
+                crate::zarr::spatial_images(&remote).unwrap(),
+                vec!["img-t0000".to_string()]
+            );
+            let reader = crate::zarr::Image::open_spatial(remote, "/images/img-t0000").unwrap();
+            assert_eq!(reader.pyramid().orientations(), orientations);
+            let data = reader.read_region(0, 0, 0, 1..3, 0..2, 0..2).unwrap();
+            let VoxelData::U16(values) = data else {
+                panic!("expected uint16 voxels");
+            };
+            assert_eq!(values, vec![1, 2, 11, 12, 101, 102, 111, 112]);
+            let labels = reader.labels().unwrap();
+            assert_eq!(
+                labels.names().map(str::to_string).collect::<Vec<_>>(),
+                vec!["spots-t0000".to_string()]
+            );
+            let elements = reader.elements().unwrap();
+            assert_eq!(elements.shapes().len(), 1);
+            assert_eq!(elements.points().len(), 1);
+            assert_eq!(elements.points()[0].positions(), &[[1.5, 2.5, 3.5]]);
+            let tables = reader.tables().unwrap();
+            assert_eq!(tables.tables().len(), 3);
+            assert_eq!(tables.get("shapes-spots-table").unwrap().row_count(), 1);
+            assert_eq!(
+                tables.get("points-spots-table").unwrap().instance_values(),
+                Some(vec![crate::zarr::Cell::Number(8.0)])
+            );
+            let combined = tables.get("combined-table").unwrap();
+            assert_eq!(combined.row_count(), 2);
+            assert_eq!(combined.region_names.len(), 2);
+            assert_eq!(combined.layers.len(), 1);
+            assert_eq!(combined.obsm.len(), 2);
+            assert_eq!(combined.uns.len(), 5);
+        }
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&root_json).unwrap()).unwrap();
+        document["attributes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grana");
+        std::fs::write(&root_json, serde_json::to_vec(&document).unwrap()).unwrap();
+        let url = serve(root.clone());
         let remote = crate::zarr::Root::remote(&url).unwrap();
+        let error = crate::zarr::spatial_images(&remote)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cannot be enumerated"), "{error}");
+        let selection = crate::zarr::Selection::from_paths([
+            "images/img-t0000",
+            "shapes/shapes-spots",
+            "points/points-spots",
+            "tables/shapes-spots-table",
+            "tables/shapes-spots-table/uns/spatialdata_attrs",
+            "tables/points-spots-table",
+            "tables/points-spots-table/uns/spatialdata_attrs",
+            "tables/combined-table",
+            "tables/combined-table/layers/scaled",
+            "tables/combined-table/obsm/centroid",
+            "tables/combined-table/obsm/meta",
+            "tables/combined-table/uns/method",
+            "tables/combined-table/uns/scale",
+            "tables/combined-table/uns/flag",
+            "tables/combined-table/uns/labels",
+            "tables/combined-table/uns/weights",
+        ])
+        .unwrap();
+        let remote = remote.with_selection(selection);
         assert_eq!(
             crate::zarr::spatial_images(&remote).unwrap(),
             vec!["img-t0000".to_string()]
         );
         let reader = crate::zarr::Image::open_spatial(remote, "/images/img-t0000").unwrap();
         assert_eq!(reader.pyramid().orientations(), orientations);
-        let data = reader.read_region(0, 0, 0, 1..3, 0..2, 0..2).unwrap();
-        let VoxelData::U16(values) = data else {
-            panic!("expected uint16 voxels");
-        };
-        assert_eq!(values, vec![1, 2, 11, 12, 101, 102, 111, 112]);
-        let labels = reader.labels().unwrap();
-        assert_eq!(
-            labels.names().map(str::to_string).collect::<Vec<_>>(),
-            vec!["spots-t0000".to_string()]
-        );
         let elements = reader.elements().unwrap();
         assert_eq!(elements.shapes().len(), 1);
         assert_eq!(elements.points().len(), 1);
-        assert_eq!(elements.points()[0].positions(), &[[1.5, 2.5, 3.5]]);
         let tables = reader.tables().unwrap();
         assert_eq!(tables.tables().len(), 3);
-        assert_eq!(tables.get("shapes-spots-table").unwrap().row_count(), 1);
-        assert_eq!(
-            tables.get("points-spots-table").unwrap().instance_values(),
-            Some(vec![crate::zarr::Cell::Number(8.0)])
-        );
         let combined = tables.get("combined-table").unwrap();
-        assert_eq!(combined.row_count(), 2);
-        assert_eq!(combined.region_names.len(), 2);
         assert_eq!(combined.layers.len(), 1);
         assert_eq!(combined.obsm.len(), 2);
         assert_eq!(combined.uns.len(), 5);

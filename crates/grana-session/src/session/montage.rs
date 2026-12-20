@@ -130,8 +130,13 @@ fn compose(
 
 fn field_source(base: &Source, series: usize, group: &str) -> Source {
     let group = group.to_string();
+    let selection = base.selection().clone();
     match base {
-        Source::File { path, .. } => Source::file_group(path.clone(), series, group),
-        Source::Remote { url, .. } => Source::remote_group(url.clone(), series, group),
+        Source::File { path, .. } => {
+            Source::file_group(path.clone(), series, group).with_selection(selection)
+        }
+        Source::Remote { url, .. } => {
+            Source::remote_group(url.clone(), series, group).with_selection(selection)
+        }
     }
 }

@@ -125,6 +125,21 @@ pub(crate) enum Command {
     },
 }
 
+#[derive(Args, Clone, Default)]
+pub(crate) struct SelectionArgs {
+    #[arg(
+        long,
+        help = "Explicit zarr group path to open, such as images/dapi or a plate field"
+    )]
+    pub group: Option<String>,
+    #[arg(
+        long = "select",
+        value_name = "PATH",
+        help = "Explicit element, table mapping key or column path for a store that cannot be listed; repeat for several paths"
+    )]
+    pub select: Vec<String>,
+}
+
 #[derive(Args)]
 pub(crate) struct VerifyArgs {
     #[arg(
@@ -165,6 +180,8 @@ pub(crate) struct InspectArgs {
     pub csv: Option<PathBuf>,
     #[arg(long, help = "List the csv tables in a batch output or result folder")]
     pub tables: bool,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]
@@ -226,6 +243,8 @@ pub(crate) struct RenderArgs {
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
     pub control: bool,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]
@@ -245,6 +264,8 @@ pub(crate) struct SessionArgs {
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
     pub control: bool,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Subcommand)]
@@ -280,6 +301,8 @@ pub(crate) struct ProjectBuildArgs {
     pub events: bool,
     #[arg(long, help = "Read cancel commands from stdin")]
     pub control: bool,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]
@@ -400,6 +423,8 @@ pub(crate) struct ProtocolInitArgs {
         help = "Destination protocol file; prints to stdout when omitted"
     )]
     pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]
@@ -411,6 +436,8 @@ pub(crate) struct ProtocolCaptureArgs {
         help = "Destination protocol file; prints to stdout when omitted"
     )]
     pub output: Option<PathBuf>,
+    #[command(flatten)]
+    pub selection: SelectionArgs,
 }
 
 #[derive(Args)]
@@ -621,7 +648,7 @@ pub(crate) enum BenchCommand {
     Stitch(BenchStitchArgs),
     #[command(
         about = "Run a scenario suite manifest, aggregate its reports and optionally check thresholds",
-        after_help = "Examples:\n  grana bench suite scenarios.toml --output suite.toml\n  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml\n  grana bench check suite.toml --thresholds thresholds.toml"
+        after_help = "Examples:\n  grana bench suite scenarios.toml --output suite.toml\n  grana bench suite scenarios.toml --output suite.toml --thresholds thresholds.toml\n  grana bench check suite.toml --thresholds thresholds.toml\nScenarios are render, analyze, stitch or cache. Render and analyze inputs may be local paths, http(s) urls or s3 urls; a render scenario with transport = \"http\" serves its local input over localhost. Render scenarios accept convention = \"neurological\" or \"radiological\" and report orientation_ok."
     )]
     Suite(BenchSuiteArgs),
     #[command(
@@ -677,6 +704,12 @@ pub(crate) struct BenchRenderArgs {
     pub transparent: bool,
     #[arg(long, value_enum, help = "Channel projection")]
     pub projection: Option<ProjectionArg>,
+    #[arg(
+        long,
+        value_enum,
+        help = "Anatomical display convention: neurological or radiological"
+    )]
+    pub convention: Option<ConventionArg>,
     #[arg(long, help = "Toml file overriding render parameters")]
     pub params: Option<PathBuf>,
     #[arg(

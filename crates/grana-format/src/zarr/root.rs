@@ -17,6 +17,7 @@ use zarrs::storage::{
 
 use crate::zarr::Error;
 use crate::zarr::ozx::{self, ZipStore};
+use crate::zarr::selection::Selection;
 use crate::zarr::witness::{self, Local};
 
 const BLOCK_LIMIT: u64 = 64 << 20;
@@ -27,6 +28,7 @@ const MARKERS: [&str; 5] = ["zarr.json", ".zgroup", ".zattrs", ".zarray", ".zmet
 pub struct Root {
     store: Store,
     origin: Origin,
+    selection: Selection,
 }
 
 #[derive(Clone)]
@@ -56,6 +58,7 @@ impl Root {
             return Ok(Self {
                 store: Store::Zip(store),
                 origin: Origin::Archive(path.to_path_buf()),
+                selection: Selection::new(),
             });
         }
         grana_file::recover(path).map_err(|error| Error::Open {
@@ -69,6 +72,7 @@ impl Root {
         Ok(Self {
             store: Store::Local(Arc::new(store)),
             origin: Origin::Local(path.to_path_buf()),
+            selection: Selection::new(),
         })
     }
 
@@ -81,7 +85,17 @@ impl Root {
         Ok(Self {
             store: Store::Remote(store),
             origin: Origin::Remote { target },
+            selection: Selection::new(),
         })
+    }
+
+    pub fn with_selection(mut self, selection: Selection) -> Self {
+        self.selection = selection;
+        self
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.selection
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -167,14 +181,46 @@ impl Root {
     }
 
     pub(crate) fn children(&self, group: &str) -> Result<Vec<String>, Error> {
-        let origin = self.tag(group);
-        if let Store::Remote(store) = &self.store {
-            let trimmed = group.trim_matches('/');
-            return store.children(trimmed).map_err(|detail| Error::Open {
-                path: origin,
-                detail,
-            });
+        match self.children_optional(group)? {
+            Some(names) => Ok(names),
+            None => Err(Error::Open {
+                path: self.tag(group),
+                detail: format!(
+                    "the remote group `{}` cannot be enumerated without consolidated metadata, element metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select",
+                    group.trim_matches('/')
+                ),
+            }),
         }
+    }
+
+    pub(crate) fn children_optional(&self, group: &str) -> Result<Option<Vec<String>>, Error> {
+        let trimmed = group.trim_matches('/');
+        let listed = match &self.store {
+            Store::Remote(store) => {
+                store
+                    .children_optional(trimmed)
+                    .map_err(|detail| Error::Open {
+                        path: self.tag(group),
+                        detail,
+                    })?
+            }
+            Store::Local(_) | Store::Zip(_) => Some(self.listed_children(group)?),
+        };
+        let explicit = self.selection.children(trimmed);
+        Ok(match (listed, explicit) {
+            (None, None) => None,
+            (Some(names), None) | (None, Some(names)) => Some(names),
+            (Some(mut names), Some(mut explicit)) => {
+                names.append(&mut explicit);
+                names.sort();
+                names.dedup();
+                Some(names)
+            }
+        })
+    }
+
+    fn listed_children(&self, group: &str) -> Result<Vec<String>, Error> {
+        let origin = self.tag(group);
         const MARKERS: [&str; 3] = ["zarr.json", ".zgroup", ".zattrs"];
         let trimmed = group.trim_matches('/');
         let base = if trimmed.is_empty() {
@@ -213,19 +259,6 @@ impl Root {
             }
         }
         Ok(found.into_iter().collect())
-    }
-
-    pub(crate) fn children_optional(&self, group: &str) -> Result<Option<Vec<String>>, Error> {
-        if let Store::Remote(store) = &self.store {
-            let trimmed = group.trim_matches('/');
-            return store
-                .children_optional(trimmed)
-                .map_err(|detail| Error::Open {
-                    path: self.tag(group),
-                    detail,
-                });
-        }
-        self.children(group).map(Some)
     }
 
     pub fn keys(&self) -> Result<Vec<String>, Error> {
@@ -579,15 +612,6 @@ fn fingerprint(presence: &Presence) -> String {
 }
 
 impl RemoteStore {
-    fn children(&self, group: &str) -> Result<Vec<String>, String> {
-        let trimmed = group.trim_matches('/');
-        self.children_optional(trimmed)?.ok_or_else(|| {
-            format!(
-                "the remote group `{trimmed}` cannot be enumerated without consolidated metadata, element metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing"
-            )
-        })
-    }
-
     fn derived_children(&self, trimmed: &str) -> Result<Option<Vec<String>>, String> {
         {
             let held = self

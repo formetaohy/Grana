@@ -181,11 +181,16 @@ pub fn run(
         Sequence(grana_video::Sequence),
         Movie(grana_video::MovieFrames),
     }
-    let metadata = task
-        .plan
-        .poses()
-        .first()
-        .map(|pose| display_orientation(&task.scene, &pose.camera, task.plan.convention()));
+    let metadata = task.plan.poses().first().map(|pose| {
+        grana_video::MovieMetadata::new(
+            Some(task.scene.dataset.name().to_string()),
+            Some(display_orientation(
+                &task.scene,
+                &pose.camera,
+                task.plan.convention(),
+            )),
+        )
+    });
     let (mut sink, start, resumed) = match task.plan.destination() {
         Destination::Sequence { directory, stem } => {
             let started = match grana_video::Sequence::start(
@@ -246,7 +251,7 @@ pub fn run(
                 transparent,
                 frames: total as u32,
                 fingerprint: &fingerprint,
-                metadata: metadata.as_deref(),
+                metadata: metadata.as_ref(),
                 resume: task.plan.resume(),
             }) {
                 Ok(started) => started,

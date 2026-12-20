@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use grana_i18n::Fault;
+use grana_image::{Selection, Source};
 use grana_project::ViewState;
 use grana_session::{Kind, Session, Transfer};
 use grana_sync::Cancel;
@@ -26,8 +27,13 @@ fn cancelled(cancel: Option<&Cancel>) -> bool {
     cancel.is_some_and(Cancel::cancelled)
 }
 
-pub(crate) fn session(input: &str, series: usize) -> Result<Session, Fault> {
-    open(input, series, None)
+pub(crate) fn session_selected(
+    input: &str,
+    series: usize,
+    group: Option<&str>,
+    selection: &Selection,
+) -> Result<Session, Fault> {
+    open(input, series, group, selection.clone(), None)
 }
 
 pub(crate) fn session_cancelled(
@@ -35,13 +41,34 @@ pub(crate) fn session_cancelled(
     series: usize,
     cancel: &Cancel,
 ) -> Result<Session, Fault> {
-    open(input, series, Some(cancel))
+    open(input, series, None, Selection::new(), Some(cancel))
 }
 
-fn open(input: &str, series: usize, cancel: Option<&Cancel>) -> Result<Session, Fault> {
+pub(crate) fn session_cancelled_selected(
+    input: &str,
+    series: usize,
+    group: Option<&str>,
+    selection: &Selection,
+    cancel: &Cancel,
+) -> Result<Session, Fault> {
+    open(input, series, group, selection.clone(), Some(cancel))
+}
+
+fn open(
+    input: &str,
+    series: usize,
+    group: Option<&str>,
+    selection: Selection,
+    cancel: Option<&Cancel>,
+) -> Result<Session, Fault> {
     let mut session = Session::new();
+    let selected = group.is_some() || !selection.is_empty();
     let transfer = if grana_image::is_remote(input) {
-        session.begin_remote_series(input.to_string(), series)
+        session.begin_source(
+            Source::remote_series(input.to_string(), series)
+                .with_group(group.map(str::to_string))
+                .with_selection(selection),
+        )
     } else {
         let path = PathBuf::from(input);
         if !path.exists() {
@@ -49,8 +76,12 @@ fn open(input: &str, series: usize, cancel: Option<&Cancel>) -> Result<Session, 
                 path: input.to_string(),
             });
         }
-        if series > 0 && grana_image::is_image(&path) {
-            session.begin_load_series(path, series)
+        if (series > 0 || selected) && grana_image::is_image(&path) {
+            session.begin_source(
+                Source::file_series(path, series)
+                    .with_group(group.map(str::to_string))
+                    .with_selection(selection),
+            )
         } else {
             session.open_path(path)
         }

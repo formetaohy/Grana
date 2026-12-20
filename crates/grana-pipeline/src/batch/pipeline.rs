@@ -741,11 +741,15 @@ fn write_dataset(task: &Task<'_>, dataset: &DatasetEntry, folder: &Path) -> Resu
                 name: project_name.clone(),
                 url: location.to_string(),
                 series: dataset.image_scene(),
+                group: None,
+                selection: Vec::new(),
             },
             _ => ProjectSource::File {
                 name: project_name.clone(),
                 path: dataset.image_path().to_path_buf(),
                 series: dataset.image_scene(),
+                group: None,
+                selection: Vec::new(),
             },
         };
         let project = Project::capture(

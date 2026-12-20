@@ -1037,6 +1037,17 @@ impl Session {
             }
             None => None,
         };
+        let (group, selection) = self
+            .source
+            .as_ref()
+            .map(|loader| {
+                let source = loader.source();
+                (
+                    source.group().map(str::to_string),
+                    source.selection().paths(),
+                )
+            })
+            .unwrap_or_default();
         let package = Project::capture(
             &scene,
             &self.document.measure,
@@ -1044,6 +1055,8 @@ impl Session {
                 name: scene.dataset.name().to_string(),
                 path: data.clone(),
                 series: self.series_index,
+                group,
+                selection,
             },
             view.clone(),
             self.document.views.clone(),
