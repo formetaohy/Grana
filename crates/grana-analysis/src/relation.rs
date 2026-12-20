@@ -2,8 +2,8 @@ use grana_sync::Cancel;
 use std::collections::HashMap;
 
 use glam::Vec3;
+use grana_fault::Fault;
 use grana_geometry::{Bvh, PackedMesh, Primitive};
-use grana_i18n::Fault;
 use grana_object::{ObjectIds, RelationFrame, RelationPair, RelationReading, Shape, Spot};
 use grana_volume::Reach;
 

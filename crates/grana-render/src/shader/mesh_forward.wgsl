@@ -1,5 +1,3 @@
-@group(5) @binding(0) var<storage, read> pick_ids: array<u32>;
-
 @fragment
 fn fs_opaque(input: VertexOutput) -> @location(0) vec4<f32> {
     if (is_outside(input)) {
@@ -57,10 +55,3 @@ fn fs_oit_color(input: VertexOutput) -> Residual {
     return oit_residual(sample.a, sample.rgb, depth);
 }
 
-@fragment
-fn fs_pick(input: VertexOutput) -> @location(0) vec2<u32> {
-    if (is_outside(input)) {
-        discard;
-    }
-    return vec2<u32>(1u, pick_ids[input.object]);
-}

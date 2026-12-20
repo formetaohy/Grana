@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use glam::Vec3;
+use grana_fault::Fault;
 use grana_geometry::MeshVertex;
-use grana_i18n::Fault;
 
 use super::tile::Contact;
 use super::{EMPTY, Tile, find};

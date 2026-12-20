@@ -7,7 +7,7 @@ use grana_sync::Cancel;
 use super::localization::{SAMPLE_LEVEL, intensities};
 use crate::channels::Channels;
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub struct DetectLocalizationRequest {
     channel: usize,

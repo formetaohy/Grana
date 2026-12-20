@@ -86,14 +86,14 @@ impl ObjectSource {
             .map_or(0, Frame::objects)
     }
 
-    pub fn frame(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
+    pub fn frame(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_fault::Fault> {
         match self.frames.get(time as usize).and_then(Option::as_ref) {
             Some(frame) => frame.shared().map(Some),
             None => Ok(None),
         }
     }
 
-    pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
+    pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_fault::Fault> {
         match self.frames.get(time as usize).and_then(Option::as_ref) {
             Some(frame) => frame.spot_frame(),
             None => Ok(None),
@@ -108,7 +108,7 @@ impl ObjectSource {
         self.restricted
     }
 
-    pub fn filtered_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+    pub fn filtered_object(&self, time: u32, object: usize) -> Result<bool, grana_fault::Fault> {
         match &self.visibility {
             Visibility::All => Ok(true),
             Visibility::Objects(ids) => {
@@ -132,7 +132,7 @@ impl ObjectSource {
         }
     }
 
-    pub fn visible_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+    pub fn visible_object(&self, time: u32, object: usize) -> Result<bool, grana_fault::Fault> {
         if !self.admits(time, object)? {
             return Ok(false);
         }
@@ -153,7 +153,7 @@ impl ObjectSource {
         time: u32,
         object: usize,
         spot: &Spot,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         Ok(self.admits_spot(time, object, spot)?
             && (!self.localization.active()
                 || self.localization.keeps(spot.quality(), spot.sigma())))
@@ -175,7 +175,7 @@ impl ObjectSource {
             .unwrap_or(false)
     }
 
-    fn admits(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+    fn admits(&self, time: u32, object: usize) -> Result<bool, grana_fault::Fault> {
         Ok(self.filtered_object(time, object)? && !self.hidden_object(time, object))
     }
 
@@ -184,7 +184,7 @@ impl ObjectSource {
         time: u32,
         object: usize,
         spot: &Spot,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let admitted = match &self.visibility {
             Visibility::Molecules { mask, rows } => spot
                 .group()

@@ -4,8 +4,8 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use grana_fault::Fault;
 use grana_gpu::Headless;
-use grana_i18n::Fault;
 use grana_sync::Cancel;
 use grana_video::Timing;
 
@@ -124,7 +124,6 @@ struct Base {
     scene: grana_scene::Scene,
     bricks: Arc<dyn Bricks>,
     surfaces: Arc<dyn Surfaces>,
-    language: grana_i18n::Language,
     memory: Option<u64>,
 }
 
@@ -331,7 +330,6 @@ pub fn run(
         scene: task.scene,
         bricks: task.bricks,
         surfaces: task.surfaces,
-        language: task.language,
         memory: task.memory,
     });
     let kind = match base.plan.destination() {
@@ -827,7 +825,6 @@ fn run_chunk(
         scene: base.scene.snapshot().into_scene(),
         bricks: Arc::clone(&base.bricks),
         surfaces: Arc::clone(&base.surfaces),
-        language: base.language,
         budget: Some(chunk_budget),
         memory: memory_budget,
         jobs: None,

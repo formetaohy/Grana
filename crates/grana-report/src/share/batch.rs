@@ -1,7 +1,8 @@
 use std::fmt::Write as _;
 
+use crate::copy as report;
 use grana_chart::DistributionStyle;
-use grana_i18n::{Language, measure, report};
+use grana_measure::copy as measure;
 
 use super::{chart_html, close, document_open, escape, files, number, steps};
 use crate::chart::pages;
@@ -31,33 +32,27 @@ pub struct BatchReport<'a> {
     pub files: &'a [String],
     pub version: &'a str,
     pub created: &'a str,
-    pub language: Language,
 }
 
 pub fn html(report: &BatchReport<'_>) -> Result<String, String> {
-    let language = report.language;
-    let mut page = document_open(report.title, language, report::batch_tag(language));
+    let mut page = document_open(report.title, report::batch_tag());
     hero(&mut page, report);
     if let Some(figure) = report.figure {
-        figure_section(&mut page, figure, language);
+        figure_section(&mut page, figure);
     }
     datasets(&mut page, report);
-    comparison(&mut page, report, language)?;
-    significance(&mut page, report, language);
+    comparison(&mut page, report)?;
+    significance(&mut page, report);
     steps(
         &mut page,
         report.steps,
-        report::reproduce_title(language),
-        &report::batch_reproduce_note(language),
+        report::reproduce_title(),
+        &report::batch_reproduce_note(),
     );
-    files(
-        &mut page,
-        report.files,
-        report::batch_artifacts_title(language),
-    );
+    files(&mut page, report.files, report::batch_artifacts_title());
     close(
         &mut page,
-        &report::batch_footer(language, report.version, report.created),
+        &report::batch_footer(report.version, report.created),
     );
     Ok(page)
 }
@@ -80,20 +75,19 @@ fn hero(page: &mut String, report: &BatchReport<'_>) {
     page.push_str("</dl>\n</div>\n</section>\n");
 }
 
-fn figure_section(page: &mut String, figure: &str, language: Language) {
+fn figure_section(page: &mut String, figure: &str) {
     let _ = writeln!(
         page,
         "<section class=\"card\"><h2>{}</h2>\n<div class=\"chart\">{figure}</div></section>",
-        escape(report::batch_figure_title(language))
+        escape(report::batch_figure_title())
     );
 }
 
 fn datasets(page: &mut String, report: &BatchReport<'_>) {
-    let language = report.language;
     let _ = writeln!(
         page,
         "<section class=\"card\"><div class=\"head\"><h2>{}</h2><span class=\"chip\">{}</span></div>\n<div class=\"datasets\">",
-        escape(report::batch_datasets_title(language)),
+        escape(report::batch_datasets_title()),
         report.records.len()
     );
     for record in report.records {
@@ -103,7 +97,7 @@ fn datasets(page: &mut String, report: &BatchReport<'_>) {
                 let _ = writeln!(
                     page,
                     "<figure><img alt=\"{}\" src=\"data:image/png;base64,{}\"></figure>",
-                    escape(&report::batch_snapshot_alt(language, record.name)),
+                    escape(&report::batch_snapshot_alt(record.name)),
                     grana_vector::encode_base64(png)
                 );
             }
@@ -111,7 +105,7 @@ fn datasets(page: &mut String, report: &BatchReport<'_>) {
                 let _ = writeln!(
                     page,
                     "<figure>{}</figure>",
-                    escape(report::batch_no_snapshot(language))
+                    escape(report::batch_no_snapshot())
                 );
             }
         }
@@ -135,14 +129,14 @@ fn datasets(page: &mut String, report: &BatchReport<'_>) {
         let _ = writeln!(
             page,
             "<div><dt>{}</dt><dd>{}</dd></div>",
-            escape(report::batch_objects_name(language)),
-            escape(&report::batch_objects(language, record.objects))
+            escape(report::batch_objects_name()),
+            escape(&report::batch_objects(record.objects))
         );
         if !record.detail.is_empty() {
             let _ = writeln!(
                 page,
                 "<div><dt>{}</dt><dd>{}</dd></div>",
-                escape(report::batch_detail_name(language)),
+                escape(report::batch_detail_name()),
                 escape(record.detail)
             );
         }
@@ -150,7 +144,7 @@ fn datasets(page: &mut String, report: &BatchReport<'_>) {
             let _ = writeln!(
                 page,
                 "<div><dt>{}</dt><dd>{}</dd></div>",
-                escape(report::batch_calibration_name(language)),
+                escape(report::batch_calibration_name()),
                 escape(calibration)
             );
         }
@@ -159,8 +153,8 @@ fn datasets(page: &mut String, report: &BatchReport<'_>) {
     page.push_str("</div></section>\n");
 }
 
-fn metric_title(language: Language, metric: &Metric) -> String {
-    let translated = measure::column(language, metric.name());
+fn metric_title(metric: &Metric) -> String {
+    let translated = measure::column(metric.name());
     let mut characters = translated.chars();
     let name = characters.next().map_or_else(String::new, |first| {
         first.to_uppercase().collect::<String>() + characters.as_str()
@@ -175,22 +169,18 @@ fn decimals(metric: &Metric) -> u8 {
     u8::try_from(metric.decimals()).unwrap_or(u8::MAX)
 }
 
-fn comparison(
-    page: &mut String,
-    report: &BatchReport<'_>,
-    language: Language,
-) -> Result<(), String> {
+fn comparison(page: &mut String, report: &BatchReport<'_>) -> Result<(), String> {
     let comparison = report.comparison;
     let _ = writeln!(
         page,
         "<section class=\"card\"><h2>{}</h2>",
-        escape(report::batch_comparison_title(language))
+        escape(report::batch_comparison_title())
     );
     if comparison.groups.is_empty() {
         let _ = writeln!(
             page,
             "<p class=\"note\">{}</p></section>",
-            escape(&report::batch_no_comparison(language))
+            escape(&report::batch_no_comparison())
         );
         return Ok(());
     }
@@ -198,12 +188,12 @@ fn comparison(
     let _ = write!(
         page,
         "<th>{}</th><th>{}</th><th>{}</th>",
-        escape(report::batch_comparison_name(language)),
-        escape(report::batch_images_name(language)),
-        escape(report::batch_objects_name(language))
+        escape(report::batch_comparison_name()),
+        escape(report::batch_images_name()),
+        escape(report::batch_objects_name())
     );
     for metric in &comparison.metrics {
-        let _ = write!(page, "<th>{}</th>", escape(&metric_title(language, metric)));
+        let _ = write!(page, "<th>{}</th>", escape(&metric_title(metric)));
     }
     page.push_str("</tr></thead>\n<tbody>\n");
     for row in &comparison.groups {
@@ -225,7 +215,7 @@ fn comparison(
         page.push_str("</tr>\n");
     }
     page.push_str("</tbody></table></div>\n");
-    let rendered = pages(comparison, DistributionStyle::Box, language);
+    let rendered = pages(comparison, DistributionStyle::Box);
     if !rendered.is_empty() {
         page.push_str("<div class=\"charts\">\n");
         for (index, page_data) in rendered.iter().enumerate() {
@@ -249,19 +239,19 @@ fn summary_cell(row: &Comparison, index: usize, decimals: u8) -> String {
     }
 }
 
-fn significance(page: &mut String, report: &BatchReport<'_>, language: Language) {
+fn significance(page: &mut String, report: &BatchReport<'_>) {
     let comparison = report.comparison;
     let _ = writeln!(
         page,
         "<section class=\"card\"><h2>{}</h2>",
-        escape(report::batch_significance_title(language))
+        escape(report::batch_significance_title())
     );
     let tests = &comparison.tests;
     if tests.is_empty() {
         let _ = writeln!(
             page,
             "<p class=\"note\">{}</p>",
-            escape(&report::batch_no_tests(language))
+            escape(&report::batch_no_tests())
         );
     } else {
         let group: Vec<&Significance> = tests.iter().filter(|test| test.frame.is_none()).collect();
@@ -270,24 +260,20 @@ fn significance(page: &mut String, report: &BatchReport<'_>, language: Language)
         let _ = write!(
             page,
             "<p class=\"note\">{}</p>\n<p class=\"note\">{}</p>\n",
-            escape(&report::batch_significant(
-                language,
-                significant,
-                group.len()
-            )),
-            escape(&report::batch_test_note(language))
+            escape(&report::batch_significant(significant, group.len())),
+            escape(&report::batch_test_note())
         );
         if !group.is_empty() {
-            test_table(page, &group, language, false);
+            test_table(page, &group, false);
         }
         if !frame.is_empty() {
             let _ = writeln!(
                 page,
                 "<details class=\"tests\"><summary>{} · {}</summary>",
-                escape(report::batch_frame_tests_title(language)),
+                escape(report::batch_frame_tests_title()),
                 frame.len()
             );
-            test_table(page, &frame, language, true);
+            test_table(page, &frame, true);
             page.push_str("</details>\n");
         }
     }
@@ -296,37 +282,33 @@ fn significance(page: &mut String, report: &BatchReport<'_>, language: Language)
         let _ = writeln!(
             page,
             "<details class=\"tests\"><summary>{} · {}</summary>\n<p class=\"note\">{}</p>",
-            escape(report::batch_trend_title(language)),
+            escape(report::batch_trend_title()),
             interactions.len(),
-            escape(&report::batch_trend_note(language))
+            escape(&report::batch_trend_note())
         );
-        interaction_table(page, interactions, language);
+        interaction_table(page, interactions);
         page.push_str("</details>\n");
     }
     page.push_str("</section>\n");
 }
 
-fn test_table(page: &mut String, tests: &[&Significance], language: Language, with_frame: bool) {
+fn test_table(page: &mut String, tests: &[&Significance], with_frame: bool) {
     page.push_str("<div class=\"scroll\"><table><thead><tr>");
     if with_frame {
-        let _ = write!(
-            page,
-            "<th>{}</th>",
-            escape(report::batch_frame_name(language))
-        );
+        let _ = write!(page, "<th>{}</th>", escape(report::batch_frame_name()));
     }
     for header in [
-        report::batch_comparison_name(language),
-        report::batch_set_name(language),
-        report::batch_measurement_name(language),
-        report::support_label(language),
-        report::batch_welch_p(language),
-        report::batch_welch_q(language),
-        report::batch_rank_p(language),
-        report::batch_rank_q(language),
-        report::batch_effect(language),
-        report::batch_interval(language),
-        report::batch_mark(language),
+        report::batch_comparison_name(),
+        report::batch_set_name(),
+        report::batch_measurement_name(),
+        report::support_label(),
+        report::batch_welch_p(),
+        report::batch_welch_q(),
+        report::batch_rank_p(),
+        report::batch_rank_q(),
+        report::batch_effect(),
+        report::batch_interval(),
+        report::batch_mark(),
     ] {
         let _ = write!(page, "<th>{}</th>", escape(header));
     }
@@ -346,7 +328,7 @@ fn test_table(page: &mut String, tests: &[&Significance], language: Language, wi
             "<td>{}</td><td>{}</td><td>{}</td><td>{} / {} vs {} / {}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             escape(&pair),
             escape(&test.name),
-            escape(&metric_title(language, &test.metric)),
+            escape(&metric_title(&test.metric)),
             test.test.samples_a(),
             test.test.clusters_a(),
             test.test.samples_b(),
@@ -363,20 +345,20 @@ fn test_table(page: &mut String, tests: &[&Significance], language: Language, wi
     page.push_str("</tbody></table></div>\n");
 }
 
-fn interaction_table(page: &mut String, tests: &[Interaction], language: Language) {
+fn interaction_table(page: &mut String, tests: &[Interaction]) {
     page.push_str("<div class=\"scroll\"><table><thead><tr>");
     for header in [
-        report::batch_comparison_name(language),
-        report::batch_set_name(language),
-        report::batch_measurement_name(language),
-        report::support_label(language),
-        report::batch_slope_a(language),
-        report::batch_slope_b(language),
-        report::batch_welch_p(language),
-        report::batch_welch_q(language),
-        report::batch_effect(language),
-        report::batch_interval(language),
-        report::batch_mark(language),
+        report::batch_comparison_name(),
+        report::batch_set_name(),
+        report::batch_measurement_name(),
+        report::support_label(),
+        report::batch_slope_a(),
+        report::batch_slope_b(),
+        report::batch_welch_p(),
+        report::batch_welch_q(),
+        report::batch_effect(),
+        report::batch_interval(),
+        report::batch_mark(),
     ] {
         let _ = write!(page, "<th>{}</th>", escape(header));
     }
@@ -393,7 +375,7 @@ fn interaction_table(page: &mut String, tests: &[Interaction], language: Languag
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} / {}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
             escape(&pair),
             escape(&test.name),
-            escape(&metric_title(language, &test.metric)),
+            escape(&metric_title(&test.metric)),
             test.test.n_a(),
             test.test.n_b(),
             number(test.slope_a(), decimals),

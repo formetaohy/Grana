@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use grana_sync::{Cancel, Mutex};
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_image::{Format, Image, Labels, Metric};
 use grana_object::Mask;
 use grana_optics::{KernelBank, Psf};

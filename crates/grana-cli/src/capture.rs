@@ -27,7 +27,7 @@ impl OfflineCapture {
         }
     }
 
-    fn state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_i18n::Fault> {
+    fn state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_fault::Fault> {
         {
             let state = self.lock_state()?;
             if state.is_some() {
@@ -42,10 +42,10 @@ impl OfflineCapture {
         Ok(state)
     }
 
-    fn lock_state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_i18n::Fault> {
+    fn lock_state(&self) -> Result<MutexGuard<'_, Option<Offline>>, grana_fault::Fault> {
         self.state
             .lock()
-            .map_err(|_| grana_i18n::Fault::InternalFault {
+            .map_err(|_| grana_fault::Fault::InternalFault {
                 subject: "the offline capture".to_string(),
                 detail: "the capture lock was poisoned by a panicked holder".to_string(),
             })
@@ -53,7 +53,7 @@ impl OfflineCapture {
 }
 
 impl Capture for OfflineCapture {
-    fn open(&self) -> Result<(), grana_i18n::Fault> {
+    fn open(&self) -> Result<(), grana_fault::Fault> {
         self.state().map(|_| ())
     }
 
@@ -64,12 +64,12 @@ impl Capture for OfflineCapture {
         request: &CaptureRequest,
         cancel: &Cancel,
         path: &Path,
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), grana_fault::Fault> {
         let mut slot = self.state()?;
         let offline = match slot.as_mut() {
             Some(offline) => offline,
             None => {
-                return Err(grana_i18n::Fault::InternalFault {
+                return Err(grana_fault::Fault::InternalFault {
                     subject: "the offline capture".to_string(),
                     detail: "the offline context is not ready".to_string(),
                 });
@@ -103,19 +103,19 @@ impl Capture for OfflineCapture {
                 camera,
                 scene.region,
             )
-            .ok_or_else(|| grana_i18n::Fault::NoFrameRender {
+            .ok_or_else(|| grana_fault::Fault::NoFrameRender {
                 path: path.display().to_string(),
             })?,
             CaptureKind::Sequence => crate::capture_plan::sequence(
                 path.to_path_buf(),
-                grana_session::slug(scene.dataset.name()),
+                grana_workspace::slug(scene.dataset.name()),
                 size,
                 request.transparent,
                 scene.frame_count(),
                 camera,
                 scene.region,
             )
-            .ok_or_else(|| grana_i18n::Fault::NoFrameRender {
+            .ok_or_else(|| grana_fault::Fault::NoFrameRender {
                 path: path.display().to_string(),
             })?,
         };
@@ -127,19 +127,18 @@ impl Capture for OfflineCapture {
             scene: scene.snapshot().into_scene(),
             bricks: Arc::new(ImageBricks::new(rendered)),
             surfaces,
-            language: grana_i18n::Language::English,
             budget: None,
             memory: None,
             jobs: None,
         };
         match offline.run(task, cancel, &mut |_, _| {}) {
             Outcome::Complete { .. } => Ok(()),
-            Outcome::Picture { .. } => Err(grana_i18n::Fault::InternalFault {
+            Outcome::Picture { .. } => Err(grana_fault::Fault::InternalFault {
                 subject: "the offline capture".to_string(),
                 detail: "a capture task returned a bare picture".to_string(),
             }),
             Outcome::Failed { detail } => Err(detail),
-            Outcome::Cancelled => Err(grana_i18n::Fault::Cancelled),
+            Outcome::Cancelled => Err(grana_fault::Fault::Cancelled),
         }
     }
 }

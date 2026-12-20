@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use grana_i18n::Fault;
-use grana_i18n::stage::Stage;
+use crate::stage::Stage;
+use grana_fault::Fault;
 use grana_scene::{Scene, slug};
 
 use super::{Event, Task};

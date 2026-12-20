@@ -18,7 +18,7 @@ use crate::frame::CullKey;
 use crate::layout::Layouts;
 use crate::schema::{Layer, LayerKey, SceneFrame, Style};
 use crate::shader::Part;
-use crate::target::{NORMAL_FORMAT, PICK_FORMAT, SCENE_FORMAT};
+use crate::target::{NORMAL_FORMAT, SCENE_FORMAT};
 use crate::volume::depth_state;
 use grana_display::Shading;
 use grana_volume::srgb_to_linear;
@@ -38,7 +38,6 @@ const NORMAL_PARTS: &[Part] = &[
 ];
 const OPAQUE: usize = 0;
 const LAYER: usize = 1;
-const PICK: usize = 2;
 const SHADOW: usize = 3;
 const REGIONS: usize = 4;
 const UNIT: f32 = 65535.0;
@@ -185,7 +184,6 @@ pub(crate) struct MeshPasses {
     opaque_pipeline: RenderPipeline,
     oit_pipeline: RenderPipeline,
     oit_key_pipeline: RenderPipeline,
-    pick_pipeline: RenderPipeline,
     shadow_pipeline: RenderPipeline,
     uniforms: Buffer,
     uniform_group: BindGroup,
@@ -267,18 +265,6 @@ impl MeshPasses {
                 Some(&uniform_layout),
                 Some(&layouts.objects),
                 Some(&layouts.styles),
-            ],
-            immediate_size: 0,
-        });
-        let pick_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("grana.mesh.pick.pipeline_layout"),
-            bind_group_layouts: &[
-                Some(&uniform_layout),
-                Some(&layouts.objects),
-                None,
-                None,
-                None,
-                Some(&layouts.pick),
             ],
             immediate_size: 0,
         });
@@ -429,31 +415,6 @@ impl MeshPasses {
             multiview_mask: None,
             cache: pipelines.cache(),
         });
-        let pick_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("grana.mesh.pick"),
-            layout: Some(&pick_layout),
-            vertex: VertexState {
-                module: &forward_module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(vertex_layout())],
-            },
-            primitive: PrimitiveState::default(),
-            depth_stencil: Some(depth_state(true, CompareFunction::LessEqual)),
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &forward_module,
-                entry_point: Some("fs_pick"),
-                compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: PICK_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: pipelines.cache(),
-        });
         let stride = (size_of::<MeshUniforms>() as u64).next_multiple_of(256);
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grana.mesh.uniforms"),
@@ -489,7 +450,6 @@ impl MeshPasses {
             opaque_pipeline,
             oit_pipeline,
             oit_key_pipeline,
-            pick_pipeline,
             shadow_pipeline,
             uniforms,
             uniform_group,
@@ -598,7 +558,6 @@ impl MeshPasses {
                 .expect("the mesh rows are resident");
             rows.touch(order);
             rows.write_styles(transfer, encoder, &layer.styles);
-            rows.write_pick(transfer, encoder, layer.pick_base);
             self.active.push((geometry_key, layer.key));
         }
         self.evict();
@@ -818,21 +777,6 @@ impl MeshPasses {
         }
     }
 
-    pub(crate) fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>) {
-        if self.active.is_empty() {
-            return;
-        }
-        pass.set_pipeline(&self.pick_pipeline);
-        pass.set_bind_group(0, self.uniform_group(), &[]);
-        for (geometry, rows) in &self.active {
-            let geometry = &self.geometries[geometry];
-            let rows = &self.rows[rows];
-            pass.set_bind_group(1, &geometry.object_group, &[]);
-            pass.set_bind_group(5, &rows.pick_group, &[]);
-            geometry.draw(pass, PICK);
-        }
-    }
-
     fn shade<'a>(
         &'a self,
         pass: &mut RenderPass<'a>,
@@ -1045,37 +989,29 @@ struct MeshRows {
     geometry: u64,
     styles: Table<StyleData>,
     style_group: BindGroup,
-    pick: Table<u32>,
-    pick_group: BindGroup,
     cached_styles: Vec<StyleData>,
     cached_source: Vec<Style>,
-    cached_pick_base: Option<u32>,
     bytes: u64,
     used: u64,
 }
 
 impl MeshRows {
     fn planned_bytes(objects: usize) -> u64 {
-        (objects * size_of::<StyleData>() + objects * size_of::<u32>()) as u64
+        (objects * size_of::<StyleData>()) as u64
     }
 
     fn new(device: &Device, layouts: &Layouts, objects: usize, geometry: u64) -> Self {
         assert!(objects > 0, "a mesh layer carries an object");
         let styles = Table::with_capacity(device, "grana.mesh.styles", objects);
         let style_group = bind_group(device, &layouts.styles, styles.buffer());
-        let pick = Table::with_capacity(device, "grana.mesh.pick", objects);
-        let pick_group = bind_group(device, &layouts.pick, pick.buffer());
         let bytes = Self::planned_bytes(objects);
         Self {
             objects,
             geometry,
             styles,
             style_group,
-            pick,
-            pick_group,
             cached_styles: Vec::new(),
             cached_source: Vec::new(),
-            cached_pick_base: None,
             bytes,
             used: 0,
         }
@@ -1142,28 +1078,6 @@ impl MeshRows {
             );
         }
         self.cached_source = styles.to_vec();
-    }
-
-    fn write_pick(
-        &mut self,
-        transfer: &mut grana_gpu::Transfer,
-        encoder: &mut CommandEncoder,
-        pick_base: u32,
-    ) {
-        if self.cached_pick_base == Some(pick_base) {
-            return;
-        }
-        let first = pick_base.checked_add(1).expect("a style row fits u32");
-        let rows = (0..self.objects)
-            .map(|index| first + index as u32)
-            .collect::<Vec<_>>();
-        assert_eq!(
-            rows.len(),
-            self.pick.capacity(),
-            "the pick table holds one row per mesh object"
-        );
-        transfer.buffer(encoder, self.pick.buffer(), 0, bytemuck::cast_slice(&rows));
-        self.cached_pick_base = Some(pick_base);
     }
 }
 

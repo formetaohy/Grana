@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use grana_canvas::Canvas;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_scene::{ObjectSetId, Scene};
 
 use crate::surface::Surface;

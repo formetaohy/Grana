@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_project::{
     ColocPatch, LabelExportPatch, LocalizationRecord, ObjectColocPatch, RelationFramePatch,
     RelationPatch, StepPatch, StepPosition, TrackPatch,

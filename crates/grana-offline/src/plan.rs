@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use grana_animation::Look;
 use grana_display::{Camera, CameraState, OutputSize};
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_volume::{Convention, Pyramid, Region};
 
 const WIDE_CEILING: u64 = 1 << 30;

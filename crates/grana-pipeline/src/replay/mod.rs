@@ -2,10 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use grana_analysis::localization::LocalizationReport;
-use grana_i18n::Fault;
-use grana_i18n::Language;
-use grana_i18n::notice::Notice;
-use grana_i18n::what::What;
+use grana_fault::Fault;
 use grana_measure::{ColocPair, ColocSettings, ColocThresholds};
 use grana_optics::MeasuredPsf;
 use grana_protocol::{Protocol, Step};
@@ -14,35 +11,29 @@ use grana_store::SpillStore;
 
 use crate::channels::Channels;
 
+mod notice;
 pub mod plan;
 pub mod work;
 
+use notice::{Notice, What};
+
 pub use work::{Work, report_current};
 
-pub enum ReplayError {
-    Fault(Fault),
-    Notice(Notice),
-}
+pub struct ReplayError(Fault);
 
 impl From<Fault> for ReplayError {
     fn from(fault: Fault) -> Self {
-        Self::Fault(fault)
+        Self(fault)
     }
 }
 
 impl ReplayError {
-    pub fn into_fault(self) -> Fault {
-        match self {
-            Self::Fault(fault) => fault,
-            Self::Notice(notice) => Fault::external(notice.text(Language::English)),
-        }
+    pub(crate) fn notice(notice: Notice) -> Self {
+        Self(Fault::external(notice.text()))
     }
 
-    pub fn into_notice(self) -> Notice {
-        match self {
-            Self::Fault(fault) => Notice::fault(fault),
-            Self::Notice(notice) => notice,
-        }
+    pub fn into_fault(self) -> Fault {
+        self.0
     }
 }
 
@@ -434,7 +425,7 @@ impl Replay {
                 }
                 Step::Filter { set, .. } => {
                     let name = object_name(scene, set);
-                    if !scene.refresh_filtered(set).map_err(ReplayError::Fault)? {
+                    if !scene.refresh_filtered(set).map_err(ReplayError::from)? {
                         return Err(context_fault(name, Fault::ObjectSetNoFilter));
                     }
                     scene.clear_tracks(set);
@@ -443,7 +434,7 @@ impl Replay {
                 }
                 Step::Boolean { set, .. } => {
                     let name = object_name(scene, set);
-                    if !scene.refresh_boolean(set).map_err(ReplayError::Fault)? {
+                    if !scene.refresh_boolean(set).map_err(ReplayError::from)? {
                         return Err(context_fault(name, Fault::SetLeft));
                     }
                     scene.clear_tracks(set);
@@ -476,7 +467,7 @@ impl Replay {
                     params,
                 } => {
                     let name = object_name(scene, set);
-                    let spots = scene.transform_spots(source).map_err(ReplayError::Fault)?;
+                    let spots = scene.transform_spots(source).map_err(ReplayError::from)?;
                     let runtime = grana_plugin_api::installed().ok_or_else(|| {
                         context_fault(
                             name.clone(),
@@ -505,10 +496,8 @@ impl Replay {
                 }
                 Step::Edit { set, .. } => {
                     let name = object_name(scene, set);
-                    let work = plan::edit(scene, env, set).map_err(|error| match error {
-                        ReplayError::Fault(fault) => context_fault(name, fault),
-                        error => error,
-                    })?;
+                    let work = plan::edit(scene, env, set)
+                        .map_err(|error| context_fault(name, error.into_fault()))?;
                     self.waiting = true;
                     return Ok(Next::Work(Arc::new(work)));
                 }
@@ -519,7 +508,7 @@ impl Replay {
                     continue;
                 }
                 Step::Present => {
-                    scene.refresh_morph_profiles().map_err(ReplayError::Fault)?;
+                    scene.refresh_morph_profiles().map_err(ReplayError::from)?;
                     return Ok(Next::Present);
                 }
             }
@@ -535,9 +524,9 @@ impl Replay {
         assert!(self.waiting, "a replay only completes its running job");
         self.waiting = false;
         if let Err(fault) = outcome {
-            return Err(ReplayError::Fault(fault));
+            return Err(ReplayError::from(fault));
         }
-        let applied = work.settle(scene).map_err(ReplayError::Fault)?;
+        let applied = work.settle(scene).map_err(ReplayError::from)?;
         match work {
             Work::Detect(_)
             | Work::ImportLabels(_)
@@ -594,5 +583,5 @@ fn object_name(scene: &Scene, set: ObjectSetId) -> String {
 }
 
 fn context_fault(name: String, fault: Fault) -> ReplayError {
-    ReplayError::Notice(Notice::context(What::Replaying, name, Notice::fault(fault)))
+    ReplayError::notice(Notice::context(What::Replaying, name, Notice::fault(fault)))
 }

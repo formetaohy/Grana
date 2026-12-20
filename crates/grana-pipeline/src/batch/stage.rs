@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use grana_checkpoint::Ledger;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use super::Task;
 use super::discover::DatasetEntry;

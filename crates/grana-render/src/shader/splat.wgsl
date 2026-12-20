@@ -7,19 +7,13 @@ struct SplatAppearance {
     color: vec4<f32>,
 }
 
-struct SplatSlot {
-    base: vec4<u32>,
-}
-
 @group(1) @binding(0) var<storage, read> splats: array<SplatInstance>;
 @group(1) @binding(1) var<storage, read> order: array<u32>;
 @group(1) @binding(2) var<storage, read> appearances: array<SplatAppearance>;
-@group(2) @binding(0) var<uniform> slot: SplatSlot;
 
 const SPLAT_REACH: f32 = 3.0;
 const SPLAT_MINIMUM_SIGMA: f32 = 0.5;
 const SPLAT_ALPHA_FLOOR: f32 = 1.0e-3;
-const SPLAT_PICK_ALPHA: f32 = 0.08;
 const SPLAT_FADE: f32 = 0.25;
 const SPLAT_RADIUS_PER_SIGMA: f32 = 1.1774100225154747;
 
@@ -29,14 +23,8 @@ struct SplatVertex {
     @location(1) @interpolate(flat) sigma: vec3<f32>,
     @location(2) @interpolate(flat) color: vec3<f32>,
     @location(3) @interpolate(flat) alpha: f32,
-    @location(4) @interpolate(flat) index: u32,
     @location(5) @interpolate(flat) pixel: f32,
     @location(6) world: vec3<f32>,
-}
-
-struct PickFragment {
-    @location(0) id: vec2<u32>,
-    @builtin(frag_depth) depth: f32,
 }
 
 struct SliceFragment {
@@ -188,7 +176,6 @@ fn vs_main(@builtin(vertex_index) index: u32, @builtin(instance_index) instance:
     output.sigma = sigma;
     output.color = look.color.rgb;
     output.alpha = look.color.a;
-    output.index = slot;
     output.pixel = world_per_pixel;
     output.world = world;
     return output;
@@ -245,26 +232,3 @@ fn fs_oit_color(input: SplatVertex) -> Residual {
     return oit_residual(alpha, input.color, depth);
 }
 
-@fragment
-fn fs_pick(input: SplatVertex) -> PickFragment {
-    let ray = splat_ray(input.world);
-    if (splat_alpha(input, ray.origin, ray.direction) < SPLAT_PICK_ALPHA) {
-        discard;
-    }
-    var output: PickFragment;
-    output.id = vec2<u32>(2u, slot.base.x + input.index + 1u);
-    output.depth = input.clip_position.z;
-    return output;
-}
-
-@fragment
-fn fs_pick_slice(input: SplatVertex) -> PickFragment {
-    let shaded = splat_slice(input);
-    if (shaded.alpha < SPLAT_PICK_ALPHA) {
-        discard;
-    }
-    var output: PickFragment;
-    output.id = vec2<u32>(2u, slot.base.x + input.index + 1u);
-    output.depth = shaded.depth;
-    return output;
-}

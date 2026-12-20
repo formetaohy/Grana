@@ -90,7 +90,7 @@ impl Sweep {
     }
 }
 
-pub fn sweep(scene: &Scene, set: ObjectSetId) -> Result<Option<Sweep>, grana_i18n::Fault> {
+pub fn sweep(scene: &Scene, set: ObjectSetId) -> Result<Option<Sweep>, grana_fault::Fault> {
     let Some(object) = scene.objects.get(set) else {
         return Ok(None);
     };

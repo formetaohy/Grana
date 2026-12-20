@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use grana_volume::Stretch;
 

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use grana_display::{Camera, OutputSize};
 use grana_event::{Control as Input, Stage, Stream};
 use grana_project::ViewState;
-use grana_session::Session;
+use grana_workspace::Workspace;
 
 use crate::Error;
 use crate::command::{ProjectBuildArgs, ProjectCommand};
@@ -192,10 +192,10 @@ fn execute(
         ));
     }
     let start = resume_file.as_ref().map_or(start, |(steps, _)| *steps);
-    let mut session = if let Some((steps, path)) = resume_file {
+    let mut workspace = if let Some((steps, path)) = resume_file {
         stream.emit("resumed", steps);
         stream.stage(Stage::Open);
-        let loaded = crate::open::session_cancelled(&path.to_string_lossy(), 0, &cancel)
+        let loaded = crate::open::open_cancelled(&path.to_string_lossy(), 0, &cancel)
             .map_err(|fault| Error::failed(fault.to_string()))?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
@@ -205,7 +205,7 @@ fn execute(
     } else {
         stream.stage(Stage::Open);
         let (group, selection) = crate::selection::resolve(arguments.selection)?;
-        let loaded = crate::open::session_cancelled_selected(
+        let loaded = crate::open::open_cancelled_selected(
             &arguments.input,
             series,
             group.as_deref(),
@@ -219,7 +219,7 @@ fn execute(
         }
         loaded
     };
-    crate::open::await_identity_cancelled(&mut session, &arguments.input, &cancel)
+    crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel)
         .map_err(|fault| Error::failed(fault.to_string()))?;
     for position in start..total {
         let index = position + 1;
@@ -231,7 +231,7 @@ fn execute(
         stream.stage_detail(Stage::Recipe, format!("{index} {label}"));
         stream.progress("recipe", position, total);
         recipe
-            .apply_step(&mut session, position, &cancel)
+            .apply_step(&mut workspace, position, &cancel)
             .map_err(|error| {
                 if cancel.cancelled() {
                     Error::failed("cancelled")
@@ -244,8 +244,8 @@ fn execute(
             return Err(Error::failed("cancelled"));
         }
         let snapshot = directory.join(format!("step-{index:04}.grana"));
-        let view = default_view(&session);
-        crate::open::save_project_cancelled(&mut session, &snapshot, view, &cancel)
+        let view = default_view(&workspace);
+        crate::open::save_project_cancelled(&mut workspace, &snapshot, view, &cancel)
             .map_err(|fault| Error::failed(fault.to_string()))?;
         checkpoint
             .record(index, None, &[snapshot])
@@ -260,13 +260,13 @@ fn execute(
         return Err(Error::failed("cancelled"));
     }
     stream.stage(Stage::Save);
-    crate::open::await_identity_cancelled(&mut session, &arguments.input, &cancel)
+    crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel)
         .map_err(|fault| Error::failed(fault.to_string()))?;
-    let view = match session.take_view() {
+    let view = match workspace.take_view() {
         Some(view) => view,
-        None => default_view(&session),
+        None => default_view(&workspace),
     };
-    crate::open::save_project_cancelled(&mut session, &output, view, &cancel)
+    crate::open::save_project_cancelled(&mut workspace, &output, view, &cancel)
         .map_err(|fault| Error::failed(fault.to_string()))?;
     input.poll_cancel(stream);
     if cancel.cancelled() {
@@ -280,8 +280,8 @@ fn execute(
     Ok(format!("{}\n", output.display()))
 }
 
-fn default_view(session: &Session) -> ViewState {
-    let scene = session
+fn default_view(workspace: &Workspace) -> ViewState {
+    let scene = workspace
         .scene()
         .expect("a saved project reads an open scene");
     let mut camera = Camera::new(35.0);
@@ -289,7 +289,7 @@ fn default_view(session: &Session) -> ViewState {
     camera.fit(scene.dataset.world_size(), aspect);
     ViewState {
         camera: camera.state(),
-        timeline: session.timeline().clone(),
-        export: session.export(),
+        timeline: workspace.timeline().clone(),
+        export: workspace.export(),
     }
 }

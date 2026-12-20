@@ -18,7 +18,7 @@ use crate::compose::{self, Composer};
 use crate::figure::{self, Figure};
 use crate::plan::{Destination, Overlay, Plan, Pose, Still, camera, detail_lens, still};
 use crate::sink::{Output, Sink};
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_page::Format;
 
 const ATTEMPTS: u32 = 4096;
@@ -90,13 +90,12 @@ pub(crate) struct Export {
     resumed: u32,
     finished: Option<PathBuf>,
     attempts: u32,
-    viewport: grana_engine::Viewport,
+    viewport: crate::Viewport,
     lens: Option<(Camera, u32)>,
     levels: Vec<usize>,
     samples: u32,
     transparent: bool,
     overlay_mode: Overlay,
-    language: grana_i18n::Language,
     convention: Convention,
     figure: Option<Format>,
     draw: (Texture, TextureView),
@@ -113,7 +112,6 @@ pub(crate) struct Setup<'a> {
     pub(crate) device: &'a Device,
     pub(crate) format: TextureFormat,
     pub(crate) levels: Vec<usize>,
-    pub(crate) language: grana_i18n::Language,
     pub(crate) samples: u32,
     pub(crate) metadata: Option<&'a grana_video::MovieMetadata>,
 }
@@ -124,7 +122,6 @@ impl Export {
             device,
             format,
             levels,
-            language,
             samples,
             metadata,
         } = setup;
@@ -156,7 +153,7 @@ impl Export {
         if figure.is_some() && poses.len() != 1 {
             return Err(Fault::VectorOneFrame);
         }
-        let viewport = grana_engine::Viewport::export(size);
+        let viewport = crate::Viewport::export(size);
         let limit = device.limits().max_texture_dimension_2d;
         if viewport.size[0] > limit || viewport.size[1] > limit {
             return Err(Fault::PixelLimit {
@@ -296,7 +293,6 @@ impl Export {
             samples,
             transparent,
             overlay_mode,
-            language,
             convention: plan.convention(),
             figure,
             draw: (draw, draw_view),
@@ -322,13 +318,11 @@ impl Export {
         self.finished.take()
     }
 
-    pub(crate) fn lens(&self) -> Option<grana_engine::Lens<'_>> {
-        self.lens
-            .as_ref()
-            .map(|(camera, height)| grana_engine::Lens {
-                camera,
-                height: *height,
-            })
+    pub(crate) fn lens(&self) -> Option<crate::Lens<'_>> {
+        self.lens.as_ref().map(|(camera, height)| crate::Lens {
+            camera,
+            height: *height,
+        })
     }
 
     pub(crate) fn pose(&self) -> Pose {
@@ -353,7 +347,7 @@ impl Export {
         renderer: &mut Renderer,
         context: Context<'_>,
         scene: &Scene,
-        rendered: &grana_engine::RenderedScene,
+        rendered: &crate::RenderedScene,
     ) -> Step {
         let Context {
             device,
@@ -374,12 +368,12 @@ impl Export {
             renderer.restart();
         }
         let camera = camera(&pose.camera);
-        let overlays = grana_engine::overlays(scene);
-        let info = match grana_engine::draw(
+        let overlays = crate::overlays(scene);
+        let info = match crate::draw(
             renderer,
             device,
             queue,
-            grana_engine::FrameRequest {
+            crate::FrameRequest {
                 slot: grana_render::SlotId::PRIMARY,
                 target: &self.draw.1,
                 scene,
@@ -547,12 +541,11 @@ impl Export {
         } else {
             let full = self.overlay_mode == Overlay::Full;
             let legends = if full {
-                grana_figure::legends(drawn.scene, self.language)?
+                grana_figure::legends(drawn.scene)?
             } else {
                 Vec::new()
             };
-            let caption =
-                full.then(|| grana_figure::caption(drawn.scene, drawn.pose.time, self.language));
+            let caption = full.then(|| grana_figure::caption(drawn.scene, drawn.pose.time));
             let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
             let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
             let camera = camera(&drawn.pose.camera);
@@ -632,8 +625,8 @@ impl Export {
         drawn: &mut Drawn<'_>,
         format: Format,
     ) -> Result<PathBuf, Fault> {
-        let legends = grana_figure::legends(drawn.scene, self.language)?;
-        let caption = grana_figure::caption(drawn.scene, drawn.pose.time, self.language);
+        let legends = grana_figure::legends(drawn.scene)?;
+        let caption = grana_figure::caption(drawn.scene, drawn.pose.time);
         let labels = grana_figure::labels(drawn.scene, drawn.pose.time)?;
         let annotations = grana_figure::annotations(drawn.scene, drawn.pose.time);
         let camera = camera(&drawn.pose.camera);

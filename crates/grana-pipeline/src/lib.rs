@@ -1,6 +1,7 @@
 mod batch;
 pub mod capture;
 pub mod channels;
+mod copy;
 pub mod distance_profile;
 pub mod event;
 pub mod export;
@@ -14,6 +15,7 @@ pub mod replay;
 pub mod run;
 pub mod sholl;
 pub mod spatial;
+mod stage;
 pub mod surface;
 
 pub use batch::{
@@ -28,7 +30,6 @@ pub use channels::{Channels, ChannelsError, Layout};
 pub use event::Event;
 pub use export::{ChannelLayer, DatasetSpec, LabelLayer, Summary as ExportSummary, write_dataset};
 pub use grana_analysis::SeedPolicy;
-pub use grana_i18n::stage::Stage;
 pub use grana_interop::Clock;
 pub use grana_report::Summary as QualitySummary;
 pub use profile::ProfileSource;
@@ -37,4 +38,5 @@ pub use run::{
 };
 pub use sholl::Sweep;
 pub use spatial::{SpatialExport, SpatialSummary};
+pub use stage::Stage;
 pub use surface::Surface;

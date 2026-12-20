@@ -52,10 +52,10 @@ impl Store {
         root: &Path,
         namespace: u64,
         geometry: u64,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         Ok(Self {
             disk: DiskCache::open(root, DISK_BUDGET, DISK_RETAIN)
-                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+                .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
             namespace,
             geometry,
         })

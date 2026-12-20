@@ -32,7 +32,7 @@ pub(crate) struct Scan<'a> {
     pub(crate) progress: &'a mut dyn FnMut(u32, u32),
 }
 
-pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
+pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_fault::Fault> {
     let Scan {
         plan,
         pyramid,
@@ -132,11 +132,11 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
                             BrickRequest::new(*time, demand.level(), grid.coord(*index as usize));
                         let Some(fill) = bricks
                             .empty(request, &warps)
-                            .map_err(|error| grana_i18n::Fault::external(error.to_string()))?
+                            .map_err(|error| grana_fault::Fault::external(error.to_string()))?
                         else {
                             let data = bricks
                                 .read(request, &warps, cancel)
-                                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+                                .map_err(|error| grana_fault::Fault::external(error.to_string()))?;
                             let packed = PackedBrick::of(&data, pyramid, request.channels);
                             let empty = packed.empty();
                             return Ok((*index, Some((request, packed)), empty));
@@ -147,7 +147,7 @@ pub(crate) fn scan(scan: Scan<'_>) -> Result<Option<Probe>, grana_i18n::Fault> {
                             fill_is_background(pyramid, fill, request.channels),
                         ))
                     })
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()?;
                 for (index, packed, hollow) in probed {
                     known.insert((*time, demand.level(), index), hollow);
                     if hollow {

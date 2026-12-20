@@ -17,7 +17,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::{SurfaceSet, TopologyGeometry};
 use grana_store::SpillStore;
 use grana_volume::{Intensity, Level, Pyramid, Region, VoxelData};

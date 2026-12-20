@@ -138,7 +138,7 @@ impl SegmentParams {
         true
     }
 
-    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+    pub fn scaled(&self, stretch: Stretch) -> Result<Self, grana_fault::Fault> {
         let values = [
             self.foreground_threshold,
             self.density_threshold,
@@ -149,7 +149,7 @@ impl SegmentParams {
             let factor = field.unit.migrate(stretch).unwrap_or(1.0);
             raw[index] = value * factor as f32;
         }
-        Self::checked(raw[0], raw[1], raw[2]).ok_or_else(|| grana_i18n::Fault::InternalFault {
+        Self::checked(raw[0], raw[1], raw[2]).ok_or_else(|| grana_fault::Fault::InternalFault {
             subject: "segment parameters".to_string(),
             detail: "a rescaled segmentation keeps its parameters in range".to_string(),
         })

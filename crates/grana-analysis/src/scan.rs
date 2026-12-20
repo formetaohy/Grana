@@ -1,7 +1,7 @@
 use grana_sync::Cancel;
 use std::ops::Range;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::{IntensityTable, ObjectIds, SampleAccumulator, Spot, SpotSet};
 use grana_volume::{Intensity, Level, Pyramid, Region as VolumeRegion, VoxelData};
 

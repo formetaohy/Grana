@@ -14,8 +14,8 @@ use grana_store::SPILL_BUDGET;
 use grana_store::SpillStore;
 use grana_volume::Pyramid;
 
-use grana_i18n::Fault;
-use grana_i18n::stage::Stage;
+use crate::stage::Stage;
+use grana_fault::Fault;
 
 use crate::capture::{Capture, CaptureRequest, Kind as CaptureKind};
 use crate::channels::Channels;
@@ -652,7 +652,6 @@ fn measure_stage(
                         key: spec.key(),
                         scene,
                         folder: work,
-                        language: language(),
                         figure_panel: figure_plot_panel,
                     }
                     .write(&mut figure_plot)?,
@@ -754,7 +753,7 @@ fn measure_stage(
             index: task.index,
             label: Stage::Profiles(dataset.title()),
         });
-        pages.extend(profile::write(scene, work, language())?);
+        pages.extend(profile::write(scene, work)?);
     }
     if scene
         .objects
@@ -765,7 +764,7 @@ fn measure_stage(
             index: task.index,
             label: Stage::Sholl(dataset.title()),
         });
-        pages.extend(sholl::write(scene, work, language())?);
+        pages.extend(sholl::write(scene, work)?);
     }
     let morph_profiles = scene
         .profiles
@@ -787,7 +786,7 @@ fn measure_stage(
             &work.join(format!("{stem}.csv")),
             &crate::morph::csv_text(profile, scene.space()),
         )?;
-        let page = crate::morph::page(profile, title, scene.space(), language());
+        let page = crate::morph::page(profile, title, scene.space());
         grana_page::write_page(&page, &work.join(format!("{stem}.svg")))?;
         pages.push(page);
     }
@@ -801,13 +800,7 @@ fn measure_stage(
             index: task.index,
             label: Stage::DistanceProfile(dataset.title()),
         });
-        pages.extend(distance::write(
-            scene,
-            channels,
-            work,
-            language(),
-            task.cancel,
-        )?);
+        pages.extend(distance::write(scene, channels, work, task.cancel)?);
     }
     if task.protocol.coloc().is_some() {
         let channel_names = scene
@@ -839,7 +832,6 @@ fn measure_stage(
                 &channel_names[pair.b()],
                 [tints[pair.a()], tints[pair.b()]],
                 &name,
-                language(),
             );
             grana_page::write_page(&page, &work.join(format!("{stem}.svg")))?;
             pages.push(page);
@@ -1101,10 +1093,7 @@ fn export_stage(
                         world_per_point,
                         physical: scene.space() == grana_volume::Space::Physical,
                     });
-                    grana_board::merge_legends(
-                        &mut figure_legends,
-                        grana_board::legends(scene, language())?,
-                    );
+                    grana_board::merge_legends(&mut figure_legends, grana_board::legends(scene)?);
                 }
             }
             scene
@@ -1524,17 +1513,12 @@ fn view_state(view: Option<&ViewSpec>, animation: Option<&Timeline>, scene: &Sce
     }
 }
 
-pub(super) fn language() -> grana_i18n::Language {
-    grana_i18n::Language::English
-}
-
 fn colocalization(
     result: &grana_scene::ColocResult,
     x: &str,
     y: &str,
     tints: [[f32; 3]; 2],
     name: &str,
-    language: grana_i18n::Language,
 ) -> grana_chart::Page {
     let series = result.series();
     let thresholds = result.thresholds();
@@ -1552,12 +1536,11 @@ fn colocalization(
         ),
     );
     let heading = grana_chart::Heading::new(
-        grana_i18n::coloc::joint_histogram(language),
+        crate::copy::joint_histogram(),
         format!("Y: {y}"),
         format!("X: {x}"),
     )
-    .with_summary(format!("{name} · {caption}"))
-    .with_language(language);
+    .with_summary(format!("{name} · {caption}"));
     grana_chart::Page::Joint(Box::new(grana_chart::Joint::total(
         heading,
         series,
@@ -1614,7 +1597,6 @@ struct MeasurePlot<'a> {
     key: &'a str,
     scene: &'a Scene,
     folder: &'a Path,
-    language: grana_i18n::Language,
     figure_panel: bool,
 }
 
@@ -1628,7 +1610,6 @@ impl MeasurePlot<'_> {
             key,
             scene,
             folder,
-            language,
             figure_panel,
         } = self;
         let Some(view) = measure.view().plot() else {
@@ -1673,7 +1654,6 @@ impl MeasurePlot<'_> {
             filters,
             target.as_deref(),
             grana_chart::DistributionStyle::Box,
-            language,
         );
         grana_page::write_page(&page, &folder.join(format!("{key}-{}.svg", view.name())))?;
         if figure_panel {

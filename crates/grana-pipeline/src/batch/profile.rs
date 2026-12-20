@@ -1,13 +1,13 @@
 use std::path::Path;
 
 use grana_chart::{DistributionStyle, Heading, KymographChart, Page, SeriesPage};
-use grana_i18n::{Fault, Language};
+use grana_fault::Fault;
 use grana_profile::{Kymograph, Profile};
 use grana_scene::{Annotation, Scene};
 
 const FALLBACK_TINT: [f32; 3] = [0.72, 0.78, 0.88];
 
-pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, Fault> {
+pub(super) fn write(scene: &Scene, folder: &Path) -> Result<Vec<Page>, Fault> {
     let tints = scene
         .dataset
         .channels()
@@ -36,7 +36,6 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
             profile,
             &tints,
             scene.dataset.name(),
-            language,
             grana_measure::Unit::length(scene.space()).suffix(),
         );
         grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
@@ -68,7 +67,6 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
                 channel,
                 &tints,
                 scene.dataset.name(),
-                language,
                 unit,
             );
             grana_page::write_page(&page, &folder.join(format!("{stem}.svg")))?;
@@ -113,33 +111,24 @@ fn kymograph_page(
     channel: usize,
     tints: &[[f32; 3]],
     dataset: &str,
-    language: Language,
     unit: &str,
 ) -> Page {
     let channel_name = &kymograph.names()[channel];
     let mut summary = format!(
         "{dataset} · {}",
-        grana_i18n::annotation::kymograph_span(
-            language,
-            kymograph.length(),
-            unit,
-            kymograph.frame_count(),
-        )
+        crate::copy::kymograph_span(kymograph.length(), unit, kymograph.frame_count(),)
     );
     if let Some((low, high)) = kymograph.range(channel) {
         summary.push_str(" · ");
-        summary.push_str(&grana_i18n::annotation::kymograph_range(
-            language, low, high,
-        ));
+        summary.push_str(&crate::copy::kymograph_range(low, high));
     }
     let heading = Heading::new(
         format!("{} · {channel_name}", annotation.name()),
-        grana_i18n::annotation::kymograph_axis(language),
-        grana_i18n::annotation::profile_offset(language, unit),
+        crate::copy::kymograph_axis(),
+        crate::copy::profile_offset(unit),
     )
     .with_summary(summary)
-    .with_empty(grana_i18n::annotation::empty_kymograph(language))
-    .with_language(language);
+    .with_empty(crate::copy::empty_kymograph());
     let tint = tints.get(channel).copied().unwrap_or(FALLBACK_TINT);
     Page::Kymograph(Box::new(KymographChart::new(
         heading, kymograph, channel, tint,
@@ -167,20 +156,18 @@ fn page(
     profile: &Profile,
     tints: &[[f32; 3]],
     dataset: &str,
-    language: Language,
     unit: &str,
 ) -> Page {
     let heading = Heading::new(
         annotation.name(),
-        grana_i18n::annotation::profile_axis(language),
-        grana_i18n::annotation::profile_offset(language, unit),
+        crate::copy::profile_axis(),
+        crate::copy::profile_offset(unit),
     )
     .with_summary(format!(
         "{dataset} · {}",
-        grana_i18n::annotation::profile_span(language, profile.length(), unit, profile.spacing(),)
+        crate::copy::profile_span(profile.length(), unit, profile.spacing(),)
     ))
-    .with_empty(grana_i18n::annotation::empty_profile(language))
-    .with_language(language);
+    .with_empty(crate::copy::empty_profile());
     let tints = (0..profile.names().len())
         .map(|channel| tints.get(channel).copied().unwrap_or(FALLBACK_TINT))
         .collect::<Vec<_>>();

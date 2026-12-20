@@ -1,6 +1,6 @@
 use glam::Vec3;
+use grana_fault::Fault;
 use grana_geometry::{Ellipsoid, PackedMesh};
-use grana_i18n::Fault;
 use grana_volume::{Level, Region};
 
 use crate::Shape;

@@ -8,7 +8,7 @@ use grana_sync::Cancel;
 use grana_volume::{Level, Reach};
 
 use crate::channels::Channels;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub struct Sampler {
     channels: Arc<Channels>,

@@ -2,7 +2,7 @@ use grana_sync::Cancel;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_measure::{
     COLOC_BINS_MAX, COLOC_BINS_MIN, ColocCell, ColocCost, ColocFrame, ColocJoint, ColocPair,
     ColocSample, ColocSeries, ColocSeriesInfo, ColocSignificance,

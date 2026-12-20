@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::stage::Stage;
 use grana_exec::{Cancel, Pipe, Poll, Sender};
-use grana_i18n::Fault;
-use grana_i18n::stage::Stage;
+use grana_fault::Fault;
 use grana_protocol::{Protocol, ProtocolDigest};
 use grana_sync::Mutex;
 
@@ -835,12 +835,7 @@ fn execute(
             .join(" / ");
         grana_log::alert!(
             "{}",
-            grana_i18n::batch::units_apart(
-                pipeline::language(),
-                &conflict.first,
-                &conflict.second,
-                &units,
-            )
+            crate::copy::units_apart(&conflict.first, &conflict.second, &units)
         );
     }
     let comparison = {
@@ -884,11 +879,7 @@ fn execute(
             &events,
             &mut produced,
         );
-        let pages = grana_report::pages(
-            &report,
-            grana_chart::DistributionStyle::Box,
-            pipeline::language(),
-        );
+        let pages = grana_report::pages(&report, grana_chart::DistributionStyle::Box);
         let mut recorded = Vec::new();
         for (index, dataset) in plan.datasets.iter().enumerate() {
             let captured = rows

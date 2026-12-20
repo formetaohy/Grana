@@ -10,7 +10,6 @@ pub(crate) const GTAO: &str = include_str!("shader/gtao.wgsl");
 pub(crate) const LANE: &str = include_str!("shader/lane.wgsl");
 pub(crate) const MARCH: &str = include_str!("shader/march.wgsl");
 pub(crate) const MARCH_COMPUTE: &str = include_str!("shader/march_compute.wgsl");
-pub(crate) const MARCH_PICK: &str = include_str!("shader/march_pick.wgsl");
 pub(crate) const MESH_BINDING: &str = include_str!("shader/mesh_binding.wgsl");
 pub(crate) const MESH_BINDING_OBJECTS: &str = include_str!("shader/mesh_binding_objects.wgsl");
 pub(crate) const MESH_COMMON: &str = include_str!("shader/mesh_common.wgsl");

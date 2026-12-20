@@ -3,13 +3,13 @@ use std::path::Path;
 use grana_chart::{
     Axis, Curve, CurvePoint, DistributionStyle, Heading, Page, SeriesChart, SeriesPage,
 };
-use grana_i18n::{Fault, Language};
+use grana_fault::Fault;
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, ObjectSet, Scene};
 
 use crate::sholl::Sweep;
 
-pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<Vec<Page>, Fault> {
+pub(super) fn write(scene: &Scene, folder: &Path) -> Result<Vec<Page>, Fault> {
     let mut pages = Vec::new();
     for set in scene
         .objects
@@ -29,22 +29,19 @@ pub(super) fn write(scene: &Scene, folder: &Path, language: Language) -> Result<
         if sweep.objects() == 0 {
             continue;
         }
-        pages.push(page(&sweep, set, scene.dataset.name(), language));
+        pages.push(page(&sweep, set, scene.dataset.name()));
     }
     Ok(pages)
 }
 
-fn page(sweep: &Sweep, set: &ObjectSet, dataset: &str, language: Language) -> Page {
+fn page(sweep: &Sweep, set: &ObjectSet, dataset: &str) -> Page {
     let unit = Unit::length(sweep.space());
-    let objects =
-        grana_i18n::measure::term(language, "objects").unwrap_or_else(|| "objects".to_string());
     let heading = Heading::new(
-        format!("{} · {}", set.name(), grana_i18n::object::sholl(language)),
-        grana_i18n::object::sholl_intersections(language).to_string(),
-        grana_i18n::object::sholl_radius(language, unit.suffix()),
+        format!("{} · {}", set.name(), crate::copy::sholl()),
+        crate::copy::sholl_intersections().to_string(),
+        crate::copy::sholl_radius(unit.suffix()),
     )
-    .with_summary(format!("{dataset} · {} {objects}", sweep.objects()))
-    .with_language(language);
+    .with_summary(format!("{dataset} · {} objects", sweep.objects()));
     let summary = sweep.summary();
     let reach = summary
         .last()

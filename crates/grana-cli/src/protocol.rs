@@ -66,10 +66,10 @@ fn init(arguments: ProtocolInitArgs) -> Result<String, Error> {
 
 fn capture(arguments: ProtocolCaptureArgs) -> Result<String, Error> {
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
-    let mut session =
-        crate::open::session_selected(&arguments.input, 0, group.as_deref(), &selection)
+    let mut workspace =
+        crate::open::open_selected(&arguments.input, 0, group.as_deref(), &selection)
             .map_err(|fault| Error::failed(fault.to_string()))?;
-    let protocol = session
+    let protocol = workspace
         .capture_current_protocol()
         .map_err(|fault| Error::failed(fault.to_string()))?;
     emit(&protocol, arguments.output)

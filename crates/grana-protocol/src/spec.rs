@@ -2476,7 +2476,7 @@ impl DriftSpec {
         Ok(())
     }
 
-    pub fn built(&self) -> Result<Vec<Warp>, grana_i18n::Fault> {
+    pub fn built(&self) -> Result<Vec<Warp>, grana_fault::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
@@ -2486,11 +2486,11 @@ impl DriftSpec {
                     let lattice = self
                         .lattice
                         .as_ref()
-                        .ok_or(grana_i18n::Fault::DeformLatticeMissing { frame: index + 1 })?;
+                        .ok_or(grana_fault::Fault::DeformLatticeMissing { frame: index + 1 })?;
                     let count =
                         lattice.dims[0] as u64 * lattice.dims[1] as u64 * lattice.dims[2] as u64;
                     if count != values.len() as u64 {
-                        return Err(grana_i18n::Fault::DeformLatticeCount {
+                        return Err(grana_fault::Fault::DeformLatticeCount {
                             frame: index + 1,
                             nodes: values.len() as u64,
                             lattice: count,
@@ -2591,7 +2591,7 @@ impl RegistrationSpec {
         Ok(())
     }
 
-    pub fn built(&self) -> Result<Vec<Warp>, grana_i18n::Fault> {
+    pub fn built(&self) -> Result<Vec<Warp>, grana_fault::Fault> {
         let mut warps = Vec::with_capacity(self.warps.len());
         for (index, warp) in self.warps.iter().enumerate() {
             warps.push(match warp {
@@ -2599,10 +2599,10 @@ impl RegistrationSpec {
                 WarpSpec::Affine { matrix, offset } => Warp::affine(*matrix, *offset),
                 WarpSpec::Field { values } => {
                     let lattice = self.lattice.as_ref().ok_or(
-                        grana_i18n::Fault::RegistrationLatticeMissing { channel: index + 1 },
+                        grana_fault::Fault::RegistrationLatticeMissing { channel: index + 1 },
                     )?;
                     if lattice.nodes() != values.len() as u64 {
-                        return Err(grana_i18n::Fault::RegistrationLatticeCount {
+                        return Err(grana_fault::Fault::RegistrationLatticeCount {
                             channel: index + 1,
                             nodes: values.len() as u64,
                             lattice: lattice.nodes(),
@@ -3334,12 +3334,12 @@ impl CurationSpec {
     pub fn curation(
         &self,
         set: &grana_scene::ObjectSet,
-    ) -> Result<grana_scene::Curation, grana_i18n::Fault> {
+    ) -> Result<grana_scene::Curation, grana_fault::Fault> {
         let frames = set.frame_count() as usize;
         let mut removed = vec![Vec::new(); frames];
         for spec in &self.removed {
             let Some(slot) = removed.get_mut(spec.frame as usize) else {
-                return Err(grana_i18n::Fault::ProtocolRemovedFrame {
+                return Err(grana_fault::Fault::ProtocolRemovedFrame {
                     frame: spec.frame,
                     frames,
                 });
@@ -3349,7 +3349,7 @@ impl CurationSpec {
         let mut hidden = vec![Vec::new(); frames];
         for spec in &self.hidden {
             let Some(slot) = hidden.get_mut(spec.frame as usize) else {
-                return Err(grana_i18n::Fault::ProtocolHiddenFrame {
+                return Err(grana_fault::Fault::ProtocolHiddenFrame {
                     frame: spec.frame,
                     frames,
                 });
@@ -3439,11 +3439,11 @@ impl EditSpec {
         mut resolve: impl FnMut(
             u32,
             [f32; 3],
-        ) -> Result<Option<grana_object::ObjectId>, grana_i18n::Fault>,
-    ) -> Result<grana_scene::TrackEdit, grana_i18n::Fault> {
-        let mut node = |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, grana_i18n::Fault> {
+        ) -> Result<Option<grana_object::ObjectId>, grana_fault::Fault>,
+    ) -> Result<grana_scene::TrackEdit, grana_fault::Fault> {
+        let mut node = |spec: NodeSpec| -> Result<grana_scene::TrackAnchor, grana_fault::Fault> {
             let id =
-                resolve(spec.frame, spec.position)?.ok_or(grana_i18n::Fault::TrackEditObject {
+                resolve(spec.frame, spec.position)?.ok_or(grana_fault::Fault::TrackEditObject {
                     frame: spec.frame,
                     position: spec.position,
                 })?;
@@ -3523,7 +3523,7 @@ impl SurfaceEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SurfaceEdit, grana_i18n::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::SurfaceEdit, grana_fault::Fault> {
         match self {
             Self::Merge { frame, anchors } => grana_scene::SurfaceEdit::restored(
                 frame,
@@ -3644,7 +3644,7 @@ impl SpineEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SpineEdit, grana_i18n::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::SpineEdit, grana_fault::Fault> {
         match self {
             Self::Add {
                 frame,
@@ -3664,7 +3664,7 @@ impl SpineEditSpec {
                 let parsed = grana_scene::SpineKind::ALL
                     .into_iter()
                     .find(|kind| kind.label().eq_ignore_ascii_case(&class))
-                    .ok_or_else(|| grana_i18n::Fault::SpineEditValue {
+                    .ok_or_else(|| grana_fault::Fault::SpineEditValue {
                         verb: "classification".to_string(),
                     })?;
                 Ok(grana_scene::SpineEdit::classify(
@@ -3727,7 +3727,7 @@ impl SpotEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::SpotEdit, grana_i18n::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::SpotEdit, grana_fault::Fault> {
         match self {
             Self::Add {
                 frame,
@@ -3821,7 +3821,7 @@ impl FilamentEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_scene::FilamentEdit, grana_i18n::Fault> {
+    pub(super) fn edit(self) -> Result<grana_scene::FilamentEdit, grana_fault::Fault> {
         let restored = |kind, frame, anchor: AnchorSpec, at, target, radius| {
             grana_scene::FilamentEdit::restored(
                 frame,
@@ -3951,7 +3951,7 @@ impl MaskEditSpec {
         }
     }
 
-    pub(super) fn edit(self) -> Result<grana_object::MaskEdit, grana_i18n::Fault> {
+    pub(super) fn edit(self) -> Result<grana_object::MaskEdit, grana_fault::Fault> {
         match self {
             Self::Brush {
                 frame,
@@ -3990,11 +3990,11 @@ fn mask_mode(mode: grana_object::MaskMode) -> &'static str {
     }
 }
 
-fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_i18n::Fault> {
+fn mask_mode_of(mode: &str) -> Result<grana_object::MaskMode, grana_fault::Fault> {
     match mode {
         "add" => Ok(grana_object::MaskMode::Add),
         "remove" => Ok(grana_object::MaskMode::Remove),
-        _ => Err(grana_i18n::Fault::MaskEditMode {
+        _ => Err(grana_fault::Fault::MaskEditMode {
             mode: mode.to_string(),
         }),
     }

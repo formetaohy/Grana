@@ -4,7 +4,6 @@ use grana_profile::Kymograph;
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH, heading};
-use crate::decor::Decor;
 use crate::distribution::empty_style;
 use crate::grid;
 use crate::style::{DistributionStyle, Style};
@@ -103,18 +102,14 @@ impl KymographChart {
         DistributionStyle::Box
     }
 
-    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor<'_>) {
-        let style = Style {
-            language: self.heading.language,
-            ..*style
-        };
-        heading(painter, rect, &self.heading, &style);
+    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style) {
+        heading(painter, rect, &self.heading, style);
         let metrics = style.metrics;
         let palette = style.palette;
         let frame = metrics.frame(rect);
         if self.empty {
             if let Some(empty) = self.heading.empty.as_deref() {
-                painter.text_in(frame, empty, empty_style(&style), Align::Center);
+                painter.text_in(frame, empty, empty_style(style), Align::Center);
             }
             return;
         }
@@ -144,23 +139,7 @@ impl KymographChart {
         painter.pop_clip(clip);
         let x = Axis::new(0.0, self.length.max(1.0e-6), 5);
         let y = Axis::frames(1.0, self.frames.max(1) as f32, 4);
-        grid::grid(painter, rect, &style, x, y);
-        if let Some(pointer) = decor.pointer
-            && frame.contains(pointer)
-        {
-            painter.segment(
-                Vec2::new(pointer.x, frame.min.y),
-                Vec2::new(pointer.x, frame.max.y),
-                0.6,
-                palette.on_surface().with_alpha(0.16),
-            );
-            painter.segment(
-                Vec2::new(frame.min.x, pointer.y),
-                Vec2::new(frame.max.x, pointer.y),
-                0.6,
-                palette.on_surface().with_alpha(0.16),
-            );
-        }
+        grid::grid(painter, rect, style, x, y);
     }
 
     pub(crate) fn marks(&self) -> Vec<Mark> {
@@ -172,7 +151,7 @@ impl KymographChart {
         let style = Style::page(&theme, DistributionStyle::Box);
         recorder.marks(points, |painter| {
             painter.rect(page, Corners::ZERO, theme.palette.surface_dim());
-            self.paint(painter, page, &style, &Decor::default());
+            self.paint(painter, page, &style);
         })
     }
 }

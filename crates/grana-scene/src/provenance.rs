@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_measure::{Filter, FilterRule, Group, Lasso, Table};
 use grana_object::{
     FilamentEdit, LocalizationParams, MaskEdit, ObjectIds, SpineEdit, SpotEdit, SurfaceEdit,
@@ -844,7 +844,7 @@ impl Provenance {
         }
     }
 
-    pub(crate) fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Result<Self, grana_fault::Fault> {
         Ok(match self {
             Self::Segmented { params } => Self::Segmented {
                 params: params.scaled(stretch)?,
@@ -860,7 +860,7 @@ impl Provenance {
                 parts: parts
                     .iter()
                     .map(|part| part.scaled(stretch))
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()?,
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()?,
             },
             Self::Detection
             | Self::Traced { .. }
@@ -1084,7 +1084,7 @@ impl Recipe {
         &self.provenance
     }
 
-    pub(crate) fn scaled(&self, stretch: Stretch) -> Result<Self, grana_i18n::Fault> {
+    pub(crate) fn scaled(&self, stretch: Stretch) -> Result<Self, grana_fault::Fault> {
         Ok(Self {
             name: self.name.clone(),
             channel: self.channel,

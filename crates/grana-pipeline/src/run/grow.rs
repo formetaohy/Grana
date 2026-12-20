@@ -12,7 +12,7 @@ use crate::event::Event;
 use crate::run::domain::Domain;
 use crate::run::labelled;
 use crate::run::level::Leveling;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub struct GrowRequest {
     channel: usize,

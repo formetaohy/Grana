@@ -16,7 +16,7 @@ use crate::frame::{CullKey, FrameData};
 use crate::layout::Layouts;
 use crate::renderer::SliceTargets;
 use crate::shader::Part;
-use crate::target::{PICK_FORMAT, SCENE_FORMAT};
+use crate::target::SCENE_FORMAT;
 use crate::volume::depth_state;
 
 const CULL_PARTS: &[Part] = &[
@@ -196,7 +196,6 @@ pub struct SplatChunk {
     key: u64,
     level: u8,
     active: bool,
-    pickable: bool,
     data: SplatLevel,
 }
 
@@ -210,18 +209,8 @@ impl SplatChunk {
             key,
             level,
             active,
-            pickable: true,
             data,
         }
-    }
-
-    pub fn pickable(mut self, pickable: bool) -> Self {
-        self.pickable = pickable;
-        self
-    }
-
-    pub(crate) fn is_pickable(&self) -> bool {
-        self.pickable
     }
 
     pub fn single(key: u64, stamp: u64, splats: Vec<Splat>) -> Self {
@@ -295,7 +284,6 @@ struct Base {
 }
 
 struct SplatSlot {
-    base: u32,
     len: usize,
     capacity: usize,
     geometry_stamp: u64,
@@ -306,7 +294,6 @@ struct SplatSlot {
     args: InstanceCommands,
     rows: BindGroup,
     cull: BindGroup,
-    pick: BindGroup,
 }
 
 impl SplatSlot {
@@ -315,7 +302,6 @@ impl SplatSlot {
         transfer: &mut grana_gpu::Transfer,
         encoder: &mut CommandEncoder,
         layouts: &Layouts,
-        base: u32,
         capacity: usize,
         data: &SplatLevel,
     ) -> Self {
@@ -342,9 +328,7 @@ impl SplatSlot {
             encoder,
             &base_buffer,
             0,
-            bytes_of(&Base {
-                slot: [base, 0, 0, 0],
-            }),
+            bytes_of(&Base { slot: [0, 0, 0, 0] }),
         );
         let rows = device.create_bind_group(&BindGroupDescriptor {
             label: Some("grana.splat.rows.group"),
@@ -394,16 +378,7 @@ impl SplatSlot {
                 },
             ],
         });
-        let pick = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("grana.splat.pick.slot.group"),
-            layout: &layouts.splat_pick_slot,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: base_buffer.as_entire_binding(),
-            }],
-        });
         let mut slot = Self {
-            base,
             len: 0,
             capacity,
             geometry_stamp: u64::MAX,
@@ -414,7 +389,6 @@ impl SplatSlot {
             args,
             rows,
             cull,
-            pick,
         };
         slot.write(transfer, encoder, data);
         slot
@@ -449,7 +423,7 @@ impl SplatSlot {
                 0,
                 bytes_of(&Base {
                     slot: [
-                        self.base,
+                        0,
                         u32::try_from(data.len()).expect("a splat chunk fits the instance space"),
                         0,
                         0,
@@ -461,13 +435,9 @@ impl SplatSlot {
     }
 }
 
-pub(crate) type Range = (u32, u32, u64, u8);
-
 pub(crate) struct SplatPasses {
     slots: HashMap<(u64, u8), SplatSlot>,
     active: Vec<(u64, u8)>,
-    pickable: Vec<(u64, u8)>,
-    ranges: Vec<Range>,
     seen: HashSet<(u64, u8)>,
     count: u32,
     bytes: u64,
@@ -478,8 +448,6 @@ pub(crate) struct SplatPasses {
     slice: RenderPipeline,
     residual: RenderPipeline,
     key: RenderPipeline,
-    pick: RenderPipeline,
-    slice_pick: RenderPipeline,
 }
 
 struct Cull {
@@ -596,67 +564,9 @@ impl SplatPasses {
             multiview_mask: None,
             cache: pipelines.cache(),
         });
-        let pick = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("grana.splat.pick"),
-            layout: Some(&layouts.splat_pick),
-            vertex: VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(depth_state(true, CompareFunction::Less)),
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: Some("fs_pick"),
-                compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: PICK_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: pipelines.cache(),
-        });
-        let slice_pick = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("grana.splat.pick.slice"),
-            layout: Some(&layouts.splat_pick),
-            vertex: VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: PrimitiveState {
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(depth_state(true, CompareFunction::LessEqual)),
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: Some("fs_pick_slice"),
-                compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: PICK_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: pipelines.cache(),
-        });
         Self {
             slots: HashMap::new(),
             active: Vec::new(),
-            pickable: Vec::new(),
-            ranges: Vec::new(),
             seen: HashSet::new(),
             count: 0,
             bytes: 0,
@@ -667,16 +577,12 @@ impl SplatPasses {
             slice,
             residual,
             key,
-            pick,
-            slice_pick,
         }
     }
 
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.active.clear();
-        self.pickable.clear();
-        self.ranges.clear();
         self.seen.clear();
         self.count = 0;
         self.bytes = 0;
@@ -706,7 +612,6 @@ impl SplatPasses {
         );
         self.seen.clear();
         self.active.clear();
-        self.pickable.clear();
         let mut count = 0usize;
         for chunk in splats.chunks() {
             if chunk.is_empty() {
@@ -725,20 +630,11 @@ impl SplatPasses {
             });
             if !fitted {
                 self.slots.remove(&entry);
-                let mut occupied = self
-                    .slots
-                    .values()
-                    .map(|slot| (slot.base, slot.base.saturating_add(slot.capacity as u32)))
-                    .collect::<Vec<_>>();
-                let len =
-                    u32::try_from(chunk.len()).expect("a splat chunk fits the instance space");
-                let base = place(&mut occupied, len);
                 let slot = SplatSlot::new(
                     device,
                     transfer,
                     encoder,
                     layouts,
-                    base,
                     chunk.len(),
                     chunk.data(),
                 );
@@ -746,9 +642,6 @@ impl SplatPasses {
             }
             if chunk.active() {
                 self.active.push(entry);
-                if chunk.is_pickable() {
-                    self.pickable.push(entry);
-                }
             }
         }
         let Self { slots, seen, .. } = self;
@@ -760,23 +653,7 @@ impl SplatPasses {
             .iter()
             .map(|entry| self.slots[entry].len as u64)
             .sum();
-        self.ranges.clear();
-        for (entry, slot) in &self.slots {
-            self.ranges
-                .push((slot.base, slot.base + slot.len as u32, entry.0, entry.1));
-        }
-        self.ranges.sort_unstable();
         self.epoch = self.epoch.wrapping_add(1);
-    }
-
-    pub(crate) fn ranges(&self) -> Vec<Range> {
-        self.ranges.clone()
-    }
-
-    pub(crate) fn resolve(ranges: &[Range], index: u32) -> Option<(u64, u8, u32)> {
-        let candidate = ranges.partition_point(|(start, ..)| *start <= index);
-        let (start, end, key, level) = ranges.get(candidate.checked_sub(1)?)?;
-        (index < *end).then_some((*key, *level, index - start))
     }
 
     pub(crate) fn rewind(&self, transfer: &mut grana_gpu::Transfer, encoder: &mut CommandEncoder) {
@@ -921,51 +798,4 @@ impl SplatPasses {
             pass.draw_indirect(slot.args.buffer(), 0);
         }
     }
-
-    pub(crate) fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
-        if self.pickable.is_empty() {
-            return;
-        }
-        pass.set_pipeline(&self.pick);
-        pass.set_bind_group(0, scene, &[]);
-        for entry in &self.pickable {
-            let slot = &self.slots[entry];
-            pass.set_bind_group(1, &slot.rows, &[]);
-            pass.set_bind_group(2, &slot.pick, &[]);
-            pass.draw_indirect(slot.args.buffer(), 0);
-        }
-    }
-
-    pub(crate) fn draw_pick_slice<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
-        if self.pickable.is_empty() {
-            return;
-        }
-        pass.set_pipeline(&self.slice_pick);
-        pass.set_bind_group(0, scene, &[]);
-        for entry in &self.pickable {
-            let slot = &self.slots[entry];
-            pass.set_bind_group(1, &slot.rows, &[]);
-            pass.set_bind_group(2, &slot.pick, &[]);
-            pass.draw_indirect(slot.args.buffer(), 0);
-        }
-    }
-}
-
-fn place(occupied: &mut [(u32, u32)], len: u32) -> u32 {
-    assert!(
-        len > 0,
-        "a splat instance range holds at least one instance"
-    );
-    occupied.sort_unstable();
-    let mut base = 0u32;
-    for (start, end) in occupied.iter().copied() {
-        if end <= base {
-            continue;
-        }
-        if start >= base.saturating_add(len) {
-            break;
-        }
-        base = end;
-    }
-    base
 }

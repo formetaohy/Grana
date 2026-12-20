@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use grana_chart::Page;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use crate::Format;
 use crate::document::{canvas, compose, write_document};

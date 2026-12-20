@@ -2,7 +2,7 @@ use grana_sync::Cancel;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_measure::{ColocPair, ObjectColocValue};
 use grana_object::ObjectAnchor;
 use grana_volume::{Level, NoData, Region};

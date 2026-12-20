@@ -2,6 +2,7 @@ mod axis;
 mod category;
 mod chart;
 mod comparison;
+mod copy;
 mod decor;
 pub mod describe;
 mod distribution;
@@ -21,12 +22,12 @@ mod style;
 pub use axis::{Axis, decimals, number, step};
 pub use chart::{Chart, HEIGHT, Heading, Page, View, WIDTH};
 pub use comparison::{Category, Comparison, Note as ComparisonNote};
-pub use decor::{Brush, BrushKind, Decor, Gates, Highlight};
+pub use decor::{Decor, Gates};
 pub use distribution::paint as distribution;
 pub use histogram::paint as histogram;
 pub use joint::Joint;
 pub use kymograph::KymographChart;
-pub use layout::{Insets, group_at, slot};
+pub use layout::{Insets, slot};
 pub use scatter::paint as scatter;
 pub use series::{
     Band, BandPoint, Curve, CurvePoint, Note, SeriesChart, SeriesPage, paint as series,

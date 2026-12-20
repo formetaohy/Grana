@@ -1,4 +1,4 @@
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::{
     Basin, BasinParts, SampleAccumulator, Seam, SurfacePatches, SurfaceTopology, TopologyInfo,
 };

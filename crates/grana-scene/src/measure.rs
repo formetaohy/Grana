@@ -64,7 +64,7 @@ pub struct Measure {
     origin: Option<MeasureKey>,
     pending: Option<MeasureKey>,
     pending_state: Option<MeasureState>,
-    fault: Option<grana_i18n::Fault>,
+    fault: Option<grana_fault::Fault>,
     materialize_pending: Option<Vec<usize>>,
     deferred_filter: Option<FilterIntent>,
     time: u32,
@@ -120,7 +120,7 @@ impl Measure {
         }
     }
 
-    pub fn take_fault(&mut self) -> Option<grana_i18n::Fault> {
+    pub fn take_fault(&mut self) -> Option<grana_fault::Fault> {
         self.fault.take()
     }
 
@@ -911,7 +911,7 @@ impl Measure {
                             || "an object set".to_string(),
                             |set| format!("object set \"{}\"", set.name()),
                         );
-                        grana_i18n::Fault::external(format!("{fault} while measuring {owner}"))
+                        grana_fault::Fault::external(format!("{fault} while measuring {owner}"))
                     }
                     None => fault,
                 };

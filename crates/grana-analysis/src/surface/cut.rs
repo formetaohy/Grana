@@ -2,8 +2,8 @@ use grana_sync::Cancel;
 use std::sync::Arc;
 
 use glam::Vec3;
+use grana_fault::Fault;
 use grana_geometry::{Bounds, Mesh, MeshVertex, SurfaceShape};
-use grana_i18n::Fault;
 use grana_object::{
     Basin, IntensityTable, ObjectIds, SampleAccumulator, SampleStatistics, SurfaceSet,
     SurfaceStatistics, SurfaceTopology,

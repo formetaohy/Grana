@@ -10,7 +10,7 @@ use grana_volume::{
 };
 use grana_warp::Warps;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use crate::channels::Channels;
 

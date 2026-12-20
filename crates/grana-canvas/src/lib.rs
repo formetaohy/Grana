@@ -1,7 +1,6 @@
 mod atlas;
 mod color;
 mod geometry;
-mod icon;
 mod image;
 mod paint;
 mod record;
@@ -18,15 +17,14 @@ pub use atlas::Atlas;
 pub use color::Color;
 pub use geometry::{Band, Corners, Edges, Rect};
 pub use glam::Vec2;
-pub use icon::{Icon, IconStyle};
 pub use image::ImageAtlas;
 pub use paint::{Instance, Painter};
 pub use record::Mark;
 pub use recorder::Recorder;
 pub use render::{Figure, Renderer};
-pub use style::{Border, Fill, State, Surface};
+pub use style::{Border, Fill};
 pub use text::{Align, Text, TextLayout, TextStyle};
-pub use theme::{Level, Palette, Role, Theme, TypeStyle};
+pub use theme::{Level, Palette, Theme, TypeStyle};
 
 pub struct Canvas {
     renderer: Renderer,

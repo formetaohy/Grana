@@ -7,7 +7,6 @@ pub(crate) const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(crate) const WIDE_FORMAT: TextureFormat = TextureFormat::Rgba32Float;
 pub(crate) const NORMAL_FORMAT: TextureFormat = TextureFormat::Rg16Float;
 pub(crate) const DEPTH_FORMAT: TextureFormat = TextureFormat::Depth32Float;
-pub(crate) const PICK_FORMAT: TextureFormat = TextureFormat::Rg32Uint;
 pub(crate) const VOLUME_DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
 
 pub(crate) struct SceneTarget {

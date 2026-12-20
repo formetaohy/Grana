@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_sync::Cancel;
 
 use crate::local::{BLOCK, Field, admits};

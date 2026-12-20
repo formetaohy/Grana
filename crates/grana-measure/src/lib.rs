@@ -3,6 +3,7 @@ mod classifier;
 mod cluster;
 mod coloc;
 mod column;
+pub mod copy;
 mod correlation;
 pub mod csv;
 mod filter;

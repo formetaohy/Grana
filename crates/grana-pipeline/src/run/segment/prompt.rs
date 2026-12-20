@@ -3,7 +3,7 @@ use grana_sync::Cancel;
 use grana_volume::Level;
 
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use super::Slicer;
 

@@ -1,8 +1,8 @@
 use grana_sync::Cancel;
 use std::ops::{Deref, DerefMut, Range};
 
+use grana_fault::Fault;
 use grana_geometry::MeshVertex;
-use grana_i18n::Fault;
 use grana_object::SampleAccumulator;
 
 use crate::hash::Map;

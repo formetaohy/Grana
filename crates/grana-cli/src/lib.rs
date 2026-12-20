@@ -8,7 +8,6 @@ mod command;
 mod config;
 mod deconvolve;
 mod doctor;
-mod driver;
 mod inspect;
 mod open;
 mod plugin;
@@ -17,7 +16,6 @@ mod protocol;
 mod render;
 mod resources;
 mod selection;
-mod session;
 mod stitch;
 mod surfaces;
 mod synthesize;
@@ -209,7 +207,6 @@ fn execute(command: Command) -> Result<String, Error> {
     match command {
         Command::Inspect(arguments) => inspect::run(arguments),
         Command::Render(arguments) => render::command(arguments),
-        Command::Session(arguments) => session::run(arguments),
         Command::Project { command } => project::run(command),
         Command::Analyze(arguments) => analyze::run(arguments),
         Command::Validate(arguments) => validate::run(arguments),

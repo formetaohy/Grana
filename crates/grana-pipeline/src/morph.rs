@@ -1,5 +1,4 @@
 use grana_chart::DistributionStyle;
-use grana_i18n::Language;
 use grana_measure::Unit;
 use grana_scene::MorphProfile;
 use grana_volume::Space;
@@ -29,18 +28,7 @@ pub fn csv_text(profile: &MorphProfile, space: Space) -> String {
     text
 }
 
-pub fn page(
-    profile: &MorphProfile,
-    title: &str,
-    space: Space,
-    language: Language,
-) -> grana_chart::Page {
+pub fn page(profile: &MorphProfile, title: &str, space: Space) -> grana_chart::Page {
     let unit = Unit::length(space).suffix();
-    grana_chart::morph::page(
-        profile.shape(),
-        title,
-        unit,
-        DistributionStyle::Box,
-        language,
-    )
+    grana_chart::morph::page(profile.shape(), title, unit, DistributionStyle::Box)
 }

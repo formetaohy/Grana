@@ -19,11 +19,9 @@ pub(crate) struct Layouts {
     pub shadow: BindGroupLayout,
     pub styles: BindGroupLayout,
     pub objects: BindGroupLayout,
-    pub pick: BindGroupLayout,
     pub mesh_draw: BindGroupLayout,
     pub splat_cull: BindGroupLayout,
     pub splat_rows: BindGroupLayout,
-    pub splat_pick_slot: BindGroupLayout,
     pub oit_write: BindGroupLayout,
     pub oit_read: BindGroupLayout,
     pub ao_read: BindGroupLayout,
@@ -36,13 +34,11 @@ pub(crate) struct Layouts {
     pub volume_output: BindGroupLayout,
     pub march_band: BindGroupLayout,
     pub volume_march: PipelineLayout,
-    pub volume_pick: PipelineLayout,
     pub volume_composite: PipelineLayout,
     pub volume_slice: PipelineLayout,
     pub mesh_cull_pipeline: PipelineLayout,
     pub splat_slice: PipelineLayout,
     pub splat_oit: PipelineLayout,
-    pub splat_pick: PipelineLayout,
     pub splat_cull_pipeline: PipelineLayout,
     pub ao_pipeline: PipelineLayout,
     pub ao_filter_pipeline: PipelineLayout,
@@ -172,10 +168,6 @@ impl Layouts {
                 storage(2, ShaderStages::COMPUTE, false),
             ],
         });
-        let pick = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.pick.layout"),
-            entries: &[storage(0, ShaderStages::FRAGMENT, true)],
-        });
         let splat_cull = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.splat.cull.layout"),
             entries: &[
@@ -194,10 +186,6 @@ impl Layouts {
                 storage(1, ShaderStages::VERTEX, true),
                 storage(2, ShaderStages::VERTEX, true),
             ],
-        });
-        let splat_pick_slot = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: Some("grana.splat.pick.slot.layout"),
-            entries: &[uniform(0, ShaderStages::FRAGMENT)],
         });
         let oit_write = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("grana.oit.write.layout"),
@@ -290,17 +278,6 @@ impl Layouts {
             ],
             immediate_size: 0,
         });
-        let volume_pick = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("grana.volume.pick.layout"),
-            bind_group_layouts: &[
-                Some(&scene),
-                Some(&level),
-                Some(&atlas),
-                Some(&depth),
-                Some(&occupancy),
-            ],
-            immediate_size: 0,
-        });
         let volume_composite = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("grana.volume.composite.layout"),
             bind_group_layouts: &[
@@ -334,11 +311,6 @@ impl Layouts {
                 None,
                 Some(&depth),
             ],
-            immediate_size: 0,
-        });
-        let splat_pick = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("grana.splat.pick.layout"),
-            bind_group_layouts: &[Some(&scene), Some(&splat_rows), Some(&splat_pick_slot)],
             immediate_size: 0,
         });
         let splat_cull_pipeline = pipeline_layout(
@@ -390,11 +362,9 @@ impl Layouts {
             shadow,
             styles,
             objects,
-            pick,
             mesh_draw,
             splat_cull,
             splat_rows,
-            splat_pick_slot,
             oit_write,
             oit_read,
             ao_read,
@@ -407,13 +377,11 @@ impl Layouts {
             volume_output,
             march_band,
             volume_march,
-            volume_pick,
             volume_composite,
             volume_slice,
             mesh_cull_pipeline,
             splat_slice,
             splat_oit,
-            splat_pick,
             splat_cull_pipeline,
             ao_pipeline,
             ao_filter_pipeline,

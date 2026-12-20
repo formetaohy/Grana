@@ -70,5 +70,5 @@ pub enum Event {
         iterations: u32,
     },
     Done,
-    Failed(grana_i18n::Fault),
+    Failed(grana_fault::Fault),
 }

@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use grana_calibration::Settings;
-use grana_i18n::Fault;
-use grana_i18n::notice::Notice;
+use grana_fault::Fault;
 use grana_measure::{ColocSettings, ColocThresholds};
 use grana_object::SurfaceCut;
 use grana_scene::{Alignment, ObjectKind, ObjectParams, ObjectSetId, Provenance, Scene};
 
+use super::notice::{Notice, What};
 use super::work::{
     CalibrateWork, ClustersWork, ColocFields, ColocWork, DetectJob, DetectLocalizationsWork,
     DetectWork, DistanceProfileWork, DriftWork, EditTarget, EditWork, ImportInteropWork,
@@ -32,7 +32,7 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
             .get(masked_set)
             .is_none_or(|held| held.detected() == 0)
     {
-        return Err(ReplayError::Notice(Notice::MaskChannelNeedsObjectSet));
+        return Err(ReplayError::notice(Notice::MaskChannelNeedsObjectSet));
     }
     let params = object.params();
     let segment = object.provenance().segment().cloned();
@@ -49,7 +49,7 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
             .get(source)
             .map_or("the seed source", |held| held.name())
             .to_string();
-        return Err(ReplayError::Notice(Notice::SeedDetectedNone(source_name)));
+        return Err(ReplayError::notice(Notice::SeedDetectedNone(source_name)));
     }
     let filter_target = scene
         .mask_filter
@@ -61,26 +61,26 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
             None => None,
             Some(source) => {
                 if source == set {
-                    return Err(ReplayError::Notice(Notice::ObjectSetBeLimitedOwn));
+                    return Err(ReplayError::notice(Notice::ObjectSetBeLimitedOwn));
                 }
                 let detected = scene
                     .objects
                     .get(source)
                     .is_some_and(|held| held.detected() > 0);
                 if !detected {
-                    return Err(ReplayError::Notice(Notice::NoDetectedObjects));
+                    return Err(ReplayError::notice(Notice::NoDetectedObjects));
                 }
                 match scene.mask_frames() {
                     Ok(Some(frames)) => Some(frames),
-                    Ok(None) => return Err(ReplayError::Notice(Notice::NoDetectedObjects)),
+                    Ok(None) => return Err(ReplayError::notice(Notice::NoDetectedObjects)),
                     Err(fault) => {
                         let subject = scene
                             .objects
                             .get(source)
                             .map_or("the analysis mask", |held| held.name())
                             .to_string();
-                        return Err(ReplayError::Notice(Notice::context(
-                            grana_i18n::what::What::Detecting,
+                        return Err(ReplayError::notice(Notice::context(
+                            What::Detecting,
                             subject,
                             Notice::fault(fault),
                         )));
@@ -90,7 +90,7 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
         }
     };
     if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::SelectedChannelIntensityRangeDetect,
         ));
     }
@@ -99,16 +99,16 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
             .voxel_range(env.channels.pyramid().level(0))
             .is_none()
     {
-        return Err(ReplayError::Notice(Notice::RegionOutside));
+        return Err(ReplayError::notice(Notice::RegionOutside));
     }
     let job = match (params, segment) {
         (ObjectParams::Cells(params), _) => {
             let Some(source) = seed_source else {
-                return Err(ReplayError::Notice(Notice::CellsGrowNucleusObjectSet));
+                return Err(ReplayError::notice(Notice::CellsGrowNucleusObjectSet));
             };
             let nuclei = scene.objects.get(source).ok_or(Fault::SetLeft)?;
             if nuclei.detected() == 0 {
-                return Err(ReplayError::Notice(Notice::NucleusObjectSetHoldsDetected));
+                return Err(ReplayError::notice(Notice::NucleusObjectSetHoldsDetected));
             }
             DetectJob::Grow(run::GrowRequest::new(
                 channel,
@@ -213,7 +213,7 @@ pub fn import(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
                 set, name, channels, request,
             )))
         }
-        _ => Err(ReplayError::Notice(Notice::OnlyImportedObjectSetReads)),
+        _ => Err(ReplayError::notice(Notice::OnlyImportedObjectSetReads)),
     }
 }
 
@@ -223,7 +223,7 @@ fn ensure_photons(scene: &Scene, set: ObjectSetId) -> Result<(), ReplayError> {
         return Ok(());
     };
     if source.spec().filter().photons() > 0.0 && !source.photons() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::LocalizationTableCarriesPhotonCount,
         ));
     }
@@ -234,7 +234,7 @@ pub fn localize(scene: &Scene, set: ObjectSetId) -> Result<Work, ReplayError> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let name = object.name().to_string();
     ensure_photons(scene, set)?;
-    let plan = run::render_plan(scene, set).map_err(ReplayError::Fault)?;
+    let plan = run::render_plan(scene, set).map_err(ReplayError::from)?;
     let region = scene.region_scope();
     let request = run::LocalizationReportRequest::new(
         set,
@@ -252,7 +252,7 @@ pub fn clusters(scene: &Scene, set: ObjectSetId) -> Result<Work, ReplayError> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let name = object.name().to_string();
     ensure_photons(scene, set)?;
-    let plan = run::cluster_plan(scene, set).map_err(ReplayError::Fault)?;
+    let plan = run::cluster_plan(scene, set).map_err(ReplayError::from)?;
     let request = run::LocalizationClusterRequest::new(
         set,
         plan.revision,
@@ -275,7 +275,7 @@ pub fn relation(
         return Err(Fault::SetLeft.into());
     };
     if to.detected() == 0 {
-        return Err(ReplayError::Notice(Notice::TargetObjectSetHoldsObjects));
+        return Err(ReplayError::notice(Notice::TargetObjectSetHoldsObjects));
     }
     let source_name = from.name().to_string();
     let target_name = to.name().to_string();
@@ -303,7 +303,7 @@ pub fn coloc(
     env: &Env<'_>,
     thresholds: Option<ColocThresholds>,
 ) -> Result<Work, ReplayError> {
-    let pair = scene.coloc.pair().ok_or(ReplayError::Notice(
+    let pair = scene.coloc.pair().ok_or(ReplayError::notice(
         Notice::DatasetNeedsTwoChannelsColocalize,
     ))?;
     let settings: ColocSettings = scene.coloc.settings();
@@ -311,7 +311,7 @@ pub fn coloc(
         .iter()
         .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
     {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::SelectedChannelsIntensityRangeColocalize,
         ));
     }
@@ -321,7 +321,7 @@ pub fn coloc(
             .voxel_range(env.channels.pyramid().level(0))
             .is_none()
     {
-        return Err(ReplayError::Notice(Notice::RegionOutside));
+        return Err(ReplayError::notice(Notice::RegionOutside));
     }
     let mask_id = scene.mask.map(|mask| mask.raw());
     let roi = match scene.mask {
@@ -332,19 +332,19 @@ pub fn coloc(
                 .get(mask)
                 .is_some_and(|held| held.detected() > 0);
             if !detected {
-                return Err(ReplayError::Notice(Notice::NoDetectedObjects));
+                return Err(ReplayError::notice(Notice::NoDetectedObjects));
             }
             match scene.mask_frames() {
                 Ok(Some(frames)) => Some(frames),
-                Ok(None) => return Err(ReplayError::Notice(Notice::NoDetectedObjects)),
+                Ok(None) => return Err(ReplayError::notice(Notice::NoDetectedObjects)),
                 Err(fault) => {
                     let subject = scene
                         .objects
                         .get(mask)
                         .map_or("the analysis mask", |held| held.name())
                         .to_string();
-                    return Err(ReplayError::Notice(Notice::context(
-                        grana_i18n::what::What::Measuring,
+                    return Err(ReplayError::notice(Notice::context(
+                        What::Measuring,
                         subject,
                         Notice::fault(fault),
                     )));
@@ -370,14 +370,14 @@ pub fn object_coloc(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Wo
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     let name = object.name().to_string();
     if object.detected() == 0 {
-        return Err(ReplayError::Notice(Notice::NoObjectsToColocalize(name)));
+        return Err(ReplayError::notice(Notice::NoObjectsToColocalize(name)));
     }
-    let pair = scene.coloc.pair().ok_or(ReplayError::Notice(
+    let pair = scene.coloc.pair().ok_or(ReplayError::notice(
         Notice::DatasetNeedsTwoChannelsColocalize,
     ))?;
     let measured = object.measured_channels();
     if pair.a() >= measured || pair.b() >= measured {
-        return Err(ReplayError::Notice(Notice::PairChannelsBeyond(
+        return Err(ReplayError::notice(Notice::PairChannelsBeyond(
             name, measured,
         )));
     }
@@ -385,7 +385,7 @@ pub fn object_coloc(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Wo
         .iter()
         .any(|channel| scene.dataset.channels()[*channel].intensity().span() <= 0.0)
     {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::SelectedChannelsIntensityRangeColocalize,
         ));
     }
@@ -395,7 +395,7 @@ pub fn object_coloc(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Wo
             .voxel_range(env.channels.pyramid().level(0))
             .is_none()
     {
-        return Err(ReplayError::Notice(Notice::RegionOutside));
+        return Err(ReplayError::notice(Notice::RegionOutside));
     }
     let drifts = scene.drifts().clone();
     let source = object.source();
@@ -420,7 +420,7 @@ pub fn distance_profile(
         return Err(Fault::DistanceProfileKind { name }.into());
     }
     if object.detected() == 0 {
-        return Err(ReplayError::Notice(Notice::NoObjectsToProfile(name)));
+        return Err(ReplayError::notice(Notice::NoObjectsToProfile(name)));
     }
     let names = scene
         .dataset
@@ -482,7 +482,7 @@ pub fn edit(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Repl
                 target, channel, strokes, drifts,
             )))
         }
-        _ => Err(ReplayError::Fault(Fault::NoEdits { name })),
+        _ => Err(ReplayError::from(Fault::NoEdits { name })),
     }
 }
 
@@ -538,23 +538,23 @@ pub fn drift(
 ) -> Result<Work, ReplayError> {
     let frames = scene.frame_count();
     if frames < 2 {
-        return Err(ReplayError::Notice(Notice::DatasetHoldsOneFrameAlign));
+        return Err(ReplayError::notice(Notice::DatasetHoldsOneFrameAlign));
     }
     if channel >= scene.dataset.channels().len() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::ProtocolAlignsChannelDatasetDoes,
         ));
     }
     if channel >= scene.base_channels() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::DriftCorrectionAlignsStoredChannel,
         ));
     }
     if reference >= frames {
-        return Err(ReplayError::Notice(Notice::ProtocolAlignsFrameDatasetDoes));
+        return Err(ReplayError::notice(Notice::ProtocolAlignsFrameDatasetDoes));
     }
     if scene.dataset.channels()[channel].intensity().span() <= 0.0 {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::SelectedChannelIntensityRangeAlign,
         ));
     }
@@ -568,17 +568,17 @@ pub fn drift(
 pub fn localization_drift(scene: &Scene, set: ObjectSetId) -> Result<Work, ReplayError> {
     let object = scene.objects.get(set).ok_or(Fault::SetLeft)?;
     if object.kind() != ObjectKind::Spots {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::LocalizationDriftAlignsSpotObject,
         ));
     }
     if object.localization().is_none() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::ObjectSetCarriesLocalizationTable,
         ));
     }
     if scene.frame_count() < 2 {
-        return Err(ReplayError::Notice(Notice::DatasetHoldsOneFrameAlign));
+        return Err(ReplayError::notice(Notice::DatasetHoldsOneFrameAlign));
     }
     let name = object.name().to_string();
     let channel = object.channel();
@@ -590,10 +590,10 @@ pub fn localization_drift(scene: &Scene, set: ObjectSetId) -> Result<Work, Repla
 
 pub fn register(scene: &Scene, env: &Env<'_>, reference: usize) -> Result<Work, ReplayError> {
     if scene.base_channels() < 2 {
-        return Err(ReplayError::Notice(Notice::DatasetHoldsOneChannelRegister));
+        return Err(ReplayError::notice(Notice::DatasetHoldsOneChannelRegister));
     }
     if reference >= scene.base_channels() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::ChannelRegistrationAlignsStoredChannel,
         ));
     }
@@ -614,10 +614,10 @@ pub struct FiducialPlan {
 
 pub fn fiducial(scene: &Scene, reference: usize) -> Result<FiducialPlan, ReplayError> {
     if scene.base_channels() < 2 {
-        return Err(ReplayError::Notice(Notice::DatasetHoldsOneChannelRegister));
+        return Err(ReplayError::notice(Notice::DatasetHoldsOneChannelRegister));
     }
     if reference >= scene.base_channels() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::ChannelRegistrationAlignsStoredChannel,
         ));
     }
@@ -636,7 +636,7 @@ pub fn fiducial(scene: &Scene, reference: usize) -> Result<FiducialPlan, ReplayE
         .find(|(_, channel)| *channel == reference)
         .map(|(set, _)| *set)
     else {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::SelectedChannelCarriesLocalizationTable,
         ));
     };
@@ -650,7 +650,7 @@ pub fn fiducial(scene: &Scene, reference: usize) -> Result<FiducialPlan, ReplayE
         moving.push(*set);
     }
     if moving.is_empty() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::AnotherChannelNeedsLocalizationTable,
         ));
     }
@@ -694,7 +694,7 @@ pub fn calibrate(
     separation: f32,
 ) -> Result<Work, ReplayError> {
     if source >= scene.base_channels() {
-        return Err(ReplayError::Notice(
+        return Err(ReplayError::notice(
             Notice::PointSpreadFunctionCalibratedStored,
         ));
     }

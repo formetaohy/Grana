@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::{
     Basin, ObjectAnchor, SampleAccumulator, SurfaceEdit, SurfaceEditKind, SurfaceSet,
     SurfaceTopology,

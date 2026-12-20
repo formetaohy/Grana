@@ -22,7 +22,7 @@ use std::sync::Arc;
 use bytemuck::cast_slice;
 use glam::Vec3;
 use grana_display::Camera;
-use grana_gpu::{Pipelines, Poll, Readback};
+use grana_gpu::Pipelines;
 use grana_volume::{BrickRequest, Clip, Damage, Level, PackedBrick, Pyramid, Region, RequestSet};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, CommandEncoder, Device, Extent3d, LoadOp,
@@ -41,7 +41,6 @@ use crate::mesh::{MeshPasses, SurfaceInfo};
 use crate::oit::Oit;
 use crate::oit_resolve::OitResolve;
 use crate::overlay::Overlays;
-use crate::pick::{self, PICK_ROW, PickId, PickTarget};
 use crate::present::Present;
 use crate::profile::Profiler;
 use crate::reserve;
@@ -61,18 +60,7 @@ const INTERACTIVE_SAMPLES: u32 = 64;
 
 const CAPTURE_SAMPLES: u32 = 256;
 
-const PICK_LIFETIME: u64 = 2;
-
 const UNIT: f32 = 65535.0;
-
-#[derive(Default)]
-pub(super) struct PickState {
-    target: Option<PickTarget>,
-    readback: Option<Readback>,
-    pending: bool,
-    issued: u64,
-    ranges: Option<Vec<crate::splat::Range>>,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewInfo {
@@ -405,7 +393,6 @@ pub struct Renderer {
     overlay: Overlays,
     viewports: HashMap<SlotId, [u32; 4]>,
     regions: HashMap<SlotId, [u32; 4]>,
-    picks: HashMap<SlotId, PickState>,
     sequence: u64,
     infos: HashMap<SlotId, FrameInfo>,
     waits: u64,
@@ -505,7 +492,6 @@ impl Renderer {
             overlay,
             viewports: HashMap::new(),
             regions: HashMap::new(),
-            picks: HashMap::new(),
             sequence: 0,
             infos: HashMap::new(),
             waits: 0,
@@ -545,7 +531,6 @@ impl Renderer {
         self.sliced.remove(&slot);
         self.viewports.remove(&slot);
         self.regions.remove(&slot);
-        self.picks.remove(&slot);
         self.infos.remove(&slot);
         self.stamps.remove(&slot);
         self.times.remove(&slot);
@@ -712,10 +697,6 @@ impl Renderer {
         self.sliced.clear();
         self.viewports.clear();
         self.regions.clear();
-        for pick in self.picks.values_mut() {
-            pick.readback = None;
-            pick.pending = false;
-        }
         self.infos.clear();
         self.stamps.clear();
         self.sections.clear();
@@ -923,10 +904,6 @@ impl Renderer {
                     self.sliced.clear();
                     self.viewports.clear();
                     self.regions.clear();
-                    for pick in self.picks.values_mut() {
-                        pick.readback = None;
-                        pick.pending = false;
-                    }
                     self.infos.clear();
                     self.stamps.clear();
                     return Ok((installed, plan));
@@ -1444,276 +1421,6 @@ impl Renderer {
             self.wanted = count;
             self.residency_target = 0;
         }
-    }
-
-    pub fn request_pick(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        slot: SlotId,
-        point: [u32; 2],
-    ) -> bool {
-        if self.pick_pending(slot) {
-            return false;
-        }
-        let Some(region) = self.viewports.get(&slot).copied() else {
-            return false;
-        };
-        let inside = point[0] >= region[0]
-            && point[0] < region[0] + region[2]
-            && point[1] >= region[1]
-            && point[1] < region[1] + region[3];
-        if !inside {
-            return false;
-        }
-        let offset = [point[0] - region[0], point[1] - region[1]];
-        let Some(resources) = self.resources.as_ref() else {
-            return false;
-        };
-        let Some(objects) = self
-            .targets
-            .current(slot)
-            .map(|target| target.scene.depth_group())
-        else {
-            return false;
-        };
-        let group = resources.scene.group();
-        let Self {
-            meshes,
-            splats,
-            sections,
-            volume: volume_pass,
-            picks,
-            sequence,
-            sliced,
-            ..
-        } = self;
-        let sliced = sliced.get(&slot).copied().unwrap_or_default();
-        let pick = picks.entry(slot).or_default();
-        let PickState {
-            target: pick_target,
-            readback: pick_readback,
-            pending: pick_pending,
-            issued: pick_issued,
-            ranges: pick_ranges,
-        } = pick;
-        let target = PickTarget::ensure(device, pick_target);
-        let readback = pick_readback
-            .get_or_insert_with(|| Readback::new(device, "grana.pick.readback", PICK_ROW, 1));
-        let Some(staging) = readback.reserve() else {
-            return false;
-        };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.pick"),
-        });
-        if sliced {
-            {
-                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                    label: Some("grana.pick.section.pass"),
-                    color_attachments: &[Some(RenderPassColorAttachment {
-                        view: target.view(),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: Operations {
-                            load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                        view: target.depth(),
-                        depth_ops: Some(Operations {
-                            load: LoadOp::Clear(1.0),
-                            store: StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                pass.set_viewport(
-                    -(offset[0] as f32),
-                    -(offset[1] as f32),
-                    region[2] as f32,
-                    region[3] as f32,
-                    0.0,
-                    1.0,
-                );
-                pass.set_scissor_rect(0, 0, 1, 1);
-                sections.draw_pick(&mut pass, group);
-            }
-            {
-                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                    label: Some("grana.pick.pass"),
-                    color_attachments: &[Some(RenderPassColorAttachment {
-                        view: target.view(),
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: Operations {
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                        view: target.depth(),
-                        depth_ops: Some(Operations {
-                            load: LoadOp::Load,
-                            store: StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    ..Default::default()
-                });
-                pass.set_viewport(
-                    -(offset[0] as f32),
-                    -(offset[1] as f32),
-                    region[2] as f32,
-                    region[3] as f32,
-                    0.0,
-                    1.0,
-                );
-                pass.set_scissor_rect(0, 0, 1, 1);
-                if let Some(splats) = splats.as_ref() {
-                    splats.draw_pick_slice(&mut pass, group);
-                }
-            }
-        } else {
-            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("grana.pick.pass"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: target.view(),
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: target.depth(),
-                    depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.0),
-                        store: StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
-            pass.set_viewport(
-                -(offset[0] as f32),
-                -(offset[1] as f32),
-                region[2] as f32,
-                region[3] as f32,
-                0.0,
-                1.0,
-            );
-            pass.set_scissor_rect(0, 0, 1, 1);
-            volume_pass.pick(
-                &mut pass,
-                crate::volume::PickFrame {
-                    scene: resources.scene.group(),
-                    level: &resources.level_group,
-                    atlas: resources.atlas.group(),
-                    object: objects,
-                    occupancy: &resources.occupancy_group,
-                },
-            );
-            if let Some(meshes) = meshes.as_ref() {
-                meshes.draw_pick(&mut pass);
-            }
-            if let Some(splats) = splats.as_ref() {
-                splats.draw_pick(&mut pass, group);
-            }
-        }
-        readback.stage_pixel(&mut encoder, staging, target.color(), PICK_ROW);
-        let submitted = queue.submit([encoder.finish()]);
-        readback.submitted(submitted);
-        readback.register();
-        *pick_ranges = splats.as_ref().map(SplatPasses::ranges);
-        *pick_pending = true;
-        *pick_issued = *sequence;
-        true
-    }
-
-    pub fn poll_pick(&mut self, device: &Device, slot: SlotId) -> Result<Option<PickId>, String> {
-        let sequence = self.sequence;
-        let Some(pick) = self.picks.get_mut(&slot) else {
-            return Ok(None);
-        };
-        if !pick.pending {
-            return Ok(None);
-        }
-        if sequence.wrapping_sub(pick.issued) > PICK_LIFETIME {
-            pick.pending = false;
-            pick.readback = None;
-            pick.ranges = None;
-            return Ok(Some(PickId::Expired));
-        }
-        let Some(readback) = pick.readback.as_mut() else {
-            return Ok(None);
-        };
-        let Some(raw) = readback.take_with(device, Poll::Now, |_, bytes| pick::decode(bytes))?
-        else {
-            return Ok(None);
-        };
-        pick.pending = false;
-        Ok(Some(match raw {
-            pick::Raw::None => PickId::None,
-            pick::Raw::Style(index) => PickId::Style(index),
-            pick::Raw::Label { channel, label } => PickId::Label { channel, label },
-            pick::Raw::Splat(index) => match pick.ranges.take().as_deref() {
-                Some(ranges) => match SplatPasses::resolve(ranges, index) {
-                    Some((key, level, index)) => PickId::Splat { key, level, index },
-                    None => PickId::None,
-                },
-                None => PickId::None,
-            },
-        }))
-    }
-
-    pub fn pick_pending(&self, slot: SlotId) -> bool {
-        self.picks.get(&slot).is_some_and(|pick| pick.pending)
-    }
-
-    pub fn present_only(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        slot: SlotId,
-        surface: &TextureView,
-        exposure: f32,
-        transparent: bool,
-    ) -> Result<bool, String> {
-        assert!(
-            exposure.is_finite() && exposure > 0.0,
-            "an exposure scales radiance by a positive factor"
-        );
-        let Some(viewport) = self.viewports.get(&slot).copied() else {
-            return Ok(false);
-        };
-        let Some(region) = self.regions.get(&slot).copied() else {
-            return Ok(false);
-        };
-        let Some(target) = self.targets.current(slot) else {
-            return Ok(false);
-        };
-        if target.camera.is_none() {
-            return Ok(false);
-        }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("grana.present.only"),
-        });
-        self.transfer.encode(&mut encoder);
-        self.present.write(
-            &mut self.transfer,
-            &mut encoder,
-            exposure,
-            transparent,
-            resolve::coverage(region, target.size),
-        );
-        self.present
-            .present(&mut encoder, surface, &target.present_group, viewport);
-        let (counters, _) = self.transfer.submit(encoder, queue)?;
-        self.transferred += counters;
-        Ok(true)
     }
 
     pub fn present_picture(

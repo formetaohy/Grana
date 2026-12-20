@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use grana_assign::{self as assign, Edge};
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_sync::Cancel;
 use grana_warp::Warp;
 

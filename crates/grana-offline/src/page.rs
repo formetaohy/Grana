@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::plan::{Destination, Plan};
 
-pub(crate) fn write(plan: &Plan) -> Option<Result<PathBuf, grana_i18n::Fault>> {
+pub(crate) fn write(plan: &Plan) -> Option<Result<PathBuf, grana_fault::Fault>> {
     let Destination::Chart { path, page } = plan.destination() else {
         return None;
     };

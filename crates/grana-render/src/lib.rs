@@ -21,7 +21,6 @@ mod oit_resolve;
 mod overlay;
 mod sobol;
 
-mod pick;
 mod planner;
 mod present;
 mod profile;
@@ -50,7 +49,6 @@ pub use image::{
 pub use label::{LABEL_LIMIT, Label, Labels, label_span};
 pub use mask::BrickMask;
 pub use mesh::SurfaceInfo;
-pub use pick::PickId;
 pub use profile::{Phase, Profile};
 pub use renderer::{
     Cadence, Delivery, Frame, FrameInfo, FrameParts, Placement, Renderer, Requests, SlotId,

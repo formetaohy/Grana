@@ -5,7 +5,7 @@ use grana_calibration::{Settings, calibrate as measure};
 use grana_image::Image;
 
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub fn calibrate(
     image: Arc<Image>,

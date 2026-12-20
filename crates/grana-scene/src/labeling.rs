@@ -30,16 +30,19 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         name: &str,
-    ) -> Result<u32, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::EditSetLeft)?;
+    ) -> Result<u32, grana_fault::Fault> {
+        let set = self
+            .objects
+            .get(id)
+            .ok_or(grana_fault::Fault::EditSetLeft)?;
         if !labelable(set.kind()) {
-            return Err(grana_i18n::Fault::ManualLabelKind {
+            return Err(grana_fault::Fault::ManualLabelKind {
                 name: set.name().to_string(),
             });
         }
         let name = name.trim();
         if name.is_empty() {
-            return Err(grana_i18n::Fault::ManualLabelName);
+            return Err(grana_fault::Fault::ManualLabelName);
         }
         let mut columns = set.external_columns().to_vec();
         let existing = columns
@@ -49,17 +52,17 @@ impl Scene {
             Some(index) => {
                 let column = &columns[index];
                 let Some(categories) = column.categories() else {
-                    return Err(grana_i18n::Fault::ManualLabelDuplicate {
+                    return Err(grana_fault::Fault::ManualLabelDuplicate {
                         name: MANUAL_LABEL_KEY.to_string(),
                     });
                 };
                 if categories.iter().any(|held| held == name) {
-                    return Err(grana_i18n::Fault::ManualLabelDuplicate {
+                    return Err(grana_fault::Fault::ManualLabelDuplicate {
                         name: name.to_string(),
                     });
                 }
                 if categories.len() >= MANUAL_LABEL_MAXIMUM {
-                    return Err(grana_i18n::Fault::ManualLabelLimit {
+                    return Err(grana_fault::Fault::ManualLabelLimit {
                         limit: MANUAL_LABEL_MAXIMUM,
                     });
                 }
@@ -102,10 +105,13 @@ impl Scene {
         time: u32,
         objects: &[ObjectId],
         label: Option<u32>,
-    ) -> Result<bool, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::EditSetLeft)?;
+    ) -> Result<bool, grana_fault::Fault> {
+        let set = self
+            .objects
+            .get(id)
+            .ok_or(grana_fault::Fault::EditSetLeft)?;
         if !labelable(set.kind()) {
-            return Err(grana_i18n::Fault::ManualLabelKind {
+            return Err(grana_fault::Fault::ManualLabelKind {
                 name: set.name().to_string(),
             });
         }
@@ -119,7 +125,7 @@ impl Scene {
                 .and_then(|frame| frame.index_of(*object))
                 .is_none()
             {
-                return Err(grana_i18n::Fault::ManualLabelObject {
+                return Err(grana_fault::Fault::ManualLabelObject {
                     time,
                     object: object.raw(),
                 });
@@ -132,21 +138,21 @@ impl Scene {
         else {
             return match label {
                 None => Ok(false),
-                Some(_) => Err(grana_i18n::Fault::ManualLabelColumn {
+                Some(_) => Err(grana_fault::Fault::ManualLabelColumn {
                     name: set.name().to_string(),
                 }),
             };
         };
         let column = &set.external_columns()[position];
         let Some(categories) = column.categories() else {
-            return Err(grana_i18n::Fault::ManualLabelColumn {
+            return Err(grana_fault::Fault::ManualLabelColumn {
                 name: set.name().to_string(),
             });
         };
         if let Some(code) = label
             && code as usize >= categories.len()
         {
-            return Err(grana_i18n::Fault::ManualLabelCode { code });
+            return Err(grana_fault::Fault::ManualLabelCode { code });
         }
         let mut codes = column
             .code_values()

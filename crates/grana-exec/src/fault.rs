@@ -26,8 +26,8 @@ impl Fault {
         Self { detail }
     }
 
-    pub fn describe(&self, subject: &str) -> grana_i18n::Fault {
-        grana_i18n::Fault::InternalFault {
+    pub fn describe(&self, subject: &str) -> grana_fault::Fault {
+        grana_fault::Fault::InternalFault {
             subject: subject.to_string(),
             detail: self.detail.clone(),
         }

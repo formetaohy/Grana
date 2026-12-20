@@ -13,12 +13,12 @@ pub enum RelationMetric {
 impl RelationMetric {
     pub const ALL: [Self; 4] = [Self::Contact, Self::Distance, Self::Overlap, Self::Center];
 
-    pub fn name(self, language: grana_i18n::Language) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Contact => grana_i18n::relation::contact(language),
-            Self::Distance => grana_i18n::relation::distance(language),
-            Self::Overlap => grana_i18n::relation::overlap(language),
-            Self::Center => grana_i18n::relation::centre(language),
+            Self::Contact => crate::copy::contact(),
+            Self::Distance => crate::copy::distance(),
+            Self::Overlap => crate::copy::overlap(),
+            Self::Center => crate::copy::centre(),
         }
     }
 

@@ -22,7 +22,7 @@ pub struct CaptureRequest {
 }
 
 pub trait Capture: Send + Sync {
-    fn open(&self) -> Result<(), grana_i18n::Fault>;
+    fn open(&self) -> Result<(), grana_fault::Fault>;
 
     fn capture(
         &self,
@@ -31,7 +31,7 @@ pub trait Capture: Send + Sync {
         request: &CaptureRequest,
         cancel: &Cancel,
         path: &Path,
-    ) -> Result<(), grana_i18n::Fault>;
+    ) -> Result<(), grana_fault::Fault>;
 }
 
 pub type CaptureFactory = Arc<dyn Fn() -> Arc<dyn Capture> + Send + Sync>;

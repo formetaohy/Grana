@@ -3,7 +3,7 @@ use std::ops::Range;
 
 pub use distance::{DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceSide, DistanceStat};
 use glam::Vec3;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_volume::{Extent, Stretch, VoxelData};
 
 const SAMPLE_LIMIT: usize = 4096;

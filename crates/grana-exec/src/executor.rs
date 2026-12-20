@@ -122,15 +122,15 @@ impl Queue {
     }
 }
 
-fn poisoned() -> grana_i18n::Fault {
-    grana_i18n::Fault::InternalFault {
+fn poisoned() -> grana_fault::Fault {
+    grana_fault::Fault::InternalFault {
         subject: "the executor".to_string(),
         detail: "a lock was poisoned by a panicked holder".to_string(),
     }
 }
 
-fn shut() -> grana_i18n::Fault {
-    grana_i18n::Fault::InternalFault {
+fn shut() -> grana_fault::Fault {
+    grana_fault::Fault::InternalFault {
         subject: "the executor".to_string(),
         detail: "the executor is shut down".to_string(),
     }
@@ -222,7 +222,7 @@ impl Executor {
     pub fn submit(
         &self,
         work: impl FnOnce(&Cancel) + Send + 'static,
-    ) -> Result<Job, grana_i18n::Fault> {
+    ) -> Result<Job, grana_fault::Fault> {
         self.submit_with(Priority::Immediate, work)
     }
 
@@ -230,7 +230,7 @@ impl Executor {
         &self,
         priority: Priority,
         work: impl FnOnce(&Cancel) + Send + 'static,
-    ) -> Result<Job, grana_i18n::Fault> {
+    ) -> Result<Job, grana_fault::Fault> {
         let cancel = Cancel::new();
         let mut work = Some(work);
         let mut state = self.lock()?;
@@ -266,7 +266,7 @@ impl Executor {
         &self,
         priority: Priority,
         work: impl FnOnce(&Cancel) + Send + 'static,
-    ) -> Result<Submission, grana_i18n::Fault> {
+    ) -> Result<Submission, grana_fault::Fault> {
         if self.inner.closed.load(Ordering::Relaxed) {
             return Err(shut());
         }
@@ -298,7 +298,7 @@ impl Executor {
         items: Vec<T>,
         size: usize,
         work: F,
-    ) -> Result<(Job, Vec<T>), grana_i18n::Fault>
+    ) -> Result<(Job, Vec<T>), grana_fault::Fault>
     where
         T: Send + 'static,
         F: Fn(&Cancel, T) + Send + Sync + 'static,
@@ -343,7 +343,7 @@ impl Executor {
         Ok((Job { cancel }, unsent))
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, State>, grana_i18n::Fault> {
+    fn lock(&self) -> Result<MutexGuard<'_, State>, grana_fault::Fault> {
         self.inner.state.lock().map_err(|_| poisoned())
     }
 }

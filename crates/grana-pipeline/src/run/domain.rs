@@ -18,7 +18,7 @@ impl Domain {
         &self,
         roi: Option<&Roi>,
         time: u32,
-    ) -> Result<Option<Mask>, grana_i18n::Fault> {
+    ) -> Result<Option<Mask>, grana_fault::Fault> {
         let shaped = match roi {
             Some(roi) => Some(roi.mask(self.level, time)?),
             None => None,

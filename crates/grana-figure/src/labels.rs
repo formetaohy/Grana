@@ -58,7 +58,7 @@ impl Depth {
     }
 }
 
-pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_i18n::Fault> {
+pub fn labels(scene: &Scene, time: u32) -> Result<Vec<Label>, grana_fault::Fault> {
     let clip = scene.clip;
     let selection_index = scene.selection_index();
     let mut labels = Vec::new();

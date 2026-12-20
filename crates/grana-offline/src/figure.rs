@@ -4,7 +4,7 @@ use grana_display::Camera;
 use grana_figure::{AnnotationItem, Caption, Label, Legend, PlacedAnnotation, PlacedLabel};
 
 pub(crate) struct Figure<'a> {
-    pub(crate) viewport: &'a grana_engine::Viewport,
+    pub(crate) viewport: &'a crate::Viewport,
     pub(crate) camera: &'a Camera,
     pub(crate) labels: &'a [Label],
     pub(crate) annotations: &'a [AnnotationItem],

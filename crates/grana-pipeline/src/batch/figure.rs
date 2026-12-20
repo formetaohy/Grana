@@ -1,11 +1,10 @@
 use grana_board::{Axis as BoardAxis, Content, LegendItem, PanelKind};
 use grana_chart::DistributionStyle;
-use grana_i18n::{Fault, Language};
+use grana_fault::Fault;
 use grana_page::Recorded;
 use grana_volume::{ORIENTATION_KEY, Space};
 use serde::{Deserialize, Serialize};
 
-use super::pipeline;
 use super::{Plan, Row, artifact};
 
 pub(super) const CAPTURE: &str = "figure.toml";
@@ -50,7 +49,6 @@ pub(super) fn write(
     if figure.panels.is_empty() {
         return Ok(Vec::new());
     }
-    let language = pipeline::language();
     let has_views = figure.view_panels().next().is_some();
     let has_plot = figure
         .panels
@@ -141,15 +139,11 @@ pub(super) fn write(
                             };
                             Some(Built::View(raster, held.world_per_point, space))
                         });
-                    found.unwrap_or_else(|| {
-                        Built::Missing(grana_i18n::board::missing_view(language).to_string())
-                    })
+                    found.unwrap_or_else(|| Built::Missing(crate::copy::missing_view().to_string()))
                 }
                 PanelKind::Plot => match &plotted {
                     Some(recorded) => Built::Recorded(recorded.clone()),
-                    None => {
-                        Built::Missing(grana_i18n::board::unavailable_chart(language).to_string())
-                    }
+                    None => Built::Missing(crate::copy::unavailable_chart().to_string()),
                 },
                 PanelKind::Comparison {
                     metric,
@@ -162,10 +156,9 @@ pub(super) fn write(
                     *axis,
                     group.as_deref(),
                     key.as_deref(),
-                    language,
                 ) {
                     Some(page) => Built::Chart(page),
-                    None => Built::Missing(grana_i18n::board::no_comparison(language).to_string()),
+                    None => Built::Missing(crate::copy::no_comparison().to_string()),
                 },
                 PanelKind::Note { .. } => Built::Note,
             };
@@ -185,7 +178,7 @@ pub(super) fn write(
                 Built::Missing(message) => Content::Unavailable(message.as_str()),
             })
             .collect::<Vec<_>>();
-        pages.push(grana_board::page(figure, &contents, &legends, language)?);
+        pages.push(grana_board::page(figure, &contents, &legends)?);
     }
     if pages.is_empty() {
         return Ok(pages);
@@ -225,7 +218,6 @@ fn comparison_page(
     axis: BoardAxis,
     group: Option<&str>,
     key: Option<&str>,
-    language: Language,
 ) -> Option<grana_chart::Page> {
     let index = match metric.filter(|name| !name.is_empty()) {
         Some(name) => report
@@ -249,7 +241,6 @@ fn comparison_page(
         group: group.filter(|name| !name.is_empty()),
         key: key.filter(|name| !name.is_empty()),
         style: DistributionStyle::Box,
-        language,
     })
     .map(|built| built.page)
 }

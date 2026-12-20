@@ -18,7 +18,6 @@ struct SectionOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) world: vec3<f32>,
-    @location(2) @interpolate(flat) pick: u32,
     @location(3) @interpolate(flat) visible: f32,
 }
 
@@ -36,7 +35,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> SectionOutput {
     );
     output.color = style.color;
     output.world = world;
-    output.pick = style_index + 1u;
     output.visible = style.flags.x;
     return output;
 }
@@ -54,10 +52,6 @@ struct SectionFragment {
     @builtin(frag_depth) depth: f32,
 }
 
-struct SectionPick {
-    @location(0) id: vec2<u32>,
-    @builtin(frag_depth) depth: f32,
-}
 
 @fragment
 fn fs_main(input: SectionOutput) -> SectionFragment {
@@ -70,13 +64,3 @@ fn fs_main(input: SectionOutput) -> SectionFragment {
     return output;
 }
 
-@fragment
-fn fs_pick(input: SectionOutput) -> SectionPick {
-    if (!painted(input)) {
-        discard;
-    }
-    var output: SectionPick;
-    output.id = vec2<u32>(1u, input.pick);
-    output.depth = input.clip_position.z / input.clip_position.w;
-    return output;
-}

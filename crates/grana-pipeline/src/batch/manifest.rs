@@ -3,7 +3,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use grana_exec::Cancel;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_protocol::{Protocol, ProtocolDigest};
 use grana_report::{ComparisonReport, Quality, comparison_of};
 use grana_volume::Fingerprint;

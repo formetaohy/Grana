@@ -980,7 +980,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1004,7 +1004,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1028,7 +1028,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1052,7 +1052,7 @@ impl Builder<'_> {
                 let plan = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene
@@ -1076,7 +1076,7 @@ impl Builder<'_> {
                 let strokes = edits
                     .iter()
                     .map(|edit| edit.clone().edit())
-                    .collect::<Result<Vec<_>, grana_i18n::Fault>>()
+                    .collect::<Result<Vec<_>, grana_fault::Fault>>()
                     .map_err(|fault| ProtocolError::Invalid(fault.to_string()))?;
                 let id = self
                     .scene

@@ -3,7 +3,7 @@ use grana_canvas::{Corners, Painter, Rect};
 use grana_measure::Histogram;
 
 use crate::axis::Axis;
-use crate::decor::{Brush, BrushKind, Decor, Highlight};
+use crate::decor::Decor;
 use crate::distribution::empty_style;
 use crate::grid;
 use crate::style::Style;
@@ -13,7 +13,7 @@ pub fn paint(
     rect: Rect,
     histogram: &Histogram,
     style: &Style,
-    decor: &Decor<'_>,
+    decor: &Decor,
     empty: Option<&str>,
 ) {
     let metrics = style.metrics;
@@ -75,50 +75,6 @@ pub fn paint(
             );
         }
     }
-    if let Some(brush) = decor
-        .brush
-        .filter(|brush| brush.kind == BrushKind::Rectangle)
-    {
-        let band = brush_band(frame, brush);
-        painter.rect(
-            Rect::from_min_max(
-                Vec2::new(band.0, frame.min.y),
-                Vec2::new(band.1, frame.max.y),
-            ),
-            Corners::ZERO,
-            accent.with_alpha(0.06),
-        );
-        for pixel in [band.0, band.1] {
-            painter.segment(
-                Vec2::new(pixel, frame.min.y),
-                Vec2::new(pixel, frame.max.y),
-                0.8,
-                accent.with_alpha(0.52),
-            );
-        }
-    }
-    if let Some(Highlight::Value(value)) = decor.highlight {
-        let pixel = x.x(frame, value);
-        painter.segment(
-            Vec2::new(pixel, frame.min.y),
-            Vec2::new(pixel, frame.max.y),
-            1.4,
-            accent,
-        );
-        painter.rect(
-            Rect::from_center_size(Vec2::new(pixel, frame.max.y - 4.0), Vec2::splat(5.0)),
-            Corners::capsule(),
-            accent,
-        );
-    }
-    if let Some(pointer) = decor.pointer {
-        painter.segment(
-            Vec2::new(pointer.x, frame.min.y),
-            Vec2::new(pointer.x, frame.max.y),
-            0.6,
-            palette.on_surface().with_alpha(0.12),
-        );
-    }
     if histogram.peak() == 0
         && let Some(empty) = empty
     {
@@ -129,10 +85,4 @@ pub fn paint(
             grana_canvas::Align::Center,
         );
     }
-}
-
-fn brush_band(frame: Rect, brush: Brush<'_>) -> (f32, f32) {
-    let one = frame.min.x + brush.from.x.clamp(0.0, 1.0) * frame.width();
-    let two = frame.min.x + brush.to.x.clamp(0.0, 1.0) * frame.width();
-    (one.min(two), one.max(two))
 }

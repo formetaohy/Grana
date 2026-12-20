@@ -1,4 +1,4 @@
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::{Spot, SpotEdit, SpotEditKind, SpotSet};
 use grana_volume::Spacing;
 

@@ -1,11 +1,10 @@
 use glam::Vec2;
 use grana_canvas::{Align, Corners, Mark, Painter, Rect, TextStyle, Theme};
-use grana_i18n::Language;
 use grana_measure::Plot;
 
 use crate::category::paint as category_paint;
 use crate::comparison::Comparison;
-use crate::decor::{Decor, Gates, Highlight};
+use crate::decor::{Decor, Gates};
 use crate::distribution::paint as distribution_paint;
 use crate::histogram::paint as histogram_paint;
 use crate::joint::Joint;
@@ -23,7 +22,6 @@ pub struct Heading {
     pub x: String,
     pub summary: String,
     pub empty: Option<String>,
-    pub language: Language,
 }
 
 impl Heading {
@@ -34,13 +32,7 @@ impl Heading {
             x: x.into(),
             summary: String::new(),
             empty: None,
-            language: Language::English,
         }
-    }
-
-    pub fn with_language(mut self, language: Language) -> Self {
-        self.language = language;
-        self
     }
 
     pub fn with_summary(mut self, summary: impl Into<String>) -> Self {
@@ -83,56 +75,53 @@ pub struct View<'a> {
     pub heading: &'a Heading,
     pub plot: &'a Plot,
     pub style: Style,
-    pub decor: Decor<'a>,
+    pub decor: Decor,
 }
 
 impl View<'_> {
     pub fn paint(&self, painter: &mut Painter, rect: Rect) {
-        let style = Style {
-            language: self.heading.language,
-            ..self.style
-        };
-        heading(painter, rect, self.heading, &style);
+        let style = &self.style;
+        heading(painter, rect, self.heading, style);
         let empty = self.heading.empty.as_deref();
         match self.plot {
             Plot::Histogram(histogram) => {
-                histogram_paint(painter, rect, histogram, &style, &self.decor, empty)
+                histogram_paint(painter, rect, histogram, style, &self.decor, empty)
             }
             Plot::Categories(categories) => {
-                category_paint(painter, rect, categories, &style, &self.decor, empty)
+                category_paint(painter, rect, categories, style, &self.decor, empty)
             }
             Plot::Scatter(scatter) => {
-                scatter_paint(painter, rect, scatter, &style, &self.decor, empty)
+                scatter_paint(painter, rect, scatter, style, &self.decor, empty)
             }
             Plot::Distribution(distribution) => {
-                distribution_paint(painter, rect, distribution, &style, &self.decor, empty)
+                distribution_paint(painter, rect, distribution, style, &self.decor, empty)
             }
             Plot::Trend(trend) => series::paint(
                 painter,
                 rect,
                 &series::SeriesChart::of_trend(trend),
-                &style,
+                style,
                 &self.decor,
                 empty,
             ),
             Plot::Ripley(ripley) => series::paint(
                 painter,
                 rect,
-                &series::SeriesChart::of_ripley(ripley, style.language),
-                &style,
+                &series::SeriesChart::of_ripley(ripley),
+                style,
                 &self.decor,
                 empty,
             ),
             Plot::NearestNeighbour(nearest) => series::paint(
                 painter,
                 rect,
-                &series::SeriesChart::of_nearest_neighbour(nearest, style.language),
-                &style,
+                &series::SeriesChart::of_nearest_neighbour(nearest),
+                style,
                 &self.decor,
                 empty,
             ),
             Plot::Enrichment(enrichment) => {
-                crate::enrichment::paint(painter, rect, enrichment, &style, empty)
+                crate::enrichment::paint(painter, rect, enrichment, style, empty)
             }
         }
     }
@@ -142,7 +131,6 @@ pub struct Chart {
     pub heading: Heading,
     pub plot: Plot,
     pub gate: Gates,
-    pub highlight: Option<Highlight>,
     pub distribution: DistributionStyle,
 }
 
@@ -164,8 +152,6 @@ impl Chart {
             style,
             decor: Decor {
                 gates: self.gate.clone(),
-                highlight: self.highlight,
-                ..Decor::default()
             },
         };
         recorder.marks(points, |painter| {
@@ -207,7 +193,7 @@ impl Page {
         }
     }
 
-    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor<'_>) {
+    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor) {
         match self {
             Self::Plot(chart) => {
                 let view = View {
@@ -216,19 +202,14 @@ impl Page {
                     style: *style,
                     decor: Decor {
                         gates: chart.gate.clone(),
-                        highlight: chart.highlight,
-                        pointer: decor.pointer,
-                        lasso: decor.lasso,
-                        brush: decor.brush,
-                        sparse: decor.sparse,
                     },
                 };
                 view.paint(painter, rect);
             }
-            Self::Comparison(comparison) => comparison.paint(painter, rect, style, decor),
+            Self::Comparison(comparison) => comparison.paint(painter, rect, style),
             Self::Series(series) => series.paint(painter, rect, style, decor),
             Self::Joint(joint) => joint.paint(painter, rect, style, None),
-            Self::Kymograph(kymograph) => kymograph.paint(painter, rect, style, decor),
+            Self::Kymograph(kymograph) => kymograph.paint(painter, rect, style),
             Self::Sheet(sheet) => sheet.paint(painter, rect, style, decor),
         }
     }

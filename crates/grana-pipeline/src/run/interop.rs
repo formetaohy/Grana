@@ -15,7 +15,7 @@ use grana_volume::{Level, VoxelData};
 
 use crate::channels::Channels;
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub struct InteropRequest {
     file: String,

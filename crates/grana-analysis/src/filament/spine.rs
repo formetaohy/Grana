@@ -1,6 +1,6 @@
 use glam::Vec3;
+use grana_fault::Fault;
 use grana_geometry::{Mesh, MeshVertex};
-use grana_i18n::Fault;
 use grana_object::{
     FilamentSet, IntensityTable, ObjectAnchor, ObjectIds, SpineEdit, SpineEditKind, SpineKind,
     SpineSet, SpineStatistics, spine_bounds, spine_mesh,

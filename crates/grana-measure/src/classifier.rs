@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::ObjectId;
 
 use crate::column::{Column, Unit};

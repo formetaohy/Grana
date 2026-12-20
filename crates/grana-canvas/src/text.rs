@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Vec2;
-use grana_text::{Contour, Fonts, GlyphStyle, IconGlyph, ShapedRun};
+use grana_text::{Contour, Fonts, GlyphStyle, ShapedRun};
 
 use crate::atlas::{Atlas, GlyphRequest, GlyphSlot};
 use crate::color::Color;
@@ -581,49 +581,6 @@ impl Text {
         }
     }
 
-    pub fn icon(
-        &mut self,
-        character: char,
-        style: GlyphStyle,
-        center: Vec2,
-        color: Color,
-        mut plot: impl FnMut(GlyphPlot),
-    ) {
-        let icon = self.fonts.icon(character);
-        self.emit_glyph(
-            icon.face,
-            icon.id,
-            style,
-            icon_origin(icon, style, center),
-            color,
-            &mut plot,
-        );
-    }
-
-    pub(crate) fn icon_contours(
-        &mut self,
-        character: char,
-        style: GlyphStyle,
-        center: Vec2,
-        angle: f32,
-    ) -> Vec<Contour> {
-        let icon = self.fonts.icon(character);
-        let Some(mut outline) = self.fonts.outline(icon.face, icon.id, style) else {
-            return Vec::new();
-        };
-        let origin = icon_origin(icon, style, center);
-        let (sine, cosine) = angle.sin_cos();
-        outline.transform(|[x, y]| {
-            let offset = Vec2::new(origin.x + x, origin.y - y) - center;
-            let rotated = Vec2::new(
-                offset.x * cosine - offset.y * sine,
-                offset.x * sine + offset.y * cosine,
-            );
-            (center + rotated).to_array()
-        });
-        outline.into_contours()
-    }
-
     fn emit_glyph(
         &mut self,
         face: usize,
@@ -660,11 +617,6 @@ impl Text {
             color,
         });
     }
-}
-
-fn icon_origin(icon: IconGlyph, style: GlyphStyle, center: Vec2) -> Vec2 {
-    let half = 0.5 * style.size;
-    center + Vec2::new(-icon.advance * half, half)
 }
 
 #[derive(Clone, Copy, Debug)]

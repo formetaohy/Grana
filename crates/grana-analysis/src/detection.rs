@@ -7,7 +7,7 @@ use std::mem::size_of;
 use std::ops::Range;
 use std::sync::mpsc;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_volume::{Intensity, NoData, VoxelData};
 
 use self::spill::Storage;

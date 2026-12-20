@@ -1,29 +1,7 @@
 use crate::color::Color;
-use crate::geometry::Corners;
-use crate::style::{Border, Fill, State, Surface};
 
 mod typography;
 pub use typography::{Level, TypeStyle};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Sheet,
-    Dialog,
-    FloatingToolbar,
-    Menu,
-    Card,
-    CardElevated,
-    Filled,
-    PrimaryContainer,
-    Tonal,
-    TertiaryContainer,
-    SurfaceHigh,
-    Outlined,
-    Standard,
-    Destructive,
-    Field,
-    Error,
-}
 
 macro_rules! scale {
     ($name:ident, $ty:ty, $($key:ident : $value:expr),+ $(,)?) => {
@@ -107,94 +85,6 @@ impl Theme {
         Self {
             palette: Palette::dark(),
             metrics: Metrics::INSTRUMENT,
-        }
-    }
-
-    pub fn surface(&self, role: Role, state: State) -> Surface {
-        let p = self.palette;
-        let m = self.metrics;
-        let plate = |fill, radius| Surface {
-            fill,
-            corners: Corners::all(radius),
-            text: p.on_surface,
-            border: Border::NONE,
-        };
-        let glass = |tone: Color, alpha, radius| plate(Fill::Glass(tone.with_alpha(alpha)), radius);
-        let disabled = state == State::Disabled;
-        let active = matches!(state, State::Selected | State::Pressed);
-        let lit = active || state == State::Hover;
-        let amount = match state {
-            State::Rest | State::Disabled => 0.0,
-            State::Hover => 0.075,
-            State::Pressed => 0.16,
-            State::Selected => 0.11,
-        };
-        let (base, ink) = match role {
-            Role::Sheet => return glass(p.surface_container_low, 0.975, m.corner_xl),
-            Role::FloatingToolbar => return glass(p.surface_container_low, 0.945, m.corner_xl),
-            Role::Menu => return glass(p.surface_container_high, 0.99, m.corner_lg),
-            Role::Dialog => return glass(p.surface_container, 1.0, m.corner_xxl),
-            Role::Card => return plate(Fill::Solid(p.surface_container), m.corner_lg),
-            Role::CardElevated => return plate(Fill::Solid(p.surface_container_high), m.corner_lg),
-            Role::Filled => (p.on_surface, p.surface_dim),
-            Role::PrimaryContainer => (p.primary_container, p.on_primary_container),
-            Role::Tonal => (p.secondary_container, p.on_secondary_container),
-            Role::TertiaryContainer => (p.tertiary_container, p.on_tertiary_container),
-            Role::SurfaceHigh => (p.surface_container_highest, p.on_surface),
-            Role::Outlined | Role::Standard => (
-                Color::TRANSPARENT,
-                if lit {
-                    p.on_surface
-                } else {
-                    p.on_surface_variant
-                },
-            ),
-            Role::Destructive | Role::Error => (
-                if lit || role == Role::Error {
-                    p.error_container
-                } else {
-                    Color::TRANSPARENT
-                },
-                if lit { p.on_error_container } else { p.error },
-            ),
-            Role::Field => (p.surface_container_lowest, p.on_surface),
-        };
-        let edge = match role {
-            Role::Field if active => p.primary,
-            Role::Outlined | Role::Field if lit => p.outline,
-            Role::Outlined => p.outline_variant,
-            Role::Field => p.outline_variant.with_alpha(0.55),
-            _ => Color::TRANSPARENT,
-        };
-        let fill = if base.alpha == 0.0 {
-            p.on_surface.with_alpha(amount)
-        } else {
-            base.lerp(ink, amount)
-        };
-        Surface {
-            fill: Fill::Solid(if disabled {
-                fill.with_alpha(fill.alpha * 0.24)
-            } else {
-                fill
-            }),
-            corners: Corners::all(if role == Role::Field {
-                m.corner_xs
-            } else {
-                m.corner_sm
-            }),
-            border: Border {
-                width: 1.0,
-                color: if disabled {
-                    edge.with_alpha(edge.alpha * 0.35)
-                } else {
-                    edge
-                },
-            },
-            text: if disabled {
-                p.on_surface.with_alpha(0.4)
-            } else {
-                ink
-            },
         }
     }
 }

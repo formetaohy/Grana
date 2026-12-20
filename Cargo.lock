@@ -3764,8 +3764,8 @@ dependencies = [
  "grana-assign",
  "grana-display",
  "grana-exec",
+ "grana-fault",
  "grana-geometry",
- "grana-i18n",
  "grana-localization",
  "grana-log",
  "grana-measure",
@@ -3841,9 +3841,9 @@ dependencies = [
  "grana-canvas",
  "grana-chart",
  "grana-display",
+ "grana-fault",
  "grana-figure",
  "grana-file",
- "grana-i18n",
  "grana-measure",
  "grana-page",
  "grana-raster",
@@ -3885,7 +3885,7 @@ version = "0.2.3"
 dependencies = [
  "glam 0.30.10",
  "grana-canvas",
- "grana-i18n",
+ "grana-fault",
  "grana-measure",
  "grana-object",
  "grana-profile",
@@ -3914,14 +3914,13 @@ dependencies = [
  "grana-checkpoint",
  "grana-dir",
  "grana-display",
- "grana-engine",
  "grana-event",
  "grana-exec",
+ "grana-fault",
  "grana-figure",
  "grana-file",
  "grana-format",
  "grana-gpu",
- "grana-i18n",
  "grana-image",
  "grana-log",
  "grana-metric",
@@ -3940,7 +3939,6 @@ dependencies = [
  "grana-render",
  "grana-restore",
  "grana-scene",
- "grana-session",
  "grana-stitch",
  "grana-sync",
  "grana-synth",
@@ -3948,6 +3946,7 @@ dependencies = [
  "grana-video",
  "grana-volume",
  "grana-warp",
+ "grana-workspace",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -3973,23 +3972,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grana-engine"
-version = "0.2.3"
-dependencies = [
- "glam 0.30.10",
- "grana-display",
- "grana-geometry",
- "grana-gpu",
- "grana-image",
- "grana-lod",
- "grana-object",
- "grana-render",
- "grana-scene",
- "grana-volume",
- "wgpu",
-]
-
-[[package]]
 name = "grana-event"
 version = "0.2.3"
 dependencies = [
@@ -4001,10 +3983,14 @@ dependencies = [
 name = "grana-exec"
 version = "0.2.3"
 dependencies = [
- "grana-i18n",
+ "grana-fault",
  "grana-log",
  "grana-sync",
 ]
+
+[[package]]
+name = "grana-fault"
+version = "0.2.3"
 
 [[package]]
 name = "grana-figure"
@@ -4013,8 +3999,8 @@ dependencies = [
  "glam 0.30.10",
  "grana-canvas",
  "grana-display",
+ "grana-fault",
  "grana-geometry",
- "grana-i18n",
  "grana-measure",
  "grana-object",
  "grana-scene",
@@ -4117,10 +4103,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "grana-i18n"
-version = "0.2.3"
-
-[[package]]
 name = "grana-image"
 version = "0.2.3"
 dependencies = [
@@ -4197,7 +4179,7 @@ dependencies = [
 name = "grana-measure"
 version = "0.2.3"
 dependencies = [
- "grana-i18n",
+ "grana-fault",
  "grana-log",
  "grana-object",
  "grana-sync",
@@ -4256,8 +4238,8 @@ dependencies = [
  "glam 0.30.10",
  "grana-codec",
  "grana-exec",
+ "grana-fault",
  "grana-geometry",
- "grana-i18n",
  "grana-lod",
  "grana-store",
  "grana-volume",
@@ -4274,16 +4256,17 @@ dependencies = [
  "grana-canvas",
  "grana-chart",
  "grana-display",
- "grana-engine",
  "grana-exec",
+ "grana-fault",
  "grana-figure",
  "grana-file",
  "grana-format",
  "grana-gpu",
- "grana-i18n",
+ "grana-lod",
  "grana-log",
  "grana-metric",
  "grana-noise",
+ "grana-object",
  "grana-page",
  "grana-raster",
  "grana-render",
@@ -4322,8 +4305,8 @@ version = "0.2.3"
 dependencies = [
  "grana-canvas",
  "grana-chart",
+ "grana-fault",
  "grana-file",
- "grana-i18n",
  "grana-raster",
  "grana-text",
  "grana-vector",
@@ -4347,11 +4330,11 @@ dependencies = [
  "grana-dir",
  "grana-display",
  "grana-exec",
+ "grana-fault",
  "grana-file",
  "grana-format",
  "grana-geometry",
  "grana-gpu",
- "grana-i18n",
  "grana-image",
  "grana-interop",
  "grana-lod",
@@ -4443,24 +4426,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "grana-preview"
-version = "0.2.3"
-dependencies = [
- "grana-file",
- "grana-image",
- "grana-raster",
- "grana-sync",
- "grana-volume",
- "grana-warp",
- "rayon",
-]
-
-[[package]]
 name = "grana-profile"
 version = "0.2.3"
 dependencies = [
  "glam 0.30.10",
- "grana-i18n",
+ "grana-fault",
  "grana-volume",
 ]
 
@@ -4498,9 +4468,9 @@ dependencies = [
  "grana-animation",
  "grana-board",
  "grana-display",
+ "grana-fault",
  "grana-file",
  "grana-geometry",
- "grana-i18n",
  "grana-interop",
  "grana-measure",
  "grana-mesh",
@@ -4552,14 +4522,14 @@ version = "0.2.3"
 dependencies = [
  "glam 0.30.10",
  "grana-display",
- "grana-i18n",
+ "grana-fault",
  "grana-measure",
  "grana-object",
  "grana-project",
  "grana-scene",
- "grana-session",
  "grana-sync",
  "grana-volume",
+ "grana-workspace",
  "serde",
  "thiserror 2.0.21",
  "toml",
@@ -4573,7 +4543,6 @@ dependencies = [
  "glam 0.30.10",
  "grana-archive",
  "grana-display",
- "grana-engine",
  "grana-format",
  "grana-geometry",
  "grana-gpu",
@@ -4597,7 +4566,7 @@ version = "0.2.3"
 dependencies = [
  "grana-canvas",
  "grana-chart",
- "grana-i18n",
+ "grana-fault",
  "grana-measure",
  "grana-page",
  "grana-vector",
@@ -4627,8 +4596,8 @@ dependencies = [
  "glam 0.30.10",
  "grana-animation",
  "grana-display",
+ "grana-fault",
  "grana-geometry",
- "grana-i18n",
  "grana-log",
  "grana-measure",
  "grana-mesh",
@@ -4659,57 +4628,6 @@ dependencies = [
  "half",
  "rayon",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "grana-session"
-version = "0.2.3"
-dependencies = [
- "arrow-array",
- "arrow-schema",
- "glam 0.30.10",
- "grana-analysis",
- "grana-animation",
- "grana-archive",
- "grana-board",
- "grana-calibration",
- "grana-dir",
- "grana-display",
- "grana-exec",
- "grana-file",
- "grana-format",
- "grana-geometry",
- "grana-i18n",
- "grana-image",
- "grana-interop",
- "grana-log",
- "grana-measure",
- "grana-mesh",
- "grana-object",
- "grana-optics",
- "grana-pipeline",
- "grana-plugin-api",
- "grana-plugin-host",
- "grana-plugin-reference",
- "grana-preview",
- "grana-profile",
- "grana-project",
- "grana-protocol",
- "grana-raster",
- "grana-report",
- "grana-scene",
- "grana-stitch",
- "grana-store",
- "grana-sync",
- "grana-text",
- "grana-volume",
- "grana-warp",
- "parquet",
- "rayon",
- "serde",
- "serde_json",
- "toml",
- "zarrs",
 ]
 
 [[package]]
@@ -4847,6 +4765,27 @@ dependencies = [
  "grana-net",
  "grana-sync",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "grana-workspace"
+version = "0.2.3"
+dependencies = [
+ "grana-animation",
+ "grana-board",
+ "grana-display",
+ "grana-fault",
+ "grana-file",
+ "grana-image",
+ "grana-measure",
+ "grana-object",
+ "grana-pipeline",
+ "grana-project",
+ "grana-protocol",
+ "grana-scene",
+ "grana-store",
+ "grana-sync",
+ "grana-volume",
 ]
 
 [[package]]

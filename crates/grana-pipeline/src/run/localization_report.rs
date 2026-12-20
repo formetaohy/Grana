@@ -6,7 +6,7 @@ use grana_volume::Region;
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub struct LocalizationReportRequest {
     set: ObjectSetId,

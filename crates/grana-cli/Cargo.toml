@@ -15,14 +15,13 @@ grana-checkpoint = { workspace = true }
 grana-bench = { workspace = true }
 grana-dir = { workspace = true }
 grana-display = { workspace = true }
-grana-engine = { workspace = true }
 grana-event = { workspace = true }
 grana-exec = { workspace = true }
 grana-file = { workspace = true }
 grana-format = { workspace = true }
 grana-figure = { workspace = true }
 grana-gpu = { workspace = true }
-grana-i18n = { workspace = true }
+grana-fault = { workspace = true }
 grana-image = { workspace = true }
 grana-log = { workspace = true }
 grana-metric = { workspace = true }
@@ -41,7 +40,7 @@ grana-recipe = { workspace = true }
 grana-render = { workspace = true }
 grana-restore = { workspace = true }
 grana-scene = { workspace = true }
-grana-session = { workspace = true }
+grana-workspace = { workspace = true }
 grana-stitch = { workspace = true }
 grana-sync = { workspace = true }
 grana-synth = { workspace = true }

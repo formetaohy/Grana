@@ -1,6 +1,6 @@
 use glam::Vec3;
+use grana_fault::Fault;
 use grana_geometry::{Ball, Bounds, Union};
-use grana_i18n::Fault;
 use grana_object::{
     FilamentEdit, FilamentEditKind, FilamentSet, FilamentStatistics, FilamentTopology,
     ObjectAnchor, Skeleton,

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_text::{Contour, Curve};
 use grana_vector::{Cap, Item, Page, Paint, Picture, Rgba, Shape};
 use tiny_skia::{

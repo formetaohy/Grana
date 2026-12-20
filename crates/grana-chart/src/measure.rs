@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use grana_i18n::Language;
 use grana_measure::{Filter, Plot, Table};
 
 use crate::{Chart, DistributionStyle, Gates, Heading, Page, describe};
@@ -11,9 +10,8 @@ pub fn chart(
     filters: &[Filter],
     target: Option<&str>,
     distribution: DistributionStyle,
-    language: Language,
 ) -> Chart {
-    let description = describe::plot(language, plot, table, target);
+    let description = describe::plot(plot, table, target);
     let gate = match plot {
         Plot::Histogram(histogram) => Gates {
             x: range(filters, histogram.column()),
@@ -44,11 +42,9 @@ pub fn chart(
     Chart {
         heading: Heading::new(description.title, description.y, description.x)
             .with_summary(description.summary)
-            .with_empty(description.empty)
-            .with_language(language),
+            .with_empty(description.empty),
         plot: plot.clone(),
         gate,
-        highlight: None,
         distribution,
     }
 }
@@ -59,16 +55,8 @@ pub fn page(
     filters: &[Filter],
     target: Option<&str>,
     distribution: DistributionStyle,
-    language: Language,
 ) -> Page {
-    Page::Plot(Box::new(chart(
-        plot,
-        table,
-        filters,
-        target,
-        distribution,
-        language,
-    )))
+    Page::Plot(Box::new(chart(plot, table, filters, target, distribution)))
 }
 
 pub fn range(filters: &[Filter], column: usize) -> Option<(f32, f32)> {

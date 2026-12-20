@@ -100,8 +100,7 @@ grana-profile = { version = "0.2.3", path = "crates/grana-profile" }
 grana-gpu = { version = "0.2.3", path = "crates/grana-gpu" }
 grana-board = { version = "0.2.3", path = "crates/grana-board" }
 grana-figure = { version = "0.2.3", path = "crates/grana-figure" }
-grana-engine = { version = "0.2.3", path = "crates/grana-engine" }
-grana-i18n = { version = "0.2.3", path = "crates/grana-i18n" }
+grana-fault = { version = "0.2.3", path = "crates/grana-fault" }
 grana-offline = { version = "0.2.3", path = "crates/grana-offline" }
 grana-ome = { version = "0.2.3", path = "crates/grana-ome" }
 grana-page = { version = "0.2.3", path = "crates/grana-page" }
@@ -121,7 +120,6 @@ grana-query = { version = "0.2.3", path = "crates/grana-query" }
 grana-recipe = { version = "0.2.3", path = "crates/grana-recipe" }
 grana-pipeline = { version = "0.2.3", path = "crates/grana-pipeline" }
 grana-plan = { version = "0.2.3", path = "crates/grana-plan" }
-grana-preview = { version = "0.2.3", path = "crates/grana-preview" }
 grana-raster = { version = "0.2.3", path = "crates/grana-raster" }
 grana-text = { version = "0.2.3", path = "crates/grana-text" }
 grana-vector = { version = "0.2.3", path = "crates/grana-vector" }
@@ -142,7 +140,7 @@ grana-noise = { version = "0.2.3", path = "crates/grana-noise" }
 grana-optics = { version = "0.2.3", path = "crates/grana-optics" }
 grana-restore = { version = "0.2.3", path = "crates/grana-restore" }
 grana-segment = { version = "0.2.3", path = "crates/grana-segment" }
-grana-session = { version = "0.2.3", path = "crates/grana-session" }
+grana-workspace = { version = "0.2.3", path = "crates/grana-workspace" }
 grana-stitch = { version = "0.2.3", path = "crates/grana-stitch" }
 grana-store = { version = "0.2.3", path = "crates/grana-store" }
 grana-sync = { version = "0.2.3", path = "crates/grana-sync" }

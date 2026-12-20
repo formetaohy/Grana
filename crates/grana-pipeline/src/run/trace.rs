@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::channels::Channels;
 use crate::surface::occupancy;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub enum SurfaceEvent {
     Progress { done: usize, total: usize },

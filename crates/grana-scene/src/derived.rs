@@ -657,7 +657,7 @@ impl PixelStroke {
         class: PixelStrokeClass,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         Self::build(frame, class, false, radius, points)
     }
 
@@ -666,7 +666,7 @@ impl PixelStroke {
         class: PixelStrokeClass,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         Self::build(frame, class, true, radius, points)
     }
 
@@ -676,26 +676,26 @@ impl PixelStroke {
         correction: bool,
         radius: f32,
         points: Vec<[f32; 3]>,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         if !(radius.is_finite() && radius > 0.0) {
-            return Err(grana_i18n::Fault::BrushRadius);
+            return Err(grana_fault::Fault::BrushRadius);
         }
         if points.is_empty() {
-            return Err(grana_i18n::Fault::BrushPoints);
+            return Err(grana_fault::Fault::BrushPoints);
         }
         if points.len() > PIXEL_STROKE_LIMIT {
-            return Err(grana_i18n::Fault::PixelStrokeLimit {
+            return Err(grana_fault::Fault::PixelStrokeLimit {
                 limit: PIXEL_STROKE_LIMIT,
                 points: points.len(),
             });
         }
         if points.iter().flatten().any(|value| !value.is_finite()) {
-            return Err(grana_i18n::Fault::PixelStrokeFinite);
+            return Err(grana_fault::Fault::PixelStrokeFinite);
         }
         if let PixelStrokeClass::Class(code) = class
             && code as usize >= PIXEL_CLASS_LIMIT
         {
-            return Err(grana_i18n::Fault::PixelClasses);
+            return Err(grana_fault::Fault::PixelClasses);
         }
         Ok(Self {
             frame,
@@ -774,7 +774,7 @@ impl PixelModel {
         features: usize,
         classes: usize,
         state: PixelModelState,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         let PixelModelState {
             mean,
             scale,
@@ -792,7 +792,7 @@ impl PixelModel {
             || bias.len() != classes
             || counts.len() != classes
         {
-            return Err(grana_i18n::Fault::PixelWeights);
+            return Err(grana_fault::Fault::PixelWeights);
         }
         if !mean
             .iter()
@@ -801,13 +801,13 @@ impl PixelModel {
             .chain(&bias)
             .all(|value| value.is_finite())
         {
-            return Err(grana_i18n::Fault::PixelFinite);
+            return Err(grana_fault::Fault::PixelFinite);
         }
         if scale.iter().any(|value| *value <= 0.0) {
-            return Err(grana_i18n::Fault::PixelPositiveScale);
+            return Err(grana_fault::Fault::PixelPositiveScale);
         }
         if !accuracy.is_finite() {
-            return Err(grana_i18n::Fault::PixelAccuracy);
+            return Err(grana_fault::Fault::PixelAccuracy);
         }
         Ok(Self {
             mean,
@@ -824,7 +824,7 @@ impl PixelModel {
         classes: usize,
         samples: &[Vec<f64>],
         labels: &[usize],
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         let weights = vec![1.0; labels.len()];
         Self::fit_incremental(features, classes, samples, labels, &weights, None)
     }
@@ -836,7 +836,7 @@ impl PixelModel {
         labels: &[usize],
         weights: &[f64],
         prior: Option<&Self>,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         let mut counts = vec![0usize; classes];
         for label in labels {
             if *label < classes {
@@ -857,7 +857,7 @@ impl PixelModel {
             weights,
             prior.as_ref(),
         )
-        .ok_or(grana_i18n::Fault::PixelSamples {
+        .ok_or(grana_fault::Fault::PixelSamples {
             minimum: if prior.is_some() { 1 } else { 2 },
             classes,
             rows: labels.len(),
@@ -955,19 +955,19 @@ impl PixelClassifierSpec {
         target: usize,
         strokes: Vec<PixelStroke>,
         model: Option<PixelModel>,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         if channels.is_empty() {
-            return Err(grana_i18n::Fault::PixelFeatures);
+            return Err(grana_fault::Fault::PixelFeatures);
         }
         for (index, channel) in channels.iter().enumerate() {
             if channels[..index].contains(channel) {
-                return Err(grana_i18n::Fault::PixelFeatureRepeat);
+                return Err(grana_fault::Fault::PixelFeatureRepeat);
             }
         }
         if let Some(sigma) = sigma
             && !(sigma.is_finite() && sigma > 0.0)
         {
-            return Err(grana_i18n::Fault::PixelSmoothSigma);
+            return Err(grana_fault::Fault::PixelSmoothSigma);
         }
         if classes.len() < 2
             || classes.len() > PIXEL_CLASS_LIMIT
@@ -977,10 +977,10 @@ impl PixelClassifierSpec {
                 .enumerate()
                 .any(|(index, name)| classes[..index].contains(name))
         {
-            return Err(grana_i18n::Fault::PixelClasses);
+            return Err(grana_fault::Fault::PixelClasses);
         }
         if target >= classes.len() {
-            return Err(grana_i18n::Fault::PixelClasses);
+            return Err(grana_fault::Fault::PixelClasses);
         }
         if strokes.iter().any(|stroke| {
             stroke
@@ -988,7 +988,7 @@ impl PixelClassifierSpec {
                 .class()
                 .is_some_and(|code| code as usize >= classes.len())
         }) {
-            return Err(grana_i18n::Fault::PixelClasses);
+            return Err(grana_fault::Fault::PixelClasses);
         }
         let spec = Self {
             channels,
@@ -1006,7 +1006,7 @@ impl PixelClassifierSpec {
                     .iter()
                     .any(|row| row.len() != spec.feature_count()))
         {
-            return Err(grana_i18n::Fault::PixelWeights);
+            return Err(grana_fault::Fault::PixelWeights);
         }
         Ok(spec)
     }
@@ -1054,7 +1054,7 @@ impl PixelClassifierSpec {
         })
     }
 
-    pub fn with_output(&self, output: PixelOutput) -> Result<Self, grana_i18n::Fault> {
+    pub fn with_output(&self, output: PixelOutput) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1067,7 +1067,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_strokes(&self, strokes: Vec<PixelStroke>) -> Result<Self, grana_i18n::Fault> {
+    pub fn with_strokes(&self, strokes: Vec<PixelStroke>) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1080,7 +1080,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_i18n::Fault> {
+    pub fn with_channels(&self, channels: Vec<usize>) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             channels,
             self.sigma,
@@ -1093,7 +1093,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_i18n::Fault> {
+    pub fn with_sigma(&self, sigma: Option<f32>) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             sigma,
@@ -1110,7 +1110,7 @@ impl PixelClassifierSpec {
         &self,
         classes: Vec<String>,
         target: usize,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1130,7 +1130,7 @@ impl PixelClassifierSpec {
             .collect()
     }
 
-    pub fn with_target(&self, target: usize) -> Result<Self, grana_i18n::Fault> {
+    pub fn with_target(&self, target: usize) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -1143,7 +1143,7 @@ impl PixelClassifierSpec {
         Ok(next)
     }
 
-    pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_i18n::Fault> {
+    pub fn with_model(&self, model: Option<PixelModel>) -> Result<Self, grana_fault::Fault> {
         let mut next = Self::new(
             self.channels.clone(),
             self.sigma,
@@ -2002,14 +2002,14 @@ impl Derived {
 pub fn derived_infos(
     specs: &[DerivedSpec],
     base: &[ChannelInfo],
-) -> Result<Vec<ChannelInfo>, grana_i18n::Fault> {
+) -> Result<Vec<ChannelInfo>, grana_fault::Fault> {
     let mut channels = base.to_vec();
     let mut infos = Vec::with_capacity(specs.len());
     for spec in specs {
         let source =
             channels
                 .get(spec.source())
-                .ok_or_else(|| grana_i18n::Fault::DerivedReadsMissing {
+                .ok_or_else(|| grana_fault::Fault::DerivedReadsMissing {
                     name: spec.name().to_string(),
                 })?;
         if let Some(operand) = spec
@@ -2018,7 +2018,7 @@ pub fn derived_infos(
             .into_iter()
             .find(|operand| *operand >= channels.len())
         {
-            return Err(grana_i18n::Fault::DerivedOperandMissing {
+            return Err(grana_fault::Fault::DerivedOperandMissing {
                 name: spec.name().to_string(),
                 operand,
             });
@@ -2135,12 +2135,12 @@ impl MaskChannel {
         true
     }
 
-    pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, grana_i18n::Fault> {
+    pub fn mask(&self, time: u32, level: Level) -> Result<Arc<Mask>, grana_fault::Fault> {
         let (gate, radius, stamp) = {
             let held = self
                 .bound
                 .lock()
-                .map_err(|_| grana_i18n::Fault::InternalFault {
+                .map_err(|_| grana_fault::Fault::InternalFault {
                     subject: "the mask channel".to_string(),
                     detail: "the mask binding lock was poisoned".to_string(),
                 })?;

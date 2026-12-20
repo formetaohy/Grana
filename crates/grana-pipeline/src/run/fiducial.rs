@@ -4,7 +4,7 @@ use grana_scene::Registration;
 use grana_warp::Warp;
 
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 pub struct FiducialChannel {
     channel: usize,

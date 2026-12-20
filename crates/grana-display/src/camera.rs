@@ -1,21 +1,13 @@
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3};
 
 use crate::slice::Slice;
 
 const PITCH_LIMIT: f32 = 1.45;
-const ORBIT_SENSITIVITY: f32 = 0.007;
-const ZOOM_SENSITIVITY: f32 = 0.15;
 const GOLDEN_ANGLE: f32 = 2.399_963_2;
 const DISTANCE_LIMIT: f32 = 1.0e7;
 pub const APERTURE_LIMIT: f32 = 1.0e4;
 pub const FOCUS_LIMIT: f32 = DISTANCE_LIMIT;
 pub(crate) const IMAGE_UP: Vec3 = Vec3::NEG_Y;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ray {
-    pub origin: Vec3,
-    pub direction: Vec3,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CameraProjection {
@@ -74,45 +66,6 @@ pub struct CameraState {
     pub slice: Option<Slice>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Tile {
-    pub origin: [u32; 2],
-    pub size: [u32; 2],
-    pub frame: [u32; 2],
-}
-
-impl Tile {
-    pub fn new(origin: [u32; 2], size: [u32; 2], frame: [u32; 2]) -> Self {
-        assert!(size[0] > 0 && size[1] > 0, "a tile covers a positive area");
-        assert!(
-            u64::from(origin[0]) + u64::from(size[0]) <= u64::from(frame[0])
-                && u64::from(origin[1]) + u64::from(size[1]) <= u64::from(frame[1]),
-            "a tile lies inside its frame"
-        );
-        Self {
-            origin,
-            size,
-            frame,
-        }
-    }
-
-    pub fn grid(frame: [u32; 2], side: u32) -> Vec<Self> {
-        assert!(side > 0, "a tile grid uses a positive side");
-        let mut tiles = Vec::new();
-        let mut y = 0;
-        while y < frame[1] {
-            let mut x = 0;
-            while x < frame[0] {
-                let size = [(frame[0] - x).min(side), (frame[1] - y).min(side)];
-                tiles.push(Self::new([x, y], size, frame));
-                x += side;
-            }
-            y += side;
-        }
-        tiles
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Camera {
     pivot: Vec3,
@@ -124,7 +77,6 @@ pub struct Camera {
     aperture: f32,
     focus: f32,
     slice: Option<Slice>,
-    tile: Option<Tile>,
 }
 
 impl Camera {
@@ -143,18 +95,7 @@ impl Camera {
             aperture: 0.0,
             focus: 1.0,
             slice: None,
-            tile: None,
         }
-    }
-
-    pub fn tile(&self) -> Option<Tile> {
-        self.tile
-    }
-
-    pub fn tiled(&self, tile: Tile) -> Self {
-        let mut camera = self.clone();
-        camera.tile = Some(tile);
-        camera
     }
 
     pub fn fov_y(&self) -> f32 {
@@ -288,10 +229,6 @@ impl Camera {
     }
 
     pub(crate) fn pixels_per_world_at(&self, height: f32) -> f32 {
-        let height = match self.tile {
-            Some(tile) => height / tile.size[1] as f32 * tile.frame[1] as f32,
-            None => height,
-        };
         let height = height.max(1.0);
         match self.effective_projection() {
             CameraProjection::Perspective => 0.5 * height / (0.5 * self.fov_y).tan(),
@@ -310,11 +247,7 @@ impl Camera {
     pub fn view_projection(&self, aspect: f32, scene_radius: f32) -> Mat4 {
         assert!(aspect > 0.0, "aspect ratio must be positive");
         assert!(scene_radius > 0.0, "scene radius must be positive");
-        let aspect = match self.tile {
-            Some(tile) => tile.frame[0] as f32 / tile.frame[1].max(1) as f32,
-            None => aspect,
-        };
-        let base = if let Some(slice) = self.slice {
+        if let Some(slice) = self.slice {
             let half = self.half_height();
             let near = (self.distance - 0.5 * slice.step()).max(1.0e-6);
             let far = self.distance + 0.5 * slice.step();
@@ -336,10 +269,6 @@ impl Camera {
                 }
             };
             projection * Mat4::look_at_rh(self.eye(), self.pivot, self.up())
-        };
-        match self.tile {
-            Some(tile) => tile_clip(tile) * base,
-            None => base,
         }
     }
 
@@ -351,30 +280,6 @@ impl Camera {
         let radius = self.aperture * ((index as f32 + 0.5) / samples as f32).sqrt();
         let angle = index as f32 * GOLDEN_ANGLE;
         Vec2::new(radius * angle.cos(), radius * angle.sin())
-    }
-
-    pub fn ray(&self, ndc: Vec2, aspect: f32) -> Ray {
-        assert!(aspect > 0.0, "aspect ratio must be positive");
-        let eye = self.eye();
-        match self.effective_projection() {
-            CameraProjection::Perspective => {
-                let projection = self.view_projection(aspect, self.distance.max(1.0e-4));
-                let clipped = projection.inverse() * Vec4::new(ndc.x, ndc.y, 1.0, 1.0);
-                Ray {
-                    origin: eye,
-                    direction: (clipped.truncate() / clipped.w - eye).normalize(),
-                }
-            }
-            CameraProjection::Orthographic => {
-                let half = self.half_height();
-                Ray {
-                    origin: eye
-                        + self.right() * (ndc.x * half * aspect)
-                        + self.up() * (ndc.y * half),
-                    direction: self.forward(),
-                }
-            }
-        }
     }
 
     pub fn fit(&mut self, world_size: Vec3, aspect: f32) {
@@ -406,39 +311,6 @@ impl Camera {
         self.focus = self.distance;
     }
 
-    pub fn orbit(&mut self, delta: Vec2) {
-        if self.slice.is_some() {
-            return;
-        }
-        self.yaw -= delta.x * ORBIT_SENSITIVITY;
-        self.pitch = (self.pitch + delta.y * ORBIT_SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT);
-    }
-
-    pub fn pan(&mut self, delta: Vec2, viewport_height: f32) {
-        let scale = 2.0 * self.half_height() / viewport_height.max(1.0);
-        self.pivot += (self.right() * -delta.x + self.up() * delta.y) * scale;
-    }
-
-    pub fn zoom(&mut self, scroll: f32) {
-        self.distance =
-            (self.distance * (1.0 - scroll * ZOOM_SENSITIVITY)).clamp(1e-4, DISTANCE_LIMIT);
-    }
-
-    pub fn focus_at_pivot(&mut self) {
-        self.focus = self.distance;
-    }
-
-    pub fn clamp_focus(&mut self, half: Vec3) {
-        let clamped = self.pivot.clamp(-half, half);
-        match self.slice {
-            Some(slice) => {
-                let normal = slice.normal();
-                self.pivot = clamped + normal * normal.dot(self.pivot - clamped);
-            }
-            None => self.pivot = clamped,
-        }
-    }
-
     pub fn digest(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let state = self.state();
@@ -457,15 +329,6 @@ impl Camera {
             slice.right().to_array().map(f32::to_bits).hash(&mut hasher);
             slice.up().to_array().map(f32::to_bits).hash(&mut hasher);
             slice.step().to_bits().hash(&mut hasher);
-        }
-        match self.tile {
-            Some(tile) => {
-                true.hash(&mut hasher);
-                tile.origin.hash(&mut hasher);
-                tile.size.hash(&mut hasher);
-                tile.frame.hash(&mut hasher);
-            }
-            None => false.hash(&mut hasher),
         }
         hasher.finish()
     }
@@ -534,31 +397,4 @@ impl Camera {
         self.focus = focus;
         self.slice = slice;
     }
-}
-
-fn tile_clip(tile: Tile) -> Mat4 {
-    let frame_x = tile.frame[0] as f32;
-    let frame_y = tile.frame[1] as f32;
-    let scale_x = tile.size[0] as f32 / frame_x;
-    let scale_y = tile.size[1] as f32 / frame_y;
-    let center_x = (2.0 * tile.origin[0] as f32 + tile.size[0] as f32) / frame_x - 1.0;
-    let center_y = 1.0 - (2.0 * tile.origin[1] as f32 + tile.size[1] as f32) / frame_y;
-    Mat4::from_cols_array(&[
-        scale_x.recip(),
-        0.0,
-        0.0,
-        0.0, //
-        0.0,
-        scale_y.recip(),
-        0.0,
-        0.0, //
-        0.0,
-        0.0,
-        1.0,
-        0.0, //
-        -center_x / scale_x,
-        -center_y / scale_y,
-        0.0,
-        1.0,
-    ])
 }

@@ -1,5 +1,5 @@
+use grana_fault::Fault;
 use grana_geometry::Reframe;
-use grana_i18n::Fault;
 use grana_object::{ObjectAnchor, ObjectId, assign};
 use grana_volume::{Spacing, Stretch};
 

@@ -4,7 +4,6 @@ use swash::FontRef;
 
 const GEIST: &[u8] = include_bytes!("../assets/geist.ttf");
 const GEIST_MONO: &[u8] = include_bytes!("../assets/geist-mono.ttf");
-const MATERIAL_SYMBOLS: &[u8] = include_bytes!("../assets/material-symbols-rounded.ttf");
 
 pub(crate) const FALLBACK_CANDIDATES: &[&str] = &[
     "C:/Windows/Fonts/seguisym.ttf",
@@ -16,22 +15,14 @@ pub(crate) const FALLBACK_CANDIDATES: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Role {
-    Text,
-    Icon,
-}
-
 pub(crate) struct Face {
     pub(crate) font: FontRef<'static>,
-    pub(crate) role: Role,
 }
 
 impl Face {
-    fn embedded(data: &'static [u8], role: Role) -> Self {
+    fn embedded(data: &'static [u8]) -> Self {
         Self {
             font: FontRef::from_index(data, 0).expect("an embedded font is valid"),
-            role,
         }
     }
 
@@ -39,10 +30,7 @@ impl Face {
         let data = std::fs::read(path).ok()?;
         let leaked: &'static [u8] = Box::leak(data.into_boxed_slice());
         let font = FontRef::from_index(leaked, 0)?;
-        Some(Self {
-            font,
-            role: Role::Text,
-        })
+        Some(Self { font })
     }
 
     pub(crate) fn covers(&self, character: char) -> bool {
@@ -52,15 +40,8 @@ impl Face {
 
 pub(crate) fn primary_faces() -> Vec<(Face, String)> {
     vec![
-        (Face::embedded(GEIST, Role::Text), "Geist".to_string()),
-        (
-            Face::embedded(GEIST_MONO, Role::Text),
-            "Geist Mono".to_string(),
-        ),
-        (
-            Face::embedded(MATERIAL_SYMBOLS, Role::Icon),
-            "Material Symbols Rounded".to_string(),
-        ),
+        (Face::embedded(GEIST), "Geist".to_string()),
+        (Face::embedded(GEIST_MONO), "Geist Mono".to_string()),
     ]
 }
 

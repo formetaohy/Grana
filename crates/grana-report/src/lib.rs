@@ -1,5 +1,6 @@
 mod chart;
 mod comparison;
+pub mod copy;
 mod interaction;
 mod quality;
 pub mod share;

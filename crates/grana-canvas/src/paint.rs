@@ -1,14 +1,13 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 use grana_raster::Bitmap;
-use grana_text::{Contour, Curve, GlyphStyle};
+use grana_text::{Contour, Curve};
 
 use crate::color::Color;
 use crate::geometry::{Corners, Rect};
-use crate::icon::{Icon, IconStyle};
 use crate::image::ImageAtlas;
 use crate::record::Mark;
-use crate::style::{Border, Fill, Surface};
+use crate::style::{Border, Fill};
 use crate::text::{Align, Text, TextLayout, TextStyle};
 
 pub(crate) const KIND_SURFACE: u32 = 0;
@@ -210,10 +209,6 @@ impl<'a> Painter<'a> {
             bottom,
             clip,
         });
-    }
-
-    pub fn surface(&mut self, rect: Rect, surface: Surface) {
-        self.outlined(rect, surface.corners, surface.fill, surface.border);
     }
 
     pub fn outlined(&mut self, rect: Rect, corners: Corners, fill: Fill, border: Border) {
@@ -462,42 +457,6 @@ impl<'a> Painter<'a> {
         ink
     }
 
-    pub fn icon(
-        &mut self,
-        icon: Icon,
-        center: Vec2,
-        size: f32,
-        angle: f32,
-        color: Color,
-        style: IconStyle,
-    ) {
-        if size <= 0.0 || color.alpha <= 0.0 {
-            return;
-        }
-        let glyph = style.glyph(size);
-        let (sine, cosine) = angle.sin_cos();
-        let Self {
-            instances,
-            text,
-            clip,
-            gamma,
-            ..
-        } = self;
-        let clip = *clip;
-        let gamma = *gamma;
-        text.icon(icon.character(), glyph, center, color, |plot| {
-            let mut instance = Instance::blank(KIND_GLYPH);
-            instance.rect = [plot.left, plot.top, plot.width, plot.height];
-            instance.color = plot.color.to_array();
-            instance.uv = plot.slot.uv;
-            instance.extra = [gamma, cosine, sine, 0.0];
-            if instance.touches(clip.rect) {
-                instances.material.push(clipped(instance, clip));
-            }
-        });
-        self.record_icon(icon, glyph, center, angle, color);
-    }
-
     pub fn text(&mut self, layout: &TextLayout, position: Vec2, color: Color) {
         self.glyphs(layout, position, color);
         self.record_text(layout, position, color);
@@ -591,31 +550,6 @@ impl<'a> Painter<'a> {
             return;
         }
         let contours = self.text.contours(layout, origin);
-        if contours.is_empty() {
-            return;
-        }
-        let clip = self.clip.rect;
-        self.mark(Mark::Outline {
-            contours,
-            color,
-            clip,
-        });
-    }
-
-    fn record_icon(
-        &mut self,
-        icon: Icon,
-        glyph: GlyphStyle,
-        center: Vec2,
-        angle: f32,
-        color: Color,
-    ) {
-        if self.marks.is_none() || color.alpha <= 0.0 {
-            return;
-        }
-        let contours = self
-            .text
-            .icon_contours(icon.character(), glyph, center, angle);
         if contours.is_empty() {
             return;
         }

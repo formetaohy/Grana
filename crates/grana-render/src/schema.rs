@@ -217,7 +217,7 @@ pub struct Layer {
     pub(crate) look: u64,
     pub(crate) mesh: Arc<PackedMesh>,
     pub(crate) styles: Arc<[Style]>,
-    pub(crate) pick_base: u32,
+    pub(crate) style_base: u32,
     pub(crate) shape: LayerShape,
 }
 
@@ -228,7 +228,7 @@ impl Layer {
         look: u64,
         mesh: Arc<PackedMesh>,
         styles: Arc<[Style]>,
-        pick_base: u32,
+        style_base: u32,
     ) -> Self {
         assert_eq!(
             styles.len(),
@@ -236,8 +236,8 @@ impl Layer {
             "every mesh object carries one style"
         );
         assert!(
-            u64::from(pick_base) + styles.len() as u64 <= u64::from(u32::MAX),
-            "a layer names its pick rows within u32"
+            u64::from(style_base) + styles.len() as u64 <= u64::from(u32::MAX),
+            "a layer names its style rows within u32"
         );
         Self {
             key,
@@ -245,7 +245,7 @@ impl Layer {
             look,
             mesh,
             styles,
-            pick_base,
+            style_base,
             shape: LayerShape::Mesh,
         }
     }
@@ -273,10 +273,6 @@ impl Layer {
 
     pub fn look(&self) -> u64 {
         self.look
-    }
-
-    pub fn pick_base(&self) -> u32 {
-        self.pick_base
     }
 }
 

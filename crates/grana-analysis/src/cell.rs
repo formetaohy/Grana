@@ -1,7 +1,7 @@
 use grana_sync::Cancel;
 use std::ops::Range;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::{CellParams, Mask};
 use grana_volume::{Level, Pyramid, Region};
 

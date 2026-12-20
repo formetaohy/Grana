@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use grana_canvas::{Color, Corners, Mark, Rect};
 use grana_chart::Page as Chart;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_text::{Contour, Curve};
 use grana_vector::{Document, Paint, Rgba, Shape};
 

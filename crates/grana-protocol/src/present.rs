@@ -1,4 +1,4 @@
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_measure::PlotAxis;
 use grana_scene::{Measure, ObjectSetId, Scene};
 

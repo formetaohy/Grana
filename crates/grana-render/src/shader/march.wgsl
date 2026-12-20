@@ -20,18 +20,12 @@ fn project_shaded(albedo: vec3<f32>, normal: vec3<f32>, position: vec3<f32>, nor
 
 const NO_ROW: u32 = 0xffffffffu;
 
-const PICK_LABEL: u32 = 3u;
-
 struct March {
     depth: f32,
     row: u32,
     channel: u32,
 }
 
-struct PickOutput {
-    @location(0) identity: vec2<u32>,
-    @builtin(frag_depth) depth: f32,
-}
 
 var<private> lane_state: array<vec4<f32>, MARCH_LANES>;
 

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use grana_fault::Fault;
 use grana_geometry::PackedMesh;
-use grana_i18n::Fault;
 use grana_interop::geff;
 use grana_interop::tracks::Axes;
 use grana_interop::{Detection, Edge, Lineage, Mesh, Objects, Related, Shape};

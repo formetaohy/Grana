@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
+use crate::stage::Stage;
 use grana_analysis::localization::LocalizationReport;
 use grana_calibration::Settings;
-use grana_i18n::Fault;
-use grana_i18n::stage::Stage;
+use grana_fault::Fault;
 use grana_image::Image;
 use grana_measure::{ColocPair, ColocThresholds};
 use grana_object::{FilamentEdit, ObjectIdSource, SpotEdit, SurfaceCut, SurfaceEdit, SurfaceSet};

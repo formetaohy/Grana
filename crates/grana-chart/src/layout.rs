@@ -35,14 +35,6 @@ pub(crate) fn group_centre(frame: Rect, index: usize, count: usize) -> f32 {
     frame.min.x + slot(frame, count) * (index as f32 + 0.5)
 }
 
-pub fn group_at(frame: Rect, count: usize, pointer: Vec2) -> Option<usize> {
-    if count == 0 || !frame.contains(pointer) {
-        return None;
-    }
-    let index = ((pointer.x - frame.min.x) / slot(frame, count).max(1.0)) as usize;
-    Some(index.min(count - 1))
-}
-
 pub(crate) fn cell_centre(
     frame: Rect,
     column: usize,

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use swash::scale::{Render, ScaleContext, Scaler, Source};
@@ -6,7 +5,7 @@ use swash::shape::{ShapeContext, Shaper};
 use swash::zeno::{Format, Vector};
 use swash::{FontRef, Setting};
 
-use crate::face::{self, Face, Role};
+use crate::face::{self, Face};
 use crate::glyph::GlyphRaster;
 use crate::outline::Outline;
 
@@ -16,8 +15,6 @@ const FALLBACK_START: usize = 2;
 
 pub struct Fonts {
     faces: Vec<Face>,
-    icon: usize,
-    icons: HashMap<char, IconGlyph>,
     shape: ShapeContext,
     scale: ScaleContext,
     names: Vec<String>,
@@ -32,14 +29,8 @@ impl Fonts {
             faces.push(face);
             names.push(name);
         }
-        let icon = faces
-            .iter()
-            .position(|face| face.role == Role::Icon)
-            .expect("an icon face is embedded");
         Self {
             faces,
-            icon,
-            icons: HashMap::new(),
             shape: ShapeContext::new(),
             scale: ScaleContext::new(),
             names,
@@ -78,30 +69,8 @@ impl Fonts {
             .iter()
             .enumerate()
             .skip(FALLBACK_START)
-            .find(|(_, face)| face.role == Role::Text && face.covers(character))
+            .find(|(_, face)| face.covers(character))
             .map(|(index, _)| index)
-    }
-
-    pub fn icon(&mut self, character: char) -> IconGlyph {
-        if let Some(glyph) = self.icons.get(&character) {
-            return *glyph;
-        }
-        let font = self.faces[self.icon].font;
-        let id = font.charmap().map(character);
-        assert!(
-            id != 0,
-            "the icon set covers U+{:04X}",
-            u32::from(character)
-        );
-        let units_per_em = font.metrics(&[]).units_per_em as f32;
-        let advance = font.glyph_metrics(&[]).advance_width(id) / units_per_em;
-        let glyph = IconGlyph {
-            face: self.icon,
-            id,
-            advance,
-        };
-        self.icons.insert(character, glyph);
-        glyph
     }
 
     pub fn face_for_mono(&mut self, character: char) -> usize {
@@ -304,13 +273,6 @@ impl GlyphStyle {
         self.hint = hint;
         self
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct IconGlyph {
-    pub face: usize,
-    pub id: u16,
-    pub advance: f32,
 }
 
 #[derive(Clone, Copy, Debug)]

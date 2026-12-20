@@ -2,7 +2,6 @@ use glam::Vec2;
 use grana_canvas::{
     Align, Border, Color, Corners, Fill, Mark, Painter, Recorder, Rect, TextStyle, Theme, TypeStyle,
 };
-use grana_i18n::Language;
 use grana_volume::Space;
 
 use crate::{Figure, LegendItem, LegendKind, PanelKind};
@@ -50,7 +49,7 @@ fn place_marks(
     slot: &Slot,
     marks: &[grana_canvas::Mark],
     [width, height]: [u32; 2],
-) -> Result<(), grana_i18n::Fault> {
+) -> Result<(), grana_fault::Fault> {
     let scale = (slot.body.width() / width as f32).min(slot.body.height() / height as f32);
     let offset = [
         slot.body.min.x + (slot.body.width() - width as f32 * scale) * 0.5,
@@ -120,8 +119,7 @@ pub fn page(
     figure: &Figure,
     contents: &[Content<'_>],
     legends: &[LegendItem],
-    language: Language,
-) -> Result<grana_vector::Page, grana_i18n::Fault> {
+) -> Result<grana_vector::Page, grana_fault::Fault> {
     assert_eq!(
         contents.len(),
         figure.panels.len(),
@@ -180,7 +178,7 @@ pub fn page(
             draw_panel(painter, &theme, figure, index, slot, content, scale);
         }
         if let Some(rect) = layout.legend {
-            draw_legend(painter, &theme, rect, legends, language);
+            draw_legend(painter, &theme, rect, legends);
         }
     });
     grana_page::push(&mut page, &marks)?;
@@ -423,17 +421,11 @@ fn format_length(length: f32, space: Space) -> String {
     }
 }
 
-fn draw_legend(
-    painter: &mut Painter,
-    theme: &Theme,
-    rect: Rect,
-    legends: &[LegendItem],
-    language: Language,
-) {
+fn draw_legend(painter: &mut Painter, theme: &Theme, rect: Rect, legends: &[LegendItem]) {
     let palette = theme.palette;
     painter.text_in(
         Rect::from_min_size(rect.min, Vec2::new(rect.width(), LEGEND_HEADER - 6.0)),
-        grana_i18n::board::legend(language),
+        "Legend",
         TextStyle::new(
             TypeStyle::new(14.0, 600.0, 20.0),
             palette.on_surface_variant(),

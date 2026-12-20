@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use glam::Vec3;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_scene::{PixelClassifierSpec, PixelModel, PixelStrokeClass};
 use grana_sync::Cancel;
 use grana_volume::Level;

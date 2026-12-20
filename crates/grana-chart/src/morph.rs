@@ -1,4 +1,3 @@
-use grana_i18n::Language;
 use grana_object::MorphProfile;
 
 use crate::{Axis, Curve, CurvePoint, DistributionStyle, Heading, Page, SeriesChart, SeriesPage};
@@ -8,21 +7,18 @@ pub fn page(
     title: impl Into<String>,
     unit: &str,
     distribution: DistributionStyle,
-    language: Language,
 ) -> Page {
     let (_, peak_width) = profile.peak();
     let heading = Heading::new(
         title,
-        grana_i18n::morph::width_axis(language),
-        grana_i18n::morph::profile_offset(language, unit),
+        crate::copy::width_axis(),
+        crate::copy::profile_offset(unit),
     )
-    .with_summary(grana_i18n::morph::profile_summary(
-        language,
+    .with_summary(crate::copy::profile_summary(
         profile.length(),
         unit,
         peak_width,
-    ))
-    .with_language(language);
+    ));
     let top = profile
         .samples()
         .iter()

@@ -211,7 +211,7 @@ impl TableRequest {
         id: ObjectSetId,
         group: Group,
         aggregate: Aggregate,
-    ) -> Result<TableRequestOutcome, grana_i18n::Fault> {
+    ) -> Result<TableRequestOutcome, grana_fault::Fault> {
         let Some(set) = scene.objects.get(id) else {
             return Ok(TableRequestOutcome::Missing);
         };
@@ -297,15 +297,15 @@ impl TableRequest {
         self.key
     }
 
-    pub fn build(self) -> Result<Table, grana_i18n::Fault> {
+    pub fn build(self) -> Result<Table, grana_fault::Fault> {
         self.assemble(true)
     }
 
-    pub(crate) fn build_columns(self) -> Result<Table, grana_i18n::Fault> {
+    pub(crate) fn build_columns(self) -> Result<Table, grana_fault::Fault> {
         self.assemble(false)
     }
 
-    fn assemble(self, retain_columns: bool) -> Result<Table, grana_i18n::Fault> {
+    fn assemble(self, retain_columns: bool) -> Result<Table, grana_fault::Fault> {
         let Self {
             key,
             source,
@@ -401,7 +401,7 @@ impl TableRequest {
         let plugin_values = match &plugin {
             None => None,
             Some((_, _)) if group != Group::Object => {
-                return Err(grana_i18n::Fault::external(
+                return Err(grana_fault::Fault::external(
                     "a plugin measure needs the object grouping".to_string(),
                 ));
             }
@@ -457,7 +457,7 @@ impl MeasureColumns<'_> {
         mut table: Table,
         group: Group,
         aggregate: Aggregate,
-    ) -> Result<Table, grana_i18n::Fault> {
+    ) -> Result<Table, grana_fault::Fault> {
         if let Some(coloc) = self.coloc {
             for metric in ColocMetric::ALL {
                 let column = metric.column(coloc.pair(), self.source.channels(), self.keys);
@@ -551,7 +551,7 @@ impl MeasureColumns<'_> {
         for formula in self.formulas {
             let key = formula.key();
             if table.column(key).is_some() {
-                return Err(grana_i18n::Fault::FormulaDuplicate {
+                return Err(grana_fault::Fault::FormulaDuplicate {
                     key: key.to_string(),
                 });
             }
@@ -559,7 +559,7 @@ impl MeasureColumns<'_> {
             let mut columns = Vec::with_capacity(dependencies.len());
             for dependency in dependencies {
                 let Some(column) = table.column(dependency) else {
-                    return Err(grana_i18n::Fault::FormulaMissing {
+                    return Err(grana_fault::Fault::FormulaMissing {
                         key: dependency.clone(),
                     });
                 };
@@ -604,8 +604,8 @@ fn plugin_values(
     keys: &[String],
     pinned: &grana_plugin_api::Pinned,
     params: &[f32],
-) -> Result<Vec<Measured>, grana_i18n::Fault> {
-    let invalid = |detail: String| grana_i18n::Fault::external(detail);
+) -> Result<Vec<Measured>, grana_fault::Fault> {
+    let invalid = |detail: String| grana_fault::Fault::external(detail);
     let runtime = grana_plugin_api::installed()
         .ok_or_else(|| invalid("the plugin runtime is not installed".to_string()))?;
     let column = |key: &str| {
@@ -643,7 +643,7 @@ fn plugin_values(
     let volumes: &[Measured] = &volumes;
     let mut rows = Vec::with_capacity(table.rows());
     for row in 0..table.rows() {
-        let value = |values: &[Measured], name: &str| -> Result<f64, grana_i18n::Fault> {
+        let value = |values: &[Measured], name: &str| -> Result<f64, grana_fault::Fault> {
             values[row]
                 .present()
                 .ok_or_else(|| invalid(format!("the measuring table lacks a {name} at row {row}")))
@@ -1003,7 +1003,7 @@ fn child_source(
     objects: &crate::objects::Objects,
     parent: ObjectSetId,
     child: ObjectSetId,
-) -> Result<Option<ChildSource>, grana_i18n::Fault> {
+) -> Result<Option<ChildSource>, grana_fault::Fault> {
     let Some(set) = objects.get(child) else {
         return Ok(None);
     };

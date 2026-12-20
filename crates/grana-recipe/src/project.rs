@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use grana_display::{Camera, OutputSize};
 use grana_measure::{Aggregate, Group, Scope};
@@ -8,16 +7,13 @@ use grana_scene::{
     AnnotationKind, BooleanOperator, EnhanceKind, MorphologyKind, ObjectKind, ObjectParams,
     ObjectSetId, Scene, SegmentParams, Term,
 };
-use grana_session::{Command, Kind, Session};
 use grana_sync::Cancel;
 use grana_volume::Reach;
+use grana_workspace::{Command, Workspace};
 use serde::Deserialize;
 
 use crate::Error;
 use crate::params::{RenderParams, parse_projection};
-
-const SETTLE_LIMIT: Duration = Duration::from_secs(3600);
-const POLL: Duration = Duration::from_millis(1);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -433,11 +429,11 @@ impl Recipe {
 
     pub fn apply_step(
         &self,
-        session: &mut Session,
+        workspace: &mut Workspace,
         position: usize,
         cancel: &Cancel,
     ) -> Result<(), Error> {
-        if session.scene().is_none() {
+        if workspace.scene().is_none() {
             return Err(Error::detail(
                 "the recipe opens a dataset before it runs".to_string(),
             ));
@@ -452,8 +448,8 @@ impl Recipe {
         if cancel.cancelled() {
             return Err(Error::detail("cancelled"));
         }
-        step.apply(session)
-            .and_then(|()| settle(session, cancel))
+        step.apply(workspace)
+            .and_then(|()| settle(workspace, cancel))
             .map_err(|error| match error {
                 Error::Detail(detail) => Error::step(index, detail),
                 other => other,
@@ -466,11 +462,11 @@ impl Recipe {
 
     pub fn run(
         &self,
-        session: &mut Session,
+        workspace: &mut Workspace,
         cancel: &Cancel,
         progress: &mut dyn FnMut(usize, usize, &'static str),
     ) -> Result<(), Error> {
-        if session.scene().is_none() {
+        if workspace.scene().is_none() {
             return Err(Error::detail(
                 "the recipe opens a dataset before it runs".to_string(),
             ));
@@ -479,36 +475,19 @@ impl Recipe {
         for position in 0..total {
             let index = position + 1;
             progress(index, total, self.steps[position].label());
-            self.apply_step(session, position, cancel)?;
+            self.apply_step(workspace, position, cancel)?;
         }
         Ok(())
     }
 }
 
-fn settle(session: &mut Session, cancel: &Cancel) -> Result<(), Error> {
-    let started = Instant::now();
-    loop {
-        if cancel.cancelled() {
-            return Err(Error::detail("cancelled"));
-        }
-        session.poll();
-        if let Some(message) = session.message()
-            && message.kind() == Kind::Error
-        {
-            let detail = message.text(grana_i18n::Language::English);
-            session.execute(Command::DismissNotice);
-            return Err(Error::detail(detail));
-        }
-        if !session.running() && session.loading().is_none() && !session.transferring() {
-            return Ok(());
-        }
-        if started.elapsed() >= SETTLE_LIMIT {
-            return Err(Error::detail(format!(
-                "the session did not settle within {} seconds",
-                SETTLE_LIMIT.as_secs()
-            )));
-        }
-        std::thread::sleep(POLL);
+fn settle(workspace: &mut Workspace, cancel: &Cancel) -> Result<(), Error> {
+    if cancel.cancelled() {
+        return Err(Error::detail("cancelled"));
+    }
+    match workspace.take_error() {
+        Some(fault) => Err(Error::detail(fault.to_string())),
+        None => Ok(()),
     }
 }
 
@@ -564,10 +543,10 @@ fn resolve_object(scene: &Scene, reference: &ObjectRef) -> Result<ObjectSetId, E
     }
 }
 
-fn require_scene(session: &Session) -> Result<&Scene, Error> {
-    session
+fn require_scene(workspace: &Workspace) -> Result<&Scene, Error> {
+    workspace
         .scene()
-        .ok_or_else(|| Error::detail("the session holds no scene".to_string()))
+        .ok_or_else(|| Error::detail("the workspace holds no scene".to_string()))
 }
 
 fn reject<T>(value: &Option<T>, kind: &str, field: &str) -> Result<(), Error> {
@@ -896,24 +875,24 @@ fn parse_scope(text: &str) -> Result<Scope, Error> {
 }
 
 fn add_annotation(
-    session: &mut Session,
+    workspace: &mut Workspace,
     frame: Option<u32>,
     name: Option<String>,
     command: Command,
 ) -> Result<(), Error> {
     if let Some(frame) = frame {
-        let frames = require_scene(session)?.frame_count();
+        let frames = require_scene(workspace)?.frame_count();
         if frame >= frames {
             return Err(Error::detail(format!(
                 "the frame {frame} lies outside the dataset's {frames} frames"
             )));
         }
-        session.execute(Command::SetTime(frame));
+        workspace.execute(Command::SetTime(frame));
     }
-    let before = require_scene(session)?.annotations.len();
-    session.execute(command);
+    let before = require_scene(workspace)?.annotations.len();
+    workspace.execute(command);
     let id = {
-        let scene = require_scene(session)?;
+        let scene = require_scene(workspace)?;
         if scene.annotations.len() != before + 1 {
             return Err(Error::detail(
                 "the annotation was not added to the scene".to_string(),
@@ -929,7 +908,7 @@ fn add_annotation(
         if name.is_empty() {
             return Err(Error::detail("an annotation name is non-empty".to_string()));
         }
-        session.execute(Command::RenameAnnotation {
+        workspace.execute(Command::RenameAnnotation {
             id,
             name: name.to_string(),
         });
@@ -947,16 +926,16 @@ fn validate_name(name: &Option<String>) -> Result<(), Error> {
 }
 
 impl Step {
-    fn apply(&self, session: &mut Session) -> Result<(), Error> {
+    fn apply(&self, workspace: &mut Workspace) -> Result<(), Error> {
         match self {
             Self::Time { frame } => {
-                let frames = require_scene(session)?.frame_count();
+                let frames = require_scene(workspace)?.frame_count();
                 if *frame >= frames {
                     return Err(Error::detail(format!(
                         "the frame {frame} lies outside the dataset's {frames} frames"
                     )));
                 }
-                session.execute(Command::SetTime(*frame));
+                workspace.execute(Command::SetTime(*frame));
             }
             Self::Channel {
                 channel,
@@ -970,7 +949,7 @@ impl Step {
                 gamma,
                 equalized,
             } => {
-                let index = resolve_channel(require_scene(session)?, channel)?;
+                let index = resolve_channel(require_scene(workspace)?, channel)?;
                 let choices = usize::from(window.is_some())
                     + usize::from(percentile == &Some(true))
                     + usize::from(reset_window == &Some(true));
@@ -980,9 +959,9 @@ impl Step {
                             .to_string(),
                     ));
                 }
-                let indexed = require_scene(session)?.dataset.channels()[index].indexed();
+                let indexed = require_scene(workspace)?.dataset.channels()[index].indexed();
                 if let Some(enabled) = enabled {
-                    session.execute(Command::SetChannelEnabled {
+                    workspace.execute(Command::SetChannelEnabled {
                         channel: index,
                         enabled: *enabled,
                     });
@@ -993,7 +972,7 @@ impl Step {
                             "an opacity lies inside the unit interval".to_string(),
                         ));
                     }
-                    session.execute(Command::SetChannelOpacity {
+                    workspace.execute(Command::SetChannelOpacity {
                         channel: index,
                         opacity: *opacity,
                     });
@@ -1010,7 +989,7 @@ impl Step {
                                 .to_string(),
                         ));
                     }
-                    session.execute(Command::SetWindow {
+                    workspace.execute(Command::SetWindow {
                         channel: index,
                         window: grana_volume::Intensity::new(window[0], window[1]),
                     });
@@ -1021,10 +1000,10 @@ impl Step {
                             "an indexed channel carries no histogram to equalize".to_string(),
                         ));
                     }
-                    session.execute(Command::PercentileWindow(index));
+                    workspace.execute(Command::PercentileWindow(index));
                 }
                 if reset_window == &Some(true) {
-                    session.execute(Command::ResetWindow(index));
+                    workspace.execute(Command::ResetWindow(index));
                 }
                 if let Some(tint) = tint {
                     if !tint
@@ -1040,7 +1019,7 @@ impl Step {
                             "an indexed channel follows the tint of its source palette".to_string(),
                         ));
                     }
-                    session.execute(Command::SetChannelTint {
+                    workspace.execute(Command::SetChannelTint {
                         channel: index,
                         tint: *tint,
                     });
@@ -1051,7 +1030,7 @@ impl Step {
                             "`{projection}` names no projection; use maximum, blend or shading"
                         ))
                     })?;
-                    session.execute(Command::SetChannelProjection {
+                    workspace.execute(Command::SetChannelProjection {
                         channel: index,
                         projection,
                     });
@@ -1073,7 +1052,7 @@ impl Step {
                         ));
                     }
                     if !indexed {
-                        session.execute(Command::SetChannelGamma {
+                        workspace.execute(Command::SetChannelGamma {
                             channel: index,
                             gamma: *gamma,
                         });
@@ -1086,13 +1065,17 @@ impl Step {
                                 "an indexed channel carries no equalization".to_string(),
                             ));
                         }
-                        if require_scene(session)?.channel(index).histogram().is_none() {
+                        if require_scene(workspace)?
+                            .channel(index)
+                            .histogram()
+                            .is_none()
+                        {
                             return Err(Error::detail(
                                 "the channel holds no histogram to equalize".to_string(),
                             ));
                         }
                     }
-                    session.execute(Command::SetChannelEqualized {
+                    workspace.execute(Command::SetChannelEqualized {
                         channel: index,
                         equalized: *equalized,
                     });
@@ -1104,8 +1087,8 @@ impl Step {
                         "a smoothing sigma is a positive finite length".to_string(),
                     ));
                 }
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddSmoothChannel {
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddSmoothChannel {
                     source,
                     sigma: *sigma,
                 });
@@ -1114,8 +1097,8 @@ impl Step {
                 if !threshold.is_finite() {
                     return Err(Error::detail("a threshold is finite".to_string()));
                 }
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddThresholdChannel {
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddThresholdChannel {
                     source,
                     threshold: *threshold,
                 });
@@ -1126,8 +1109,8 @@ impl Step {
                         "a median radius is a positive finite length".to_string(),
                     ));
                 }
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddMedianChannel {
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddMedianChannel {
                     source,
                     radius: *radius,
                 });
@@ -1142,8 +1125,8 @@ impl Step {
                         "a morphology radius is a positive finite length".to_string(),
                     ));
                 }
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddMorphologyChannel {
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddMorphologyChannel {
                     source,
                     kind: kind.kind(),
                     radius: *radius,
@@ -1159,8 +1142,8 @@ impl Step {
                         "an enhancement sigma is a positive finite length".to_string(),
                     ));
                 }
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddEnhanceChannel {
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddEnhanceChannel {
                     source,
                     kind: kind.kind(),
                     sigma: *sigma,
@@ -1172,8 +1155,8 @@ impl Step {
                         "a background radius is a positive finite length".to_string(),
                     ));
                 }
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddBackgroundChannel {
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddBackgroundChannel {
                     source,
                     radius: *radius,
                 });
@@ -1182,7 +1165,7 @@ impl Step {
                 numerator,
                 denominator,
             } => {
-                let scene = require_scene(session)?;
+                let scene = require_scene(workspace)?;
                 let numerator = resolve_channel(scene, numerator)?;
                 let denominator = resolve_channel(scene, denominator)?;
                 if numerator == denominator {
@@ -1190,7 +1173,7 @@ impl Step {
                         "a ratio divides two distinct channels".to_string(),
                     ));
                 }
-                session.execute(Command::AddRatioChannel {
+                workspace.execute(Command::AddRatioChannel {
                     numerator,
                     denominator,
                 });
@@ -1204,7 +1187,7 @@ impl Step {
                 if !offset.is_finite() {
                     return Err(Error::detail("an arithmetic offset is finite".to_string()));
                 }
-                let scene = require_scene(session)?;
+                let scene = require_scene(workspace)?;
                 let mut resolved = Vec::with_capacity(terms.len());
                 for term in terms {
                     if !term.coefficient.is_finite() {
@@ -1215,7 +1198,7 @@ impl Step {
                     let channel = resolve_channel(scene, &term.channel)?;
                     resolved.push(Term::new(channel, term.coefficient));
                 }
-                session.execute(Command::AddArithmeticChannel {
+                workspace.execute(Command::AddArithmeticChannel {
                     terms: resolved,
                     offset: *offset,
                 });
@@ -1226,27 +1209,27 @@ impl Step {
                         "a boolean channel combines at least two presence channels".to_string(),
                     ));
                 }
-                let scene = require_scene(session)?;
+                let scene = require_scene(workspace)?;
                 let resolved = channels
                     .iter()
                     .map(|channel| resolve_channel(scene, channel))
                     .collect::<Result<Vec<_>, Error>>()?;
-                session.execute(Command::AddBooleanChannel {
+                workspace.execute(Command::AddBooleanChannel {
                     operator: operator.operator(),
                     channels: resolved,
                 });
             }
             Self::Distance { source } => {
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddDistanceChannel { source });
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddDistanceChannel { source });
             }
             Self::Bleach { source } => {
-                let source = resolve_channel(require_scene(session)?, source)?;
-                session.execute(Command::AddBleachChannel { source });
+                let source = resolve_channel(require_scene(workspace)?, source)?;
+                workspace.execute(Command::AddBleachChannel { source });
             }
             Self::RemoveChannel { channel } => {
-                let channel = resolve_channel(require_scene(session)?, channel)?;
-                session.execute(Command::RemoveDerivedChannel { channel });
+                let channel = resolve_channel(require_scene(workspace)?, channel)?;
+                workspace.execute(Command::RemoveDerivedChannel { channel });
             }
             Self::Object {
                 kind,
@@ -1257,16 +1240,16 @@ impl Step {
             } => {
                 validate_name(name)?;
                 if let Some(channel) = channel {
-                    let index = resolve_channel(require_scene(session)?, channel)?;
-                    session.execute(Command::SelectChannel(index));
+                    let index = resolve_channel(require_scene(workspace)?, channel)?;
+                    workspace.execute(Command::SelectChannel(index));
                 }
-                let before = require_scene(session)?
+                let before = require_scene(workspace)?
                     .objects
                     .iter()
                     .map(|set| set.id())
                     .collect::<Vec<_>>();
-                session.execute(Command::AddObject(kind.kind()));
-                let set = require_scene(session)?
+                workspace.execute(Command::AddObject(kind.kind()));
+                let set = require_scene(workspace)?
                     .objects
                     .iter()
                     .map(|set| set.id())
@@ -1275,22 +1258,22 @@ impl Step {
                         Error::detail("the object set was not added to the scene".to_string())
                     })?;
                 if let Some(name) = name {
-                    session.execute(Command::RenameObject {
+                    workspace.execute(Command::RenameObject {
                         set,
                         name: name.trim().to_string(),
                     });
                 }
                 if let Some(spec) = params {
-                    let spacing = require_scene(session)?.dataset.spacing();
+                    let spacing = require_scene(workspace)?.dataset.spacing();
                     let mut object_params = kind.kind().default_params(spacing);
                     apply_object_params(*kind, &mut object_params, spec)?;
-                    session.execute(Command::SetObjectParams {
+                    workspace.execute(Command::SetObjectParams {
                         set,
                         params: object_params,
                     });
                 }
                 if detect.unwrap_or(true) {
-                    session.execute(Command::Detect(set));
+                    workspace.execute(Command::Detect(set));
                 }
             }
             Self::Segment {
@@ -1301,16 +1284,16 @@ impl Step {
             } => {
                 validate_name(name)?;
                 if let Some(channel) = channel {
-                    let index = resolve_channel(require_scene(session)?, channel)?;
-                    session.execute(Command::SelectChannel(index));
+                    let index = resolve_channel(require_scene(workspace)?, channel)?;
+                    workspace.execute(Command::SelectChannel(index));
                 }
-                let before = require_scene(session)?
+                let before = require_scene(workspace)?
                     .objects
                     .iter()
                     .map(|set| set.id())
                     .collect::<Vec<_>>();
-                session.execute(Command::AddSegment);
-                let set = require_scene(session)?
+                workspace.execute(Command::AddSegment);
+                let set = require_scene(workspace)?
                     .objects
                     .iter()
                     .map(|set| set.id())
@@ -1319,12 +1302,12 @@ impl Step {
                         Error::detail("the segment set was not added to the scene".to_string())
                     })?;
                 if let Some(name) = name {
-                    session.execute(Command::RenameObject {
+                    workspace.execute(Command::RenameObject {
                         set,
                         name: name.trim().to_string(),
                     });
                 }
-                let depth = require_scene(session)?.dataset.extent().z();
+                let depth = require_scene(workspace)?.dataset.extent().z();
                 let defaults = SegmentParams::new(depth);
                 let spec = params.as_ref();
                 let foreground = spec
@@ -1345,19 +1328,19 @@ impl Step {
                     },
                 )?;
                 if params.is_some() {
-                    session.execute(Command::SetSegment {
+                    workspace.execute(Command::SetSegment {
                         set,
                         params: segment,
                     });
                 }
                 if detect.unwrap_or(true) {
-                    session.execute(Command::Detect(set));
+                    workspace.execute(Command::Detect(set));
                 }
             }
             Self::Track { object, params } => {
-                let set = resolve_object(require_scene(session)?, object)?;
+                let set = resolve_object(require_scene(workspace)?, object)?;
                 if let Some(spec) = params {
-                    let current = require_scene(session)?
+                    let current = require_scene(workspace)?
                         .objects
                         .get(set)
                         .map(|object| object.track_style().params())
@@ -1365,9 +1348,9 @@ impl Step {
                             Error::detail("the tracked object set is missing".to_string())
                         })?;
                     let params = apply_track_params(current, spec)?;
-                    session.execute(Command::SetTrackParams { set, params });
+                    workspace.execute(Command::SetTrackParams { set, params });
                 }
-                session.execute(Command::Track(set));
+                workspace.execute(Command::Track(set));
             }
             Self::Measure {
                 object,
@@ -1379,7 +1362,7 @@ impl Step {
                 let group = group.as_deref().map(parse_group).transpose()?;
                 let aggregate = aggregate.as_deref().map(parse_aggregate).transpose()?;
                 let scope = scope.as_deref().map(parse_scope).transpose()?;
-                let scene = require_scene(session)?;
+                let scene = require_scene(workspace)?;
                 let set = object
                     .as_ref()
                     .map(|object| resolve_object(scene, object))
@@ -1395,24 +1378,29 @@ impl Step {
                         "a measure target names another object set".to_string(),
                     ));
                 }
-                session.execute(Command::SetMeasureSet(set));
+                workspace.execute(Command::SetMeasureSet(set));
                 if target.is_some() || set.is_some() {
-                    session.execute(Command::SetMeasureTarget(target));
+                    workspace.execute(Command::SetMeasureTarget(target));
                 }
                 if let Some(group) = group {
-                    session.execute(Command::SetMeasureGroup(group));
+                    workspace.execute(Command::SetMeasureGroup(group));
                 }
                 if let Some(aggregate) = aggregate {
-                    session.execute(Command::SetMeasureAggregate(aggregate));
+                    workspace.execute(Command::SetMeasureAggregate(aggregate));
                 }
                 if let Some(scope) = scope {
-                    session.execute(Command::SetMeasureScope(scope));
+                    workspace.execute(Command::SetMeasureScope(scope));
                 }
             }
             Self::AnnotationPoint { at, frame, name } => {
                 validate_name(name)?;
                 finite_point(*at, "annotation point")?;
-                add_annotation(session, *frame, name.clone(), Command::AddPoint { at: *at })?;
+                add_annotation(
+                    workspace,
+                    *frame,
+                    name.clone(),
+                    Command::AddPoint { at: *at },
+                )?;
             }
             Self::AnnotationDistance {
                 from,
@@ -1429,7 +1417,7 @@ impl Step {
                     ));
                 }
                 add_annotation(
-                    session,
+                    workspace,
                     *frame,
                     name.clone(),
                     Command::AddDistance {
@@ -1455,7 +1443,7 @@ impl Step {
                     ));
                 }
                 add_annotation(
-                    session,
+                    workspace,
                     *frame,
                     name.clone(),
                     Command::AddAngle {
@@ -1478,7 +1466,7 @@ impl Step {
                     ));
                 }
                 add_annotation(
-                    session,
+                    workspace,
                     *frame,
                     name.clone(),
                     Command::AddPolyline {
@@ -1499,7 +1487,7 @@ impl Step {
                     ));
                 }
                 add_annotation(
-                    session,
+                    workspace,
                     *frame,
                     name.clone(),
                     Command::AddContour {
@@ -1519,7 +1507,7 @@ impl Step {
                     return Err(Error::detail("an annotation text is non-empty".to_string()));
                 }
                 add_annotation(
-                    session,
+                    workspace,
                     *frame,
                     name.clone(),
                     Command::AddText {
@@ -1536,11 +1524,11 @@ impl Step {
                 }
                 let mut camera = Camera::new(35.0);
                 let aspect = OutputSize::ASPECT[0] as f32 / OutputSize::ASPECT[1] as f32;
-                let world = require_scene(session)?.dataset.world_size();
+                let world = require_scene(workspace)?.dataset.world_size();
                 camera.fit(world, aspect);
-                params.apply_scene(session)?;
-                params.apply_camera(session, &mut camera, aspect)?;
-                let mut export = session.export();
+                params.apply_scene(workspace)?;
+                params.apply_camera(workspace, &mut camera, aspect)?;
+                let mut export = workspace.export();
                 if let Some(width) = params.width {
                     if !(OutputSize::MIN..=OutputSize::MAX).contains(&width) {
                         return Err(Error::detail(format!(
@@ -1557,10 +1545,10 @@ impl Step {
                 }
                 let view = grana_project::ViewState {
                     camera: camera.state(),
-                    timeline: session.timeline().clone(),
+                    timeline: workspace.timeline().clone(),
                     export,
                 };
-                session
+                workspace
                     .store_named_view(name, view)
                     .map_err(|fault| Error::detail(fault.to_string()))?;
             }

@@ -3,8 +3,8 @@ use std::path::Path;
 use glam::Vec3;
 use grana_display::{Camera, CameraProjection, CameraState, Shading};
 use grana_scene::Scene;
-use grana_session::{Command, Session};
 use grana_volume::{Clip, Convention, GAMMA_MAXIMUM, GAMMA_MINIMUM, Intensity, Projection};
+use grana_workspace::{Command, Workspace};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
@@ -209,21 +209,21 @@ impl RenderParams {
         })
     }
 
-    pub fn apply_scene(&self, session: &mut Session) -> Result<(), Error> {
+    pub fn apply_scene(&self, workspace: &mut Workspace) -> Result<(), Error> {
         if let Some(frame) = self.frame {
-            let frames = session
+            let frames = workspace
                 .scene()
-                .ok_or_else(|| Error::detail("the session holds no scene".to_string()))?
+                .ok_or_else(|| Error::detail("the workspace holds no scene".to_string()))?
                 .frame_count();
             if frame >= frames {
                 return Err(Error::detail(format!(
                     "the frame {frame} lies outside the dataset's {frames} frames"
                 )));
             }
-            session.execute(Command::SetTime(frame));
+            workspace.execute(Command::SetTime(frame));
         }
         for params in &self.channels {
-            apply_channel(session, params)?;
+            apply_channel(workspace, params)?;
         }
         if let Some(clip) = &self.clip {
             let clip = Clip::restore(clip.normal, clip.offset).ok_or_else(|| {
@@ -232,7 +232,7 @@ impl RenderParams {
                     clip.normal
                 ))
             })?;
-            session.execute(Command::SetClip(clip));
+            workspace.execute(Command::SetClip(clip));
         }
         if let Some(exposure) = self.exposure {
             if !(exposure.is_finite() && exposure > 0.0) {
@@ -240,12 +240,12 @@ impl RenderParams {
                     "an exposure scales radiance by a positive finite factor".to_string(),
                 ));
             }
-            session.execute(Command::SetExposure(exposure));
+            workspace.execute(Command::SetExposure(exposure));
         }
         if let Some(params) = &self.shading {
-            let scene = session
+            let scene = workspace
                 .scene()
-                .ok_or_else(|| Error::detail("the session holds no scene".to_string()))?;
+                .ok_or_else(|| Error::detail("the workspace holds no scene".to_string()))?;
             let mut shading = scene.shading;
             if let Some(ambient) = params.ambient {
                 shading.ambient = ambient;
@@ -275,14 +275,14 @@ impl RenderParams {
                         .to_string(),
                 ));
             }
-            session.execute(Command::SetShading(shading));
+            workspace.execute(Command::SetShading(shading));
         }
         Ok(())
     }
 
     pub fn apply_camera(
         &self,
-        session: &Session,
+        workspace: &Workspace,
         camera: &mut Camera,
         aspect: f32,
     ) -> Result<(), Error> {
@@ -304,9 +304,9 @@ impl RenderParams {
                         "a slice depth lies inside the unit interval".to_string(),
                     ));
                 }
-                let scene = session
+                let scene = workspace
                     .scene()
-                    .ok_or_else(|| Error::detail("the session holds no scene".to_string()))?;
+                    .ok_or_else(|| Error::detail("the workspace holds no scene".to_string()))?;
                 let pyramid = scene.dataset.pyramid();
                 let level = pyramid.level(0);
                 let frame = pyramid.slice_frame(axis, self.convention.unwrap_or_default());
@@ -371,7 +371,7 @@ impl RenderParams {
     }
 
     pub fn capture(
-        session: &Session,
+        workspace: &Workspace,
         camera: &Camera,
         width: u32,
         height: u32,
@@ -379,7 +379,7 @@ impl RenderParams {
         transparent: bool,
         convention: Convention,
     ) -> Self {
-        let scene = session
+        let scene = workspace
             .scene()
             .expect("capturing render parameters reads an open scene");
         let state = camera.state();
@@ -434,21 +434,21 @@ impl RenderParams {
     }
 }
 
-fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Error> {
+fn apply_channel(workspace: &mut Workspace, params: &ChannelParams) -> Result<(), Error> {
     let index = {
-        let scene = session
+        let scene = workspace
             .scene()
-            .ok_or_else(|| Error::detail("the session holds no scene".to_string()))?;
+            .ok_or_else(|| Error::detail("the workspace holds no scene".to_string()))?;
         resolve_channel(scene, params)?
     };
-    let indexed = session
+    let indexed = workspace
         .scene()
-        .expect("the session holds the scene it resolved the channel in")
+        .expect("the workspace holds the scene it resolved the channel in")
         .dataset
         .channels()[index]
         .indexed();
     if let Some(enabled) = params.enabled {
-        session.execute(Command::SetChannelEnabled {
+        workspace.execute(Command::SetChannelEnabled {
             channel: index,
             enabled,
         });
@@ -459,7 +459,7 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
                 "the opacity of channel {index} lies inside the unit interval"
             )));
         }
-        session.execute(Command::SetChannelOpacity {
+        workspace.execute(Command::SetChannelOpacity {
             channel: index,
             opacity,
         });
@@ -471,9 +471,9 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
             )));
         }
         if indexed {
-            let current = session
+            let current = workspace
                 .scene()
-                .expect("the session holds the scene it resolved the channel in")
+                .expect("the workspace holds the scene it resolved the channel in")
                 .channels[index]
                 .window;
             if current.min() != window[0] || current.max() != window[1] {
@@ -482,7 +482,7 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
                 )));
             }
         } else {
-            session.execute(Command::SetWindow {
+            workspace.execute(Command::SetWindow {
                 channel: index,
                 window: Intensity::new(window[0], window[1]),
             });
@@ -498,9 +498,9 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
             )));
         }
         if indexed {
-            let current = session
+            let current = workspace
                 .scene()
-                .expect("the session holds the scene it resolved the channel in")
+                .expect("the workspace holds the scene it resolved the channel in")
                 .channels[index]
                 .tint();
             if current != tint {
@@ -509,7 +509,7 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
                 )));
             }
         } else {
-            session.execute(Command::SetChannelTint {
+            workspace.execute(Command::SetChannelTint {
                 channel: index,
                 tint,
             });
@@ -521,7 +521,7 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
                 "`{projection}` names no projection; use maximum, blend or shading"
             ))
         })?;
-        session.execute(Command::SetChannelProjection {
+        workspace.execute(Command::SetChannelProjection {
             channel: index,
             projection,
         });
@@ -539,7 +539,7 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
                 )));
             }
         } else {
-            session.execute(Command::SetChannelGamma {
+            workspace.execute(Command::SetChannelGamma {
                 channel: index,
                 gamma,
             });
@@ -547,9 +547,9 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
     }
     if let Some(equalized) = params.equalized {
         if equalized {
-            let scene = session
+            let scene = workspace
                 .scene()
-                .expect("the session holds the scene it resolved the channel in");
+                .expect("the workspace holds the scene it resolved the channel in");
             if indexed {
                 return Err(Error::detail(format!(
                     "the indexed channel {index} carries no equalization"
@@ -561,7 +561,7 @@ fn apply_channel(session: &mut Session, params: &ChannelParams) -> Result<(), Er
                 )));
             }
         }
-        session.execute(Command::SetChannelEqualized {
+        workspace.execute(Command::SetChannelEqualized {
             channel: index,
             equalized,
         });

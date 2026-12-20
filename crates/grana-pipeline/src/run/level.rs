@@ -6,7 +6,7 @@ use grana_volume::{Intensity, NoData, VoxelData};
 use grana_warp::Warps;
 
 use crate::channels::Channels;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 const SAMPLE_PLANES: u32 = 8;
 const SAMPLE_VOXELS: usize = 1 << 18;

@@ -47,7 +47,7 @@ pub fn write(
     path: &Path,
     format: Format,
     pages: &[grana_vector::Page],
-) -> Result<PathBuf, grana_i18n::Fault> {
+) -> Result<PathBuf, grana_fault::Fault> {
     write_with_metadata(path, format, pages, &[])
 }
 
@@ -56,7 +56,7 @@ pub fn write_with_metadata(
     format: Format,
     pages: &[grana_vector::Page],
     metadata: &[(String, String)],
-) -> Result<PathBuf, grana_i18n::Fault> {
+) -> Result<PathBuf, grana_fault::Fault> {
     assert!(
         !pages.is_empty(),
         "a figure document holds at least one page"
@@ -68,7 +68,7 @@ pub fn write_with_metadata(
                 .first()
                 .map(|(key, value)| (key.as_str(), value.as_str()));
             grana_raster::write_with_text(path, &raster, text).map_err(|error| {
-                grana_i18n::Fault::Write {
+                grana_fault::Fault::Write {
                     path: path.display().to_string(),
                     detail: error.to_string(),
                 }
@@ -77,7 +77,7 @@ pub fn write_with_metadata(
         }
         Format::Svg => {
             if pages.len() != 1 {
-                return Err(grana_i18n::Fault::SvgPages {
+                return Err(grana_fault::Fault::SvgPages {
                     path: path.display().to_string(),
                     pages: pages.len(),
                 });
@@ -88,7 +88,7 @@ pub fn write_with_metadata(
             }
             let bytes = grana_vector::write_svg_document(&document);
             grana_file::write(path, bytes.as_bytes()).map_err(|error| {
-                grana_i18n::Fault::Write {
+                grana_fault::Fault::Write {
                     path: path.display().to_string(),
                     detail: error.to_string(),
                 }
@@ -151,7 +151,7 @@ mod tests {
                 colors: vec![[1.0, 0.0, 0.0]],
             },
         }];
-        let page = page(&figure, &contents, &legends, grana_i18n::Language::English).unwrap();
+        let page = page(&figure, &contents, &legends).unwrap();
         let root = std::env::temp_dir().join(format!("grana-board-test-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let metadata = [(

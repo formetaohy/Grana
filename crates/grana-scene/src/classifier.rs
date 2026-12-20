@@ -1,4 +1,4 @@
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_measure::{ColocMetric, Measurement, RelationField, channel_keys, is_classifier_key};
 
 use crate::{ObjectSetId, Scene};

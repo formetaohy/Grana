@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use grana_codec::Encoder;
+use grana_fault::Fault;
 use grana_geometry::{Bounds, Mesh, MeshGeometry, MeshProbe, MeshVertex, PackedMesh, Reframe};
-use grana_i18n::Fault;
 use grana_volume::Stretch;
 
 use crate::skeleton::SpineKind;

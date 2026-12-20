@@ -3,9 +3,9 @@ use grana_canvas::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle
 use grana_measure::{Distribution, DistributionSeries};
 
 use crate::axis::Axis;
-use crate::decor::{BrushKind, Decor, Highlight};
+use crate::decor::Decor;
 use crate::grid;
-use crate::layout::{group_at, group_centre, slot as slot_width};
+use crate::layout::{group_centre, slot as slot_width};
 use crate::style::{DistributionStyle, Style};
 
 const GROUP_LABEL: f32 = 58.0;
@@ -22,7 +22,7 @@ pub fn paint(
     rect: Rect,
     distribution: &Distribution,
     style: &Style,
-    decor: &Decor<'_>,
+    decor: &Decor,
     empty: Option<&str>,
 ) {
     let metrics = style.metrics;
@@ -40,17 +40,11 @@ pub fn paint(
     grid::axis(painter, rect, style, y);
     grid::slot_separators(painter, frame, style, groups.len());
     let tick = metrics.tick_band(rect);
-    let hovered = decor
-        .pointer
-        .and_then(|pointer| group_at(frame, groups.len(), pointer));
     let step =
         ((groups.len() as f32 * GROUP_LABEL / frame.width().max(1.0)).ceil() as usize).max(1);
     let width = (0.46 * slot_width(frame, groups.len())).clamp(6.0, 34.0);
     let gating = distribution.gated() < distribution.total();
     let cold = TextStyle::new(metrics.caption, palette.outline())
-        .aligned(Align::Center)
-        .truncating();
-    let hot = TextStyle::new(metrics.caption, palette.on_surface())
         .aligned(Align::Center)
         .truncating();
     for (index, group) in groups.iter().enumerate() {
@@ -60,17 +54,6 @@ pub fn paint(
             width,
             frame,
         };
-        if hovered == Some(index) {
-            let half = 0.5 * slot_width(frame, groups.len());
-            painter.rect(
-                Rect::from_min_max(
-                    Vec2::new(centre - half, frame.min.y),
-                    Vec2::new(centre + half, frame.max.y),
-                ),
-                Corners::ZERO,
-                palette.on_surface().with_alpha(0.035),
-            );
-        }
         if gating {
             shape(painter, style, group.total(), y, slot, false);
             if let Some(series) = group.gated() {
@@ -79,16 +62,16 @@ pub fn paint(
         } else {
             shape(painter, style, group.total(), y, slot, true);
         }
-        if index % step == 0 || hovered == Some(index) {
+        if index % step == 0 {
             let reach = (slot_width(frame, groups.len()) * step as f32).max(28.0);
-            let label = grana_i18n::measure::distribution_group(style.language, group.label());
+            let label = grana_measure::copy::distribution_group(group.label());
             painter.text_in(
                 Rect::from_center_size(
                     Vec2::new(centre, tick.center().y),
                     Vec2::new(reach, metrics.tick_height),
                 ),
                 &label,
-                if hovered == Some(index) { hot } else { cold },
+                cold,
                 Align::Center,
             );
         }
@@ -112,39 +95,6 @@ pub fn paint(
                 accent.with_alpha(0.32),
             );
         }
-    }
-    if let Some(brush) = decor
-        .brush
-        .filter(|brush| brush.kind == BrushKind::Rectangle)
-    {
-        let from = frame.max.y - brush.from.y.clamp(0.0, 1.0) * frame.height();
-        let to = frame.max.y - brush.to.y.clamp(0.0, 1.0) * frame.height();
-        painter.outlined(
-            Rect::from_min_max(
-                Vec2::new(frame.min.x, from.min(to)),
-                Vec2::new(frame.max.x, from.max(to)),
-            ),
-            Corners::ZERO,
-            Fill::Solid(accent.with_alpha(0.08)),
-            Border {
-                width: 0.75,
-                color: accent.with_alpha(0.52),
-            },
-        );
-    }
-    if let Some(Highlight::Group { index, value }) = decor.highlight
-        && index < groups.len()
-    {
-        let centre = Vec2::new(group_centre(frame, index, groups.len()), y.y(frame, value));
-        painter.outlined(
-            Rect::from_center_size(centre, Vec2::splat(9.0)),
-            Corners::capsule(),
-            Fill::Solid(palette.on_surface().with_alpha(0.10)),
-            Border {
-                width: 1.3,
-                color: accent,
-            },
-        );
     }
 }
 

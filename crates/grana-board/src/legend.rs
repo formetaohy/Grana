@@ -1,5 +1,4 @@
 use grana_figure::LegendDomain;
-use grana_i18n::Language;
 use grana_measure::with_unit;
 use grana_scene::Scene;
 
@@ -7,8 +6,8 @@ use crate::{LegendItem, LegendKind};
 
 const RAMP_STOPS: usize = 16;
 
-pub fn legends(scene: &Scene, language: Language) -> Result<Vec<LegendItem>, grana_i18n::Fault> {
-    let source = grana_figure::legends(scene, language)?;
+pub fn legends(scene: &Scene) -> Result<Vec<LegendItem>, grana_fault::Fault> {
+    let source = grana_figure::legends(scene)?;
     Ok(of(&source))
 }
 

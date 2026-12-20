@@ -125,11 +125,11 @@ impl FrameSlot {
         self.frame.as_ref().map_or(0, Frame::objects)
     }
 
-    fn shared(&self) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
+    fn shared(&self) -> Result<Option<Arc<ObjectFrame>>, grana_fault::Fault> {
         self.frame.as_ref().map(Frame::shared).transpose()
     }
 
-    fn spot_frame(&self) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
+    fn spot_frame(&self) -> Result<Option<Arc<SpotSet>>, grana_fault::Fault> {
         match self.frame.as_ref() {
             Some(frame) => frame.spot_frame(),
             None => Ok(None),
@@ -258,7 +258,7 @@ impl ObjectSet {
         self.source.clone()
     }
 
-    pub(crate) fn begin_replace(&mut self) -> Result<bool, grana_i18n::Fault> {
+    pub(crate) fn begin_replace(&mut self) -> Result<bool, grana_fault::Fault> {
         if self.replaced.is_some() {
             return Ok(false);
         }
@@ -266,7 +266,7 @@ impl ObjectSet {
             .frames
             .iter()
             .map(FrameSlot::shared)
-            .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
+            .collect::<Result<Vec<_>, grana_fault::Fault>>()?;
         if frames.iter().all(Option::is_none) {
             return Ok(false);
         }
@@ -936,7 +936,7 @@ impl ObjectSet {
         ids: &[ObjectId],
         hidden: bool,
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let changed = self.hide(time, ids, hidden, stamp);
         if changed {
             self.record_hidden(time)?;
@@ -994,7 +994,7 @@ impl ObjectSet {
         true
     }
 
-    fn record_hidden(&mut self, time: u32) -> Result<(), grana_i18n::Fault> {
+    fn record_hidden(&mut self, time: u32) -> Result<(), grana_fault::Fault> {
         let Some(frame) = self.frame_shared(time)? else {
             return Ok(());
         };
@@ -1134,7 +1134,7 @@ impl ObjectSet {
         })
     }
 
-    pub fn frame_shared(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_i18n::Fault> {
+    pub fn frame_shared(&self, time: u32) -> Result<Option<Arc<ObjectFrame>>, grana_fault::Fault> {
         match self.frames.get(time as usize) {
             Some(slot) => slot.shared(),
             None => Ok(None),
@@ -1151,7 +1151,7 @@ impl ObjectSet {
             .is_some_and(|slot| slot.frame.is_none() && !slot.stamp.is_zero())
     }
 
-    pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_i18n::Fault> {
+    pub fn spot_frame(&self, time: u32) -> Result<Option<Arc<SpotSet>>, grana_fault::Fault> {
         match self.frames.get(time as usize) {
             Some(slot) => slot.spot_frame(),
             None => Ok(None),
@@ -1201,7 +1201,7 @@ impl ObjectSet {
 
     pub fn frames(
         &self,
-    ) -> impl Iterator<Item = Result<(u32, Arc<ObjectFrame>), grana_i18n::Fault>> + '_ {
+    ) -> impl Iterator<Item = Result<(u32, Arc<ObjectFrame>), grana_fault::Fault>> + '_ {
         self.frames.iter().enumerate().filter_map(|(time, slot)| {
             slot.frame
                 .as_ref()
@@ -1483,7 +1483,7 @@ impl ObjectSet {
         state: SetState,
         dataset: &Dataset,
         stamps: &mut Revisions,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         let SetStateParts {
             id,
             key,
@@ -1747,7 +1747,7 @@ impl ObjectSet {
             })
     }
 
-    pub fn filtered_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+    pub fn filtered_object(&self, time: u32, object: usize) -> Result<bool, grana_fault::Fault> {
         match &self.visibility {
             Visibility::All => Ok(true),
             Visibility::Objects(ids) => Ok(self
@@ -1776,13 +1776,13 @@ impl ObjectSet {
         }
     }
 
-    pub fn visible_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+    pub fn visible_object(&self, time: u32, object: usize) -> Result<bool, grana_fault::Fault> {
         Ok(self.filtered_object(time, object)?
             && !self.hidden_object(time, object)
             && self.localized_object(time, object)?)
     }
 
-    fn localized_object(&self, time: u32, object: usize) -> Result<bool, grana_i18n::Fault> {
+    fn localized_object(&self, time: u32, object: usize) -> Result<bool, grana_fault::Fault> {
         let filter = self.localization_filter();
         if !filter.active() {
             return Ok(true);
@@ -1906,7 +1906,7 @@ impl ObjectSet {
         &mut self,
         plan: &[(u32, Vec<bool>)],
         stamp: Revision,
-    ) -> Result<usize, grana_i18n::Fault> {
+    ) -> Result<usize, grana_fault::Fault> {
         enum Retained {
             Loaded(Box<Option<ObjectFrame>>, Arc<ObjectFrame>),
             Spilled(Frame, ObjectIds, Vec<grana_object::ObjectAnchor>),
@@ -1914,12 +1914,12 @@ impl ObjectSet {
         let mut pruned: Vec<(u32, &Vec<bool>, Retained)> = Vec::with_capacity(plan.len());
         for (time, keep) in plan {
             let Some(slot) = self.frames.get(*time as usize) else {
-                return Err(grana_i18n::Fault::DeleteFrameMissing { time: *time });
+                return Err(grana_fault::Fault::DeleteFrameMissing { time: *time });
             };
             if matches!(slot.frame, Some(Frame::Paged { .. })) {
                 let frame = slot.frame.as_ref().expect("a paged spot frame exists");
                 if keep.len() != frame.objects() {
-                    return Err(grana_i18n::Fault::KeepCountMismatch {
+                    return Err(grana_fault::Fault::KeepCountMismatch {
                         time: *time,
                         held: frame.objects(),
                         named: keep.len(),
@@ -1931,7 +1931,7 @@ impl ObjectSet {
                 let (retained, anchors) =
                     frame
                         .retain_spots(keep)
-                        .map_err(|error| grana_i18n::Fault::ObjectRetain {
+                        .map_err(|error| grana_fault::Fault::ObjectRetain {
                             time: *time,
                             detail: error.to_string(),
                         })?;
@@ -1943,10 +1943,10 @@ impl ObjectSet {
                 continue;
             }
             let Some(frame) = slot.shared()? else {
-                return Err(grana_i18n::Fault::DeleteFrameMissing { time: *time });
+                return Err(grana_fault::Fault::DeleteFrameMissing { time: *time });
             };
             if keep.len() != frame.object_count() {
-                return Err(grana_i18n::Fault::KeepCountMismatch {
+                return Err(grana_fault::Fault::KeepCountMismatch {
                     time: *time,
                     held: frame.object_count(),
                     named: keep.len(),
@@ -1955,12 +1955,13 @@ impl ObjectSet {
             if keep.iter().all(|kept| *kept) {
                 continue;
             }
-            let retained = frame
-                .retain(keep)
-                .map_err(|error| grana_i18n::Fault::ObjectRetain {
-                    time: *time,
-                    detail: error.to_string(),
-                })?;
+            let retained =
+                frame
+                    .retain(keep)
+                    .map_err(|error| grana_fault::Fault::ObjectRetain {
+                        time: *time,
+                        detail: error.to_string(),
+                    })?;
             pruned.push((*time, keep, Retained::Loaded(Box::new(retained), frame)));
         }
         if pruned.is_empty() {
@@ -2038,7 +2039,7 @@ impl ObjectSet {
         true
     }
 
-    pub(crate) fn apply_curation(&mut self, stamp: Revision) -> Result<usize, grana_i18n::Fault> {
+    pub(crate) fn apply_curation(&mut self, stamp: Revision) -> Result<usize, grana_fault::Fault> {
         let mut keeps = Vec::new();
         let mut pending = 0;
         for time in 0..self.frames.len() {
@@ -2064,7 +2065,7 @@ impl ObjectSet {
             };
             let retained = frame
                 .retain(&keep)
-                .map_err(|error| grana_i18n::Fault::EditRetain {
+                .map_err(|error| grana_fault::Fault::EditRetain {
                     time,
                     detail: error.to_string(),
                 })?;
@@ -2096,7 +2097,7 @@ impl ObjectSet {
         Ok(applied)
     }
 
-    pub(crate) fn reapply_hidden(&mut self, stamp: Revision) -> Result<usize, grana_i18n::Fault> {
+    pub(crate) fn reapply_hidden(&mut self, stamp: Revision) -> Result<usize, grana_fault::Fault> {
         let mut hidden = 0;
         for time in 0..self.frames.len() {
             let Some(frame) = self.frame_shared(time as u32)? else {
@@ -2118,7 +2119,7 @@ impl ObjectSet {
         Ok(hidden)
     }
 
-    pub(crate) fn apply_edits(&mut self, stamp: Revision) -> Result<usize, grana_i18n::Fault> {
+    pub(crate) fn apply_edits(&mut self, stamp: Revision) -> Result<usize, grana_fault::Fault> {
         if self.curation.edits().is_empty() {
             return Ok(0);
         }
@@ -2198,8 +2199,8 @@ impl ObjectSet {
         Ok(applied)
     }
 
-    fn resolve_edit(&self, edit: TrackEdit) -> Result<Option<TrackEdit>, grana_i18n::Fault> {
-        let resolve = |node: TrackAnchor| -> Result<Option<TrackAnchor>, grana_i18n::Fault> {
+    fn resolve_edit(&self, edit: TrackEdit) -> Result<Option<TrackEdit>, grana_fault::Fault> {
+        let resolve = |node: TrackAnchor| -> Result<Option<TrackAnchor>, grana_fault::Fault> {
             let frame = match self.frames.get(node.time() as usize) {
                 Some(slot) => slot.shared()?,
                 None => None,
@@ -2460,7 +2461,7 @@ impl ObjectSet {
         name: String,
         color: [f32; 3],
         provenance: Provenance,
-    ) -> Result<Self, grana_i18n::Fault> {
+    ) -> Result<Self, grana_fault::Fault> {
         let relations = self
             .relations
             .iter()
@@ -2563,19 +2564,19 @@ impl ObjectSet {
         Ok(duplicate)
     }
 
-    pub(crate) fn merged(&self, other: &Self, stamp: Revision) -> Result<Self, grana_i18n::Fault> {
+    pub(crate) fn merged(&self, other: &Self, stamp: Revision) -> Result<Self, grana_fault::Fault> {
         assert_eq!(self.kind, other.kind, "a merge combines one object kind");
         assert_eq!(
             self.channels, other.channels,
             "a merge measures one set of channels"
         );
         if self.frames.len() != other.frames.len() {
-            return Err(grana_i18n::Fault::SetFramesMismatch {
+            return Err(grana_fault::Fault::SetFramesMismatch {
                 name: other.name.clone(),
             });
         }
         if self.alignment != other.alignment {
-            return Err(grana_i18n::Fault::SetAlignmentMismatch {
+            return Err(grana_fault::Fault::SetAlignmentMismatch {
                 name: other.name.clone(),
             });
         }
@@ -2599,7 +2600,7 @@ impl ObjectSet {
             let frame = match (shared, absorbed) {
                 (Some(carried), Some(absorbed)) => {
                     if carried.level() != absorbed.level() {
-                        return Err(grana_i18n::Fault::SetResolutionMismatch {
+                        return Err(grana_fault::Fault::SetResolutionMismatch {
                             name: other.name.clone(),
                         });
                     }
@@ -2853,7 +2854,7 @@ impl ObjectSet {
         groups: &[Vec<Option<u32>>],
         times: &[u32],
         stamps: &mut Revisions,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if self.kind != ObjectKind::Spots || groups.len() != times.len() {
             return Ok(false);
         }
@@ -2903,7 +2904,7 @@ impl ObjectSet {
         &mut self,
         next: &Alignment,
         stamps: &mut Revisions,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         assert_eq!(
             next.channel(),
             self.channel,
@@ -2923,7 +2924,7 @@ impl ObjectSet {
             .frames
             .iter()
             .map(|slot| slot.shared())
-            .collect::<Result<Vec<_>, grana_i18n::Fault>>()?;
+            .collect::<Result<Vec<_>, grana_fault::Fault>>()?;
         let mut track_frames = held_frames
             .iter()
             .map(|frame| {
@@ -3073,7 +3074,7 @@ impl ObjectSet {
         time: u32,
         frame: Arc<ObjectFrame>,
         stamp: Revision,
-    ) -> Result<Readoption, grana_i18n::Fault> {
+    ) -> Result<Readoption, grana_fault::Fault> {
         assert_eq!(
             frame.kind(),
             self.kind,
@@ -3088,7 +3089,7 @@ impl ObjectSet {
         time: u32,
         frame: Option<Arc<ObjectFrame>>,
         stamp: Revision,
-    ) -> Result<Readoption, grana_i18n::Fault> {
+    ) -> Result<Readoption, grana_fault::Fault> {
         if let Some(frame) = frame.as_ref() {
             assert_eq!(
                 frame.kind(),
@@ -3105,7 +3106,7 @@ impl ObjectSet {
         time: u32,
         frame: Option<Arc<ObjectFrame>>,
         stamp: Revision,
-    ) -> Result<Readoption, grana_i18n::Fault> {
+    ) -> Result<Readoption, grana_fault::Fault> {
         let (next, mut report, gone) = self.adopt(time, frame)?;
         let placed = next.map(|frame| self.manage(frame)).transpose()?;
         if let Some(placed) = placed.as_ref() {
@@ -3133,7 +3134,7 @@ impl ObjectSet {
         &self,
         time: u32,
         next: Option<Arc<ObjectFrame>>,
-    ) -> Result<Adoption, grana_i18n::Fault> {
+    ) -> Result<Adoption, grana_fault::Fault> {
         let held = match self
             .replaced
             .as_ref()
@@ -3243,7 +3244,7 @@ impl ObjectSet {
         }
         purged
     }
-    fn manage(&mut self, frame: Arc<ObjectFrame>) -> Result<Frame, grana_i18n::Fault> {
+    fn manage(&mut self, frame: Arc<ObjectFrame>) -> Result<Frame, grana_fault::Fault> {
         let spots = match frame.as_ref() {
             ObjectFrame::Spots(spots) => spots.len(),
             ObjectFrame::Surfaces(_)
@@ -3267,7 +3268,7 @@ impl ObjectSet {
         place(Some(&store), frame)
     }
 
-    fn settle_pages(&mut self) -> Result<(), grana_i18n::Fault> {
+    fn settle_pages(&mut self) -> Result<(), grana_fault::Fault> {
         if self.kind != ObjectKind::Spots || self.store.is_some() {
             return Ok(());
         }
@@ -3291,7 +3292,7 @@ impl ObjectSet {
     pub(crate) fn scaled_frames(
         &self,
         stretch: Stretch,
-    ) -> Result<Vec<Option<Frame>>, grana_i18n::Fault> {
+    ) -> Result<Vec<Option<Frame>>, grana_fault::Fault> {
         let mut frames = Vec::with_capacity(self.frames.len());
         for slot in &self.frames {
             frames.push(match slot.frame.as_ref() {
@@ -3403,7 +3404,7 @@ impl ObjectSet {
         self.document = Revision::mint();
     }
 
-    fn spill(&mut self, store: &Arc<SpillStore>) -> Result<(), grana_i18n::Fault> {
+    fn spill(&mut self, store: &Arc<SpillStore>) -> Result<(), grana_fault::Fault> {
         for slot in &mut self.frames {
             if let Some(Frame::Resident(frame)) = &slot.frame {
                 slot.frame = Some(place(Some(store), Arc::clone(frame))?);
@@ -3478,7 +3479,7 @@ impl ObjectSet {
         &mut self,
         set: TrackSet,
         stamp: Revision,
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), grana_fault::Fault> {
         let thickness = self.track_style.thickness();
         let set = match &self.tracks {
             Some(layer) => {
@@ -3540,7 +3541,7 @@ impl ObjectSet {
         time: u32,
         id: ObjectId,
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let Some(position) = self.anchor_at(time, id)? else {
             return Ok(false);
         };
@@ -3552,7 +3553,7 @@ impl ObjectSet {
         source: (u32, ObjectId),
         target: (u32, ObjectId),
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let (Some(source_position), Some(target_position)) = (
             self.anchor_at(source.0, source.1)?,
             self.anchor_at(target.0, target.1)?,
@@ -3574,7 +3575,7 @@ impl ObjectSet {
         first: (u32, ObjectId),
         second: (u32, ObjectId),
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let (Some(parent_position), Some(first_position), Some(second_position)) = (
             self.anchor_at(parent.0, parent.1)?,
             self.anchor_at(first.0, first.1)?,
@@ -3598,7 +3599,7 @@ impl ObjectSet {
         second: (u32, ObjectId),
         child: (u32, ObjectId),
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let (Some(first_position), Some(second_position), Some(child_position)) = (
             self.anchor_at(first.0, first.1)?,
             self.anchor_at(second.0, second.1)?,
@@ -3621,7 +3622,7 @@ impl ObjectSet {
         child: (u32, ObjectId),
         parent: (u32, ObjectId),
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let (Some(child_position), Some(parent_position)) = (
             self.anchor_at(child.0, child.1)?,
             self.anchor_at(parent.0, parent.1)?,
@@ -3641,7 +3642,7 @@ impl ObjectSet {
         &mut self,
         child: (u32, ObjectId),
         stamp: Revision,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let Some(child_position) = self.anchor_at(child.0, child.1)? else {
             return Ok(false);
         };
@@ -3653,7 +3654,7 @@ impl ObjectSet {
         ))
     }
 
-    fn anchor_at(&self, time: u32, id: ObjectId) -> Result<Option<[f32; 3]>, grana_i18n::Fault> {
+    fn anchor_at(&self, time: u32, id: ObjectId) -> Result<Option<[f32; 3]>, grana_fault::Fault> {
         let frame = match self.frames.get(time as usize) {
             Some(slot) => slot.shared()?,
             None => None,

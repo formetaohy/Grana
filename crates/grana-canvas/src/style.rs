@@ -1,5 +1,4 @@
 use crate::color::Color;
-use crate::geometry::Corners;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fill {
@@ -74,52 +73,4 @@ impl Border {
             color: self.color.lerp(other.color, t),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Surface {
-    pub fill: Fill,
-    pub corners: Corners,
-    pub border: Border,
-    pub text: Color,
-}
-
-impl Surface {
-    pub const NONE: Self = Self {
-        fill: Fill::None,
-        corners: Corners::ZERO,
-        border: Border::NONE,
-        text: Color::WHITE,
-    };
-
-    pub const fn fill(color: Color) -> Self {
-        Self {
-            fill: Fill::Solid(color),
-            ..Self::NONE
-        }
-    }
-
-    pub const fn with_corners(mut self, corners: Corners) -> Self {
-        self.corners = corners;
-        self
-    }
-
-    pub fn lerp(self, other: Self, t: f32) -> Self {
-        Self {
-            fill: self.fill.lerp(other.fill, t),
-            corners: self.corners.lerp(other.corners, t),
-            border: self.border.lerp(other.border, t),
-            text: self.text.lerp(other.text, t),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum State {
-    #[default]
-    Rest,
-    Hover,
-    Pressed,
-    Selected,
-    Disabled,
 }

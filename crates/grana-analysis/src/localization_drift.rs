@@ -1,4 +1,4 @@
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use crate::hash::Map;
 

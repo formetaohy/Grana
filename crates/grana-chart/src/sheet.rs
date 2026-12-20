@@ -39,7 +39,7 @@ impl Sheet {
         ]
     }
 
-    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor<'_>) {
+    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor) {
         let size = self.size();
         let cell = self.pages[0].size();
         let scale = rect.width() / size[0] as f32;

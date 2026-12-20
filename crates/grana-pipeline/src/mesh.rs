@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_mesh::{Format, Material};
 use grana_scene::{ObjectSetId, ObjectSource, Scene};
 

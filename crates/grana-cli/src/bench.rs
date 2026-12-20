@@ -241,7 +241,7 @@ fn render_report(
                     Ok(crate::render::RenderRun::Rendered { path, metrics, .. }) => (path, metrics),
                     Ok(_) => return Err(Error::failed("the benchmark render returned no metrics")),
                     Err(fault) => {
-                        let cancelled = fault == grana_i18n::Fault::Cancelled || input.cancelled();
+                        let cancelled = fault == grana_fault::Fault::Cancelled || input.cancelled();
                         let detail = match cancelled {
                             true => "cancelled".to_string(),
                             false => fault.to_string(),

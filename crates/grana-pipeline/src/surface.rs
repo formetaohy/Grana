@@ -15,7 +15,7 @@ use grana_volume::ChannelInfo;
 
 use crate::channels::Channels;
 use crate::run::{SurfaceEvent, TraceRequest, trace};
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 const RETAINED: usize = 4;
 const RETAINED_BYTES: u64 = 512 << 20;

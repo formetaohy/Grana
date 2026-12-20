@@ -15,7 +15,7 @@ grana-board = { workspace = true }
 grana-display = { workspace = true }
 grana-file = { workspace = true }
 grana-geometry = { workspace = true }
-grana-i18n = { workspace = true }
+grana-fault = { workspace = true }
 grana-interop = { workspace = true }
 grana-measure = { workspace = true }
 grana-mesh = { workspace = true }

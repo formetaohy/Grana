@@ -8,15 +8,15 @@ use wgpu::{
     BlendOperation, BlendState, Buffer, BufferBinding, BufferDescriptor, BufferUsages,
     ColorTargetState, ColorWrites, CommandEncoder, CompareFunction, ComputePassDescriptor,
     ComputePipeline, ComputePipelineDescriptor, DepthStencilState, Device, FragmentState, LoadOp,
-    MultisampleState, Operations, PipelineLayout, PrimitiveState, Queue, RenderPass,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    StencilState, StoreOp, TextureView, VertexState,
+    MultisampleState, Operations, PipelineLayout, PrimitiveState, Queue, RenderPassColorAttachment,
+    RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor, StencilState, StoreOp,
+    TextureView, VertexState,
 };
 
 use crate::layout::Layouts;
 use crate::profile::{BAND_LIMIT, BandTimer};
 use crate::shader::Part;
-use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
+use crate::target::{DEPTH_FORMAT, SCENE_FORMAT};
 
 const MARCH_CORE: &[Part] = &[
     Part::Fragment(crate::shader::SCREEN),
@@ -85,7 +85,6 @@ pub(crate) struct VolumePass {
     single: ComputePipeline,
     composite: RenderPipeline,
     slice: RenderPipeline,
-    pick: RenderPipeline,
     band_layout: BindGroupLayout,
     bands: Mutex<Option<Bands>>,
     budget: u32,
@@ -101,14 +100,6 @@ pub(crate) struct MarchFrame<'a> {
     pub object: &'a BindGroup,
     pub occupancy: &'a BindGroup,
     pub output: &'a BindGroup,
-}
-
-pub(crate) struct PickFrame<'a> {
-    pub scene: &'a BindGroup,
-    pub level: &'a BindGroup,
-    pub atlas: &'a BindGroup,
-    pub object: &'a BindGroup,
-    pub occupancy: &'a BindGroup,
 }
 
 pub(crate) struct CompositeFrame<'a> {
@@ -291,30 +282,14 @@ impl VolumePass {
                 },
             )
         };
-        let pick = || {
-            pipeline(
-                device,
-                &layouts.volume_pick,
-                pipelines,
-                Spec {
-                    label: "grana.volume.pick",
-                    vertex: "vs_main",
-                    fragment: "fs_pick",
-                    strip: false,
-                    parts: &march_parts(MULTI, crate::shader::MARCH_PICK),
-                    targets: &[(PICK_FORMAT, None)],
-                    depth: Some(depth_state(true, CompareFunction::LessEqual)),
-                },
-            )
-        };
-        let ((march, single), (pick, (slice, composite))) = rayon::join(
+        let ((march, single), (slice, composite)) = rayon::join(
             || {
                 rayon::join(
                     || compute("grana.volume.march", MULTI),
                     || compute("grana.volume.single", SINGLE),
                 )
             },
-            || rayon::join(pick, || rayon::join(slice, composite)),
+            || rayon::join(slice, composite),
         );
         let discrete = matches!(
             device.adapter_info().device_type,
@@ -330,7 +305,6 @@ impl VolumePass {
             single,
             composite,
             slice,
-            pick,
             band_layout: layouts.march_band.clone(),
             bands: Mutex::new(None),
             budget: if discrete {
@@ -415,16 +389,6 @@ impl VolumePass {
         }
         let bands = held.as_ref().expect("the band slots were prepared");
         (bands.group.clone(), bands.buffer.clone(), bands.stride)
-    }
-
-    pub(crate) fn pick(&self, pass: &mut RenderPass<'_>, frame: PickFrame<'_>) {
-        pass.set_pipeline(&self.pick);
-        pass.set_bind_group(0, frame.scene, &[]);
-        pass.set_bind_group(1, frame.level, &[]);
-        pass.set_bind_group(2, frame.atlas, &[]);
-        pass.set_bind_group(3, frame.object, &[]);
-        pass.set_bind_group(4, frame.occupancy, &[]);
-        pass.draw(0..3, 0..1);
     }
 
     pub(crate) fn composite(&self, encoder: &mut CommandEncoder, frame: CompositeFrame<'_>) {

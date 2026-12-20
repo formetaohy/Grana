@@ -1,12 +1,11 @@
 use glam::Vec2;
 use grana_canvas::{Align, Border, Color, Corners, Fill, Painter, Rect, TextStyle, Theme};
-use grana_i18n::Language;
 use grana_measure::{NearestNeighbour, Ripley, Trend};
 use grana_profile::{DistanceProfile, DistanceSide, Profile};
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH};
-use crate::decor::{BrushKind, Decor, Highlight};
+use crate::decor::Decor;
 use crate::distribution::empty_style;
 use crate::grid;
 use crate::style::{DistributionStyle, Style};
@@ -125,9 +124,9 @@ impl SeriesChart {
         }
     }
 
-    pub(crate) fn of_ripley(ripley: &Ripley, language: Language) -> Self {
+    pub(crate) fn of_ripley(ripley: &Ripley) -> Self {
         let curve = Curve::new(
-            grana_i18n::measure::ripley_curve(language),
+            grana_measure::copy::ripley_curve(),
             ripley
                 .points()
                 .iter()
@@ -154,7 +153,7 @@ impl SeriesChart {
         let bands = (!points.is_empty())
             .then(|| {
                 Band::new(
-                    grana_i18n::measure::ripley_envelope(language, ripley.simulations()),
+                    grana_measure::copy::ripley_envelope(ripley.simulations()),
                     points,
                 )
             })
@@ -176,9 +175,9 @@ impl SeriesChart {
         }
     }
 
-    pub(crate) fn of_nearest_neighbour(nearest: &NearestNeighbour, language: Language) -> Self {
+    pub(crate) fn of_nearest_neighbour(nearest: &NearestNeighbour) -> Self {
         let curve = Curve::new(
-            grana_i18n::measure::nearest_curve(language),
+            grana_measure::copy::nearest_curve(),
             nearest
                 .points()
                 .iter()
@@ -191,7 +190,7 @@ impl SeriesChart {
                 .collect(),
         );
         let expected = Curve::new(
-            grana_i18n::measure::nearest_expected(language),
+            grana_measure::copy::nearest_expected(),
             nearest
                 .points()
                 .iter()
@@ -387,17 +386,13 @@ impl SeriesPage {
         [WIDTH, HEIGHT]
     }
 
-    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor<'_>) {
-        let style = Style {
-            language: self.heading.language,
-            ..*style
-        };
-        crate::chart::heading(painter, rect, &self.heading, &style);
+    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor) {
+        crate::chart::heading(painter, rect, &self.heading, style);
         paint(
             painter,
             rect,
             &self.chart,
-            &style,
+            style,
             decor,
             self.heading.empty.as_deref(),
         );
@@ -414,10 +409,6 @@ impl SeriesPage {
         let chart = &self.chart;
         recorder.marks(points, |painter| {
             painter.rect(page, Corners::ZERO, theme.palette.surface_dim());
-            let style = Style {
-                language: heading.language,
-                ..style
-            };
             crate::chart::heading(painter, page, heading, &style);
             paint(
                 painter,
@@ -436,7 +427,7 @@ pub fn paint(
     rect: Rect,
     chart: &SeriesChart,
     style: &Style,
-    decor: &Decor<'_>,
+    decor: &Decor,
     empty: Option<&str>,
 ) {
     let metrics = style.metrics;
@@ -469,25 +460,6 @@ pub fn paint(
                 accent.with_alpha(0.32),
             );
         }
-    }
-    if let Some(brush) = decor
-        .brush
-        .filter(|brush| brush.kind == BrushKind::Rectangle)
-    {
-        let from = frame.max.y - brush.from.y.clamp(0.0, 1.0) * frame.height();
-        let to = frame.max.y - brush.to.y.clamp(0.0, 1.0) * frame.height();
-        painter.outlined(
-            Rect::from_min_max(
-                Vec2::new(frame.min.x, from.min(to)),
-                Vec2::new(frame.max.x, from.max(to)),
-            ),
-            Corners::ZERO,
-            Fill::Solid(accent.with_alpha(0.08)),
-            Border {
-                width: 0.75,
-                color: accent.with_alpha(0.52),
-            },
-        );
     }
     let neutral = palette.outline();
     let projected_bands = chart
@@ -648,26 +620,6 @@ pub fn paint(
     }
     paint_notes(painter, frame, chart, style);
     legend(painter, frame, style, chart);
-    if let Some(Highlight::Point(point)) = decor.highlight {
-        let centre = Vec2::new(chart.x.x(frame, point.x), chart.y.y(frame, point.y));
-        painter.outlined(
-            Rect::from_center_size(centre, Vec2::splat(9.0)),
-            Corners::capsule(),
-            Fill::Solid(palette.on_surface().with_alpha(0.10)),
-            Border {
-                width: 1.3,
-                color: accent,
-            },
-        );
-    }
-    if let Some(pointer) = decor.pointer {
-        painter.segment(
-            Vec2::new(pointer.x, frame.min.y),
-            Vec2::new(pointer.x, frame.max.y),
-            0.6,
-            palette.on_surface().with_alpha(0.12),
-        );
-    }
 }
 
 fn paint_notes(painter: &mut Painter, frame: Rect, chart: &SeriesChart, style: &Style) {

@@ -5,15 +5,15 @@ use std::time::Instant;
 use grana_animation::Timeline;
 use grana_display::{Camera, OutputSize};
 use grana_event::{Control as Input, Stage, Stream};
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_image::Selection;
 use grana_offline::{Offline, Outcome, Plan, Pose, Task};
 use grana_pipeline::Channels;
 use grana_project::ViewState;
 use grana_recipe::RenderParams;
 use grana_scene::Scene;
-use grana_session::{Command, Session};
 use grana_volume::{Convention, Projection};
+use grana_workspace::{Command, Workspace};
 
 use crate::Error;
 use crate::bricks::ImageBricks;
@@ -309,7 +309,7 @@ pub(crate) fn run_measured_with(
     stream.stage(Stage::Open);
     let cancel = input.cancel().clone();
     let opening = Instant::now();
-    let mut session = crate::open::session_cancelled_selected(
+    let mut workspace = crate::open::open_cancelled_selected(
         &request.input,
         request.series,
         request.group.as_deref(),
@@ -322,46 +322,54 @@ pub(crate) fn run_measured_with(
         return Err(Fault::Cancelled);
     }
     if request.await_identity {
-        crate::open::await_identity_cancelled(&mut session, &request.input, &cancel)?;
+        crate::open::await_identity_cancelled(&mut workspace, &request.input, &cancel)?;
         grana_image::clear_decode_cache();
     }
     stream.stage(Stage::Prepare);
     if let Some(name) = request.view.as_deref() {
-        if !session.views().iter().any(|view| view.name == name) {
+        if !workspace.views().iter().any(|view| view.name == name) {
             return Err(Fault::NoViewNamed {
                 path: request.input.clone(),
                 view: name.to_string(),
             });
         }
-        session.apply_named_view(name)?;
+        workspace.apply_named_view(name)?;
     }
     params
-        .apply_scene(&mut session)
+        .apply_scene(&mut workspace)
         .map_err(|error| Fault::external(error.to_string()))?;
-    session
+    if let Some(fault) = workspace.take_error() {
+        return Err(fault);
+    }
+    workspace
         .scene()
-        .expect("the opened session holds a scene")
+        .expect("the opened workspace holds a scene")
         .check_plugins()?;
-    project(&mut session, request.projection);
-    let frames = session
+    project(&mut workspace, request.projection)?;
+    let frames = workspace
         .scene()
-        .expect("the opened session holds a scene")
+        .expect("the opened workspace holds a scene")
         .frame_count();
     let frame = request.frame.or(params.frame).unwrap_or_else(|| {
-        session
+        workspace
             .scene()
-            .expect("the opened session holds a scene")
+            .expect("the opened workspace holds a scene")
             .time()
     });
     if frame >= frames {
         return Err(Fault::FrameOutside { frames, frame });
     }
-    session.execute(Command::SetTime(frame));
-    let saved_view = session.take_view();
+    workspace.execute(Command::SetTime(frame));
+    if let Some(fault) = workspace.take_error() {
+        return Err(fault);
+    }
+    let saved_view = workspace.take_view();
     let mut params_write: Option<(PathBuf, String)> = None;
     let mut view_save: Option<(String, ViewState)> = None;
     let plan = if let Some(name) = &request.lineage {
-        let scene = session.scene().expect("the opened session holds a scene");
+        let scene = workspace
+            .scene()
+            .expect("the opened workspace holds a scene");
         let set = scene
             .objects
             .iter()
@@ -402,7 +410,7 @@ pub(crate) fn run_measured_with(
         )
     } else {
         let mut camera = Camera::new(35.0);
-        let mut timeline = session.timeline().clone();
+        let mut timeline = workspace.timeline().clone();
         if let Some(view) = &saved_view {
             camera.restore(view.camera);
             timeline = view.timeline.clone();
@@ -432,16 +440,16 @@ pub(crate) fn run_measured_with(
         let size = if even { size.even() } else { size };
         if saved_view.is_none() {
             camera.fit(
-                session
+                workspace
                     .scene()
-                    .expect("the opened session holds a scene")
+                    .expect("the opened workspace holds a scene")
                     .dataset
                     .world_size(),
                 aspect(size.to_array()),
             );
         }
         params
-            .apply_camera(&session, &mut camera, aspect(size.to_array()))
+            .apply_camera(&workspace, &mut camera, aspect(size.to_array()))
             .map_err(|error| Fault::external(error.to_string()))?;
         let transparent = request.transparent
             || params.transparent.unwrap_or_else(|| {
@@ -451,7 +459,7 @@ pub(crate) fn run_measured_with(
             });
         if let Some(path) = &request.write_params {
             let effective = RenderParams::capture(
-                &session,
+                &workspace,
                 &camera,
                 size.width(),
                 size.height(),
@@ -465,7 +473,7 @@ pub(crate) fn run_measured_with(
             params_write = Some((path.clone(), text));
         }
         if let Some(name) = &request.save_view {
-            let mut export = session.export();
+            let mut export = workspace.export();
             match kind {
                 DestinationKind::Movie => export.movie = size.width(),
                 DestinationKind::Image | DestinationKind::Figure | DestinationKind::Sequence => {
@@ -481,7 +489,9 @@ pub(crate) fn run_measured_with(
             };
             view_save = Some((name.clone(), view));
         }
-        let scene = session.scene().expect("the opened session holds a scene");
+        let scene = workspace
+            .scene()
+            .expect("the opened workspace holds a scene");
         Job {
             kind,
             output: &request.output,
@@ -496,7 +506,9 @@ pub(crate) fn run_measured_with(
         }
         .plan()?
     };
-    let image = session.image().expect("the opened session holds an image");
+    let image = workspace
+        .image()
+        .expect("the opened workspace holds an image");
     let params_digest = match &request.params {
         Some(path) => grana_file::sha256(path)
             .map(|digest| hex_digest(&digest))
@@ -526,9 +538,9 @@ pub(crate) fn run_measured_with(
             "scene",
             format!(
                 "{:?}",
-                session
+                workspace
                     .scene()
-                    .expect("the opened session holds a scene")
+                    .expect("the opened workspace holds a scene")
                     .state()
             ),
         )
@@ -595,39 +607,33 @@ pub(crate) fn run_measured_with(
         })?;
     }
     if let Some((name, view)) = view_save {
-        session
+        workspace
             .store_named_view(&name, view.clone())
             .map_err(|fault| Fault::external(fault.to_string()))?;
-        crate::open::await_identity_cancelled(&mut session, &request.input, &cancel)?;
+        crate::open::await_identity_cancelled(&mut workspace, &request.input, &cancel)?;
         crate::open::save_project_cancelled(
-            &mut session,
+            &mut workspace,
             Path::new(&request.input),
             view,
             &cancel,
         )?;
     }
-    let scene = session.scene().expect("the opened session holds a scene");
-    let surfaces = match session.surface_cache() {
-        Some(cache) => {
-            Arc::new(crate::surfaces::Traced::new(cache)) as Arc<dyn grana_offline::Surfaces>
-        }
-        None => {
-            return Err(Fault::ChannelsOpening {
-                path: request.input.clone(),
-            });
-        }
-    };
+    let scene = workspace
+        .scene()
+        .expect("the opened workspace holds a scene");
     stream.stage(Stage::Render);
-    let channels = Channels::render(Arc::clone(&image), scene);
+    let channels = Arc::new(Channels::render(Arc::clone(&image), scene));
+    let cache = grana_pipeline::surface::Cache::new(Arc::clone(&channels), scene)?;
+    let surfaces =
+        Arc::new(crate::surfaces::Traced::new(Arc::new(cache))) as Arc<dyn grana_offline::Surfaces>;
     let decode_before = image.decode();
     let starting = Instant::now();
     let budget = request.budget.unwrap_or(grana_render::DEFAULT_BUDGET);
     let task = Task {
         plan,
         scene: scene.snapshot().into_scene(),
-        bricks: Arc::new(ImageBricks::new(Arc::new(channels))),
+        bricks: Arc::new(ImageBricks::new(channels)),
         surfaces,
-        language: grana_i18n::Language::English,
         budget: request.budget,
         memory: request.memory_budget,
         jobs: request.jobs,
@@ -961,7 +967,7 @@ impl Job<'_> {
                 );
                 Ok(Plan::sequence(
                     self.output.to_path_buf(),
-                    grana_session::slug(self.scene.dataset.name()),
+                    grana_workspace::slug(self.scene.dataset.name()),
                     self.size,
                     self.transparent,
                     poses,
@@ -1003,16 +1009,20 @@ fn classify(output: &Path, lineage: bool) -> Result<DestinationKind, Fault> {
     }
 }
 
-fn project(session: &mut Session, projection: Option<Projection>) {
+fn project(workspace: &mut Workspace, projection: Option<Projection>) -> Result<(), Fault> {
     let Some(projection) = projection else {
-        return;
+        return Ok(());
     };
-    let channels = session.scene().map_or(0, |scene| scene.channels.len());
+    let channels = workspace.scene().map_or(0, |scene| scene.channels.len());
     for channel in 0..channels {
-        session.execute(Command::SetChannelProjection {
+        workspace.execute(Command::SetChannelProjection {
             channel,
             projection,
         });
+    }
+    match workspace.take_error() {
+        Some(fault) => Err(fault),
+        None => Ok(()),
     }
 }
 

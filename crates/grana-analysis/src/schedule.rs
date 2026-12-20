@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_sync::{Cancel, Condvar, Mutex};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 

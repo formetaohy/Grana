@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use grana_i18n::{Fault, batch as wording, report};
+use crate::copy as wording;
+use grana_fault::Fault;
+use grana_report::copy as report;
 use grana_report::{BatchRecord, BatchReport, ComparisonReport};
 
 use super::{Digests, Plan, Row, artifact, pipeline, resume};
@@ -13,7 +15,6 @@ pub(super) fn write(
     figure: Option<&str>,
     produced: &mut Vec<&'static str>,
 ) -> Result<(), Fault> {
-    let language = pipeline::language();
     let snapshot = pipeline::capture_files(&plan.protocol, "snapshot", Some("png"))
         .into_iter()
         .next();
@@ -37,11 +38,11 @@ pub(super) fn write(
         scenes.push(dataset.scene_label());
         statuses.push(
             match status {
-                "ok" => wording::complete(language),
-                "resumed" => wording::resumed(language),
-                "failed" => wording::failed(language),
-                "cancelled" => wording::cancelled(language),
-                _ => wording::queued(language),
+                "ok" => wording::complete(),
+                "resumed" => wording::resumed(),
+                "failed" => wording::failed(),
+                "cancelled" => wording::cancelled(),
+                _ => wording::queued(),
             }
             .to_string(),
         );
@@ -74,20 +75,17 @@ pub(super) fn write(
         .len();
     let facts = vec![
         (
-            report::batch_datasets_title(language).to_string(),
+            report::batch_datasets_title().to_string(),
             plan.datasets.len().to_string(),
         ),
+        (report::batch_groups().to_string(), group_count.to_string()),
         (
-            report::batch_groups(language).to_string(),
-            group_count.to_string(),
-        ),
-        (
-            report::batch_captured(language).to_string(),
+            report::batch_captured().to_string(),
             format!("{captured} / {}", plan.datasets.len()),
         ),
-        (report::batch_build(language).to_string(), resume::build()),
+        (report::batch_build().to_string(), resume::build()),
         (
-            report::batch_protocol_digest(language).to_string(),
+            report::batch_protocol_digest().to_string(),
             digests.plan.to_string(),
         ),
     ];
@@ -104,11 +102,11 @@ pub(super) fn write(
         .collect::<Vec<_>>();
     files.push(artifact::REPORT_HTML.to_string());
     let title = plan.output.file_name().map_or_else(
-        || report::batch_batch_title(language).to_string(),
+        || report::batch_batch_title().to_string(),
         |name| {
             format!(
                 "{} · {}",
-                report::batch_batch_title(language),
+                report::batch_batch_title(),
                 name.to_string_lossy()
             )
         },
@@ -124,7 +122,6 @@ pub(super) fn write(
         files: &files,
         version: env!("CARGO_PKG_VERSION"),
         created: &created,
-        language,
     })
     .map_err(Fault::external)?;
     let path = plan.output.join(artifact::REPORT_HTML);

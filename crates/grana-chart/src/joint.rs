@@ -133,17 +133,13 @@ impl Joint {
 
     pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, empty: Option<&str>) {
         let heading = &self.heading;
-        let style = Style {
-            language: heading.language,
-            ..*style
-        };
-        crate::chart::heading(painter, rect, heading, &style);
+        crate::chart::heading(painter, rect, heading, style);
         let metrics = style.metrics;
         let palette = style.palette;
         let frame = metrics.frame(rect);
         let x = Axis::new(0.0, 1.0, 4);
         let y = Axis::new(0.0, 1.0, 4);
-        grid::grid(painter, rect, &style, x, y);
+        grid::grid(painter, rect, style, x, y);
         self.paint_cells(painter, frame);
         let marker = palette.on_surface().with_alpha(0.55);
         let column = x.x(frame, self.thresholds[0]);
@@ -185,7 +181,7 @@ impl Joint {
             painter.text_in(
                 frame,
                 empty,
-                empty_style(&style),
+                empty_style(style),
                 grana_canvas::Align::Center,
             );
         }

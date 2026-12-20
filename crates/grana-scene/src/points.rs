@@ -15,7 +15,7 @@ pub trait PointSampler: Send + Sync {
         points: &[[f32; 3]],
         reach: Reach,
         warps: &Warps,
-    ) -> Result<IntensityTable, grana_i18n::Fault>;
+    ) -> Result<IntensityTable, grana_fault::Fault>;
 }
 
 pub struct PointsSource {
@@ -27,7 +27,7 @@ pub struct PointsSource {
     reach: Reach,
     warps: Vec<Warps>,
     entries: Vec<(Option<u32>, [f32; 3])>,
-    fault: OnceLock<grana_i18n::Fault>,
+    fault: OnceLock<grana_fault::Fault>,
 }
 
 impl PointsSource {
@@ -59,7 +59,7 @@ impl PointsSource {
         }
     }
 
-    pub fn fault(&self) -> Option<&grana_i18n::Fault> {
+    pub fn fault(&self) -> Option<&grana_fault::Fault> {
         self.fault.get()
     }
 
@@ -84,7 +84,7 @@ impl PointsSource {
         {
             Ok(intensities) => {
                 if intensities.channels() != self.channels.len() {
-                    let _ = self.fault.set(grana_i18n::Fault::PointSamplerChannels {
+                    let _ = self.fault.set(grana_fault::Fault::PointSamplerChannels {
                         measured: intensities.channels(),
                         channels: self.channels.len(),
                     });

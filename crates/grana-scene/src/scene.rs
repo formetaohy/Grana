@@ -311,7 +311,7 @@ impl Scene {
         uses
     }
 
-    pub fn check_plugins(&self) -> Result<(), grana_i18n::Fault> {
+    pub fn check_plugins(&self) -> Result<(), grana_fault::Fault> {
         crate::check_plugins(&self.plugin_uses())
     }
 
@@ -323,12 +323,12 @@ impl Scene {
         distance_limit(self.dataset.spacing(), self.dataset.extent())
     }
 
-    fn validate_operator_geometry(&self, spec: &DerivedSpec) -> Result<(), grana_i18n::Fault> {
+    fn validate_operator_geometry(&self, spec: &DerivedSpec) -> Result<(), grana_fault::Fault> {
         if let Some(radius) = spec.median()
             && crate::derived::median_halo(radius, self.dataset.spacing(), self.dataset.extent())
                 .is_none()
         {
-            return Err(grana_i18n::Fault::MedianRadius {
+            return Err(grana_fault::Fault::MedianRadius {
                 name: spec.name().to_string(),
             });
         }
@@ -341,7 +341,7 @@ impl Scene {
             )
             .is_none()
         {
-            return Err(grana_i18n::Fault::MorphologyRadius {
+            return Err(grana_fault::Fault::MorphologyRadius {
                 name: spec.name().to_string(),
             });
         }
@@ -353,25 +353,25 @@ impl Scene {
             )
             .is_none()
         {
-            return Err(grana_i18n::Fault::EnhanceSigma {
+            return Err(grana_fault::Fault::EnhanceSigma {
                 name: spec.name().to_string(),
             });
         }
         Ok(())
     }
 
-    fn validate_distance(&self, spec: &DerivedSpec) -> Result<(), grana_i18n::Fault> {
+    fn validate_distance(&self, spec: &DerivedSpec) -> Result<(), grana_fault::Fault> {
         let Some(distance) = spec.distance() else {
             return Ok(());
         };
         let source = self.dataset.channels().get(spec.source()).ok_or_else(|| {
-            grana_i18n::Fault::DerivedReadsMissing {
+            grana_fault::Fault::DerivedReadsMissing {
                 name: spec.name().to_string(),
             }
         })?;
         if let Some(set) = distance.set() {
             if self.objects.get(set).is_none() {
-                return Err(grana_i18n::Fault::DistanceSetMissing {
+                return Err(grana_fault::Fault::DistanceSetMissing {
                     name: spec.name().to_string(),
                 });
             }
@@ -379,7 +379,7 @@ impl Scene {
             source.semantics(),
             VoxelSemantics::Presence | VoxelSemantics::Label
         ) {
-            return Err(grana_i18n::Fault::DistanceSource {
+            return Err(grana_fault::Fault::DistanceSource {
                 name: spec.name().to_string(),
             });
         }
@@ -390,17 +390,20 @@ impl Scene {
         )
         .is_none()
         {
-            return Err(grana_i18n::Fault::DistanceRange {
+            return Err(grana_fault::Fault::DistanceRange {
                 name: spec.name().to_string(),
             });
         }
         Ok(())
     }
 
-    pub fn set_derived_layout(&mut self, infos: Vec<ChannelInfo>) -> Result<(), grana_i18n::Fault> {
+    pub fn set_derived_layout(
+        &mut self,
+        infos: Vec<ChannelInfo>,
+    ) -> Result<(), grana_fault::Fault> {
         let base = self.base_channels;
         if base + infos.len() > CHANNEL_LIMIT {
-            return Err(grana_i18n::Fault::ChannelLimit {
+            return Err(grana_fault::Fault::ChannelLimit {
                 base,
                 limit: CHANNEL_LIMIT,
             });
@@ -444,7 +447,7 @@ impl Scene {
         }
     }
 
-    pub fn bind_derived(&mut self, specs: Vec<DerivedSpec>) -> Result<(), grana_i18n::Fault> {
+    pub fn bind_derived(&mut self, specs: Vec<DerivedSpec>) -> Result<(), grana_fault::Fault> {
         assert!(
             self.derived.is_empty(),
             "a scene binds its derived channels once"
@@ -453,10 +456,10 @@ impl Scene {
         for (index, spec) in specs.into_iter().enumerate() {
             let channel = self.base_channels + index;
             let Some(info) = self.dataset.channels().get(channel) else {
-                return Err(grana_i18n::Fault::DerivedOutsideDataset);
+                return Err(grana_fault::Fault::DerivedOutsideDataset);
             };
             if info.name() != spec.name() {
-                return Err(grana_i18n::Fault::DerivedNameMismatch {
+                return Err(grana_fault::Fault::DerivedNameMismatch {
                     derived: spec.name().to_string(),
                     channel: info.name().to_string(),
                 });
@@ -465,12 +468,12 @@ impl Scene {
                 .iter()
                 .any(|other| other.name() == spec.name())
             {
-                return Err(grana_i18n::Fault::DerivedNameRepeat {
+                return Err(grana_fault::Fault::DerivedNameRepeat {
                     name: spec.name().to_string(),
                 });
             }
             if spec.source() >= channel {
-                return Err(grana_i18n::Fault::DerivedReadsForward {
+                return Err(grana_fault::Fault::DerivedReadsForward {
                     name: spec.name().to_string(),
                 });
             }
@@ -480,14 +483,14 @@ impl Scene {
                 .into_iter()
                 .any(|operand| operand >= channel)
             {
-                return Err(grana_i18n::Fault::DerivedReadsForward {
+                return Err(grana_fault::Fault::DerivedReadsForward {
                     name: spec.name().to_string(),
                 });
             }
             if let Some(classifier) = spec.pixel_classifier() {
                 for stroke in classifier.strokes() {
                     if stroke.frame() >= self.frame_count() {
-                        return Err(grana_i18n::Fault::PixelStrokeFrame {
+                        return Err(grana_fault::Fault::PixelStrokeFrame {
                             frame: stroke.frame(),
                         });
                     }
@@ -495,12 +498,12 @@ impl Scene {
             }
             if let Some(denominator) = spec.ratio_denominator() {
                 if denominator >= channel {
-                    return Err(grana_i18n::Fault::RatioReadsForward {
+                    return Err(grana_fault::Fault::RatioReadsForward {
                         name: spec.name().to_string(),
                     });
                 }
                 if denominator == spec.source() {
-                    return Err(grana_i18n::Fault::RatioSelfDivide {
+                    return Err(grana_fault::Fault::RatioSelfDivide {
                         name: spec.name().to_string(),
                     });
                 }
@@ -511,10 +514,10 @@ impl Scene {
                 Some(set) => {
                     let Some(object) = self.objects.get(set) else {
                         return Err(match spec.mask() {
-                            Some(_) => grana_i18n::Fault::MaskSetMissing {
+                            Some(_) => grana_fault::Fault::MaskSetMissing {
                                 name: spec.name().to_string(),
                             },
-                            None => grana_i18n::Fault::DistanceSetMissing {
+                            None => grana_fault::Fault::DistanceSetMissing {
                                 name: spec.name().to_string(),
                             },
                         });
@@ -534,15 +537,15 @@ impl Scene {
         &mut self,
         set: ObjectSetId,
         channel: usize,
-    ) -> Result<usize, grana_i18n::Fault> {
+    ) -> Result<usize, grana_fault::Fault> {
         if channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::MaskChannelDataset);
+            return Err(grana_fault::Fault::MaskChannelDataset);
         }
         let Some(object) = self.objects.get(set) else {
-            return Err(grana_i18n::Fault::MaskSetAbsent);
+            return Err(grana_fault::Fault::MaskSetAbsent);
         };
         if object.detected() == 0 {
-            return Err(grana_i18n::Fault::MaskNoObjects {
+            return Err(grana_fault::Fault::MaskNoObjects {
                 name: object.name().to_string(),
             });
         }
@@ -551,7 +554,7 @@ impl Scene {
             .iter()
             .any(|entry| entry.spec().mask() == Some(set) && entry.spec().source() == channel)
         {
-            return Err(grana_i18n::Fault::MaskAlready {
+            return Err(grana_fault::Fault::MaskAlready {
                 object: object.name().to_string(),
                 channel: self.dataset.channels()[channel].name().to_string(),
             });
@@ -567,12 +570,12 @@ impl Scene {
         self.push_derived(Derived::masked(spec, gate, self.mask_radius, stamp), info)
     }
 
-    pub fn add_derived(&mut self, spec: DerivedSpec) -> Result<usize, grana_i18n::Fault> {
+    pub fn add_derived(&mut self, spec: DerivedSpec) -> Result<usize, grana_fault::Fault> {
         if spec.mask().is_some() {
-            return Err(grana_i18n::Fault::MaskChannelBinds);
+            return Err(grana_fault::Fault::MaskChannelBinds);
         }
         if spec.source() >= self.channels.len() {
-            return Err(grana_i18n::Fault::DerivedReadsDataset);
+            return Err(grana_fault::Fault::DerivedReadsDataset);
         }
         if spec
             .operation()
@@ -580,12 +583,12 @@ impl Scene {
             .into_iter()
             .any(|operand| operand >= self.channels.len())
         {
-            return Err(grana_i18n::Fault::DerivedReadsDataset);
+            return Err(grana_fault::Fault::DerivedReadsDataset);
         }
         if let Some(classifier) = spec.pixel_classifier() {
             for stroke in classifier.strokes() {
                 if stroke.frame() >= self.frame_count() {
-                    return Err(grana_i18n::Fault::PixelStrokeFrame {
+                    return Err(grana_fault::Fault::PixelStrokeFrame {
                         frame: stroke.frame(),
                     });
                 }
@@ -593,10 +596,10 @@ impl Scene {
         }
         if let Some(denominator) = spec.ratio_denominator() {
             if denominator >= self.channels.len() {
-                return Err(grana_i18n::Fault::RatioReadsDataset);
+                return Err(grana_fault::Fault::RatioReadsDataset);
             }
             if denominator == spec.source() {
-                return Err(grana_i18n::Fault::RatioDistinct);
+                return Err(grana_fault::Fault::RatioDistinct);
             }
         }
         if self
@@ -604,7 +607,7 @@ impl Scene {
             .iter()
             .any(|entry| entry.spec().name() == spec.name())
         {
-            return Err(grana_i18n::Fault::DerivedHeld {
+            return Err(grana_fault::Fault::DerivedHeld {
                 name: spec.name().to_string(),
             });
         }
@@ -630,9 +633,9 @@ impl Scene {
         &mut self,
         entry: Derived,
         info: ChannelInfo,
-    ) -> Result<usize, grana_i18n::Fault> {
+    ) -> Result<usize, grana_fault::Fault> {
         if self.channels.len() >= CHANNEL_LIMIT {
-            return Err(grana_i18n::Fault::ChannelLimit {
+            return Err(grana_fault::Fault::ChannelLimit {
                 base: self.channels.len(),
                 limit: CHANNEL_LIMIT,
             });
@@ -647,9 +650,9 @@ impl Scene {
         Ok(self.channels.len() - 1)
     }
 
-    pub fn remove_derived(&mut self, channel: usize) -> Result<(), grana_i18n::Fault> {
+    pub fn remove_derived(&mut self, channel: usize) -> Result<(), grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::RemoveDerivedOnly);
+            return Err(grana_fault::Fault::RemoveDerivedOnly);
         }
         let index = channel - self.base_channels;
         if self
@@ -658,16 +661,16 @@ impl Scene {
             .enumerate()
             .any(|(position, entry)| position > index && entry.spec().reads(channel))
         {
-            return Err(grana_i18n::Fault::DerivedReadByDerived);
+            return Err(grana_fault::Fault::DerivedReadByDerived);
         }
         if self.objects.iter().any(|set| {
             set.channel() >= channel
                 || (!set.provenance().is_traced() && set.measured_channels() > channel)
         }) {
-            return Err(grana_i18n::Fault::DerivedMeasured);
+            return Err(grana_fault::Fault::DerivedMeasured);
         }
         if self.drifts.get(channel).is_some() {
-            return Err(grana_i18n::Fault::DerivedAligned);
+            return Err(grana_fault::Fault::DerivedAligned);
         }
         self.derived.remove(index);
         self.channels.remove(channel);
@@ -701,7 +704,7 @@ impl Scene {
         channel: usize,
         psf: Psf,
         iterations: u32,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let operation = Operation::Restore(RestoreSpec::new(psf, iterations));
         self.replace_operation(channel, operation, None, |operation| {
             operation.restore().is_some()
@@ -712,20 +715,20 @@ impl Scene {
         &mut self,
         channel: usize,
         max_distance: f32,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let Some(entry) = self.derived.get(channel - self.base_channels) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         let Some(distance) = entry.spec().distance() else {
-            return Err(grana_i18n::Fault::OperatorKind {
+            return Err(grana_fault::Fault::OperatorKind {
                 name: entry.spec().name().to_string(),
             });
         };
         if distance_halo(max_distance, self.dataset.spacing(), self.dataset.extent()).is_none() {
-            return Err(grana_i18n::Fault::DistanceRange {
+            return Err(grana_fault::Fault::DistanceRange {
                 name: entry.spec().name().to_string(),
             });
         }
@@ -736,7 +739,7 @@ impl Scene {
         })
     }
 
-    pub fn set_smooth(&mut self, channel: usize, sigma: f32) -> Result<bool, grana_i18n::Fault> {
+    pub fn set_smooth(&mut self, channel: usize, sigma: f32) -> Result<bool, grana_fault::Fault> {
         let operation = Operation::Smooth(crate::derived::SmoothSpec::new(sigma));
         self.replace_operation(channel, operation, None, |operation| {
             operation.smooth().is_some()
@@ -747,19 +750,19 @@ impl Scene {
         &mut self,
         channel: usize,
         threshold: f32,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let Some(entry) = self.derived.get(channel - self.base_channels) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         let name = entry.spec().name().to_string();
         if entry.spec().operation().threshold().is_none() {
-            return Err(grana_i18n::Fault::OperatorKind { name });
+            return Err(grana_fault::Fault::OperatorKind { name });
         }
         if !threshold.is_finite() {
-            return Err(grana_i18n::Fault::ThresholdValue { name });
+            return Err(grana_fault::Fault::ThresholdValue { name });
         }
         let operation = Operation::Threshold(crate::derived::ThresholdSpec::new(threshold));
         self.replace_operation(channel, operation, None, |operation| {
@@ -767,21 +770,21 @@ impl Scene {
         })
     }
 
-    pub fn set_median(&mut self, channel: usize, radius: f32) -> Result<bool, grana_i18n::Fault> {
+    pub fn set_median(&mut self, channel: usize, radius: f32) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let Some(entry) = self.derived.get(channel - self.base_channels) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         let name = entry.spec().name().to_string();
         if entry.spec().operation().median().is_none() {
-            return Err(grana_i18n::Fault::OperatorKind { name });
+            return Err(grana_fault::Fault::OperatorKind { name });
         }
         if crate::derived::median_halo(radius, self.dataset.spacing(), self.dataset.extent())
             .is_none()
         {
-            return Err(grana_i18n::Fault::MedianRadius { name });
+            return Err(grana_fault::Fault::MedianRadius { name });
         }
         let operation = Operation::Median(crate::derived::MedianSpec::new(radius));
         self.replace_operation(channel, operation, None, |operation| {
@@ -793,16 +796,16 @@ impl Scene {
         &mut self,
         channel: usize,
         radius: f32,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let Some(entry) = self.derived.get(channel - self.base_channels) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         let name = entry.spec().name().to_string();
         let Some(morphology) = entry.spec().morphology() else {
-            return Err(grana_i18n::Fault::OperatorKind { name });
+            return Err(grana_fault::Fault::OperatorKind { name });
         };
         if crate::derived::morphology_halo(
             morphology.kind(),
@@ -812,7 +815,7 @@ impl Scene {
         )
         .is_none()
         {
-            return Err(grana_i18n::Fault::MorphologyRadius { name });
+            return Err(grana_fault::Fault::MorphologyRadius { name });
         }
         let operation = Operation::Morphology(crate::derived::MorphologySpec::new(
             morphology.kind(),
@@ -828,21 +831,21 @@ impl Scene {
         channel: usize,
         sigma: f32,
         intensity: Option<Intensity>,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let Some(entry) = self.derived.get(channel - self.base_channels) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         let name = entry.spec().name().to_string();
         let Some(enhancement) = entry.spec().enhancement() else {
-            return Err(grana_i18n::Fault::OperatorKind { name });
+            return Err(grana_fault::Fault::OperatorKind { name });
         };
         if crate::derived::enhancement_halo(sigma, self.dataset.spacing(), self.dataset.extent())
             .is_none()
         {
-            return Err(grana_i18n::Fault::EnhanceSigma { name });
+            return Err(grana_fault::Fault::EnhanceSigma { name });
         }
         let operation =
             Operation::Enhance(crate::derived::EnhanceSpec::new(enhancement.kind(), sigma));
@@ -855,7 +858,7 @@ impl Scene {
         &mut self,
         channel: usize,
         radius: f32,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let operation = Operation::Background(crate::derived::BackgroundSpec::new(radius));
         self.replace_operation(channel, operation, None, |operation| {
             operation.background().is_some()
@@ -867,12 +870,12 @@ impl Scene {
         channel: usize,
         denominator: usize,
         intensity: Intensity,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if denominator >= self.channels.len()
             || denominator >= channel
             || denominator == self.derived_source(channel)?
         {
-            return Err(grana_i18n::Fault::RatioChannels);
+            return Err(grana_fault::Fault::RatioChannels);
         }
         let operation = Operation::Ratio(crate::derived::RatioSpec::new(denominator));
         self.replace_operation(channel, operation, Some(intensity), |operation| {
@@ -884,15 +887,15 @@ impl Scene {
         &mut self,
         channel: usize,
         params: Vec<f32>,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let Some(entry) = self.derived.get(channel - self.base_channels) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         let Some(plugin) = entry.spec().operation().plugin() else {
-            return Err(grana_i18n::Fault::OperatorKind {
+            return Err(grana_fault::Fault::OperatorKind {
                 name: entry.spec().name().to_string(),
             });
         };
@@ -909,7 +912,7 @@ impl Scene {
         &mut self,
         channel: usize,
         classifier: crate::derived::PixelClassifierSpec,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels
             || channel >= self.channels.len()
             || classifier
@@ -917,7 +920,7 @@ impl Scene {
                 .iter()
                 .any(|feature| *feature >= channel)
         {
-            return Err(grana_i18n::Fault::DerivedReadsForward {
+            return Err(grana_fault::Fault::DerivedReadsForward {
                 name: self
                     .dataset
                     .channels()
@@ -936,7 +939,7 @@ impl Scene {
         channel: usize,
         operation: Operation,
         intensity: Option<Intensity>,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let kind = std::mem::discriminant(&operation);
         self.replace_operation(channel, operation, intensity, |held| {
             std::mem::discriminant(held) == kind
@@ -949,22 +952,22 @@ impl Scene {
         operation: Operation,
         intensity: Option<Intensity>,
         accepts: impl Fn(&Operation) -> bool,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         let index = channel - self.base_channels;
         let Some(entry) = self.derived.get(index) else {
-            return Err(grana_i18n::Fault::DerivedMissing);
+            return Err(grana_fault::Fault::DerivedMissing);
         };
         if !accepts(entry.spec().operation()) {
-            return Err(grana_i18n::Fault::OperatorKind {
+            return Err(grana_fault::Fault::OperatorKind {
                 name: entry.spec().name().to_string(),
             });
         }
         let intensity = intensity.unwrap_or_else(|| entry.spec().intensity());
         if intensity.span() <= 0.0 {
-            return Err(grana_i18n::Fault::OperatorIntensity {
+            return Err(grana_fault::Fault::OperatorIntensity {
                 name: entry.spec().name().to_string(),
             });
         }
@@ -995,14 +998,14 @@ impl Scene {
         self.reset_window(channel);
     }
 
-    fn derived_source(&self, channel: usize) -> Result<usize, grana_i18n::Fault> {
+    fn derived_source(&self, channel: usize) -> Result<usize, grana_fault::Fault> {
         if channel < self.base_channels || channel >= self.channels.len() {
-            return Err(grana_i18n::Fault::OperatorDerivedOnly);
+            return Err(grana_fault::Fault::OperatorDerivedOnly);
         }
         self.derived
             .get(channel - self.base_channels)
             .map(|entry| entry.spec().source())
-            .ok_or(grana_i18n::Fault::DerivedMissing)
+            .ok_or(grana_fault::Fault::DerivedMissing)
     }
 
     pub fn sync_masks(&mut self) {
@@ -1041,7 +1044,7 @@ impl Scene {
         channels
     }
 
-    pub fn mask_extents(&self, time: u32) -> Result<Vec<Option<MaskExtent>>, grana_i18n::Fault> {
+    pub fn mask_extents(&self, time: u32) -> Result<Vec<Option<MaskExtent>>, grana_fault::Fault> {
         self.derived
             .iter()
             .map(|entry| {
@@ -1056,7 +1059,7 @@ impl Scene {
                 };
                 let shape = frame
                     .shape()
-                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?;
                 Ok(shape.bounds())
             })
             .collect()
@@ -1431,16 +1434,16 @@ impl Scene {
         id
     }
 
-    pub fn add_components(&mut self, channel: usize) -> Result<ObjectSetId, grana_i18n::Fault> {
+    pub fn add_components(&mut self, channel: usize) -> Result<ObjectSetId, grana_fault::Fault> {
         let info =
             self.dataset
                 .channels()
                 .get(channel)
-                .ok_or(grana_i18n::Fault::ComponentsPresence {
+                .ok_or(grana_fault::Fault::ComponentsPresence {
                     name: channel.to_string(),
                 })?;
         if info.semantics() != VoxelSemantics::Presence {
-            return Err(grana_i18n::Fault::ComponentsPresence {
+            return Err(grana_fault::Fault::ComponentsPresence {
                 name: info.name().to_string(),
             });
         }
@@ -1516,7 +1519,7 @@ impl Scene {
         self.objects.set_state(id)
     }
 
-    pub fn restore_object(&mut self, state: SetState) -> Result<bool, grana_i18n::Fault> {
+    pub fn restore_object(&mut self, state: SetState) -> Result<bool, grana_fault::Fault> {
         if !self.objects.restore_set(state, &self.dataset)? {
             return Ok(false);
         }
@@ -1592,7 +1595,7 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         object: ObjectId,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         self.delete_objects(id, &[(time, vec![object])])
     }
 
@@ -1600,7 +1603,7 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         plan: &[(u32, Vec<ObjectId>)],
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let mut keeps = Vec::with_capacity(plan.len());
         for (time, objects) in plan {
             if objects.is_empty() {
@@ -1610,13 +1613,13 @@ impl Scene {
                 Some(set) => set.frame_shared(*time)?,
                 None => None,
             };
-            let frame = held.ok_or(grana_i18n::Fault::DeleteFrameMissing { time: *time })?;
+            let frame = held.ok_or(grana_fault::Fault::DeleteFrameMissing { time: *time })?;
             let mut keep = vec![true; frame.object_count()];
             for object in objects {
                 let index =
                     frame
                         .index_of(*object)
-                        .ok_or(grana_i18n::Fault::DeleteObjectMissing {
+                        .ok_or(grana_fault::Fault::DeleteObjectMissing {
                             time: *time,
                             object: object.raw(),
                         })?;
@@ -1638,7 +1641,7 @@ impl Scene {
     pub fn copy_object(
         &mut self,
         id: ObjectSetId,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let copied = self.objects.copy(id)?;
         if copied.is_some() {
             self.sync_masks();
@@ -1651,7 +1654,7 @@ impl Scene {
         id: ObjectSetId,
         suffix: &str,
         criteria: Criteria,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         self.objects.filter(id, suffix, criteria)
     }
 
@@ -1660,11 +1663,11 @@ impl Scene {
         left: ObjectSetId,
         right: ObjectSetId,
         operator: crate::SetOperator,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         self.objects.boolean(left, right, operator)
     }
 
-    pub fn refresh_boolean(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+    pub fn refresh_boolean(&mut self, id: ObjectSetId) -> Result<bool, grana_fault::Fault> {
         let changed = self.objects.refresh_boolean(id)?;
         if changed {
             self.prune_morph_profiles();
@@ -1679,7 +1682,7 @@ impl Scene {
         suffix: &str,
         pinned: grana_plugin_api::Pinned,
         params: Vec<f32>,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let transformed = self.objects.transformed(id, suffix, pinned, params)?;
         if transformed.is_some() {
             self.sync_masks();
@@ -1690,7 +1693,7 @@ impl Scene {
     pub fn transform_spots(
         &self,
         source: ObjectSetId,
-    ) -> Result<Vec<grana_plugin_api::SpotData>, grana_i18n::Fault> {
+    ) -> Result<Vec<grana_plugin_api::SpotData>, grana_fault::Fault> {
         self.objects.transform_spots(source)
     }
 
@@ -1698,7 +1701,7 @@ impl Scene {
         &mut self,
         set: ObjectSetId,
         moved: &[grana_plugin_api::SpotData],
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let applied = self.objects.apply_transform(set, moved)?;
         if applied {
             self.prune_morph_profiles();
@@ -1747,7 +1750,7 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         strokes: Vec<MaskEdit>,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let Some(masked) = self.objects.masked(source, suffix, strokes)? else {
             return Ok(None);
         };
@@ -1767,7 +1770,7 @@ impl Scene {
         changed
     }
 
-    pub fn refresh_filtered(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+    pub fn refresh_filtered(&mut self, id: ObjectSetId) -> Result<bool, grana_fault::Fault> {
         let Some(set) = self.objects.get(id) else {
             return Ok(false);
         };
@@ -1775,7 +1778,7 @@ impl Scene {
             return Ok(false);
         };
         let Some(filtered) = self.objects.get(source) else {
-            return Err(grana_i18n::Fault::FilterSourceLeft {
+            return Err(grana_fault::Fault::FilterSourceLeft {
                 name: set.name().to_string(),
             });
         };
@@ -1806,7 +1809,7 @@ impl Scene {
         let table = self.table(source, criteria.group(), Aggregate::MEAN)?;
         let keep = criteria.keep(&table, tracks, &groups, &ids)?;
         if keep.iter().flatten().all(|kept| !kept) {
-            return Err(grana_i18n::Fault::FilterKeepsNone {
+            return Err(grana_fault::Fault::FilterKeepsNone {
                 derived: set.name().to_string(),
                 source: filtered.name().to_string(),
             });
@@ -1819,7 +1822,7 @@ impl Scene {
             let pruned = match frame {
                 Some(frame) => frame
                     .retain(&keep[time as usize])
-                    .map_err(|error| grana_i18n::Fault::external(error.to_string()))?,
+                    .map_err(|error| grana_fault::Fault::external(error.to_string()))?,
                 None => None,
             };
             self.install_optional(id, time, pruned)?;
@@ -1837,13 +1840,13 @@ impl Scene {
         &mut self,
         source: ObjectSetId,
         target: ObjectSetId,
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), grana_fault::Fault> {
         if self
             .derived
             .iter()
             .any(|entry| entry.spec().mask() == Some(source))
         {
-            return Err(grana_i18n::Fault::DerivedMasksMerge);
+            return Err(grana_fault::Fault::DerivedMasksMerge);
         }
         self.objects.merge(source, target)?;
         if self.mask == Some(source) {
@@ -1865,7 +1868,7 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         edits: Vec<SurfaceEdit>,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let Some(edited) = self.objects.edited(source, suffix, edits)? else {
             return Ok(None);
         };
@@ -1890,7 +1893,7 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         edits: Vec<grana_object::FilamentEdit>,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let Some(edited) = self.objects.filament_edited(source, suffix, edits)? else {
             return Ok(None);
         };
@@ -1919,7 +1922,7 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         edits: Vec<grana_object::SpineEdit>,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let Some(spines) = self.objects.spined(source, suffix, edits)? else {
             return Ok(None);
         };
@@ -1948,7 +1951,7 @@ impl Scene {
         source: ObjectSetId,
         suffix: &str,
         edits: Vec<grana_object::SpotEdit>,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         let Some(edited) = self.objects.spot_edited(source, suffix, edits)? else {
             return Ok(None);
         };
@@ -1975,7 +1978,7 @@ impl Scene {
     pub fn duplicate_object(
         &mut self,
         id: ObjectSetId,
-    ) -> Result<Option<ObjectSetId>, grana_i18n::Fault> {
+    ) -> Result<Option<ObjectSetId>, grana_fault::Fault> {
         self.copy_object(id)
     }
 
@@ -2085,7 +2088,7 @@ impl Scene {
         time: u32,
         ids: &[ObjectId],
         hidden: bool,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         self.objects.set_hidden(id, time, ids, hidden)
     }
 
@@ -2168,13 +2171,13 @@ impl Scene {
             .is_some_and(|set| set.set_track_coloring(coloring))
     }
 
-    pub fn object_columns(&self, id: ObjectSetId) -> Result<Vec<Column>, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+    pub fn object_columns(&self, id: ObjectSetId) -> Result<Vec<Column>, grana_fault::Fault> {
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
         Ok(crate::catalog::object_columns(self, set))
     }
 
-    pub fn track_columns(&self, id: ObjectSetId) -> Result<Vec<Column>, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+    pub fn track_columns(&self, id: ObjectSetId) -> Result<Vec<Column>, grana_fault::Fault> {
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
         Ok(crate::catalog::scene_track_columns(self, set))
     }
 
@@ -2199,9 +2202,9 @@ impl Scene {
         id: ObjectSetId,
         group: Group,
         aggregate: Aggregate,
-    ) -> Result<Arc<Table>, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
-        let revision = self.table_revision(id).ok_or(grana_i18n::Fault::SetLeft)?;
+    ) -> Result<Arc<Table>, grana_fault::Fault> {
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
+        let revision = self.table_revision(id).ok_or(grana_fault::Fault::SetLeft)?;
         let shape = set.shape().raw();
         let key = (id, group.index(), aggregate.index());
         {
@@ -2216,7 +2219,7 @@ impl Scene {
         let request = match TableRequest::of(self, id, group, aggregate)? {
             crate::table_request::TableRequestOutcome::Ready(request) => *request,
             crate::table_request::TableRequestOutcome::Missing => {
-                return Err(grana_i18n::Fault::SetLeft);
+                return Err(grana_fault::Fault::SetLeft);
             }
             crate::table_request::TableRequestOutcome::Ungrouped => {
                 let name = self
@@ -2225,7 +2228,7 @@ impl Scene {
                     .expect("an ungrouped table names its present object set")
                     .name()
                     .to_string();
-                return Err(grana_i18n::Fault::TableUngrouped { set: name });
+                return Err(grana_fault::Fault::TableUngrouped { set: name });
             }
         };
         let table = Arc::new(request.build_columns()?);
@@ -2245,7 +2248,7 @@ impl Scene {
     pub fn object_colors(
         &self,
         set: &ObjectSet,
-    ) -> Result<Option<Vec<[f32; 3]>>, grana_i18n::Fault> {
+    ) -> Result<Option<Vec<[f32; 3]>>, grana_fault::Fault> {
         if let Some(channel) = set.provenance().traced_channel() {
             let Some(info) = self.dataset.channels().get(channel) else {
                 return Ok(None);
@@ -2305,7 +2308,7 @@ impl Scene {
         )))
     }
 
-    pub fn object_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
+    pub fn object_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_fault::Fault> {
         let Some(metric) = set.object_coloring().metric() else {
             return Ok(None);
         };
@@ -2327,7 +2330,7 @@ impl Scene {
             .map(|(low, high)| (low as f32, high as f32)))
     }
 
-    pub fn label_column(&self, set: &ObjectSet) -> Result<Option<Column>, grana_i18n::Fault> {
+    pub fn label_column(&self, set: &ObjectSet) -> Result<Option<Column>, grana_fault::Fault> {
         let Some(metric) = set.label_metric() else {
             return Ok(None);
         };
@@ -2343,7 +2346,7 @@ impl Scene {
     pub fn label_values(
         &self,
         set: &ObjectSet,
-    ) -> Result<Option<Arc<Vec<f32>>>, grana_i18n::Fault> {
+    ) -> Result<Option<Arc<Vec<f32>>>, grana_fault::Fault> {
         let Some(metric) = set.label_metric() else {
             return Ok(None);
         };
@@ -2376,7 +2379,7 @@ impl Scene {
         Ok(Some(Arc::new(values)))
     }
 
-    pub fn track_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_i18n::Fault> {
+    pub fn track_extent(&self, set: &ObjectSet) -> Result<Option<Extent>, grana_fault::Fault> {
         let Some(metric) = set.track_coloring().metric() else {
             return Ok(None);
         };
@@ -2399,7 +2402,7 @@ impl Scene {
     pub fn track_colors(
         &self,
         set: &ObjectSet,
-    ) -> Result<Option<Vec<[f32; 3]>>, grana_i18n::Fault> {
+    ) -> Result<Option<Vec<[f32; 3]>>, grana_fault::Fault> {
         let Some(metric) = set.track_coloring().metric() else {
             return Ok(None);
         };
@@ -2442,7 +2445,7 @@ impl Scene {
         &self,
         parent: ObjectSetId,
         child: ObjectSetId,
-    ) -> Result<Option<usize>, grana_i18n::Fault> {
+    ) -> Result<Option<usize>, grana_fault::Fault> {
         let Some(child_set) = self.objects.get(child) else {
             return Ok(None);
         };
@@ -2509,7 +2512,7 @@ impl Scene {
         &mut self,
         spacing: Spacing,
         retention: Retention,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let calibration = self.dataset.pyramid().calibration();
         let calibration = match calibration.measured() {
             true => calibration,
@@ -2522,7 +2525,7 @@ impl Scene {
         if retention == Retention::Results
             && let Some(block) = self.recalibration_block(spacing)
         {
-            return Err(grana_i18n::Fault::RecalibrationBlocked {
+            return Err(grana_fault::Fault::RecalibrationBlocked {
                 work: block.work().to_string(),
             });
         }
@@ -2534,10 +2537,10 @@ impl Scene {
             return Err(reason);
         }
         if !stretch.is_uniform() && self.mask_radius > 0.0 {
-            return Err(grana_i18n::Fault::MaskRadiusAxis);
+            return Err(grana_fault::Fault::MaskRadiusAxis);
         }
         let Some(region) = self.region.scaled(stretch) else {
-            return Err(grana_i18n::Fault::RegionRotated);
+            return Err(grana_fault::Fault::RegionRotated);
         };
         let clip = self.clip.scaled(stretch);
         if retention == Retention::None {
@@ -2567,9 +2570,9 @@ impl Scene {
         Ok(true)
     }
 
-    pub fn retime(&mut self, frame_interval: f32) -> Result<bool, grana_i18n::Fault> {
+    pub fn retime(&mut self, frame_interval: f32) -> Result<bool, grana_fault::Fault> {
         if !(frame_interval.is_finite() && frame_interval > 0.0) {
-            return Err(grana_i18n::Fault::FrameInterval);
+            return Err(grana_fault::Fault::FrameInterval);
         }
         if self.dataset.frame_interval() == frame_interval {
             return Ok(false);
@@ -2579,7 +2582,7 @@ impl Scene {
         Ok(true)
     }
 
-    fn scale_results(&mut self, stretch: Stretch) -> Result<(), grana_i18n::Fault> {
+    fn scale_results(&mut self, stretch: Stretch) -> Result<(), grana_fault::Fault> {
         self.annotations = self.annotations.scaled(stretch);
         self.drifts = self.drifts.scaled(stretch);
         self.registration = self.registration.scaled(stretch);
@@ -2605,11 +2608,11 @@ impl Scene {
         Ok(())
     }
 
-    fn rescaling_block(&self, stretch: Stretch) -> Option<grana_i18n::Fault> {
+    fn rescaling_block(&self, stretch: Stretch) -> Option<grana_fault::Fault> {
         if stretch.is_uniform() {
             return None;
         }
-        let mut blocked: Vec<grana_i18n::Fault> = Vec::new();
+        let mut blocked: Vec<grana_fault::Fault> = Vec::new();
         let holds = |kind: ObjectKind| {
             self.objects
                 .iter()
@@ -2622,17 +2625,17 @@ impl Scene {
                 || entry.spec().enhancement().is_some()
                 || entry.spec().background().is_some()
         }) {
-            blocked.push(grana_i18n::Fault::RescaleScalarLength);
+            blocked.push(grana_fault::Fault::RescaleScalarLength);
         }
         if self
             .derived
             .iter()
             .any(|entry| entry.spec().pixel_classifier().is_some())
         {
-            blocked.push(grana_i18n::Fault::RescaleClassifier);
+            blocked.push(grana_fault::Fault::RescaleClassifier);
         }
         if self.mask_radius > 0.0 {
-            blocked.push(grana_i18n::Fault::RescaleMaskRadius);
+            blocked.push(grana_fault::Fault::RescaleMaskRadius);
         }
         if self.objects.iter().any(|set| {
             set.kind() == ObjectKind::Surfaces
@@ -2642,17 +2645,17 @@ impl Scene {
                         if params.opening() > 0.0 || params.closing() > 0.0
                 )
         }) {
-            blocked.push(grana_i18n::Fault::RescaleSurfaceRadius);
+            blocked.push(grana_fault::Fault::RescaleSurfaceRadius);
         }
         if self
             .objects
             .iter()
             .any(|set| set.kind() == ObjectKind::Filaments)
         {
-            blocked.push(grana_i18n::Fault::RescaleFilamentLength);
+            blocked.push(grana_fault::Fault::RescaleFilamentLength);
         }
         if self.objects.iter().any(|set| set.localization().is_some()) {
-            blocked.push(grana_i18n::Fault::RescaleLocalizationLength);
+            blocked.push(grana_fault::Fault::RescaleLocalizationLength);
         }
         if holds(ObjectKind::Cells)
             && let Some(fault) = self.objects.nucleus_fault()
@@ -2663,7 +2666,7 @@ impl Scene {
         if blocked.is_empty() {
             return None;
         }
-        Some(grana_i18n::Fault::RecalibrationScaling { blocked })
+        Some(grana_fault::Fault::RecalibrationScaling { blocked })
     }
 
     fn discard_results(&mut self) {
@@ -2735,7 +2738,7 @@ impl Scene {
         self.drifts.warps(time, self.base_channels)
     }
 
-    pub fn set_drift(&mut self, drift: Drift) -> Result<bool, grana_i18n::Fault> {
+    pub fn set_drift(&mut self, drift: Drift) -> Result<bool, grana_fault::Fault> {
         assert!(
             drift.channel() < self.base_channels,
             "a drift correction aligns a stored channel"
@@ -2748,7 +2751,7 @@ impl Scene {
         Ok(true)
     }
 
-    pub fn clear_drift(&mut self, channel: usize) -> Result<bool, grana_i18n::Fault> {
+    pub fn clear_drift(&mut self, channel: usize) -> Result<bool, grana_fault::Fault> {
         if self.drifts.get(channel).is_none() {
             return Ok(false);
         }
@@ -2757,7 +2760,7 @@ impl Scene {
         Ok(true)
     }
 
-    pub fn set_drifts(&mut self, drifts: Drifts) -> Result<bool, grana_i18n::Fault> {
+    pub fn set_drifts(&mut self, drifts: Drifts) -> Result<bool, grana_fault::Fault> {
         if self.drifts == drifts {
             return Ok(false);
         }
@@ -2766,7 +2769,7 @@ impl Scene {
         Ok(true)
     }
 
-    fn realigned(&mut self) -> Result<(), grana_i18n::Fault> {
+    fn realigned(&mut self) -> Result<(), grana_fault::Fault> {
         self.objects.realign_all(&self.drifts, &self.registration)?;
         self.coloc.clear();
         self.clear_object_coloc_all();
@@ -2828,7 +2831,7 @@ impl Scene {
         id: ObjectSetId,
         groups: &[Vec<Option<u32>>],
         times: &[u32],
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         self.objects.regroup(id, groups, times)
     }
 
@@ -2837,7 +2840,7 @@ impl Scene {
         id: ObjectSetId,
         groups: &[Vec<Option<u32>>],
         times: &[u32],
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         self.objects.set_localization_clustered(id, true);
         if !self.regroup(id, groups, times)? {
             return Ok(false);
@@ -2845,7 +2848,7 @@ impl Scene {
         self.rebuild_molecule_tracks(id)
     }
 
-    pub fn rebuild_molecule_tracks(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+    pub fn rebuild_molecule_tracks(&mut self, id: ObjectSetId) -> Result<bool, grana_fault::Fault> {
         let Some(object) = self.objects.get(id) else {
             return Ok(false);
         };
@@ -2881,7 +2884,7 @@ impl Scene {
     pub fn set_registration(
         &mut self,
         registration: Registration,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if self.registration == registration {
             return Ok(false);
         }
@@ -2890,7 +2893,7 @@ impl Scene {
         Ok(true)
     }
 
-    pub fn mask_frames(&self) -> Result<Option<grana_object::Roi>, grana_i18n::Fault> {
+    pub fn mask_frames(&self) -> Result<Option<grana_object::Roi>, grana_fault::Fault> {
         let Some(set) = self.mask.and_then(|mask| self.objects.get(mask)) else {
             return Ok(None);
         };
@@ -2898,14 +2901,14 @@ impl Scene {
         Ok(Some(gate.roi().with_radius(self.mask_radius)))
     }
 
-    fn mask_gate(&self, set: &ObjectSet) -> Result<Arc<MaskGate>, grana_i18n::Fault> {
+    fn mask_gate(&self, set: &ObjectSet) -> Result<Arc<MaskGate>, grana_fault::Fault> {
         let filter = self.mask_filter;
         let relation = match filter {
             None => None,
             Some(filter) => {
                 let relation = set
                     .relation(filter.target(), filter.shift())
-                    .ok_or_else(|| grana_i18n::Fault::MaskRelationLeft {
+                    .ok_or_else(|| grana_fault::Fault::MaskRelationLeft {
                         name: set.name().to_string(),
                     })?;
                 let target = self
@@ -3039,10 +3042,10 @@ impl Scene {
         id: ObjectSetId,
         group: Group,
         aggregate: Aggregate,
-    ) -> Result<Table, grana_i18n::Fault> {
+    ) -> Result<Table, grana_fault::Fault> {
         match TableRequest::of(self, id, group, aggregate)? {
             crate::table_request::TableRequestOutcome::Ready(request) => request.build(),
-            crate::table_request::TableRequestOutcome::Missing => Err(grana_i18n::Fault::SetLeft),
+            crate::table_request::TableRequestOutcome::Missing => Err(grana_fault::Fault::SetLeft),
             crate::table_request::TableRequestOutcome::Ungrouped => {
                 let set = self
                     .objects
@@ -3050,7 +3053,7 @@ impl Scene {
                     .expect("an ungrouped table names its present object set")
                     .name()
                     .to_string();
-                Err(grana_i18n::Fault::TableUngrouped { set })
+                Err(grana_fault::Fault::TableUngrouped { set })
             }
         }
     }
@@ -3058,7 +3061,7 @@ impl Scene {
     pub fn classifier_columns(
         &self,
         id: ObjectSetId,
-    ) -> Result<Vec<crate::ClassifierColumn>, grana_i18n::Fault> {
+    ) -> Result<Vec<crate::ClassifierColumn>, grana_fault::Fault> {
         crate::classifier::columns(self, id)
     }
 
@@ -3067,9 +3070,9 @@ impl Scene {
         id: ObjectSetId,
         features: &[String],
         positives: &[u32],
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), grana_fault::Fault> {
         if features.is_empty() {
-            return Err(grana_i18n::Fault::ClassifierFeatures);
+            return Err(grana_fault::Fault::ClassifierFeatures);
         }
         let table = self.table(id, Group::Object, Aggregate::MEAN)?;
         validate_classifier_features(&table, features)?;
@@ -3082,21 +3085,21 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         features: &[String],
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), grana_fault::Fault> {
         if features.is_empty() {
-            return Err(grana_i18n::Fault::ClassifierFeatures);
+            return Err(grana_fault::Fault::ClassifierFeatures);
         }
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
         let column = set
             .manual_label_column()
             .cloned()
-            .ok_or(grana_i18n::Fault::ClassifierLabels)?;
+            .ok_or(grana_fault::Fault::ClassifierLabels)?;
         let categories = column
             .categories()
             .expect("a manual label column is categorical")
             .to_vec();
         if categories.len() < 2 {
-            return Err(grana_i18n::Fault::ClassifierLabels);
+            return Err(grana_fault::Fault::ClassifierLabels);
         }
         let table = self.table(id, Group::Object, Aggregate::MEAN)?;
         validate_classifier_features(&table, features)?;
@@ -3118,11 +3121,11 @@ impl Scene {
         id: ObjectSetId,
         objects: &[ObjectId],
         class: Option<u32>,
-    ) -> Result<bool, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+    ) -> Result<bool, grana_fault::Fault> {
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
         let classifier = set
             .classifier()
-            .ok_or_else(|| grana_i18n::Fault::ClassifierMissing {
+            .ok_or_else(|| grana_fault::Fault::ClassifierMissing {
                 name: set.name().to_string(),
             })?;
         if objects.is_empty() {
@@ -3134,7 +3137,7 @@ impl Scene {
                     .is_some_and(|frame| frame.index_of(*object).is_some())
             });
             if !held {
-                return Err(grana_i18n::Fault::ClassifierCorrectionObject {
+                return Err(grana_fault::Fault::ClassifierCorrectionObject {
                     object: object.raw(),
                 });
             }
@@ -3143,12 +3146,12 @@ impl Scene {
         Ok(self.objects.set_classifier(id, Some(next)))
     }
 
-    pub fn refine_classifier(&mut self, id: ObjectSetId) -> Result<(), grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+    pub fn refine_classifier(&mut self, id: ObjectSetId) -> Result<(), grana_fault::Fault> {
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
         let classifier =
             set.classifier()
                 .cloned()
-                .ok_or_else(|| grana_i18n::Fault::ClassifierMissing {
+                .ok_or_else(|| grana_fault::Fault::ClassifierMissing {
                     name: set.name().to_string(),
                 })?;
         let table = self.table(id, Group::Object, Aggregate::MEAN)?;
@@ -3162,11 +3165,11 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         limit: usize,
-    ) -> Result<Vec<ObjectId>, grana_i18n::Fault> {
-        let set = self.objects.get(id).ok_or(grana_i18n::Fault::SetLeft)?;
+    ) -> Result<Vec<ObjectId>, grana_fault::Fault> {
+        let set = self.objects.get(id).ok_or(grana_fault::Fault::SetLeft)?;
         let classifier = set
             .classifier()
-            .ok_or_else(|| grana_i18n::Fault::ClassifierMissing {
+            .ok_or_else(|| grana_fault::Fault::ClassifierMissing {
                 name: set.name().to_string(),
             })?;
         let table = self.table(id, Group::Object, Aggregate::MEAN)?;
@@ -3219,9 +3222,9 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         columns: Vec<crate::FormulaColumn>,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         let Some(set) = self.objects.get(id) else {
-            return Err(grana_i18n::Fault::SetLeft);
+            return Err(grana_fault::Fault::SetLeft);
         };
         let names = self
             .dataset
@@ -3261,7 +3264,7 @@ impl Scene {
                 || reserved.iter().any(|key| key == column.key())
                 || grana_measure::is_classifier_key(column.key())
             {
-                return Err(grana_i18n::Fault::FormulaDuplicate {
+                return Err(grana_fault::Fault::FormulaDuplicate {
                     key: column.key().to_string(),
                 });
             }
@@ -3298,7 +3301,7 @@ impl Scene {
         self.objects.set_object_coloc(id, None)
     }
 
-    pub fn begin_replace(&mut self, id: ObjectSetId) -> Result<bool, grana_i18n::Fault> {
+    pub fn begin_replace(&mut self, id: ObjectSetId) -> Result<bool, grana_fault::Fault> {
         match self.objects.get_mut(id) {
             Some(set) => set.begin_replace(),
             None => Ok(false),
@@ -3317,7 +3320,7 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         frame: ObjectFrame,
-    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
+    ) -> Result<Option<Readoption>, grana_fault::Fault> {
         let report = self.objects.install(id, time, frame)?;
         let Some(report) = report else {
             return Ok(None);
@@ -3337,7 +3340,7 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         frame: Arc<ObjectFrame>,
-    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
+    ) -> Result<Option<Readoption>, grana_fault::Fault> {
         let report = self.objects.install_shared(id, time, frame)?;
         let Some(report) = report else {
             return Ok(None);
@@ -3353,7 +3356,7 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         frame: Option<ObjectFrame>,
-    ) -> Result<Option<Readoption>, grana_i18n::Fault> {
+    ) -> Result<Option<Readoption>, grana_fault::Fault> {
         let report = self
             .objects
             .install_optional(id, time, frame.map(Arc::new))?;
@@ -3408,7 +3411,7 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         set: TrackSet,
-    ) -> Result<(), grana_i18n::Fault> {
+    ) -> Result<(), grana_fault::Fault> {
         if self.objects.install_tracks(id, set)? {
             self.retain_track_selection(id);
         }
@@ -3419,7 +3422,7 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         tracks: Option<TrackSet>,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if self.objects.get(id).is_none() {
             return Ok(false);
         }
@@ -3448,8 +3451,8 @@ impl Scene {
         settings: grana_measure::ColocSettings,
         thresholds: grana_measure::ColocThresholds,
         series: grana_measure::ColocSeries,
-    ) -> Result<(), grana_i18n::Fault> {
-        let fail = |detail: String| grana_i18n::Fault::external(detail);
+    ) -> Result<(), grana_fault::Fault> {
+        let fail = |detail: String| grana_fault::Fault::external(detail);
         if pair.a() >= self.channels.len() || pair.b() >= self.channels.len() {
             return Err(fail(format!(
                 "the colocalization pair ({}, {}) names a channel outside the {} channels",
@@ -3524,14 +3527,14 @@ impl Scene {
         true
     }
 
-    pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
+    pub fn apply_curation(&mut self, id: ObjectSetId) -> Result<usize, grana_fault::Fault> {
         let applied = self.objects.apply_curation(id)?;
         self.retain_track_selection(id);
         self.sync_masks();
         Ok(applied)
     }
 
-    pub fn reapply_hidden(&mut self, id: ObjectSetId) -> Result<usize, grana_i18n::Fault> {
+    pub fn reapply_hidden(&mut self, id: ObjectSetId) -> Result<usize, grana_fault::Fault> {
         let applied = self.objects.reapply_hidden(id)?;
         self.sync_masks();
         Ok(applied)
@@ -3582,7 +3585,7 @@ impl Scene {
         id: ObjectSetId,
         time: u32,
         object: ObjectId,
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if !self.objects.cut_track(id, time, object)? {
             return Ok(false);
         }
@@ -3595,7 +3598,7 @@ impl Scene {
         id: ObjectSetId,
         source: (u32, ObjectId),
         target: (u32, ObjectId),
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if !self.objects.join_tracks(id, source, target)? {
             return Ok(false);
         }
@@ -3609,7 +3612,7 @@ impl Scene {
         parent: (u32, ObjectId),
         first: (u32, ObjectId),
         second: (u32, ObjectId),
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if !self.objects.divide_tracks(id, parent, first, second)? {
             return Ok(false);
         }
@@ -3623,7 +3626,7 @@ impl Scene {
         first: (u32, ObjectId),
         second: (u32, ObjectId),
         child: (u32, ObjectId),
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if !self.objects.merge_tracks(id, first, second, child)? {
             return Ok(false);
         }
@@ -3636,7 +3639,7 @@ impl Scene {
         id: ObjectSetId,
         child: (u32, ObjectId),
         parent: (u32, ObjectId),
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if !self.objects.reparent_track(id, child, parent)? {
             return Ok(false);
         }
@@ -3648,7 +3651,7 @@ impl Scene {
         &mut self,
         id: ObjectSetId,
         child: (u32, ObjectId),
-    ) -> Result<bool, grana_i18n::Fault> {
+    ) -> Result<bool, grana_fault::Fault> {
         if !self.objects.detach_track(id, child)? {
             return Ok(false);
         }
@@ -3735,7 +3738,7 @@ impl Scene {
         false
     }
 
-    pub fn seed_frames(&self, id: ObjectSetId) -> Result<Vec<Vec<[f32; 3]>>, grana_i18n::Fault> {
+    pub fn seed_frames(&self, id: ObjectSetId) -> Result<Vec<Vec<[f32; 3]>>, grana_fault::Fault> {
         let Some(set) = self.objects.get(id) else {
             return Ok(Vec::new());
         };
@@ -3765,7 +3768,7 @@ impl Scene {
         id: ObjectSetId,
         origin: Vec3,
         direction: Vec3,
-    ) -> Result<Option<Vec3>, grana_i18n::Fault> {
+    ) -> Result<Option<Vec3>, grana_fault::Fault> {
         let frame = match self.objects.get(id) {
             Some(set) => set.frame_shared(self.time)?,
             None => None,
@@ -3775,7 +3778,7 @@ impl Scene {
         };
         let mesh = frame
             .geometry()
-            .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+            .map_err(|error| grana_fault::Fault::external(error.to_string()))?;
         Ok(mesh.and_then(|mesh| ray_hit(&mesh, origin, direction)))
     }
 
@@ -3783,7 +3786,7 @@ impl Scene {
         &self,
         origin: Vec3,
         direction: Vec3,
-    ) -> Result<Option<Vec3>, grana_i18n::Fault> {
+    ) -> Result<Option<Vec3>, grana_fault::Fault> {
         let mut nearest: Option<Vec3> = None;
         for set in self.pickable() {
             let Some(frame) = set.frame_shared(self.time)? else {
@@ -3791,7 +3794,7 @@ impl Scene {
             };
             let mesh = frame
                 .geometry()
-                .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+                .map_err(|error| grana_fault::Fault::external(error.to_string()))?;
             let Some(hit) = mesh.and_then(|mesh| ray_hit(&mesh, origin, direction)) else {
                 continue;
             };
@@ -4001,7 +4004,7 @@ pub(crate) fn initial_transfer(info: &ChannelInfo) -> TransferFunction {
 fn validate_classifier_features(
     table: &Table,
     features: &[String],
-) -> Result<(), grana_i18n::Fault> {
+) -> Result<(), grana_fault::Fault> {
     if features
         .iter()
         .any(|key| key.trim().is_empty() || grana_measure::is_classifier_key(key))
@@ -4010,14 +4013,14 @@ fn validate_classifier_features(
             .enumerate()
             .any(|(index, key)| features[..index].contains(key))
     {
-        return Err(grana_i18n::Fault::ClassifierFeatureSet);
+        return Err(grana_fault::Fault::ClassifierFeatureSet);
     }
     for key in features {
         let column = table
             .column(key)
-            .ok_or_else(|| grana_i18n::Fault::ClassifierMeasurement { key: key.clone() })?;
+            .ok_or_else(|| grana_fault::Fault::ClassifierMeasurement { key: key.clone() })?;
         if table.columns()[column].is_categorical() {
-            return Err(grana_i18n::Fault::ClassifierFeatureSet);
+            return Err(grana_fault::Fault::ClassifierFeatureSet);
         }
     }
     Ok(())

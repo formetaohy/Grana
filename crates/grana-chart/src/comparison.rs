@@ -4,10 +4,9 @@ use grana_measure::DistributionSeries;
 
 use crate::axis::Axis;
 use crate::chart::{HEIGHT, Heading, WIDTH};
-use crate::decor::Decor;
 use crate::distribution::{self, Slot};
 use crate::grid;
-use crate::layout::{group_at, group_centre, slot as slot_width};
+use crate::layout::{group_centre, slot as slot_width};
 use crate::style::{DistributionStyle, Style};
 
 const BRACKET_ROW: f32 = 17.0;
@@ -87,18 +86,13 @@ impl Comparison {
         let style = Style::page(&theme, self.style);
         recorder.marks(points, |painter| {
             painter.rect(page, Corners::ZERO, theme.palette.surface_dim());
-            self.paint(painter, page, &style, &Decor::default());
+            self.paint(painter, page, &style);
         })
     }
 
-    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style, decor: &Decor<'_>) {
-        let style = Style {
-            language: self.heading.language,
-            ..*style
-        };
+    pub fn paint(&self, painter: &mut Painter, rect: Rect, style: &Style) {
         let metrics = style.metrics;
         let palette = style.palette;
-        let style = &style;
         crate::chart::heading(painter, rect, &self.heading, style);
         let frame = metrics.frame(rect);
         if self.categories.is_empty() {
@@ -119,30 +113,13 @@ impl Comparison {
         grid::axis_in(painter, rect, data, style, y);
         grid::slot_separators(painter, data, style, self.categories.len());
         let tick = metrics.tick_band(rect);
-        let hovered = decor
-            .pointer
-            .and_then(|pointer| group_at(data, self.categories.len(), pointer));
         let width = (0.44 * slot_width(data, self.categories.len())).clamp(6.0, 34.0);
         let cold = TextStyle::new(metrics.caption, palette.outline())
-            .aligned(Align::Center)
-            .truncating();
-        let hot = TextStyle::new(metrics.caption, palette.on_surface())
             .aligned(Align::Center)
             .truncating();
         let series = self.series();
         for (index, category) in self.categories.iter().enumerate() {
             let centre = group_centre(data, index, self.categories.len());
-            if hovered == Some(index) {
-                let half = 0.5 * slot_width(data, self.categories.len());
-                painter.rect(
-                    Rect::from_min_max(
-                        Vec2::new(centre - half, data.min.y),
-                        Vec2::new(centre + half, data.max.y),
-                    ),
-                    Corners::ZERO,
-                    palette.on_surface().with_alpha(0.04),
-                );
-            }
             if let Some(series) = &series[index] {
                 distribution::shape(
                     painter,
@@ -166,7 +143,7 @@ impl Comparison {
                     ),
                 ),
                 &category.label,
-                if hovered == Some(index) { hot } else { cold },
+                cold,
                 Align::Center,
             );
         }

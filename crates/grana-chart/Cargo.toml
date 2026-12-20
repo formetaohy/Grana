@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 glam = { workspace = true }
-grana-i18n = { workspace = true }
+grana-fault = { workspace = true }
 grana-measure = { workspace = true }
 grana-object = { workspace = true }
 grana-profile = { workspace = true }

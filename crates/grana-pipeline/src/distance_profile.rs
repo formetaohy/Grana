@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use grana_analysis::distance_field;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_object::LabelRaster;
 use grana_profile::{DISTANCE_BIN_LIMIT, DistanceBin, DistanceProfile, DistanceSide, DistanceStat};
 use grana_scene::{Drifts, ObjectSource};

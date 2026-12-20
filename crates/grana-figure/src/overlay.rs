@@ -1,25 +1,18 @@
 use std::sync::Arc;
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use grana_canvas::{
     Align, Color, Corners, Fill, Painter, Rect, Text, TextLayout, TextStyle, TypeStyle,
 };
 use grana_display::{CATEGORICAL, Camera, Palette};
-use grana_i18n::Language;
 use grana_measure::Unit;
 use grana_scene::{ObjectKind, Scene};
-use grana_volume::{Anatomy, Clip, Directions, Region, Space};
+use grana_volume::{Anatomy, Directions, Space};
 
-use crate::annotation::{self, Item as AnnotationItem};
-use crate::labels::{self, Label, LabelScratch};
 use crate::value;
 
 const BAR: Color = Color::rgba(1.0, 1.0, 1.0, 0.90);
 const LABEL: Color = Color::rgba(1.0, 1.0, 1.0, 0.82);
-const REGION: Color = Color::rgba(0.98, 0.75, 0.29, 0.40);
-const CUT: Color = Color::rgba(1.00, 0.48, 0.44, 0.60);
-const HANDLE_SIDE: f32 = 9.0;
-const HANDLE_MINIMUM: f32 = 1.0e-3;
 const SCALE_TARGET: f32 = 104.0;
 const LEGEND_WIDTH: f32 = 176.0;
 const LEGEND_BAR_WIDTH: f32 = 7.0;
@@ -41,24 +34,6 @@ const AXIS: [Color; 3] = [
 const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 const AXIS_RADIUS: f32 = 19.0;
 const AXIS_MARGIN: f32 = 36.0;
-const PREVIEW: Color = Color::rgba(1.0, 1.0, 1.0, 0.92);
-const PREVIEW_FILL: Color = Color::rgba(1.0, 1.0, 1.0, 0.16);
-const PREVIEW_RING: f32 = 1.6;
-
-const REGION_EDGES: [(usize, usize); 12] = [
-    (0, 1),
-    (1, 3),
-    (3, 2),
-    (2, 0),
-    (4, 5),
-    (5, 7),
-    (7, 6),
-    (6, 4),
-    (0, 4),
-    (1, 5),
-    (2, 6),
-    (3, 7),
-];
 
 pub struct Legend {
     pub title: String,
@@ -172,201 +147,6 @@ fn height_of(title: &TextLayout, detail: &TextLayout, lines: &[Arc<TextLayout>])
         + lines.len() as f32 * 3.0
 }
 
-pub struct Viewport<'a> {
-    pub camera: &'a Camera,
-    pub world: Vec3,
-    pub rect: Rect,
-    pub safe: Rect,
-    pub region: &'a Region,
-    pub clip: Clip,
-    pub legends: &'a [Legend],
-    pub labels: &'a [Label],
-    pub labels_scratch: &'a std::cell::RefCell<LabelScratch>,
-    pub annotations: &'a [AnnotationItem],
-    pub pending: Option<[f32; 3]>,
-    pub pending_extra: Option<[f32; 3]>,
-    pub draft: &'a [[f32; 3]],
-    pub draft_closed: bool,
-    pub preview: Option<([f32; 3], f32)>,
-    pub filament: Option<&'a crate::filament::FilamentOverlay<'a>>,
-    pub fault: Option<&'a str>,
-    pub space: Space,
-    pub anatomy: Anatomy,
-}
-
-pub struct Handle {
-    pub axis: usize,
-    pub side: usize,
-    pub rect: Rect,
-    pub screen: Vec2,
-    pub world_per_point: f32,
-}
-
-pub fn paint(painter: &mut Painter, overlay: &Viewport<'_>) {
-    let rect = overlay.rect;
-    let aspect = rect.width() / rect.height();
-    let view_projection = overlay
-        .camera
-        .view_projection(aspect, 0.5 * overlay.world.length());
-    let clip = painter.clip();
-    painter.push_clip(painter.clip().rect.intersect(rect), Corners::ZERO);
-    region_box(painter, view_projection, *overlay.region, rect);
-    clip_plane(painter, view_projection, overlay.clip, overlay.world, rect);
-    let world_per_point = overlay
-        .camera
-        .world_per_point(rect.height(), overlay.camera.distance());
-    figure(
-        painter,
-        overlay.safe,
-        world_per_point,
-        overlay.space,
-        overlay.legends,
-        None,
-        Frame {
-            backdrop: true,
-            scale: true,
-            directions: None,
-            anatomy: Anatomy::default(),
-            camera: None,
-        },
-    );
-    if let Some(fault) = overlay.fault {
-        let text = truncated(fault);
-        let style = caption_style();
-        let size = painter.measure(&text, style);
-        let origin = overlay.safe.min + Vec2::splat(CAPTION_MARGIN);
-        let card = Rect::from_min_size(
-            Vec2::new(origin.x - 8.0, origin.y - 6.0),
-            Vec2::new(size.x + 16.0, size.y + 12.0),
-        );
-        painter.outlined(
-            card,
-            Corners::all(6.0),
-            Fill::Solid(Color::black_alpha(0.55)),
-            grana_canvas::Border {
-                width: 0.5,
-                color: Color::white_alpha(0.15),
-            },
-        );
-        painter.text_at(origin, &text, style);
-    }
-    orientation(painter, overlay.safe, overlay.camera, overlay.anatomy);
-    if !overlay.labels.is_empty() {
-        let mut scratch = overlay.labels_scratch.borrow_mut();
-        let placed = labels::volume_labels(
-            overlay.labels,
-            view_projection,
-            labels::Depth::new(overlay.camera),
-            rect,
-            &mut scratch,
-        );
-        drop(scratch);
-        labels::paint(painter, rect, &placed);
-    }
-    let placed = annotation::volume(overlay.annotations, view_projection, rect);
-    annotation::paint(painter, rect, &placed);
-    annotation::draft(
-        painter,
-        rect,
-        view_projection,
-        rect,
-        overlay.draft,
-        overlay.draft_closed,
-        overlay.space,
-    );
-    if let Some(pending) = overlay.pending {
-        annotation::pending(
-            painter,
-            rect,
-            view_projection,
-            rect,
-            pending,
-            overlay.pending_extra,
-        );
-    }
-    if let Some((position, radius)) = overlay.preview {
-        paint_preview(painter, view_projection, rect, position, radius);
-    }
-    if let Some(filament) = overlay.filament {
-        crate::filament::paint(painter, filament, view_projection, rect);
-    }
-    painter.pop_clip(clip);
-}
-
-fn paint_preview(
-    painter: &mut Painter,
-    view_projection: Mat4,
-    rect: Rect,
-    position: [f32; 3],
-    radius: f32,
-) {
-    let centre = Vec3::from(position);
-    let Some(anchor) = project(view_projection, centre, rect) else {
-        return;
-    };
-    let edge = project(view_projection, centre + Vec3::Y * radius.max(1.0e-6), rect);
-    let screen = edge.map_or(10.0, |edge| {
-        (edge - anchor)
-            .length()
-            .clamp(6.0, rect.width().min(rect.height()) * 0.5)
-    });
-    painter.ring(
-        anchor,
-        screen,
-        PREVIEW_RING,
-        0.0,
-        std::f32::consts::TAU,
-        PREVIEW,
-    );
-    painter.rect(
-        Rect::from_center_size(anchor, Vec2::splat(3.4)),
-        Corners::capsule(),
-        PREVIEW_FILL,
-    );
-}
-
-pub fn handles(overlay: &Viewport<'_>) -> Vec<Handle> {
-    let mut handles = Vec::new();
-    let rect = overlay.rect;
-    let aspect = rect.width() / rect.height();
-    let view_projection = overlay
-        .camera
-        .view_projection(aspect, 0.5 * overlay.world.length());
-    let minimum = (HANDLE_MINIMUM * overlay.world.min_element()).max(1.0e-5);
-    if !overlay.region.enabled() {
-        return handles;
-    }
-    let half = overlay.region.half();
-    for axis in 0..3 {
-        let unit = overlay.region.axis(axis);
-        let span = overlay.world.abs().dot(unit.abs());
-        let step = (0.05 * span).max(minimum);
-        for side in 0..2 {
-            let sign = if side == 0 { -1.0 } else { 1.0 };
-            let point = overlay.region.center() + unit * (sign * half[axis]);
-            let Some(anchor) = project(view_projection, point, rect) else {
-                continue;
-            };
-            let Some(ahead) = project(view_projection, point + unit * step, rect) else {
-                continue;
-            };
-            let screen = ahead - anchor;
-            let length = screen.length();
-            if length < 1.0e-3 {
-                continue;
-            }
-            handles.push(Handle {
-                axis,
-                side,
-                rect: Rect::from_center_size(anchor, Vec2::splat(HANDLE_SIDE)),
-                screen,
-                world_per_point: step / length,
-            });
-        }
-    }
-    handles
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct Frame<'a> {
     pub(crate) backdrop: bool,
@@ -449,13 +229,13 @@ fn paint_directions(
     }
 }
 
-pub fn caption(scene: &Scene, time: u32, language: Language) -> Caption {
+pub fn caption(scene: &Scene, time: u32) -> Caption {
     let frames = scene.frame_count();
     let detail = if frames > 1 {
         let seconds = time as f32 * scene.dataset.frame_interval();
-        grana_i18n::figure::frame_of(language, time + 1, frames, seconds)
+        crate::copy::frame_of(time + 1, frames, seconds)
     } else {
-        grana_i18n::figure::single_frame(language).to_string()
+        crate::copy::single_frame().to_string()
     };
     let lines = scene
         .objects
@@ -463,7 +243,7 @@ pub fn caption(scene: &Scene, time: u32, language: Language) -> Caption {
         .filter(|set| scene.shown(set) && set.detected() > 0)
         .map(|set| {
             let count = set.object_count(time);
-            grana_i18n::figure::count(language, set.name(), count, noun(language, set.kind()))
+            crate::copy::count(set.name(), count, noun(set.kind()))
         })
         .collect();
     Caption {
@@ -515,17 +295,17 @@ fn paint_caption(painter: &mut Painter, rect: Rect, caption: Option<&Placed>, ba
     }
 }
 
-fn noun(language: Language, kind: ObjectKind) -> &'static str {
+fn noun(kind: ObjectKind) -> &'static str {
     match kind {
-        ObjectKind::Spots => grana_i18n::object::spots_noun(language),
-        ObjectKind::Surfaces => grana_i18n::object::objects_noun(language),
-        ObjectKind::Filaments => grana_i18n::object::filaments_noun(language),
-        ObjectKind::Cells => grana_i18n::object::cells_noun(language),
-        ObjectKind::Spines => grana_i18n::object::spines_noun(language),
+        ObjectKind::Spots => crate::copy::spots_noun(),
+        ObjectKind::Surfaces => crate::copy::objects_noun(),
+        ObjectKind::Filaments => crate::copy::filaments_noun(),
+        ObjectKind::Cells => crate::copy::cells_noun(),
+        ObjectKind::Spines => crate::copy::spines_noun(),
     }
 }
 
-pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i18n::Fault> {
+pub fn legends(scene: &Scene) -> Result<Vec<Legend>, grana_fault::Fault> {
     let mut legends = Vec::new();
     for set in scene.objects.iter() {
         if !scene.shown(set) {
@@ -572,11 +352,7 @@ pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i
                 }
             };
             legends.push(Legend {
-                title: grana_i18n::figure::title(
-                    language,
-                    set.name(),
-                    &column_label(language, &column),
-                ),
+                title: crate::copy::title(set.name(), &column_label(&column)),
                 domain,
             });
         }
@@ -611,11 +387,7 @@ pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i
                 }
             };
             legends.push(Legend {
-                title: grana_i18n::figure::track_title(
-                    language,
-                    set.name(),
-                    &column_label(language, &column),
-                ),
+                title: crate::copy::track_title(set.name(), &column_label(&column)),
                 domain,
             });
         }
@@ -623,92 +395,8 @@ pub fn legends(scene: &Scene, language: Language) -> Result<Vec<Legend>, grana_i
     Ok(legends)
 }
 
-fn column_label(language: Language, column: &grana_measure::Column) -> String {
-    grana_i18n::measure::column(language, column.label())
-}
-
-fn region_box(painter: &mut Painter, view_projection: Mat4, region: Region, rect: Rect) {
-    if !region.enabled() {
-        return;
-    }
-    let projected = (0..8).map(|index| project(view_projection, region.corner(index), rect));
-    let projected = projected.collect::<Vec<_>>();
-    for (from, to) in REGION_EDGES {
-        if let (Some(from), Some(to)) = (projected[from], projected[to]) {
-            painter.segment(from, to, 1.0, REGION);
-        }
-    }
-}
-
-fn clip_plane(painter: &mut Painter, view_projection: Mat4, clip: Clip, world: Vec3, rect: Rect) {
-    if !clip.enabled() {
-        return;
-    }
-    let normal = clip.normal();
-    let guide = if normal.x.abs() < 0.9 {
-        Vec3::X
-    } else {
-        Vec3::Y
-    };
-    let across = normal.cross(guide).normalize();
-    let down = normal.cross(across).normalize();
-    let centre = normal * clip.offset();
-    let reach = world.length();
-    let corners = vec![
-        centre - across * reach - down * reach,
-        centre + across * reach - down * reach,
-        centre + across * reach + down * reach,
-        centre - across * reach + down * reach,
-    ];
-    let half = 0.5 * world;
-    let mut polygon = corners;
-    for axis in 0..3 {
-        let mut direction = Vec3::ZERO;
-        direction[axis] = 1.0;
-        polygon = clipped(polygon, direction, half[axis]);
-        polygon = clipped(polygon, -direction, half[axis]);
-    }
-    if polygon.len() < 3 {
-        return;
-    }
-    let projected = polygon
-        .iter()
-        .map(|point| project(view_projection, *point, rect))
-        .collect::<Vec<_>>();
-    for (index, from) in projected.iter().enumerate() {
-        let to = projected[(index + 1) % projected.len()];
-        if let (Some(from), Some(to)) = (from, to) {
-            painter.segment(*from, to, 1.0, CUT);
-        }
-    }
-}
-
-fn clipped(points: Vec<Vec3>, normal: Vec3, offset: f32) -> Vec<Vec3> {
-    let mut kept = Vec::with_capacity(points.len() + 1);
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        let here = normal.dot(*point) - offset;
-        let there = normal.dot(next) - offset;
-        if here <= 0.0 {
-            kept.push(*point);
-        }
-        if (here < 0.0) != (there < 0.0) {
-            kept.push(*point + (next - *point) * (here / (here - there)));
-        }
-    }
-    kept
-}
-
-fn project(view_projection: Mat4, point: Vec3, rect: Rect) -> Option<Vec2> {
-    let clip = view_projection * point.extend(1.0);
-    if clip.w <= 1.0e-6 {
-        return None;
-    }
-    let ndc = clip.truncate() / clip.w;
-    Some(Vec2::new(
-        rect.min.x + (ndc.x * 0.5 + 0.5) * rect.width(),
-        rect.min.y + (0.5 - ndc.y * 0.5) * rect.height(),
-    ))
+fn column_label(column: &grana_measure::Column) -> String {
+    grana_measure::copy::column(column.label())
 }
 
 fn caption_style() -> TextStyle {

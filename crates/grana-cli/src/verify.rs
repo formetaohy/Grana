@@ -6,7 +6,7 @@ use crate::command::VerifyArgs;
 pub(crate) fn run(arguments: VerifyArgs) -> Result<String, Error> {
     let target = PathBuf::from(&arguments.path);
     let located = grana_artifact::locate(&target)
-        .map_err(|error| Error::hinted(error.to_string(), "render, stitch, analyze, deconvolve, synthesize, project build and session write an artifact manifest beside their output"))?;
+        .map_err(|error| Error::hinted(error.to_string(), "render, stitch, analyze, deconvolve, synthesize and project build write an artifact manifest beside their output"))?;
     let report = located.verify();
     if report.ok() {
         let metrics = located

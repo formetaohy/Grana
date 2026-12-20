@@ -1,4 +1,4 @@
-use grana_i18n::Fault;
+use grana_fault::Fault;
 use grana_raster::{Cell, Group, Raster, Row, Sheet, Table};
 use grana_report::{ComparisonReport, Metric, Significance};
 use grana_text::Fonts;

@@ -94,7 +94,6 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let running = Batch::start(plan);
     let control = running.control();
     let mut input = Input::new(arguments.control, control.cancel_token());
-    let language = grana_i18n::Language::English;
     let mut names = Vec::new();
     let mut failures = 0usize;
     let mut over_budget = false;
@@ -112,7 +111,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     stream.emit("start", format!("{index} {name}"));
                 }
                 BatchEvent::Step { index, label } => {
-                    stream.emit("step", format!("{index} {}", label.text(language).trim()));
+                    stream.emit("step", format!("{index} {}", label.text().trim()));
                 }
                 BatchEvent::Progress { index, done, total } => {
                     stream.progress(&index.to_string(), done, total);
@@ -159,7 +158,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         }
                         Outcome::Failed { detail } => {
                             failures += 1;
-                            let detail = detail.text(language).trim().to_string();
+                            let detail = detail.text().trim().to_string();
                             if arguments.events {
                                 stream.emit("dataset", format!("{index} {name} failed {detail}"));
                             } else {
@@ -170,7 +169,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 }
                 BatchEvent::Comparison(report) => {
                     for row in &report.groups {
-                        let kind = grana_i18n::measure::column(language, &row.kind);
+                        let kind = &row.kind;
                         let group = match row.group.is_empty() {
                             true => String::new(),
                             false => format!("{} ", row.group),
@@ -191,7 +190,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                         }
                     }
                     for test in report.tests.iter().filter(|test| test.significant()) {
-                        let line = grana_session::significance_test(language, &test.group_a, test);
+                        let line = grana_workspace::significance_test(&test.group_a, test);
                         if arguments.events {
                             stream.emit("significance", line.trim());
                         } else {
@@ -201,7 +200,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                 }
                 BatchEvent::Failed(detail) => {
                     failures += 1;
-                    let detail = detail.text(language).trim().to_string();
+                    let detail = detail.text().trim().to_string();
                     if arguments.events {
                         stream.emit("failed", &detail);
                     } else {

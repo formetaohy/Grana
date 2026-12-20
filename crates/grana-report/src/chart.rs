@@ -2,7 +2,7 @@ use grana_chart::{
     Axis as Scale, Category, Comparison as ComparisonChart, ComparisonNote, Curve, CurvePoint,
     DistributionStyle, Heading, Page, SeriesChart, SeriesPage,
 };
-use grana_i18n::Language;
+use grana_measure::copy as measure;
 
 use crate::comparison::{Comparison, ComparisonReport};
 use crate::interaction::Interaction;
@@ -41,7 +41,6 @@ pub struct Request<'a> {
     pub group: Option<&'a str>,
     pub key: Option<&'a str>,
     pub style: DistributionStyle,
-    pub language: Language,
 }
 
 pub struct Charted {
@@ -60,7 +59,6 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
         group,
         key,
         style,
-        language,
     } = request;
     let groups = group_names(rows);
     let group = group.filter(|name| groups.iter().any(|candidate| candidate == name));
@@ -80,13 +78,12 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
         .collect::<Vec<_>>();
     let group_count = distinct(visible.iter().map(|row| row.group.as_str()));
     let set_count = distinct(visible.iter().map(|row| row.key.as_str()));
-    let title = grana_i18n::measure::comparison_title(language, &metric_name(language, metric));
-    let y = format!("Y: {}", metric_axis(language, metric));
+    let title = measure::comparison_title(&metric_name(metric));
+    let y = format!("Y: {}", metric_axis(metric));
     let heading = |x: String, summary: String| {
         Heading::new(title.clone(), y.clone(), x)
             .with_summary(summary)
-            .with_empty(grana_i18n::measure::no_groups_compare(language))
-            .with_language(language)
+            .with_empty(measure::no_groups_compare())
     };
     match axis {
         Axis::Conditions => {
@@ -106,8 +103,8 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
             Some(Charted {
                 page: Page::Comparison(Box::new(ComparisonChart {
                     heading: heading(
-                        grana_i18n::measure::x_conditions(language).to_string(),
-                        grana_i18n::measure::comparison_summary(language, visible.len()),
+                        measure::x_conditions().to_string(),
+                        measure::comparison_summary(visible.len()),
                     ),
                     categories,
                     notes,
@@ -165,13 +162,11 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
                 high += padding;
             }
             let notes = frame_notes(&visible, tests, metric, index);
-            let summary = interaction_note(&visible, interactions, metric, language)
-                .unwrap_or_else(|| {
-                    grana_i18n::measure::comparison_frames_summary(language, curves.len(), frames)
-                });
+            let summary = interaction_note(&visible, interactions, metric)
+                .unwrap_or_else(|| measure::comparison_frames_summary(curves.len(), frames));
             Some(Charted {
                 page: Page::Series(Box::new(SeriesPage {
-                    heading: heading(grana_i18n::measure::x_frames(language).to_string(), summary),
+                    heading: heading(measure::x_frames().to_string(), summary),
                     chart: SeriesChart {
                         x: Scale::frames(1.0, frames as f32, 5),
                         y: Scale::new(low, high, 4),
@@ -188,7 +183,7 @@ pub fn chart(request: Request<'_>) -> Option<Charted> {
     }
 }
 
-pub fn pages(report: &ComparisonReport, style: DistributionStyle, language: Language) -> Vec<Page> {
+pub fn pages(report: &ComparisonReport, style: DistributionStyle) -> Vec<Page> {
     let mut pages = Vec::new();
     for (key, kind) in sets_of(&report.groups) {
         let rows = report
@@ -216,7 +211,6 @@ pub fn pages(report: &ComparisonReport, style: DistributionStyle, language: Lang
                 group: None,
                 key: Some(&key),
                 style,
-                language,
             }) {
                 pages.push(charted.page);
             }
@@ -236,7 +230,6 @@ pub fn pages(report: &ComparisonReport, style: DistributionStyle, language: Lang
                     group: None,
                     key: Some(&key),
                     style,
-                    language,
                 })
             {
                 pages.push(charted.page);
@@ -437,7 +430,6 @@ fn interaction_note(
     rows: &[&Comparison],
     interactions: &[Interaction],
     metric: &Metric,
-    language: Language,
 ) -> Option<String> {
     let best = interactions
         .iter()
@@ -458,9 +450,9 @@ fn interaction_note(
         } else {
             (best.group_b.as_str(), best.group_a.as_str())
         };
-        grana_i18n::measure::trend_interaction(language, faster, slower, &q)
+        measure::trend_interaction(faster, slower, &q)
     } else {
-        grana_i18n::measure::trend_interaction_none(language, &q)
+        measure::trend_interaction_none(&q)
     })
 }
 
@@ -487,12 +479,12 @@ fn frame_peak(
     peak.is_finite().then_some(peak)
 }
 
-fn metric_name(language: Language, metric: &Metric) -> String {
-    grana_i18n::measure::column(language, metric.name())
+fn metric_name(metric: &Metric) -> String {
+    measure::column(metric.name())
 }
 
-fn metric_axis(language: Language, metric: &Metric) -> String {
-    let name = metric_name(language, metric);
+fn metric_axis(metric: &Metric) -> String {
+    let name = metric_name(metric);
     match metric.unit().suffix() {
         "" => name,
         unit => format!("{name} ({unit})"),

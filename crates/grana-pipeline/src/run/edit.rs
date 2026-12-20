@@ -14,17 +14,17 @@ pub fn edit(
     voxel: Spacing,
     store: Option<&Arc<SpillStore>>,
     ids: &ObjectIdSource,
-) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+) -> Result<Vec<crate::run::EditedFrame>, grana_fault::Fault> {
     let mut edited = Vec::new();
     for (frame, edits) in grouped(edits, SurfaceEdit::frame) {
         if frame >= source.frames() {
-            return Err(grana_i18n::Fault::EditFrame { frame });
+            return Err(grana_fault::Fault::EditFrame { frame });
         }
         let Some(current) = source.frame(frame)? else {
-            return Err(grana_i18n::Fault::EditNoObjects { frame });
+            return Err(grana_fault::Fault::EditNoObjects { frame });
         };
         let ObjectFrame::Surfaces(set) = current.as_ref() else {
-            return Err(grana_i18n::Fault::SurfaceMergeOnly);
+            return Err(grana_fault::Fault::SurfaceMergeOnly);
         };
         let mut next: Option<SurfaceSet> = None;
         for edit in edits {
@@ -46,17 +46,17 @@ pub fn filament_edit(
     measured: usize,
     voxel: Spacing,
     ids: &ObjectIdSource,
-) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+) -> Result<Vec<crate::run::EditedFrame>, grana_fault::Fault> {
     let mut edited = Vec::new();
     for (frame, edits) in grouped(edits, FilamentEdit::frame) {
         if frame >= source.frames() {
-            return Err(grana_i18n::Fault::EditFrame { frame });
+            return Err(grana_fault::Fault::EditFrame { frame });
         }
         let current = source.frame(frame)?;
         if let Some(current) = current.as_ref()
             && !matches!(current.as_ref(), ObjectFrame::Filaments(_))
         {
-            return Err(grana_i18n::Fault::FilamentEditKindOnly);
+            return Err(grana_fault::Fault::FilamentEditKindOnly);
         }
         let mut next: Option<FilamentSet> = None;
         for edit in edits {
@@ -78,12 +78,12 @@ pub fn filament_edit(
                         IntensityTable::empty(measured),
                     ),
                     None if edit.kind().drawing() => {
-                        return Err(grana_i18n::Fault::FilamentEditMissing {
+                        return Err(grana_fault::Fault::FilamentEditMissing {
                             time: frame,
                             filaments: 0,
                         });
                     }
-                    None => return Err(grana_i18n::Fault::EditNoObjects { frame }),
+                    None => return Err(grana_fault::Fault::EditNoObjects { frame }),
                 },
             };
             next = Some(grana_analysis::apply_filament(&base, edit, voxel)?);
@@ -104,7 +104,7 @@ pub fn spine_edit(
     voxel: Spacing,
     ids: &ObjectIdSource,
     cancel: &grana_sync::Cancel,
-) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+) -> Result<Vec<crate::run::EditedFrame>, grana_fault::Fault> {
     let mut edited = Vec::new();
     for frame in 0..source.frames() {
         let Some(current) = source.frame(frame)? else {
@@ -112,7 +112,7 @@ pub fn spine_edit(
             continue;
         };
         let ObjectFrame::Filaments(filaments) = current.as_ref() else {
-            return Err(grana_i18n::Fault::SpineSourceOnly);
+            return Err(grana_fault::Fault::SpineSourceOnly);
         };
         let mut next = grana_analysis::detect_spines(filaments);
         for edit in edits.iter().filter(|edit| edit.frame() == frame) {
@@ -131,7 +131,7 @@ fn sample_spines(
     time: u32,
     set: grana_object::SpineSet,
     cancel: &grana_sync::Cancel,
-) -> Result<grana_object::SpineSet, grana_i18n::Fault> {
+) -> Result<grana_object::SpineSet, grana_fault::Fault> {
     use grana_object::{IntensityTable, SampleAccumulator};
     let count = set.intensities().channels();
     if set.object_count() == 0 || count == 0 {
@@ -144,7 +144,7 @@ fn sample_spines(
         .get(level)
         .copied()
         .ok_or_else(|| {
-            grana_i18n::Fault::external(format!(
+            grana_fault::Fault::external(format!(
                 "the spine intensity sampling names the missing level {level}"
             ))
         })?;
@@ -152,13 +152,13 @@ fn sample_spines(
     let dims = [extent.x(), extent.y(), extent.z()];
     let mesh = set
         .geometry()
-        .map_err(|error| grana_i18n::Fault::external(error.to_string()))?;
+        .map_err(|error| grana_fault::Fault::external(error.to_string()))?;
     let warps = drifts.warps(time, channels.pyramid().channel_count());
     let no_data = channels.no_data();
     let mut accumulators = vec![SampleAccumulator::new(); set.object_count() * count];
     for object in 0..set.object_count() {
         if cancel.cancelled() {
-            return Err(grana_i18n::Fault::Cancelled);
+            return Err(grana_fault::Fault::Cancelled);
         }
         let vertices = mesh.groups()[object].vertex_count() as usize;
         if vertices == 0 {
@@ -185,7 +185,7 @@ fn sample_spines(
         for channel in 0..count {
             let data = channels
                 .read_region(time, level, channel, &ranges, &warps, cancel)
-                .map_err(grana_i18n::Fault::from)?;
+                .map_err(grana_fault::Fault::from)?;
             let absent = no_data.get(channel).copied().flatten();
             for index in &indices {
                 let local = [0, 1, 2].map(|axis| (index[axis] - low[axis]) as usize);
@@ -214,11 +214,11 @@ pub fn spot_edit(
     measured: usize,
     voxel: Spacing,
     ids: &ObjectIdSource,
-) -> Result<Vec<crate::run::EditedFrame>, grana_i18n::Fault> {
+) -> Result<Vec<crate::run::EditedFrame>, grana_fault::Fault> {
     let mut edited = Vec::new();
     for (frame, frame_edits) in grouped(edits, SpotEdit::frame) {
         if frame >= source.frames() {
-            return Err(grana_i18n::Fault::EditFrame { frame });
+            return Err(grana_fault::Fault::EditFrame { frame });
         }
         let current = source.frame(frame)?;
         let mut next = match current.as_ref() {
@@ -227,7 +227,7 @@ pub fn spot_edit(
                 ObjectFrame::Surfaces(_)
                 | ObjectFrame::Filaments(_)
                 | ObjectFrame::Cells(_)
-                | ObjectFrame::Spines(_) => return Err(grana_i18n::Fault::SpotEditKindOnly),
+                | ObjectFrame::Spines(_) => return Err(grana_fault::Fault::SpotEditKindOnly),
             },
             None => None,
         };
@@ -241,7 +241,7 @@ pub fn spot_edit(
                     IntensityTable::empty(measured),
                 ),
                 None => {
-                    return Err(grana_i18n::Fault::SpotEditMissing {
+                    return Err(grana_fault::Fault::SpotEditMissing {
                         time: frame,
                         spots: 0,
                     });

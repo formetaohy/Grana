@@ -7,7 +7,7 @@ use grana_volume::Stretch;
 use crate::intensity::IntensityTable;
 use crate::surface::{SurfaceSet, SurfaceStatistics};
 use crate::{ObjectId, ObjectIds};
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 #[derive(Clone, Debug)]
 pub struct CellSet {

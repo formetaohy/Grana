@@ -16,7 +16,7 @@ use wgpu::{
 use crate::layout::Layouts;
 use crate::schema::{Digest, LayerKey, LayerShape, SceneFrame};
 use crate::shader::Part;
-use crate::target::{DEPTH_FORMAT, PICK_FORMAT, SCENE_FORMAT};
+use crate::target::{DEPTH_FORMAT, SCENE_FORMAT};
 
 const PARTS: &[Part] = &[
     Part::Fragment(crate::shader::SOBOL),
@@ -315,7 +315,6 @@ impl StyleTable {
 
 pub(crate) struct Sections {
     color: RenderPipeline,
-    pick: RenderPipeline,
     geometry: Option<u64>,
     styles: Option<u64>,
     indices: HashMap<LayerKey, LayerIndex>,
@@ -374,37 +373,6 @@ impl Sections {
             multiview_mask: None,
             cache: pipelines.cache(),
         });
-        let pick = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("grana.section.pick"),
-            layout: Some(&layouts.section_pipeline),
-            vertex: VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: PrimitiveState::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &module,
-                entry_point: Some("fs_pick"),
-                compilation_options: Default::default(),
-                targets: &[Some(ColorTargetState {
-                    format: PICK_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: pipelines.cache(),
-        });
         let indices = (0..PAGE_QUADS * 6)
             .map(|index| (index / 6 * 4 + INDICES[index % 6]) as u32)
             .collect::<Vec<_>>();
@@ -415,7 +383,6 @@ impl Sections {
         });
         Self {
             color,
-            pick,
             geometry: None,
             styles: None,
             indices: HashMap::new(),
@@ -513,8 +480,8 @@ impl Sections {
             let mut row = 0usize;
             for layer in scene.layers {
                 assert_eq!(
-                    layer.pick_base as usize, row,
-                    "section rows follow scene pick bases"
+                    layer.style_base as usize, row,
+                    "section rows follow scene style bases"
                 );
                 for style in layer.styles.iter() {
                     let [red, green, blue] = srgb_to_linear(style.color());
@@ -1107,7 +1074,7 @@ impl Sections {
                 if !style.visible() {
                     continue;
                 }
-                let style_index = layer.pick_base + object as u32;
+                let style_index = layer.style_base + object as u32;
                 let mut piece = 0u32;
                 let mut ephemeral: Option<Box<SectionIndex>> = None;
                 let mut resume: Option<SectionResume> = None;
@@ -1330,20 +1297,6 @@ impl Sections {
             return;
         };
         pass.set_pipeline(&self.color);
-        pass.set_bind_group(0, scene, &[]);
-        pass.set_bind_group(2, styles, &[]);
-        pass.set_index_buffer(self.index.slice(..), IndexFormat::Uint32);
-        for draw in &self.draws {
-            pass.set_bind_group(1, &draw.group, &[]);
-            pass.draw_indexed(0..draw.quads * 6, draw.base_vertex as i32, 0..1);
-        }
-    }
-
-    pub(crate) fn draw_pick<'a>(&'a self, pass: &mut RenderPass<'a>, scene: &'a BindGroup) {
-        let Some(styles) = self.style.group() else {
-            return;
-        };
-        pass.set_pipeline(&self.pick);
         pass.set_bind_group(0, scene, &[]);
         pass.set_bind_group(2, styles, &[]);
         pass.set_index_buffer(self.index.slice(..), IndexFormat::Uint32);
@@ -1594,7 +1547,7 @@ fn stamps(scene: &SceneFrame<'_>) -> (u64, u64) {
     scene_digest.mix(versions.classification());
     for layer in scene.layers {
         scene_digest.mix(layer.key.digest());
-        scene_digest.mix(u64::from(layer.pick_base));
+        scene_digest.mix(u64::from(layer.style_base));
         scene_digest.mix(layer.geometry);
     }
     let mut style_digest = Digest::new();

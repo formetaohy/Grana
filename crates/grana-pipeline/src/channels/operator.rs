@@ -11,7 +11,7 @@ use grana_scene::{
 use grana_volume::{ChannelInfo, Extent, Level, Spacing, VoxelData};
 
 use super::ChannelsError;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 const HALO_LIMIT: u32 = 256;
 const TUBENESS_CUTOFF: f64 = 0.05;

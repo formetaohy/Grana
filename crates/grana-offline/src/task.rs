@@ -33,7 +33,7 @@ pub trait Surfaces: Send + Sync {
         scene: &Scene,
         time: u32,
         cancel: &Cancel,
-    ) -> Result<Vec<(usize, ObjectFrame)>, grana_i18n::Fault>;
+    ) -> Result<Vec<(usize, ObjectFrame)>, grana_fault::Fault>;
 
     fn prefetch(&self, _: &Scene, _: u32) {}
 }
@@ -43,7 +43,6 @@ pub struct Task {
     pub scene: Scene,
     pub bricks: Arc<dyn Bricks>,
     pub surfaces: Arc<dyn Surfaces>,
-    pub language: grana_i18n::Language,
     pub budget: Option<u64>,
     pub memory: Option<u64>,
     pub jobs: Option<usize>,
@@ -57,7 +56,7 @@ impl Surfaces for NoSurfaces {
         _: &Scene,
         _: u32,
         _: &Cancel,
-    ) -> Result<Vec<(usize, ObjectFrame)>, grana_i18n::Fault> {
+    ) -> Result<Vec<(usize, ObjectFrame)>, grana_fault::Fault> {
         Ok(Vec::new())
     }
 }

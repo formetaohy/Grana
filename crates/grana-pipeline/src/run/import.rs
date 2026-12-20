@@ -7,7 +7,7 @@ use grana_scene::{Drifts, ObjectFrame};
 use grana_volume::{Pyramid, VoxelData};
 
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 const TILE_X: u32 = 128;
 const TILE_Y: u32 = 128;

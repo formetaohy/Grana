@@ -9,7 +9,7 @@ use grana_video::{MovieFrames, Sequence, Timing, encode_rgba_png_with_text};
 use grana_volume::{Extent, Level, ORIENTATION_KEY, Spacing, VoxelData};
 use rayon::prelude::*;
 
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 use crate::quantize::{Depth, Quantizer};
 

@@ -10,7 +10,7 @@ use crate::channels::Channels;
 use crate::event::Event;
 use crate::run::domain::Domain;
 use crate::run::labelled;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 mod prompt;
 

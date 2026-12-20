@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use grana_chart::{DistributionStyle, Heading, Page, SeriesPage};
-use grana_i18n::{Fault, Language};
+use grana_fault::Fault;
 use grana_measure::Unit;
 use grana_scene::{DistanceSide, ObjectKind, Scene};
 use grana_sync::Cancel;
@@ -15,7 +15,6 @@ pub(super) fn write(
     scene: &mut Scene,
     channels: &Channels,
     folder: &Path,
-    language: Language,
     cancel: &Cancel,
 ) -> Result<Vec<Page>, Fault> {
     let mut pages = Vec::new();
@@ -59,33 +58,27 @@ pub(super) fn write(
                 detail: error.to_string(),
             }
         })?;
-        let page = page(&profile, &name, scene, language);
+        let page = page(&profile, &name, scene);
         grana_page::write_page(&page, &folder.join(format!("{key}-distance-profile.svg")))?;
         pages.push(page);
     }
     Ok(pages)
 }
 
-fn page(
-    profile: &grana_scene::DistanceProfile,
-    name: &str,
-    scene: &Scene,
-    language: Language,
-) -> Page {
+fn page(profile: &grana_scene::DistanceProfile, name: &str, scene: &Scene) -> Page {
     let unit = Unit::length(scene.space());
     let voxels = profile
         .voxels(DistanceSide::Inside)
         .saturating_add(profile.voxels(DistanceSide::Outside));
     let heading = Heading::new(
-        format!("{name} · {}", grana_i18n::distance::section(language)),
-        grana_i18n::distance::intensity_axis(language).to_string(),
-        grana_i18n::distance::distance_axis(language, unit.suffix()),
+        format!("{name} · {}", crate::copy::section()),
+        crate::copy::intensity_axis().to_string(),
+        crate::copy::distance_axis(unit.suffix()),
     )
     .with_summary(format!(
         "{} · {}",
         scene.dataset.name(),
-        grana_i18n::distance::summary(
-            language,
+        crate::copy::summary(
             profile.bin_width(),
             unit.suffix(),
             profile.inside().len(),
@@ -93,8 +86,7 @@ fn page(
             voxels,
         )
     ))
-    .with_empty(grana_i18n::distance::empty(language))
-    .with_language(language);
+    .with_empty(crate::copy::empty());
     let tints = (0..profile.names().len())
         .map(|channel| {
             scene

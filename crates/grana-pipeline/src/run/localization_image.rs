@@ -12,7 +12,7 @@ use grana_volume::{Calibration, Extent, Level, Spacing, VoxelData};
 
 use super::localization_window::LocalizationWindow;
 use crate::event::Event;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 const COMPOSITION_CHANNELS: [(&str, [f32; 3]); 3] = [
     ("Red", [1.0, 0.0, 0.0]),

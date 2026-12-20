@@ -9,7 +9,7 @@ use grana_sync::Cancel;
 use grana_volume::{Level, Spacing, VoxelData};
 
 use crate::channels::Channels;
-use grana_i18n::Fault;
+use grana_fault::Fault;
 
 const SLAB: u32 = 32;
 const WAND_MARGIN: u32 = 16;
