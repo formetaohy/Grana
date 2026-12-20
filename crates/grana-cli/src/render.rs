@@ -982,7 +982,7 @@ fn recovery_notes(request: &Request) -> Vec<String> {
     ]
 }
 
-fn resume_command() -> String {
+pub(crate) fn resume_command() -> String {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let mut parts = vec!["grana".to_string()];
     parts.extend(args.iter().map(|argument| quote_argument(argument)));

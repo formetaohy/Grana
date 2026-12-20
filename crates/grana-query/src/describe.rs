@@ -81,6 +81,9 @@ fn spatial_summary(inventory: &grana_image::SpatialInventory) -> String {
             names(table.uns())
         ));
     }
+    for notice in inventory.notices() {
+        output.push_str(&format!("spatial notice {notice}\n"));
+    }
     output
 }
 

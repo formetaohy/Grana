@@ -271,6 +271,7 @@ pub struct Inventory {
     shapes: Vec<String>,
     points: Vec<String>,
     tables: Vec<TableInventory>,
+    notices: Vec<String>,
 }
 
 impl Inventory {
@@ -293,6 +294,10 @@ impl Inventory {
     pub fn tables(&self) -> &[TableInventory] {
         &self.tables
     }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
+    }
 }
 
 fn kind_names(root: &Root, kind: &str) -> Result<Vec<String>, Error> {
@@ -313,6 +318,7 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
     let shapes = kind_names(root, "shapes")?;
     let points = kind_names(root, "points")?;
     let mut tables = Vec::new();
+    let mut notices = Vec::new();
     for name in kind_names(root, "tables")? {
         let table = format!("/tables/{name}");
         let keys = |slot: &str| -> Result<Vec<String>, Error> {
@@ -326,11 +332,15 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
                 Ok(Vec::new())
             }
         };
+        let layers = keys("layers")?;
+        let obsm = keys("obsm")?;
+        let uns = keys("uns")?;
+        notices.extend(decode::optional_notices(root, &table, &name)?);
         tables.push(TableInventory {
             name,
-            layers: keys("layers")?,
-            obsm: keys("obsm")?,
-            uns: keys("uns")?,
+            layers,
+            obsm,
+            uns,
         });
     }
     Ok(Some(Inventory {
@@ -339,6 +349,7 @@ pub fn inventory(root: &Root) -> Result<Option<Inventory>, Error> {
         shapes,
         points,
         tables,
+        notices,
     }))
 }
 

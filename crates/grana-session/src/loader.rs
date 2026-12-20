@@ -363,7 +363,12 @@ fn open(
         ),
     };
     let (tables, tables_error) = match reader.tables() {
-        Ok(tables) => (tables, None),
+        Ok(tables) => {
+            for notice in tables.notices() {
+                grana_log::warn!(target: "grana::session", %notice, "a SpatialData table entry was skipped");
+            }
+            (tables, None)
+        }
         Err(detail) => (
             grana_image::Tables::empty(),
             Some(grana_i18n::Fault::external(detail.to_string())),

@@ -79,6 +79,9 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
             format!("the `{slot}` slot is encoded as `{encoding}`, not a dataframe"),
         ));
     }
+    if attributes.get("encoding-version").and_then(Value::as_str) == Some("0.3.0") {
+        return frame_v03(root, &path, &origin, &attributes);
+    }
     let index_name = attributes
         .get("_index")
         .and_then(Value::as_str)
@@ -114,7 +117,8 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
                 return Err(metadata_error(
                     &origin,
                     format!(
-                        "the remote `{slot}` frame cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing"
+                        "the remote `{slot}` frame cannot be enumerated without consolidated metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit columns with {}",
+                        root.selection_hint(&path)
                     ),
                 ));
             };
@@ -145,6 +149,134 @@ pub(super) fn frame(root: &Root, group: &str, slot: &str) -> Result<DataFrame, E
     })
 }
 
+fn frame_v03(
+    root: &Root,
+    path: &str,
+    origin: &str,
+    attributes: &Map<String, Value>,
+) -> Result<DataFrame, Error> {
+    let names = frame_columns(root, path, origin, attributes)?;
+    let shape = attributes
+        .get("df:shape")
+        .and_then(Value::as_array)
+        .ok_or_else(|| metadata_error(origin, "the dataframe 0.3 names no df:shape"))?;
+    let sizes = shape
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| metadata_error(origin, "the df:shape is not a pair of sizes"))
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    if sizes.len() != 2 {
+        return Err(metadata_error(
+            origin,
+            "the df:shape is not a pair of sizes",
+        ));
+    }
+    let (rows, total) = (sizes[0], sizes[1]);
+    if names.len() != total {
+        return Err(metadata_error(
+            origin,
+            format!(
+                "the dataframe 0.3 names {} columns where df:shape holds {total}",
+                names.len()
+            ),
+        ));
+    }
+    let index_position = match attributes.get("df:index") {
+        Some(value) => {
+            let position = value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| metadata_error(origin, "the df:index is not a position"))?;
+            if position >= total {
+                return Err(metadata_error(
+                    origin,
+                    "the df:index lies outside the dataframe columns",
+                ));
+            }
+            Some(position)
+        }
+        None => None,
+    };
+    let mut index_name = String::new();
+    let mut index = vec![Cell::Missing; rows];
+    let mut columns = Vec::with_capacity(total.saturating_sub(1));
+    for (position, name) in names.iter().enumerate() {
+        let child = format!("column_{position}");
+        let display = match name.is_empty() {
+            true => format!("column_{position}"),
+            false => name.clone(),
+        };
+        let values = column_at(root, path, &child, &display)?;
+        if values.len() != rows {
+            return Err(metadata_error(
+                origin,
+                format!(
+                    "the column `{display}` of the dataframe 0.3 holds {} values for {rows} rows",
+                    values.len()
+                ),
+            ));
+        }
+        if index_position == Some(position) {
+            index_name = name.clone();
+            index = values;
+        } else {
+            columns.push((name.clone(), values));
+        }
+    }
+    Ok(DataFrame {
+        index_name,
+        index,
+        columns,
+    })
+}
+
+fn frame_columns(
+    root: &Root,
+    path: &str,
+    origin: &str,
+    attributes: &Map<String, Value>,
+) -> Result<Vec<String>, Error> {
+    let attribute = attributes.get("df:columns");
+    let columns_path = hcs::join(path, "columns");
+    let child = open_array(root, &columns_path).ok();
+    match (attribute, child) {
+        (Some(_), Some(_)) => Err(metadata_error(
+            origin,
+            "the dataframe 0.3 names its columns both in df:columns and in a columns array",
+        )),
+        (Some(value), None) => string_list(value, origin, "df:columns"),
+        (None, Some(array)) => {
+            if array.data_type() != &string() || array.shape().len() != 1 {
+                return Err(metadata_error(
+                    origin,
+                    "the dataframe 0.3 columns array is not a list of strings",
+                ));
+            }
+            let values = array
+                .retrieve_array_subset::<Vec<String>>(&whole(&array))
+                .map_err(|error| Error::Read {
+                    array: columns_path,
+                    detail: error.to_string(),
+                })?;
+            if values.len() as u64 != array.shape()[0] {
+                return Err(metadata_error(
+                    origin,
+                    "the dataframe 0.3 columns array does not hold its declared length",
+                ));
+            }
+            Ok(values)
+        }
+        (None, None) => Err(metadata_error(
+            origin,
+            "the dataframe 0.3 names neither df:columns nor a columns array",
+        )),
+    }
+}
+
 pub(super) fn encoding_of(root: &Root, group: &str, name: &str) -> Result<String, Error> {
     let path = hcs::join(group, name);
     let origin = root.tag(&path);
@@ -156,7 +288,11 @@ pub(super) fn encoding_of(root: &Root, group: &str, name: &str) -> Result<String
 }
 
 pub(super) fn column(root: &Root, group: &str, name: &str) -> Result<Vec<Cell>, Error> {
-    let path = hcs::join(group, name);
+    column_at(root, group, name, name)
+}
+
+fn column_at(root: &Root, group: &str, child: &str, name: &str) -> Result<Vec<Cell>, Error> {
+    let path = hcs::join(group, child);
     let origin = root.tag(&path);
     match open_array(root, &path) {
         Ok(array) => cells(&origin, &array),
@@ -175,6 +311,20 @@ pub(super) fn column(root: &Root, group: &str, name: &str) -> Result<Vec<Cell>, 
             }
         }
     }
+}
+
+pub(super) fn column_encoding(root: &Root, frame_group: &str, name: &str) -> Result<String, Error> {
+    let attributes = attributes(root, frame_group)?;
+    if attributes.get("encoding-version").and_then(Value::as_str) == Some("0.3.0") {
+        let origin = root.tag(frame_group);
+        let names = frame_columns(root, frame_group, &origin, &attributes)?;
+        let position = names.iter().position(|held| held == name).ok_or_else(|| {
+            metadata_error(&origin, format!("the frame carries no `{name}` column"))
+        })?;
+        let child = format!("column_{position}");
+        return encoding_of(root, frame_group, &child);
+    }
+    encoding_of(root, frame_group, name)
 }
 
 fn nullable(root: &Root, group: &str, origin: &str, encoding: &str) -> Result<Vec<Cell>, Error> {
@@ -270,14 +420,22 @@ pub(super) fn embed(root: &Root, group: &str, name: &str) -> Result<Embed, Error
     }
 }
 
-pub(super) fn uns(root: &Root, group: &str) -> Result<Vec<(String, Uns)>, Error> {
-    uns_mapping(root, &hcs::join(group, "uns"), true)
+pub(super) fn uns(
+    root: &Root,
+    group: &str,
+    table: &str,
+    notices: &mut Vec<String>,
+) -> Result<Vec<(String, Uns)>, Error> {
+    uns_mapping(root, &hcs::join(group, "uns"), true, table, "uns", notices)
 }
 
 fn uns_mapping(
     root: &Root,
     path: &str,
     skip_attributes: bool,
+    table: &str,
+    label: &str,
+    notices: &mut Vec<String>,
 ) -> Result<Vec<(String, Uns)>, Error> {
     if !present(root, path)? {
         return Ok(Vec::new());
@@ -286,7 +444,10 @@ fn uns_mapping(
     let entries = mapping_entries_at(root, path)?.ok_or_else(|| {
         metadata_error(
             &origin,
-            "the remote `uns` mapping cannot be enumerated without consolidated metadata, a grana manifest, a server listing or mapping keys metadata; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select",
+            format!(
+                "the remote `{label}` mapping cannot be enumerated without consolidated metadata, a grana manifest, a server listing or mapping keys metadata; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit entries with {}",
+                root.selection_hint(path)
+            ),
         )
     })?;
     let mut held = Vec::new();
@@ -295,12 +456,25 @@ fn uns_mapping(
             continue;
         }
         let child = hcs::join(path, &entry.child);
-        held.push((entry.key, uns_value(root, &child)?));
+        let what = format!("{label}/{}", entry.key);
+        match uns_value(root, &child, table, &what, notices) {
+            Ok(value) => held.push((entry.key, value)),
+            Err(Error::Unsupported { detail, .. }) => {
+                notices.push(format!("table `{table}` skipped {what}: {detail}"));
+            }
+            Err(error) => return Err(error),
+        }
     }
     Ok(held)
 }
 
-fn uns_value(root: &Root, path: &str) -> Result<Uns, Error> {
+fn uns_value(
+    root: &Root,
+    path: &str,
+    table: &str,
+    label: &str,
+    notices: &mut Vec<String>,
+) -> Result<Uns, Error> {
     let origin = root.tag(path);
     match open_array(root, path) {
         Ok(array) => uns_array(&origin, &array),
@@ -308,7 +482,7 @@ fn uns_value(root: &Root, path: &str) -> Result<Uns, Error> {
             let attributes = attributes(root, path)?;
             let encoding = encoding(&origin, &attributes)?;
             if encoding == "dict" {
-                return uns_mapping(root, path, false).map(Uns::Mapping);
+                return uns_mapping(root, path, false, table, label, notices).map(Uns::Mapping);
             }
             Err(unsupported(
                 &origin,
@@ -490,6 +664,87 @@ pub(crate) fn mapping_entries_at(
     ))
 }
 
+pub(crate) fn optional_notices(
+    root: &Root,
+    group: &str,
+    table: &str,
+) -> Result<Vec<String>, Error> {
+    let mut notices = Vec::new();
+    if present(root, &hcs::join(group, "X"))? {
+        let encoding = encoding_of(root, group, "X")?;
+        if !matches!(encoding.as_str(), "array" | "csr_matrix" | "csc_matrix") {
+            notices.push(format!(
+                "table `{table}` skipped X: the matrix `X` is encoded as `{encoding}`"
+            ));
+        }
+    }
+    for (slot, allowed) in [
+        ("layers", &["array", "csr_matrix", "csc_matrix"][..]),
+        (
+            "obsm",
+            &["array", "csr_matrix", "csc_matrix", "dataframe"][..],
+        ),
+        (
+            "varm",
+            &["array", "csr_matrix", "csc_matrix", "dataframe"][..],
+        ),
+        ("varp", &["array", "csr_matrix", "csc_matrix"][..]),
+        ("obsp", &["array", "csr_matrix", "csc_matrix"][..]),
+    ] {
+        let path = hcs::join(group, slot);
+        if !present(root, &path)? {
+            continue;
+        }
+        let Some(entries) = mapping_entries_at(root, &path)? else {
+            continue;
+        };
+        for entry in entries {
+            let encoding = encoding_of(root, &path, entry.child())?;
+            if !allowed.contains(&encoding.as_str()) {
+                notices.push(format!(
+                    "table `{table}` skipped {slot}/{}: the entry is encoded as `{encoding}`",
+                    entry.key
+                ));
+            }
+        }
+    }
+    let uns_path = hcs::join(group, "uns");
+    if present(root, &uns_path)?
+        && let Some(entries) = mapping_entries_at(root, &uns_path)?
+    {
+        for entry in entries {
+            let child = hcs::join(&uns_path, entry.child());
+            let encoding = match open_array(root, &child) {
+                Ok(_) => "array".to_string(),
+                Err(_) => {
+                    let attributes = attributes(root, &child)?;
+                    encoding(&root.tag(&child), &attributes)?
+                }
+            };
+            if encoding != "array" && encoding != "dict" {
+                notices.push(format!(
+                    "table `{table}` skipped uns/{}: the entry is encoded as `{encoding}`",
+                    entry.key
+                ));
+            }
+        }
+    }
+    let raw_path = hcs::join(group, "raw");
+    if present(root, &raw_path)? {
+        let attributes = attributes(root, &raw_path)?;
+        let encoding = attributes
+            .get("encoding-type")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if encoding != "raw" {
+            notices.push(format!(
+                "table `{table}` skipped raw: encoded as `{encoding}`"
+            ));
+        }
+    }
+    Ok(notices)
+}
+
 pub(crate) fn mapping_keys(root: &Root, path: &str) -> Result<Option<Vec<String>>, Error> {
     Ok(mapping_entries_at(root, path)?
         .map(|entries| entries.into_iter().map(|entry| entry.key).collect()))
@@ -509,7 +764,8 @@ pub(super) fn mapping_entries(
         metadata_error(
             &origin,
             format!(
-                "the remote `{slot}` mapping cannot be enumerated without consolidated metadata, a grana manifest, a server listing or mapping keys metadata; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select"
+                "the remote `{slot}` mapping cannot be enumerated without consolidated metadata, a grana manifest, a server listing or mapping keys metadata; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit entries with {}",
+                root.selection_hint(&path)
             ),
         )
     })

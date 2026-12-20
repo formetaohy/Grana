@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     about = "Microscopy visualization and analysis for AI agents",
     arg_required_else_help = true,
-    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
+    after_help = "Output:\n  Results go to stdout; diagnostics, hints and warnings go to stderr. Exit code 0 means success.\n\nEvents:\n  Commands with --events print one `event <kind> <detail>` line per change: start, step, plan, progress, chunk, retry, resumed, dataset, done, failed.\n  Commands with --control read commands from stdin and answer with `control ok ...` or `control error ...` lines.\n\nArtifacts:\n  render, stitch, analyze, project build, deconvolve, synthesize and session write a manifest beside their output.\n  grana verify <path> checks every recorded file size and sha256 digest.\n\nPlans:\n  render, session, stitch, analyze, project build, deconvolve and synthesize accept --dry-run to validate the target and print a plan with an idempotency fingerprint.\n  Repeating a finished command with the same fingerprint is a no-op reported as up to date; --events emits a plan event for every command.\n\nRecovery:\n  When a movie or frame sequence render fails, stderr reports saved and damaged frames plus a resume command.\n  Session and project build keep digest-verified step checkpoints, accept --resume and report resumed counts in events.\n\nExamples:\n  grana inspect dataset.ome.zarr\n  grana render dataset.ome.zarr out.png --width 1024 --frame 0\n  grana protocol init dataset.ome.zarr --preset spots --output protocol.toml\n  grana analyze protocol.toml datasets/ results/\n  grana doctor\n  grana verify results/"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
@@ -29,7 +29,7 @@ pub(crate) enum Command {
     Render(RenderArgs),
     #[command(
         about = "Run a rendering session script and write its report",
-        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --dry-run\n  grana session dataset.ome.zarr script.toml --events --control"
+        after_help = "Examples:\n  grana session dataset.ome.zarr script.toml\n  grana session dataset.ome.zarr script.toml --dry-run\n  grana session dataset.ome.zarr script.toml --resume --events --control"
     )]
     Session(SessionArgs),
     #[command(
@@ -255,6 +255,11 @@ pub(crate) struct SessionArgs {
     pub script: PathBuf,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
+    #[arg(
+        long,
+        help = "Resume from the verified step checkpoints written after each session step"
+    )]
+    pub resume: bool,
     #[arg(
         long = "dry-run",
         help = "Print the validated plan and fingerprint without writing"

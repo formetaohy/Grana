@@ -26,6 +26,7 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
         &mut stream,
         &mut input,
         arguments.dry_run,
+        arguments.resume,
     ) {
         Ok(crate::driver::SessionRun::Complete { path, fingerprint }) => {
             if let Some(folder) = path.parent() {
@@ -39,15 +40,21 @@ pub(crate) fn run(arguments: SessionArgs) -> Result<String, Error> {
         Ok(crate::driver::SessionRun::Planned(plan)) => Ok(plan.dry_run()),
         Ok(crate::driver::SessionRun::UpToDate(plan)) => Ok(plan.up_to_date()),
         Err(detail) => {
-            if input.cancelled() {
+            let cancelled = input.cancelled();
+            if cancelled {
                 stream.done(true);
             } else {
                 stream.failed(&detail);
             }
-            Err(match stream.streaming() {
+            let notes = match cancelled {
+                true => Vec::new(),
+                false => crate::driver::recovery_notes(&arguments.script),
+            };
+            let error = match stream.streaming() {
                 true => Error::failed(detail),
                 false => Error::failed_with(detail, stream.finish()),
-            })
+            };
+            Err(error.with_notes(notes))
         }
     }
 }

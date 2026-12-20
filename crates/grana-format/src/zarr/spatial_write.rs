@@ -1688,6 +1688,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("cannot be enumerated"), "{error}");
+        assert!(error.contains("--select images/<name>"), "{error}");
         let selection = crate::zarr::Selection::from_paths([
             "images/img-t0000",
             "shapes/shapes-spots",
@@ -2032,6 +2033,259 @@ mod tests {
         assert_eq!(combined.layers.len(), 1);
         assert_eq!(combined.layers[0].0, "scaled");
         assert_eq!(combined.layers[0].1.value(0, 1), 2.0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tables_read_dataframe_0_3_raw_and_skip_unknown_optional_encodings() {
+        let root = std::env::temp_dir().join(format!(
+            "grana-spatial-table-compat-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut store = SpatialStore::create(&root).unwrap();
+        let polygon = |row_id: i64| PolygonRow {
+            row_id,
+            parts: vec![vec![vec![
+                [0.0, 0.0],
+                [2.0, 0.0],
+                [2.0, 2.0],
+                [0.0, 2.0],
+                [0.0, 0.0],
+            ]]],
+        };
+        store
+            .shapes(&ShapesSpec {
+                name: "spots".to_string(),
+                kind: ShapeKind::Polygons(vec![polygon(7), polygon(8)]),
+            })
+            .unwrap();
+        store
+            .table(&TableSpec {
+                name: "combined".to_string(),
+                regions: vec!["spots".to_string()],
+                region_key: "region".to_string(),
+                instance_key: "object".to_string(),
+                rows: 2,
+                columns: vec![
+                    TableColumn::Categorical {
+                        name: "region".to_string(),
+                        categories: vec!["spots".to_string()],
+                        codes: vec![0, 0],
+                    },
+                    TableColumn::Integer {
+                        name: "object".to_string(),
+                        values: vec![7, 8],
+                    },
+                    TableColumn::Numeric {
+                        name: "area_um2".to_string(),
+                        values: vec![4.0, 1.5],
+                    },
+                ],
+                variables: vec!["area".to_string(), "intensity".to_string()],
+                layers: vec![(
+                    "scaled".to_string(),
+                    TableMatrix {
+                        rows: 2,
+                        columns: 2,
+                        values: vec![1.0, 2.0, 3.0, 4.0],
+                    },
+                )],
+                obsm: Vec::new(),
+                uns: vec![("method".to_string(), TableUns::Text("mean".to_string()))],
+            })
+            .unwrap();
+        store.commit().unwrap();
+        let obs = root.join("tables/combined/obs");
+        let obs_json = obs.join("zarr.json");
+        let mut obs_meta: Value =
+            serde_json::from_slice(&std::fs::read(&obs_json).unwrap()).unwrap();
+        let order = obs_meta["attributes"]["column-order"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        std::fs::rename(obs.join("_index"), obs.join("column_0")).unwrap();
+        for (index, name) in order.iter().enumerate() {
+            std::fs::rename(obs.join(name), obs.join(format!("column_{}", index + 1))).unwrap();
+        }
+        let mut names = vec![String::new()];
+        names.extend(order.clone());
+        obs_meta["attributes"] = json!({
+            "encoding-type": "dataframe",
+            "encoding-version": "0.3.0",
+            "df:shape": [2, names.len()],
+            "df:index": 0,
+            "df:columns": names,
+        });
+        std::fs::write(&obs_json, serde_json::to_vec(&obs_meta).unwrap()).unwrap();
+
+        let raw = Path::new("tables/combined/raw");
+        write_group(
+            &root,
+            raw,
+            json!({ "encoding-type": "raw", "encoding-version": "0.1.0" }),
+        )
+        .unwrap();
+        let raw_var = raw.join("var");
+        write_group(
+            &root,
+            &raw_var,
+            json!({
+                "encoding-type": "dataframe",
+                "encoding-version": "0.2.0",
+                "_index": "_index",
+                "column-order": ["symbol"],
+            }),
+        )
+        .unwrap();
+        write_string_array(&root, &raw_var.join("_index"), &["g1".into(), "g2".into()]).unwrap();
+        write_string_array(&root, &raw_var.join("symbol"), &["A".into(), "B".into()]).unwrap();
+        write_f64_matrix(
+            &root,
+            &raw.join("X"),
+            &TableMatrix {
+                rows: 2,
+                columns: 2,
+                values: vec![1.0, 2.0, 3.0, 4.0],
+            },
+        )
+        .unwrap();
+
+        let layers_json = root.join("tables/combined/layers/zarr.json");
+        let mut layers: Value =
+            serde_json::from_slice(&std::fs::read(&layers_json).unwrap()).unwrap();
+        layers["attributes"]["keys"] = json!(["future", "scaled"]);
+        std::fs::write(&layers_json, serde_json::to_vec(&layers).unwrap()).unwrap();
+        write_group(
+            &root,
+            Path::new("tables/combined/layers/future"),
+            json!({ "encoding-type": "future-matrix", "encoding-version": "0.1.0" }),
+        )
+        .unwrap();
+        let uns_json = root.join("tables/combined/uns/zarr.json");
+        let mut uns: Value = serde_json::from_slice(&std::fs::read(&uns_json).unwrap()).unwrap();
+        uns["attributes"]["keys"] = json!(["future", "method", "spatialdata_attrs"]);
+        std::fs::write(&uns_json, serde_json::to_vec(&uns).unwrap()).unwrap();
+        write_group(
+            &root,
+            Path::new("tables/combined/uns/future"),
+            json!({ "encoding-type": "future-value", "encoding-version": "0.1.0" }),
+        )
+        .unwrap();
+
+        let local = crate::zarr::Root::local(&root).unwrap();
+        let tables = crate::zarr::tables::read_at(&local, "/").unwrap();
+        assert!(
+            tables
+                .notices()
+                .iter()
+                .any(|notice| notice.contains("skipped layers/future")),
+            "{:?}",
+            tables.notices()
+        );
+        assert!(
+            tables
+                .notices()
+                .iter()
+                .any(|notice| notice.contains("skipped uns/future")),
+            "{:?}",
+            tables.notices()
+        );
+        let combined = tables.get("combined").expect("the table is readable");
+        assert_eq!(combined.row_count(), 2);
+        assert_eq!(combined.obs.index_name, "");
+        assert_eq!(
+            combined.obs.column("area_um2"),
+            Some(
+                &[
+                    crate::zarr::Cell::Number(4.0),
+                    crate::zarr::Cell::Number(1.5)
+                ][..]
+            )
+        );
+        assert_eq!(combined.layers.len(), 1);
+        assert_eq!(combined.layers[0].0, "scaled");
+        assert_eq!(combined.uns.len(), 1);
+        assert_eq!(combined.uns[0].0, "method");
+        let raw = combined.raw.as_ref().expect("the raw slot is readable");
+        assert_eq!(raw.x.value(1, 0), 3.0);
+        assert_eq!(
+            raw.var.index,
+            vec![
+                crate::zarr::Cell::Text("g1".to_string()),
+                crate::zarr::Cell::Text("g2".to_string())
+            ]
+        );
+
+        let root_json = root.join("zarr.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&root_json).unwrap()).unwrap();
+        document
+            .as_object_mut()
+            .unwrap()
+            .remove("consolidated_metadata");
+        document["attributes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grana");
+        std::fs::write(&root_json, serde_json::to_vec(&document).unwrap()).unwrap();
+        let tables_json = root.join("tables/zarr.json");
+        let mut tables_meta: Value =
+            serde_json::from_slice(&std::fs::read(&tables_json).unwrap()).unwrap();
+        tables_meta["attributes"] = json!({ "tables": ["combined"] });
+        std::fs::write(&tables_json, serde_json::to_vec(&tables_meta).unwrap()).unwrap();
+        std::fs::remove_dir_all(root.join("images")).unwrap();
+        let url = serve(root.clone());
+        let remote = crate::zarr::Root::remote(&url).unwrap();
+        let inventory = crate::zarr::spatial_inventory(&remote)
+            .unwrap()
+            .expect("the remote store carries an inventory");
+        assert_eq!(inventory.shapes(), &["spots".to_string()]);
+        assert_eq!(inventory.tables().len(), 1);
+        assert_eq!(inventory.tables()[0].name(), "combined");
+        assert!(
+            inventory
+                .notices()
+                .iter()
+                .any(|notice| notice.contains("skipped layers/future")),
+            "{:?}",
+            inventory.notices()
+        );
+        let tables = crate::zarr::tables::read_at(&remote, "/").unwrap();
+        let combined = tables
+            .get("combined")
+            .expect("the remote dataframe 0.3 table is readable");
+        assert_eq!(combined.row_count(), 2);
+        assert_eq!(
+            combined.obs.column("area_um2"),
+            Some(
+                &[
+                    crate::zarr::Cell::Number(4.0),
+                    crate::zarr::Cell::Number(1.5)
+                ][..]
+            )
+        );
+        assert_eq!(combined.layers.len(), 1);
+        assert_eq!(combined.uns.len(), 1);
+        assert_eq!(
+            combined
+                .raw
+                .as_ref()
+                .expect("the remote raw slot")
+                .x
+                .value(0, 1),
+            2.0
+        );
+        assert!(
+            tables
+                .notices()
+                .iter()
+                .any(|notice| notice.contains("skipped layers/future")),
+            "{:?}",
+            tables.notices()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -155,6 +155,13 @@ impl Matrix {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Raw {
+    pub x: Matrix,
+    pub var: DataFrame,
+    pub varm: Vec<(String, Embed)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Embed {
     Matrix(Matrix),
     Frame(DataFrame),
@@ -197,6 +204,7 @@ pub struct Table {
     pub varp: Vec<(String, Matrix)>,
     pub obsp: Vec<(String, Matrix)>,
     pub uns: Vec<(String, Uns)>,
+    pub raw: Option<Raw>,
 }
 
 impl Table {
@@ -236,11 +244,15 @@ impl Table {
 #[derive(Clone, Debug, Default)]
 pub struct Tables {
     tables: Vec<Table>,
+    notices: Vec<String>,
 }
 
 impl Tables {
     pub fn empty() -> Self {
-        Self { tables: Vec::new() }
+        Self {
+            tables: Vec::new(),
+            notices: Vec::new(),
+        }
     }
 
     pub fn tables(&self) -> &[Table] {
@@ -254,6 +266,10 @@ impl Tables {
     pub fn is_empty(&self) -> bool {
         self.tables.is_empty()
     }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
+    }
 }
 
 pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
@@ -261,7 +277,7 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
     let tables_group = hcs::join(group, "tables");
     recover(root, &tables_group)?;
     if !decode::present(root, &tables_group)? {
-        return Ok(Tables { tables: Vec::new() });
+        return Ok(Tables::empty());
     }
     let origin = root.tag(&tables_group);
     let attributes = decode::attributes(root, &tables_group)?;
@@ -284,7 +300,10 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
             let Some(found) = decode::children(root, &tables_group)? else {
                 return Err(decode::metadata_error(
                     &origin,
-                    "the remote tables group cannot be enumerated without consolidated metadata, a table list, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing",
+                    format!(
+                        "the remote tables group cannot be enumerated without consolidated metadata, a table list, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit tables with {}",
+                        root.selection_hint(&tables_group)
+                    ),
                 ));
             };
             if found.is_empty() {
@@ -310,10 +329,11 @@ pub(crate) fn read_at(root: &Root, group: &str) -> Result<Tables, Error> {
         ));
     }
     let mut tables = Vec::with_capacity(names.len());
+    let mut notices = Vec::new();
     for name in &names {
-        tables.push(table(root, group, &tables_group, name)?);
+        tables.push(table(root, group, &tables_group, name, &mut notices)?);
     }
-    Ok(Tables { tables })
+    Ok(Tables { tables, notices })
 }
 
 fn named(origin: &str, name: &str) -> Result<(), Error> {
@@ -338,7 +358,13 @@ fn recover(root: &Root, group: &str) -> Result<(), Error> {
     })
 }
 
-fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Result<Table, Error> {
+fn table(
+    root: &Root,
+    image_group: &str,
+    tables_group: &str,
+    name: &str,
+    notices: &mut Vec<String>,
+) -> Result<Table, Error> {
     let group = hcs::join(tables_group, name);
     let origin = root.tag(&group);
     let attributes = decode::attributes(root, &group)?;
@@ -440,10 +466,14 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
     let rows = obs.rows();
     let vars = var.rows();
     let x = if decode::present(root, &hcs::join(&group, "X"))? {
-        let matrix = decode::matrix(root, &group, "X")?;
-        agree(&origin, "X", matrix.rows(), rows)?;
-        agree(&origin, "X", matrix.cols(), vars)?;
-        Some(matrix)
+        match optional_decode(notices, name, "X", decode::matrix(root, &group, "X"))? {
+            Some(matrix) => {
+                agree(&origin, "X", matrix.rows(), rows)?;
+                agree(&origin, "X", matrix.cols(), vars)?;
+                Some(matrix)
+            }
+            None => None,
+        }
     } else {
         None
     };
@@ -454,9 +484,18 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         if storage04 {
             validate_mapping_key(&origin, "layers", key)?;
         }
-        let matrix = decode::matrix(root, &group, &format!("layers/{child}"))?;
-        agree(&origin, &format!("layers/{key}"), matrix.rows(), rows)?;
-        agree(&origin, &format!("layers/{key}"), matrix.cols(), vars)?;
+        let what = format!("layers/{key}");
+        let Some(matrix) = optional_decode(
+            notices,
+            name,
+            &what,
+            decode::matrix(root, &group, &format!("layers/{child}")),
+        )?
+        else {
+            continue;
+        };
+        agree(&origin, &what, matrix.rows(), rows)?;
+        agree(&origin, &what, matrix.cols(), vars)?;
         layers.push((key.to_string(), matrix));
     }
     let mut obsm = Vec::new();
@@ -466,7 +505,16 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         if storage04 {
             validate_mapping_key(&origin, "obsm", key)?;
         }
-        let embed = decode::embed(root, &group, &format!("obsm/{child}"))?;
+        let what = format!("obsm/{key}");
+        let Some(embed) = optional_decode(
+            notices,
+            name,
+            &what,
+            decode::embed(root, &group, &format!("obsm/{child}")),
+        )?
+        else {
+            continue;
+        };
         if embed.rows() != rows {
             return Err(decode::metadata_error(
                 &origin,
@@ -485,7 +533,16 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         if storage04 {
             validate_mapping_key(&origin, "varm", key)?;
         }
-        let embed = decode::embed(root, &group, &format!("varm/{child}"))?;
+        let what = format!("varm/{key}");
+        let Some(embed) = optional_decode(
+            notices,
+            name,
+            &what,
+            decode::embed(root, &group, &format!("varm/{child}")),
+        )?
+        else {
+            continue;
+        };
         if embed.rows() != vars {
             return Err(decode::metadata_error(
                 &origin,
@@ -504,9 +561,18 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         if storage04 {
             validate_mapping_key(&origin, "varp", key)?;
         }
-        let matrix = decode::matrix(root, &group, &format!("varp/{child}"))?;
-        agree(&origin, &format!("varp/{key}"), matrix.rows(), vars)?;
-        agree(&origin, &format!("varp/{key}"), matrix.cols(), vars)?;
+        let what = format!("varp/{key}");
+        let Some(matrix) = optional_decode(
+            notices,
+            name,
+            &what,
+            decode::matrix(root, &group, &format!("varp/{child}")),
+        )?
+        else {
+            continue;
+        };
+        agree(&origin, &what, matrix.rows(), vars)?;
+        agree(&origin, &what, matrix.cols(), vars)?;
         varp.push((key.to_string(), matrix));
     }
     let mut obsp = Vec::new();
@@ -516,17 +582,34 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         if storage04 {
             validate_mapping_key(&origin, "obsp", key)?;
         }
-        let matrix = decode::matrix(root, &group, &format!("obsp/{child}"))?;
-        agree(&origin, &format!("obsp/{key}"), matrix.rows(), rows)?;
-        agree(&origin, &format!("obsp/{key}"), matrix.cols(), rows)?;
+        let what = format!("obsp/{key}");
+        let Some(matrix) = optional_decode(
+            notices,
+            name,
+            &what,
+            decode::matrix(root, &group, &format!("obsp/{child}")),
+        )?
+        else {
+            continue;
+        };
+        agree(&origin, &what, matrix.rows(), rows)?;
+        agree(&origin, &what, matrix.cols(), rows)?;
         obsp.push((key.to_string(), matrix));
     }
-    let uns = decode::uns(root, &group)?;
+    let uns = decode::uns(root, &group, name, notices)?;
     if storage04 {
         for (key, _) in &uns {
             validate_mapping_key(&origin, "uns", key)?;
         }
     }
+    let raw = match read_raw(root, &group, name, notices)? {
+        Some(raw) => {
+            agree(&origin, "raw/X", raw.x.rows(), rows)?;
+            agree(&origin, "raw/var", raw.var.rows(), raw.x.cols())?;
+            Some(raw)
+        }
+        None => None,
+    };
     Ok(Table {
         name: name.to_string(),
         kind,
@@ -543,7 +626,83 @@ fn table(root: &Root, image_group: &str, tables_group: &str, name: &str) -> Resu
         varp,
         obsp,
         uns,
+        raw,
     })
+}
+
+fn optional_decode<T>(
+    notices: &mut Vec<String>,
+    table: &str,
+    what: &str,
+    result: Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(Error::Unsupported { detail, .. }) => {
+            notices.push(format!("table `{table}` skipped {what}: {detail}"));
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn read_raw(
+    root: &Root,
+    group: &str,
+    table: &str,
+    notices: &mut Vec<String>,
+) -> Result<Option<Raw>, Error> {
+    let path = hcs::join(group, "raw");
+    if !decode::present(root, &path)? {
+        return Ok(None);
+    }
+    let origin = root.tag(&path);
+    let attributes = decode::attributes(root, &path)?;
+    let encoding = attributes
+        .get("encoding-type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if encoding != "raw" {
+        notices.push(format!(
+            "table `{table}` skipped raw: encoded as `{encoding}`"
+        ));
+        return Ok(None);
+    }
+    if !decode::present(root, &hcs::join(&path, "X"))? {
+        return Err(decode::metadata_error(
+            &origin,
+            "the raw slot names no X matrix",
+        ));
+    }
+    if !decode::present(root, &hcs::join(&path, "var"))? {
+        return Err(decode::metadata_error(
+            &origin,
+            "the raw slot names no var frame",
+        ));
+    }
+    let var = decode::frame(root, &path, "var")?;
+    let Some(x) = optional_decode(notices, table, "raw/X", decode::matrix(root, &path, "X"))?
+    else {
+        return Ok(None);
+    };
+    let mut varm = Vec::new();
+    for entry in decode::mapping_entries(root, &path, "varm")? {
+        let key = entry.key();
+        let child = entry.child();
+        let what = format!("raw/varm/{key}");
+        let Some(embed) = optional_decode(
+            notices,
+            table,
+            &what,
+            decode::embed(root, &path, &format!("varm/{child}")),
+        )?
+        else {
+            continue;
+        };
+        agree(&origin, &what, embed.rows(), var.rows())?;
+        varm.push((key.to_string(), embed));
+    }
+    Ok(Some(Raw { x, var, varm }))
 }
 
 struct TableRegions {
@@ -706,7 +865,7 @@ fn validate_bindings(
         }
     };
     let instance_key = instance_key.expect("the spatial table sets both keys");
-    let encoding = decode::encoding_of(root, &hcs::join(group, "obs"), region_key)?;
+    let encoding = decode::column_encoding(root, &hcs::join(group, "obs"), region_key)?;
     if encoding != "categorical" {
         return Err(decode::metadata_error(
             origin,

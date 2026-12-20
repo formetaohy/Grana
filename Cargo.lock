@@ -3892,6 +3892,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "grana-checkpoint"
+version = "0.2.3"
+dependencies = [
+ "grana-file",
+ "serde",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "grana-cli"
 version = "0.2.3"
 dependencies = [
@@ -3900,6 +3910,7 @@ dependencies = [
  "grana-animation",
  "grana-artifact",
  "grana-bench",
+ "grana-checkpoint",
  "grana-dir",
  "grana-display",
  "grana-engine",

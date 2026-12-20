@@ -98,6 +98,61 @@ impl Root {
         &self.selection
     }
 
+    pub(crate) fn selection_hint(&self, group: &str) -> String {
+        const KINDS: [&str; 5] = ["images", "labels", "shapes", "points", "tables"];
+        let group = group.trim_matches('/');
+        let mut known = Vec::new();
+        let mut exact = Vec::new();
+        if let Store::Remote(store) = &self.store {
+            let held = store
+                .derived
+                .lock_or_reset(|held| *held = Derived::default());
+            for kind in KINDS {
+                if let Some(names) = held.entries.get(kind) {
+                    for name in names {
+                        known.push(format!("--select {kind}/{name}"));
+                    }
+                }
+            }
+            if !group.is_empty()
+                && !KINDS.contains(&group)
+                && let Some(names) = held.entries.get(group)
+            {
+                for name in names {
+                    exact.push(format!("--select {group}/{name}"));
+                }
+            }
+        }
+        let covered = match group.is_empty() {
+            true => !known.is_empty(),
+            false if KINDS.contains(&group) => {
+                let prefix = format!("--select {group}/");
+                known.iter().any(|entry| entry.starts_with(&prefix))
+            }
+            false => !exact.is_empty(),
+        };
+        let mut parts = known;
+        parts.extend(exact);
+        if !covered {
+            match group.is_empty() {
+                true => {
+                    if parts.is_empty() {
+                        for kind in KINDS {
+                            parts.push(format!("--select {kind}/<name>"));
+                        }
+                    }
+                }
+                false => parts.insert(0, format!("--select {group}/<name>")),
+            }
+        }
+        if parts.is_empty() {
+            for kind in KINDS {
+                parts.push(format!("--select {kind}/<name>"));
+            }
+        }
+        parts.join(" ")
+    }
+
     pub fn path(&self) -> Option<&Path> {
         match &self.origin {
             Origin::Local(path) => Some(path),
@@ -186,8 +241,9 @@ impl Root {
             None => Err(Error::Open {
                 path: self.tag(group),
                 detail: format!(
-                    "the remote group `{}` cannot be enumerated without consolidated metadata, element metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with --select",
-                    group.trim_matches('/')
+                    "the remote group `{}` cannot be enumerated without consolidated metadata, element metadata, a grana manifest or a server listing; write consolidated metadata or a grana manifest beside the dataset, or open an s3:// location that supports listing, or select explicit elements with {}",
+                    group.trim_matches('/'),
+                    self.selection_hint(group)
                 ),
             }),
         }
@@ -872,31 +928,17 @@ impl RemoteStore {
                 }
             }
         }
-        if let Some(labels) = self.metadata_attributes("labels")? {
-            let fields = labels
-                .get("ome")
-                .and_then(serde_json::Value::as_object)
-                .unwrap_or(&labels);
-            if let Some(list) = fields.get("labels").and_then(serde_json::Value::as_array) {
-                for name in list.iter().filter_map(serde_json::Value::as_str) {
-                    if !name.is_empty() && !name.contains('/') {
-                        derived
-                            .entry("labels".to_string())
-                            .or_default()
-                            .insert(name.to_string());
-                    }
-                }
+        for kind in KINDS {
+            for name in listed_names(attributes, kind) {
+                derived
+                    .entry(String::new())
+                    .or_default()
+                    .insert(kind.to_string());
+                derived.entry(kind.to_string()).or_default().insert(name);
             }
-        }
-        if let Some(tables) = self.metadata_attributes("tables")?
-            && let Some(list) = tables.get("tables").and_then(serde_json::Value::as_array)
-        {
-            for name in list.iter().filter_map(serde_json::Value::as_str) {
-                if !name.is_empty() && !name.contains('/') {
-                    derived
-                        .entry("tables".to_string())
-                        .or_default()
-                        .insert(name.to_string());
+            if let Some(attrs) = self.metadata_attributes(kind)? {
+                for name in listed_names(&attrs, kind) {
+                    derived.entry(kind.to_string()).or_default().insert(name);
                 }
             }
         }
@@ -916,9 +958,16 @@ impl RemoteStore {
                         regions.push(name.to_string());
                     }
                 }
+                Some(serde_json::Value::Object(region)) => {
+                    if let Some(path) = region.get("path").and_then(serde_json::Value::as_str) {
+                        regions.push(path.to_string());
+                    }
+                }
                 _ => {}
             }
             for region in regions {
+                let region = region.trim_matches('/');
+                let region = region.rsplit('/').next().unwrap_or(region);
                 if region.is_empty() || region.contains('/') {
                     continue;
                 }
@@ -930,7 +979,7 @@ impl RemoteStore {
                         derived
                             .entry(kind.to_string())
                             .or_default()
-                            .insert(region.clone());
+                            .insert(region.to_string());
                     }
                 }
             }
@@ -1249,6 +1298,26 @@ impl ListableStorageTraits for RemoteStore {
     fn size_prefix(&self, _prefix: &StorePrefix) -> Result<u64, StorageError> {
         Err(unsupported())
     }
+}
+
+fn listed_names(
+    attributes: &serde_json::Map<String, serde_json::Value>,
+    kind: &str,
+) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    let nested = attributes.get("ome").and_then(serde_json::Value::as_object);
+    for fields in [Some(attributes), nested].into_iter().flatten() {
+        let Some(list) = fields.get(kind).and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for name in list.iter().filter_map(serde_json::Value::as_str) {
+            let name = name.trim_matches('/');
+            if !name.is_empty() && !name.contains('/') {
+                names.insert(name.to_string());
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 fn dict_children(

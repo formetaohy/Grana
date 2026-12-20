@@ -12,6 +12,33 @@ use serde::Deserialize;
 
 const STEP_LIMIT: Duration = Duration::from_secs(240);
 const IDLE_POLL: Duration = Duration::from_millis(1);
+const CHECKPOINT: &str = ".grana-session-checkpoint";
+
+fn checkpoint_directory(output: &Path) -> PathBuf {
+    output.join(CHECKPOINT)
+}
+
+pub(crate) fn recovery_notes(script_path: &Path) -> Vec<String> {
+    let Ok(script) = read(script_path) else {
+        return Vec::new();
+    };
+    let directory = checkpoint_directory(&script.output);
+    let Some(report) = grana_checkpoint::diagnose(&directory, &script.output) else {
+        return Vec::new();
+    };
+    vec![
+        format!(
+            "recovery session saved {} of {} damaged {} orphan {} stale {} checkpoint {}",
+            report.saved(),
+            script.steps.len(),
+            report.damaged(),
+            report.orphans(),
+            report.stale(),
+            directory.display()
+        ),
+        format!("recovery resume {}", crate::render::resume_command()),
+    ]
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -221,6 +248,7 @@ pub(crate) fn run(
     stream: &mut Stream,
     control: &mut Input,
     dry_run: bool,
+    resume: bool,
 ) -> Result<SessionRun, String> {
     let Target {
         input,
@@ -281,7 +309,17 @@ pub(crate) fn run(
         .field("scene", scene.unwrap_or_default())
         .field("identity", identity.to_string())
         .finish();
-    let state = grana_plan::State::of("session", &script.output, &fingerprint);
+    let directory = checkpoint_directory(&script.output);
+    let resume_saved = match resume && grana_checkpoint::matches(&directory, &fingerprint) {
+        true => grana_checkpoint::diagnose(&directory, &script.output)
+            .map_or(0, |report| report.saved()),
+        false => 0,
+    };
+    let state = match grana_plan::State::of("session", &script.output, &fingerprint) {
+        grana_plan::State::UpToDate => grana_plan::State::UpToDate,
+        _ if resume_saved > 0 => grana_plan::State::Resume,
+        other => other,
+    };
     let mut preview = grana_plan::Plan::new("session", &script.output, fingerprint.clone(), state)
         .step("open", format!("{input} series {series}"))
         .step(
@@ -293,6 +331,12 @@ pub(crate) fn run(
                 script.steps.len()
             ),
         );
+    if resume_saved > 0 {
+        preview = preview.step(
+            "resume",
+            format!("from step {} of {}", resume_saved + 1, script.steps.len()),
+        );
+    }
     for (index, step) in script.steps.iter().enumerate() {
         let label = step
             .name
@@ -387,6 +431,13 @@ pub(crate) fn run(
             return Err("a session step sizes its viewport within 16384 pixels".to_string());
         }
     }
+    let mut checkpoint =
+        grana_checkpoint::Checkpoint::open(&directory, &script.output, &fingerprint, resume)
+            .map_err(|error| error.to_string())?;
+    let resumed = checkpoint.blocks().len();
+    if resumed > 0 {
+        stream.emit("resumed", resumed);
+    }
     let mut driver = Driver {
         engine: &mut engine,
         headless: &headless,
@@ -402,29 +453,53 @@ pub(crate) fn run(
         control,
     };
     let total = script.steps.len();
-    let mut rows = Vec::with_capacity(total);
+    let mut fragments: Vec<String> = Vec::with_capacity(total);
     for (index, step) in script.steps.iter().enumerate() {
         driver.poll();
         if driver.cancelled() {
             let _ = write_report(
                 &script.output.join("report.toml"),
-                &rows,
+                &fragments,
                 Some((index, "cancelled")),
             );
             return Err("cancelled".to_string());
+        }
+        if index < resumed {
+            if let Err(detail) = driver.apply_only(step) {
+                let _ = write_report(
+                    &script.output.join("report.toml"),
+                    &fragments,
+                    Some((index, detail.as_str())),
+                );
+                return Err(detail);
+            }
+            let fragment = checkpoint.value(index).unwrap_or_default().to_string();
+            fragments.push(fragment);
+            driver.stream.progress("session", index + 1, total);
+            continue;
         }
         driver
             .stream
             .stage_detail(Stage::Render, format!("{} {total}", index + 1));
         match driver.drive(step, index) {
             Ok(row) => {
-                rows.push(row);
+                let fragment = row_text(&row);
+                let files = step_files(&script.output, step, index, &row)?;
+                if let Err(error) = checkpoint.record(index, Some(&fragment), &files) {
+                    let _ = write_report(
+                        &script.output.join("report.toml"),
+                        &fragments,
+                        Some((index, error.to_string().as_str())),
+                    );
+                    return Err(error.to_string());
+                }
+                fragments.push(fragment);
                 driver.stream.progress("session", index + 1, total);
             }
             Err(detail) => {
                 if let Err(error) = write_report(
                     &script.output.join("report.toml"),
-                    &rows,
+                    &fragments,
                     Some((index, detail.as_str())),
                 ) {
                     grana_log::warn!(
@@ -438,8 +513,30 @@ pub(crate) fn run(
         }
     }
     let path = script.output.join("report.toml");
-    write_report(&path, &rows, None)?;
+    write_report(&path, &fragments, None)?;
+    checkpoint.complete().map_err(|error| error.to_string())?;
     Ok(SessionRun::Complete { path, fingerprint })
+}
+
+fn step_files(output: &Path, step: &Step, index: usize, row: &Row) -> Result<Vec<PathBuf>, String> {
+    let stem = match &step.image {
+        Some(image) => plain_stem(image)?,
+        None => format!("{:02}", index + 1),
+    };
+    let mut files = vec![output.join(format!("{stem}.png"))];
+    if step.audit == Some(true) {
+        files.push(output.join(format!("{stem}-reference.png")));
+        files.push(output.join(format!("{stem}-deviation.png")));
+        if row
+            .audit
+            .as_ref()
+            .is_some_and(|audit| audit.natural.is_some())
+        {
+            files.push(output.join(format!("{stem}-natural.png")));
+            files.push(output.join(format!("{stem}-natural-deviation.png")));
+        }
+    }
+    Ok(files)
 }
 
 fn read(path: &Path) -> Result<Script, String> {
@@ -652,6 +749,14 @@ impl Driver<'_> {
 
     fn cancelled(&self) -> bool {
         self.control.cancelled()
+    }
+
+    fn apply_only(&mut self, step: &Step) -> Result<(), String> {
+        let size = [
+            step.width.unwrap_or(self.size[0]),
+            step.height.unwrap_or(self.size[1]),
+        ];
+        apply(self.session, &mut self.camera, step, size, self.convention)
     }
 
     fn drive(&mut self, step: &Step, index: usize) -> Result<Row, String> {
@@ -1261,7 +1366,62 @@ fn exchange(engine: &mut Engine, session: &mut Session) -> ExchangeCost {
     }
 }
 
-fn write_report(path: &Path, rows: &[Row], failure: Option<(usize, &str)>) -> Result<(), String> {
+fn row_text(row: &Row) -> String {
+    let mut text = String::new();
+    text.push_str("[[step]]\n");
+    text.push_str(&format!(
+        "name = {}\n",
+        toml::Value::String(row.name.clone())
+    ));
+    text.push_str(&format!("time = {}\n", row.time));
+    text.push_str(&format!("iterations = {}\n", row.iterations));
+    text.push_str(&format!("seconds = {:.3}\n", row.seconds));
+    text.push_str(&format!("level = {}\n", row.level));
+    text.push_str(&format!("visible = {}\n", row.visible));
+    text.push_str(&format!("demand = {}\n", row.demand));
+    text.push_str(&format!("resident = {}\n", row.resident));
+    text.push_str(&format!("capacity = {}\n", row.capacity));
+    text.push_str(&format!("truncated = {}\n", row.truncated));
+    text.push_str(&format!("starved = {}\n", row.starved));
+    text.push_str(&format!("presentable = {}\n", row.presentable));
+    text.push_str(&format!("idle_iterations = {}\n", row.idle_iterations));
+    text.push_str(&format!("idle_submissions = {}\n", row.idle_submissions));
+    text.push_str(&format!("accumulated = {}\n", row.accumulated));
+    text.push_str(&format!("limit = {}\n", row.limit));
+    if row.cadence.quanta() > 0 {
+        text.push_str(&format!("cadence_quanta = {}\n", row.cadence.quanta()));
+        text.push_str(&format!("cadence_encode = {:.4}\n", row.cadence.encode()));
+        text.push_str(&format!("cadence_submit = {:.4}\n", row.cadence.submit()));
+        text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited()));
+    }
+    text.push_str(&format!(
+        "image = {}\n",
+        toml::Value::String(row.image.clone())
+    ));
+    if let Some(audit) = row.audit.as_ref() {
+        text.push_str(&format!("audit_pixels = {}\n", audit.differing));
+        text.push_str(&format!("audit_delta = {}\n", audit.delta));
+        text.push_str(&format!("audit_tiles = {}\n", audit.tiles));
+        text.push_str(&format!("audit_resident = {}\n", audit.resident));
+        text.push_str(&format!("audit_demand = {}\n", audit.demand));
+        text.push_str(&format!("audit_iterations = {}\n", audit.iterations));
+        if let Some(natural) = audit.natural.as_ref() {
+            text.push_str(&format!("natural_pixels = {}\n", natural.differing));
+            text.push_str(&format!("natural_delta = {}\n", natural.delta));
+            text.push_str(&format!("natural_iterations = {}\n", natural.iterations));
+        }
+        for (index, bucket) in audit.buckets.iter().enumerate() {
+            bucket.write(index, &mut text);
+        }
+    }
+    text
+}
+
+fn write_report(
+    path: &Path,
+    fragments: &[String],
+    failure: Option<(usize, &str)>,
+) -> Result<(), String> {
     let mut text = String::new();
     if let Some((index, detail)) = failure {
         text.push_str(&format!("failed_step = {index}\n"));
@@ -1270,53 +1430,8 @@ fn write_report(path: &Path, rows: &[Row], failure: Option<(usize, &str)>) -> Re
             toml::Value::String(detail.to_string())
         ));
     }
-    for row in rows {
-        text.push_str("[[step]]\n");
-        text.push_str(&format!(
-            "name = {}\n",
-            toml::Value::String(row.name.clone())
-        ));
-        text.push_str(&format!("time = {}\n", row.time));
-        text.push_str(&format!("iterations = {}\n", row.iterations));
-        text.push_str(&format!("seconds = {:.3}\n", row.seconds));
-        text.push_str(&format!("level = {}\n", row.level));
-        text.push_str(&format!("visible = {}\n", row.visible));
-        text.push_str(&format!("demand = {}\n", row.demand));
-        text.push_str(&format!("resident = {}\n", row.resident));
-        text.push_str(&format!("capacity = {}\n", row.capacity));
-        text.push_str(&format!("truncated = {}\n", row.truncated));
-        text.push_str(&format!("starved = {}\n", row.starved));
-        text.push_str(&format!("presentable = {}\n", row.presentable));
-        text.push_str(&format!("idle_iterations = {}\n", row.idle_iterations));
-        text.push_str(&format!("idle_submissions = {}\n", row.idle_submissions));
-        text.push_str(&format!("accumulated = {}\n", row.accumulated));
-        text.push_str(&format!("limit = {}\n", row.limit));
-        if row.cadence.quanta() > 0 {
-            text.push_str(&format!("cadence_quanta = {}\n", row.cadence.quanta()));
-            text.push_str(&format!("cadence_encode = {:.4}\n", row.cadence.encode()));
-            text.push_str(&format!("cadence_submit = {:.4}\n", row.cadence.submit()));
-            text.push_str(&format!("cadence_waited = {:.4}\n", row.cadence.waited()));
-        }
-        text.push_str(&format!(
-            "image = {}\n",
-            toml::Value::String(row.image.clone())
-        ));
-        if let Some(audit) = row.audit.as_ref() {
-            text.push_str(&format!("audit_pixels = {}\n", audit.differing));
-            text.push_str(&format!("audit_delta = {}\n", audit.delta));
-            text.push_str(&format!("audit_tiles = {}\n", audit.tiles));
-            text.push_str(&format!("audit_resident = {}\n", audit.resident));
-            text.push_str(&format!("audit_demand = {}\n", audit.demand));
-            text.push_str(&format!("audit_iterations = {}\n", audit.iterations));
-            if let Some(natural) = audit.natural.as_ref() {
-                text.push_str(&format!("natural_pixels = {}\n", natural.differing));
-                text.push_str(&format!("natural_delta = {}\n", natural.delta));
-                text.push_str(&format!("natural_iterations = {}\n", natural.iterations));
-            }
-            for (index, bucket) in audit.buckets.iter().enumerate() {
-                bucket.write(index, &mut text);
-            }
-        }
+    for fragment in fragments {
+        text.push_str(fragment);
     }
     std::fs::write(path, text)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))
