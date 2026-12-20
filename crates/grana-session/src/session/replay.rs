@@ -246,6 +246,7 @@ impl Session {
                 channels: &channels,
                 store: &store,
                 workers: 0,
+                memory: None,
                 path: path.as_deref(),
                 group: Some(group.as_str()),
             };

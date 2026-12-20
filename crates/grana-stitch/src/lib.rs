@@ -1,4 +1,5 @@
 mod bdv;
+mod compute;
 mod fusion;
 mod manifest;
 mod mosaic;
@@ -7,6 +8,7 @@ mod run;
 mod tile;
 
 pub use bdv::{load, load_bdv};
+pub use compute::{saved_iterations, saved_registration};
 pub use manifest::{current, fingerprint};
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
 pub use multiview::{

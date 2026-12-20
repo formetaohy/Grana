@@ -9,7 +9,7 @@ use grana_optics::KernelBank;
 use self::pipeline::Pipelines;
 use self::workspace::Workspace;
 
-use crate::{BLOCK, Job, JointGrid, JointView};
+use crate::{BLOCK, Job, JointGrid, JointSink, JointView};
 
 const WORKGROUP: [u32; 3] = [8, 8, 4];
 const BATCH_VOXELS: u64 = 16 << 20;
@@ -50,6 +50,7 @@ pub(crate) struct JointRun {
     pub(crate) iterations: u32,
     pub(crate) tikhonov: f32,
     pub(crate) tile: Option<u32>,
+    pub(crate) start: u32,
 }
 
 pub(crate) struct Gpu {
@@ -273,7 +274,7 @@ impl Gpu {
         views: &[JointView<'_>],
         cancel: &grana_exec::Cancel,
         run: JointRun,
-        progress: &mut dyn FnMut(u32, u32),
+        sink: &mut JointSink<'_>,
     ) -> Result<Vec<f32>, String> {
         let plan = match run.tile {
             Some(edge) => crate::tile::plan(shared, views, edge),
@@ -291,10 +292,13 @@ impl Gpu {
             workspace.run(
                 views,
                 initial,
-                run.iterations,
-                run.tikhonov,
+                joint::WorkspaceRun {
+                    start: run.start,
+                    iterations: run.iterations,
+                    tikhonov: run.tikhonov,
+                },
                 cancel,
-                progress,
+                sink,
             )
         };
         let health = grana_gpu::health();

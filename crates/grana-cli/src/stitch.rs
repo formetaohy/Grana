@@ -101,10 +101,15 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
         &cancel,
     )
     .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
-    let saved = match arguments.resume {
+    let chunks = match arguments.resume {
         true => grana_format::zarr::resume_chunks(&request.output, &fingerprint),
         false => 0,
     };
+    let registration = match arguments.resume {
+        true => grana_stitch::saved_registration(&request.output, &fingerprint),
+        false => 0,
+    };
+    let saved = chunks + registration;
     let state = match grana_plan::State::of("stitch", &request.output, &fingerprint) {
         grana_plan::State::UpToDate => grana_plan::State::UpToDate,
         _ if saved > 0 => grana_plan::State::Resume,
@@ -129,7 +134,10 @@ fn execute(arguments: StitchArgs, stream: &mut Stream, input: &mut Input) -> Res
             format!("write ome-zarr to {}", request.output.display()),
         );
     if saved > 0 {
-        plan = plan.step("resume", format!("{saved} verified chunks"));
+        plan = plan.step(
+            "resume",
+            format!("{chunks} verified chunks and {registration} verified frames"),
+        );
     }
     stream.emit("plan", plan.event());
     if arguments.dry_run {

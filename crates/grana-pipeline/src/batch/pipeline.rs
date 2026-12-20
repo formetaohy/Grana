@@ -332,6 +332,7 @@ fn run_segment(
             channels: &channels,
             store: &store,
             workers: task.workers,
+            memory: task.memory,
             path: source.path(),
             group: source.group(),
         };
@@ -486,111 +487,124 @@ fn measure_stage(
             .map(|channel| channel.name().to_string())
             .collect::<Vec<_>>(),
     );
-    for (index, spec) in task.protocol.sets().iter().enumerate() {
-        let table = scene.table(sets[index], spec.group(), spec.aggregate())?;
-        let resolved = spec
-            .measure()
-            .map(|measure| measure.resolve(&table))
-            .transpose()
-            .map_err(Fault::external)?;
-        let mut rows = match &resolved {
-            Some(resolved) => table.matching(&resolved.filters, resolved.lasso.as_ref(), None),
-            None => table.matching(&[], None, None),
-        };
-        if let Some(region) = scene.region_scope() {
-            let positions = table.position_columns();
-            rows.retain(|row| {
-                positions
-                    .as_ref()
-                    .and_then(|held| held.at(*row as usize))
-                    .is_none_or(|position| region.contains(glam::Vec3::from(position)))
-            });
-        }
-        if spec
-            .measure()
-            .is_some_and(|measure| measure.scope() == grana_measure::Scope::Current)
-            && !matches!(
-                spec.group(),
-                grana_measure::Group::Track | grana_measure::Group::Molecule
-            )
-        {
-            let time = task
-                .protocol
-                .view()
-                .map_or(scene.time(), |view| view.time());
-            rows.retain(|row| table.observation(*row as usize).time() == Some(time));
-        }
-        if let Some((column, descending)) = resolved.as_ref().and_then(|resolved| resolved.sort) {
-            table.sort(&mut rows, column, descending);
-        }
-        let columns = match &resolved {
-            Some(resolved) => (0..table.columns().len())
-                .filter(|column| resolved.shown.contains(column))
-                .collect::<Vec<_>>(),
-            None => (0..table.columns().len()).collect(),
-        };
-        let file = format!("{}-{}.csv", spec.key(), spec.group().key());
-        stream(&work.join(&file), &table, &rows, &columns)?;
-        if measured == Some(sets[index]) {
-            pages.extend(
-                MeasurePlot {
-                    measure,
-                    table: &table,
-                    rows: &rows,
-                    filters: resolved
+    let specs = task.protocol.sets();
+    let set_count = specs.len();
+    let window = chunk_window(task, SET_CHUNK_BYTES);
+    for chunk_start in (0..set_count).step_by(window) {
+        let chunk_end = (chunk_start + window).min(set_count);
+        for index in chunk_start..chunk_end {
+            let spec = &specs[index];
+            let table = scene.table(sets[index], spec.group(), spec.aggregate())?;
+            let resolved = spec
+                .measure()
+                .map(|measure| measure.resolve(&table))
+                .transpose()
+                .map_err(Fault::external)?;
+            let mut rows = match &resolved {
+                Some(resolved) => table.matching(&resolved.filters, resolved.lasso.as_ref(), None),
+                None => table.matching(&[], None, None),
+            };
+            if let Some(region) = scene.region_scope() {
+                let positions = table.position_columns();
+                rows.retain(|row| {
+                    positions
                         .as_ref()
-                        .map_or(&[][..], |resolved| resolved.filters.as_slice()),
-                    key: spec.key(),
-                    scene,
-                    folder: work,
-                    language: language(),
-                    figure_panel: figure_plot_panel,
-                }
-                .write(&mut figure_plot)?,
+                        .and_then(|held| held.at(*row as usize))
+                        .is_none_or(|position| region.contains(glam::Vec3::from(position)))
+                });
+            }
+            if spec
+                .measure()
+                .is_some_and(|measure| measure.scope() == grana_measure::Scope::Current)
+                && !matches!(
+                    spec.group(),
+                    grana_measure::Group::Track | grana_measure::Group::Molecule
+                )
+            {
+                let time = task
+                    .protocol
+                    .view()
+                    .map_or(scene.time(), |view| view.time());
+                rows.retain(|row| table.observation(*row as usize).time() == Some(time));
+            }
+            if let Some((column, descending)) = resolved.as_ref().and_then(|resolved| resolved.sort)
+            {
+                table.sort(&mut rows, column, descending);
+            }
+            let columns = match &resolved {
+                Some(resolved) => (0..table.columns().len())
+                    .filter(|column| resolved.shown.contains(column))
+                    .collect::<Vec<_>>(),
+                None => (0..table.columns().len()).collect(),
+            };
+            let file = format!("{}-{}.csv", spec.key(), spec.group().key());
+            stream(&work.join(&file), &table, &rows, &columns)?;
+            if measured == Some(sets[index]) {
+                pages.extend(
+                    MeasurePlot {
+                        measure,
+                        table: &table,
+                        rows: &rows,
+                        filters: resolved
+                            .as_ref()
+                            .map_or(&[][..], |resolved| resolved.filters.as_slice()),
+                        key: spec.key(),
+                        scene,
+                        folder: work,
+                        language: language(),
+                        figure_panel: figure_plot_panel,
+                    }
+                    .write(&mut figure_plot)?,
+                );
+            }
+            objects += rows.len();
+            let curation = scene
+                .objects
+                .get(sets[index])
+                .map(|set| set.curation().clone())
+                .unwrap_or_default();
+            let removed = curation.removal_count();
+            let pending = curation.pending();
+            let dropped = curation.dropped();
+            let mut line = format!("{}={}", spec.name(), rows.len());
+            if removed > 0 {
+                line.push_str(&format!(" ({} removed by hand)", removed));
+            }
+            if pending > 0 {
+                line.push_str(&format!(" ({pending} awaiting a matching object)"));
+            }
+            if dropped > 0 {
+                line.push_str(&format!(" ({} manual edits dropped)", dropped));
+            }
+            detail.push(line);
+            let object = scene
+                .objects
+                .get(sets[index])
+                .expect("the batch measures its detected set");
+            let compare = spec.measure().map_or(&[][..], |measure| measure.compare());
+            quality.push(
+                grana_report::quality_of(
+                    &table,
+                    &rows,
+                    &grana_report::QualityInput {
+                        dataset: &name,
+                        group: dataset.group(),
+                        key: spec.key(),
+                        name: spec.name(),
+                        kind: object.kind().name(),
+                        channel: object.channel(),
+                    },
+                    &keys,
+                    compare,
+                )
+                .map_err(|error| Fault::external(error.to_string()))?,
             );
         }
-        objects += rows.len();
-        let curation = scene
-            .objects
-            .get(sets[index])
-            .map(|set| set.curation().clone())
-            .unwrap_or_default();
-        let removed = curation.removal_count();
-        let pending = curation.pending();
-        let dropped = curation.dropped();
-        let mut line = format!("{}={}", spec.name(), rows.len());
-        if removed > 0 {
-            line.push_str(&format!(" ({} removed by hand)", removed));
-        }
-        if pending > 0 {
-            line.push_str(&format!(" ({pending} awaiting a matching object)"));
-        }
-        if dropped > 0 {
-            line.push_str(&format!(" ({} manual edits dropped)", dropped));
-        }
-        detail.push(line);
-        let object = scene
-            .objects
-            .get(sets[index])
-            .expect("the batch measures its detected set");
-        let compare = spec.measure().map_or(&[][..], |measure| measure.compare());
-        quality.push(
-            grana_report::quality_of(
-                &table,
-                &rows,
-                &grana_report::QualityInput {
-                    dataset: &name,
-                    group: dataset.group(),
-                    key: spec.key(),
-                    name: spec.name(),
-                    kind: object.kind().name(),
-                    channel: object.channel(),
-                },
-                &keys,
-                compare,
-            )
-            .map_err(|error| Fault::external(error.to_string()))?,
-        );
+        let _ = task.events.send(Event::Progress {
+            index: task.index,
+            done: chunk_end,
+            total: set_count,
+        });
     }
     for set in scene.objects.iter() {
         for relation in set.relations() {
@@ -826,6 +840,7 @@ fn export_stage(
             index: task.index,
             label: Stage::Meshes(reader.name().to_string()),
         });
+        let mut tasks = Vec::new();
         for (index, spec) in task.protocol.sets().iter().enumerate() {
             let stem = format!("{}-{}", slug(&name), spec.key());
             for time in 0..scene.frame_count() {
@@ -834,12 +849,25 @@ fn export_stage(
                         MeshFormat::Stl => format!("{stem}-t{time:04}"),
                         format => format!("{stem}-t{time:04}.{}", format.extension()),
                     };
-                    let path = work.join(&file);
-                    match mesh::write(scene, sets[index], time, *format, &path)? {
-                        MeshExport::Written | MeshExport::Empty => {}
-                    }
+                    tasks.push((index, time, *format, work.join(&file)));
                 }
             }
+        }
+        let total = tasks.len();
+        let window = chunk_window(task, EXPORT_CHUNK_BYTES);
+        let mut done = 0usize;
+        for chunk in tasks.chunks(window) {
+            for (index, time, format, path) in chunk {
+                match mesh::write(scene, sets[*index], *time, *format, path)? {
+                    MeshExport::Written | MeshExport::Empty => {}
+                }
+            }
+            done += chunk.len();
+            let _ = task.events.send(Event::Progress {
+                index: task.index,
+                done,
+                total,
+            });
         }
     }
     write_track_exports(
@@ -851,10 +879,25 @@ fn export_stage(
         task.cancel,
     )?;
     let mut labels = Vec::new();
-    for set in scene.objects.iter() {
-        if let Some(export) = set.label_export() {
-            labels.push(label_of(Path::new(export.path()), task.cancel)?);
+    let label_sets = scene
+        .objects
+        .iter()
+        .filter(|set| set.label_export().is_some())
+        .collect::<Vec<_>>();
+    let window = chunk_window(task, EXPORT_CHUNK_BYTES);
+    let mut done = 0usize;
+    for chunk in label_sets.chunks(window) {
+        for set in chunk {
+            if let Some(export) = set.label_export() {
+                labels.push(label_of(Path::new(export.path()), task.cancel)?);
+            }
         }
+        done += chunk.len();
+        let _ = task.events.send(Event::Progress {
+            index: task.index,
+            done,
+            total: label_sets.len(),
+        });
     }
     let decode = match (decode_before.as_ref(), reader.decode()) {
         (Some(before), Some(after)) => {
@@ -1539,6 +1582,13 @@ impl MeasurePlot<'_> {
         }
         Ok(vec![page])
     }
+}
+
+const SET_CHUNK_BYTES: u64 = 8 << 20;
+const EXPORT_CHUNK_BYTES: u64 = 16 << 20;
+
+fn chunk_window(task: &Task<'_>, unit: u64) -> usize {
+    grana_analysis::Budget::with_limit(task.workers, task.memory).window(unit)
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Fault> {

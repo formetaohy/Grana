@@ -43,6 +43,7 @@ impl Session {
             channels: &channels,
             store: &store,
             workers: 0,
+            memory: None,
             path: None,
             group: None,
         };

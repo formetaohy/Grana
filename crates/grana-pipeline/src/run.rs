@@ -403,6 +403,7 @@ pub struct ObjectColocRequest {
     source: ObjectSource,
     drifts: Drifts,
     workers: usize,
+    memory: Option<u64>,
 }
 
 impl ObjectColocRequest {
@@ -412,6 +413,7 @@ impl ObjectColocRequest {
         source: ObjectSource,
         drifts: Drifts,
         workers: usize,
+        memory: Option<u64>,
     ) -> Self {
         Self {
             pair,
@@ -419,6 +421,7 @@ impl ObjectColocRequest {
             source,
             drifts,
             workers,
+            memory,
         }
     }
 }
@@ -435,6 +438,7 @@ pub fn object_coloc(
         source,
         drifts,
         workers,
+        memory,
     } = request;
     let pyramid = reader.pyramid();
     let channels = pyramid.channel_count();
@@ -467,7 +471,7 @@ pub fn object_coloc(
             .map_or_else(Vec::new, |frame| frame.anchors())
     });
     let info = pyramid.level(level_index);
-    let budget = Budget::new(workers);
+    let budget = Budget::with_limit(workers, memory);
     let window = budget.workers();
     let share = budget.split(window, totals).workers();
     let mut collected: Vec<Option<Vec<ObjectColocValue>>> = vec![None; totals as usize];

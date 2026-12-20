@@ -9,7 +9,13 @@ use wgpu::{
 };
 
 use crate::tile::{Box3, PARAMS_BYTES, Plan, TilePlan};
-use crate::{JointGrid, JointView};
+use crate::{JointGrid, JointSink, JointView};
+
+pub(crate) struct WorkspaceRun {
+    pub(crate) start: u32,
+    pub(crate) iterations: u32,
+    pub(crate) tikhonov: f32,
+}
 
 const CANCELLED: &str = "the multi-view deconvolution was cancelled";
 const WORKGROUP: [u32; 3] = [8, 8, 4];
@@ -311,12 +317,11 @@ impl<'a> JointWorkspace<'a> {
         mut self,
         views: &[JointView<'_>],
         initial: Vec<f32>,
-        iterations: u32,
-        tikhonov: f32,
+        run: WorkspaceRun,
         cancel: &Cancel,
-        progress: &mut dyn FnMut(u32, u32),
+        sink: &mut JointSink<'_>,
     ) -> Result<Vec<f32>, String> {
-        self.tikhonov = tikhonov;
+        self.tikhonov = run.tikhonov;
         let mut front = initial;
         let mut back = vec![0.0f32; front.len()];
         let tiles = self.plan.tiles.clone();
@@ -325,7 +330,7 @@ impl<'a> JointWorkspace<'a> {
             .map(|_| vec![None; views.len()])
             .collect::<Vec<Vec<Option<Vec<f32>>>>>();
         let mut pending = VecDeque::with_capacity(READBACK_SLOTS);
-        for iteration in 0..iterations {
+        for iteration in run.start..run.iterations {
             if cancel.cancelled() {
                 return Err(CANCELLED.to_string());
             }
@@ -353,7 +358,8 @@ impl<'a> JointWorkspace<'a> {
                 self.collect(finished, &mut back)?;
             }
             std::mem::swap(&mut front, &mut back);
-            progress(iteration + 1, iterations);
+            (sink.progress)(iteration + 1, run.iterations);
+            (sink.state)(iteration + 1, &front)?;
         }
         if front.iter().any(|value| !value.is_finite() || *value < 0.0) {
             return Err("the multi-view deconvolution diverged".to_string());

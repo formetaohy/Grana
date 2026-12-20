@@ -448,6 +448,7 @@ impl Session {
             datasets: self.batch_datasets.clone(),
             output,
             jobs: self.batch_jobs,
+            memory: None,
             project: self.batch_project,
             channels: self.batch_channels,
             resume: false,

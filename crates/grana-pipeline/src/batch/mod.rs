@@ -135,6 +135,8 @@ const CAPACITY: usize = 64;
 
 pub const MAX_JOBS: usize = 16;
 
+const MIN_TASK_BYTES: u64 = 64 << 20;
+
 const ANALYSIS_REVISION: u32 = 1;
 
 pub struct Plan {
@@ -142,6 +144,7 @@ pub struct Plan {
     pub datasets: Vec<DatasetEntry>,
     pub output: PathBuf,
     pub jobs: usize,
+    pub memory: Option<u64>,
     pub project: bool,
     pub channels: bool,
     pub resume: bool,
@@ -440,6 +443,7 @@ struct Progress<'a> {
 struct Task<'a> {
     protocol: &'a Protocol,
     workers: usize,
+    memory: Option<u64>,
     digest: ProtocolDigest,
     evidence: Evidence,
     index: usize,
@@ -548,7 +552,15 @@ fn execute(
     }
     let filled: Vec<bool> = rows.iter().map(|row| row.is_some()).collect();
     let next = AtomicUsize::new(0);
-    let jobs = plan.jobs.clamp(1, MAX_JOBS).min(plan.datasets.len().max(1));
+    let requested_jobs = plan.jobs.clamp(1, MAX_JOBS).min(plan.datasets.len().max(1));
+    let (jobs, memory) = match plan.memory {
+        Some(total) => {
+            let budgeted = (total / MIN_TASK_BYTES).max(1) as usize;
+            let jobs = requested_jobs.min(budgeted);
+            (jobs, Some((total / jobs as u64).max(1)))
+        }
+        None => (requested_jobs, None),
+    };
     let workers = dataset_workers(jobs);
     let parts: Vec<(usize, Row)> = std::thread::scope(|scope| {
         let mut handles = Vec::new();
@@ -654,6 +666,7 @@ fn execute(
                     let task = Task {
                         protocol: &protocol,
                         workers,
+                        memory,
                         digest,
                         evidence: evidence[index],
                         index,

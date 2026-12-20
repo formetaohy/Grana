@@ -164,10 +164,15 @@ fn execute(
         )
         .field("origin", format!("{:?}", dataset.origin()))
         .finish();
-    let saved = match arguments.resume {
+    let chunks = match arguments.resume {
         true => grana_format::zarr::resume_chunks(&arguments.output, &fingerprint),
         false => 0,
     };
+    let iterations = match arguments.resume {
+        true => grana_stitch::saved_iterations(&arguments.output, &fingerprint),
+        false => None,
+    };
+    let saved = chunks + iterations.map_or(0, |iteration| (iteration as usize).max(1));
     let state = match grana_plan::State::of("deconvolve", &arguments.output, &fingerprint) {
         grana_plan::State::UpToDate => grana_plan::State::UpToDate,
         _ if saved > 0 => grana_plan::State::Resume,
@@ -193,7 +198,13 @@ fn execute(
                 format!("write ome-zarr to {}", arguments.output.display()),
             );
     if saved > 0 {
-        plan = plan.step("resume", format!("{saved} verified chunks"));
+        plan = plan.step(
+            "resume",
+            format!(
+                "{chunks} verified chunks and {} verified iterations",
+                iterations.unwrap_or(0)
+            ),
+        );
     }
     stream.emit("plan", plan.event());
     if arguments.dry_run {
@@ -222,9 +233,10 @@ fn execute(
         time: arguments.timepoint as u32,
         channel: 0,
         settings: &settings,
-        resume: arguments
-            .resume
-            .then(|| grana_format::zarr::Resume::new(&fingerprint, true)),
+        resume: Some(grana_format::zarr::Resume::new(
+            &fingerprint,
+            arguments.resume,
+        )),
     };
     let summary =
         grana_stitch::deconvolve_to(&request, &cancel, &mut progress).map_err(|error| {

@@ -4711,6 +4711,7 @@ name = "grana-stitch"
 version = "0.2.3"
 dependencies = [
  "grana-archive",
+ "grana-checkpoint",
  "grana-exec",
  "grana-file",
  "grana-format",

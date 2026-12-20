@@ -39,6 +39,22 @@ pub struct Job<'a> {
 pub struct JointParams {
     pub iterations: u32,
     pub tikhonov: f32,
+    pub start: u32,
+}
+
+pub type JointProgress<'a> = dyn FnMut(u32, u32) + 'a;
+
+pub type JointState<'a> = dyn FnMut(u32, &[f32]) -> Result<(), String> + 'a;
+
+pub struct JointSink<'a> {
+    pub(crate) progress: &'a mut JointProgress<'a>,
+    pub(crate) state: &'a mut JointState<'a>,
+}
+
+impl<'a> JointSink<'a> {
+    pub fn new(progress: &'a mut JointProgress<'a>, state: &'a mut JointState<'a>) -> Self {
+        Self { progress, state }
+    }
 }
 
 pub(crate) const BLOCK: u32 = 4;
@@ -341,12 +357,16 @@ impl Restorer {
         initial: Vec<f32>,
         views: &[JointView<'_>],
         params: JointParams,
+        sink: JointSink<'_>,
         cancel: &grana_exec::Cancel,
-        progress: &mut dyn FnMut(u32, u32),
     ) -> Result<Vec<f32>, String> {
         assert!(
             (1..=1000).contains(&params.iterations),
             "a joint restoration runs a bounded number of iterations"
+        );
+        assert!(
+            params.start <= params.iterations,
+            "a joint restoration resumes within its iteration budget"
         );
         assert!(
             params.tikhonov.is_finite() && params.tikhonov >= 0.0,
@@ -367,6 +387,11 @@ impl Restorer {
             !views.is_empty(),
             "a joint restoration holds at least one view"
         );
+        if params.start == params.iterations {
+            (sink.progress)(params.iterations, params.iterations);
+            return Ok(initial);
+        }
+        let mut sink = sink;
         let outcome = self
             .graphics
             .lock()
@@ -380,8 +405,9 @@ impl Restorer {
                     iterations: params.iterations,
                     tikhonov: params.tikhonov,
                     tile: None,
+                    start: params.start,
                 },
-                progress,
+                &mut sink,
             );
         let health = grana_gpu::health();
         match (outcome, health) {

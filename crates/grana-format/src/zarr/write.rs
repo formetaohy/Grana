@@ -52,6 +52,14 @@ impl<'a> Resume<'a> {
             resume,
         }
     }
+
+    pub fn fingerprint(&self) -> &str {
+        self.fingerprint
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.resume
+    }
 }
 
 pub fn write_image_resumable(

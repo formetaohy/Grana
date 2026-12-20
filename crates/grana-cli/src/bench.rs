@@ -401,6 +401,7 @@ fn analyze_report(
             datasets: datasets.clone(),
             output: scratch.path().to_path_buf(),
             jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
+            memory: None,
             project: false,
             channels: false,
             resume: index > 0,

@@ -15,6 +15,22 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             "omit --jobs to use the default worker count, or pass 1 to 16",
         ));
     }
+    let memory = match arguments.memory_budget {
+        Some(0) => {
+            return Err(Error::invalid_hint(
+                "--memory-budget must be a positive whole number of MiB",
+                "pass a positive whole number of MiB such as --memory-budget 2048",
+            ));
+        }
+        Some(mib) if mib > (u64::MAX >> 20) => {
+            return Err(Error::invalid_hint(
+                "--memory-budget is too large to express in bytes",
+                "pass a smaller memory budget in MiB",
+            ));
+        }
+        Some(mib) => Some(mib << 20),
+        None => None,
+    };
     let protocol = Protocol::read(&arguments.protocol)?;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
     let datasets = discover(&arguments.datasets, protocol.stitch())
@@ -40,6 +56,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         datasets,
         output: arguments.output.clone(),
         jobs: arguments.jobs.unwrap_or_else(grana_pipeline::default_jobs),
+        memory,
         project: arguments.project,
         channels: arguments.channels,
         resume: arguments.resume,
@@ -59,6 +76,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             "options",
             format!("project={} channels={}", plan.project, plan.channels),
         );
+    if let Some(mib) = arguments.memory_budget {
+        preview = preview.step("memory", format!("budget {mib} MiB"));
+    }
     for (index, dataset) in plan.datasets.iter().enumerate() {
         preview = preview.step("dataset", format!("{index} {}", dataset.label()));
     }
@@ -77,6 +97,7 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
     let language = grana_i18n::Language::English;
     let mut names = Vec::new();
     let mut failures = 0usize;
+    let mut over_budget = false;
     loop {
         input.poll(&mut stream, &mut |line| {
             apply_control(line, &control, dataset_count)
@@ -187,6 +208,9 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
                     if cancelled {
                         failures += 1;
                     }
+                    if let Some(budget) = memory {
+                        over_budget = report_memory(&mut stream, budget);
+                    }
                     stream.done(cancelled);
                     break;
                 }
@@ -216,16 +240,41 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             Ok(_) => format!("{failures} batch item(s) failed"),
             Err(error) => format!("{failures} batch item(s) failed and {error}"),
         };
+        let hint = match over_budget {
+            true => {
+                "raise --memory-budget or lower --jobs, then rerun with --resume to continue from verified stage checkpoints"
+            }
+            false => {
+                "fix the failing dataset or protocol, then rerun with --resume to continue from verified stage checkpoints"
+            }
+        };
         return Err(match stream.streaming() {
             true => Error::failed(detail),
             false => Error::failed_with(detail, stream.finish()),
         }
-        .with_hint(Some(
-            "fix the failing dataset or protocol, then rerun with --resume to continue from verified stage checkpoints",
-        )));
+        .with_hint(Some(hint)));
     }
     recorded.map_err(|error| Error::failed(format!("the batch finished but {error}")))?;
     Ok(stream.finish())
+}
+
+fn report_memory(stream: &mut Stream, budget: u64) -> bool {
+    let peak = grana_metric::Metrics::capture().peak_memory_bytes();
+    let over = peak > budget;
+    if over {
+        stream.emit(
+            "memory",
+            format!(
+                "peak_memory_bytes={peak} budget_bytes={budget} over_budget=true hint=raise --memory-budget or lower --jobs"
+            ),
+        );
+    } else {
+        stream.emit(
+            "memory",
+            format!("peak_memory_bytes={peak} budget_bytes={budget} over_budget=false"),
+        );
+    }
+    over
 }
 
 fn apply_control(line: &str, control: &Control, datasets: usize) -> String {

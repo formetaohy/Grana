@@ -8,6 +8,7 @@ use grana_volume::{
 };
 
 use crate::Error;
+use crate::compute::RegistrationCheckpoint;
 use crate::fusion::{self, Sampler, View};
 use crate::mosaic::{self, Edge, Offset, Plane, Side};
 
@@ -200,7 +201,15 @@ fn stitch_run(
     let sidecar = manifest
         .as_deref()
         .map(|text| (crate::manifest::FILE, text));
-    let mosaic = Mosaic::new(request, cancel, progress)?;
+    let mut registration = match checkpoint {
+        Some(resume) => Some(RegistrationCheckpoint::open(
+            &request.output,
+            resume.fingerprint(),
+            resume.enabled(),
+        )?),
+        None => None,
+    };
+    let mosaic = Mosaic::new(request, cancel, progress, registration.as_mut())?;
     let name = request.output.file_stem().map_or_else(
         || "stitched".to_string(),
         |stem| stem.to_string_lossy().into_owned(),
@@ -248,6 +257,9 @@ fn stitch_run(
         }
         .map_err(|error| Error::new(error.to_string()))?
     };
+    if let Some(registration) = registration {
+        registration.complete()?;
+    }
     let (decoded_bytes, decode_requested_bytes, plane_hits, plane_built) = mosaic.decode_totals();
     Ok(Summary {
         width: mosaic.extent.x(),
@@ -263,7 +275,7 @@ fn stitch_run(
         plane_hits,
         plane_built,
         offsets: mosaic.offsets(),
-        resumed: written.resumed(),
+        resumed: written.resumed() + mosaic.registration_resumed as u64,
     })
 }
 
@@ -278,6 +290,7 @@ struct Mosaic {
     frames: u32,
     interval: f32,
     feather: f32,
+    registration_resumed: usize,
 }
 
 struct Reader<'a> {
@@ -326,6 +339,7 @@ impl Mosaic {
         request: &Request,
         cancel: &Cancel,
         progress: &mut dyn FnMut(Stage, usize, usize),
+        mut registration: Option<&mut RegistrationCheckpoint>,
     ) -> Result<Self, Error> {
         if request.rows == 0 || request.columns == 0 {
             return Err(Error::new(
@@ -417,14 +431,14 @@ impl Mosaic {
                 }
             }
         }
-        let mut registration = 0;
-        while registration + 1 < base.level_count()
-            && (base.level(registration).extent().x() > REGISTRATION_SIDE
-                || base.level(registration).extent().y() > REGISTRATION_SIDE)
+        let mut registration_level = 0;
+        while registration_level + 1 < base.level_count()
+            && (base.level(registration_level).extent().x() > REGISTRATION_SIDE
+                || base.level(registration_level).extent().y() > REGISTRATION_SIDE)
         {
-            registration += 1;
+            registration_level += 1;
         }
-        let held = base.level(registration).spacing();
+        let held = base.level(registration_level).spacing();
         let scale = [
             f64::from(held.x()) / f64::from(spacing.x()),
             f64::from(held.y()) / f64::from(spacing.y()),
@@ -433,15 +447,32 @@ impl Mosaic {
         let placement = base.placement();
         let interval = base.frame_interval();
         let mut solved = Vec::with_capacity(frames as usize);
+        let mut registration_resumed = 0usize;
         progress(Stage::Register, 0, frames as usize);
         for time in 0..frames {
             if cancel.cancelled() {
                 return Err(Error::new(CANCELLED));
             }
-            solved.push(
-                frame_positions(&images, request, time, registration, scale)
-                    .map_err(|error| Error::new(format!("frame {}: {error}", time + 1)))?,
-            );
+            let cached = match registration.as_deref() {
+                Some(checkpoint) if checkpoint.contains(time) => Some(checkpoint.value(time)?),
+                _ => None,
+            };
+            let solution = match cached {
+                Some(text) => {
+                    registration_resumed += 1;
+                    decode_solution(&text)?
+                }
+                None => {
+                    let solution =
+                        frame_positions(&images, request, time, registration_level, scale)
+                            .map_err(|error| Error::new(format!("frame {}: {error}", time + 1)))?;
+                    if let Some(checkpoint) = registration.as_deref_mut() {
+                        checkpoint.record(time, &encode_solution(&solution))?;
+                    }
+                    solution
+                }
+            };
+            solved.push(solution);
             progress(Stage::Register, time as usize + 1, frames as usize);
         }
         let positions = propagate(solved)?;
@@ -486,6 +517,7 @@ impl Mosaic {
             frames,
             interval,
             feather,
+            registration_resumed,
         })
     }
 
@@ -631,6 +663,49 @@ enum FrameSolution {
     Solved(Vec<Offset>),
 }
 
+fn encode_solution(solution: &FrameSolution) -> String {
+    match solution {
+        FrameSolution::Blank => "blank".to_string(),
+        FrameSolution::Solved(offsets) => offsets
+            .iter()
+            .map(|offset| format!("{},{}", offset.x, offset.y))
+            .collect::<Vec<_>>()
+            .join(";"),
+    }
+}
+
+fn decode_solution(text: &str) -> Result<FrameSolution, Error> {
+    let text = text.trim();
+    if text == "blank" {
+        return Ok(FrameSolution::Blank);
+    }
+    if text.is_empty() {
+        return Err(Error::new(
+            "the registration checkpoint holds an empty frame solution",
+        ));
+    }
+    let mut offsets = Vec::new();
+    for part in text.split(';') {
+        let Some((x, y)) = part.split_once(',') else {
+            return Err(Error::new(format!(
+                "the registration checkpoint holds the invalid offset {part}"
+            )));
+        };
+        let x = x.parse::<i64>().map_err(|_| {
+            Error::new(format!(
+                "the registration checkpoint holds the invalid offset {part}"
+            ))
+        })?;
+        let y = y.parse::<i64>().map_err(|_| {
+            Error::new(format!(
+                "the registration checkpoint holds the invalid offset {part}"
+            ))
+        })?;
+        offsets.push(Offset::new(x, y));
+    }
+    Ok(FrameSolution::Solved(offsets))
+}
+
 fn frame_positions(
     images: &[Image],
     request: &Request,
@@ -728,4 +803,58 @@ fn propagate(solved: Vec<FrameSolution>) -> Result<Vec<Vec<Offset>>, Error> {
             FrameSolution::Blank => unreachable!("every blank frame inherits offsets"),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn stitch_resume_reuses_verified_registration_frames_and_removes_checkpoints() {
+        let root = std::env::temp_dir().join(format!("grana-stitch-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/data/nikon_brightfield.nd2");
+        let first = root.join("a.nd2");
+        let second = root.join("b.nd2");
+        std::fs::copy(&source, &first).unwrap();
+        std::fs::copy(&source, &second).unwrap();
+        let tiles = vec![
+            Source::file_series(first, 0),
+            Source::file_series(second, 0),
+        ];
+        let request = Request {
+            tiles: tiles.clone(),
+            output: root.join("stitched.ome.zarr"),
+            rows: 1,
+            columns: 2,
+            channel: 0,
+            series: 0,
+        };
+        let cancel = Cancel::new();
+        let fingerprint = crate::fingerprint(&tiles, 1, 2, 0, 0, &cancel).unwrap();
+        let interrupted = {
+            let stop = cancel.clone();
+            let mut progress = |stage: Stage, _: usize, _: usize| {
+                if stage == Stage::Write {
+                    stop.trigger();
+                }
+            };
+            stitch_resumable(&request, &fingerprint, false, &cancel, &mut progress)
+        };
+        assert!(interrupted.is_err());
+        let registration = crate::compute::saved_registration(&request.output, &fingerprint);
+        assert!(registration > 0);
+        let mut progress = |_: Stage, _: usize, _: usize| {};
+        let summary =
+            stitch_resumable(&request, &fingerprint, true, &Cancel::new(), &mut progress).unwrap();
+        assert!(summary.resumed() >= registration as u64);
+        assert_eq!(
+            crate::compute::saved_registration(&request.output, &fingerprint),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

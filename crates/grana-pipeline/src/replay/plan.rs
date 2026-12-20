@@ -142,7 +142,7 @@ pub fn detect(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Work, Re
                     run::DetectSources {
                         roi,
                         drifts,
-                        budget: grana_analysis::Budget::new(env.workers),
+                        budget: grana_analysis::Budget::with_limit(env.workers, env.memory),
                         store: std::sync::Arc::clone(env.store),
                         ids,
                     },
@@ -399,7 +399,8 @@ pub fn object_coloc(scene: &Scene, env: &Env<'_>, set: ObjectSetId) -> Result<Wo
     }
     let drifts = scene.drifts().clone();
     let source = object.source();
-    let request = run::ObjectColocRequest::new(pair, region, source, drifts, env.workers);
+    let request =
+        run::ObjectColocRequest::new(pair, region, source, drifts, env.workers, env.memory);
     Ok(Work::ObjectColoc(ObjectColocWork::new(
         set,
         name,

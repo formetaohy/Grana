@@ -91,6 +91,7 @@ pub struct Env<'a> {
     pub channels: &'a Arc<Channels>,
     pub store: &'a Arc<SpillStore>,
     pub workers: usize,
+    pub memory: Option<u64>,
     pub path: Option<&'a Path>,
     pub group: Option<&'a str>,
 }

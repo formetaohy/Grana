@@ -1,7 +1,8 @@
 use crate::schedule;
 use crate::work;
 
-const ANALYSIS_BYTES: u64 = 2 << 30;
+const DEFAULT_BYTES: u64 = 2 << 30;
+const MIN_LIMIT_BYTES: u64 = 64 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
@@ -11,10 +12,17 @@ pub struct Budget {
 
 impl Budget {
     pub fn new(workers: usize) -> Self {
-        Self::with_bytes(workers, ANALYSIS_BYTES)
+        Self::with_bytes(workers, DEFAULT_BYTES)
     }
 
-    pub(crate) fn with_bytes(workers: usize, bytes: u64) -> Self {
+    pub fn with_limit(workers: usize, bytes: Option<u64>) -> Self {
+        match bytes {
+            Some(bytes) => Self::with_bytes(workers, bytes.max(MIN_LIMIT_BYTES)),
+            None => Self::new(workers),
+        }
+    }
+
+    pub fn with_bytes(workers: usize, bytes: u64) -> Self {
         assert!(bytes > 0, "an analysis budget holds at least one byte");
         Self {
             workers: schedule::workers(workers),

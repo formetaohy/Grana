@@ -12,6 +12,7 @@ use grana_volume::{
 };
 use grana_warp::Warp;
 
+use crate::compute::IterationCheckpoint;
 use crate::fusion::{self, Sampler};
 use crate::{Error, Stage, Summary};
 
@@ -247,15 +248,7 @@ pub fn deconvolve(
 ) -> Result<Reconstruction, Error> {
     let prepared = prepare_all(dataset, time, channel)?;
     let mut progress = |_: Stage, _: usize, _: usize| {};
-    let values = restore(
-        &prepared,
-        dataset.extent,
-        dataset.spacing,
-        dataset.origin,
-        settings,
-        cancel,
-        &mut progress,
-    )?;
+    let (values, _) = restore(&prepared, dataset, settings, cancel, &mut progress, None)?;
     Ok(Reconstruction {
         extent: dataset.extent,
         spacing: dataset.spacing,
@@ -286,6 +279,14 @@ pub fn deconvolve_to(
         settings,
         resume: checkpoint,
     } = *request;
+    let mut iterations = match checkpoint {
+        Some(resume) => Some(IterationCheckpoint::open(
+            output,
+            resume.fingerprint(),
+            resume.enabled(),
+        )?),
+        None => None,
+    };
     let total = dataset.views.len();
     let mut prepared = Vec::with_capacity(total);
     let mut meta = None;
@@ -302,14 +303,13 @@ pub fn deconvolve_to(
     }
     progress(Stage::Prepare, total, total);
     let meta = meta.expect("a multi-view dataset holds a view");
-    let values = restore(
+    let (values, resumed_iterations) = restore(
         &prepared,
-        dataset.extent,
-        dataset.spacing,
-        dataset.origin,
+        dataset,
         settings,
         cancel,
         progress,
+        iterations.as_mut(),
     )?;
     let extent = dataset.extent;
     let axes = [extent.x(), extent.y(), extent.z()];
@@ -384,6 +384,9 @@ pub fn deconvolve_to(
         None => grana_format::zarr::write_image(output, &mut image),
     }
     .map_err(|error| Error::new(error.to_string()))?;
+    if let Some(iterations) = iterations {
+        iterations.complete()?;
+    }
     Ok(Summary::from_parts(crate::run::SummaryParts {
         width: extent.x(),
         height: extent.y(),
@@ -398,7 +401,7 @@ pub fn deconvolve_to(
         plane_hits: 0,
         plane_built: 0,
         offsets: Vec::new(),
-        resumed: written.resumed(),
+        resumed: written.resumed() + resumed_iterations,
     }))
 }
 
@@ -512,54 +515,81 @@ fn kernel_of(psf: &Psf, spacing: Spacing, source: &Source) -> Result<Kernel, Err
 
 fn restore(
     views: &[Prepared],
-    extent: Extent,
-    spacing: Spacing,
-    origin: [f32; 3],
+    dataset: &Dataset,
     settings: &Settings,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Stage, usize, usize),
-) -> Result<Vec<f32>, Error> {
+    mut checkpoint: Option<&mut IterationCheckpoint>,
+) -> Result<(Vec<f32>, u64), Error> {
+    let extent = dataset.extent;
+    let spacing = dataset.spacing;
+    let origin = dataset.origin;
     let shared = dims_of(extent);
     let count = shared[0] * shared[1] * shared[2];
-    let grid = fusion::Grid::new(origin, spacing);
-    let fused_views = views
-        .iter()
-        .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
-        .collect::<Vec<_>>();
-    let mut estimate = vec![0.0f32; count];
     let blend_edge = 32u32;
     let planes = extent.z().div_ceil(blend_edge) as usize;
-    let mut blended = 0usize;
-    for z in (0..extent.z()).step_by(blend_edge as usize) {
-        if cancel.cancelled() {
-            return Err(Error::new(CANCELLED));
+    let total = planes + settings.iterations as usize;
+    let base = planes;
+    let mut start = 0u32;
+    let mut resumed = 0u64;
+    let mut saved = None;
+    if let Some(checkpoint) = checkpoint.as_deref() {
+        saved = checkpoint.load(count)?;
+    }
+    let mut estimate = match saved {
+        Some((iteration, values)) => {
+            if iteration > settings.iterations {
+                return Err(Error::new(format!(
+                    "the deconvolution checkpoint holds iteration {iteration} and the run stops at {}",
+                    settings.iterations
+                )));
+            }
+            start = iteration;
+            resumed = u64::from(iteration.max(1));
+            values
         }
-        let depth = blend_edge.min(extent.z() - z);
-        for y in (0..extent.y()).step_by(blend_edge as usize) {
-            let height = blend_edge.min(extent.y() - y);
-            for x in (0..extent.x()).step_by(blend_edge as usize) {
-                let width = blend_edge.min(extent.x() - x);
-                let block = fusion::Region::new([x, y, z], [width, height, depth]);
-                let mut values = vec![0.0f32; block.voxels()];
-                fusion::blend(&grid, block, &fused_views, &mut values)?;
-                for dz in 0..depth as usize {
-                    for dy in 0..height as usize {
-                        let global = (x as usize)
-                            + shared[0] * ((y as usize + dy) + shared[1] * (z as usize + dz));
-                        let local = width as usize * (dy + height as usize * dz);
-                        estimate[global..global + width as usize]
-                            .copy_from_slice(&values[local..local + width as usize]);
+        None => {
+            let grid = fusion::Grid::new(origin, spacing);
+            let fused_views = views
+                .iter()
+                .map(|view| fusion::View::new(view, [0.0; 3], view.warp.clone(), 0.0))
+                .collect::<Vec<_>>();
+            let mut estimate = vec![0.0f32; count];
+            let mut blended = 0usize;
+            for z in (0..extent.z()).step_by(blend_edge as usize) {
+                if cancel.cancelled() {
+                    return Err(Error::new(CANCELLED));
+                }
+                let depth = blend_edge.min(extent.z() - z);
+                for y in (0..extent.y()).step_by(blend_edge as usize) {
+                    let height = blend_edge.min(extent.y() - y);
+                    for x in (0..extent.x()).step_by(blend_edge as usize) {
+                        let width = blend_edge.min(extent.x() - x);
+                        let block = fusion::Region::new([x, y, z], [width, height, depth]);
+                        let mut values = vec![0.0f32; block.voxels()];
+                        fusion::blend(&grid, block, &fused_views, &mut values)?;
+                        for dz in 0..depth as usize {
+                            for dy in 0..height as usize {
+                                let global = (x as usize)
+                                    + shared[0]
+                                        * ((y as usize + dy) + shared[1] * (z as usize + dz));
+                                let local = width as usize * (dy + height as usize * dz);
+                                estimate[global..global + width as usize]
+                                    .copy_from_slice(&values[local..local + width as usize]);
+                            }
+                        }
                     }
                 }
+                blended += 1;
+                progress(Stage::Restore, blended.min(planes), total);
             }
+            if let Some(checkpoint) = checkpoint.as_deref_mut() {
+                checkpoint.record(0, &estimate)?;
+            }
+            estimate
         }
-        blended += 1;
-        progress(
-            Stage::Restore,
-            blended.min(planes),
-            planes + settings.iterations as usize,
-        );
-    }
+    };
+    progress(Stage::Restore, base + start as usize, total);
     let mut joint_views = Vec::with_capacity(views.len());
     for view in views {
         let (forward, forward_offset) = affine_of(&view.warp)?;
@@ -577,8 +607,6 @@ fn restore(
         ));
     }
     let shared_grid = JointGrid::new(dims32(extent), spacing.axes(), origin);
-    let total = planes + settings.iterations as usize;
-    let base = planes;
     let mut iterations = |done: u32, total_iterations: u32| {
         progress(
             Stage::Restore,
@@ -586,23 +614,37 @@ fn restore(
             base + total_iterations as usize,
         );
     };
-    let restored = Restorer::shared()
-        .map_err(Error::new)?
-        .joint_restore(
-            &shared_grid,
-            estimate,
-            &joint_views,
-            JointParams {
-                iterations: settings.iterations,
-                tikhonov: settings.tikhonov,
-            },
-            cancel,
-            &mut iterations,
-        )
-        .map_err(Error::new)?;
+    let mut save = |iteration: u32, values: &[f32]| -> Result<(), String> {
+        if let Some(checkpoint) = checkpoint.as_deref_mut() {
+            checkpoint
+                .record(iteration, values)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    };
+    let restored = {
+        let sink = grana_restore::JointSink::new(&mut iterations, &mut save);
+        Restorer::shared()
+            .map_err(Error::new)?
+            .joint_restore(
+                &shared_grid,
+                estimate,
+                &joint_views,
+                JointParams {
+                    iterations: settings.iterations,
+                    tikhonov: settings.tikhonov,
+                    start,
+                },
+                sink,
+                cancel,
+            )
+            .map_err(Error::new)?
+    };
+    drop(save);
     drop(iterations);
     progress(Stage::Restore, total, total);
-    Ok(restored)
+    estimate = restored;
+    Ok((estimate, resumed))
 }
 
 fn dims32(extent: Extent) -> [u32; 3] {
