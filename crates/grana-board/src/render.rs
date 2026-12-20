@@ -327,7 +327,7 @@ fn shared_scale(figure: &Figure, contents: &[Content<'_>]) -> Option<f32> {
         .then(|| nice_length(SCALE_TARGET * smallest))
 }
 
-fn draw_scale_bar(
+pub(crate) fn draw_scale_bar(
     painter: &mut Painter,
     body: Rect,
     world_per_point: f32,
@@ -396,7 +396,7 @@ fn draw_scale_bar(
     painter.text_in(label_rect, &label, style, Align::Center);
 }
 
-fn nice_length(target: f32) -> f32 {
+pub(crate) fn nice_length(target: f32) -> f32 {
     let exponent = target.max(1.0e-9).log10().floor();
     let scale = 10.0f32.powf(exponent);
     let fraction = target / scale;
@@ -410,7 +410,7 @@ fn nice_length(target: f32) -> f32 {
     factor * scale
 }
 
-fn format_length(length: f32, space: Space) -> String {
+pub(crate) fn format_length(length: f32, space: Space) -> String {
     let unit = grana_measure::Unit::length(space).suffix();
     if length >= 10.0 {
         format!("{length:.0} {unit}")
@@ -421,7 +421,12 @@ fn format_length(length: f32, space: Space) -> String {
     }
 }
 
-fn draw_legend(painter: &mut Painter, theme: &Theme, rect: Rect, legends: &[LegendItem]) {
+pub(crate) fn draw_legend(
+    painter: &mut Painter,
+    theme: &Theme,
+    rect: Rect,
+    legends: &[LegendItem],
+) {
     let palette = theme.palette;
     painter.text_in(
         Rect::from_min_size(rect.min, Vec2::new(rect.width(), LEGEND_HEADER - 6.0)),

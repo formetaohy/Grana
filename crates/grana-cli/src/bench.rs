@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use grana_bench::{
     AnalyzeScenario, BenchReport, BenchRun, CacheScenario, Convention as SuiteConvention,
-    DeconvolveScenario, HttpCacheScenario, Projection as SuiteProjection, RenderScenario,
-    S3Scenario, Scenario, StitchScenario, Suite, SuiteReport, Thresholds, Transport,
+    DeconvolveScenario, HttpCacheScenario, PlateLayout, Projection as SuiteProjection,
+    RenderScenario, S3Scenario, Scenario, StitchScenario, Suite, SuiteReport, Thresholds,
+    Transport,
 };
 use grana_event::{Control as Input, Stage, Stream};
 use grana_pipeline::{Batch, BatchEvent, BatchPoll, Outcome, Plan, discover};
@@ -17,7 +18,7 @@ use grana_sync::Cancel;
 use crate::Error;
 use crate::command::{
     BenchAnalyzeArgs, BenchBaselineCommand, BenchCheckArgs, BenchCommand, BenchCompareArgs,
-    BenchRenderArgs, BenchStitchArgs, BenchSuiteArgs, ConventionArg, ProjectionArg,
+    BenchRenderArgs, BenchStitchArgs, BenchSuiteArgs, ConventionArg, PlateLayoutArg, ProjectionArg,
 };
 
 struct Scratch {
@@ -331,6 +332,8 @@ fn render_report(
     update_reference: Option<&Path>,
 ) -> Result<BenchReport, Error> {
     let budgets = validate_render(arguments)?;
+    let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
+    let layout = arguments.layout.map(|layout| layout.layout());
     let matrix = budgets.len() > 1;
     let total = budgets.len() * arguments.repeats;
     let scratch = Scratch::new("render")?;
@@ -353,6 +356,9 @@ fn render_report(
                 input: arguments.input.clone(),
                 output,
                 series: arguments.series.unwrap_or(0),
+                series_explicit: arguments.series.is_some(),
+                layout,
+                filter: filter.clone(),
                 group: None,
                 selection: grana_image::Selection::new(),
                 width: Some(arguments.width),
@@ -864,6 +870,9 @@ fn stitch_report(
                 input: output.display().to_string(),
                 output: preview_path.clone(),
                 series: 0,
+                series_explicit: true,
+                layout: None,
+                filter: crate::plate::PlateFilter::default(),
                 group: None,
                 selection: grana_image::Selection::new(),
                 width: Some(128),
@@ -962,6 +971,14 @@ fn render_scenario(
     };
     let arguments = BenchRenderArgs {
         input: served,
+        layout: scenario.layout.map(|layout| match layout {
+            PlateLayout::Well => PlateLayoutArg::Well,
+            PlateLayout::Field => PlateLayoutArg::Field,
+        }),
+        plate: crate::command::PlateFilterArgs {
+            well: scenario.well.clone(),
+            field: scenario.field,
+        },
         width: scenario.width.unwrap_or(512),
         height: scenario.height.unwrap_or(512),
         series: scenario.series,
@@ -1003,6 +1020,9 @@ fn render_scenario(
             None
         },
     )?;
+    if scenario.layout.is_some() {
+        report.kind = "plate".to_string();
+    }
     if let Some(server) = &server {
         let requests = server.requests() as f64;
         for run in &mut report.runs {
@@ -1278,6 +1298,8 @@ fn s3_repeat(
     }
     let arguments = BenchRenderArgs {
         input: dataset_url,
+        layout: None,
+        plate: crate::command::PlateFilterArgs::default(),
         width: scenario.width.unwrap_or(128),
         height: scenario.height.unwrap_or(128),
         series: None,

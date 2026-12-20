@@ -23,6 +23,9 @@ pub(crate) struct Request {
     pub input: String,
     pub output: PathBuf,
     pub series: usize,
+    pub series_explicit: bool,
+    pub layout: Option<crate::overview::Layout>,
+    pub filter: crate::plate::PlateFilter,
     pub group: Option<String>,
     pub selection: Selection,
     pub width: Option<u32>,
@@ -146,10 +149,15 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
         jobs,
     };
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
+    let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
+    let layout = arguments.layout.map(|layout| layout.layout());
     let request = Request {
         input: arguments.input,
         output: arguments.output,
         series: arguments.series.unwrap_or(0),
+        series_explicit: arguments.series.is_some(),
+        layout,
+        filter,
         group,
         selection,
         width: arguments.width,
@@ -216,29 +224,23 @@ pub(crate) fn command(arguments: RenderArgs) -> Result<String, Error> {
                 classify(&request.output, request.lineage.is_some()),
                 Ok(DestinationKind::Movie | DestinationKind::Sequence)
             );
+            let detail_text = fault.to_string();
             let hint = match &fault {
-                Fault::InputMissing { .. } => {
-                    Some("check the input path; run grana inspect <input>")
-                }
-                Fault::OutputSize { .. } => {
-                    Some("keep --width and --height between 64 and 16384 pixels")
-                }
-                Fault::FrameOutside { .. } => {
-                    Some("pass a --frame inside the dataset or omit --frame")
-                }
-                Fault::StillFormat { .. } => Some("choose a .png, .tif or .tiff output path"),
-                Fault::TextureMemory { .. }
-                | Fault::PixelLimit { .. }
-                | Fault::ReadbackMemory { .. }
-                | Fault::TextureBudget { .. }
-                | Fault::ExportResidency { .. } => Some("lower --width or --height"),
-                _ if fault == Fault::Cancelled => None,
-                _ if resumable => Some(
-                    "lower --jobs or raise --gpu-budget/--memory-budget, then rerun with --resume",
-                ),
-                _ => Some("lower --jobs or raise --gpu-budget/--memory-budget"),
+                Fault::Cancelled => None,
+                _ => crate::recovery::fault_hint(crate::recovery::Command::Render, &fault)
+                    .or_else(|| {
+                        crate::recovery::text_hint(
+                            crate::recovery::Command::Render,
+                            &detail_text,
+                        )
+                    })
+                    .or_else(|| {
+                        resumable.then_some(
+                            "lower --jobs or raise --gpu-budget/--memory-budget, then rerun with --resume",
+                        )
+                    }),
             };
-            let detail = fault.to_string();
+            let detail = detail_text;
             let cancelled = fault == Fault::Cancelled;
             let error = match stream.streaming() {
                 true => Error::failed(detail),
@@ -268,6 +270,29 @@ pub(crate) fn run_measured_with(
     };
     grana_plan::validate_target("render", &request.output, shape)
         .map_err(|error| Fault::external(error.to_string()))?;
+    let extension = request
+        .output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    let overview_extension = matches!(extension.as_deref(), Some("png" | "svg" | "pdf"));
+    let auto_overview = !request.series_explicit
+        && overview_extension
+        && request.view.is_none()
+        && request.lineage.is_none()
+        && request.params.is_none()
+        && request.write_params.is_none()
+        && request.save_view.is_none()
+        && !request.resume;
+    let plate =
+        if request.layout.is_some() || (auto_overview && !grana_image::is_remote(&request.input)) {
+            crate::overview::plate_of_input(&request.input)?
+        } else {
+            None
+        };
+    if request.layout.is_some() || plate.is_some() {
+        return crate::overview::run(request, plate, stream, input);
+    }
     if request.resume && !matches!(kind, DestinationKind::Sequence | DestinationKind::Movie) {
         return Err(Fault::external(
             "--resume applies to a frame sequence folder or a movie file".to_string(),

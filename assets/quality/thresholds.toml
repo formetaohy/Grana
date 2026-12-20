@@ -221,3 +221,39 @@ label = "cold"
 metric = "image_foreground"
 min = 0.001
 max = 1.0
+
+[[check]]
+kind = "plate"
+label = "run-1"
+metric = "image_ssim"
+min = 0.985
+
+[[check]]
+kind = "plate"
+label = "run-1"
+metric = "image_psnr_db"
+min = 30.0
+
+[[check]]
+kind = "plate"
+label = "run-1"
+metric = "image_mae"
+max = 0.01
+
+[[check]]
+kind = "plate"
+label = "run-1"
+metric = "image_correlation"
+min = 0.99
+
+[[check]]
+kind = "plate"
+label = "run-1"
+metric = "image_foreground"
+min = 0.001
+
+[[check]]
+kind = "plate"
+label = "run-1"
+metric = "orientation_ok"
+min = 1.0

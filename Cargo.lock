@@ -3912,6 +3912,7 @@ dependencies = [
  "grana-animation",
  "grana-artifact",
  "grana-bench",
+ "grana-board",
  "grana-checkpoint",
  "grana-dir",
  "grana-display",

@@ -32,26 +32,50 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
         None => None,
     };
     let protocol = Protocol::read(&arguments.protocol)?;
+    let filter = crate::plate::PlateFilter::new(&arguments.plate.well, arguments.plate.field)?;
     let (group, selection) = crate::selection::resolve(arguments.selection)?;
-    let datasets = discover(&arguments.datasets, protocol.stitch())
-        .map_err(|error| {
-            Error::failed(format!(
-                "failed to read datasets in {}: {error}",
-                arguments.datasets.display()
-            ))
-            .coded(crate::Code::Input)
-        })?
-        .into_iter()
-        .map(|dataset| dataset.with_selection(group.clone(), selection.clone()))
-        .collect::<Vec<_>>();
-    if datasets.is_empty() {
+    let discovered = discover(&arguments.datasets, protocol.stitch()).map_err(|error| {
+        let hint = crate::recovery::fault_hint(crate::recovery::Command::Analyze, &error).or(Some(
+            "pass an existing dataset path or a folder of datasets",
+        ));
+        Error::failed(format!(
+            "failed to read datasets in {}: {error}",
+            arguments.datasets.display()
+        ))
+        .coded(crate::Code::Input)
+        .with_hint(hint)
+    })?;
+    if discovered.is_empty() {
         return Err(Error::invalid_hint(
             format!("{} holds no dataset", arguments.datasets.display()),
             "pass a folder of datasets or a single dataset path",
         ));
     }
+    let datasets = discovered
+        .into_iter()
+        .filter(|dataset| match dataset.well_key() {
+            Some(well) => filter.matches(well.label(), well.row(), well.column(), well.field()),
+            None => !filter.active(),
+        })
+        .map(|dataset| dataset.with_selection(group.clone(), selection.clone()))
+        .collect::<Vec<_>>();
+    if datasets.is_empty() {
+        return Err(Error::invalid_hint(
+            format!(
+                "no dataset in {} matches the plate filter",
+                arguments.datasets.display()
+            ),
+            "adjust --well or --field; grana inspect on the plate lists its wells and fields",
+        ));
+    }
     grana_plan::validate_target("analyze", &arguments.output, grana_plan::Shape::Directory)
-        .map_err(|error| Error::failed(error.to_string()).coded(crate::Code::Output))?;
+        .map_err(|error| {
+            Error::failed(error.to_string())
+                .coded(crate::Code::Output)
+                .with_hint(Some(
+                    "pass an output directory path that is absent or writable",
+                ))
+        })?;
     let plan = Plan {
         protocol,
         datasets,
@@ -232,13 +256,15 @@ pub(crate) fn run(arguments: AnalyzeArgs) -> Result<String, Error> {
             }
             grana_pipeline::BatchPoll::Closed => {
                 let detail = "batch stopped before finishing".to_string();
+                let hint = crate::recovery::text_hint(crate::recovery::Command::Analyze, &detail)
+                    .or(Some(
+                        "rerun with --resume to continue from verified checkpoints",
+                    ));
                 return Err(match stream.streaming() {
                     true => Error::failed(detail),
                     false => Error::failed_with(detail, stream.finish()),
                 }
-                .with_hint(Some(
-                    "rerun with --resume to continue from verified checkpoints",
-                )));
+                .with_hint(hint));
             }
         }
     }

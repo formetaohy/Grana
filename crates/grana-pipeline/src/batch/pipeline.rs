@@ -1212,6 +1212,9 @@ fn export_stage(
     }
     let entries = dataset_artifacts(work, task.cancel)?;
     let record = toml::to_string(&DatasetResult {
+        title: Some(dataset.title()),
+        group: Some(dataset.group().to_string()),
+        well: dataset.well_key().cloned(),
         protocol: task.digest,
         build: build(),
         content: task.evidence.content,

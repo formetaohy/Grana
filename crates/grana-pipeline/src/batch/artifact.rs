@@ -28,19 +28,22 @@ pub(super) const SHEET_CSV: &str = "sheet.csv";
 
 pub(super) const SIGNIFICANCE_PNG: &str = "significance.png";
 
+pub(super) const PLATE_CSV: &str = "plate.csv";
+
 pub(super) const FIGURE_PDF: &str = "figure.pdf";
 
 pub(super) const FIGURE_PNG: &str = "figure.png";
 
 pub(super) const FIGURE_SVG: &str = "figure.svg";
 
-const CONDITIONAL: [&str; 9] = [
+const CONDITIONAL: [&str; 10] = [
     COMPARISON_SVG,
     REPORT_PDF,
     REPORT_HTML,
     SHEET_PNG,
     SHEET_CSV,
     SIGNIFICANCE_PNG,
+    PLATE_CSV,
     FIGURE_PDF,
     FIGURE_PNG,
     FIGURE_SVG,

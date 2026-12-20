@@ -10,9 +10,12 @@ mod deconvolve;
 mod doctor;
 mod inspect;
 mod open;
+mod overview;
+mod plate;
 mod plugin;
 mod project;
 mod protocol;
+mod recovery;
 mod render;
 mod resources;
 mod selection;
@@ -197,7 +200,7 @@ impl Error {
             Self::Update(_) => {
                 Some("check network access and write permission, then retry grana update")
             }
-            Self::Protocol(_) => None,
+            Self::Protocol(_) => Some("fix the protocol toml; run grana validate protocol.toml"),
         }
     }
 }

@@ -398,8 +398,18 @@ fn batch_summary(path: &Path) -> Result<String, String> {
     ));
     let mut tables = Vec::new();
     for (index, dataset) in run.datasets().iter().enumerate() {
+        let mapping = match dataset.well() {
+            Some(well) => format!(
+                " well={} row={} column={} field={}",
+                well.label(),
+                well.row(),
+                well.column(),
+                well.field()
+            ),
+            None => String::new(),
+        };
         output.push_str(&format!(
-            "dataset {index} \"{}\" group=\"{}\" status={} objects={} folder={}\n",
+            "dataset {index} \"{}\" group=\"{}\"{mapping} status={} objects={} folder={}\n",
             dataset.title(),
             dataset.group(),
             dataset.status(),
@@ -438,6 +448,16 @@ fn result_summary(path: &Path) -> Result<String, String> {
         result.build(),
         result.objects()
     );
+    if let Some(well) = result.well() {
+        output.push_str(&format!(
+            "plate {} well {} row={} column={} field={}\n",
+            result.group().unwrap_or_default(),
+            well.label(),
+            well.row(),
+            well.column(),
+            well.field()
+        ));
+    }
     if !result.detail().trim().is_empty() {
         output.push_str(&format!("detail {}\n", result.detail().trim()));
     }

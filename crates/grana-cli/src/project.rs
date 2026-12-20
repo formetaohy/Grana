@@ -70,8 +70,11 @@ fn execute(
             "choose an output path such as project.grana",
         ));
     }
-    grana_plan::validate_target("project", &output, grana_plan::Shape::File)
-        .map_err(|error| Error::failed(error.to_string()).coded(crate::Code::Output))?;
+    grana_plan::validate_target("project", &output, grana_plan::Shape::File).map_err(|error| {
+        Error::failed(error.to_string())
+            .coded(crate::Code::Output)
+            .with_hint(Some("choose an output path ending in .grana"))
+    })?;
     if !grana_image::is_remote(&arguments.input) && !Path::new(&arguments.input).exists() {
         return Err(Error::hinted(
             format!("dataset {} does not exist", arguments.input),
@@ -90,7 +93,10 @@ fn execute(
         .coded(crate::Code::Input)
     })?;
     let recipe = grana_recipe::Recipe::parse(&text, &arguments.script.display().to_string())
-        .map_err(|error| Error::failed(error.to_string()))?;
+        .map_err(|error| {
+            Error::failed(error.to_string())
+                .with_hint(Some("fix the recipe toml step named in the error"))
+        })?;
     let series = arguments.series.unwrap_or(0);
     let total = recipe.step_count();
     let recipe_digest = hex(&grana_file::sha256_bytes(text.as_bytes()));
@@ -198,8 +204,13 @@ fn execute(
     let mut workspace = if let Some((steps, path)) = resume_file {
         stream.emit("resumed", steps);
         stream.stage(Stage::Open);
-        let loaded = crate::open::open_cancelled(&path.to_string_lossy(), 0, &cancel)
-            .map_err(|fault| Error::failed(fault.to_string()))?;
+        let loaded =
+            crate::open::open_cancelled(&path.to_string_lossy(), 0, &cancel).map_err(|fault| {
+                Error::failed(fault.to_string()).with_hint(crate::recovery::fault_hint(
+                    crate::recovery::Command::Project,
+                    &fault,
+                ))
+            })?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
             return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
@@ -215,15 +226,26 @@ fn execute(
             &selection,
             &cancel,
         )
-        .map_err(|fault| Error::failed(fault.to_string()))?;
+        .map_err(|fault| {
+            Error::failed(fault.to_string()).with_hint(crate::recovery::fault_hint(
+                crate::recovery::Command::Project,
+                &fault,
+            ))
+        })?;
         input.poll_cancel(stream);
         if cancel.cancelled() {
             return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
         }
         loaded
     };
-    crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel)
-        .map_err(|fault| Error::failed(fault.to_string()))?;
+    crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel).map_err(
+        |fault| {
+            Error::failed(fault.to_string()).with_hint(crate::recovery::fault_hint(
+                crate::recovery::Command::Project,
+                &fault,
+            ))
+        },
+    )?;
     for position in start..total {
         let index = position + 1;
         let label = recipe.step_label(position).expect("a recipe step exists");
@@ -263,8 +285,14 @@ fn execute(
         return Err(Error::failed("cancelled").coded(crate::Code::Cancelled));
     }
     stream.stage(Stage::Save);
-    crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel)
-        .map_err(|fault| Error::failed(fault.to_string()))?;
+    crate::open::await_identity_cancelled(&mut workspace, &arguments.input, &cancel).map_err(
+        |fault| {
+            Error::failed(fault.to_string()).with_hint(crate::recovery::fault_hint(
+                crate::recovery::Command::Project,
+                &fault,
+            ))
+        },
+    )?;
     let view = match workspace.take_view() {
         Some(view) => view,
         None => default_view(&workspace),

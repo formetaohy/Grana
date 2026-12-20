@@ -154,23 +154,41 @@ fn aggregate(folder: &Path, file: &str, input: &str) -> Result<TableData, String
     let run = read_run(folder)
         .map_err(|fault| fault.to_string())?
         .ok_or_else(|| format!("{} holds no run record", folder.display()))?;
+    let mapped = run
+        .datasets()
+        .iter()
+        .any(|dataset| dataset.well().is_some());
     let mut combined: Option<TableData> = None;
+    let mut width = 2usize;
     for dataset in run.datasets() {
         let path = folder.join(dataset.folder()).join(file);
         if !path.is_file() {
             continue;
         }
         let table = TableData::load(&path)?;
+        let prefix = dataset_prefix(dataset, mapped);
         match combined.as_mut() {
             None => {
-                let mut columns = vec!["dataset".to_string(), "group".to_string()];
+                let mut columns = if mapped {
+                    vec![
+                        "dataset".to_string(),
+                        "group".to_string(),
+                        "plate".to_string(),
+                        "well".to_string(),
+                        "row".to_string(),
+                        "column".to_string(),
+                        "field".to_string(),
+                    ]
+                } else {
+                    vec!["dataset".to_string(), "group".to_string()]
+                };
+                width = columns.len();
                 columns.extend(table.columns.iter().cloned());
                 let rows = table
                     .rows
                     .into_iter()
                     .map(|row| {
-                        let mut prefixed =
-                            vec![dataset.title().to_string(), dataset.group().to_string()];
+                        let mut prefixed = prefix.clone();
                         prefixed.extend(row);
                         prefixed
                     })
@@ -178,15 +196,14 @@ fn aggregate(folder: &Path, file: &str, input: &str) -> Result<TableData, String
                 combined = Some(TableData { columns, rows });
             }
             Some(combined) => {
-                if table.columns != combined.columns[2..] {
+                if table.columns != combined.columns[width..] {
                     return Err(format!(
                         "{} carries another header than the earlier datasets",
                         path.display()
                     ));
                 }
                 for row in table.rows {
-                    let mut prefixed =
-                        vec![dataset.title().to_string(), dataset.group().to_string()];
+                    let mut prefixed = prefix.clone();
                     prefixed.extend(row);
                     combined.rows.push(prefixed);
                 }
@@ -202,6 +219,28 @@ fn aggregate(folder: &Path, file: &str, input: &str) -> Result<TableData, String
                 .unwrap_or_default()
         )
     })
+}
+
+fn dataset_prefix(dataset: &grana_pipeline::RunDataset, mapped: bool) -> Vec<String> {
+    let mut prefix = vec![dataset.title().to_string(), dataset.group().to_string()];
+    if mapped {
+        let plate = if dataset.well().is_some() {
+            dataset.group().to_string()
+        } else {
+            String::new()
+        };
+        prefix.push(plate);
+        match dataset.well() {
+            Some(well) => {
+                prefix.push(well.label().to_string());
+                prefix.push(well.row().to_string());
+                prefix.push(well.column().to_string());
+                prefix.push(well.field().to_string());
+            }
+            None => prefix.extend(std::iter::repeat_n(String::new(), 4)),
+        }
+    }
+    prefix
 }
 
 pub(crate) fn run(input: &str, query: &Query) -> Result<String, String> {

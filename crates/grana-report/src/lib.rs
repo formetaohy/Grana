@@ -2,6 +2,7 @@ mod chart;
 mod comparison;
 pub mod copy;
 mod interaction;
+mod plate;
 mod quality;
 pub mod share;
 mod significance;
@@ -13,6 +14,7 @@ pub use comparison::{
     comparison_of, conflicts, samples,
 };
 pub use interaction::{Interaction, all as interactions, table as interaction_table};
+pub use plate::{PlateSample, table as plate_table};
 pub use quality::{
     FrameValue, Metric, Quality, QualityDataset, QualityFrame, QualityInput, Summary, keys,
     of as quality_of, table,

@@ -708,11 +708,7 @@ pub(crate) fn movie_metadata(plan: &Plan, scene: &Scene) -> Option<grana_video::
     ))
 }
 
-pub(crate) fn display_orientation(
-    scene: &Scene,
-    state: &CameraState,
-    convention: Convention,
-) -> String {
+pub fn display_orientation(scene: &Scene, state: &CameraState, convention: Convention) -> String {
     let pyramid = scene.dataset.pyramid();
     let anatomy = pyramid.anatomy();
     let view = camera(state);

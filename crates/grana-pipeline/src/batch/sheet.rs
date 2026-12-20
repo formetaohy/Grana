@@ -89,7 +89,7 @@ pub(super) fn write(
     })?;
     produced.push(SHEET_PNG);
     let mut lines = vec![grana_measure::csv::line(&[
-        "cell", "group", "dataset", "well", "row", "column", "field", "scene", "status",
+        "cell", "group", "plate", "dataset", "well", "row", "column", "field", "scene", "status",
     ])];
     let index = |value: Option<usize>| value.map_or_else(String::new, |value| value.to_string());
     for (index_of, dataset) in plan.datasets.iter().enumerate() {
@@ -97,11 +97,17 @@ pub(super) fn write(
             .as_ref()
             .map_or("skipped", |row| row.status.name());
         let cell = cells[index_of].map_or_else(String::new, |cell| cell.to_string());
+        let plate = if dataset.well_key().is_some() {
+            dataset.group()
+        } else {
+            ""
+        };
         lines.push(grana_measure::csv::line(&[
             &cell,
             dataset.group(),
+            plate,
             &dataset.title(),
-            dataset.plate_label().unwrap_or_default(),
+            dataset.well_label().unwrap_or_default(),
             &index(dataset.well_row()),
             &index(dataset.well_column()),
             &index(dataset.well_field()),

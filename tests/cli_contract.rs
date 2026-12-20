@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-const HELP_SECTION_BUDGET: usize = 634;
-const HELP_TOTAL_BUDGET: usize = 10740;
+const HELP_SECTION_BUDGET: usize = 653;
+const HELP_TOTAL_BUDGET: usize = 10958;
 const COMPACT_SECTION_BUDGET: usize = 185;
 const COMPACT_TOTAL_BUDGET: usize = 1434;
 const ERROR_SECTION_BUDGET: usize = 88;
-const ERROR_TOTAL_BUDGET: usize = 766;
+const ERROR_TOTAL_BUDGET: usize = 1488;
 const EVENT_SECTION_BUDGET: usize = 122;
 const EVENT_TOTAL_BUDGET: usize = 645;
 
@@ -839,6 +839,95 @@ fn error_codes_and_hints_match_snapshot() {
             "1x2",
             "--memory-budget",
             "1",
+        ],
+    );
+    record(
+        "render missing input",
+        &["render", "missing.czi", "out.png"],
+    );
+    record(
+        "render output format",
+        &[
+            "render", &tcyx, "out.xyz", "--width", "64", "--height", "64",
+        ],
+    );
+    record(
+        "render output size",
+        &[
+            "render",
+            &tcyx,
+            "small.png",
+            "--width",
+            "10",
+            "--height",
+            "10",
+        ],
+    );
+    record(
+        "deconvolve missing xml",
+        &[
+            "deconvolve",
+            "missing.xml",
+            "restored.ome.zarr",
+            "--na",
+            "1.4",
+            "--wavelength",
+            "0.52",
+        ],
+    );
+    record(
+        "deconvolve output target",
+        &[
+            "deconvolve",
+            "data.xml",
+            "spec.toml",
+            "--na",
+            "1.4",
+            "--wavelength",
+            "0.52",
+        ],
+    );
+    record(
+        "stitch missing tiles",
+        &["stitch", "missing_tiles", "out.ome.zarr", "1x2"],
+    );
+    record(
+        "stitch grid mismatch",
+        &["stitch", "tiles", "out.ome.zarr", "2x2"],
+    );
+    record(
+        "project missing input",
+        &[
+            "project",
+            "build",
+            "missing.zarr",
+            "recipe.toml",
+            "out.grana",
+        ],
+    );
+    record(
+        "analyze missing protocol",
+        &["analyze", "missing.toml", "out.ome.zarr", "results-missing"],
+    );
+    record(
+        "analyze missing datasets",
+        &[
+            "analyze",
+            "protocol.toml",
+            "missing_datasets",
+            "results-missing",
+        ],
+    );
+    record(
+        "analyze plate filter misses",
+        &[
+            "analyze",
+            "protocol.toml",
+            "out.ome.zarr",
+            "results-filter",
+            "--well",
+            "A01",
+            "--dry-run",
         ],
     );
     recorder.finish(ERROR_SECTION_BUDGET, ERROR_TOTAL_BUDGET, update);

@@ -7,28 +7,38 @@ use serde::{Deserialize, Serialize};
 
 const DEFAULT_JOBS: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WellKey {
+    label: String,
     row: usize,
     column: usize,
     field: usize,
 }
 
 impl WellKey {
-    pub fn new(row: usize, column: usize, field: usize) -> Self {
-        Self { row, column, field }
+    pub fn new(label: impl Into<String>, row: usize, column: usize, field: usize) -> Self {
+        Self {
+            label: label.into(),
+            row,
+            column,
+            field,
+        }
     }
 
-    pub fn row(self) -> usize {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn row(&self) -> usize {
         self.row
     }
 
-    pub fn column(self) -> usize {
+    pub fn column(&self) -> usize {
         self.column
     }
 
-    pub fn field(self) -> usize {
+    pub fn field(&self) -> usize {
         self.field
     }
 }
@@ -180,9 +190,9 @@ impl DatasetEntry {
             group: (!self.group.is_empty()).then(|| self.group.clone()),
             scene_name: self.scene_name.clone(),
             scene: Some(self.scene),
-            well_row: self.well.map(|well| well.row()),
-            well_column: self.well.map(|well| well.column()),
-            well_field: self.well.map(|well| well.field()),
+            well_row: self.well.as_ref().map(WellKey::row),
+            well_column: self.well.as_ref().map(WellKey::column),
+            well_field: self.well.as_ref().map(WellKey::field),
             plate: self.plate_label.clone(),
             protocol,
         })
@@ -196,13 +206,13 @@ impl DatasetEntry {
             && entry.scene().is_none_or(|scene| scene == self.scene)
             && entry
                 .well_row()
-                .is_none_or(|row| self.well.map(|well| well.row()) == Some(row))
+                .is_none_or(|row| self.well.as_ref().map(WellKey::row) == Some(row))
             && entry
                 .well_column()
-                .is_none_or(|column| self.well.map(|well| well.column()) == Some(column))
+                .is_none_or(|column| self.well.as_ref().map(WellKey::column) == Some(column))
             && entry
                 .well_field()
-                .is_none_or(|field| self.well.map(|well| well.field()) == Some(field))
+                .is_none_or(|field| self.well.as_ref().map(WellKey::field) == Some(field))
             && entry
                 .plate()
                 .is_none_or(|plate| self.plate_label.as_deref() == Some(plate))
@@ -263,20 +273,24 @@ impl DatasetEntry {
         }
     }
 
-    pub(crate) fn well_key(&self) -> Option<WellKey> {
-        self.well
+    pub fn well_key(&self) -> Option<&WellKey> {
+        self.well.as_ref()
+    }
+
+    pub fn well_label(&self) -> Option<&str> {
+        self.well.as_ref().map(WellKey::label)
     }
 
     pub(crate) fn well_row(&self) -> Option<usize> {
-        self.well.map(|well| well.row())
+        self.well.as_ref().map(WellKey::row)
     }
 
     pub(crate) fn well_column(&self) -> Option<usize> {
-        self.well.map(|well| well.column())
+        self.well.as_ref().map(WellKey::column)
     }
 
     pub(crate) fn well_field(&self) -> Option<usize> {
-        self.well.map(|well| well.field())
+        self.well.as_ref().map(WellKey::field)
     }
 
     pub(crate) fn plate_label(&self) -> Option<&str> {
@@ -448,7 +462,7 @@ fn plate_entries(root: &Path, plate: &grana_image::Plate) -> Vec<DatasetEntry> {
             entries.push(DatasetEntry::well(
                 path,
                 plate.name().to_string(),
-                WellKey::new(well.row(), well.column(), field.index()),
+                WellKey::new(well.label(), well.row(), well.column(), field.index()),
                 field.name().to_string(),
                 scene,
                 scenes,

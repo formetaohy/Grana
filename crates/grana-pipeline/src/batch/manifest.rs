@@ -133,8 +133,12 @@ impl RunDataset {
         self.plate.as_deref()
     }
 
-    pub fn well(&self) -> Option<WellKey> {
-        self.well
+    pub fn well(&self) -> Option<&WellKey> {
+        self.well.as_ref()
+    }
+
+    pub fn well_label(&self) -> Option<&str> {
+        self.well.as_ref().map(WellKey::label)
     }
 
     pub fn protocol(&self) -> ProtocolDigest {
@@ -182,7 +186,7 @@ impl RunDataset {
                 self.scene,
                 self.scenes,
                 self.scene_name.clone(),
-                self.well,
+                self.well.clone(),
                 self.plate.clone(),
             )
             .at_stitched(
@@ -344,7 +348,7 @@ pub(super) fn write(
                     scene: dataset.scene(),
                     scenes: dataset.scenes(),
                     scene_name: dataset.scene_name(),
-                    well: dataset.well_key(),
+                    well: dataset.well_key().cloned(),
                     plate: dataset.plate_label().map(str::to_string),
                     image_group: dataset.image_group().map(str::to_string),
                     selection: dataset.selection().paths(),

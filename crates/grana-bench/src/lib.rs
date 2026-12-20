@@ -17,7 +17,7 @@ pub use report::{
 };
 pub use s3::LocalS3;
 pub use suite::{
-    AnalyzeScenario, CacheScenario, Convention, DeconvolveScenario, HttpCacheScenario, Projection,
-    RenderScenario, S3Scenario, Scenario, ScenarioReport, StitchScenario, Suite, SuiteReport,
-    Transport, check_suite, check_text,
+    AnalyzeScenario, CacheScenario, Convention, DeconvolveScenario, HttpCacheScenario, PlateLayout,
+    Projection, RenderScenario, S3Scenario, Scenario, ScenarioReport, StitchScenario, Suite,
+    SuiteReport, Transport, check_suite, check_text,
 };

@@ -29,6 +29,7 @@ pub(crate) use overlay::overlays;
 pub(crate) use view::{Cache, KeyCache, Lens, RenderedScene, SceneCache};
 pub(crate) use viewport::Viewport;
 
+pub use export::display_orientation;
 pub use offline::{Offline, Outcome};
 pub use parallel::{
     ChunkEvent, ChunkReport, ParallelOutcome, Update, parallel_workers, run as run_parallel,

@@ -193,12 +193,51 @@ pub(crate) struct InspectArgs {
     pub selection: SelectionArgs,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PlateLayoutArg {
+    Well,
+    Field,
+}
+
+impl PlateLayoutArg {
+    pub(crate) fn layout(self) -> crate::overview::Layout {
+        match self {
+            Self::Well => crate::overview::Layout::Well,
+            Self::Field => crate::overview::Layout::Field,
+        }
+    }
+}
+
+#[derive(Args, Clone, Default)]
+pub(crate) struct PlateFilterArgs {
+    #[arg(
+        long = "well",
+        value_name = "WELL",
+        help = "Restrict to one or more wells such as C07; comma separated or repeatable"
+    )]
+    pub well: Vec<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Restrict to a zero-based field index within each well"
+    )]
+    pub field: Option<usize>,
+}
+
 #[derive(Args)]
 pub(crate) struct RenderArgs {
-    #[arg(help = "Dataset path, remote url or project to render")]
+    #[arg(help = "Dataset, plate, remote url or project to render")]
     pub input: String,
     #[arg(help = "Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames")]
     pub output: PathBuf,
+    #[arg(
+        long,
+        value_enum,
+        help = "Plate overview layout: one thumbnail per well or per field"
+    )]
+    pub layout: Option<PlateLayoutArg>,
+    #[command(flatten)]
+    pub plate: PlateFilterArgs,
     #[arg(long, help = "Zero-based series index")]
     pub series: Option<usize>,
     #[arg(long, help = "Output width in pixels")]
@@ -337,6 +376,8 @@ pub(crate) struct AnalyzeArgs {
         help = "Read pause, resume, cancel, adopt and correct commands from stdin"
     )]
     pub control: bool,
+    #[command(flatten)]
+    pub plate: PlateFilterArgs,
     #[command(flatten)]
     pub selection: SelectionArgs,
 }
@@ -768,8 +809,16 @@ pub(crate) enum BenchBaselineCommand {
 
 #[derive(Args)]
 pub(crate) struct BenchRenderArgs {
-    #[arg(help = "Dataset path or project to render")]
+    #[arg(help = "Dataset, plate or project to render")]
     pub input: String,
+    #[arg(
+        long,
+        value_enum,
+        help = "Plate overview layout: one thumbnail per well or per field"
+    )]
+    pub layout: Option<PlateLayoutArg>,
+    #[command(flatten)]
+    pub plate: PlateFilterArgs,
     #[arg(long, default_value_t = 512, help = "Output width in pixels")]
     pub width: u32,
     #[arg(long, default_value_t = 512, help = "Output height in pixels")]

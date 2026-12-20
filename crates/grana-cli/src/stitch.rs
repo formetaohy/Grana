@@ -37,11 +37,8 @@ pub(crate) fn run(arguments: StitchArgs) -> Result<String, Error> {
             let detail = error.to_string();
             let streaming = stream.streaming();
             let output = stream.finish();
-            Err(error
-                .with_hint(Some(
-                    "fix tile inputs or raise --memory-budget, then rerun with --resume",
-                ))
-                .streamed(detail, output, streaming))
+            let hint = crate::recovery::text_hint(crate::recovery::Command::Stitch, &detail);
+            Err(error.with_hint(hint).streamed(detail, output, streaming))
         }
     }
 }
@@ -112,8 +109,13 @@ fn execute(
         series: arguments.series,
         scene: arguments.scene,
     };
-    grana_plan::validate_target("stitch", &request.output, grana_plan::Shape::Directory)
-        .map_err(|error| Error::failed(error.to_string()))?;
+    grana_plan::validate_target("stitch", &request.output, grana_plan::Shape::Directory).map_err(
+        |error| {
+            Error::failed(error.to_string())
+                .coded(crate::Code::Output)
+                .with_hint(Some("choose a new output folder ending in .zarr or .ozx"))
+        },
+    )?;
     let fingerprint = grana_stitch::fingerprint(&request.tiles, request.options(), &cancel)
         .map_err(|error| Error::failed(format!("failed to fingerprint the tiles: {error}")))?;
     let chunks = match arguments.resume {

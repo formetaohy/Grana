@@ -77,10 +77,15 @@ Render a dataset or project to an image, figure, movie or frame sequence
 Usage: grana render [OPTIONS] <INPUT> <OUTPUT>
 
 Arguments:
-  <INPUT>   Dataset path, remote url or project to render
+  <INPUT>   Dataset, plate, remote url or project to render
   <OUTPUT>  Destination: .png, .tif, .svg, .pdf, .mp4, .mov or a folder for frames
 
 Options:
+      --layout <LAYOUT>              Plate overview layout: one thumbnail per well or per field
+                                     [possible values: well, field]
+      --well <WELL>                  Restrict to one or more wells such as C07; comma separated or
+                                     repeatable
+      --field <N>                    Restrict to a zero-based field index within each well
       --series <SERIES>              Zero-based series index
       --width <WIDTH>                Output width in pixels
       --height <HEIGHT>              Output height in pixels
@@ -143,6 +148,9 @@ Options:
       --dry-run              Print the validated plan and fingerprint without writing
       --events               Stream progress as line oriented events
       --control              Read pause, resume, cancel, adopt and correct commands from stdin
+      --well <WELL>          Restrict to one or more wells such as C07; comma separated or
+                             repeatable
+      --field <N>            Restrict to a zero-based field index within each well
       --group <GROUP>        Explicit zarr group path such as images/dapi
       --select <PATH>        Explicit element, table key or column path for an unlistable store;
                              repeatable
@@ -823,9 +831,14 @@ Benchmark a headless render and report decode, GPU and cache metrics
 Usage: grana bench render [OPTIONS] <INPUT>
 
 Arguments:
-  <INPUT>  Dataset path or project to render
+  <INPUT>  Dataset, plate or project to render
 
 Options:
+      --layout <LAYOUT>          Plate overview layout: one thumbnail per well or per field
+                                 [possible values: well, field]
+      --well <WELL>              Restrict to one or more wells such as C07; comma separated or
+                                 repeatable
+      --field <N>                Restrict to a zero-based field index within each well
       --width <WIDTH>            Output width in pixels [default: 512]
       --height <HEIGHT>          Output height in pixels [default: 512]
       --series <SERIES>          Zero-based series index

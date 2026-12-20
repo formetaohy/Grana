@@ -93,6 +93,8 @@ pub struct Plate {
     plate_type: Option<String>,
     rows: usize,
     columns: usize,
+    row_names: Vec<String>,
+    column_names: Vec<String>,
     wells: Vec<Well>,
     fields: Vec<Field>,
     planes_expected: u64,
@@ -125,6 +127,14 @@ impl Plate {
 
     pub fn columns(&self) -> usize {
         self.columns
+    }
+
+    pub fn row_names(&self) -> &[String] {
+        &self.row_names
+    }
+
+    pub fn column_names(&self) -> &[String] {
+        &self.column_names
     }
 
     pub fn wells(&self) -> &[Well] {
@@ -229,6 +239,12 @@ impl Plate {
                 planes_missing: 0,
             })
             .collect();
+        let row_names = (0..plate.rows())
+            .map(|row| plate.row_name(row).unwrap_or_default().to_string())
+            .collect();
+        let column_names = (0..plate.columns())
+            .map(|column| plate.column_name(column).unwrap_or_default().to_string())
+            .collect();
         Self {
             name: plate.name().to_string(),
             format: "zarr".to_string(),
@@ -236,6 +252,8 @@ impl Plate {
             plate_type: None,
             rows: plate.rows(),
             columns: plate.columns(),
+            row_names,
+            column_names,
             wells,
             fields,
             planes_expected: 0,
@@ -291,6 +309,12 @@ impl Plate {
             });
         }
         fields.sort_by_key(Field::series);
+        let row_names = (0..summary.rows)
+            .map(grana_format::core::plate::row_name)
+            .collect();
+        let column_names = (0..summary.columns)
+            .map(|column| format!("{:02}", column + 1))
+            .collect();
         Ok(Self {
             name,
             format: dataset.format().to_string(),
@@ -298,6 +322,8 @@ impl Plate {
             plate_type: summary.plate_type.clone(),
             rows: summary.rows as usize,
             columns: summary.columns as usize,
+            row_names,
+            column_names,
             wells,
             fields,
             planes_expected: summary.planes_expected,

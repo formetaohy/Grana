@@ -33,7 +33,7 @@ use gate::Gate;
 use pipeline::analyse;
 use resume::{Evidence, build, completed, digested, written_labels};
 
-pub use discover::{DatasetEntry, dataset_name, default_jobs, discover};
+pub use discover::{DatasetEntry, WellKey, dataset_name, default_jobs, discover};
 pub use grana_report::{
     Comparison, ComparisonReport, ComparisonSample, Interaction, Metric, Quality, Significance,
     interaction_table, significance_table,
@@ -751,7 +751,8 @@ fn execute(
         }
     }
     let mut summary = vec![grana_measure::csv::line(&[
-        "dataset", "group", "well", "row", "column", "field", "status", "objects", "detail",
+        "dataset", "group", "plate", "well", "row", "column", "field", "status", "objects",
+        "detail",
     ])];
     let all_resumed = !rows.is_empty()
         && rows.iter().all(|row| {
@@ -787,6 +788,34 @@ fn execute(
         &events,
         &mut produced,
     );
+    let plate_samples = plan
+        .datasets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, dataset)| {
+            let well = dataset.well_key()?;
+            let row = rows.get(index).and_then(Option::as_ref);
+            Some(grana_report::PlateSample {
+                plate: dataset.group().to_string(),
+                well: well.label().to_string(),
+                row: well.row(),
+                column: well.column(),
+                field: well.field(),
+                dataset: dataset.title(),
+                status: row.map_or("queued", |row| row.status.name()).to_string(),
+                quality: row.map_or_else(Vec::new, |row| row.quality.clone()),
+            })
+        })
+        .collect::<Vec<_>>();
+    if let Some(text) = grana_report::plate_table(&plate_samples) {
+        csv_output(
+            &plan.output,
+            artifact::PLATE_CSV,
+            text,
+            &events,
+            &mut produced,
+        );
+    }
     csv_output(
         &plan.output,
         artifact::QUALITY_CSV,
@@ -1137,10 +1166,16 @@ fn work(plan: &Plan, task: &Task<'_>) -> Row {
 
 fn row_line(dataset: &DatasetEntry, row: &Row) -> String {
     let index = |value: Option<usize>| value.map_or_else(String::new, |value| value.to_string());
+    let plate = if dataset.well_key().is_some() {
+        dataset.group()
+    } else {
+        ""
+    };
     grana_measure::csv::line(&[
         &dataset.title(),
         dataset.group(),
-        dataset.plate_label().unwrap_or_default(),
+        plate,
+        dataset.well_label().unwrap_or_default(),
         &index(dataset.well_row()),
         &index(dataset.well_column()),
         &index(dataset.well_field()),

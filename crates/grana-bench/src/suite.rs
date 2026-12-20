@@ -58,6 +58,13 @@ pub enum Convention {
     Radiological,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlateLayout {
+    Well,
+    Field,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suite {
@@ -101,6 +108,12 @@ pub struct RenderScenario {
     pub input: String,
     #[serde(default)]
     pub output: Option<String>,
+    #[serde(default)]
+    pub layout: Option<PlateLayout>,
+    #[serde(default)]
+    pub well: Vec<String>,
+    #[serde(default)]
+    pub field: Option<usize>,
     #[serde(default)]
     pub width: Option<u32>,
     #[serde(default)]
@@ -320,6 +333,34 @@ impl Suite {
                                 "the scenario {name} names an invalid relative output `{output}`"
                             ));
                         }
+                    }
+                    if render.well.iter().any(|well| well.trim().is_empty()) {
+                        return Err(format!("the scenario {name} lists an empty well filter"));
+                    }
+                    if render.layout.is_some()
+                        && render.output.as_deref().is_some_and(|output| {
+                            !matches!(
+                                Path::new(output)
+                                    .extension()
+                                    .and_then(|extension| extension.to_str())
+                                    .map(str::to_ascii_lowercase)
+                                    .as_deref(),
+                                Some("png" | "svg" | "pdf")
+                            )
+                        })
+                    {
+                        return Err(format!(
+                            "the scenario {name} renders a plate overview into png, svg or pdf"
+                        ));
+                    }
+                    if (render.layout.is_some()
+                        || !render.well.is_empty()
+                        || render.field.is_some())
+                        && render.series.is_some()
+                    {
+                        return Err(format!(
+                            "the scenario {name} combines a plate overview with a series"
+                        ));
                     }
                     if render.width == Some(0) || render.height == Some(0) {
                         return Err(format!(

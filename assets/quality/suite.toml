@@ -135,6 +135,17 @@ repeats = 1
 
 [[scenario]]
 kind = "render"
+name = "render-plate-overview"
+input = "../data/hcs/opera_zenodo7841360"
+output = "plate-overview.png"
+layout = "well"
+width = 96
+height = 96
+reference = "golden/render-plate-overview.png"
+repeats = 1
+
+[[scenario]]
+kind = "render"
 name = "render-movie-tcyx"
 input = "../data/tcyx.ome.zarr"
 output = "movie.mp4"

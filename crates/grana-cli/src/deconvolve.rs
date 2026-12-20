@@ -68,14 +68,13 @@ pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
                 crate::resources::report(&mut stream, limits, 0);
                 stream.failed(&error);
             }
-            let hint = match input.cancelled() {
-                true => None,
-                false => Some(
-                    "lower --jobs or raise --gpu-budget/--memory-budget, then rerun with --resume",
-                ),
-            };
             let cancelled = input.cancelled();
             let detail = error.to_string();
+            let hint = if cancelled {
+                None
+            } else {
+                crate::recovery::text_hint(crate::recovery::Command::Deconvolve, &detail)
+            };
             let streaming = stream.streaming();
             let output = stream.finish();
             let error = match cancelled {
@@ -211,7 +210,13 @@ fn execute(
         &arguments.output,
         grana_plan::Shape::Directory,
     )
-    .map_err(|error| Error::failed(error.to_string()))?;
+    .map_err(|error| {
+        Error::failed(error.to_string())
+            .coded(Code::Output)
+            .with_hint(Some(
+                "choose an output folder path ending in .zarr or an .ozx archive",
+            ))
+    })?;
     let settings = grana_stitch::Settings::new(arguments.iterations, arguments.tikhonov);
     let cancel = grana_sync::Cancel::new();
     let dataset = {

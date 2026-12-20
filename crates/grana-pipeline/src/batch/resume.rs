@@ -8,11 +8,18 @@ use grana_protocol::ProtocolDigest;
 use grana_report::Quality;
 use grana_volume::Fingerprint;
 
+use super::discover::WellKey;
 use super::{ANALYSIS_REVISION, RESULT};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatasetResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) well: Option<WellKey>,
     pub(super) protocol: ProtocolDigest,
     pub(super) build: String,
     pub(super) content: Fingerprint,
@@ -81,6 +88,18 @@ impl DatasetResult {
         toml::from_str::<Self>(&text)
             .map(Some)
             .map_err(|error| format!("failed to parse {}: {error}", path.display()))
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub fn well(&self) -> Option<&WellKey> {
+        self.well.as_ref()
     }
 
     pub fn protocol(&self) -> ProtocolDigest {
