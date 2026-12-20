@@ -1,12 +1,16 @@
+mod check;
 mod error;
 mod image;
 pub mod xml;
 
 use std::path::Path;
 
+pub(crate) use check::check;
 pub use error::Error;
 pub use image::{Image, Scene};
 pub use xml::{Affine, Channel, Registration, Setup, SpimData};
+
+pub(crate) const FORMAT_ID: &str = "bdv";
 
 pub fn is_bdv(path: &Path) -> bool {
     let xml = path

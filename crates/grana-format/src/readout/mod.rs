@@ -9,6 +9,10 @@ mod probe;
 mod reader;
 mod scene;
 
+pub(crate) fn registry() -> crate::core::Registry {
+    open::registry()
+}
+
 pub use error::Error;
 pub use family::Family;
 pub use image::Image;

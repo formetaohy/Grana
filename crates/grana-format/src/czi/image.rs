@@ -135,15 +135,15 @@ pub struct Image {
     identity: u64,
 }
 
-struct Document {
-    store: Store,
-    metadata: Metadata,
-    scenes: Vec<SceneLayout>,
-    interval: f32,
+pub(crate) struct Document {
+    pub(crate) store: Store,
+    pub(crate) metadata: Metadata,
+    pub(crate) scenes: Vec<SceneLayout>,
+    pub(crate) interval: f32,
 }
 
 impl Document {
-    fn read(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn read(path: &Path) -> Result<Self, Error> {
         let store = Store::open(crate::error::Format::Czi, path)?;
         let header = header::read(&store, path)?;
         let metadata = xml(&store, &header, path)?;

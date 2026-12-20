@@ -332,7 +332,7 @@ fn dataset_name(timepoint: u32, setup: u32, level: usize) -> String {
     format!("t{timepoint:05}/s{setup:02}/{level}/cells")
 }
 
-fn resolve(xml_path: &Path, data: &SpimData) -> PathBuf {
+pub(crate) fn resolve(xml_path: &Path, data: &SpimData) -> PathBuf {
     let target = PathBuf::from(&data.hdf5);
     if target.is_absolute() {
         return target;
@@ -341,7 +341,7 @@ fn resolve(xml_path: &Path, data: &SpimData) -> PathBuf {
     directory.join(&data.base).join(target)
 }
 
-fn probe(
+pub(crate) fn probe(
     file: &H5File,
     hdf5_path: &Path,
     name: &str,

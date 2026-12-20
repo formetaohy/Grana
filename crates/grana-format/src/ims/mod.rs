@@ -1,3 +1,4 @@
+mod check;
 mod codec;
 mod error;
 mod image;
@@ -8,8 +9,11 @@ mod store;
 use std::io::Read;
 use std::path::Path;
 
+pub(crate) use check::check;
 pub use error::Error;
 pub use image::{Image, Scene, dataset_name, scene_count, scenes};
+
+pub(crate) const FORMAT_ID: &str = "ims";
 pub use scene::{
     Diagnostic as ImportedDiagnostic, Filament as ImportedFilament, Frame as ImportedFrame,
     Imported, Kind as ImportedKind, Object as ImportedObject, Sample as ImportedSample,

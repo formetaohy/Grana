@@ -3,7 +3,7 @@ use crate::{JointGrid, JointView};
 const MARGIN: f64 = 0.05;
 const CANDIDATES: [u32; 10] = [128, 96, 64, 48, 32, 24, 16, 12, 8, 4];
 const HOST_FIXED: u64 = 32 * 32 * 32 * 4;
-pub(crate) const PARAMS_BYTES: u64 = 352;
+pub(crate) const PARAMS_BYTES: u64 = 368;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Box3 {

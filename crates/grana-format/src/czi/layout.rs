@@ -23,6 +23,10 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(crate) fn tiles(&self) -> &[Tile] {
+        &self.tiles
+    }
+
     pub(crate) fn tile(&self, index: usize) -> &Tile {
         &self.tiles[index]
     }

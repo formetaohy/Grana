@@ -158,6 +158,9 @@ pub struct JointView<'a> {
     pub(crate) pixels: JointPixels<'a>,
     pub(crate) kernel_dims: [u32; 3],
     pub(crate) kernel: &'a [f32],
+    pub(crate) kernel_layers: u32,
+    pub(crate) kernel_band: u32,
+    pub(crate) kernel_voxels: u32,
     pub(crate) forward: [[f32; 3]; 3],
     pub(crate) forward_offset: [f32; 3],
     pub(crate) inverse: [[f32; 3]; 3],
@@ -170,14 +173,16 @@ impl<'a> JointView<'a> {
         dims: [u32; 3],
         spacing: [f32; 3],
         pixels: impl Into<JointPixels<'a>>,
-        kernel_dims: [u32; 3],
-        kernel: &'a [f32],
+        kernel: &'a KernelBank,
         forward: [[f32; 3]; 3],
         forward_offset: [f32; 3],
         inverse: [[f32; 3]; 3],
         inverse_offset: [f32; 3],
     ) -> Self {
         let pixels = pixels.into();
+        let kernel_dims = kernel.dims();
+        let kernel_voxels = u32::try_from(kernel.voxels())
+            .expect("a joint view kernel fits the uniform address space");
         assert!(
             dims.iter().all(|extent| *extent > 0)
                 && kernel_dims
@@ -193,15 +198,15 @@ impl<'a> JointView<'a> {
             );
         }
         assert_eq!(
-            kernel.len() as u64,
-            u64::from(kernel_dims[0]) * u64::from(kernel_dims[1]) * u64::from(kernel_dims[2]),
-            "a joint view kernel holds every tap of its extent"
+            kernel.values().len() as u64,
+            u64::from(kernel_voxels) * u64::from(kernel.layers()),
+            "a joint view kernel bank holds every tap of every layer"
         );
         assert!(
             spacing
                 .iter()
                 .all(|value| value.is_finite() && *value > 0.0)
-                && kernel.iter().all(|value| value.is_finite())
+                && kernel.values().iter().all(|value| value.is_finite())
                 && forward
                     .iter()
                     .chain(inverse.iter())
@@ -230,7 +235,10 @@ impl<'a> JointView<'a> {
             spacing,
             pixels,
             kernel_dims,
-            kernel,
+            kernel: kernel.values(),
+            kernel_layers: kernel.layers(),
+            kernel_band: kernel.band(),
+            kernel_voxels,
             forward,
             forward_offset,
             inverse,

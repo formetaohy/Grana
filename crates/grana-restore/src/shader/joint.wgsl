@@ -21,6 +21,7 @@ struct Params {
     q_origin: vec4<u32>,
     p_dims: vec4<u32>,
     p_origin: vec4<u32>,
+    kernel_bank: vec4<u32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -191,14 +192,17 @@ fn blur(@builtin(global_invocation_id) id: vec3<u32>) {
     let r_origin = params.r_origin.xyz;
     var total = 0.0;
     for (var tz = 0u; tz < params.kernel_dims.z; tz += 1u) {
+        let source_z = mirrored(i32(q.z) + i32(tz) - c.z, view_dims.z);
+        let layer = min(source_z / max(params.kernel_bank.y, 1u), params.kernel_bank.x - 1u);
+        let layer_base = layer * params.kernel_bank.z;
         for (var ty = 0u; ty < params.kernel_dims.y; ty += 1u) {
-            let weights = params.kernel_dims.x * (ty + params.kernel_dims.y * tz);
+            let weights = layer_base + params.kernel_dims.x * (ty + params.kernel_dims.y * tz);
             for (var tx = 0u; tx < params.kernel_dims.x; tx += 1u) {
                 let at = vec3<i32>(q) + vec3<i32>(i32(tx), i32(ty), i32(tz)) - c;
                 let source = vec3<u32>(
                     mirrored(at.x, view_dims.x),
                     mirrored(at.y, view_dims.y),
-                    mirrored(at.z, view_dims.z),
+                    source_z,
                 ) - r_origin;
                 total += taps[weights + tx] * projected[local_cell(source.x, source.y, source.z, r_dims)];
             }
@@ -230,15 +234,18 @@ fn correct(@builtin(global_invocation_id) id: vec3<u32>) {
     let q_origin = params.q_origin.xyz;
     var total = 0.0;
     for (var tz = 0u; tz < params.kernel_dims.z; tz += 1u) {
+        let source_z = mirrored(i32(p.z) + i32(tz) - c.z, view_dims.z);
+        let layer = min(source_z / max(params.kernel_bank.y, 1u), params.kernel_bank.x - 1u);
+        let layer_base = layer * params.kernel_bank.z;
         let flipped_z = params.kernel_dims.z - 1u - tz;
         for (var ty = 0u; ty < params.kernel_dims.y; ty += 1u) {
-            let weights = params.kernel_dims.x * (params.kernel_dims.y - 1u - ty + params.kernel_dims.y * flipped_z);
+            let weights = layer_base + params.kernel_dims.x * (params.kernel_dims.y - 1u - ty + params.kernel_dims.y * flipped_z);
             for (var tx = 0u; tx < params.kernel_dims.x; tx += 1u) {
                 let at = vec3<i32>(p) + vec3<i32>(i32(tx), i32(ty), i32(tz)) - c;
                 let source = vec3<u32>(
                     mirrored(at.x, view_dims.x),
                     mirrored(at.y, view_dims.y),
-                    mirrored(at.z, view_dims.z),
+                    source_z,
                 ) - q_origin;
                 let weight = taps[weights + params.kernel_dims.x - 1u - tx];
                 total += weight * measured_tile[local_cell(source.x, source.y, source.z, q_dims)];

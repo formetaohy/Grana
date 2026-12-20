@@ -7,6 +7,7 @@ const ZARR_HINT: &str = "inspect the metadata named in the error or re-export th
 const PROJECT_HINT: &str = "re-save the project with grana project build or grana analyze, or inspect the failing field in the error";
 const DIGEST_HINT: &str =
     "re-run the command that wrote the artifact or remove the corrupted output";
+const RAW_HINT: &str = "check the input path; validate covers protocols, OME-Zarr and SpatialData stores, grana projects and raw microscopy formats";
 
 pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
     let target = &arguments.target;
@@ -28,13 +29,19 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         }
         return validate_zarr(target);
     }
+    if target.exists()
+        && let Some(report) = grana_format::validate::check(target)
+            .map_err(|error| Error::hinted(error.to_string(), RAW_HINT))?
+    {
+        return validate_raw(target, report);
+    }
     if !target.is_file() {
         return Err(Error::hinted(
             format!(
-                "{} is not a protocol, OME-Zarr store, SpatialData store or grana project",
+                "{} is not a protocol, OME-Zarr store, SpatialData store, grana project or raw microscopy file",
                 target.display()
             ),
-            ZARR_HINT,
+            RAW_HINT,
         ));
     }
     let protocol = grana_protocol::Protocol::read(target)?;
@@ -50,6 +57,111 @@ pub(crate) fn run(arguments: ValidateArgs) -> Result<String, Error> {
         }
     }
     Ok(output)
+}
+
+fn validate_raw(target: &Path, report: grana_format::validate::Report) -> Result<String, Error> {
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "{} {} {}",
+        if report.ok() { "ok" } else { "failed" },
+        report.format(),
+        target.display()
+    ));
+    lines.push(format!("format {}", report.name()));
+    if let Some(summary) = report.summary() {
+        lines.push(format!("scenes {}", summary.scenes()));
+        lines.push(format!(
+            "extent {}x{}x{}",
+            summary.extent()[0],
+            summary.extent()[1],
+            summary.extent()[2]
+        ));
+        if let Some(spacing) = summary.spacing() {
+            lines.push(format!(
+                "spacing {} {} {}",
+                spacing[0], spacing[1], spacing[2]
+            ));
+        }
+        lines.push(format!(
+            "channels {} frames {}",
+            summary.channels(),
+            summary.frames()
+        ));
+        for (index, name) in summary.channel_names().iter().enumerate() {
+            lines.push(format!("channel {index} {name}"));
+        }
+        lines.push(format!("levels {}", summary.levels()));
+    } else if let Some(summary) = image_summary(target) {
+        lines.push(summary);
+    }
+    if let Some(acquisition) = report.acquisition() {
+        let expected = acquisition
+            .expected_planes
+            .map_or_else(|| "-".to_string(), |expected| expected.to_string());
+        lines.push(format!(
+            "acquisition {} complete_planes={} expected_planes={expected} tail_bytes={}",
+            acquisition.state.as_str(),
+            acquisition.complete_planes,
+            acquisition.tail_bytes
+        ));
+    }
+    for finding in report.findings() {
+        let offset = finding
+            .offset
+            .map_or_else(String::new, |offset| format!(" offset={offset}"));
+        lines.push(format!(
+            "finding {} {} {}{offset}",
+            finding.severity.as_str(),
+            finding.code,
+            finding.message
+        ));
+    }
+    let output = format!("{}\n", lines.join("\n"));
+    if report.ok() {
+        return Ok(output);
+    }
+    let errors = report
+        .findings()
+        .iter()
+        .filter(|finding| finding.severity == grana_format::core::Severity::Error)
+        .count();
+    let warnings = report
+        .findings()
+        .iter()
+        .filter(|finding| finding.severity == grana_format::core::Severity::Warning)
+        .count();
+    Err(Error::failed_with(
+        format!(
+            "the {} file at {} failed integrity validation ({errors} error(s), {warnings} warning(s))",
+            report.name(),
+            target.display()
+        ),
+        output,
+    )
+    .with_hint(report.repair_hint()))
+}
+
+fn image_summary(target: &Path) -> Option<String> {
+    let source = grana_image::Source::file_series(target.to_path_buf(), 0);
+    let image = grana_image::Image::open_stored_with_cache(&source, None).ok()?;
+    let pyramid = image.pyramid();
+    let extent = pyramid.level(0).extent();
+    let spacing = pyramid.level(0).spacing();
+    let mut lines = vec![
+        format!("scenes {}", image.series().len()),
+        format!("extent {}x{}x{}", extent.x(), extent.y(), extent.z()),
+        format!("spacing {} {} {}", spacing.x(), spacing.y(), spacing.z()),
+        format!(
+            "channels {} frames {}",
+            pyramid.channel_count(),
+            pyramid.frame_count()
+        ),
+    ];
+    for (index, channel) in pyramid.channels().iter().enumerate() {
+        lines.push(format!("channel {index} {}", channel.name()));
+    }
+    lines.push(format!("levels {}", pyramid.level_count()));
+    Some(lines.join("\n"))
 }
 
 fn is_zarr(path: &Path) -> bool {

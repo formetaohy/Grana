@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 use grana_event::{Control as Input, Stage, Stream};
 use grana_optics::{Psf, PsfParams};
 
 use crate::Error;
 use crate::command::DeconvolveArgs;
+
+type PsfTable = BTreeMap<u32, (Psf, String)>;
 
 pub(crate) fn run(arguments: DeconvolveArgs) -> Result<String, Error> {
     grana_log::memory::reset_peak();
@@ -93,6 +98,215 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+fn parse_channels(values: &[String], available: &[u32]) -> Result<Vec<u32>, Error> {
+    let mut tokens = Vec::new();
+    for value in values {
+        for part in value.split(',') {
+            let part = part.trim();
+            if !part.is_empty() {
+                tokens.push(part);
+            }
+        }
+    }
+    if tokens.is_empty() {
+        return Err(Error::invalid_hint(
+            "--channel needs at least one channel id or all",
+            "pass --channel <id>, a comma separated list such as --channel 0,1 or --channel all",
+        ));
+    }
+    if tokens.iter().any(|token| token.eq_ignore_ascii_case("all")) {
+        if tokens.len() != 1 {
+            return Err(Error::invalid_hint(
+                "--channel all cannot be combined with channel ids",
+                "pass --channel all or a comma separated list of channel ids",
+            ));
+        }
+        return Ok(available.to_vec());
+    }
+    let list = available
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut selected = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let id: u32 = token.parse().map_err(|_| {
+            Error::invalid_hint(
+                format!("the channel selector `{token}` is not a channel id or `all`"),
+                "pass --channel <id>, a comma separated list such as --channel 0,1 or --channel all",
+            )
+        })?;
+        if !available.contains(&id) {
+            return Err(Error::invalid_hint(
+                format!("the dataset holds channels {list} and channel {id} was requested"),
+                "choose one of the dataset channels listed in the error or pass --channel all",
+            ));
+        }
+        if selected.contains(&id) {
+            return Err(Error::invalid_hint(
+                format!("channel {id} is selected more than once"),
+                "list each channel once",
+            ));
+        }
+        selected.push(id);
+    }
+    Ok(selected)
+}
+
+fn parse_psf_entries(
+    entries: &[String],
+) -> Result<(Option<PathBuf>, BTreeMap<u32, PathBuf>), Error> {
+    let mut bare = None;
+    let mut mapped = BTreeMap::new();
+    for entry in entries {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            return Err(Error::invalid_hint(
+                "--psf needs a file path or CHANNEL=FILE mapping",
+                "pass --psf <file> or --psf CHANNEL=FILE",
+            ));
+        }
+        let mapping = trimmed.split_once('=').and_then(|(left, right)| {
+            left.trim()
+                .parse::<u32>()
+                .ok()
+                .map(|channel| (channel, right.trim().to_string()))
+        });
+        if let Some((channel, file)) = mapping {
+            if file.is_empty() {
+                return Err(Error::invalid_hint(
+                    format!("--psf {channel}= names no point spread function file"),
+                    "pass --psf CHANNEL=FILE with a toml point spread function path",
+                ));
+            }
+            if mapped.insert(channel, PathBuf::from(file)).is_some() {
+                return Err(Error::invalid_hint(
+                    format!("--psf maps channel {channel} more than once"),
+                    "map each channel to one point spread function file",
+                ));
+            }
+        } else {
+            if bare.is_some() {
+                return Err(Error::invalid_hint(
+                    "only one unmapped --psf file can be given",
+                    "map extra point spread function files with --psf CHANNEL=FILE",
+                ));
+            }
+            bare = Some(PathBuf::from(trimmed));
+        }
+    }
+    Ok((bare, mapped))
+}
+
+fn read_psf(path: &Path) -> Result<(Psf, String), Error> {
+    let bytes = std::fs::read(path).map_err(|error| {
+        Error::failed(format!(
+            "failed to read the point spread function {}: {error}",
+            path.display()
+        ))
+    })?;
+    let psf = Psf::read_file(path).map_err(|detail| {
+        Error::failed(format!(
+            "failed to read the point spread function {}: {detail}",
+            path.display()
+        ))
+    })?;
+    Ok((
+        psf,
+        format!("file:{}", hex(&grana_file::sha256_bytes(&bytes))),
+    ))
+}
+
+fn resolve_psf(arguments: &DeconvolveArgs, selected: &[u32]) -> Result<(PsfTable, String), Error> {
+    let mut entries = BTreeMap::new();
+    if !arguments.psf.is_empty() {
+        if arguments.na.is_some() || arguments.wavelength.is_some() {
+            return Err(Error::invalid_hint(
+                "pass either a point spread function file or optical parameters",
+                "pass either --psf <file> or both --na and --wavelength, not both forms",
+            ));
+        }
+        let (bare, mapped) = parse_psf_entries(&arguments.psf)?;
+        let selected_list = selected
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        for channel in mapped.keys() {
+            if !selected.contains(channel) {
+                return Err(Error::invalid_hint(
+                    format!(
+                        "--psf maps channel {channel}, which is not selected (selected channels: {selected_list})"
+                    ),
+                    "map only selected channels or add the channel to --channel",
+                ));
+            }
+        }
+        let mut files: BTreeMap<PathBuf, (Psf, String)> = BTreeMap::new();
+        for &channel in selected {
+            let path = if let Some(path) = mapped.get(&channel) {
+                path.clone()
+            } else if let Some(path) = &bare {
+                path.clone()
+            } else {
+                return Err(Error::invalid_hint(
+                    format!("no point spread function was mapped to selected channel {channel}"),
+                    "pass --psf <file> or map every selected channel with --psf CHANNEL=FILE",
+                ));
+            };
+            if !files.contains_key(&path) {
+                files.insert(path.clone(), read_psf(&path)?);
+            }
+            let held = files
+                .get(&path)
+                .expect("the point spread function was read into the cache");
+            entries.insert(channel, held.clone());
+        }
+    } else {
+        let (Some(na), Some(wavelength)) = (arguments.na, arguments.wavelength) else {
+            return Err(Error::invalid_hint(
+                "pass either --psf or both --na and --wavelength",
+                "pass --psf <file> or both --na and --wavelength",
+            ));
+        };
+        let Some(params) = PsfParams::checked(
+            na,
+            wavelength,
+            arguments.immersion,
+            arguments.sample,
+            arguments.depth,
+        ) else {
+            return Err(Error::invalid_hint(
+                "the optical parameters lie outside their physical ranges",
+                "check --na, --wavelength, --immersion, --sample and --depth",
+            ));
+        };
+        let key = format!(
+            "params:{}:{}:{}:{}:{}",
+            na.to_bits(),
+            wavelength.to_bits(),
+            arguments.immersion.to_bits(),
+            arguments.sample.to_bits(),
+            arguments.depth.to_bits()
+        );
+        let psf = Psf::theoretical(params);
+        for &channel in selected {
+            entries.insert(channel, (psf.clone(), key.clone()));
+        }
+    }
+    let key = selected
+        .iter()
+        .map(|channel| {
+            let held = entries
+                .get(channel)
+                .expect("every selected channel holds a point spread function");
+            format!("{channel}={}", held.1)
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    Ok((entries, key))
+}
+
 fn execute(
     arguments: DeconvolveArgs,
     stream: &mut Stream,
@@ -112,60 +326,6 @@ fn execute(
         )
     })?;
     let xml_digest = hex(&grana_file::sha256_bytes(&xml_bytes));
-    let (psf, psf_key) = match &arguments.psf {
-        Some(path) => {
-            if arguments.na.is_some() || arguments.wavelength.is_some() {
-                return Err(Error::invalid_hint(
-                    "pass either a point spread function file or optical parameters",
-                    "pass either --psf <file> or both --na and --wavelength, not both forms",
-                ));
-            }
-            let bytes = std::fs::read(path).map_err(|error| {
-                Error::failed(format!(
-                    "failed to read the point spread function {}: {error}",
-                    path.display()
-                ))
-            })?;
-            let psf = Psf::read_file(path).map_err(|detail| {
-                Error::failed(format!(
-                    "failed to read the point spread function: {detail}"
-                ))
-            })?;
-            (
-                psf,
-                format!("file:{}", hex(&grana_file::sha256_bytes(&bytes))),
-            )
-        }
-        None => {
-            let (Some(na), Some(wavelength)) = (arguments.na, arguments.wavelength) else {
-                return Err(Error::invalid_hint(
-                    "pass either --psf or both --na and --wavelength",
-                    "pass --psf <file> or both --na and --wavelength",
-                ));
-            };
-            let Some(params) = PsfParams::checked(
-                na,
-                wavelength,
-                arguments.immersion,
-                arguments.sample,
-                arguments.depth,
-            ) else {
-                return Err(Error::invalid_hint(
-                    "the optical parameters lie outside their physical ranges",
-                    "check --na, --wavelength, --immersion, --sample and --depth",
-                ));
-            };
-            let key = format!(
-                "params:{}:{}:{}:{}:{}",
-                na.to_bits(),
-                wavelength.to_bits(),
-                arguments.immersion.to_bits(),
-                arguments.sample.to_bits(),
-                arguments.depth.to_bits()
-            );
-            (Psf::theoretical(params), key)
-        }
-    };
     if !(1..=1000).contains(&arguments.iterations)
         || !arguments.tikhonov.is_finite()
         || arguments.tikhonov < 0.0
@@ -175,6 +335,21 @@ fn execute(
             "use 1 to 1000 iterations and a finite non-negative --tikhonov",
         ));
     }
+    let data = grana_format::bdv::xml::parse(&arguments.xml).map_err(|error| {
+        Error::hinted(
+            format!("failed to read the BDV dataset: {error}"),
+            "check the BDV xml path and its referenced dataset files",
+        )
+    })?;
+    let mut available = data
+        .setups
+        .iter()
+        .map(|setup| setup.channel_id())
+        .collect::<Vec<_>>();
+    available.sort_unstable();
+    available.dedup();
+    let selected = parse_channels(&arguments.channel, &available)?;
+    let (psfs, psf_key) = resolve_psf(&arguments, &selected)?;
     grana_plan::validate_target(
         "deconvolve",
         &arguments.output,
@@ -183,16 +358,25 @@ fn execute(
     .map_err(|error| Error::failed(error.to_string()))?;
     let settings = grana_stitch::Settings::new(arguments.iterations, arguments.tikhonov);
     let cancel = grana_sync::Cancel::new();
-    let dataset = grana_stitch::load_bdv(
-        &arguments.xml,
-        arguments.timepoint,
-        arguments.channel,
-        &|_| psf.clone(),
-    )
+    let dataset = {
+        let lookup = |channel: u32| {
+            psfs.get(&channel)
+                .expect("every selected channel has a point spread function")
+                .0
+                .clone()
+        };
+        grana_stitch::load(
+            &arguments.xml,
+            &data,
+            arguments.timepoint,
+            &selected,
+            &lookup,
+        )
+    }
     .map_err(|detail| {
         Error::hinted(
             format!("failed to read the BDV dataset: {detail}"),
-            "check the BDV xml path, its referenced dataset files, --timepoint and --channel",
+            "check the BDV xml path, its referenced dataset files, --timepoint, --channel and --psf",
         )
     })?;
     let views = dataset.views().len();
@@ -204,14 +388,24 @@ fn execute(
             .and_then(|path| std::fs::metadata(path).ok())
             .map(|metadata| format!("{}:{}", metadata.len(), grana_file::modified(&metadata)))
             .unwrap_or_default();
-        view_key.push_str(&format!("|{}|{}|{metadata}", source.label(), view.series()));
+        view_key.push_str(&format!(
+            "|{}|{}|{}|{metadata}",
+            view.group(),
+            source.label(),
+            view.series()
+        ));
     }
+    let channel_list = selected
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     let extent = dataset.extent();
     let spacing = dataset.spacing();
     let fingerprint = grana_plan::Fingerprint::new("deconvolve")
         .field("xml", xml_digest)
         .field("timepoint", arguments.timepoint.to_string())
-        .field("channel", arguments.channel.to_string())
+        .field("channels", channel_list.clone())
         .field("iterations", arguments.iterations.to_string())
         .field("tikhonov", arguments.tikhonov.to_bits().to_string())
         .field("psf", psf_key)
@@ -235,7 +429,19 @@ fn execute(
         false => 0,
     };
     let iterations = match arguments.resume {
-        true => grana_stitch::saved_iterations(&arguments.output, &fingerprint),
+        true => {
+            let mut total = 0u32;
+            let mut found = false;
+            for channel in &selected {
+                if let Some(saved) =
+                    grana_stitch::saved_iterations(&arguments.output, &fingerprint, *channel)
+                {
+                    found = true;
+                    total = total.saturating_add(saved);
+                }
+            }
+            found.then_some(total)
+        }
         false => None,
     };
     let saved = chunks + iterations.map_or(0, |iteration| (iteration as usize).max(1));
@@ -249,8 +455,8 @@ fn execute(
             .step(
                 "open",
                 format!(
-                    "{} views at timepoint {} channel {}",
-                    views, arguments.timepoint, arguments.channel
+                    "{} views at timepoint {} channels {}",
+                    views, arguments.timepoint, channel_list
                 ),
             )
             .step(
@@ -274,8 +480,9 @@ fn execute(
                 "write",
                 match arguments.scene {
                     true => format!(
-                        "write ome-zarr 0.6 scene with {} views and restored volume to {}",
+                        "write ome-zarr 0.6 scene with {} views and {} restored channels to {}",
                         views,
+                        selected.len(),
                         arguments.output.display()
                     ),
                     false => format!("write ome-zarr to {}", arguments.output.display()),
@@ -299,7 +506,7 @@ fn execute(
     }
     let mut current: Option<grana_stitch::Stage> = None;
     let mut budget_failure: Option<String> = None;
-    let mut last_edge: Option<u32> = None;
+    let mut last_edge: Option<(u32, u32)> = None;
     let monitor = |stream: &mut Stream,
                    cancel: &grana_sync::Cancel,
                    budget_failure: &mut Option<String>| {
@@ -341,13 +548,21 @@ fn execute(
                 }
                 stream.progress(stage.name(), done, total);
             }
-            grana_stitch::DeconvolveUpdate::Retry { attempt, detail } => {
+            grana_stitch::DeconvolveUpdate::Retry {
+                channel,
+                attempt,
+                detail,
+            } => {
                 grana_metric::retry();
                 crate::resources::evict_decode(stream, "deconvolve-retry");
                 monitor(stream, &cancel, &mut budget_failure);
-                stream.emit("retry", format!("tile attempt={attempt} {detail}"));
+                stream.emit(
+                    "retry",
+                    format!("channel={channel} tile attempt={attempt} {detail}"),
+                );
             }
             grana_stitch::DeconvolveUpdate::Plan {
+                channel,
                 edge,
                 bytes,
                 total_bytes,
@@ -355,28 +570,29 @@ fn execute(
             } => {
                 grana_metric::observe_gpu(total_bytes);
                 if edge != 0
-                    && let Some(previous) = last_edge
+                    && let Some((previous_channel, previous)) = last_edge
+                    && previous_channel == channel
                     && edge < previous
                 {
                     stream.emit(
                         "budget",
                         format!(
-                            "action=shrink tile_edge={edge} previous_edge={previous} bytes={bytes} total_bytes={total_bytes} budget_bytes={budget_bytes}"
+                            "action=shrink channel={channel} tile_edge={edge} previous_edge={previous} bytes={bytes} total_bytes={total_bytes} budget_bytes={budget_bytes}"
                         ),
                     );
                 }
                 if edge != 0 {
-                    last_edge = Some(edge);
+                    last_edge = Some((channel, edge));
                 }
                 stream.emit(
                     "chunk",
                     format!(
-                        "plan edge={edge} bytes={bytes} total_bytes={total_bytes} budget_bytes={budget_bytes}"
+                        "plan channel={channel} edge={edge} bytes={bytes} total_bytes={total_bytes} budget_bytes={budget_bytes}"
                     ),
                 );
                 monitor(stream, &cancel, &mut budget_failure);
             }
-            grana_stitch::DeconvolveUpdate::Gpu { bytes } => {
+            grana_stitch::DeconvolveUpdate::Gpu { bytes, .. } => {
                 grana_metric::observe_gpu(bytes);
             }
         }
@@ -434,19 +650,23 @@ fn execute(
         width = summary.width(),
         height = summary.height(),
         depth = summary.depth(),
-        channel = arguments.channel,
+        channels = %channel_list,
         views,
         "the deconvolved volume was written"
     );
     grana_artifact::record_path_with("deconvolve", &arguments.output, Some(&fingerprint))
         .map_err(|error| Error::failed(format!("the deconvolution finished but {error}")))?;
     let mebibytes = summary.bytes() as f64 / (1024.0 * 1024.0);
+    let label = if selected.len() == 1 {
+        format!("channel {}", selected[0])
+    } else {
+        format!("channels {channel_list}")
+    };
     Ok(format!(
-        "deconvolved {}x{}x{} channel {} {views} views {} levels {mebibytes:.1} MiB\n{}\n",
+        "deconvolved {}x{}x{} {label} {views} views {} levels {mebibytes:.1} MiB\n{}\n",
         summary.width(),
         summary.height(),
         summary.depth(),
-        arguments.channel,
         summary.levels(),
         arguments.output.display()
     ))

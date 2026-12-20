@@ -371,6 +371,12 @@ impl FrameLayout {
         })
     }
 
+    pub(crate) fn frame_count(&self) -> u32 {
+        self.order
+            .iter()
+            .fold(1u32, |total, (_, count)| total.saturating_mul(*count))
+    }
+
     pub(crate) fn frame_index(&self, position: u32, time: u32, depth: u32) -> u64 {
         let mut index = 0u64;
         let (mut held_position, mut held_time, mut held_depth) = (position, time, depth);

@@ -63,29 +63,29 @@ struct ViewSpec {
     component: u32,
 }
 
-struct LegacyData {
-    codestreams: Vec<(u64, u64)>,
+pub(crate) struct LegacyData {
+    pub(crate) codestreams: Vec<(u64, u64)>,
     planes: usize,
     plane_components: Vec<u32>,
     cache: std::sync::Mutex<Option<(usize, Arc<plane::DecodedPlane>)>>,
 }
 
-struct Document {
-    store: Store,
-    format: VoxelFormat,
-    compression: i64,
+pub(crate) struct Document {
+    pub(crate) store: Store,
+    pub(crate) format: VoxelFormat,
+    pub(crate) compression: i64,
     stride: usize,
-    frame_bytes: usize,
+    pub(crate) frame_bytes: usize,
     components: u32,
-    layout: FrameLayout,
+    pub(crate) layout: FrameLayout,
     views: Vec<ViewSpec>,
-    frame_chunks: HashMap<u32, u64>,
-    scenes: Vec<Scene>,
-    extent: Extent,
-    spacing: Spacing,
+    pub(crate) frame_chunks: HashMap<u32, u64>,
+    pub(crate) scenes: Vec<Scene>,
+    pub(crate) extent: Extent,
+    pub(crate) spacing: Spacing,
     calibration: Calibration,
     interval: f32,
-    legacy: Option<LegacyData>,
+    pub(crate) legacy: Option<LegacyData>,
 }
 
 pub struct Image {
@@ -114,7 +114,7 @@ pub fn dataset_name(path: &Path) -> String {
 }
 
 impl Document {
-    fn open(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn open(path: &Path) -> Result<Self, Error> {
         let store = Store::open(crate::error::Format::Nd2, path)?;
         if crate::nd2::legacy::is_legacy(&store) {
             return Self::open_legacy(store, path);

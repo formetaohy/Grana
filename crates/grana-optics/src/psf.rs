@@ -358,6 +358,16 @@ pub struct KernelBank {
 }
 
 impl KernelBank {
+    pub fn single(kernel: Kernel, planes: u32) -> Self {
+        assert!(planes > 0, "a kernel bank covers at least one plane");
+        Self {
+            dims: kernel.dims(),
+            values: kernel.values().to_vec(),
+            band: planes,
+            layers: 1,
+        }
+    }
+
     pub fn new(params: PsfParams, spacing: Spacing, planes: u32) -> Self {
         assert!(planes > 0, "a kernel bank covers at least one plane");
         let span = (planes - 1) as f32 * spacing.z();

@@ -16,8 +16,8 @@ pub use compute::{saved_iterations, saved_registration};
 pub use manifest::{current, fingerprint};
 pub use mosaic::{Edge, Offset, Plane, Side, estimate, solve};
 pub use multiview::{
-    Dataset, DeconvolveRequest, DeconvolveUpdate, Reconstruction, Settings, View, deconvolve,
-    deconvolve_to,
+    Channel, Dataset, DeconvolveRequest, DeconvolveUpdate, Reconstruction, Settings, View,
+    deconvolve, deconvolve_to,
 };
 pub use run::{Request, Stage, Summary, stitch, stitch_resumable, stitch_resumable_budgeted};
 pub use tile::{Folder, folder, folder_remote};

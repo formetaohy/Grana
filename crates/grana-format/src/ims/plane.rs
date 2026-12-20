@@ -190,6 +190,39 @@ impl PlaneDataset {
             }
             _ => Storage::Library,
         };
+        let file_len = store.length();
+        let outside = |detail: String| {
+            crate::error::Error::read(crate::error::Format::Ims, file_path, detail)
+        };
+        match &storage {
+            Storage::Contiguous { address } => {
+                let needed = shape[0]
+                    .checked_mul(shape[1])
+                    .and_then(|cells| cells.checked_mul(shape[2]))
+                    .and_then(|cells| cells.checked_mul(format.bytes() as u64))
+                    .ok_or_else(|| outside(format!("{path}: plane size overflows")))?;
+                if address.checked_add(needed).is_none_or(|end| end > file_len) {
+                    return Err(outside(format!(
+                        "{path}: the plane data runs past the end of the {file_len}-byte file (truncated)"
+                    )));
+                }
+            }
+            Storage::Chunked { chunks, .. } => {
+                for chunk in chunks.values() {
+                    if chunk
+                        .address
+                        .checked_add(chunk.size)
+                        .is_none_or(|end| end > file_len)
+                    {
+                        return Err(outside(format!(
+                            "{path}: chunk {:?} runs past the end of the {file_len}-byte file (truncated)",
+                            chunk.offset
+                        )));
+                    }
+                }
+            }
+            Storage::Library => {}
+        }
         Ok(Self {
             path: path.to_string(),
             shape,

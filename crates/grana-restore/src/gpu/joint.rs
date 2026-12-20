@@ -123,6 +123,7 @@ struct Params {
     q_origin: [u32; 4],
     p_dims: [u32; 4],
     p_origin: [u32; 4],
+    kernel_bank: [u32; 4],
 }
 
 pub(crate) struct Pipelines {
@@ -199,6 +200,9 @@ struct Geometry {
     dims: [u32; 3],
     spacing: [f32; 3],
     kernel_dims: [u32; 3],
+    kernel_layers: u32,
+    kernel_band: u32,
+    kernel_voxels: u32,
     forward: [[f32; 3]; 3],
     forward_offset: [f32; 3],
     inverse: [[f32; 3]; 3],
@@ -370,6 +374,9 @@ impl<'a> JointWorkspace<'a> {
                 dims: view.dims,
                 spacing: view.spacing,
                 kernel_dims: view.kernel_dims,
+                kernel_layers: view.kernel_layers,
+                kernel_band: view.kernel_band,
+                kernel_voxels: view.kernel_voxels,
                 forward: view.forward,
                 forward_offset: view.forward_offset,
                 inverse: view.inverse,
@@ -526,6 +533,12 @@ impl<'a> JointWorkspace<'a> {
             q_origin: origin(planned.q),
             p_dims: dims(planned.p),
             p_origin: origin(planned.p),
+            kernel_bank: [
+                geometry.kernel_layers,
+                geometry.kernel_band,
+                geometry.kernel_voxels,
+                0,
+            ],
         }
     }
 

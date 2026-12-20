@@ -32,8 +32,8 @@ pub fn saved_registration(output: &Path, fingerprint: &str) -> usize {
         .map_or(0, |report| report.saved())
 }
 
-pub fn saved_iterations(output: &Path, fingerprint: &str) -> Option<u32> {
-    let directory = directory(output, "iterations");
+pub fn saved_iterations(output: &Path, fingerprint: &str, channel: u32) -> Option<u32> {
+    let directory = directory(output, &format!("iterations-{channel}"));
     let report = grana_checkpoint::peek(&directory, &directory, fingerprint)?;
     if report.stale() {
         return None;
@@ -100,8 +100,13 @@ pub(crate) struct IterationCheckpoint {
 }
 
 impl IterationCheckpoint {
-    pub(crate) fn open(output: &Path, fingerprint: &str, resume: bool) -> Result<Self, Error> {
-        let directory = directory(output, "iterations");
+    pub(crate) fn open(
+        output: &Path,
+        fingerprint: &str,
+        resume: bool,
+        channel: u32,
+    ) -> Result<Self, Error> {
+        let directory = directory(output, &format!("iterations-{channel}"));
         let mut checkpoint = Checkpoint::open(&directory, &directory, fingerprint, resume)
             .map_err(checkpoint_error)?;
         if checkpoint.blocks().len() > 1 {
@@ -173,7 +178,7 @@ mod tests {
             .write_region([0, 0, 0], dims, &[1.0, 2.0, 3.0, 4.0])
             .unwrap();
         {
-            let mut checkpoint = IterationCheckpoint::open(&output, "fp-one", false).unwrap();
+            let mut checkpoint = IterationCheckpoint::open(&output, "fp-one", false, 0).unwrap();
             checkpoint.record(0, &values).unwrap();
             let mut next = Spill::create(dims).unwrap();
             next.write_region([0, 0, 0], dims, &[5.0, 6.0, 7.0, 8.0])
@@ -181,7 +186,7 @@ mod tests {
             checkpoint.record(1, &next).unwrap();
         }
         {
-            let checkpoint = IterationCheckpoint::open(&output, "fp-one", true).unwrap();
+            let checkpoint = IterationCheckpoint::open(&output, "fp-one", true, 0).unwrap();
             let mut loaded = Spill::create(dims).unwrap();
             let iteration = checkpoint.load(&mut loaded).unwrap().unwrap();
             assert_eq!(iteration, 1);
@@ -189,16 +194,16 @@ mod tests {
                 loaded.read_region([0, 0, 0], dims).unwrap(),
                 vec![5.0, 6.0, 7.0, 8.0]
             );
-            let directory = directory(&output, "iterations");
+            let directory = directory(&output, "iterations-0");
             assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 2);
         }
         {
-            let checkpoint = IterationCheckpoint::open(&output, "fp-two", true).unwrap();
+            let checkpoint = IterationCheckpoint::open(&output, "fp-two", true, 0).unwrap();
             let mut loaded = Spill::create(dims).unwrap();
             assert!(checkpoint.load(&mut loaded).unwrap().is_none());
         }
-        let directory = directory(&output, "iterations");
-        let mut checkpoint = IterationCheckpoint::open(&output, "fp-three", false).unwrap();
+        let directory = directory(&output, "iterations-0");
+        let mut checkpoint = IterationCheckpoint::open(&output, "fp-three", false, 0).unwrap();
         checkpoint.record(0, &values).unwrap();
         checkpoint.complete().unwrap();
         assert!(!directory.exists());

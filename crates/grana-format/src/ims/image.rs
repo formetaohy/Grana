@@ -48,27 +48,27 @@ impl Scene {
     }
 }
 
-struct LevelInfo {
-    group: u32,
-    extent: Extent,
+pub(crate) struct LevelInfo {
+    pub(crate) group: u32,
+    pub(crate) extent: Extent,
 }
 
-struct Document {
-    path: PathBuf,
-    store: Store,
-    levels: Vec<LevelInfo>,
-    frames: u32,
-    channels: u32,
-    format: VoxelFormat,
-    name: Option<String>,
-    interval: f32,
-    spacing: Spacing,
-    calibration: Calibration,
-    channel_names: Vec<String>,
-    channel_tints: Vec<[f32; 3]>,
-    channel_tables: Vec<Option<grana_volume::ColorTable>>,
-    planes: Mutex<HashMap<String, Arc<PlaneDataset>>>,
-    chunks: ChunkCache,
+pub(crate) struct Document {
+    pub(crate) path: PathBuf,
+    pub(crate) store: Store,
+    pub(crate) levels: Vec<LevelInfo>,
+    pub(crate) frames: u32,
+    pub(crate) channels: u32,
+    pub(crate) format: VoxelFormat,
+    pub(crate) name: Option<String>,
+    pub(crate) interval: f32,
+    pub(crate) spacing: Spacing,
+    pub(crate) calibration: Calibration,
+    pub(crate) channel_names: Vec<String>,
+    pub(crate) channel_tints: Vec<[f32; 3]>,
+    pub(crate) channel_tables: Vec<Option<grana_volume::ColorTable>>,
+    pub(crate) planes: Mutex<HashMap<String, Arc<PlaneDataset>>>,
+    pub(crate) chunks: ChunkCache,
 }
 
 pub struct Image {
@@ -421,7 +421,7 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 }
 
 impl Document {
-    fn open(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn open(path: &Path) -> Result<Self, Error> {
         let store = Store::open(path)?;
         let h5 = store.h5();
         if h5.group("DataSet").is_err() {

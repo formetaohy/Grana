@@ -5,49 +5,61 @@ use grana_image::Source;
 use grana_optics::Psf;
 use grana_volume::{Extent, Spacing};
 
-use crate::{Dataset, Error, View};
+use crate::{Channel, Dataset, Error, View};
 
 pub fn load_bdv(
     path: &Path,
     timepoint: usize,
-    channel: u32,
+    channels: &[u32],
     psf: &dyn Fn(u32) -> Psf,
 ) -> Result<Dataset, Error> {
     let data =
         grana_format::bdv::xml::parse(path).map_err(|error| Error::new(error.to_string()))?;
-    load(path, &data, timepoint, channel, psf)
+    load(path, &data, timepoint, channels, psf)
 }
 
 pub fn load(
     path: &Path,
     data: &SpimData,
     timepoint: usize,
-    channel: u32,
+    channels: &[u32],
     psf: &dyn Fn(u32) -> Psf,
 ) -> Result<Dataset, Error> {
+    if channels.is_empty() {
+        return Err(Error::new("at least one channel must be selected"));
+    }
+    for (index, channel) in channels.iter().enumerate() {
+        if channels[..index].contains(channel) {
+            return Err(Error::new(format!(
+                "channel {channel} is selected more than once"
+            )));
+        }
+    }
+    let mut available = data
+        .setups
+        .iter()
+        .map(|setup| setup.channel_id())
+        .collect::<Vec<_>>();
+    available.sort_unstable();
+    available.dedup();
+    let list = available
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    for &channel in channels {
+        if !available.contains(&channel) {
+            return Err(Error::new(format!(
+                "the dataset holds channels {list} and channel {channel} was requested"
+            )));
+        }
+    }
     let selected = data
         .setups
         .iter()
         .enumerate()
-        .filter(|(_, setup)| setup.channel_id() == channel)
+        .filter(|(_, setup)| channels.contains(&setup.channel_id()))
         .collect::<Vec<_>>();
-    if selected.is_empty() {
-        let mut channels = data
-            .setups
-            .iter()
-            .map(|setup| setup.channel_id())
-            .collect::<Vec<_>>();
-        channels.sort_unstable();
-        channels.dedup();
-        let list = channels
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(Error::new(format!(
-            "the dataset holds channels {list} and channel {channel} was requested"
-        )));
-    }
     let mut units: Vec<&str> = Vec::new();
     for (_, setup) in &selected {
         if let Some(unit) = setup.unit.as_deref()
@@ -80,6 +92,10 @@ pub fn load(
         ));
     }
     let mut views = Vec::with_capacity(selected.len());
+    let mut grouped: Vec<(u32, Vec<usize>)> = channels
+        .iter()
+        .map(|&channel| (channel, Vec::new()))
+        .collect();
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
     for &(ordinal, setup) in &selected {
@@ -123,13 +139,22 @@ pub fn load(
                 high[axis] = high[axis].max(placed[axis]);
             }
         }
+        let group = setup.channel_id();
+        let index = views.len();
         views.push(View::new(
             Source::file_series(path.to_path_buf(), ordinal),
             ordinal,
             0,
+            group,
             warp,
-            psf(setup.channel_id()),
+            psf(group),
         ));
+        grouped
+            .iter_mut()
+            .find(|(channel, _)| *channel == group)
+            .expect("a selected setup belongs to a selected channel")
+            .1
+            .push(index);
     }
     let origin = low.map(|value| value.floor());
     let mut extent = [0u32; 3];
@@ -142,8 +167,19 @@ pub fn load(
         }
         extent[axis] = span.ceil() as u32;
     }
+    let channels = grouped
+        .into_iter()
+        .map(|(id, indices)| {
+            let name = data
+                .channel_name(id)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("channel {id}"));
+            Channel::new(id, name, indices)
+        })
+        .collect();
     Ok(Dataset::new(
         views,
+        channels,
         Extent::new(extent[0], extent[1], extent[2]),
         Spacing::new(
             reference[0] as f32,
@@ -151,6 +187,5 @@ pub fn load(
             reference[2] as f32,
         ),
         origin.map(|value| value as f32),
-        channel,
     ))
 }

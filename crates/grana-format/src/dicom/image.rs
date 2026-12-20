@@ -5,6 +5,7 @@ use std::sync::Arc;
 use grana_store::Pages;
 use grana_volume::{Calibration, Census, ChannelInfo, Extent, Level, Pyramid, Spacing, VoxelData};
 
+use crate::dicom::FORMAT_ID;
 use crate::dicom::frame;
 use crate::dicom::metadata::{self, Header};
 use crate::dicom::parse;
@@ -230,6 +231,28 @@ fn directory_groups(path: &Path) -> Result<Vec<Vec<MemberFile>>, Error> {
         }
     }
     Ok(groups.into_iter().map(|(_, members)| members).collect())
+}
+
+pub(crate) fn check(path: &Path) -> crate::core::model::CheckReport {
+    let mut findings = crate::validate::Findings::new(path, FORMAT_ID);
+    findings
+        .performed("DICOM header, transfer syntax, pixel data ranges and series metadata parsed");
+    if path.is_dir() {
+        let groups = match directory_groups(path) {
+            Ok(groups) => groups,
+            Err(error) => return crate::validate::failed_format_report(path, FORMAT_ID, &error),
+        };
+        findings
+            .performed("every DICOM file in the folder parsed and grouped by SeriesInstanceUID");
+        for group in groups {
+            if let Err(error) = prepare_group(path, group) {
+                return crate::validate::failed_format_report(path, FORMAT_ID, &error);
+            }
+        }
+    } else if let Err(error) = load_file(path) {
+        return crate::validate::failed_format_report(path, FORMAT_ID, &error);
+    }
+    findings.finish()
 }
 
 fn prepare_group(location: &Path, mut members: Vec<MemberFile>) -> Result<Prepared, Error> {

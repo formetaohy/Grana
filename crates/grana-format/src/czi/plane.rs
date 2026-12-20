@@ -132,7 +132,7 @@ pub(crate) fn samples(
     .map_err(|detail| crate::error::Error::read(crate::error::Format::Czi, path, detail))
 }
 
-fn pixel_value(pixel: PixelType) -> i32 {
+pub(crate) fn pixel_value(pixel: PixelType) -> i32 {
     match pixel {
         PixelType::Gray8 => 0,
         PixelType::Gray16 => 1,
@@ -148,7 +148,7 @@ fn pixel_value(pixel: PixelType) -> i32 {
     }
 }
 
-fn compression_value(compression: Compression) -> i32 {
+pub(crate) fn compression_value(compression: Compression) -> i32 {
     match compression {
         Compression::None => 0,
         Compression::Jpeg => 1,

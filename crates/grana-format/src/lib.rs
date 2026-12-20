@@ -20,6 +20,7 @@ pub mod oir;
 pub mod readout;
 mod szip;
 pub mod tiff;
+pub mod validate;
 pub mod vsi;
 pub mod wsi;
 pub mod zarr;

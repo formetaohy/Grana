@@ -34,6 +34,10 @@ impl Store {
         &self.path
     }
 
+    pub(crate) fn length(&self) -> u64 {
+        self.file.length()
+    }
+
     pub(crate) fn read(&self, offset: u64, length: usize) -> Result<Vec<u8>, Error> {
         self.file.read(offset, length)
     }

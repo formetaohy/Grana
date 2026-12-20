@@ -1,4 +1,5 @@
 mod binary;
+mod check;
 mod codec;
 mod container;
 mod error;
@@ -14,8 +15,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::OnceLock;
 
+pub(crate) use check::check;
 pub use error::Error;
 pub use image::{Image, Scene, dataset_name, scene_count, scenes};
+
+pub(crate) const FORMAT_ID: &str = "nd2";
 
 pub(crate) type Cache = grana_store::Pages<(u64, u64), Vec<u8>, Error>;
 

@@ -46,21 +46,21 @@ impl Scene {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct BlockRef {
+pub(crate) struct BlockRef {
     store: usize,
     data_offset: u64,
     data_len: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Segment {
+pub(crate) struct Segment {
     store: usize,
     offset: u64,
     start: u64,
     len: u64,
 }
 
-enum FrameSource {
+pub(crate) enum FrameSource {
     Tiff(Box<crate::tiff::Image>),
     Still {
         path: PathBuf,
@@ -68,7 +68,7 @@ enum FrameSource {
     },
 }
 
-struct FrameFile {
+pub(crate) struct FrameFile {
     source: FrameSource,
     start: u64,
     len: u64,
@@ -76,14 +76,14 @@ struct FrameFile {
     cache: std::sync::Mutex<Option<std::sync::Arc<Vec<u8>>>>,
 }
 
-enum Source {
+pub(crate) enum Source {
     Block(BlockRef),
     Segments { segments: Vec<Segment>, len: u64 },
     Frames { frames: Vec<FrameFile>, len: u64 },
 }
 
 impl Source {
-    fn len(&self) -> u64 {
+    pub(crate) fn len(&self) -> u64 {
         match self {
             Source::Block(block) => block.data_len,
             Source::Segments { len, .. } | Source::Frames { len, .. } => *len,
@@ -105,9 +105,9 @@ impl Source {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Exposed {
-    entry: usize,
-    split: u32,
+pub(crate) struct Exposed {
+    pub(crate) entry: usize,
+    pub(crate) split: u32,
 }
 
 type BlockRead<'a> = dyn Fn(u64, &mut [u8]) -> Result<(), Error> + 'a;
@@ -129,15 +129,15 @@ struct TileRows<'a> {
     slice_bytes: usize,
 }
 
-struct Document {
-    path: PathBuf,
-    stores: Vec<Store>,
-    nodes: Vec<ImageNode>,
-    geometries: Vec<Option<Geometry>>,
-    sources: Vec<Option<Source>>,
-    layouts: Vec<Option<Layout>>,
-    exposed: Vec<Exposed>,
-    scenes: Vec<Scene>,
+pub(crate) struct Document {
+    pub(crate) path: PathBuf,
+    pub(crate) stores: Vec<Store>,
+    pub(crate) nodes: Vec<ImageNode>,
+    pub(crate) geometries: Vec<Option<Geometry>>,
+    pub(crate) sources: Vec<Option<Source>>,
+    pub(crate) layouts: Vec<Option<Layout>>,
+    pub(crate) exposed: Vec<Exposed>,
+    pub(crate) scenes: Vec<Scene>,
 }
 
 pub struct Image {
@@ -168,7 +168,7 @@ pub fn dataset_name(path: &Path) -> String {
 }
 
 impl Document {
-    fn open(path: &Path) -> Result<Self, Error> {
+    pub(crate) fn open(path: &Path) -> Result<Self, Error> {
         if crate::lif::container::starts_container(path) {
             Self::open_container(path)
         } else {
